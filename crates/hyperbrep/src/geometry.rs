@@ -44,6 +44,10 @@ pub(crate) use sweep_progress::SweepProgress;
 pub(crate) use sweep_progress::certified_straight_sweep_image;
 /// Certify a strictly positive section derivative over the closed path interval.
 pub(crate) use sweep_progress::certified_sweep_progress;
+/// Prove positive orientation and integrate a uniform-weight sweep's relative area.
+pub(crate) use sweep_progress::polynomial_sweep_area_integral;
+/// Check the sign of one interpolated corner turn on a complete loft span.
+pub(crate) use sweep_progress::positive_loft_turn;
 mod plane_tensor;
 mod planes;
 mod point;

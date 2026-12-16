@@ -1,4 +1,10 @@
-//! Conventional exact solid constructors.
+//! Strict construction of sheets and solids in a private model arena.
+//!
+//! Check the authored profiles and parameter ranges, share edges by
+//! identity and validate the completed model before returning its local
+//! identifiers. The public [builders](crate::builder) bind each selection
+//! to that model. A validated sheet need not bound material. Batch
+//! extrusion keeps each input region as a separate solid.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -22,18 +28,29 @@ mod patches;
 mod revolution;
 pub(crate) use revolution::revolve_curve_region;
 
-/// Failure while constructing a conventional solid.
+/// Failure to construct a sheet, solid or group of solids.
+///
+/// Profile checks apply to the supplied operation. For example, a
+/// crossing can invalidate a loft section, a revolution meridian or
+/// an extrusion. Inspect the nested build or validation error for
+/// predicate failures and the affected geometry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConstructionError {
-    /// A lower bound was not certified strictly below its upper bound.
-    InvalidBounds(Axis),
-    /// A planar extrusion profile has fewer than three vertices.
+    /// A lower bound equals or exceeds its upper bound on this axis.
+    InvalidBounds(
+        /// Coordinate whose interval fails the strict ordering check.
+        Axis,
+    ),
+    /// The profile lacks enough vertices or spans to enclose material.
+    /// A polygon needs three vertices. One complete circular arc can
+    /// bound a disk.
     ProfileTooSmall,
     /// Cone-frustum radii are not strictly positive with base above top.
     InvalidFrustumRadii,
-    /// A planar extrusion profile has zero certified signed area.
+    /// The profile has zero signed area or lacks a required area integral.
     DegenerateProfile,
-    /// A radial/axial revolution profile reaches or crosses its axis.
+    /// A radial profile has a nonpositive radius, or a spatial
+    /// revolution patch meets the rotation axis.
     ProfileCrossesRevolutionAxis,
     /// A curved revolution profile lacks a required exact topology or image certificate.
     UnsupportedRevolutionProfile,
@@ -51,32 +68,39 @@ pub enum ConstructionError {
     /// strictly increasing straight image in a fixed frame. Moving frames
     /// still require affine progress when their axes vary.
     NonMonotoneSweepPath,
-    /// A rational Bézier moving frame has inconsistent control counts or
-    /// invalid projective data.
+    /// The moving frame has fewer than two controls, inconsistent
+    /// array lengths or an unrepresentable product degree. Invalid
+    /// projective weights produce a nested geometry error.
     InvalidSweepFrame,
     /// A moving frame leaves the parallel section-plane family established
     /// by its initial axes.
     NonPlanarSweepFrame,
-    /// A polynomial moving frame reaches or crosses zero oriented section
-    /// area somewhere in its complete Bernstein certificate.
+    /// The polynomial frame determinant vanishes or becomes negative
+    /// somewhere on the closed sweep interval.
     NonPositiveSweepFrameArea,
     /// A nonconstant rational section-area law has no active exact integration
     /// certificate.
     UnsupportedRationalSweepFrameArea,
     /// A tensor patch shell requires at least one face.
     EmptyPatchShell,
-    /// A planar extrusion profile crosses or overlaps itself.
+    /// A profile touches, crosses or overlaps itself away from a valid join.
     SelfIntersectingProfile,
     /// A hole is not strictly inside the outer profile.
     HoleOutside,
-    /// Two region profile loops cross or overlap.
+    /// The outer boundary and a hole, or two holes, meet or overlap.
     IntersectingProfiles,
-    /// Two holes are nested rather than disjoint.
+    /// One hole lies inside another.
     NestedHoles,
     /// Incremental geometry or topology construction failed.
-    Build(BuildError),
+    Build(
+        /// Original failure from the builder or its geometry predicates.
+        BuildError,
+    ),
     /// Whole-model validation rejected the completed construction.
-    Validation(ValidationReport),
+    Validation(
+        /// Collected model invariant violations, including affected entities.
+        ValidationReport,
+    ),
 }
 
 /// One closed prismatic cavity used by [`crate::builder::extrude_with_voids`].
@@ -136,9 +160,12 @@ impl RationalBezierSweepFrame {
     /// section area stays positive.
     ///
     /// Unequal weights require a constant relative area of one. Equal
-    /// weights also admit a determinant polynomial with strictly positive
-    /// Bernstein coefficients. These are sufficient tests. An unresolved
-    /// predicate is an error. The sweep builder checks transverse motion
+    /// weights admit a strictly positive polynomial determinant. The
+    /// endpoint values must be positive. For a negative interior Bernstein
+    /// coefficient, a quadratic discriminant or exact Sturm count must
+    /// exclude every root, including tangencies. This work is outside
+    /// the solver's refinement and promotion counters. An unresolved
+    /// sign is an error. The sweep builder checks transverse motion
     /// separately, so a valid frame can still yield a rejected sweep.
     pub fn try_new(
         origins: Vec<Point3>,
@@ -209,18 +236,19 @@ pub enum TensorPatch {
 }
 
 impl fmt::Display for ConstructionError {
+    /// Explain the failed condition and include any underlying builder report.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidBounds(axis) => {
                 write!(formatter, "{axis:?} bounds are not strictly increasing")
             }
             Self::ProfileTooSmall => {
-                formatter.write_str("extrusion profile has fewer than 3 vertices")
+                formatter.write_str("profile has too few vertices or spans to enclose material")
             }
             Self::InvalidFrustumRadii => {
                 formatter.write_str("frustum requires base_radius > top_radius > 0")
             }
-            Self::DegenerateProfile => formatter.write_str("extrusion profile has zero area"),
+            Self::DegenerateProfile => formatter.write_str("profile lacks a nonzero signed area"),
             Self::ProfileCrossesRevolutionAxis => {
                 formatter.write_str("revolution profile must stay strictly off the axis")
             }
@@ -260,11 +288,11 @@ impl fmt::Display for ConstructionError {
                 formatter.write_str("tensor patch shell requires at least one patch")
             }
             Self::SelfIntersectingProfile => {
-                formatter.write_str("extrusion profile intersects itself")
+                formatter.write_str("profile intersects itself")
             }
-            Self::HoleOutside => formatter.write_str("extrusion hole lies outside its outer loop"),
-            Self::IntersectingProfiles => formatter.write_str("extrusion profile loops intersect"),
-            Self::NestedHoles => formatter.write_str("extrusion holes are nested"),
+            Self::HoleOutside => formatter.write_str("hole lies outside its outer loop"),
+            Self::IntersectingProfiles => formatter.write_str("profile loops intersect"),
+            Self::NestedHoles => formatter.write_str("profile holes are nested"),
             Self::Build(error) => write!(formatter, "solid construction failed: {error}"),
             Self::Validation(report) => write!(formatter, "solid construction failed: {report}"),
         }
@@ -272,6 +300,7 @@ impl fmt::Display for ConstructionError {
 }
 
 impl std::error::Error for ConstructionError {
+    /// Expose the typed cause for geometry, topology and final validation failures.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Build(error) => Some(error),
@@ -282,18 +311,21 @@ impl std::error::Error for ConstructionError {
 }
 
 impl From<BuildError> for ConstructionError {
+    /// Keep the failed arena operation and its diagnostic intact.
     fn from(value: BuildError) -> Self {
         Self::Build(value)
     }
 }
 
 impl From<GeometryError> for ConstructionError {
+    /// Use the same error chain as a geometry failure during arena assembly.
     fn from(value: GeometryError) -> Self {
         Self::Build(BuildError::Geometry(value))
     }
 }
 
 impl From<ValidationReport> for ConstructionError {
+    /// Carry the complete final validation report back to the caller.
     fn from(value: ValidationReport) -> Self {
         Self::Validation(value)
     }
@@ -489,6 +521,8 @@ pub fn revolution_patch(
     })
 }
 
+/// Distinguish an axis singularity from a missing intersection proof.
+/// Preserve other failures, including an unresolved predicate.
 fn revolution_patch_geometry_error(error: GeometryError) -> ConstructionError {
     match error {
         GeometryError::SingularSurfaceParameter => ConstructionError::ProfileCrossesRevolutionAxis,
@@ -605,12 +639,12 @@ pub fn nurbs_patch(
 
 /// Builds one validated open shell from exact tensor patches.
 ///
-/// Boundary curves with the same exact endpoint vertices are stitched only
-/// when their complete homogeneous representations are projectively
-/// identical, including reversed traversal. Every face retains its own
-/// pcurves and parameter correspondence; the shared model edge is authored
-/// once and used in opposite directions by adjacent consistently oriented
-/// patches. Unmatched boundaries remain open-shell boundaries.
+/// Match whole boundaries by exact endpoints, allowing reversed traversal.
+/// The curves must share a family and have equal degrees and domains, matching
+/// knots where applicable, and projectively equal controls up to a common
+/// weight scale. Each face keeps its own pcurve and uses the common edge
+/// in the opposite direction from its neighbor. Unmatched boundaries stay
+/// open. The result must pass shell validation, including connectivity.
 pub fn tensor_patch_shell(
     patches: Vec<TensorPatch>,
 ) -> Result<(ArenaModel, Vec<FaceId>), ConstructionError> {
@@ -718,21 +752,39 @@ pub fn tensor_patch_shell(
     })
 }
 
+/// A checked tensor surface with its native perimeter and corresponding
+/// parameter and spatial corners. Adjacent patches can share a spatial
+/// edge while keeping separate parameter lines.
 struct TensorPatchBuildData {
+    /// Validated rational Bézier or clamped NURBS carrier.
     surface: Surface,
+    /// Bottom, right, top and left restrictions in increasing native
+    /// parameter order. The face traverses the last two backwards.
     boundaries: [Curve3; 4],
+    /// Counterclockwise UV corners starting at the two lower bounds.
     parameters: [CurvePoint2; 4],
+    /// Surface evaluations at the matching UV corners.
     points: [Point3; 4],
 }
 
+/// First occurrence of a tensor boundary. Endpoint identity selects
+/// candidates for a full projective comparison, including reversal.
 struct StitchedTensorEdge {
+    /// Vertex at the lower end of the stored edge domain.
     start: VertexId,
+    /// Vertex at the upper end of the stored edge domain.
     end: VertexId,
+    /// Spatial definition against which later restrictions are checked.
     curve: Curve3,
+    /// Arena edge shared by all matching face uses.
     edge: EdgeId,
+    /// Original spatial interval for the affine map from each unit pcurve.
     domain: ParameterDomain,
 }
 
+/// Check the net and knots before indexing its perimeter. Restrict the
+/// first and last rows and columns and evaluate each corner on the
+/// surface. Return the first invalid curve, surface or evaluation error.
 fn tensor_patch_build_data(patch: TensorPatch) -> Result<TensorPatchBuildData, ConstructionError> {
     let (surface, boundaries, u_start, u_end, v_start, v_end) = match patch {
         TensorPatch::RationalBezier {
@@ -847,6 +899,8 @@ fn tensor_patch_build_data(patch: TensorPatch) -> Result<TensorPatchBuildData, C
     })
 }
 
+/// Reuse the first corner proved equal in model coordinates, or insert a
+/// new one after a linear scan. An undecided comparison stops stitching.
 fn exact_patch_vertex(
     builder: &mut ArenaModelBuilder,
     vertices: &mut Vec<(Point3, VertexId)>,
@@ -866,6 +920,11 @@ fn exact_patch_vertex(
     Ok(vertex)
 }
 
+/// Orient the candidate along the stored edge. Require equal domains,
+/// the same family, degree, knots and control points, and one common
+/// weight ratio. Native positive weights make the first ratio defined.
+/// Return false for different representations even when their images
+/// could coincide. Propagate reversal, division and comparison errors.
 fn exact_tensor_boundary_equal(
     candidate: &Curve3,
     existing: &Curve3,
@@ -943,6 +1002,7 @@ fn exact_tensor_boundary_equal(
     Ok(true)
 }
 
+/// Compare represented values strictly and preserve the stage of an unresolved decision.
 fn exact_real_equal(left: &Real, right: &Real) -> Result<bool, ConstructionError> {
     match compare_reals(left, right, crate::STRICT_PREDICATES) {
         PredicateOutcome::Decided { value, .. } => Ok(value == std::cmp::Ordering::Equal),
@@ -952,10 +1012,15 @@ fn exact_real_equal(left: &Real, right: &Real) -> Result<bool, ConstructionError
     }
 }
 
+/// Apply an exact affine displacement to the entire carrier and propagate transform failures.
 fn translated_curve(curve: &Curve3, offset: &Vector3) -> Result<Curve3, ConstructionError> {
     Ok(curve.transformed(&crate::Matrix4::affine_translation(offset.0.clone()))?)
 }
 
+/// Build a sheet from four increasing native boundary charts ordered
+/// bottom, right, top and left. Evaluate the surface corners and use
+/// signed affine maps from unit lines to the complete spatial domains.
+/// Reject an unsupported chart or inconsistent edge image before publication.
 fn build_rectangular_face_patch(
     surface: Surface,
     boundaries: [Curve3; 4],
@@ -1286,6 +1351,11 @@ pub fn sphere_with_voids(
     })
 }
 
+/// Join two caps across the intersection circle of strictly overlapping
+/// spheres. The caller has excluded containment, tangency and disjoint
+/// interiors. Point both polar axes toward the opposite center. Union
+/// keeps the far caps, intersection the near caps, and difference
+/// reverses the second near cap. Arithmetic and admission errors propagate.
 pub(crate) fn sphere_pair_boolean(
     first_center: Point3,
     first_radius: Real,
@@ -1398,6 +1468,10 @@ pub(crate) fn sphere_pair_boolean(
     Ok((builder.finish()?, solid))
 }
 
+/// Traverse four shared quarter arcs on one latitude. The local
+/// longitude maps to the circle angle with sign +1 or −1 for opposite
+/// polar frames. Pole selection and face orientation determine wire
+/// direction. The builder verifies the complete circuit and edge maps.
 #[allow(clippy::too_many_arguments)]
 fn spherical_cap_face(
     builder: &mut ArenaModelBuilder,
@@ -1824,7 +1898,8 @@ pub fn torus(
 
 /// Extrudes one exact simple line/arc contour between two z coordinates.
 ///
-/// Native circular segments remain circular on the caps and generate exact
+/// One complete circular arc suffices for a disk. Native circular segments
+/// remain circular on the caps and generate exact
 /// extrusion surfaces on the sides. The contour is normalized to
 /// counterclockwise orientation; no chords or sampled replacements are
 /// authored.
@@ -1840,11 +1915,13 @@ pub fn extrude_contour(
     })
 }
 
-/// Extrudes disjoint exact line/arc regions into one validated model.
+/// Extrude each line/arc contour region as a separate solid in input order.
 ///
-/// Each tuple contains one material contour and its disjoint hole contours.
-/// Material contours are normalized counterclockwise and holes clockwise while
-/// preserving every native segment family.
+/// Each tuple supplies an outer loop and its holes. Check strict containment,
+/// separation and absence of nested holes within that tuple. Normalize the
+/// outer loop counterclockwise and holes clockwise. Separate tuples can
+/// overlap. No cross-tuple disjointness check or Boolean union is performed.
+/// Require `z_min < z_max` even for an empty batch.
 pub fn extrude_contour_regions(
     regions: &[(Contour2, Vec<Contour2>)],
     z_min: Real,
@@ -1914,12 +1991,13 @@ pub fn extrude_path_region(
     })
 }
 
-/// Extrudes disjoint exact [`CurvePath2`] regions into one validated model.
+/// Extrude each `CurvePath2` region as a separate solid in input order.
 ///
-/// Returned solid IDs follow input order. Every outer path is normalized
-/// counterclockwise, every hole clockwise, and all pairwise contact,
-/// containment, and hole-nesting decisions are certified before topology is
-/// authored.
+/// Each tuple supplies an outer loop and its holes. Check strict containment,
+/// separation and absence of nested holes within that tuple. Normalize the
+/// outer loop counterclockwise and holes clockwise. Separate tuples can
+/// overlap. No cross-tuple disjointness check or Boolean union is performed.
+/// Require `z_min < z_max` even for an empty batch.
 pub fn extrude_path_regions(
     regions: &[(CurvePath2, Vec<CurvePath2>)],
     z_min: Real,
@@ -2013,17 +2091,23 @@ pub(crate) fn extrude_curve_region(
     Ok((builder.finish()?, solids))
 }
 
+/// Copy a closed line and arc cycle into native path order. Recheck path
+/// junctions and preserve any failure.
 fn curve_path_from_contour(contour: &Contour2) -> Result<CurvePath2, ConstructionError> {
     CurvePath2::try_new(contour.segments().iter().map(curve2_from_segment).collect())
         .map_err(GeometryError::from)
         .map_err(Into::into)
 }
 
+/// Check connectivity, self-contact and signed area before choosing
+/// traversal. A single circular arc can close around a disk. Reject empty
+/// input and a lone line. When reversing, reverse both the segment order
+/// and each traversal. Undecided area signs propagate.
 fn normalize_contour(
     contour: &Contour2,
     counterclockwise: bool,
 ) -> Result<Contour2, ConstructionError> {
-    if contour.segments().len() < 2 {
+    if matches!(contour.segments(), [] | [Segment2::Line(_)]) {
         return Err(ConstructionError::ProfileTooSmall);
     }
     if !contour
@@ -2069,6 +2153,10 @@ fn normalize_contour(
     }
 }
 
+/// Require disjoint boundaries and strict inclusion of each simple hole
+/// inside the simple outer contour. Once contact is excluded one point per
+/// loop suffices. Test both nesting directions for each pair of holes.
+/// Preserve undecided classifications.
 fn validate_contour_nesting(outer: &Contour2, holes: &[Contour2]) -> Result<(), ConstructionError> {
     for hole in holes {
         if !outer
@@ -2124,6 +2212,9 @@ fn validate_contour_nesting(outer: &Contour2, holes: &[Contour2]) -> Result<(), 
     Ok(())
 }
 
+/// Choose persistent carriers for one normalized outer loop and its
+/// clockwise holes. Stage the solid only if every loop lifts exactly. The
+/// builder must recover the solid certificate from the walls and caps.
 fn add_curve_path_region(
     builder: &mut ArenaModelBuilder,
     loops: &[CurvePath2],
@@ -2137,6 +2228,13 @@ fn add_curve_path_region(
     add_persistent_curve_region(builder, &loop_curves, z_min, z_max, None)
 }
 
+/// Lift nonempty, simple, consistently wound loops to two increasing
+/// heights. Reuse the supplied junction and simplicity proofs for the cap
+/// uses. Share each vertical connector with its neighboring walls. Selected
+/// endpoints use coordinate correspondences. An optional normalized region
+/// supplies the material proof and an optional area, with the conic cap
+/// integral preferred when available. A failed lift or admission leaves the
+/// caller responsible for discarding the staged builder.
 fn add_persistent_curve_region(
     builder: &mut ArenaModelBuilder,
     loop_curves: &[Vec<Curve2>],
@@ -2460,18 +2558,26 @@ fn add_persistent_curve_region(
     Ok(solid)
 }
 
+/// Surface chart for a vertical wall above one oriented cap edge.
+/// Map its source parameter `s` and height above the base `h` to
+/// `(u_scale * s + u_offset, v_scale * h)`.
 struct ExtrusionCarrier {
+    /// Plane, circular cylinder or original swept profile.
     surface: Surface,
+    /// Compensate for a chart whose Jacobian reverses orientation.
     orientation: Orientation,
+    /// Signed rate of the surface coordinate along the profile.
     u_scale: Real,
+    /// Longitude shift for a circle with a nonzero phase.
     u_offset: Real,
+    /// Convert vertical displacement to the surface's axial direction.
     v_scale: Real,
 }
 
 /// Specialize the complete vertical extrusion of a known native profile.
 /// The affine chart map changes surface coordinates, never the edge parameter
 /// correspondence. Circle frames from `spatial_segment_curve` lie in XY;
-/// their axis is +Z for material contours and -Z for clockwise holes.
+/// each arc has axis +Z for counterclockwise traversal and -Z for clockwise.
 fn native_extrusion_carrier(curve: &Curve3) -> Result<ExtrusionCarrier, ConstructionError> {
     let mut carrier = ExtrusionCarrier {
         surface: Surface::extrusion(curve.clone(), Vector3::z())?,
@@ -2528,6 +2634,10 @@ fn native_extrusion_carrier(curve: &Curve3) -> Result<ExtrusionCarrier, Construc
     Ok(carrier)
 }
 
+/// Lift a directed line or arc to a horizontal plane. A line uses the unit
+/// interval. An arc uses its start radius and directed tangent as frame
+/// axes, with a positive sweep from zero. Propagate an unresolved angle or
+/// invalid spatial carrier.
 fn spatial_segment_curve(
     segment: &Segment2,
     z: &Real,
@@ -2597,6 +2707,8 @@ fn spatial_segment_curve(
     }
 }
 
+/// Clone one directed line or arc into a native curve without changing its
+/// traversal or support.
 fn curve2_from_segment(segment: &Segment2) -> Curve2 {
     match segment {
         Segment2::Line(line) => Curve2::from(line.clone()),
@@ -2657,7 +2769,8 @@ pub fn revolve_region(
 /// Revolves one exact simple line/arc contour around the z axis.
 ///
 /// Profile `x` is radius and the complete contour must remain strictly
-/// positive. Every native line or circular-arc segment owns four periodic
+/// positive. A single complete circle away from the axis gives a torus.
+/// Every native line or circular-arc segment owns four periodic
 /// revolution faces. Curved meridians remain native circles; no flattening or
 /// tolerance sewing enters construction.
 pub fn revolve_contour(profile: &Contour2) -> Result<(ArenaModel, SolidId), ConstructionError> {
@@ -2856,12 +2969,13 @@ pub fn sweep_moving_frame(
 /// Sweeps one exact polygonal region with through-holes through an explicitly
 /// authored rational Bézier moving frame.
 ///
-/// The authored frame is accepted only when its complete Bernstein form proves
-/// parallel section planes, positive affine plane progress, and an exactly
-/// strictly positive supported section-area law. Monotone non-affine progress
-/// is admitted only when every frame axis is constant, as in [`sweep_curve`]. Those restrictions make the
-/// resulting shell globally injective without sampling while still permitting
-/// exact shear, polynomial taper, and other non-rigid in-plane motion.
+/// Section planes must stay parallel. Varying axes require positive affine
+/// advance along the initial normal. Fixed axes also allow the monotone
+/// progress and straight images described by [`sweep_curve`].
+///
+/// For equal weights, integrate the polynomial area ratio exactly after
+/// proving positivity throughout the span. Individual Bernstein controls
+/// may be negative. Unequal weights require a constant area ratio of one.
 pub fn sweep_moving_frame_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],
@@ -3180,8 +3294,9 @@ fn sweep_rational_bezier_frame_region(
 /// Return the initial section normal and integrated relative area.
 /// Form the Bernstein product of both weighted axes and compare its
 /// cross coefficients to the squared denominator times the normal.
-/// For equal weights also accept a positive coefficient at every
-/// index and integrate by averaging. Progress is checked separately.
+/// For equal weights certify positivity on the whole interval and
+/// integrate the polynomial by averaging its Bernstein coefficients.
+/// Progress is checked separately.
 /// Keep invalid dimensions, nonplanarity and unsupported or nonpositive
 /// area evidence distinct from undecided predicates.
 fn certify_sweep_frame(
@@ -3277,26 +3392,10 @@ fn certify_sweep_frame(
             return Err(ConstructionError::UnsupportedRationalSweepFrameArea);
         }
     }
-    let weight_squared = &weights[0] * &weights[0];
-    let mut integral = Real::zero();
-    for numerator in determinant_numerators {
-        let coefficient = (numerator / &weight_squared).map_err(GeometryError::Numeric)?;
-        if decided_construction_order(compare_reals(
-            &coefficient,
-            &Real::zero(),
-            crate::STRICT_PREDICATES,
-        ))? != std::cmp::Ordering::Greater
-        {
-            return Err(ConstructionError::NonPositiveSweepFrameArea);
-        }
-        integral += coefficient;
-    }
-    let basis_count =
-        Real::from(u128::try_from(product_degree + 1).expect("usize is representable as u128"));
-    Ok((
-        normal,
-        (integral / basis_count).map_err(GeometryError::Numeric)?,
-    ))
+    let integral =
+        crate::geometry::polynomial_sweep_area_integral(&determinant_numerators, &weights[0])?
+            .ok_or(ConstructionError::NonPositiveSweepFrameArea)?;
+    Ok((normal, integral))
 }
 
 /// Compute the factor on the Bernstein basis function of index
@@ -3400,6 +3499,10 @@ fn place_linear_sweep(
 /// nearest-vertex correspondence, sampling, or tolerance sewing is used.
 /// Exact solid volume and classification cover every span; exact area of a
 /// general bilinear side remains unsupported.
+///
+/// For the convex case, each quadratic corner turn must stay strictly
+/// positive throughout its span. A negative mixed term is allowed when
+/// the minimum is still positive. Even isolated flattening fails the test.
 pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
         if sections.len() < 2 {
@@ -3696,11 +3799,10 @@ fn certified_loft_scale(lower: &[Point2], upper: &[Point2]) -> Result<Real, Cons
     Ok(scale)
 }
 
-/// Certify positive turns throughout linear interpolation of two
-/// simple counterclockwise polygons. Each turn has positive endpoint
-/// coefficients and must have a nonnegative mixed coefficient. A
-/// negative mixed coefficient fails this sufficient test even if the
-/// quadratic could stay positive. Unresolved signs propagate.
+/// Require positive turns throughout linear interpolation of two
+/// simple counterclockwise polygons. Each turn is a quadratic in
+/// height fraction. Strict positivity preserves the initial convex
+/// turning number through the span. Unresolved signs propagate.
 fn certify_convex_loft_correspondence(
     lower: &[Point2],
     upper: &[Point2],
@@ -3721,22 +3823,7 @@ fn certify_convex_loft_correspondence(
         let lower_turn = cross(&lower_edge, &lower_next);
         let upper_turn = cross(&upper_edge, &upper_next);
         let mixed_turn = cross(&lower_edge, &upper_next) + cross(&upper_edge, &lower_next);
-        for turn in [&lower_turn, &upper_turn] {
-            if decided_construction_order(compare_reals(
-                turn,
-                &Real::zero(),
-                crate::STRICT_PREDICATES,
-            ))? != std::cmp::Ordering::Greater
-            {
-                return Err(ConstructionError::IncompatibleLoftSections);
-            }
-        }
-        if decided_construction_order(compare_reals(
-            &mixed_turn,
-            &Real::zero(),
-            crate::STRICT_PREDICATES,
-        ))? == std::cmp::Ordering::Less
-        {
+        if !crate::geometry::positive_loft_turn(&lower_turn, &mixed_turn, &upper_turn)? {
             return Err(ConstructionError::IncompatibleLoftSections);
         }
     }
@@ -3756,6 +3843,9 @@ fn decided_construction_order(
     }
 }
 
+/// Require positive radius at every polygon vertex. Linear interpolation
+/// then keeps every edge off the axis. Distinguish a nonpositive endpoint
+/// from an unresolved sign.
 fn validate_revolution_profile_radius(profile: &[Point2]) -> Result<(), ConstructionError> {
     for point in profile {
         match compare_reals(&point.x, &Real::zero(), crate::STRICT_PREDICATES) {
@@ -3778,6 +3868,9 @@ fn validate_revolution_profile_radius(profile: &[Point2]) -> Result<(), Construc
     Ok(())
 }
 
+/// Orient a simple line and arc cycle counterclockwise and require its
+/// leftmost extent to be strictly positive. Propagate unresolved bounds and
+/// comparison failures.
 fn normalize_revolution_contour(contour: &Contour2) -> Result<Contour2, ConstructionError> {
     let contour = normalize_contour(contour, true)?;
     let bounds = match Aabb2::from_contour(&contour).map_err(GeometryError::from)? {
@@ -3800,6 +3893,9 @@ fn normalize_revolution_contour(contour: &Contour2) -> Result<Contour2, Construc
     }
 }
 
+/// Request the oriented integral of a closed path. A decided absence
+/// permits a different orientation proof. Preserve invalid loops and
+/// uncertain decisions as errors.
 fn optional_curve_path_signed_area(path: &CurvePath2) -> Result<Option<Real>, ConstructionError> {
     Ok(resolve_planar_classification(
         crate::error::classified(
@@ -3811,6 +3907,10 @@ fn optional_curve_path_signed_area(path: &CurvePath2) -> Result<Option<Real>, Co
     )?)
 }
 
+/// Prefer complete native images of retained sources. Partition lone
+/// periodic splines and check simplicity before taking the orientation from
+/// signed area or a separate loop proof. Reverse to match the requested
+/// winding. Reject zero area and propagate missing proofs.
 fn normalize_planar_path(
     path: &CurvePath2,
     counterclockwise: bool,
@@ -3854,6 +3954,10 @@ fn normalize_planar_path(
     }
 }
 
+/// Require complete pair reports free of contacts and overlaps, then
+/// classify one selected start point in each relevant container. Reject
+/// holes outside the material loop and nested holes. Preserve undecided
+/// classifications and decline incomplete reports.
 fn validate_planar_path_nesting(
     outer: &CurvePath2,
     holes: &[CurvePath2],
@@ -3903,6 +4007,9 @@ fn validate_planar_path_nesting(
     Ok(())
 }
 
+/// Attach unit weights to polynomial quadratic and cubic spans. Preserve
+/// rational quadratic lineage and other existing representations. Return
+/// any invalid rational construction.
 fn persistent_rational_bezier(curve: &CurveGeometry2) -> Result<Curve2, ConstructionError> {
     let (control_points, weights) = match curve {
         CurveGeometry2::QuadraticBezier(curve) => (
@@ -3928,6 +4035,10 @@ fn persistent_rational_bezier(curve: &CurveGeometry2) -> Result<Curve2, Construc
         .map_err(Into::into)
 }
 
+/// Prepare an ordered plane trim for persistence. Decompose arcs into exact
+/// rational spans, promote polynomial splines with unit weights and retain
+/// supported procedural definitions. Fail if any piece lacks an admitted
+/// image.
 fn persistent_planar_curves(curves: &[Curve2]) -> Result<Vec<Curve2>, ConstructionError> {
     let mut persistent = Vec::new();
     for curve in curves {
@@ -3977,8 +4088,9 @@ fn persistent_planar_curves(curves: &[Curve2]) -> Result<Vec<Curve2>, Constructi
     Ok(persistent)
 }
 
-// Region and authored-path extrusion retain the same native circular carriers.
-// Planar face construction has its own rational promotion requirements.
+/// Prepare a cap loop in source order. Keep circular arcs for cylindrical
+/// walls, promote polynomial spans and splines with unit weights and retain
+/// supported parallels and restrictions. Reject unrecognized carriers.
 fn persistent_extrusion_curves(curves: &[Curve2]) -> Result<Vec<Curve2>, ConstructionError> {
     let mut persistent = Vec::new();
     for curve in curves {
@@ -4051,6 +4163,10 @@ fn persistent_curve_image(
     }
 }
 
+/// Lift a persistent cap curve to height `z`. Use native lines, circles and
+/// positive-weight rational splines or keep a procedural plane image.
+/// Missing affine controls and unpromoted polynomial families fail
+/// explicitly.
 fn spatial_extrusion_curve(curve: &Curve2, z: &Real) -> Result<Curve3, ConstructionError> {
     let lift = |point: &CurvePoint2| Point3::new(point.x().clone(), point.y().clone(), z.clone());
     if curve.analytic_parallel().is_some() || curve.source_restriction().is_some() {
@@ -4099,6 +4215,11 @@ fn spatial_extrusion_curve(curve: &Curve2, z: &Real) -> Result<Curve3, Construct
     }
 }
 
+/// Map the oriented cap pcurve to the spatial edge. Arcs use angular sweep.
+/// Other native curves use identity or reflection about the domain
+/// midpoint. For a retained source normalize represented endpoints or
+/// preserve the sign of the selected chart. Propagate missing bounds and
+/// unresolved order.
 fn planar_curve_correspondence(
     curve: &Curve2,
     direction: Direction,
@@ -4143,6 +4264,9 @@ fn planar_curve_correspondence(
     })
 }
 
+/// Map a prepared line or rational control net through the supplied plane
+/// chart. Retain procedural definitions in the plane frame. Reject missing
+/// affine controls and carriers still requiring promotion.
 fn lift_planar_pcurve(curve: &Curve2, surface: &Surface) -> Result<Curve3, ConstructionError> {
     if curve.analytic_parallel().is_some() || curve.source_restriction().is_some() {
         let crate::geometry::SurfaceExactData::Plane { origin, u, v } = surface.exact_data() else {
@@ -4195,6 +4319,10 @@ fn lift_planar_pcurve(curve: &Curve2, surface: &Surface) -> Result<Curve3, Const
     }
 }
 
+/// Stage an oriented closed plane boundary. Share each lifted start with
+/// the preceding edge, preserving selected points when no scalar endpoint
+/// is available. Verify spatial edges and their forward chart maps before
+/// accepting the wire.
 fn add_planar_path_wire(
     builder: &mut ArenaModelBuilder,
     path: &CurvePath2,
@@ -4362,6 +4490,10 @@ fn normalize_revolution_path(profile: &CurvePath2) -> Result<CurvePath2, Constru
     }
 }
 
+/// Require one strict sign for the complete weight list. Negating every
+/// negative weight together preserves the affine controls and rational
+/// image. Reject mixed signs and zero weights and propagate unresolved
+/// signs.
 fn positive_projective_weights(weights: &[Real]) -> Result<Vec<Real>, ConstructionError> {
     let mut sign = None;
     for weight in weights {
@@ -4466,6 +4598,9 @@ fn spatial_revolution_curve(
     Ok((spatial, domain))
 }
 
+/// Place the radial and axial coordinates in the meridian plane at `angle`.
+/// Return a unit line or a circle with the directed tangent and its exact
+/// positive sweep. Propagate unresolved angles and arithmetic failures.
 fn spatial_revolution_segment(
     segment: &Segment2,
     angle: &Real,
@@ -4724,6 +4859,10 @@ fn add_normalized_curve_path_revolution_shell(
     Ok(builder.shell(faces)?)
 }
 
+/// Rotate each normalized positive-radius line or arc through four
+/// quarters. Share each latitude with the next segment and each meridian
+/// with the next sector. For a cavity reverse the face, edge uses and
+/// parameter maps. Propagate all failures before solid admission.
 fn add_normalized_contour_revolution_shell(
     builder: &mut ArenaModelBuilder,
     profile: &Contour2,
@@ -4877,6 +5016,10 @@ fn add_normalized_contour_revolution_shell(
     Ok(builder.shell(faces)?)
 }
 
+/// Build a closed shell from a simple counterclockwise polygon at positive
+/// radius. Four quarter circles meet at each profile level. The straight
+/// meridians use unit domains. Inward shells reverse every trim and face
+/// before the caller verifies nesting.
 fn add_normalized_revolution_shell(
     builder: &mut ArenaModelBuilder,
     profile: &[Point2],
@@ -5109,10 +5252,13 @@ pub fn extrude_region(
     })
 }
 
-/// Extrudes multiple disjoint exact planar regions into one validated model.
+/// Extrude each polygon region as a separate solid in input order.
 ///
-/// Each tuple contains one outer loop and its hole loops. The returned solid
-/// IDs follow input order.
+/// Each tuple supplies an outer loop and its holes. Check strict containment,
+/// separation and absence of nested holes within that tuple. Normalize the
+/// outer loop counterclockwise and holes clockwise. Separate tuples can
+/// overlap. No cross-tuple disjointness check or Boolean union is performed.
+/// Require `z_min < z_max` even for an empty batch.
 pub fn extrude_regions(
     regions: &[(Vec<Point2>, Vec<Vec<Point2>>)],
     z_min: Real,
@@ -5198,6 +5344,10 @@ fn normalize_profile(
     Ok(profile)
 }
 
+/// Check the boundaries of normalized polygons for contact and use an exact
+/// vertex location to certify strict inclusion or exclude nesting. Compare
+/// every hole pair in both directions. Propagate unresolved locations and
+/// intersection failures.
 fn validate_profile_nesting(
     outer: &[Point2],
     holes: &[Vec<Point2>],
@@ -5261,6 +5411,9 @@ fn validate_profile_nesting(
     Ok(())
 }
 
+/// Close a polygon with one line from each vertex to its cyclic successor.
+/// Preserve input order and report degenerate segments or invalid
+/// junctions.
 fn contour_from_profile(profile: &[Point2]) -> Result<Contour2, ConstructionError> {
     let mut segments = Vec::with_capacity(profile.len());
     for index in 0..profile.len() {
@@ -5575,6 +5728,8 @@ fn require_increasing(min: &Real, max: &Real, axis: Axis) -> Result<(), Construc
     }
 }
 
+/// Check the top radius against zero and then against the larger base. An
+/// unresolved comparison retains its predicate stage.
 fn require_frustum_radii(base_radius: &Real, top_radius: &Real) -> Result<(), ConstructionError> {
     for (left, right) in [(&Real::zero(), top_radius), (top_radius, base_radius)] {
         match compare_reals(left, right, crate::STRICT_PREDICATES) {
@@ -5597,6 +5752,7 @@ fn require_frustum_radii(base_radius: &Real, top_radius: &Real) -> Result<(), Co
     Ok(())
 }
 
+/// Construction, exact measurement, editing and native validation witnesses.
 #[cfg(test)]
 mod tests {
     use hyperlimit::PredicateOutcome;
@@ -5641,6 +5797,8 @@ mod tests {
 
     mod shell_admission;
 
+    /// Check the box measures and bounds and require opposite uses of each shared spatial
+    /// edge.
     #[test]
     fn cuboid_uses_shared_edges_and_independent_face_local_pcurves() {
         let (model, solid) = cuboid(p(-2, -3, -5), p(7, 11, 13)).unwrap();
@@ -5698,6 +5856,8 @@ mod tests {
         }
     }
 
+    /// Keep the NURBS boundary and circular hole in the supplied plane and check the mapped
+    /// area.
     #[test]
     fn planar_face_builds_native_spline_regions_in_authored_frames() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -5839,6 +5999,7 @@ mod tests {
         ));
     }
 
+    /// Check native spline edges, cap holes and material queries on the extruded path.
     #[test]
     fn path_extrusion_retains_native_splines_and_exact_through_holes() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -5984,6 +6145,8 @@ mod tests {
         );
     }
 
+    /// Check analytic measures and radial membership across the cylinder's shared circular
+    /// rims.
     #[test]
     fn cylinder_uses_native_shared_circles_and_one_analytic_side_surface() {
         let (model, solid) = cylinder(r(2), r(3)).unwrap();
@@ -6088,6 +6251,8 @@ mod tests {
         );
     }
 
+    /// Require one whole-surface face and check its area, enclosed volume and extremal
+    /// points.
     #[test]
     fn sphere_is_one_exact_closed_face_without_fake_seam_topology() {
         let (model, solid) = sphere(r(3)).unwrap();
@@ -6181,6 +6346,8 @@ mod tests {
         );
     }
 
+    /// Subtract inward spheres, distinguish their walls from empty interiors and reject
+    /// invalid nesting.
     #[test]
     fn spherical_void_shells_are_exact_inward_and_strictly_nested() {
         let (model, solid) = sphere_with_voids(
@@ -6250,6 +6417,8 @@ mod tests {
         );
     }
 
+    /// Bisect a line in both use directions and check the new vertex, pcurve intervals and
+    /// wire order.
     #[test]
     fn exact_edge_split_updates_affine_pcurves_and_wire_topology() {
         let mut builder = ArenaModelBuilder::new();
@@ -6414,6 +6583,7 @@ mod tests {
         );
     }
 
+    /// Share one diagonal between two faces and reject a cut along an existing boundary.
     #[test]
     fn exact_planar_face_split_authors_one_shared_chord_and_two_valid_faces() {
         let mut builder = ArenaModelBuilder::new();
@@ -6525,6 +6695,7 @@ mod tests {
         assert_eq!(model.counts().faces, 1);
     }
 
+    /// Retain volume after planar cuts of a box, a cylinder cap and a region with a hole.
     #[test]
     fn exact_planar_face_split_preserves_certified_prisms_and_cylinders() {
         let (model, solid) = cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -6637,6 +6808,8 @@ mod tests {
         .unwrap();
     }
 
+    /// Attach a line at boundary points computed from the directed spatial edges and check
+    /// the resulting solid.
     #[test]
     fn exact_curve_driven_face_split_attaches_to_boundary_edges_by_identity() {
         let (model, solid) = cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -6742,6 +6915,7 @@ mod tests {
         ));
     }
 
+    /// Reverse and reorder cuts of a box face and compare the resulting native archives.
     #[test]
     fn exact_multi_trace_face_partition_is_order_and_direction_independent() {
         let (model, solid) = cuboid(p(0, 0, 0), p(3, 3, 2)).unwrap();
@@ -6981,6 +7155,8 @@ mod tests {
         ));
     }
 
+    /// Cross two diameters on a cylinder cap and recover the same volume after native
+    /// validation.
     #[test]
     fn crossed_circular_face_partition_revalidates_radial_sector_wires() {
         let (model, solid) = cylinder(r(2), r(3)).unwrap();
@@ -7037,6 +7213,8 @@ mod tests {
         );
     }
 
+    /// Cut circular boundaries at successive parameters and require the split
+    /// correspondence to survive replay.
     #[test]
     fn nested_angular_pcurve_splits_persist_without_expression_blowup() {
         let (model, solid) = cylinder(r(65), r(11)).unwrap();
@@ -7094,6 +7272,8 @@ mod tests {
         assert_eq!(decoded.to_json().unwrap(), json);
     }
 
+    /// Check exact tensor boundary incidence through subdivision even when curved area is
+    /// unavailable.
     #[test]
     fn tensor_patch_builders_certify_complete_exact_boundary_images() {
         let controls = vec![
@@ -7250,6 +7430,8 @@ mod tests {
         .unwrap();
     }
 
+    /// Measure affine tensor sheets in their own charts and check edge splits, scaling and
+    /// replay.
     #[test]
     fn affine_tensor_patches_have_exact_area_across_native_domains() {
         let controls = vec![
@@ -7348,6 +7530,8 @@ mod tests {
         );
     }
 
+    /// Check complete affine images under separable weights and keep unsupported area
+    /// queries explicit.
     #[test]
     fn separably_reparameterized_complete_affine_tensor_patches_have_exact_area() {
         let bezier_controls = vec![
@@ -7470,6 +7654,8 @@ mod tests {
         );
     }
 
+    /// Require opposite uses of one projectively shared edge and reject an empty patch
+    /// collection.
     #[test]
     fn tensor_patch_shell_identity_stitches_projectively_equal_boundaries() {
         assert_eq!(
@@ -7560,6 +7746,8 @@ mod tests {
         assert_shell(&nurbs, &nurbs_faces, crate::SurfaceKind::Nurbs);
     }
 
+    /// Split a circular edge at an exact angle and check the resulting pcurve intervals in
+    /// the wire.
     #[test]
     fn exact_edge_split_inverts_angular_sweep_without_projection() {
         let mut builder = ArenaModelBuilder::new();
@@ -7681,6 +7869,8 @@ mod tests {
         .unwrap();
     }
 
+    /// Preserve solid measures across shared edge subdivisions on planar and analytic
+    /// surfaces.
     #[test]
     fn exact_edge_split_preserves_a_certified_solid() {
         let (model, solid) = cuboid(p(0, 0, 0), p(2, 3, 4)).unwrap();
@@ -7792,6 +7982,8 @@ mod tests {
         .unwrap();
     }
 
+    /// Compare the frustum to analytic volume and slant area and classify points on either
+    /// side of the wall.
     #[test]
     fn cone_frustum_retains_native_conic_sides_and_exact_queries() {
         let (model, solid) = cone_frustum(r(2), r(1), r(3)).unwrap();
@@ -7893,6 +8085,8 @@ mod tests {
         );
     }
 
+    /// Check periodic face counts, summed area, ring volume and material locations around
+    /// the central opening.
     #[test]
     fn torus_uses_native_periodic_patches_and_exact_analytic_queries() {
         let (model, solid) = torus(r(3), r(1)).unwrap();
@@ -8004,6 +8198,8 @@ mod tests {
         );
     }
 
+    /// Revolve a polygon and check its periodic topology, measures and radial membership
+    /// through transforms.
     #[test]
     fn revolution_uses_shared_periodic_topology_and_exact_profile_queries() {
         let profile = [p2(1, 0), p2(3, 0), p2(3, 2), p2(1, 2)];
@@ -8115,6 +8311,8 @@ mod tests {
         );
     }
 
+    /// Recover the NURBS meridian and its volume even when individual wall areas are
+    /// unavailable.
     #[test]
     fn revolution_path_retains_exact_nurbs_profile_and_polynomial_volume() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8195,6 +8393,7 @@ mod tests {
         );
     }
 
+    /// Check exact wall area and volume for straight images with nonuniform rational speed.
     #[test]
     fn revolution_path_measures_nonuniform_rational_line_images_exactly() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8276,6 +8475,8 @@ mod tests {
         );
     }
 
+    /// Revalidate native spans of a periodic polynomial spline and check radial material on
+    /// both sides.
     #[test]
     fn revolution_path_partitions_periodic_spline_carriers_at_exact_native_spans() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8384,6 +8585,8 @@ mod tests {
         }
     }
 
+    /// Subtract the curved profile cavity and distinguish its boundary from the surrounding
+    /// material.
     #[test]
     fn revolution_path_region_retains_exact_curved_profile_cavity() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8459,6 +8662,8 @@ mod tests {
         );
     }
 
+    /// Compare the revolved rational quadratic to its closed-form volume before and after
+    /// replay.
     #[test]
     fn revolution_path_measures_genuinely_rational_profile_exactly() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8518,6 +8723,8 @@ mod tests {
         );
     }
 
+    /// Elevate the conic to degree seven and require native validation to recover the same
+    /// volume.
     #[test]
     fn revolution_path_recovers_degree_elevated_conic_moments_after_replay() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8568,6 +8775,8 @@ mod tests {
         );
     }
 
+    /// Check the cubic numerator and quadratic denominator against the analytic volume and
+    /// point locations.
     #[test]
     fn revolution_path_measures_genuinely_cubic_quadratic_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8624,6 +8833,8 @@ mod tests {
         );
     }
 
+    /// Retain the logarithmic terms in the volume for a square-free cubic denominator
+    /// through replay.
     #[test]
     fn revolution_path_measures_square_free_cubic_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8679,6 +8890,7 @@ mod tests {
         );
     }
 
+    /// Recover 324π/7 after integrating a profile with repeated cubic denominator roots.
     #[test]
     fn revolution_path_measures_repeated_root_cubic_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8731,6 +8943,8 @@ mod tests {
         );
     }
 
+    /// Check the split quartic denominator against 59128π/1155 before and after native
+    /// validation.
     #[test]
     fn revolution_path_measures_fully_split_quartic_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8783,6 +8997,8 @@ mod tests {
         );
     }
 
+    /// Compare degree-nine weights 1 through 512 in geometric progression to a unit-weight
+    /// reparameterization.
     #[test]
     fn revolution_path_measures_arbitrary_degree_split_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8863,6 +9079,8 @@ mod tests {
         );
     }
 
+    /// Check logarithmic contributions of mixed quartic factors and recover the volume on
+    /// reload.
     #[test]
     fn revolution_path_measures_mixed_factor_quartic_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8924,6 +9142,8 @@ mod tests {
         );
     }
 
+    /// Check the repeated quadratic factor against the exact volume 8π(3 + π) through
+    /// replay.
     #[test]
     fn revolution_path_measures_repeated_quadratic_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -8976,6 +9196,8 @@ mod tests {
         );
     }
 
+    /// Recover logarithmic terms from two distinct quadratic factors and check material
+    /// membership.
     #[test]
     fn revolution_path_measures_distinct_quadratic_weight_profile() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -9039,6 +9261,7 @@ mod tests {
         );
     }
 
+    /// Require the crossing meridian to fail with the profile self-intersection error.
     #[test]
     fn revolution_path_rejects_exact_self_crossings_before_topology_build() {
         let cp = |x, y| CurvePoint2::new(r(x), r(y));
@@ -9055,6 +9278,8 @@ mod tests {
         );
     }
 
+    /// Distinguish an axis meeting from a self-crossing polygon wholly on the positive
+    /// side.
     #[test]
     fn revolution_rejects_axis_contact_and_self_intersection_exactly() {
         assert!(matches!(
@@ -9071,6 +9296,8 @@ mod tests {
         ));
     }
 
+    /// Check the cavity wall, material and excluded region after subtracting a revolved
+    /// inner loop.
     #[test]
     fn revolution_region_retains_exact_toroidal_profile_cavities() {
         let outer = [p2(1, 0), p2(5, 0), p2(5, 4), p2(1, 4)];
@@ -9144,6 +9371,8 @@ mod tests {
         ));
     }
 
+    /// Keep exact circular meridians and reject an arc reaching the axis between positive
+    /// radii.
     #[test]
     fn line_arc_profile_revolution_retains_native_curved_meridians() {
         let center = CurvePoint2::new(r(3), Real::zero());
@@ -9486,6 +9715,7 @@ mod tests {
         );
     }
 
+    /// Report the offending coordinate for both a flat and a reversed box interval.
     #[test]
     fn cuboid_rejects_flat_or_reversed_extents_exactly() {
         assert_eq!(
@@ -9498,6 +9728,8 @@ mod tests {
         );
     }
 
+    /// Accept a bound obtained by adding two exact units and check its equality to the
+    /// integer two.
     #[test]
     fn cuboid_accepts_representation_distinct_certified_bounds() {
         let two = Real::from(1) + Real::from(1);
@@ -9515,6 +9747,7 @@ mod tests {
         .unwrap();
     }
 
+    /// Check transformed box counts, bounds and volume under the supplied affine map.
     #[test]
     fn cuboid_transform_preserves_ids_and_scales_exact_measurements() {
         let (model, solid) = cuboid(p(0, 0, 0), p(2, 3, 5)).unwrap();
@@ -9558,6 +9791,8 @@ mod tests {
         );
     }
 
+    /// Reject collapse and preserve positive volume and interior classification after
+    /// reflection.
     #[test]
     fn model_transform_rejects_singular_maps_and_repairs_reflected_orientation() {
         let (model, solid) = cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -9585,6 +9820,8 @@ mod tests {
         );
     }
 
+    /// Commit a translation to a separate model and compare source and result bounds and
+    /// volume.
     #[test]
     fn edit_commit_is_transactional_and_preserves_the_source() {
         let (source, solid) = cuboid(p(0, 0, 0), p(2, 3, 5)).unwrap();
@@ -9622,6 +9859,8 @@ mod tests {
         );
     }
 
+    /// Accept an equivalent line replacement and expose the endpoint mismatch after an
+    /// inconsistent vertex edit.
     #[test]
     fn edit_replays_replacements_and_rejects_invalid_staged_geometry() {
         let (source, _) = cuboid(p(0, 0, 0), p(2, 3, 5)).unwrap();
@@ -9686,6 +9925,8 @@ mod tests {
         );
     }
 
+    /// Replace a box cap by an affine rational patch and recover the prism volume and
+    /// membership.
     #[test]
     fn planar_rational_tensor_cap_retains_exact_prism_certificate() {
         let (source, solid) = cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
@@ -9768,6 +10009,7 @@ mod tests {
         );
     }
 
+    /// Replace a box cap by a NURBS plane and check volume after native validation.
     #[test]
     fn planar_nurbs_tensor_cap_retains_exact_prism_certificate() {
         let (source, solid) = cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
@@ -9825,6 +10067,8 @@ mod tests {
         );
     }
 
+    /// Reject a coplanar control net whose chart cannot support the existing prism
+    /// certificate.
     #[test]
     fn coplanar_non_affine_tensor_cap_remains_explicit() {
         let (source, _) = cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
@@ -9877,6 +10121,8 @@ mod tests {
         );
     }
 
+    /// Check a NURBS extrusion sheet through replay and reject invalid intervals and zero
+    /// motion.
     #[test]
     fn extrusion_patch_retains_native_profile_domain_and_validates_bounds() {
         let profile = Curve3::nurbs(
@@ -9945,6 +10191,8 @@ mod tests {
         ));
     }
 
+    /// Measure a native NURBS meridian patch and reject a full revolution as a single
+    /// finite patch.
     #[test]
     fn revolution_patch_retains_native_meridians_and_rejects_invalid_single_patches() {
         let profile = Curve3::nurbs(
@@ -10097,6 +10345,7 @@ mod tests {
         }
     }
 
+    /// Normalize the concave input winding and check prism volume and summed face area.
     #[test]
     fn concave_clockwise_profile_builds_an_exact_prism() {
         let profile = [p2(0, 4), p2(1, 4), p2(1, 1), p2(4, 1), p2(4, 0), p2(0, 0)];
@@ -10135,6 +10384,8 @@ mod tests {
         );
     }
 
+    /// Check area, volume and boundary queries for an oblique sweep and reject degenerate
+    /// motion.
     #[test]
     fn linear_sweep_retains_exact_affine_frame_and_path() {
         let profile = [p2(0, 0), p2(1, 0), p2(1, 1), p2(0, 1)];
@@ -10236,6 +10487,8 @@ mod tests {
         );
     }
 
+    /// Check translated rational tensor walls, exact volume and material locations on a
+    /// curved path.
     #[test]
     fn curved_sweep_retains_exact_fixed_frame_path_and_certificate() {
         let profile = [p2(0, 0), p2(2, 0), p2(2, 2), p2(0, 2)];
@@ -10401,6 +10654,8 @@ mod tests {
         );
     }
 
+    /// Keep exact queries when degree elevation presents a straight sweep with planar
+    /// tensor sides.
     #[test]
     fn straight_sweeps_along_degree_elevated_paths_keep_exact_queries() {
         // Straight affine paths written with elevated degree make every side
@@ -10462,6 +10717,8 @@ mod tests {
         }
     }
 
+    /// Probe the moving hole and its walls at a path point, then revalidate the complete
+    /// genus shell.
     #[test]
     fn curved_sweep_region_retains_exact_through_hole_certificate() {
         let outer = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
@@ -11076,6 +11333,8 @@ mod tests {
         );
     }
 
+    /// Check that the opening removes material while the remaining walls form a single
+    /// shell.
     #[test]
     fn extrusion_with_a_through_hole_builds_one_valid_genus_shell() {
         let outer = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
@@ -11234,6 +11493,7 @@ mod tests {
         ));
     }
 
+    /// Distinguish a polygon with too few vertices from a crossing loop.
     #[test]
     fn prism_rejects_small_and_self_intersecting_profiles() {
         assert_eq!(
@@ -11251,6 +11511,8 @@ mod tests {
         );
     }
 
+    /// Separate box boundary points from interior points and check the exterior notch of a
+    /// concave prism.
     #[test]
     fn exact_solid_point_classification_covers_interior_exterior_and_boundary() {
         let (box_model, box_solid) = cuboid(p(0, 0, 0), p(4, 6, 8)).unwrap();
@@ -11280,6 +11542,9 @@ mod tests {
             SolidPointLocation::Outside
         );
     }
+
+    /// Start an offset hole at a retained endpoint without coordinates and test both
+    /// enclosing and distant boxes.
     #[test]
     fn planar_path_nesting_preserves_generated_offset_endpoints() {
         let point = |x, y| CurvePoint2::new(r(x), r(y));

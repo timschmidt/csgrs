@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP construction (2026-12-16)
+
+Callers can pass a complete circular arc as a contour to extrusion or
+positive-radius revolution. Polynomial sweep frames and convex lofts may
+now succeed with a negative interior control when the entire span stays
+regular. Native validation repeats the proof. The archive format is unchanged.
+
+Match `ConstructionError` variants when handling failure. Shared profile
+messages now apply to all builders. An unchecked lone open arc reaches
+the planar closure check and can report a nested disconnected-curve error.
+Batch extrusion continues to keep overlapping inputs as separate solids.
+See the [construction record](research/rustdoc-audit.md#hyperbrep-construction-16-december-2026).
+
 ## HyperBREP periodic shell validation (2026-12-16)
 
 Callers can keep the original [periodic face charts](../crates/hyperbrep/docs/SUPPORT_MATRIX.md#periodic-shell-validation)

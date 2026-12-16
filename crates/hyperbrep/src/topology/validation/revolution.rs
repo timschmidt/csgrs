@@ -82,7 +82,10 @@ impl ArenaModelBuilder {
         orientation: Orientation,
     ) -> Result<Option<CertifiedRevolutionShell>, BuildError> {
         let faces = &self.shell_ref(shell)?.faces;
-        if faces.len() < 8 {
+        // A single closed meridian can supply the entire profile.
+        // It still needs four quarter turns, exact coverage and a
+        // simple, positively oriented cycle strictly off the axis.
+        if faces.len() < 4 {
             return Ok(None);
         }
         // The first source seeds the retained meridian cycle and its frame.

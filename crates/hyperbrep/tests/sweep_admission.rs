@@ -323,3 +323,180 @@ fn moving_sweep_admission_dispatch() {
         }
     }
 }
+
+/// Interpolate the identity and the matrix with rows (-m, -e), (1, -m).
+/// The area factor is (1 - (1 + m)t)² + e t², at height 3t.
+fn turning_frame(m: i32, e: Real) -> Result<RationalBezierSweepFrame, ConstructionError> {
+    RationalBezierSweepFrame::try_new(
+        vec![Point3::origin(), Point3::new(0.into(), 0.into(), 3.into())],
+        vec![
+            Vector3::x(),
+            Vector3::from_xyz((-m).into(), 1.into(), 0.into()),
+        ],
+        vec![Vector3::y(), Vector3::from_xyz(-e, (-m).into(), 0.into())],
+        vec![Real::from(7); 2],
+    )
+}
+
+/// A zero middle coefficient and positive ends give a positive
+/// determinant on the entire closed interval.
+#[test]
+fn zero_interior_area_control_keeps_the_sweep_regular() {
+    let frame = turning_frame(0, Real::one()).unwrap();
+    let body = builder::sweep_moving_frame(&rect(1, 1), frame).unwrap();
+    assert_eq!(
+        body.bodies().next().unwrap().volume().unwrap(),
+        Real::from(8)
+    );
+}
+
+/// A negative middle Bernstein coefficient still permits a regular
+/// sweep through a narrow positive section. At height one the two
+/// profile coordinates map to (-e y/3, x/3).
+#[test]
+fn negative_area_control_preserves_a_thin_swept_hole() {
+    let e = (Real::one() / Real::from(1_000_000_000_000i64)).unwrap();
+    let frame = turning_frame(2, e.clone()).unwrap();
+    let body = builder::sweep_moving_frame_region(&rect(2, 2), &[rect(1, 1)], frame).unwrap();
+    let model = replay(&serde_json::from_str(&body.model().to_json().unwrap()).unwrap());
+    let solid = model.solids().next().unwrap();
+    assert_eq!(
+        solid.volume().unwrap(),
+        Real::from(12) * (Real::from(3) + &e)
+    );
+    use SolidPointLocation::*;
+    for (k, expected) in [
+        (0, Outside),
+        (2, Boundary),
+        (3, Inside),
+        (4, Boundary),
+        (5, Outside),
+    ] {
+        let p = Point3::new(
+            (&e * Real::from(k) / Real::from(6)).unwrap(),
+            0.into(),
+            1.into(),
+        );
+        assert_eq!(solid.classify_point(&p).unwrap(), expected);
+    }
+}
+
+/// Positive endpoint values can hide a double root at 1/3 or
+/// two simple roots enclosing a narrow interval of reversed material.
+#[test]
+fn interior_frame_collapse_and_reversal_are_rejected() {
+    for e in [
+        Real::zero(),
+        (-Real::one() / Real::from(1_000_000_000_000i64)).unwrap(),
+    ] {
+        assert_eq!(
+            turning_frame(2, e).unwrap_err(),
+            ConstructionError::NonPositiveSweepFrameArea
+        );
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "support/model_replay.rs"]
+mod model_replay;
+
+/// Use the quadratic axes (1-2t, t²) and (-e t², 1-2t).
+/// Their determinant is (1-2t)² + e t⁴, with negative middle
+/// Bernstein coefficient. At e = 0 the section collapses at t = 1/2.
+fn quadratic_frame(e: i32) -> Result<RationalBezierSweepFrame, ConstructionError> {
+    RationalBezierSweepFrame::try_new(
+        [0, 3, 6]
+            .map(|z| Point3::new(0.into(), 0.into(), z.into()))
+            .to_vec(),
+        vec![
+            Vector3::x(),
+            Vector3::zero(),
+            Vector3::from_xyz((-1).into(), 1.into(), 0.into()),
+        ],
+        vec![
+            Vector3::y(),
+            Vector3::zero(),
+            Vector3::from_xyz((-e).into(), (-1).into(), 0.into()),
+        ],
+        vec![Real::one(); 3],
+    )
+}
+
+/// At height 3 the section is a square of half width 1/4. The
+/// mean area scale is 1/3 + 1/5. Check a reflected image as well.
+fn verify_quartic(json: &str) {
+    let model = RawModel::from_json(json, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(model.to_json().unwrap(), json);
+    let image = model
+        .transformed(&Matrix4::affine_nonuniform_scale([
+            (-2).into(),
+            3.into(),
+            1.into(),
+        ]))
+        .unwrap();
+    for (body, sx, det) in [(&model, 1, 1), (&image, -2, 6)] {
+        let solid = body.solids().next().unwrap();
+        assert_eq!(
+            solid.volume().unwrap(),
+            (Real::from(64 * det) / Real::from(5)).unwrap()
+        );
+        use SolidPointLocation::*;
+        for (i, loc) in [(0, Inside), (1, Boundary), (2, Outside)] {
+            let x = (Real::from(i * sx) / Real::from(4)).unwrap();
+            assert_eq!(
+                solid
+                    .classify_point(&Point3::new(x, 0.into(), 3.into()))
+                    .unwrap(),
+                loc
+            );
+        }
+    }
+}
+
+/// Exercise the root count under either ambient policy. Its exact
+/// polynomial arithmetic does not consume refinements or promotions.
+#[test]
+fn quartic_area_requires_a_root_free_interval() {
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        let receipt = hypercurve::evaluate_under(policy, || {
+            let attempt = OperationContext::strict(WorkBudget {
+                refinements: 0,
+                promotions: 0,
+            })
+            .evaluate(|| quadratic_frame(1));
+            let frame = attempt.result.unwrap().unwrap();
+            let body = builder::sweep_moving_frame(&rect(1, 1), frame).unwrap();
+            verify_quartic(&body.model().to_json().unwrap());
+            assert_eq!(
+                quadratic_frame(0).unwrap_err(),
+                ConstructionError::NonPositiveSweepFrameArea
+            );
+        });
+        assert_eq!(receipt.certainty(), hypercurve::CurveCertainty::Certified);
+    }
+}
+
+/// Recover the section proof from the cap and connector records in
+/// another process before applying the reflected transform.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn quartic_frame_replays_in_a_fresh_process() {
+    model_replay::in_both(
+        "quartic_frame_replays_in_a_fresh_process",
+        "CSGRS_QUARTIC_FRAME",
+        || {
+            builder::sweep_moving_frame(&rect(1, 1), quadratic_frame(1).unwrap())
+                .unwrap()
+                .model()
+                .to_json()
+                .unwrap()
+        },
+        verify_quartic,
+    );
+}

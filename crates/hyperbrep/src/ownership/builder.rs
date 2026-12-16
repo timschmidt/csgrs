@@ -1,7 +1,10 @@
 //! Exact constructors return owned bodies or sheets with bound entity access.
 
 use super::*;
-pub use crate::construction::{ExtrusionVoid, SphereVoid};
+/// Specify one enclosed prismatic cavity for [`extrude_with_voids`].
+pub use crate::construction::ExtrusionVoid;
+/// Specify one enclosed spherical cavity for [`sphere_with_voids`].
+pub use crate::construction::SphereVoid;
 use hypercurve::{Contour2, CurvePath2, CurveRegion2};
 
 /// Constructs one exact axis-aligned cuboid as a validated canonical model.
@@ -96,7 +99,11 @@ pub fn rational_bezier_patch(
     Ok(SheetSet::from_parts(model, vec![faces]))
 }
 
-/// Constructs a validated tensor-product NURBS sheet with exact boundaries.
+/// Build one open sheet from a clamped tensor-product NURBS patch.
+///
+/// Boundary curves retain the degree, knots, controls and weights of their
+/// corresponding rows or columns. Invalid surface data or failure to certify
+/// the trimmed face aborts construction.
 pub fn nurbs_patch(
     u_degree: usize,
     v_degree: usize,
@@ -118,12 +125,12 @@ pub fn nurbs_patch(
 
 /// Builds one validated open shell from exact tensor patches.
 ///
-/// Boundary curves with the same exact endpoint vertices are stitched only
-/// when their complete homogeneous representations are projectively
-/// identical, including reversed traversal. Every face retains its own
-/// pcurves and parameter correspondence; the shared model edge is authored
-/// once and used in opposite directions by adjacent consistently oriented
-/// patches. Unmatched boundaries remain open-shell boundaries.
+/// Match whole boundaries by exact endpoints, allowing reversed traversal.
+/// The curves must share a family and have equal degrees and domains, matching
+/// knots where applicable, and projectively equal controls up to a common
+/// weight scale. Each face keeps its own pcurve and uses the common edge
+/// in the opposite direction from its neighbor. Unmatched boundaries stay
+/// open. The result must pass shell validation, including connectivity.
 pub fn tensor_patch_shell(patches: Vec<TensorPatch>) -> Result<SheetSet, ConstructionError> {
     let (model, faces) = crate::construction::tensor_patch_shell(patches)?;
     Ok(SheetSet::from_parts(model, faces))
@@ -184,7 +191,8 @@ pub fn torus(major_radius: Real, minor_radius: Real) -> Result<BodySet, Construc
 
 /// Extrudes one exact simple line/arc contour between two z coordinates.
 ///
-/// Native circular segments remain circular on the caps and generate exact
+/// One complete circular arc suffices for a disk. Native circular segments
+/// remain circular on the caps and generate exact
 /// extrusion surfaces on the sides. The contour is normalized to
 /// counterclockwise orientation; no chords or sampled replacements are
 /// authored.
@@ -197,11 +205,13 @@ pub fn extrude_contour(
     Ok(BodySet::from_parts(model, vec![solids]))
 }
 
-/// Extrudes disjoint exact line/arc regions into one validated model.
+/// Extrude each line/arc contour region as a separate solid in input order.
 ///
-/// Each tuple contains one material contour and its disjoint hole contours.
-/// Material contours are normalized counterclockwise and holes clockwise while
-/// preserving every native segment family.
+/// Each tuple supplies an outer loop and its holes. Check strict containment,
+/// separation and absence of nested holes within that tuple. Normalize the
+/// outer loop counterclockwise and holes clockwise. Separate tuples can
+/// overlap. No cross-tuple disjointness check or Boolean union is performed.
+/// Require `z_min < z_max` even for an empty batch.
 pub fn extrude_contour_regions(
     regions: &[(Contour2, Vec<Contour2>)],
     z_min: Real,
@@ -237,12 +247,13 @@ pub fn extrude_path_region(
     Ok(BodySet::from_parts(model, vec![solids]))
 }
 
-/// Extrudes disjoint exact [`CurvePath2`] regions into one validated model.
+/// Extrude each `CurvePath2` region as a separate solid in input order.
 ///
-/// Returned solid IDs follow input order. Every outer path is normalized
-/// counterclockwise, every hole clockwise, and all pairwise contact,
-/// containment, and hole-nesting decisions are certified before topology is
-/// authored.
+/// Each tuple supplies an outer loop and its holes. Check strict containment,
+/// separation and absence of nested holes within that tuple. Normalize the
+/// outer loop counterclockwise and holes clockwise. Separate tuples can
+/// overlap. No cross-tuple disjointness check or Boolean union is performed.
+/// Require `z_min < z_max` even for an empty batch.
 pub fn extrude_path_regions(
     regions: &[(CurvePath2, Vec<CurvePath2>)],
     z_min: Real,
@@ -307,7 +318,8 @@ pub fn revolve_region(
 /// Revolves one exact simple line/arc contour around the z axis.
 ///
 /// Profile `x` is radius and the complete contour must remain strictly
-/// positive. Every native line or circular-arc segment owns four periodic
+/// positive. A single complete circle away from the axis gives a torus.
+/// Every native line or circular-arc segment owns four periodic
 /// revolution faces. Curved meridians remain native circles; no flattening or
 /// tolerance sewing enters construction.
 pub fn revolve_contour(profile: &Contour2) -> Result<BodySet, ConstructionError> {
@@ -470,6 +482,10 @@ pub fn sweep_moving_frame(
 /// Section orientation and forward progress determine the material side,
 /// including under shear. The solid retains exact volume and point queries.
 /// General curved wall area can remain unavailable.
+///
+/// For equal weights, integrate the polynomial area ratio exactly after
+/// proving positivity throughout the span. Individual Bernstein controls
+/// may be negative. Unequal weights require a constant area ratio of one.
 pub fn sweep_moving_frame_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],
@@ -496,6 +512,10 @@ pub fn sweep_moving_frame_region(
 /// unresolved predicates or failed shell validation. The solid supports
 /// exact volume and point classification. A general twisted wall can
 /// lack an exact area query.
+///
+/// For the convex case, each quadratic corner turn must stay strictly
+/// positive throughout its span. A negative mixed term is allowed when
+/// the minimum is still positive. Even isolated flattening fails the test.
 pub fn loft(sections: &[LoftSection]) -> Result<BodySet, ConstructionError> {
     let (model, solids) = crate::construction::loft(sections)?;
     Ok(BodySet::from_parts(model, vec![solids]))
@@ -537,10 +557,13 @@ pub fn extrude_region(
     Ok(BodySet::from_parts(model, vec![solids]))
 }
 
-/// Extrudes multiple disjoint exact planar regions into one validated model.
+/// Extrude each polygon region as a separate solid in input order.
 ///
-/// Each tuple contains one outer loop and its hole loops. The returned solid
-/// IDs follow input order.
+/// Each tuple supplies an outer loop and its holes. Check strict containment,
+/// separation and absence of nested holes within that tuple. Normalize the
+/// outer loop counterclockwise and holes clockwise. Separate tuples can
+/// overlap. No cross-tuple disjointness check or Boolean union is performed.
+/// Require `z_min < z_max` even for an empty batch.
 pub fn extrude_regions(
     regions: &[(Vec<Point2>, Vec<Vec<Point2>>)],
     z_min: Real,

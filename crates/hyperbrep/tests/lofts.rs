@@ -211,3 +211,92 @@ fn loft_admission_and_query_dispatch() {
         }
     }
 }
+
+/// Stretch a square with the matrix [(-2, -e), (1, -2)] then
+/// interpolate back. The first span's determinant is (1-3t)² + e t².
+fn narrow_sections(e: &Real) -> [LoftSection; 3] {
+    let corners = [(-3, -3), (3, -3), (3, 3), (-3, 3)];
+    let square = corners
+        .map(|(x, y)| Point2::new(x.into(), y.into()))
+        .to_vec();
+    [
+        LoftSection {
+            profile: square.clone(),
+            z: 0.into(),
+        },
+        LoftSection {
+            profile: corners
+                .map(|(x, y)| {
+                    Point2::new(Real::from(-2 * x) - e * Real::from(y), (x - 2 * y).into())
+                })
+                .to_vec(),
+            z: 3.into(),
+        },
+        LoftSection {
+            profile: square,
+            z: 6.into(),
+        },
+    ]
+}
+
+/// Each corner turns positively even when the two rings turn past
+/// a right angle relative to one another. At z = 1 the section is
+/// [-e, e] × [-1, 1]. Its integral over the span is 36(3 + e).
+#[test]
+fn negative_mixed_turn_keeps_strictly_convex_sections() {
+    for e in [
+        Real::one(),
+        (Real::one() / Real::from(1_000_000_000_000i64)).unwrap(),
+    ] {
+        let sections = narrow_sections(&e);
+        for n in [2, 3] {
+            let body = builder::loft(&sections[..n]).unwrap();
+            let json = body.model().to_json().unwrap();
+            let restored = RawModel::from_json(&json, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            assert_eq!(restored.to_json().unwrap(), json);
+            for model in [body.model(), &restored] {
+                let solid = model.solids().next().unwrap();
+                assert_eq!(
+                    solid.volume().unwrap(),
+                    Real::from(if n == 2 { 36 } else { 72 }) * (Real::from(3) + &e)
+                );
+                use SolidPointLocation::*;
+                for z in [1, 5].into_iter().take(n - 1) {
+                    for (k, expected) in [(0, Inside), (1, Boundary), (2, Outside)] {
+                        assert_eq!(
+                            solid
+                                .classify_point(&Point3::new(
+                                    &e * Real::from(k),
+                                    0.into(),
+                                    z.into()
+                                ))
+                                .unwrap(),
+                            expected
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An isolated flattening and a transient reversal fail even with
+/// strictly convex endpoints and a positive average area.
+#[test]
+fn mixed_turn_rejects_interior_flattening_and_fold() {
+    for e in [
+        Real::zero(),
+        (-Real::one() / Real::from(1_000_000_000_000i64)).unwrap(),
+    ] {
+        let sections = narrow_sections(&e);
+        for n in [2, 3] {
+            assert_eq!(
+                builder::loft(&sections[..n]).unwrap_err(),
+                ConstructionError::IncompatibleLoftSections
+            );
+        }
+    }
+}

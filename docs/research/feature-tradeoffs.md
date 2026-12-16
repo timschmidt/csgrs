@@ -14,6 +14,41 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP construction (16 December 2026)
+
+Keep the [construction changes](rustdoc-audit.md#hyperbrep-construction-16-december-2026).
+They admit complete circles and prove positive sections through thin
+lofts and sweeps. Revisit basis conversion and Sturm costs on larger
+frames at phase close. The existing work counters omit those costs.
+
+| Completed workflow | First call µs before → after | Warm µs before → after | Requests per six warm calls | Requested bytes per six warm calls |
+| --- | ---: | ---: | ---: | ---: |
+| Circular path extrusion | 1,867 → 1,903 | 1,056 → 1,059 | 9,318 | 2,068,572 |
+| Quarter-turn loft | 2,913 → 2,984 | 2,122 → 2,137 | 21,294 | 6,386,772 |
+| Sheared sweep | 3,709 → 3,714 | 2,864 → 2,867 | 26,970 | 7,762,596 |
+
+The x86-64 Linux client built each solid, saved and revalidated it,
+compared the native bytes and checked both volumes. Medians use fifteen
+alternating process pairs on CPU 8 after builds. Time ranges overlapped.
+An earlier series during builds showed a larger first-call difference
+for path extrusion (2,058 → 2,257 µs). Allocation requests and cumulative
+bytes matched in both series. The three archives matched byte for byte
+against `d882b4ead` in separate checks. The development client grew from
+31,545,728 to 31,567,712 file bytes. GNU `size` showed 16,492 more text
+bytes, 112 more data bytes and 192 fewer BSS bytes. These measurements
+exclude shipped artifacts and peak memory.
+
+The parent rejected the following inputs. Times and allocations describe
+only successful construction, replay and volume checks after the change.
+
+| Newly admitted fixture | Warm median µs | Requests per six warm calls | Requested bytes per six warm calls |
+| --- | ---: | ---: | ---: |
+| Single-arc contour extrusion | 847 | 7,889 | 1,682,164 |
+| Single-arc meridian | 3,744 | 60,666 | 6,200,292 |
+| Three-section loft | 3,539 | 36,096 | 10,428,324 |
+| Sweep with quadratic area | 2,574 | 25,614 | 6,870,036 |
+| Sweep with quartic area | 2,985 | 28,968 | 7,813,428 |
+
 ### HyperBREP periodic shell validation (16 December 2026)
 
 Keep the [shell checks](rustdoc-audit.md#hyperbrep-periodic-shell-validation-16-december-2026).

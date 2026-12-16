@@ -6161,6 +6161,43 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-shell-validation-16-december-2026",
       "limits": "The torus requires one analytic parameterization. Cone and torus grids can grow quadratically. The mixed spherical cap and cylinder proof retains its shared cylinder surface restriction. Double torus coverage reaches the generic shell volume error."
+    },
+    {
+      "id": "construction",
+      "source_base_revision": "d882b4ead",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Admit closed single-arc profiles and four-face meridian shells. Prove strict positivity of polynomial frame area and loft turns throughout each span during construction and validation. Keep overlapping batch extrusions separate.",
+      "source": "../src/construction.rs",
+      "regressions": [
+        "negative_mixed_turn_keeps_strictly_convex_sections",
+        "mixed_turn_rejects_interior_flattening_and_fold",
+        "full_circle_contour_extrudes_in_either_direction",
+        "full_circle_contour_revolves_in_either_direction",
+        "full_circle_paths_extrude_an_annulus",
+        "full_circle_path_revolves",
+        "overlapping_extrusions_preserve_input_order",
+        "full_circle_contours_keep_cavities_and_through_holes",
+        "circular_profiles_require_closure_and_axis_clearance",
+        "full_circle_meridian_survives_a_split",
+        "profile_errors_apply_across_builders",
+        "zero_interior_area_control_keeps_the_sweep_regular",
+        "negative_area_control_preserves_a_thin_swept_hole",
+        "interior_frame_collapse_and_reversal_are_rejected",
+        "quartic_area_requires_a_root_free_interval",
+        "quartic_frame_replays_in_a_fresh_process"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-construction-16-december-2026",
+      "limits": "Revolution requires positive radius. Unequal weights require invariant section area. Varying axes require affine transverse progress. Sturm work and coefficient growth lack total resource bounds."
     }
   ],
   "work_packages": [

@@ -640,14 +640,24 @@ and point queries. Positive progress from the reversed base and
 positive section area establish orientation even for sheared walls.
 Grouped walls still need a common longitudinal chart interval.
 
+One full circular arc can bound a disk in either direction. The contour
+and path builders support extrusion, including circular through-holes,
+and revolution at strictly positive radius. One closed meridian supplies
+four quarter-turn faces. A profile touching the axis still fails. Batch
+extrusions validate each outer loop and its holes independently. Solids
+follow input order and may overlap across tuples.
+
 Moving-frame curved sweeps are supported through explicitly authored
 `RationalBezierSweepFrame` data. Origin and both axes share one positive
 rational Bézier weight vector; complete Bernstein identities must prove
 parallel section planes and affine strictly positive plane progress; non-affine
 monotone progress is admitted only with constant axes. A
 nonuniform rational frame must preserve oriented section area exactly; a
-polynomial-equivalent frame may instead have a strictly positive Bernstein
-area law, which is integrated exactly for volume. This admits exact authored
+frame with equal weights may have a varying strictly positive polynomial
+area law. Its exact integral uses the mean of the Bernstein coefficients.
+Negative interior controls require an exact discriminant or Sturm proof.
+The Sturm work and coefficient growth lie outside the solver's refinement
+and promotion counters. This admits exact authored
 shear and taper while rejecting folds, uncertified rational area change,
 inferred Frenet transport, and sampled frame decisions.
 `sweep_curve` and `sweep_curve_region` remain the simpler fixed-frame special
@@ -670,7 +680,10 @@ Multi-section lofts expose
 identity-shared C⁰ section rings and make no stronger continuity claim.
 Non-homothetic spans are accepted only when the corresponding endpoint
 polygons and their complete linear interpolation pass the exact
-strict-convexity certificate.
+strict-convexity certificate. A negative mixed turn coefficient can pass
+when both endpoints are positive and the discriminant is negative.
+An interior double root still fails. The [construction regressions](../../../docs/research/rustdoc-audit.md#hyperbrep-construction-16-december-2026)
+include thin positive sections, exact collapse and folds.
 
 The reversed lower cap and positive integrated section area fix
 the sign convention for [loft admission](../../../docs/research/rustdoc-audit.md#loft-shell-orientation-15-december-2026). The signed

@@ -45957,12 +45957,96 @@ Local evidence branch `rustdoc-hyperbrep-periodic-shells-20261216` at
 `14ec6fb4024d7f659cabb1d1b57691eb4d1805e1` retains 111 files (465,935 bytes).
 Verified digest `3fa9829954e82993a6dec5ba1bf40b3e06272aa85d2dd9786f4aba1a6ac1cec7`.
 
+## HyperBREP construction (16 December 2026)
+
+Checked P6, P17–P20, P30 and P35–P37 on `d882b4ead`. The three
+integration targets compiled against the parent library reproduced
+twelve failures in 27 tests. The parent WASI harness stopped at the
+thin swept hole. The [regression list](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
+records all sixteen additions, including controls that already passed.
+See the [cost record](feature-tradeoffs.md#hyperbrep-construction-16-december-2026)
+for identical outputs and newly completed cases.
+
+### Profiles and shells
+
+Reviewed production construction in `crates/hyperbrep/src/construction.rs`,
+including profile normalization, tensor stitching, assembly, profile
+editing inputs, area laws, error propagation and the tests' expectations.
+The embedded test pass inspected assertions, fixtures and expansion.
+A complete line-by-line review of all test bodies remains open. Checked
+the affected public wrappers and cavity re-exports in
+`crates/hyperbrep/src/ownership/builder.rs`. Match shared profile failures
+by variant. The old messages could blame extrusion for a failed revolution.
+Polygon, contour and path batch builders check nesting within a tuple.
+Two overlapping rectangles produced both solids in order, with volumes
+12 and 16 and an interior point common to both.
+
+A single complete circle failed the contour length check. The equivalent
+path reached `DegenerateShellVolume` on revolution. In
+`crates/hyperbrep/src/topology/validation/revolution.rs` checked the
+oriented shell recognizer and its callers. One closed meridian needs
+four quarter turns. Keep exact trim coverage, strict axis clearance,
+simplicity and material orientation. Reviewed
+`crates/hyperbrep/tests/profile_construction.rs` for both traversals,
+a split meridian, annular extrusions, a toroidal cavity, invalid axis
+contacts and an unchecked open arc. The native round trips compare
+serialization and separately check analytic volumes and radial locations.
+
+### Positive sections
+
+Reviewed `crates/hyperbrep/src/geometry/sweep_progress.rs` and its
+exports in `crates/hyperbrep/src/geometry.rs`. Checked the construction
+and validation calls, including `crates/hyperbrep/src/topology/helpers.rs`.
+For the test frames the determinant is `(1-3t)² + e t²`. At `t = 1/3`
+it is `e/9`. A negative middle coefficient alone used to reject both
+valid sweeps and convex lofts. Prove strict positivity by endpoint and
+discriminant tests for quadratics or root exclusion for a higher degree
+when needed. A double root fails. The exact integral still uses the mean
+of the normalized Bernstein coefficients. See the [architecture](../../crates/hyperbrep/docs/ARCHITECTURE.md)
+for constant-area and plane progress restrictions.
+
+Reviewed `crates/hyperbrep/tests/lofts.rs` and
+`crates/hyperbrep/tests/sweep_admission.rs`. Test both signs at magnitude
+10⁻¹² and zero. Probe a narrow hole and two loft spans. The quartic
+`(1-2t)² + t⁴` gives volume 64/5 and survives reflection and fresh-process
+replay. Construction under both ambient policies still requires strict
+proof. The zero solver budget test exposes work outside the refinement
+and promotion counters. The Sturm sequence and basis conversion have no
+total work or coefficient growth bound here.
+
+### Verification
+
+All-feature private and hidden Rustdoc JSON showed 4,789 documented
+named items of 4,969, up from 4,724 of 4,964. With test configuration
+the count was 4,920 of 5,120. These counts exclude imports, impl records,
+associated types and generated derives. All 1,080 named items in the six
+changed library files had docs, 1,098 with test configuration. Checked
+re-exports separately, four HTML excerpts and 69 expanded construction
+tests. Integration HTML, JSON and expansion covered 23 documented items
+plus 27 tests on native and 18 plus 26 on WASI. Process spawning is
+native only. Inventory counts do not establish line-by-line review.
+
+Passed 422 release unit tests and 107 integration tests across 13 targets
+with all features, 25 integration tests without defaults, 28 HyperBREP
+I/O tests and ten doctests. WASI passed 42 integration tests under Node
+and the all-feature test build. Passed workspace formatting, warning-denied
+Clippy on the library, tests and kernel bench, public and private
+warning-denied doc builds and HTML checks. Repeated the library and three
+integration targets after adding embedded test docs. Rechecked private
+docs, formatting and Clippy after the final helper comment. All 50 kernel benchmark checksums matched the parent. Verbose Cargo
+builds reported third-party warnings. Full workflow verification was waived.
+
+Local evidence branch `rustdoc-hyperbrep-construction-20261216` at
+`05fbbf600ce027dfb75a810f287df378e5977c1f` retains 135 files (745,847 bytes).
+Verified digest `0eb3aa14240a851aeecf8f6f28062d7ba3b7a4dd5698544379d0761049f6c344`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
-The named library inventory has 180 gaps in `boolean_kernel.rs` and
-60 in `construction.rs`. With tests there are 192 and 61 respectively
-and eight in `topology/tests.rs`. Investigate the generic volume error
+The named library inventory has 180 gaps in `boolean_kernel.rs`.
+With tests there are 192 there and eight in `topology/tests.rs`.
+Finish the line-by-line pass over embedded construction tests and
+check the cost of Sturm fallback as frame degree increases. Investigate the generic volume error
 for multiple covers and mixed spherical cap walls in distinct frames.
 Check how trimmed revolution faces consume axis contacts and coplanar
 containment. Review distinct chart lifts on coincident extrusion generators.

@@ -617,8 +617,11 @@ families is recertified:
 - fixed-frame rational Bézier path sweeps of polygonal regions, including
   through-holes whose cap loops and tensor walls form one genus shell; their
   connector curves are exact translates, tensor sides reproduce the complete
-  translated control net, and normalized profile-plane progress is certified
-  affine and strictly positive by exact Bernstein coefficient identities;
+  translated control net, and the plane progress is strictly increasing
+  with a positive derivative. Straight images also admit isolated stationary
+  parameters via planar walls and exact parameter correspondences.
+- explicitly authored moving frames with parallel section planes, positive
+  oriented area and positive affine normal progress when the axes vary.
 - analytic cylinders;
 - complete closed-surface spheres, spherical voids, exact plane-capped axial
   sphere segments, and exact two-cap sphere/sphere Boolean shells;
@@ -716,9 +719,13 @@ revolution bands and planar annuli to form one ordinary certified solid.
 
 For a non-homothetic loft, corresponding edge vectors vary linearly in the
 section parameter. Consecutive-edge turns are therefore quadratic. HyperBREP
-certifies their degree-two Bernstein endpoint coefficients strictly positive
-and their mixed coefficient nonnegative, proving every intermediate polygon
-strictly convex without sampling. Each ruled side is a 2×2 unit-weight rational
+checks each turn `a(1-t)² + b t(1-t) + c t²` with `a,c > 0`. If `b < 0`,
+divide by `(1-t)²` and substitute `x = t/(1-t)`. The minimum of
+`a + b x + c x²` on the positive half-line occurs at `-b/(2c)`, so
+`b² < 4ac` is necessary and sufficient. Equality flattens the corner.
+For `b ≥ 0` the endpoints already suffice. Starting at a strictly convex
+polygon, the edges stay nonzero and their winding stays one while every
+turn stays positive. Each ruled side is a 2×2 unit-weight rational
 Bézier patch whose four exact line boundaries are checked against degree-one
 tensor iso-curves. Volume integrates the exact Bernstein quadratic section
 area; point classification reconstructs the exact convex section at the query
@@ -734,14 +741,25 @@ section certificate.
 For a fixed-frame curved sweep, the profile section is
 `path(t) + u*x + v*y`. The retained certificate reconstructs one canonical
 connector path and every translated connector and tensor side from topology.
-It proves that projection of the rational Bézier path onto `u × v` is exactly
-affine in `t`, not merely monotone at samples. This makes section inversion
-exact, excludes folds through the profile planes, and leaves lateral path
-curvature unrestricted. For a region sweep it additionally reconstructs one
+Affine advance along `u × v` gives a direct inverse. For non-affine
+advance, a positive derivative on the entire closed interval gives one
+section at each intermediate height. Invert by exact plane contact.
+A straight, strictly increasing image with isolated stationary parameters
+uses a separate prism proof and retains its authored progress on the pcurves. For a region sweep it additionally reconstructs one
 positive outer contour and every negative cap-hole contour, proves every side
 group tiles its complete tensor boundary, and classifies and measures the
-outer-minus-hole material section. Moving frames and corner-continuity
-policies are not inferred.
+outer-minus-hole material section.
+
+For an authored moving frame, construction and shell validation share
+the oriented area proof. With equal weights, the determinant divided by
+its initial value is polynomial. Require positive endpoints. When some
+interior Bernstein coefficient is negative, apply the quadratic test above
+with twice the middle control as `b`, or count roots in `(0,1]` by Sturm
+for higher degree. Any root invalidates strict positivity. The mean of
+the normalized coefficients gives the exact integral on the unit interval.
+Unequal weights require an identity proving constant area. Varying axes
+require affine transverse progress. See the [construction tests](../../../docs/research/rustdoc-audit.md#hyperbrep-construction-16-december-2026)
+for replay and work limits.
 
 ## Queries and operations
 

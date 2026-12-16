@@ -1,4 +1,4 @@
-//! Exact progress and straight-image certificates shared by construction and replay.
+//! Sweep progress, straight images and positive sections in sweeps and lofts.
 
 use super::*;
 
@@ -230,10 +230,6 @@ fn monotone_progress_certificate(
             }
         }
     }
-    let undecided = || GeometryError::PredicateUnresolved {
-        needed: hyperlimit::RefinementNeed::RealRefinement,
-        stage: hyperlimit::Escalation::Undecided,
-    };
     if allow_stationary {
         return hypersolve::certify_univariate_polynomial_nonnegative(
             &power,
@@ -241,14 +237,117 @@ fn monotone_progress_certificate(
             &Real::one(),
             crate::STRICT_PREDICATES,
         )
-        .ok_or_else(undecided);
+        .ok_or_else(unresolved_polynomial_sign);
     }
-    let sturm = hypersolve::UnivariateSturmSequence::new(&power, crate::STRICT_PREDICATES)
-        .ok_or_else(undecided)?;
-    // D(0) > 0 and D(1) > 0 are proved above, so a root in (0, 1] is interior.
+    no_unit_interval_roots(&power)
+}
+
+/// Integrate the relative oriented section area for a frame with a
+/// common positive control weight. The caller supplies its nonempty
+/// Bernstein determinant numerator divided by the squared initial
+/// normal length, before removing the common weight squared.
+///
+/// End coefficients are the endpoint values. Nonnegative interior
+/// coefficients suffice because the endpoint basis functions are
+/// positive in the open interval. A negative interior control calls
+/// for an exact discriminant or root count, including repeated roots.
+/// Return `None` for a collapse or reversal. Unresolved arithmetic
+/// remains an error. Basis conversion costs quadratic scalar work.
+/// The Sturm chain can grow with degree and coefficient size and is
+/// outside the refinement and promotion counters.
+pub(crate) fn polynomial_sweep_area_integral(
+    numerators: &[Real],
+    weight: &Real,
+) -> GeometryResult<Option<Real>> {
+    let weight_squared = weight * weight;
+    let mut integral = Real::zero();
+    let mut needs_root_count = false;
+    for (index, numerator) in numerators.iter().enumerate() {
+        let coefficient = (numerator / &weight_squared).map_err(GeometryError::Numeric)?;
+        match decided_order(compare_reals(
+            &coefficient,
+            &Real::zero(),
+            crate::STRICT_PREDICATES,
+        ))? {
+            Ordering::Greater => {}
+            _ if index == 0 || index + 1 == numerators.len() => return Ok(None),
+            Ordering::Equal => {}
+            Ordering::Less => needs_root_count = true,
+        }
+        integral += coefficient;
+    }
+    // The common weight factor is positive and does not affect roots.
+    if needs_root_count {
+        let positive = match numerators {
+            [a, b, c] => positive_between_ends(a, &(b + b), c)?,
+            _ => no_unit_interval_roots(
+                &hypersolve::curve_substitution::bernstein_scalar_power_basis(numerators),
+            )?,
+        };
+        if !positive {
+            return Ok(None);
+        }
+    }
+    // Every degree-n Bernstein basis function has integral 1/(n+1).
+    let count = Real::from(numerators.len() as u128);
+    Ok(Some((integral / count).map_err(GeometryError::Numeric)?))
+}
+
+/// Require a strictly positive turn throughout a linear loft span.
+/// The caller supplies the coefficients of `(1-t)²`, `t(1-t)` and
+/// `t²` in the determinant of successive interpolated edges.
+/// Preserve unresolved signs, including for near-collapsing sections.
+pub(crate) fn positive_loft_turn(a: &Real, mixed: &Real, c: &Real) -> GeometryResult<bool> {
+    for endpoint in [a, c] {
+        if decided_order(compare_reals(
+            endpoint,
+            &Real::zero(),
+            crate::STRICT_PREDICATES,
+        ))? != Ordering::Greater
+        {
+            return Ok(false);
+        }
+    }
+    if decided_order(compare_reals(
+        mixed,
+        &Real::zero(),
+        crate::STRICT_PREDICATES,
+    ))? == Ordering::Less
+    {
+        return positive_between_ends(a, mixed, c);
+    }
+    Ok(true)
+}
+
+/// Given `a,c > 0` and `mixed < 0`, divide the section quadratic
+/// by `(1-t)²` and put `x = t/(1-t)`. The minimum of
+/// `a + mixed*x + c*x²` occurs at positive x, so strict positivity
+/// requires a negative discriminant. Equality is an interior collapse.
+fn positive_between_ends(a: &Real, mixed: &Real, c: &Real) -> GeometryResult<bool> {
+    Ok(decided_order(compare_reals(
+        &(mixed * mixed),
+        &(Real::from(4) * a * c),
+        crate::STRICT_PREDICATES,
+    ))? == Ordering::Less)
+}
+
+/// Preserve an inconclusive polynomial proof when the solver provides no stage detail.
+fn unresolved_polynomial_sign() -> GeometryError {
+    GeometryError::PredicateUnresolved {
+        needed: hyperlimit::RefinementNeed::RealRefinement,
+        stage: hyperlimit::Escalation::Undecided,
+    }
+}
+
+/// Count distinct roots of an ascending power polynomial on `(0, 1]`.
+/// Both callers already proved positive endpoints, so an empty count
+/// certifies strict positivity throughout the closed interval.
+fn no_unit_interval_roots(power: &[Real]) -> GeometryResult<bool> {
+    let sturm = hypersolve::UnivariateSturmSequence::new(power, crate::STRICT_PREDICATES)
+        .ok_or_else(unresolved_polynomial_sign)?;
     Ok(sturm
         .count_distinct_roots(&Real::zero(), &Real::one(), crate::STRICT_PREDICATES)
-        .ok_or_else(undecided)?
+        .ok_or_else(unresolved_polynomial_sign)?
         == 0)
 }
 

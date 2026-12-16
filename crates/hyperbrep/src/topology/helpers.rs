@@ -60,8 +60,8 @@ pub(super) fn certified_homothetic_loft_scale(
 
 /// Test consecutive edge turns in two corresponding rings. For each
 /// turn the determinant at fraction `t` has coefficients multiplying
-/// `(1-t)²`, `t(1-t)` and `t²`. Positive outer coefficients and a
-/// nonnegative middle one keep every turn positive, including endpoints.
+/// `(1-t)²`, `t(1-t)` and `t²`. Check both endpoints and the
+/// discriminant when the mixed term can produce an interior zero.
 /// Starting from a simple convex cap this preserves the turning number
 /// throughout the span. Return false when this sufficient test fails.
 pub(super) fn certified_convex_loft_interpolation(
@@ -89,22 +89,7 @@ pub(super) fn certified_convex_loft_interpolation(
         let lower_turn = cross(&lower_edge, &lower_next);
         let upper_turn = cross(&upper_edge, &upper_next);
         let mixed_turn = cross(&lower_edge, &upper_next) + cross(&upper_edge, &lower_next);
-        if decided_model_order(compare_reals(
-            &lower_turn,
-            &Real::zero(),
-            crate::STRICT_PREDICATES,
-        ))? != std::cmp::Ordering::Greater
-            || decided_model_order(compare_reals(
-                &upper_turn,
-                &Real::zero(),
-                crate::STRICT_PREDICATES,
-            ))? != std::cmp::Ordering::Greater
-            || decided_model_order(compare_reals(
-                &mixed_turn,
-                &Real::zero(),
-                crate::STRICT_PREDICATES,
-            ))? == std::cmp::Ordering::Less
-        {
+        if !crate::geometry::positive_loft_turn(&lower_turn, &mixed_turn, &upper_turn)? {
             return Ok(false);
         }
     }
@@ -725,11 +710,12 @@ pub(super) fn divide_vector_by_real(
 /// Integrate section area relative to the nonzero initial normal.
 /// Combine the two weighted Bézier axes in the doubled Bernstein degree.
 /// A cross product equal to the normal times the squared denominator
-/// gives constant scale one. For uniform weights, positive coefficients
-/// of the determinant polynomial suffice and their mean is the integral.
+/// gives constant scale one. For uniform weights recheck positivity by
+/// Bernstein signs, the quadratic discriminant or a Sturm count. Use
+/// the mean coefficient as the integral.
 ///
 /// The caller checks positive progress and holds axes fixed for nonaffine
-/// height. Return `None` when the coefficient proof fails and propagate
+/// height. Return `None` for incompatible frames and propagate
 /// numeric or comparison errors. The product has a quadratic number of terms
 /// and binomial factors are computed separately for each term.
 pub(super) fn certified_sweep_frame_area_integral(
@@ -789,27 +775,10 @@ pub(super) fn certified_sweep_frame_area_integral(
             return Ok(None);
         }
     }
-    let weight_squared = &weights[0] * &weights[0];
-    let mut integral = Real::zero();
-    for numerator in determinant_numerators {
-        let coefficient = (numerator / &weight_squared).map_err(GeometryError::Numeric)?;
-        if decided_model_order(compare_reals(
-            &coefficient,
-            &Real::zero(),
-            crate::STRICT_PREDICATES,
-        ))? != std::cmp::Ordering::Greater
-        {
-            return Ok(None);
-        }
-        integral += coefficient;
-    }
-    Ok(Some(
-        (integral
-            / Real::from(
-                u128::try_from(product_degree + 1).expect("usize is representable as u128"),
-            ))
-        .map_err(GeometryError::Numeric)?,
-    ))
+    Ok(crate::geometry::polynomial_sweep_area_integral(
+        &determinant_numerators,
+        &weights[0],
+    )?)
 }
 
 /// Weight a product of two degree-d basis functions at indices i and j
