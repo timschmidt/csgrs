@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC board pairs and net layers (16 December 2026)
+
+Keep the [board corrections](rustdoc-audit.md#hyperdrc-board-pairs-and-net-layers-16-december-2026).
+The checks borrow grouped features and request markers only for warnings.
+Spacing uses native enclosures before the closed-gap test. The exact
+nearest fallback still has quadratic worst-case pair count.
+
+Linux development probes used a Xeon E5-2680 v2. Both relabeled two
+loaded KiCad segment shapes. The pair probe compared `2dc285cb6` to
+the final patch on 32 groups. Three checks produced one missing mate,
+one via imbalance and 31 loose gaps. The net probe compared the
+intermediate pair patch to the final patch on 64 two-layer nets.
+Four checks produced 160 warnings. Each sequence held the complete
+results through verification and then dropped them.
+
+| Measurement | Pairs before | Pairs after | Nets before | Nets after |
+| --- | ---: | ---: | ---: | ---: |
+| Median ms per 20 sequences | 280.355 | 245.476 | 208.480 | 215.753 |
+| Allocations / reallocations | 2,889 / 48 | 2,107 / 48 | 3,628 / 188 | 3,244 / 192 |
+| Requested bytes with growth | 279,860 | 159,376 | 259,040 | 215,024 |
+| Peak live bytes | 30,080 | 26,328 | 115,656 | 110,308 |
+| Held / after drop, bytes | 21,655 / 1,040 | 21,643 / 1,040 | 113,312 / 0 | 108,192 / 0 |
+| Maximum process RSS, KiB | 19,668 | 19,536 | 19,100 | 18,940 |
+| Probe executable, bytes | 53,124,160 | 53,119,352 | 52,698,200 | 52,653,528 |
+
+After a warmup pair, seven alternating pairs of fresh processes gave
+a 12.4% lower median for pair checks and a 3.5% higher median for net
+inventories. Heap figures use one separate sequence relative to its
+starting balance. RSS can include launcher costs. Revisit grouping
+and validation on boards with larger power nets. These probes exclude
+file parsing time, mixed-net clearance and release binaries.
+
 ### HyperDRC stackup and via checks (16 December 2026)
 
 Keep the [readiness corrections](rustdoc-audit.md#hyperdrc-stackup-and-via-checks-16-december-2026).

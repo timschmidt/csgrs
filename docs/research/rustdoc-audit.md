@@ -47373,6 +47373,64 @@ Local evidence branch `rustdoc-stackup-vias-20261216` at
 `4e3c947a3cef841d8f6f63968057acecbb8cf0005d50e2198a888ead9a7438d5`). The record includes independent parent patches,
 the retained code patch, commands, probes and logs.
 
+## HyperDRC board pairs and net layers (16 December 2026)
+
+Reviewed `crates/hyperdrc/src/checks/board/pairs.rs` and
+`crates/hyperdrc/src/checks/board/net_layers.rs` in full, including
+grouping, private types and fallible consumers. Rechecked
+`crates/hyperdrc/src/checks/board/connectivity.rs` through its ground
+guard consumer. Partial review of crates/hyperdrc/src/checks/board.rs
+covered the seven extracted checks, their tests and fixtures, selection,
+re-exports, group reporting, the layer summary, net spacing and associated
+private helpers. Reviewed the naming and selection changes and suffix
+tests in `crates/hyperdrc/src/checks/differential.rs`. Partial review of
+crates/hyperdrc/src/checks/README.md covered these check descriptions.
+
+On `2dc285cb6`, 50 existing tests passed. Five new pair regressions
+failed. A unit gap at an undecidable equality could yield uncertainty
+and an unsupported excess warning together. Other failures involved
+unnecessary projection, loss of neighboring findings and shared denial.
+Three more failures on the intermediate pair patch showed similar
+losses for net inventories and a false pass for a failed ground source.
+The parent CLI reported a 0.25 mm gap under a 0.30 mm clearance only
+when the named track preceded the unnamed one.
+
+For P6, P8, P9, P19 and P30, an inferred pair now needs a strict nearest
+gap comparison to warn. One proved close witness suffices. An unresolved
+required query blocks the layer group. Inventory checks validate the
+sources of a balanced group without needing finite markers. Warning
+markers must all succeed. A valid ground zone anywhere in the selection
+suffices for the reference screen, which cannot certify electrical return.
+The spacing walk now lets the named source query an earlier unnamed
+neighbor. It preserves the previous named-first error and does not infer
+a shared net from absent labels.
+
+The retained tests cover 14 additional cases, including all suffixes,
+first-witness ties, repeated via entries, exact and preview callers,
+denial and retry. All 281 previous test functions in these files remain.
+The final library inventory found 67/67 non-derived declarations on
+the board module, 13/13 in connectivity, 11/11 in net layers, 17/17 in
+pairs and 21/21 in differential. Test mode found 83/83, 13/13, 11/11,
+17/17 and 26/26 respectively. Six derived members were counted separately
+per mode. Documented expanded tests increased from 58/281 to 98/295.
+The 197 remaining test gaps in this selection are in the board module.
+The whole HyperDRC test inventory remains partial at 1,548/2,088.
+
+Formatting, all-feature HyperDRC library and test Clippy, both Rustdoc
+builds with warnings denied, rendered page checks, three doctests,
+76 focused and 155 related library tests and 101 integration tests passed.
+The CLI preserved all ordered findings on 14 decided inputs. Both mixed
+net orders now reproduce the original named-first clearance error.
+These checks used the session waiver for full validation. See the
+[development measurements](feature-tradeoffs.md#hyperdrc-board-pairs-and-net-layers-16-december-2026)
+for scope and limits under P35–P37.
+
+Local evidence branch `rustdoc-board-pairs-20261216` at
+`f4c4602ce1b5dd7baa424d23b5c8b19c1418f127` retains `docs/evidence/2026-12-16-board-pairs`
+(48 files, 240,033 bytes, digest
+`0768d6228610f9862075eb5ab75ef269f2e5acdf4c9437ee4321bf5732717324`). It includes both failure patches, the final code patch,
+commands, probes, CLI outputs and logs.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47430,9 +47488,11 @@ Check malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
-unrecognized artwork. Check the separate board pair suffix parser.
-Review duplicate
-and skipped archive members, extraction limits, abrupt exit with archive
+unrecognized artwork. Check whether the different-net spacing and
+registration passes can retain unrelated results on failure. Verify the
+binary64 box expansion at extreme scales and the effect of the area filter
+on contained copper. Continue the embedded board test review.
+Review duplicate and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.
 Check direct native claim ID duplication and role subject names containing

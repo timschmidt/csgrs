@@ -9,7 +9,7 @@
 use super::drill::keepout::DiskReview;
 use super::minimum_bounding_dimension;
 use super::spatial::native_radius_upper;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use super::outline::{
     axis_aligned_outline_rect_with_grid, feature_bounds_inside_rect_margin_with_grid,
@@ -24,14 +24,46 @@ pub use connectivity::orphaned_zone_readiness;
 pub use connectivity::same_net_island_readiness;
 
 mod ipc;
+mod net_layers;
+/// Review via presence on multilayer signal nets.
+pub use net_layers::controlled_impedance_readiness;
+/// Review via redundancy on multilayer power nets.
+pub use net_layers::high_current_readiness;
+/// Look for a zone on each selected power net.
+pub use net_layers::power_plane_readiness;
+/// Review selected high-speed nets for board-wide ground-zone presence.
+pub use net_layers::reference_plane_readiness;
+mod pairs;
+/// Check inferred mate presence and layer agreement.
+pub use pairs::differential_pair_readiness;
+/// Review the nearest opposite-side gap per pair and layer.
+pub use pairs::differential_pair_spacing_readiness;
+/// Check inferred via counts and layer coverage.
+pub use pairs::differential_pair_via_symmetry_readiness;
 mod points;
-pub use points::{
-    chassis_stitching_readiness, chassis_stitching_readiness_with_grid,
-    connector_return_path_readiness, decoupling_proximity_readiness, edge_stitching_readiness,
-    edge_stitching_readiness_with_grid, power_via_array_readiness, return_path_readiness,
-};
+/// Check shield and chassis anchors for a nearby ground via.
+pub use points::chassis_stitching_readiness;
+/// Preserve the grid-taking entry point for native chassis center comparisons.
+pub use points::chassis_stitching_readiness_with_grid;
+/// Check connector candidates near the edge for same-layer ground.
+pub use points::connector_return_path_readiness;
+/// Check likely power pad and via centers for local same-layer ground.
+pub use points::decoupling_proximity_readiness;
+/// Review high-speed and RF features near the edge for ground stitching.
+pub use points::edge_stitching_readiness;
+/// Accept source-grid facts for the edge-band review.
+pub use points::edge_stitching_readiness_with_grid;
+/// Look for another distinct via center on the same power net.
+pub use points::power_via_array_readiness;
+/// Review high-speed transition vias for nearby ground stitching.
+pub use points::return_path_readiness;
 
-pub use ipc::{apply_ipc356_nets, ipc356_coverage, ipc356_drill_diameter};
+/// Stage net and missing diameter annotations from nearby IPC records.
+pub use ipc::apply_ipc356_nets;
+/// Check IPC point proximity to native copper centers.
+pub use ipc::ipc356_coverage;
+/// Compare supplied IPC diameters against nearby board drills.
+pub use ipc::ipc356_drill_diameter;
 
 use super::spatial::CopperSpatialIndex;
 use super::{difference_for_check, intersection_for_check, offset_for_check};
@@ -829,458 +861,46 @@ pub fn trace_junction_acid_trap_readiness(
     )
 }
 
-/// Run the `controlled_impedance_readiness` design-readiness check or report helper.
-/// Warn when likely high-speed nets change layers without a parsed via.
-///
-/// This is not an impedance solver. It is a release-readiness guard based on
-/// IPC-2221B's requirement to treat controlled routing and conductor geometry
-/// as explicit board-design constraints: when a high-speed net appears on
-/// multiple selected copper layers without a same-net via, the parser view is
-/// internally inconsistent and should be reviewed before relying on downstream
-/// field or stackup checks.
-pub fn controlled_impedance_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("controlled-impedance-readiness", &[&board.source], || {
-        let mut nets: BTreeMap<String, NetLayerUse> = BTreeMap::new();
-        let mut high_speed_features = 0usize;
-
-        for feature in selected_copper_features(board, selected_layers) {
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            if !looks_high_speed_net(net) {
-                continue;
-            }
-            high_speed_features += 1;
-
-            let entry = nets.entry(net.clone()).or_default();
-            entry.layers.insert(feature.layer.clone());
-            entry.locations.push(feature.try_location_f64()?);
-            if feature.kind == CopperKind::Via {
-                entry.has_via = true;
-            }
+/// Validate an inferred net or pair before accepting it. For a warning,
+/// require all source markers in the given order. A local failure replaces
+/// only that warning and identifies the failing layer. The enclosing board
+/// review owns the shared work and STRICT receipt.
+fn report_feature_group<'a>(
+    features: impl IntoIterator<Item = &'a CopperFeature>,
+    layers: BTreeSet<&str>,
+    check: &str,
+    message: Option<String>,
+    findings: &mut Vec<Violation>,
+) {
+    let features = features.into_iter();
+    let mut locations = if message.is_some() {
+        Vec::with_capacity(features.size_hint().0)
+    } else {
+        Vec::new()
+    };
+    for feature in features {
+        let result = if message.is_some() {
+            feature
+                .try_location_f64()
+                .map(|location| locations.push(location))
+        } else {
+            feature.region.ensure_exact_geometry(check)
+        };
+        if super::geometry_result_for_check(result, check, &[&feature.layer], findings).is_none() {
+            return;
         }
-
-        let net_count = nets.len();
-        let violations = nets
-            .into_iter()
-            .filter(|(_, usage)| usage.layers.len() > 1 && !usage.has_via)
-            .map(|(net, usage)| {
-                let layers = usage.layers.into_iter().collect::<Vec<_>>();
-                Violation::new(
-                    "controlled-impedance-readiness",
-                    Severity::Warning,
-                    layers.clone(),
-                    None,
-                    Vec::new(),
-                    usage.locations,
-                    Some(format!(
-                        "likely high-speed net {net} appears on {} copper layers without a parsed same-net via; confirm layer-change and return-path intent",
-                        layers.len()
-                    )),
-                )
-            })
-            .collect::<Vec<_>>();
-        log::trace!(
-            "controlled-impedance readiness: source={} high_speed_features={} high_speed_nets={} selected_layers={} violations={}",
-            board.source,
-            high_speed_features,
-            net_count,
-            selected_layers.len(),
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Warn when inferred differential-pair sides are missing or split by layer.
-///
-/// Pair membership is inferred from common suffixes, so the result is a
-/// readiness prompt rather than a formal constraint proof. Coupled pair
-/// structure is treated as explicit design intent; this check makes missing or
-/// layer-divergent inferred sides visible before release.
-pub fn differential_pair_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("differential-pair-readiness", &[&board.source], || {
-        let mut pairs: BTreeMap<String, DifferentialPairUse> = BTreeMap::new();
-        let mut inferred_features = 0usize;
-
-        for feature in selected_copper_features(board, selected_layers) {
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            let Some((pair, side)) = differential_pair_key(net) else {
-                continue;
-            };
-            inferred_features += 1;
-
-            let entry = pairs.entry(pair).or_default();
-            match side {
-                DifferentialSide::Positive => {
-                    entry.positive_layers.insert(feature.layer.clone());
-                    entry.positive_locations.push(feature.try_location_f64()?);
-                }
-                DifferentialSide::Negative => {
-                    entry.negative_layers.insert(feature.layer.clone());
-                    entry.negative_locations.push(feature.try_location_f64()?);
-                }
-            }
-        }
-
-        let pair_count = pairs.len();
-        let mut violations = Vec::new();
-        for (pair, usage) in pairs {
-            let has_positive = !usage.positive_layers.is_empty();
-            let has_negative = !usage.negative_layers.is_empty();
-            if !has_positive || !has_negative {
-                let mut layers = usage.positive_layers.clone();
-                layers.extend(usage.negative_layers.clone());
-                let mut locations = usage.positive_locations.clone();
-                locations.extend(usage.negative_locations.clone());
-                let missing = if has_positive { "negative" } else { "positive" };
-                violations.push(Violation::new(
-                    "differential-pair-readiness",
-                    Severity::Warning,
-                    layers.into_iter().collect(),
-                    None,
-                    Vec::new(),
-                    locations,
-                    Some(format!(
-                        "likely differential pair {pair} is missing its {missing} side on selected copper layers"
-                    )),
-                ));
-                continue;
-            }
-
-            if usage.positive_layers != usage.negative_layers {
-                let mut layers = usage.positive_layers.clone();
-                layers.extend(usage.negative_layers.clone());
-                let mut locations = usage.positive_locations;
-                locations.extend(usage.negative_locations);
-                violations.push(Violation::new(
-                    "differential-pair-readiness",
-                    Severity::Warning,
-                    layers.into_iter().collect(),
-                    None,
-                    Vec::new(),
-                    locations,
-                    Some(format!(
-                        "likely differential pair {pair} has positive and negative sides on different selected copper layers"
-                    )),
-                ));
-            }
-        }
-
-        log::trace!(
-            "differential-pair readiness: source={} inferred_features={} inferred_pairs={} selected_layers={} violations={}",
-            board.source,
-            inferred_features,
-            pair_count,
-            selected_layers.len(),
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Warn when inferred differential-pair sides are farther apart than expected.
-///
-/// This is a readiness heuristic over parsed copper, not a coupled-line field
-/// solver. Pair spacing is treated as explicit routing intent. Candidate
-/// positive/negative side matches use the shared copper spatial broad phase
-/// before exact boundary-distance
-/// checks. If no close candidate exists, the check falls back to exact nearest
-/// distance so true "too far apart" findings still include a measured gap.
-pub fn differential_pair_spacing_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    maximum_pair_gap: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "differential-pair-spacing-readiness",
-        &[&board.source],
-        || {
-            let mut pairs: BTreeMap<String, DifferentialPairFeatureUse<'_>> = BTreeMap::new();
-            let mut inferred_features = 0usize;
-
-            for feature in selected_copper_features(board, selected_layers) {
-                let Some(net) = &feature.net else {
-                    continue;
-                };
-                let Some((pair, side)) = differential_pair_key(net) else {
-                    continue;
-                };
-                inferred_features += 1;
-
-                let entry = pairs.entry(pair).or_default();
-                match side {
-                    DifferentialSide::Positive => entry.positive.push(feature),
-                    DifferentialSide::Negative => entry.negative.push(feature),
-                }
-            }
-
-            let pair_count = pairs.len();
-            let mut candidate_pairs = 0usize;
-            let mut exact_pairs = 0usize;
-            let mut violations = Vec::new();
-            let broad_phase_gap = native_radius_upper(maximum_pair_gap);
-            for (pair, usage) in pairs {
-                let mut layers = BTreeSet::new();
-                layers.extend(usage.positive.iter().map(|feature| feature.layer.clone()));
-                layers.extend(usage.negative.iter().map(|feature| feature.layer.clone()));
-
-                for layer in layers {
-                    let positives = usage
-                        .positive
-                        .iter()
-                        .copied()
-                        .filter(|feature| feature.layer == layer)
-                        .collect::<Vec<_>>();
-                    let negatives = usage
-                        .negative
-                        .iter()
-                        .copied()
-                        .filter(|feature| feature.layer == layer)
-                        .collect::<Vec<_>>();
-                    if positives.is_empty() || negatives.is_empty() {
-                        continue;
-                    }
-
-                    let negative_index = CopperSpatialIndex::new(&negatives, broad_phase_gap);
-                    let has_close_side = positives.iter().any(|positive| {
-                        negative_index
-                            .same_layer_near_feature(positive, broad_phase_gap)
-                            .into_iter()
-                            .any(|negative_index| {
-                                candidate_pairs += 1;
-                                exact_pairs += 1;
-                                crate::checks::boundaries_within_for_check(
-                                    &positive.region,
-                                    &negatives[negative_index].region,
-                                    maximum_pair_gap,
-                                    "differential-pair-spacing-readiness",
-                                    &[&layer],
-                                    &mut violations,
-                                ) == Some(true)
-                            })
-                    });
-                    if has_close_side {
-                        continue;
-                    }
-
-                    let nearest = crate::checks::geometry_result_for_check(
-                        crate::checks::distance::minimum_metric(
-                            positives
-                                .iter()
-                                .flat_map(|positive| {
-                                    negatives.iter().map(move |negative| (*positive, *negative))
-                                })
-                                .map(|(positive, negative)| {
-                                    exact_pairs += 1;
-                                    crate::checks::distance::region_boundary_distance(
-                                        &positive.region,
-                                        &negative.region,
-                                    )
-                                    .map(|gap| gap.map(|gap| ((positive, negative), gap)))
-                                }),
-                        ),
-                        "differential-pair-spacing-readiness",
-                        &[&layer],
-                        &mut violations,
-                    )
-                    .flatten();
-                    let Some(((positive, negative), gap)) = nearest else {
-                        continue;
-                    };
-                    let positive_location = positive.try_location_f64()?;
-                    let negative_location = negative.try_location_f64()?;
-
-                    violations.push(Violation::new(
-                    "differential-pair-spacing-readiness",
-                    Severity::Warning,
-                    vec![layer],
-                    None,
-                    Vec::new(),
-                    vec![positive_location, negative_location],
-                    Some(format!(
-                        "likely differential pair {pair} has nearest parsed pair-side spacing {gap:.6} above review threshold {maximum_pair_gap:.6}"
-                    )),
-                ));
-                }
-            }
-
-            log::trace!(
-                "differential-pair spacing readiness: source={} inferred_features={} inferred_pairs={} candidate_pairs={} exact_pairs={} selected_layers={} threshold={maximum_pair_gap:.6} violations={}",
-                board.source,
-                inferred_features,
-                pair_count,
-                candidate_pairs,
-                exact_pairs,
-                selected_layers.len(),
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
-}
-
-/// Warn when one side of a parsed differential pair has asymmetric via count or
-/// layer coverage relative to the opposite side.
-pub fn differential_pair_via_symmetry_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "differential-pair-via-symmetry-readiness",
-        &[&board.source],
-        || {
-            let mut pairs: BTreeMap<String, DifferentialPairViaUse> = BTreeMap::new();
-
-            for feature in selected_copper_features(board, selected_layers) {
-                let Some(net) = &feature.net else {
-                    continue;
-                };
-                let Some((pair, side)) = differential_pair_key(net) else {
-                    continue;
-                };
-                if feature.kind != CopperKind::Via {
-                    continue;
-                }
-
-                let entry = pairs.entry(pair).or_default();
-                match side {
-                    DifferentialSide::Positive => {
-                        entry.positive_via_count += 1;
-                        entry.positive_via_layers.insert(feature.layer.clone());
-                        entry
-                            .positive_via_locations
-                            .push(feature.try_location_f64()?);
-                    }
-                    DifferentialSide::Negative => {
-                        entry.negative_via_count += 1;
-                        entry.negative_via_layers.insert(feature.layer.clone());
-                        entry
-                            .negative_via_locations
-                            .push(feature.try_location_f64()?);
-                    }
-                }
-            }
-
-            let mut violations = Vec::new();
-            for (pair, usage) in pairs {
-                if usage.positive_via_count == 0 && usage.negative_via_count == 0 {
-                    continue;
-                }
-                if usage.positive_via_count == usage.negative_via_count
-                    && usage.positive_via_layers == usage.negative_via_layers
-                {
-                    continue;
-                }
-
-                let mut layers = usage.positive_via_layers.clone();
-                layers.extend(usage.negative_via_layers.clone());
-                let mut locations = usage.positive_via_locations;
-                locations.extend(usage.negative_via_locations);
-
-                let mismatch = if usage.positive_via_count != usage.negative_via_count {
-                    format!(
-                        "uneven via count {}:{}",
-                        usage.positive_via_count, usage.negative_via_count
-                    )
-                } else {
-                    "mismatched via layers".to_string()
-                };
-
-                violations.push(Violation::new(
-                    "differential-pair-via-symmetry-readiness",
-                    Severity::Warning,
-                    layers.into_iter().collect(),
-                    None,
-                    Vec::new(),
-                    locations,
-                    Some(format!(
-                        "differential pair {pair} has asymmetric via symmetry ({mismatch})"
-                    )),
-                ));
-            }
-
-            Ok(violations)
-        },
-    )
-}
-
-/// Warn when likely high-speed nets have no parsed ground-zone context.
-///
-/// IPC-2221B treats return-path and layer-stack planning as board-design
-/// constraints. This coarse check only verifies that at least one parsed ground
-/// zone exists on the selected copper set before higher-fidelity void and
-/// split-plane checks try to reason about coverage.
-pub fn reference_plane_readiness(board: &BoardModel, selected_layers: &[String]) -> Vec<Violation> {
-    crate::checks::run_geometry_check("reference-plane-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let has_ground_zone = features.iter().any(|feature| {
-            feature.kind == CopperKind::Zone && feature.net.as_deref().is_some_and(looks_ground_net)
-        });
-        if has_ground_zone {
-            log::trace!(
-                "reference-plane readiness: source={} features={} selected_layers={} has_ground_zone=true violations=0",
-                board.source,
-                features.len(),
-                selected_layers.len()
-            );
-            return Ok(Vec::new());
-        }
-
-        let mut nets: BTreeMap<String, NetLayerUse> = BTreeMap::new();
-        for feature in &features {
-            let feature = *feature;
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            if !looks_high_speed_net(net) {
-                continue;
-            }
-
-            let entry = nets.entry(net.clone()).or_default();
-            entry.layers.insert(feature.layer.clone());
-            entry.locations.push(feature.try_location_f64()?);
-        }
-
-        let high_speed_nets = nets.len();
-        let violations = nets
-            .into_iter()
-            .map(|(net, usage)| {
-                Violation::new(
-                    "reference-plane-readiness",
-                    Severity::Warning,
-                    usage.layers.into_iter().collect(),
-                    None,
-                    Vec::new(),
-                    usage.locations,
-                    Some(format!(
-                        "likely high-speed net {net} has no parsed ground zone on selected copper layers; review reference-plane and return-path continuity"
-                    )),
-                )
-            })
-            .collect::<Vec<_>>();
-        log::trace!(
-            "reference-plane readiness: source={} features={} high_speed_nets={} selected_layers={} has_ground_zone=false violations={}",
-            board.source,
-            features.len(),
-            high_speed_nets,
-            selected_layers.len(),
-            violations.len()
-        );
-
-        Ok(violations)
-    })
+    }
+    if let Some(message) = message {
+        findings.push(Violation::new(
+            check,
+            Severity::Warning,
+            layers.into_iter().map(str::to_owned).collect(),
+            None,
+            Vec::new(),
+            locations,
+            Some(message),
+        ));
+    }
 }
 
 /// Run the `reference_plane_void_readiness` design-readiness check or report helper.
@@ -1375,128 +995,6 @@ pub fn reference_plane_void_readiness(
             ground_features.len(),
             ground_index.bucket_count(),
             candidate_ground_zones,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Warn when likely high-current nets change layers with too few parsed vias.
-///
-/// IPC-2152 frames current carrying capacity as a design-specific board
-/// constraint. This check conservatively flags
-/// layer-changing likely power nets whose parsed same-net via count is below the
-/// redundancy threshold used by this readiness profile.
-pub fn high_current_readiness(board: &BoardModel, selected_layers: &[String]) -> Vec<Violation> {
-    crate::checks::run_geometry_check("high-current-readiness", &[&board.source], || {
-        let mut nets: BTreeMap<String, NetLayerUse> = BTreeMap::new();
-        let mut high_current_features = 0usize;
-
-        for feature in selected_copper_features(board, selected_layers) {
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            if !looks_high_current_net(net) {
-                continue;
-            }
-            high_current_features += 1;
-
-            let entry = nets.entry(net.clone()).or_default();
-            entry.layers.insert(feature.layer.clone());
-            entry.locations.push(feature.try_location_f64()?);
-            if feature.kind == CopperKind::Via {
-                entry.via_count += 1;
-            }
-        }
-
-        let net_count = nets.len();
-        let violations = nets
-            .into_iter()
-            .filter(|(_, usage)| usage.layers.len() > 1 && usage.via_count < 2)
-            .map(|(net, usage)| {
-                let layers = usage.layers.into_iter().collect::<Vec<_>>();
-                Violation::new(
-                    "high-current-readiness",
-                    Severity::Warning,
-                    layers.clone(),
-                    None,
-                    Vec::new(),
-                    usage.locations,
-                    Some(format!(
-                        "likely high-current net {net} changes across {} copper layers with only {} parsed same-net via(s); review via array and current-sharing intent",
-                        layers.len(),
-                        usage.via_count
-                    )),
-                )
-            })
-            .collect::<Vec<_>>();
-        log::trace!(
-            "high-current readiness: source={} high_current_features={} high_current_nets={} selected_layers={} violations={}",
-            board.source,
-            high_current_features,
-            net_count,
-            selected_layers.len(),
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Warn when likely high-current nets have no parsed same-net copper zone.
-///
-/// IPC-2152 frames current carrying capacity as a board-specific design
-/// decision rather than a simple trace-width constant. This readiness check is
-/// therefore conservative: it infers power intent from net names and asks for a
-/// parsed pour/plane/zone on each selected high-current net so reviewers can
-/// confirm current-spreading intent before release.
-pub fn power_plane_readiness(board: &BoardModel, selected_layers: &[String]) -> Vec<Violation> {
-    crate::checks::run_geometry_check("power-plane-readiness", &[&board.source], || {
-        let mut nets: BTreeMap<String, NetLayerUse> = BTreeMap::new();
-        let mut high_current_features = 0usize;
-
-        for feature in selected_copper_features(board, selected_layers) {
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            if !looks_high_current_net(net) {
-                continue;
-            }
-            high_current_features += 1;
-
-            let entry = nets.entry(net.clone()).or_default();
-            entry.layers.insert(feature.layer.clone());
-            entry.locations.push(feature.try_location_f64()?);
-            if feature.kind == CopperKind::Zone {
-                entry.has_zone = true;
-            }
-        }
-
-        let net_count = nets.len();
-        let violations = nets
-            .into_iter()
-            .filter(|(_, usage)| !usage.has_zone)
-            .map(|(net, usage)| {
-                Violation::new(
-                    "power-plane-readiness",
-                    Severity::Warning,
-                    usage.layers.into_iter().collect(),
-                    None,
-                    Vec::new(),
-                    usage.locations,
-                    Some(format!(
-                        "likely high-current net {net} has no parsed same-net copper zone on selected layers; review pour, plane, and current-spreading intent"
-                    )),
-                )
-            })
-            .collect::<Vec<_>>();
-        log::trace!(
-            "power-plane readiness: source={} high_current_features={} high_current_nets={} selected_layers={} violations={}",
-            board.source,
-            high_current_features,
-            net_count,
-            selected_layers.len(),
             violations.len()
         );
 
@@ -1883,85 +1381,6 @@ pub fn gold_finger_drill_keepout_readiness(
     findings
 }
 
-#[derive(Default)]
-struct NetLayerUse {
-    layers: BTreeSet<String>,
-    locations: Vec<[f64; 2]>,
-    has_via: bool,
-    via_count: usize,
-    has_zone: bool,
-}
-
-/// Polarity inferred from a trailing board net-name token.
-#[derive(Copy, Clone, Eq, PartialEq)]
-enum DifferentialSide {
-    /// DP, D+ or a delimited P suffix.
-    Positive,
-    /// DM, D- or a delimited N suffix.
-    Negative,
-}
-
-#[derive(Default)]
-struct DifferentialPairUse {
-    positive_layers: BTreeSet<String>,
-    negative_layers: BTreeSet<String>,
-    positive_locations: Vec<[f64; 2]>,
-    negative_locations: Vec<[f64; 2]>,
-}
-
-#[derive(Default)]
-struct DifferentialPairFeatureUse<'a> {
-    positive: Vec<&'a CopperFeature>,
-    negative: Vec<&'a CopperFeature>,
-}
-
-#[derive(Default)]
-struct DifferentialPairViaUse {
-    positive_via_count: usize,
-    negative_via_count: usize,
-    positive_via_layers: BTreeSet<String>,
-    negative_via_layers: BTreeSet<String>,
-    positive_via_locations: Vec<[f64; 2]>,
-    negative_via_locations: Vec<[f64; 2]>,
-}
-
-/// Trim and ASCII-fold a board net, then remove one supported polarity
-/// suffix and surrounding separators. Require a nonempty base. This
-/// naming heuristic does not establish that the opposite side exists.
-fn differential_pair_key(net: &str) -> Option<(String, DifferentialSide)> {
-    let normalized = net.trim().to_ascii_uppercase();
-    let patterns = [
-        ("_DP", DifferentialSide::Positive),
-        ("-DP", DifferentialSide::Positive),
-        (".DP", DifferentialSide::Positive),
-        ("_DM", DifferentialSide::Negative),
-        ("-DM", DifferentialSide::Negative),
-        (".DM", DifferentialSide::Negative),
-        ("D+", DifferentialSide::Positive),
-        ("D-", DifferentialSide::Negative),
-        ("_P", DifferentialSide::Positive),
-        ("-P", DifferentialSide::Positive),
-        (".P", DifferentialSide::Positive),
-        ("_N", DifferentialSide::Negative),
-        ("-N", DifferentialSide::Negative),
-        (".N", DifferentialSide::Negative),
-    ];
-
-    for (suffix, side) in patterns {
-        let Some(base) = normalized.strip_suffix(suffix) else {
-            continue;
-        };
-        let base = base
-            .trim_end_matches(['_', '-', '.', '/', ' '])
-            .trim_start_matches(['_', '-', '.', '/', ' ']);
-        if !base.is_empty() {
-            return Some((base.to_string(), side));
-        }
-    }
-
-    None
-}
-
 /// Match high-speed protocol or clock hints anywhere in the ASCII-folded name.
 pub(super) fn looks_high_speed_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
@@ -2060,14 +1479,22 @@ pub(super) fn looks_connector_edge_rate_net(net: &str) -> bool {
     looks_connector_net(net) || looks_high_speed_net(net) || looks_rf_or_antenna_net(net)
 }
 
+/// Exempt names suggesting either plated edge contacts or chassis bonding from pullback review.
 fn looks_edge_intent_net(net: &str) -> bool {
     looks_gold_finger_net(net) || looks_chassis_net(net)
 }
 
 /// Review selected same-layer KiCad copper for different-net spacing.
 ///
-/// A shared grid proposes candidates, and every surviving pair still runs the
-/// exact offset/intersection predicate below.
+/// For two named features, visit a pair once in board order and skip
+/// equal names. Screen an unassigned feature against each named neighbor,
+/// with the named feature first, regardless of input order. This is a
+/// conservative clearance rule. Unknown membership does not establish
+/// electrical isolation. Two unnamed features do not supply a net.
+/// The check tests intersection, then an
+/// inclusive boundary gap when no overlap shape survives the area filter.
+/// A failed required operation replaces this board's findings with one
+/// uncertainty.
 pub fn net_spacing(
     board: &BoardModel,
     clearance: &Scalar,
@@ -2092,11 +1519,13 @@ pub fn net_spacing(
                 continue;
             }
             for right_index in feature_index.same_layer_near_feature(left, broad_phase_clearance) {
-                if right_index <= left_index {
+                let right = features[right_index];
+                // Only named features can initiate a search. An earlier
+                // unnamed neighbor therefore has no reciprocal visit.
+                if right_index <= left_index && right.net.is_some() {
                     continue;
                 }
                 candidate_pairs += 1;
-                let right = features[right_index];
                 if left.net == right.net {
                     continue;
                 }
@@ -2133,6 +1562,10 @@ pub fn net_spacing(
     })
 }
 
+/// Review a same-layer candidate surviving the envelope filter. Emit an
+/// error with overlap shapes above the area filter or, if none survive,
+/// with both markers for a closed boundary-gap match. Return a blocking
+/// finding if required geometry or projection fails.
 fn collect_net_spacing_violation(
     left: &CopperFeature,
     right: &CopperFeature,
@@ -2211,6 +1644,9 @@ fn collect_net_spacing_violation(
     Ok(())
 }
 
+/// Compare both closed coordinate intervals after expanding the left box
+/// by a binary64 clearance. This filter uses ordinary floating arithmetic
+/// and cannot establish the native Euclidean distance.
 fn rects_within_clearance(left: &Rect<f64>, right: &Rect<f64>, clearance: f64) -> bool {
     left.min().x - clearance <= right.max().x
         && left.max().x + clearance >= right.min().x
@@ -2220,8 +1656,10 @@ fn rects_within_clearance(left: &Rect<f64>, right: &Rect<f64>, clearance: f64) -
 
 /// Review cross-layer copper proximity under fabrication registration tolerance.
 ///
-/// Like [`net_spacing`], a layer-aware spatial grid proposes cross-layer feature
-/// pairs, and the exact offset/intersection predicate makes the finding decision.
+/// Review all copper layers. Order each candidate by layer name, then
+/// test intersection and, when no overlap shape survives the area filter,
+/// an inclusive boundary gap. As with [`net_spacing`], a required failure
+/// replaces the batch with one uncertainty.
 pub fn registration_tolerance(
     board: &BoardModel,
     tolerance: &Scalar,
@@ -2300,6 +1738,10 @@ pub fn registration_tolerance(
     })
 }
 
+/// Review a cross-layer candidate in the caller's layer order. Prefer
+/// area-filtered overlap shapes. With none, warn on a boundary gap at most
+/// the tolerance and include both markers. Return a blocking finding on
+/// required geometry or marker failure.
 fn collect_registration_tolerance_violation(
     left: &CopperFeature,
     right: &CopperFeature,
@@ -2557,6 +1999,7 @@ pub(super) fn copper_contact(
     )
 }
 
+/// Test closed binary64 boxes for shared X and Y ranges, including tangency.
 fn rects_overlap(left: &Rect<f64>, right: &Rect<f64>) -> bool {
     left.min().x <= right.max().x
         && left.max().x >= right.min().x
@@ -2577,6 +2020,9 @@ pub(super) fn selected_copper_features<'a>(
         .collect()
 }
 
+/// Use the supplied binary64 clearance to expand the left region's box
+/// on each axis. Missing bounds retain the candidate. This test alone
+/// cannot certify native boundary separation.
 fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64) -> bool {
     let Some(left_bounds) = left.conservative_bounds() else {
         return true;
@@ -2594,6 +2040,8 @@ fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64
         && left_bounds.max().y + clearance >= right_bounds.min().y
 }
 
+/// Midpoint of the combined binary64 bounding box for a junction marker.
+/// An absent box gives no point. The midpoint can lie outside the overlap.
 fn multipolygon_center(multipolygon: &MultiPolygon<f64>) -> Option<[f64; 2]> {
     let bounds = multipolygon.bounding_rect()?;
     Some([
@@ -2602,6 +2050,11 @@ fn multipolygon_center(multipolygon: &MultiPolygon<f64>) -> Option<[f64; 2]> {
     ])
 }
 
+/// Measure the angle at the binary64 junction estimate between the two
+/// authored anchors. Convert the junction exactly as stored, clamp the
+/// cosine to the unit interval when comparisons decide, and return degrees.
+/// A detected zero arm gives zero. Failed conversions or arithmetic give
+/// no angle. This helper cannot report why a decision was unavailable.
 fn point_angle_degrees_scalar(
     previous: &[Scalar; 2],
     current: [f64; 2],
@@ -2630,7 +2083,10 @@ fn point_angle_degrees_scalar(
     (radians * crate::scalar::scalar("180") / Scalar::pi()).ok()
 }
 
-/// Run the `layer_names_csv` design-readiness check or report helper.
+/// Summarize counts by layer name and copper kind for CLI display.
+/// Sort by layer then kind and separate entries with a comma and space.
+/// Names appear verbatim, including embedded commas. No copper yields
+/// an empty string.
 pub fn layer_names_csv(board: &BoardModel) -> String {
     let mut counts = HashMap::new();
     for feature in &board.copper {
@@ -2649,6 +2105,7 @@ pub fn layer_names_csv(board: &BoardModel) -> String {
 }
 
 impl CopperKind {
+    /// Lowercase source-role label for the board layer summary.
     fn as_str(self) -> &'static str {
         match self {
             CopperKind::Pad => "pad",
@@ -2660,6 +2117,7 @@ impl CopperKind {
     }
 }
 
+/// Board and cross-check fixtures for copper, drills, outlines and process intent.
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
@@ -3512,6 +2970,32 @@ mod tests {
         );
     }
 
+    /// Include a named-to-unassigned unit gap once at equality in either
+    /// order. The named anchor comes first even when its source comes last.
+    #[test]
+    fn net_spacing_checks_unnamed_neighbors_in_both_orders() {
+        let named = copper_rect("P", CopperKind::Segment, "F.Cu", 0., 0., 1., 1.);
+        let mut other = copper_rect("P", CopperKind::Segment, "F.Cu", 2., 0., 3., 1.);
+        let review = |board: &BoardModel| net_spacing(board, &1.into(), &[], &0.into());
+        let mut board = board_with_copper(vec![named, other.clone()]);
+        assert!(review(&board).is_empty());
+        other.net = None;
+        board.copper[1] = other;
+        for _ in 0..2 {
+            let findings = review(&board);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].check, "different-net-spacing");
+            assert_eq!(findings[0].severity, crate::Severity::Error);
+            assert_eq!(findings[0].locations, [[0.5, 0.5], [2.5, 0.5]]);
+            assert!(net_spacing(&board, &0.into(), &[], &0.into()).is_empty());
+            assert!(net_spacing(&board, &1.into(), &["B.Cu".into()], &0.into()).is_empty());
+            board.copper.reverse();
+        }
+        board.copper[0].net = None;
+        assert!(review(&board).is_empty());
+    }
+
+    /// Report the overlap between two differently named front-layer pads.
     #[test]
     fn net_spacing_flags_close_different_nets() {
         let board = BoardModel {
@@ -4683,6 +4167,147 @@ mod tests {
         );
     }
 
+    /// Each name triggers the high-speed and power heuristics on two layers.
+    /// An unusable middle marker must not erase either neighbor's warning.
+    #[test]
+    fn board_net_layers_preserve_independent_findings() {
+        let mut board = board_with_copper(
+            ["C_CLK_VCC", "B_CLK_VCC", "A_CLK_VCC"]
+                .into_iter()
+                .flat_map(|net| {
+                    ["F.Cu", "B.Cu"]
+                        .map(|layer| copper_rect(net, CopperKind::Segment, layer, 0., 0., 1., 1.))
+                })
+                .collect(),
+        );
+        board.copper[2].location[1] = crate::scalar::scalar("1e400");
+        for (name, rows) in [
+            (
+                "controlled-impedance-readiness",
+                controlled_impedance_readiness(&board, &[]),
+            ),
+            (
+                "high-current-readiness",
+                high_current_readiness(&board, &[]),
+            ),
+            (
+                "reference-plane-readiness",
+                reference_plane_readiness(&board, &[]),
+            ),
+            ("power-plane-readiness", power_plane_readiness(&board, &[])),
+        ] {
+            assert_eq!(rows.len(), 3, "{name}: {rows:?}");
+            assert_eq!(rows[1].check, "geometry-uncertainty");
+            assert_eq!(rows[1].layers, ["F.Cu"]);
+            assert!(rows[1].locations.is_empty());
+            for (i, net) in [(0, "A_CLK_VCC"), (2, "C_CLK_VCC")] {
+                assert_eq!(rows[i].check, name);
+                assert!(rows[i].message.as_ref().unwrap().contains(net));
+                assert_eq!(rows[i].layers, ["B.Cu", "F.Cu"]);
+                assert_eq!(rows[i].locations, [[0.5, 0.5]; 2]);
+            }
+        }
+    }
+
+    /// A via on each layer and a same-net zone suffice for these three
+    /// screens even when no finite marker exists. Invalid geometry still blocks.
+    #[test]
+    fn board_net_layers_require_sources_but_only_project_warnings() {
+        let mut board = board_with_copper(vec![
+            copper_rect("CLK_VCC", CopperKind::Via, "F.Cu", 0., 0., 1., 1.),
+            copper_rect("CLK_VCC", CopperKind::Via, "B.Cu", 0., 0., 1., 1.),
+            copper_rect("CLK_VCC", CopperKind::Zone, "B.Cu", 0., 0., 3., 3.),
+        ]);
+        board.copper[0].location[0] = crate::scalar::scalar("1e400");
+        let review = |b: &BoardModel| {
+            [
+                controlled_impedance_readiness(b, &[]),
+                high_current_readiness(b, &[]),
+                power_plane_readiness(b, &[]),
+            ]
+        };
+        assert!(review(&board).iter().all(Vec::is_empty));
+        board.copper[1].region = board.copper[1]
+            .region
+            .clone()
+            .with_exact_construction_error("missing via");
+        for rows in review(&board) {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].check, "geometry-uncertainty");
+            assert_eq!(rows[0].layers, ["B.Cu"]);
+            assert!(rows[0].message.as_ref().unwrap().contains("missing via"));
+        }
+    }
+
+    /// A failed ground construction cannot justify skipping the reference
+    /// check. A second valid zone on another selected layer can.
+    #[test]
+    fn board_net_layers_need_a_valid_ground_witness() {
+        let ground = copper_rect("GND", CopperKind::Zone, "B.Cu", 0., 0., 2., 2.);
+        let mut failed = ground.clone();
+        failed.region = failed.region.with_exact_construction_error("missing zone");
+        let mut board = board_with_copper(vec![
+            copper_rect("USB_DP", CopperKind::Segment, "F.Cu", 0., 0., 1., 1.),
+            failed,
+        ]);
+        let rows = reference_plane_readiness(&board, &[]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert!(rows[0].message.as_ref().unwrap().contains("missing zone"));
+        board.copper.push(ground);
+        assert!(reference_plane_readiness(&board, &[]).is_empty());
+        let rows = reference_plane_readiness(&board, &["F.Cu".to_string()]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "reference-plane-readiness");
+    }
+
+    /// A failed work scope blocks all four screens before they can publish
+    /// cached counts or warnings. The same source remains usable on retry.
+    #[test]
+    fn board_net_layers_reject_denial_then_retry() {
+        let board = board_with_copper(
+            ["F.Cu", "B.Cu"]
+                .map(|layer| copper_rect("CLK_VCC", CopperKind::Pad, layer, 0., 0., 1., 1.))
+                .into(),
+        );
+        let review = || {
+            [
+                controlled_impedance_readiness(&board, &[]),
+                reference_plane_readiness(&board, &[]),
+                high_current_readiness(&board, &[]),
+                power_plane_readiness(&board, &[]),
+            ]
+        };
+        let before = review();
+        assert!(
+            before
+                .iter()
+                .all(|rows| rows.len() == 1 && rows[0].severity == crate::Severity::Warning)
+        );
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                for rows in review() {
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0].check, "geometry-uncertainty");
+                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                }
+            },
+        );
+        assert!(denied.result.is_err());
+        for (old, retry) in before.iter().zip(review()) {
+            assert_eq!(retry.len(), 1);
+            assert_eq!(old[0].evidence_id, retry[0].evidence_id);
+            assert_eq!(retry[0].severity, crate::Severity::Warning);
+            assert_eq!(retry[0].layers, ["B.Cu", "F.Cu"]);
+            assert_eq!(retry[0].locations, [[0.5, 0.5]; 2]);
+            assert_eq!(retry[0].message, old[0].message);
+        }
+    }
+
+    /// Report the two selected USB layers in lexical order when no via is present.
     #[test]
     fn controlled_impedance_readiness_reports_high_speed_net_layer_change_without_via() {
         let board = board_with_copper(vec![
@@ -4711,6 +4336,7 @@ mod tests {
         assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
     }
 
+    /// Ignore a multilayer GPIO and accept one same-net via for a clock transition.
     #[test]
     fn controlled_impedance_readiness_allows_low_speed_or_via_transitioned_nets() {
         let board = board_with_copper(vec![
@@ -4752,6 +4378,7 @@ mod tests {
         assert!(controlled_impedance_readiness(&board, &[]).is_empty());
     }
 
+    /// The PCIe signal changes layers only when both layers participate.
     #[test]
     fn controlled_impedance_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -4780,6 +4407,201 @@ mod tests {
         );
     }
 
+    /// Two unit squares have boundary separation one and distinct source anchors.
+    fn unit_pair(layer: &str) -> [CopperFeature; 2] {
+        [
+            copper_rect("USB_DP", CopperKind::Via, layer, 0., 0., 1., 1.),
+            copper_rect("USB_DM", CopperKind::Via, layer, 2., 0., 3., 1.),
+        ]
+    }
+
+    /// No marker is required to accept equal layer sets, via counts or closed gaps.
+    #[test]
+    fn differential_pair_balanced_needs_no_projection() {
+        let mut board = board_with_copper(unit_pair("F.Cu").into());
+        board.copper[0].location[0] = crate::scalar::scalar("1e400");
+        assert!(differential_pair_readiness(&board, &[]).is_empty());
+        assert!(differential_pair_via_symmetry_readiness(&board, &[]).is_empty());
+        assert!(differential_pair_spacing_readiness(&board, &[], &1.into()).is_empty());
+    }
+
+    /// A missing report anchor blocks only its own pair, in sorted pair order.
+    #[test]
+    fn differential_pair_mate_and_via_failures_stay_local() {
+        let mut board = board_with_copper(
+            ["Z_N", "B_P", "A_DP"]
+                .map(|name| copper_rect(name, CopperKind::Via, "F.Cu", 0., 0., 1., 1.))
+                .into(),
+        );
+        board.copper[1].location[0] = crate::scalar::scalar("1e400");
+        for (check, rows) in [
+            (
+                "differential-pair-readiness",
+                differential_pair_readiness(&board, &[]),
+            ),
+            (
+                "differential-pair-via-symmetry-readiness",
+                differential_pair_via_symmetry_readiness(&board, &[]),
+            ),
+        ] {
+            assert_eq!(rows.len(), 3, "{rows:?}");
+            assert_eq!(rows[0].check, check);
+            assert!(rows[0].message.as_ref().unwrap().contains("pair A "));
+            assert_eq!(rows[1].check, "geometry-uncertainty");
+            assert_eq!(rows[1].layers, ["F.Cu"]);
+            assert!(rows[1].locations.is_empty());
+            assert_eq!(rows[2].check, check);
+            assert!(rows[2].message.as_ref().unwrap().contains("pair Z "));
+        }
+    }
+
+    /// Keep warnings either side of a failed negative marker on the same pair.
+    #[test]
+    fn differential_pair_spacing_failure_is_layer_local() {
+        let mut board = board_with_copper(
+            ["B.Cu", "F.Cu", "In1.Cu"]
+                .into_iter()
+                .flat_map(unit_pair)
+                .collect(),
+        );
+        board.copper[3].location[1] = crate::scalar::scalar("1e400");
+        let rows = differential_pair_spacing_readiness(&board, &[], &0.into());
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[1].check, "geometry-uncertainty");
+        assert_eq!(rows[1].layers, ["F.Cu"]);
+        assert!(rows[1].locations.is_empty());
+        for (i, layer) in [(0, "B.Cu"), (2, "In1.Cu")] {
+            assert_eq!(rows[i].check, "differential-pair-spacing-readiness");
+            assert_eq!(rows[i].layers, [layer]);
+            assert_eq!(rows[i].locations, [[0.5, 0.5], [2.5, 0.5]]);
+        }
+    }
+
+    /// An unresolved comparison at equality cannot prove a loose pair, including in preview.
+    #[test]
+    fn differential_pair_spacing_needs_a_strict_excess() {
+        let board = board_with_copper(unit_pair("F.Cu").into());
+        let limit =
+            crate::Scalar::one() + crate::test_support::terminal_zero(crate::Scalar::zero());
+        assert_eq!(crate::scalar::compare(&crate::Scalar::one(), &limit), None);
+        let verify = || {
+            let rows = differential_pair_spacing_readiness(&board, &[], &limit);
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].check, "geometry-uncertainty");
+            assert_eq!(rows[0].layers, ["F.Cu"]);
+            assert!(differential_pair_spacing_readiness(&board, &[], &1.into()).is_empty());
+            let below = crate::scalar::scalar("0.999999999999999999");
+            let warnings = differential_pair_spacing_readiness(&board, &[], &below);
+            assert_eq!(warnings.len(), 1);
+            assert_eq!(warnings[0].check, "differential-pair-spacing-readiness");
+        };
+        verify();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+            .unwrap()
+            .evaluate(verify);
+    }
+
+    /// Shared work denial prevents publishing even a warm batch. A fresh attempt can succeed.
+    #[test]
+    fn differential_pair_denial_and_retry() {
+        let board = board_with_copper(unit_pair("F.Cu").into());
+        let review = || {
+            [
+                differential_pair_readiness(&board, &[]),
+                differential_pair_via_symmetry_readiness(&board, &[]),
+                differential_pair_spacing_readiness(&board, &[], &1.into()),
+            ]
+        };
+        assert!(review().iter().all(Vec::is_empty));
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                for rows in review() {
+                    assert_eq!(rows.len(), 1, "{rows:?}");
+                    assert_eq!(rows[0].check, "geometry-uncertainty");
+                    assert_eq!(rows[0].layers, ["test"]);
+                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                }
+            },
+        );
+        assert!(denied.result.is_err());
+        assert!(review().iter().all(Vec::is_empty));
+    }
+
+    /// A balanced layer set still needs valid sources. A failed construction
+    /// blocks only its own pair, including when measuring the nearest gap.
+    #[test]
+    fn differential_pair_invalid_geometry_stays_visible() {
+        let [positive, mut negative] = unit_pair("F.Cu");
+        negative.region = negative
+            .region
+            .with_exact_construction_error("invalid mate");
+        let mut copper = vec![positive, negative];
+        for mut feature in unit_pair("B.Cu") {
+            feature.net = feature.net.map(|net| net.replace("USB", "Z"));
+            copper.push(feature);
+        }
+        let board = board_with_copper(copper);
+        for rows in [
+            differential_pair_readiness(&board, &[]),
+            differential_pair_via_symmetry_readiness(&board, &[]),
+        ] {
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].check, "geometry-uncertainty");
+            assert_eq!(rows[0].layers, ["F.Cu"]);
+            assert!(rows[0].message.as_ref().unwrap().contains("invalid mate"));
+        }
+        let rows = differential_pair_spacing_readiness(&board, &[], &0.into());
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[0].layers, ["F.Cu"]);
+        assert_eq!(rows[1].check, "differential-pair-spacing-readiness");
+        assert_eq!(rows[1].layers, ["B.Cu"]);
+    }
+
+    /// Keep the first nearest witness on an exact tie. A distant marker that
+    /// cannot be projected does not participate in the requested warning.
+    #[test]
+    fn differential_pair_spacing_uses_the_first_nearest_witness() {
+        let [positive, negative] = unit_pair("F.Cu");
+        let mut far = copper_rect("USB_N", CopperKind::Zone, "F.Cu", 10., 0., 12., 1.);
+        far.location[1] = crate::scalar::scalar("1e400");
+        let tied = copper_rect("USB_N", CopperKind::Pad, "F.Cu", -2., 0., -1., 1.);
+        let board = board_with_copper(vec![far, negative, positive, tied]);
+        let rows = differential_pair_spacing_readiness(&board, &[], &0.into());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].check, "differential-pair-spacing-readiness");
+        assert_eq!(rows[0].locations, [[0.5, 0.5], [2.5, 0.5]]);
+        for limit in [1.into(), crate::scalar::scalar("1e400")] {
+            assert!(differential_pair_spacing_readiness(&board, &[], &limit).is_empty());
+        }
+    }
+
+    /// Layer coverage and total via count do not require matching per-layer counts.
+    #[test]
+    fn differential_pair_via_totals_retain_repeated_entries() {
+        let [p, n] = unit_pair("F.Cu");
+        let [q, m] = unit_pair("B.Cu");
+        let mut board = board_with_copper(vec![n, p.clone(), p.clone(), m.clone(), q, m]);
+        assert!(differential_pair_via_symmetry_readiness(&board, &[]).is_empty());
+        board.copper.push(p);
+        let rows = differential_pair_via_symmetry_readiness(&board, &[]);
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0]
+                .message
+                .as_ref()
+                .unwrap()
+                .contains("uneven via count 4:3")
+        );
+        assert_eq!(rows[0].layers, ["B.Cu", "F.Cu"]);
+        assert_eq!(&rows[0].locations[..4], &[[0.5, 0.5]; 4]);
+        assert_eq!(&rows[0].locations[4..], &[[2.5, 0.5]; 3]);
+    }
+
+    /// A lone USB D+ trace lacks its negative mate.
     #[test]
     fn differential_pair_readiness_reports_missing_mate() {
         let board = board_with_copper(vec![copper_line(
@@ -4802,6 +4624,7 @@ mod tests {
         );
     }
 
+    /// Collect the sorted layer names when two conductors occupy different layers.
     #[test]
     fn differential_pair_readiness_reports_layer_mismatch() {
         let board = board_with_copper(vec![
@@ -4830,6 +4653,7 @@ mod tests {
         assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
     }
 
+    /// Accept matching USB layer sets independently of coupling geometry.
     #[test]
     fn differential_pair_readiness_allows_matched_pair_on_same_layer() {
         let board = board_with_copper(vec![
@@ -4840,6 +4664,7 @@ mod tests {
         assert!(differential_pair_readiness(&board, &[]).is_empty());
     }
 
+    /// A lone back-layer conductor counts only when its layer is included.
     #[test]
     fn differential_pair_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
@@ -4858,6 +4683,7 @@ mod tests {
         );
     }
 
+    /// The 0.90 mm gap exceeds the 0.30 mm review limit.
     #[test]
     fn differential_pair_spacing_readiness_reports_loose_pair_gap() {
         let board = board_with_copper(vec![
@@ -4872,6 +4698,7 @@ mod tests {
         assert_eq!(violations[0].check, "differential-pair-spacing-readiness");
     }
 
+    /// A close USB match suffices even with unrelated copper on that layer.
     #[test]
     fn differential_pair_spacing_readiness_allows_close_or_unpaired_features() {
         let board = board_with_copper(vec![
@@ -4892,6 +4719,7 @@ mod tests {
         );
     }
 
+    /// One close pair must avoid the exhaustive nearest search among 1,600 remote traces.
     #[test]
     fn differential_pair_spacing_readiness_culls_large_passing_pair_fields() {
         let mut copper = vec![
@@ -4935,6 +4763,7 @@ mod tests {
         );
     }
 
+    /// Review the loose clock pair only when its back layer is selected.
     #[test]
     fn differential_pair_spacing_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -4975,6 +4804,7 @@ mod tests {
         );
     }
 
+    /// A single positive via remains unmatched despite traces on both sides.
     #[test]
     fn differential_pair_via_symmetry_readiness_reports_uneven_counts() {
         let board = board_with_copper(vec![
@@ -5010,6 +4840,7 @@ mod tests {
         );
     }
 
+    /// Equal via counts cannot hide different layer sets.
     #[test]
     fn differential_pair_via_symmetry_readiness_reports_layer_mismatch() {
         let board = board_with_copper(vec![
@@ -5022,6 +4853,7 @@ mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// Paired segments supply no entries to via symmetry review.
     #[test]
     fn differential_pair_via_symmetry_readiness_ignores_non_via_features() {
         let board = board_with_copper(vec![
@@ -5044,6 +4876,7 @@ mod tests {
         assert!(differential_pair_via_symmetry_readiness(&board, &[]).is_empty());
     }
 
+    /// Accept one via per side on the same layer, regardless of center separation.
     #[test]
     fn differential_pair_via_symmetry_readiness_allows_balanced_pair_via_layers() {
         let board = board_with_copper(vec![
@@ -5258,6 +5091,7 @@ mod tests {
         );
     }
 
+    /// A USB trace alone lacks the selected ground-zone witness.
     #[test]
     fn reference_plane_readiness_reports_high_speed_without_ground_zone() {
         let board = board_with_copper(vec![copper_line(
@@ -5274,6 +5108,7 @@ mod tests {
         assert_eq!(violations[0].check, "reference-plane-readiness");
     }
 
+    /// Recognize a front-layer GND zone for the clock screen.
     #[test]
     fn reference_plane_readiness_allows_ground_zone() {
         let board = board_with_copper(vec![
@@ -5284,6 +5119,7 @@ mod tests {
         assert!(reference_plane_readiness(&board, &[]).is_empty());
     }
 
+    /// Only the selected back-layer clock can require a ground zone here.
     #[test]
     fn reference_plane_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
@@ -5599,6 +5435,7 @@ mod tests {
         );
     }
 
+    /// One VBUS via leaves the two-layer power transition below the redundancy threshold.
     #[test]
     fn high_current_readiness_reports_power_net_layer_change_with_single_via() {
         let board = board_with_copper(vec![
@@ -5628,6 +5465,7 @@ mod tests {
         assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
     }
 
+    /// Skip GPIO and accept two selected vias on the same +5V net.
     #[test]
     fn high_current_readiness_allows_low_speed_or_redundant_via_nets() {
         let board = board_with_copper(vec![
@@ -5670,6 +5508,7 @@ mod tests {
         assert!(high_current_readiness(&board, &[]).is_empty());
     }
 
+    /// A power net seen on only one selected layer needs no transition review.
     #[test]
     fn high_current_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -5832,6 +5671,7 @@ mod tests {
         );
     }
 
+    /// A VBUS trace does not itself establish a same-net zone.
     #[test]
     fn power_plane_readiness_reports_power_net_without_zone() {
         let board = board_with_copper(vec![copper_line(
@@ -5848,6 +5688,7 @@ mod tests {
         assert_eq!(violations[0].check, "power-plane-readiness");
     }
 
+    /// Ignore GPIO and recognize the zone on the supply net.
     #[test]
     fn power_plane_readiness_allows_same_net_zone_or_low_current_net() {
         let board = board_with_copper(vec![
@@ -5858,6 +5699,7 @@ mod tests {
         assert!(power_plane_readiness(&board, &[]).is_empty());
     }
 
+    /// Only a selected 12V segment contributes to the missing-zone warning.
     #[test]
     fn power_plane_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
@@ -5876,6 +5718,7 @@ mod tests {
         );
     }
 
+    /// Find one missing supply zone within the time bound among 2,000 unrelated traces.
     #[test]
     fn power_plane_readiness_handles_large_sparse_power_fields() {
         let mut copper = (0..2_000)
@@ -10017,6 +9860,7 @@ mod tests {
         );
     }
 
+    /// Place a front-layer pad with a half-unit radius at the given anchor.
     fn feature(net: &str, location: [f64; 2]) -> CopperFeature {
         copper_disc(net, CopperKind::Pad, location, 0.5)
     }
@@ -10032,6 +9876,7 @@ mod tests {
         }
     }
 
+    /// Supply only the requested outline, with no copper, drills or panel features.
     fn board_with_outline(outline: Polygon<f64>) -> BoardModel {
         BoardModel {
             source: "test".to_string(),
@@ -10042,6 +9887,7 @@ mod tests {
         }
     }
 
+    /// Build the outline fixture from the supplied polygon list with outline metadata.
     fn region(polygons: Vec<Polygon<f64>>) -> PcbRegion {
         polygons_to_profile(
             polygons,
@@ -10065,6 +9911,7 @@ mod tests {
         )
     }
 
+    /// Traverse the axis-aligned rectangle clockwise to exercise reversed input winding.
     fn reversed_square(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Polygon<f64> {
         Polygon::new(
             LineString::from(vec![
@@ -10078,10 +9925,12 @@ mod tests {
         )
     }
 
+    /// Put a 32-sided disc fixture on front copper at the supplied anchor.
     fn copper_disc(net: &str, kind: CopperKind, location: [f64; 2], radius: f64) -> CopperFeature {
         copper_disc_on_layer(net, kind, "F.Cu", location, radius)
     }
 
+    /// Attach the sampled disc to a named net and layer while retaining the exact binary64 center.
     fn copper_disc_on_layer(
         net: &str,
         kind: CopperKind,
@@ -10106,6 +9955,7 @@ mod tests {
         }
     }
 
+    /// Model an unassigned fiducial pad with a 32-sided disc on the named layer.
     fn unnetted_copper_disc_on_layer(
         layer: &str,
         location: [f64; 2],
@@ -10192,6 +10042,7 @@ mod tests {
         }
     }
 
+    /// Place sixteen differently named pads on a four-by-four grid at half-unit pitch.
     fn dense_pad_cluster() -> Vec<CopperFeature> {
         let mut copper = Vec::new();
         for x in 0..4 {

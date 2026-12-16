@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC board pairs and net layers (2026-12-16)
+
+Public paths, check names and the inferred suffix grammar remain stable.
+Review stored baselines and waivers for these changes.
+
+- `different-net-spacing` now checks a named feature against nearby
+  unassigned copper even when the unnamed feature appears first. The
+  named marker comes first. Resolve the missing assignment before
+  interpreting such a clearance finding as an electrical conflict.
+- An inferred loose-pair warning requires a certified gap above the
+  configured limit. An unresolved comparison can block release even
+  when no excess warning appears.
+- A failed ground zone can no longer by itself satisfy the reference
+  screen. Review the failed source or supply another valid selected
+  ground zone. Presence alone cannot certify return-path continuity.
+- The inferred mate, via symmetry, gap and four net layer checks now
+  retain independent findings on marker failure. Passing inventory
+  checks need no finite marker. A shared budget denial rejects the
+  board check. Retry after providing enough work.
+- Trace consumers should use `pair_layers` for the inferred spacing
+  group count. Net inventory traces use `features` and `nets` for
+  the matching selected entries and distinct names.
+
 ## HyperDRC stackup and via checks (2026-12-16)
 
 The check names and configuration keys are unchanged. Review saved

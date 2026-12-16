@@ -1,7 +1,12 @@
 //! Differential-pair readiness checks.
 //!
-//! Pair names come from case-insensitive ASCII suffixes such as `_DP` and
-//! `_DM`. Select layers by exact name or pass an empty list for all layers.
+//! Inferred pairs share a nonempty name after trimming whitespace, folding
+//! ASCII case and removing one suffix. Recognize `D+` and `D-` directly.
+//! The `DP`/`DM` and `P`/`N` forms need a preceding `_`, `-` or `.`.
+//! Strip those separators, slashes and spaces from both ends of the base.
+//! Thus `/usb.dp` and `USB_D-` share the key `USB`. No schematic or
+//! configured pair assignment participates in this naming heuristic.
+//! Select layers by exact name or pass an empty list for all layers.
 //! Native measurements describe the retained copper. Pair membership and
 //! electrical suitability remain heuristics. Required geometric refusals,
 //! including exhausted shared work budgets, produce geometry uncertainty.
@@ -13,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::board::selected_copper_features;
 use super::spatial::NativeRegionSpatialIndex;
 use super::{geometry_result_for_check, geometry_uncertainty_violation};
 use crate::scalar::try_compare;
@@ -441,7 +447,7 @@ fn inferred_segments<'a>(
 
 /// Fold ASCII case and trim conventional separators. Reject an empty base
 /// after removing a DP/DM, D+/D- or P/N suffix recognized below.
-fn differential_pair_key(net: &str) -> Option<(String, DifferentialSide)> {
+pub(super) fn differential_pair_key(net: &str) -> Option<(String, DifferentialSide)> {
     let normalized = net.trim().to_ascii_uppercase();
     let patterns = [
         ("_DP", DifferentialSide::Positive),
@@ -475,18 +481,6 @@ fn differential_pair_key(net: &str) -> Option<(String, DifferentialSide)> {
     None
 }
 
-/// Select exact layer names in board order. An empty list includes all layers.
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
-        .iter()
-        .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
-        .collect()
-}
-
 /// Accept conventional ground names and shield or chassis substrings without netlist validation.
 fn looks_ground_net(net: &str) -> bool {
     let normalized = net.to_ascii_uppercase();
@@ -514,6 +508,28 @@ mod tests {
     use crate::LayerMetadata;
     use crate::geometry::{circle_polygon, line_polygon, polygons_to_profile};
     use crate::kicad::{BoardModel, CopperFeature, CopperKind};
+
+    /// Exercise every suffix, preserve non-ASCII base letters and reject
+    /// bare polarity tokens or names left empty after trimming separators.
+    #[test]
+    fn inferred_pair_suffixes_share_one_grammar() {
+        use crate::constraint_policy::DifferentialRole::{Negative, Positive};
+        for (role, suffixes) in [
+            (Positive, ["_dp", "-DP", ".Dp", "d+", "_p", "-P", ".P"]),
+            (Negative, ["_dm", "-DM", ".Dm", "d-", "_n", "-N", ".N"]),
+        ] {
+            for suffix in suffixes {
+                let net = format!(" /-._éTx/ {suffix} ");
+                assert_eq!(
+                    super::differential_pair_key(&net),
+                    Some(("éTX".to_string(), role))
+                );
+            }
+        }
+        for net in ["", "USBP", "USB/DM", "P", "D+", "_dm", "./_-N", "USB_D+_X"] {
+            assert_eq!(super::differential_pair_key(net), None, "{net}");
+        }
+    }
 
     /// Use binary-exact rectangles with a unit width delta and two units of skew.
     fn unequal_pair() -> BoardModel {

@@ -40,7 +40,9 @@ signoff. They should be deterministic, explainable, and conservative:
   KiCad, Excellon, and IPC-D-356 sources.
 - [`board.rs`](board.rs) contains checks that need richer board context:
   KiCad nets, pads, vias, panel graphics, Excellon drills, and
-  IPC-D-356 points.
+  IPC-D-356 points. [Net layer checks](board/net_layers.rs) review
+  transitions and zone presence. [Inferred pair checks](board/pairs.rs)
+  review mate presence, via symmetry and spacing.
 - [`safety.rs`](safety.rs) contains high-voltage edge, voltage-clearance, ESD
   protection, and TVS/ESD return-path checks.
 - [`mechanical.rs`](mechanical.rs) contains chassis and mounting-hole checks
@@ -421,6 +423,10 @@ panel features:
 proxy and emits trace counts for selected, measured, and violating copper.
 `copper-net-intent` reports copper left unnetted after KiCad parsing and any
 IPC-D-356 annotation pass, with trace counts after layer filtering.
+`different-net-spacing` also screens each unnamed feature against nearby
+named copper on the same layer, with the named feature first in either
+input order. Assign missing nets before interpreting these conservative
+findings. Two unnamed features alone do not trigger this spacing check.
 
 - `copper-width-readiness`
 - `copper-net-intent`
@@ -713,6 +719,19 @@ excursion and evidence that the service bound on that side permits it.
 An undecided scalar comparison produces `geometry-uncertainty`, identifying
 the affected field and layer when applicable.
 
+Inferred pairs use ASCII case folding. After trimming whitespace, remove
+a trailing `D+` or `D-`, or a `DP`, `DM`, `P` or `N` token preceded by
+`_`, `-` or `.`. Trim these separators, slashes and spaces from both ends
+of the remaining name and reject an empty result. For example, `/usb.dp`
+and `USB_D-` share the key `USB`. This convention can group unrelated
+nets. Explicit pair roles in net classes are independent.
+
+`differential-pair-readiness` compares the selected layer sets of both
+sides and warns about missing mates. `differential-pair-via-symmetry-readiness`
+compares those sets for vias only and checks total via entry counts.
+Repeated centers count separately. Matching totals can hide unequal
+counts on particular layers.
+
 `differential-pair-width-readiness` reports inferred differential segments below
 the width review threshold and compares the two side minima. Width means
 the shorter axis-aligned span. A failed measurement prevents a comparison
@@ -721,9 +740,11 @@ segments that are both narrower than the width review threshold and longer than
 the neck-down length limit. `differential-pair-skew-readiness` reports inferred
 differential pairs whose positive and negative sides have approximate parsed
 segment-length skew above the review threshold. `differential-pair-spacing-readiness`
-uses the shared copper spatial index to accept pair sides with a nearby
-opposite-side match before falling back to exact nearest-distance review for
-true loose-pair findings. `differential-pair-to-pair-spacing-readiness`
+reviews each pair and layer with both sides present. One native boundary
+gap at or below the limit suffices. The CLI uses four times `net_clearance`.
+The region index schedules close candidates. A loose-pair warning requires
+a measured nearest gap strictly above the limit. The fallback can inspect
+all opposite-side combinations. `differential-pair-to-pair-spacing-readiness`
 reports one warning per layer and pair of distinct inferred names when
 non-via boundary separation is at or below the review threshold. The native
 region index retains candidates with unknown bounds. A radius outside the
@@ -738,12 +759,21 @@ via centers use the same point-index broad phase before exact distance review.
 `differential-pair-return-readiness` reports likely differential-pair copper
 without nearby same-layer ground copper. Ground candidates use the shared copper
 spatial index before exact guard-distance review.
-`controlled-impedance-readiness`, `differential-pair-readiness`,
-`reference-plane-readiness`, and `high-current-readiness` emit trace summaries
-with parsed feature, inferred net/pair, selected-layer, and violation counts so
-large fixture runs can be triaged without dumping every candidate.
-`power-plane-readiness` and `high-current-neck-readiness` add the same style of
-high-current feature/net/measurement counts for power-intent triage.
+
+The layer checks infer likely high-speed and power nets from names.
+`controlled-impedance-readiness` flags a multilayer signal without a
+selected same-net via. It does not estimate impedance. A multilayer power
+net needs two selected via entries for `high-current-readiness`.
+`reference-plane-readiness` looks for a valid ground-zone entry anywhere
+in the selection. `power-plane-readiness` requires a zone on each power
+net. Neither proves plane coverage. The trace summaries report feature,
+net or pair, selected-layer and finding counts.
+
+These layer checks and the inferred mate, symmetry and spacing checks
+project markers only for warnings. A failed marker blocks that finding
+and preserves independent results. Shared work exhaustion blocks the
+whole check for the board.
+
 `power-via-array-readiness` reports isolated likely high-current vias; same-net
 via centers use a point spatial index before exact pitch review.
 `power-via-return-readiness` reports likely high-current vias whose same-layer

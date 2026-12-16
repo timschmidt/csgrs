@@ -1,10 +1,12 @@
 //! Same-layer material connectivity and local anchor evidence.
 
-use super::{DifferentialSide, copper_contact, differential_pair_key, selected_copper_features};
+use super::{copper_contact, selected_copper_features};
 use crate::checks::copper_pairs::{GuardCounts, NearbyCopper};
+use crate::checks::differential::differential_pair_key;
 use crate::checks::measurements::{any_match, bounds_center, report_point};
 use crate::checks::spatial::NativeRegionSpatialIndex;
 use crate::checks::{geometry_result_for_check, record_result, review_board, review_finding};
+use crate::constraint_policy::DifferentialRole as DifferentialSide;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::report::{Severity, Violation};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
