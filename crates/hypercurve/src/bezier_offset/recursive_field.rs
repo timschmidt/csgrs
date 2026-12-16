@@ -1906,7 +1906,7 @@ impl BezierRecursivePolynomialParameterAuthority2 {
                     let sign = policy.bounded_exact_predicate_pass(
                         || -> CurveResult<Classification<Option<RealSign>>> {
                             let Some((root, std::cmp::Ordering::Equal)) =
-                                parameter.coefficient_root_order(source, policy)?
+                                decided!(parameter.coefficient_root_order(source, policy)?, Ok)
                             else {
                                 return Ok(crate::policy::decided_after_work(None));
                             };
@@ -2650,6 +2650,7 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
     /// disjoint projected zero set certifies nonvanishing and permits further
     /// refinement until separation or work refusal. A root somewhere in the
     /// box leaves the selected value to the ordinary field sign predicate.
+    /// A work or storage refusal precludes that fallback.
     pub(super) fn certified_component_sign(
         &self,
         value: &RecursiveQuadraticValue,
@@ -2657,36 +2658,39 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         certificate: &BezierDenseSelectedCandidateBox2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
+        decided!(decided_after_work(()), Ok);
         let sources = evaluation.source_box(certificate).ok_or_else(|| {
             CurveError::Topology(
                 "a recursive chord/parallel component lost its selected source box".into(),
             )
         })?;
-        if let Some(sign) = value.sign_over_source_box(&sources) {
+        if let Some(sign) = decided!(decided_after_work(value.sign_over_source_box(&sources)), Ok) {
             return Ok(Classification::Decided(sign));
         }
-        if let Some(sign) =
-            value.sign_over_progressively_refined_source_box(&sources, 0..=64, true)?
-        {
+        let refined = value.sign_over_progressively_refined_source_box(&sources, 0..=64, true)?;
+        if let Some(sign) = decided!(decided_after_work(refined), Ok) {
             return Ok(Classification::Decided(sign));
         }
-        let Some(projection) = self.certified_component_projection(value, evaluation) else {
+        let projection = self.certified_component_projection(value, evaluation);
+        let Some(projection) = decided!(decided_after_work(projection), Ok) else {
             return value.sign(policy);
         };
-        let candidate = match BezierParameter2::from_algebraic_root_representation_unbounded(
+        let candidate = BezierParameter2::from_algebraic_root_representation_unbounded(
             &certificate.candidate,
             &CurveContext::STRICT,
-        )? {
-            Classification::Decided(candidate) => candidate,
-            Classification::Uncertain(_) => return value.sign(policy),
+        )?;
+        let Some(candidate) = decided!(optional_predicate(candidate), Ok) else {
+            return value.sign(policy);
         };
-        match projected_selected_dense_candidate_box_incidence(
+        let incidence = projected_selected_dense_candidate_box_incidence(
             &projection,
             &certificate.sources,
             &candidate,
             16,
             0,
-        ) {
+        );
+        match decided!(decided_after_work(incidence), Ok) {
             // Unlike the system enumerator, an arbitrary component did not
             // define the candidate's isolating polynomial. A transverse zero
             // somewhere in the candidate box therefore does not prove that
@@ -2698,7 +2702,9 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
                         "a nonzero recursive chord/parallel component lost its source box".into(),
                     )
                 })?;
-                Ok(value.sign_with_nonzero_certificate_over_source_box(&sources)?)
+                Ok(classification_after_work(
+                    value.sign_with_nonzero_certificate_over_source_box(&sources)?,
+                ))
             }
             None => value.sign(policy),
         }
@@ -4401,13 +4407,16 @@ impl BezierRecursiveProjectiveParameter2 {
     /// storage proves equality, and any residual overlap remains explicit for
     /// the authoritative geometric equality predicate. In particular this
     /// helper never consumes APPROXIMATE_512's terminal equality decision.
+    /// A denied scope blocks reuse of an existing identity or enclosure.
     pub(crate) fn cmp_by_native_refinement(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        use crate::policy::{classification_after_work, decided_after_work};
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
+        decided!(decided_after_work(()), Ok);
         decided!(policy.consume_retained_policy(self.data.policy), Ok);
         decided!(policy.consume_retained_policy(other.data.policy), Ok);
         if self == other {
@@ -4436,8 +4445,14 @@ impl BezierRecursiveProjectiveParameter2 {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32] {
-            let first = decided!(self.refined(refinement_steps, policy)?, Ok);
-            let second = decided!(other.refined(refinement_steps, policy)?, Ok);
+            let first = decided!(
+                classification_after_work(self.refined(refinement_steps, policy)?),
+                Ok
+            );
+            let second = decided!(
+                classification_after_work(other.refined(refinement_steps, policy)?),
+                Ok
+            );
             if compare_reals(&first.data.upper, &second.data.lower, &CurveContext::STRICT)
                 == Some(std::cmp::Ordering::Less)
             {
@@ -4580,13 +4595,19 @@ impl BezierRecursiveProjectiveParameter2 {
     /// Order two retained parameters. Shared selections, disjoint enclosures,
     /// projective differences and defining signs can settle overlapping roots
     /// locally. Remaining cases refine further and may require global projection.
+    /// Work or storage refusal ends the search, even for an optional proof.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        use crate::policy::{
+            classification_after_work, decided_after_work, optional_predicate,
+            optional_specialization,
+        };
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
+        decided!(decided_after_work(()), Ok);
         decided!(policy.consume_retained_policy(self.data.policy), Ok);
         decided!(policy.consume_retained_policy(other.data.policy), Ok);
         if self == other {
@@ -4661,10 +4682,15 @@ impl BezierRecursiveProjectiveParameter2 {
         // overlap merely declines this fast path and preserves the symbolic
         // equality fallback below.
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32] {
-            let first = self.refined(refinement_steps, policy)?;
-            let second = other.refined(refinement_steps, policy)?;
-            let (Classification::Decided(first), Classification::Decided(second)) = (first, second)
-            else {
+            let first = decided!(
+                optional_predicate(self.refined(refinement_steps, policy)?),
+                Ok
+            );
+            let second = decided!(
+                optional_predicate(other.refined(refinement_steps, policy)?),
+                Ok
+            );
+            let (Some(first), Some(second)) = (first, second) else {
                 break;
             };
             if compare_reals(&first.data.upper, &second.data.lower, &CurveContext::STRICT)
@@ -4691,62 +4717,42 @@ impl BezierRecursiveProjectiveParameter2 {
             }
         }
         if let (Some(first), Some(second)) = (self.projective_scalar(), other.projective_scalar()) {
-            if let Some(difference) =
-                first
-                    .numerator
-                    .multiply(&second.denominator)
-                    .and_then(|first_value| {
-                        second
-                            .numerator
-                            .multiply(&first.denominator)
-                            .and_then(|second_value| first_value.subtract(&second_value))
-                    })
-            {
-                let sign = match difference.sign(policy)? {
-                    decided @ Classification::Decided(_) => decided,
-                    Classification::Uncertain(_) => {
-                        difference.sign_with_projected_zero_fallback(policy)?
-                    }
+            // Each denominator is positive. Use the first available cross
+            // difference, preserving the field and the order of the products.
+            let local = first
+                .numerator
+                .multiply(&second.denominator)
+                .and_then(|left| {
+                    second
+                        .numerator
+                        .multiply(&first.denominator)
+                        .and_then(|right| left.subtract(&right))
+                });
+            let difference = if let Some(local) = decided!(decided_after_work(local), Ok) {
+                Some(local)
+            } else if let Some(joined) = decided!(
+                classification_after_work(projective_scalar_joined_projective_difference(
+                    first, second, policy
+                )?),
+                Ok
+            ) {
+                Some(joined)
+            } else {
+                decided!(
+                    optional_specialization(projective_scalar_merged_projective_difference(
+                        first, second, policy
+                    )?),
+                    Ok
+                )
+            };
+            if let Some(difference) = difference {
+                let sign = match decided!(optional_predicate(difference.sign(policy)?), Ok) {
+                    Some(sign) => Classification::Decided(sign),
+                    None => classification_after_work(
+                        difference.sign_with_projected_zero_fallback(policy)?,
+                    ),
                 };
-                return Ok(sign.map(|sign| match sign {
-                    RealSign::Negative => std::cmp::Ordering::Less,
-                    RealSign::Zero => std::cmp::Ordering::Equal,
-                    RealSign::Positive => std::cmp::Ordering::Greater,
-                }));
-            }
-            match projective_scalar_joined_projective_difference(first, second, policy)? {
-                Classification::Decided(Some(difference)) => {
-                    let sign = match difference.sign(policy)? {
-                        decided @ Classification::Decided(_) => decided,
-                        Classification::Uncertain(_) => {
-                            difference.sign_with_projected_zero_fallback(policy)?
-                        }
-                    };
-                    return Ok(sign.map(|sign| match sign {
-                        RealSign::Negative => std::cmp::Ordering::Less,
-                        RealSign::Zero => std::cmp::Ordering::Equal,
-                        RealSign::Positive => std::cmp::Ordering::Greater,
-                    }));
-                }
-                Classification::Decided(None) => {}
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            }
-            if let Classification::Decided(Some(difference)) =
-                projective_scalar_merged_projective_difference(first, second, policy)?
-            {
-                let sign = match difference.sign(policy)? {
-                    decided @ Classification::Decided(_) => decided,
-                    Classification::Uncertain(_) => {
-                        difference.sign_with_projected_zero_fallback(policy)?
-                    }
-                };
-                return Ok(sign.map(|sign| match sign {
-                    RealSign::Negative => std::cmp::Ordering::Less,
-                    RealSign::Zero => std::cmp::Ordering::Equal,
-                    RealSign::Positive => std::cmp::Ordering::Greater,
-                }));
+                return Ok(sign.map(crate::classify::sign_order));
             }
         }
         // Isolators that still overlap usually enclose equal values. One sign
@@ -4754,9 +4760,10 @@ impl BezierRecursiveProjectiveParameter2 {
         // exactly, before deep bisection or global promotion. The bounded
         // pass keeps an expensive sign from replacing the refinement below.
         for (first, second, reversed) in [(self, other, false), (other, self, true)] {
-            if let Some(order) = policy.bounded_exact_predicate_pass(|| {
+            let proof = policy.bounded_exact_predicate_pass(|| {
                 first.order_against_polynomial_root(second, policy)
-            })? {
+            })?;
+            if let Some(order) = decided!(proof, Ok) {
                 return Ok(Classification::Decided(if reversed {
                     order.reverse()
                 } else {
@@ -4765,8 +4772,14 @@ impl BezierRecursiveProjectiveParameter2 {
             }
         }
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let first = decided!(self.refined(refinement_steps, policy)?, Ok);
-            let second = decided!(other.refined(refinement_steps, policy)?, Ok);
+            let first = decided!(
+                classification_after_work(self.refined(refinement_steps, policy)?),
+                Ok
+            );
+            let second = decided!(
+                classification_after_work(other.refined(refinement_steps, policy)?),
+                Ok
+            );
             if compare_reals(&first.data.upper, &second.data.lower, &CurveContext::STRICT)
                 == Some(std::cmp::Ordering::Less)
             {
@@ -4800,49 +4813,61 @@ impl BezierRecursiveProjectiveParameter2 {
     /// `g`'s coefficient field where an existing tower join applies; neither
     /// value is projected to a global algebraic parameter. `None` means a
     /// precondition or a sign is unavailable and makes no claim about either
-    /// value.
+    /// value. A resource refusal remains an uncertain classification.
     pub(super) fn order_against_polynomial_root(
         &self,
         root: &Self,
         policy: &CurveContext,
-    ) -> CurveResult<Option<std::cmp::Ordering>> {
+    ) -> CurveResult<Classification<Option<std::cmp::Ordering>>> {
+        use crate::policy::{decided_after_work, optional_predicate};
         use std::cmp::Ordering;
+        decided!(decided_after_work(()), Ok);
         let Some(authority) = root.polynomial_authority() else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         let strict = policy.strict_counterpart();
-        let decided_order = |value: &Real| -> CurveResult<Option<Ordering>> {
-            Ok(match self.order_to_real(value, policy)? {
-                Classification::Decided(order) => Some(order),
-                Classification::Uncertain(_) => None,
-            })
+        let decided_order = |value: &Real| -> CurveResult<Classification<Option<Ordering>>> {
+            Ok(optional_predicate(self.order_to_real(value, policy)?))
         };
         if root.data.lower == root.data.upper {
             return decided_order(&root.data.lower);
         }
-        let (Classification::Decided(lower_sign), Classification::Decided(upper_sign)) = (
-            root.polynomial_endpoint_sign(0, &strict)?,
-            root.polynomial_endpoint_sign(1, &strict)?,
+        let (Some(lower_sign), Some(upper_sign)) = (
+            decided!(
+                optional_predicate(root.polynomial_endpoint_sign(0, &strict)?),
+                Ok
+            ),
+            decided!(
+                optional_predicate(root.polynomial_endpoint_sign(1, &strict)?),
+                Ok
+            ),
         ) else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         if !strict_signs_are_opposite(Some(lower_sign), Some(upper_sign)) {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         }
-        match decided_order(&root.data.lower)? {
-            Some(Ordering::Less | Ordering::Equal) => return Ok(Some(Ordering::Less)),
+        match decided!(decided_order(&root.data.lower)?, Ok) {
+            Some(Ordering::Less | Ordering::Equal) => {
+                return Ok(Classification::Decided(Some(Ordering::Less)));
+            }
             Some(Ordering::Greater) => {}
-            None => return Ok(None),
+            None => return Ok(Classification::Decided(None)),
         }
-        match decided_order(&root.data.upper)? {
-            Some(Ordering::Greater | Ordering::Equal) => return Ok(Some(Ordering::Greater)),
+        match decided!(decided_order(&root.data.upper)?, Ok) {
+            Some(Ordering::Greater | Ordering::Equal) => {
+                return Ok(Classification::Decided(Some(Ordering::Greater)));
+            }
             Some(Ordering::Less) => {}
-            None => return Ok(None),
+            None => return Ok(Classification::Decided(None)),
         }
-        let Classification::Decided(sign) =
-            self.recursive_polynomial_sign_joined(&authority.coefficients, policy)?
-        else {
-            return Ok(None);
+        let Some(sign) = decided!(
+            optional_predicate(
+                self.recursive_polynomial_sign_joined(&authority.coefficients, policy)?
+            ),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
@@ -4850,13 +4875,13 @@ impl BezierRecursiveProjectiveParameter2 {
             "recursive-projective-parameter-order",
             "retained-polynomial-root-sign",
         );
-        Ok(Some(if sign == RealSign::Zero {
+        Ok(Classification::Decided(Some(if sign == RealSign::Zero {
             Ordering::Equal
         } else if sign == lower_sign {
             Ordering::Less
         } else {
             Ordering::Greater
-        }))
+        })))
     }
 
     /// Orders this singleton against an existing coefficient-field root.
@@ -4864,49 +4889,59 @@ impl BezierRecursiveProjectiveParameter2 {
     /// bounds overlap. Within the interval, the defining polynomial has one
     /// simple root, so its sign at the generator decides order and equality.
     /// A declined certificate makes no claim about either value.
+    /// Work and storage refusals remain explicit even when the order is optional.
     pub(super) fn coefficient_root_order(
         &self,
         source: &AlgebraicRootRepresentation,
         policy: &CurveContext,
-    ) -> CurveResult<Option<(RecursiveQuadraticValue, std::cmp::Ordering)>> {
+    ) -> CurveResult<Classification<Option<(RecursiveQuadraticValue, std::cmp::Ordering)>>> {
+        use crate::policy::{decided_after_work, optional_predicate};
         self.validate_policy(policy)?;
+        decided!(decided_after_work(()), Ok);
         let Some(authority) = self.polynomial_authority() else {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         };
         if !source.is_valid() {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         }
         let Some(root) = authority.field.retained_root_value(source) else {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         };
         let strict = policy.strict_counterpart();
-        let lower_order = represented_order_to_real(source, &self.data.lower, &strict);
-        let upper_order = represented_order_to_real(source, &self.data.upper, &strict);
-        let order = if lower_order == Classification::Decided(std::cmp::Ordering::Less) {
+        let lower_order = decided!(
+            optional_predicate(represented_order_to_real(source, &self.data.lower, &strict)),
+            Ok
+        );
+        let upper_order = decided!(
+            optional_predicate(represented_order_to_real(source, &self.data.upper, &strict)),
+            Ok
+        );
+        let order = if lower_order == Some(std::cmp::Ordering::Less) {
             std::cmp::Ordering::Greater
-        } else if upper_order == Classification::Decided(std::cmp::Ordering::Greater) {
+        } else if upper_order == Some(std::cmp::Ordering::Greater) {
             std::cmp::Ordering::Less
         } else if matches!(
             lower_order,
-            Classification::Decided(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
+            Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
         ) && matches!(
             upper_order,
-            Classification::Decided(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
         ) {
             let Some(value) = authority.value_at_field_element(&authority.coefficients, &root)
             else {
-                return Ok(None);
+                return Ok(decided_after_work(None));
             };
-            let Classification::Decided(sign) = value.sign(&strict)? else {
-                return Ok(None);
+            let Some(sign) = decided!(optional_predicate(value.sign(&strict)?), Ok) else {
+                return Ok(decided_after_work(None));
             };
             if sign == RealSign::Zero {
                 std::cmp::Ordering::Equal
             } else {
-                let Classification::Decided(lower_sign) =
-                    self.polynomial_endpoint_sign(0, &strict)?
-                else {
-                    return Ok(None);
+                let Some(lower_sign) = decided!(
+                    optional_predicate(self.polynomial_endpoint_sign(0, &strict)?),
+                    Ok
+                ) else {
+                    return Ok(decided_after_work(None));
                 };
                 if sign == lower_sign {
                     std::cmp::Ordering::Greater
@@ -4915,7 +4950,7 @@ impl BezierRecursiveProjectiveParameter2 {
                 }
             }
         } else {
-            return Ok(None);
+            return Ok(decided_after_work(None));
         };
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
@@ -4927,7 +4962,7 @@ impl BezierRecursiveProjectiveParameter2 {
                 "retained-generator-order"
             },
         );
-        Ok(Some((root, order)))
+        Ok(decided_after_work(Some((root, order))))
     }
 
     /// Orders this value against a native algebraic root from the sign of
@@ -4939,56 +4974,60 @@ impl BezierRecursiveProjectiveParameter2 {
     /// value whose enclosure lies strictly inside that interval, the
     /// polynomial's sign then decides the order without promoting either
     /// value to a global algebraic parameter. `None` means the preconditions
-    /// or a bounded sign are unavailable.
+    /// or a bounded sign are unavailable. A resource refusal blocks promotion.
     fn order_by_simple_root_sign(
         &self,
         root: &BezierAlgebraicParameter2,
         policy: &CurveContext,
-    ) -> CurveResult<Option<std::cmp::Ordering>> {
+    ) -> CurveResult<Classification<Option<std::cmp::Ordering>>> {
         let strict = CurveContext::STRICT;
         let (lower, upper) = (root.interval().start(), root.interval().end());
         if compare_reals(lower, &self.data.lower, &strict) != Some(std::cmp::Ordering::Less)
             || compare_reals(&self.data.upper, upper, &strict) != Some(std::cmp::Ordering::Less)
         {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         }
         let polynomial = root.polynomial();
         let (Some(lower_sign), Some(upper_sign)) = (
             crate::classify::real_sign(&polynomial.evaluate(lower), &strict),
             crate::classify::real_sign(&polynomial.evaluate(upper), &strict),
         ) else {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         };
         if lower_sign == RealSign::Zero || upper_sign == RealSign::Zero || lower_sign == upper_sign
         {
-            return Ok(None);
+            return Ok(crate::policy::decided_after_work(None));
         }
         // This only competes with global promotion: a bounded pass keeps an
         // expensive complete tower sign from replacing a cheaper promotion.
-        let Classification::Decided(sign) = policy.bounded_exact_predicate_pass(|| {
+        let sign = policy.bounded_exact_predicate_pass(|| {
             self.polynomial_sign(polynomial.coefficients(), policy)
-        })?
-        else {
-            return Ok(None);
+        })?;
+        let Some(sign) = decided!(crate::policy::optional_predicate(sign), Ok) else {
+            return Ok(crate::policy::decided_after_work(None));
         };
-        Ok(Some(if sign == RealSign::Zero {
+        Ok(Classification::Decided(Some(if sign == RealSign::Zero {
             std::cmp::Ordering::Equal
         } else if sign == lower_sign {
             std::cmp::Ordering::Less
         } else {
             std::cmp::Ordering::Greater
-        }))
+        })))
     }
 
     /// Compare with an exact scalar or native selected root. Retained equality,
     /// a common field or isolator refinement can settle the order before
     /// projection. The decision inherits this parameter's construction policy.
+    /// A refused scope blocks equality reuse and publication. An exhausted
+    /// proof cannot authorize a terminal approximation.
     pub(crate) fn cmp_bezier_parameter(
         &self,
         other: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
         self.validate_policy(policy)?;
+        decided!(decided_after_work(()), Ok);
         decided!(policy.consume_retained_policy(self.data.policy), Ok);
         if let Some(value) = other.scalar() {
             return self.order_to_real(value, policy);
@@ -5016,8 +5055,10 @@ impl BezierRecursiveProjectiveParameter2 {
                 .denominator
                 .multiply(&root)
                 .and_then(|product| scalar.numerator.subtract(&product))
-                && let Classification::Decided(sign) =
-                    policy.strict_predicate_pass(|| difference.sign(policy))?
+                && let Some(sign) = decided!(
+                    optional_predicate(policy.strict_predicate_pass(|| difference.sign(policy))?),
+                    Ok
+                )
             {
                 // The positive projective denominator preserves order. This
                 // native root is already a generator of the formula's field;
@@ -5030,9 +5071,10 @@ impl BezierRecursiveProjectiveParameter2 {
                 }));
             }
         }
-        if let Some((_, order)) =
-            self.coefficient_root_order(&bezier_parameter_root_representation(other), policy)?
-        {
+        if let Some((_, order)) = decided!(
+            self.coefficient_root_order(&bezier_parameter_root_representation(other), policy)?,
+            Ok
+        ) {
             return Ok(Classification::Decided(order));
         }
         let BezierParameter2::Algebraic(selection) = other else {
@@ -5044,8 +5086,14 @@ impl BezierRecursiveProjectiveParameter2 {
         let mut is_other_root = false;
         let mut refinement_steps = 0_usize;
         loop {
-            selected = decided!(selected.refined(refinement_steps, policy)?, Ok);
-            let refined_native = native_refinement.refine_to(refinement_steps);
+            selected = decided!(
+                classification_after_work(selected.refined(refinement_steps, policy)?),
+                Ok
+            );
+            let refined_native = decided!(
+                decided_after_work(native_refinement.refine_to(refinement_steps)),
+                Ok
+            );
             let BezierParameter2::Algebraic(other) = refined_native else {
                 return selected.order_to_real(
                     refined_native
@@ -5128,7 +5176,8 @@ impl BezierRecursiveProjectiveParameter2 {
             }
             if refinement_steps == 15
                 && !is_other_root
-                && let Some(order) = selected.order_by_simple_root_sign(selection, policy)?
+                && let Some(order) =
+                    decided!(selected.order_by_simple_root_sign(selection, policy)?, Ok)
             {
                 return Ok(Classification::Decided(order));
             }
@@ -5147,6 +5196,10 @@ impl BezierRecursiveProjectiveParameter2 {
                         Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
                     }
                 })?;
+                let exact = classification_after_work(exact);
+                if exact.is_resource_failure() {
+                    return Ok(exact);
+                }
                 if let Classification::Decided(order) = exact {
                     if order == std::cmp::Ordering::Equal {
                         self.data.projection.retain_equal(selection);
@@ -6609,11 +6662,13 @@ pub(super) fn projective_scalar_joined_projective_difference(
 /// different dense base allocations (for example after an exact
 /// similarity). The merge imports each already-selected positive base
 /// root and extension; it does not choose a new algebraic sheet.
+/// Check the work scope before constructing the combined base.
 pub(super) fn projective_scalar_merged_projective_difference(
     scalar: &RecursiveQuadraticProjectiveScalar,
     other: &RecursiveQuadraticProjectiveScalar,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<RecursiveQuadraticValue>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let first_field = scalar.denominator.field();
     let second_field = other.denominator.field();
     let first = BezierRecursiveQuadraticProjectivePoint2 {

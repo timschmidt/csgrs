@@ -47982,6 +47982,97 @@ includes the slower intermediate result. Local evidence branch
 `docs/evidence/2026-12-16-artifact-review` (43 files, 690,839 bytes,
 digest `d58bc1684bf90e93dbfb3aca3d6c74d4cbc37a6f9a232b30d06ba218ba4c4d7f`) with commands, logs, patches and probes.
 
+## Hypercurve parameter order and retained contact domains (16 December 2026)
+
+Completed the source review of `crates/hypercurve/src/curve_parameter_component.rs`.
+Checked all compact maps, inverse poles, endpoint ownership, fixed and free
+axes, correspondence transport, operand reversal, finite retention and tests.
+Traced chart preparation and clipping in
+`crates/hypercurve/src/bezier_offset/parallel_components.rs` and selection in
+`crates/hypercurve/src/curve_fillet.rs`. The finite owner uses increasing
+source order even on a descending range. A correspondence's inclusion
+instead follows its stored traversal. A singleton intersection yields no
+free interval. The selector handles isolated contacts separately.
+
+Reviewed the affected comparison and candidate replay paths in
+`crates/hypercurve/src/bezier_offset/recursive_field.rs` and their witnesses
+in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Both reviews
+remain partial. Traced the public comparison through
+`crates/hypercurve/src/bezier_split.rs` and
+`crates/hypercurve/src/selected_scalar.rs`. Checked the field merger in
+`crates/hypercurve/src/bezier_offset/recursive_quadratic.rs` and the
+certified component sign callback used by
+`crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs`.
+
+### Resource refusals and exact retry
+
+For P6, P8–P11, P14–P20 and P35–P37, three added cases failed on
+`b8e1b7cc2`. A fourth new case confirmed half-open finite ownership
+with and without a coincident barrier on both ray directions. Strengthening
+the existing quartic test exposed another refusal lost on a warm cache hit.
+
+- The positive roots of 2x² = 1 and 8y² = 1 satisfy x = 2y. Cancellation
+  still let shared storage prove equality and the field merger return an
+  ordinary absence. The distinct-field public call already blocked on
+  this fixture. Now the native and public identity paths and the merge
+  itself stop on denial. A live zero-unit scope still proves equality.
+  Both operand orders retry with certified equality and no global projection.
+- On the left parallel at distance 1/4 of (4t − 2, 2(2t − 1)²), t = 1/2
+  has positive speed and hits y = 1/4. The box returned a positive sign
+  after a refused refinement. Retry checks both positivity and zero
+  incidence. Optional box, projected-zero, field and defining-polynomial
+  proofs now distinguish resource failures from ordinary declines.
+- A free product returned `NeedsConstraint` after a denied promotion.
+  Selection now reports exhaustion first. A clean retry still requires
+  constraints. This distinction reaches the fillet selector.
+- The quartic comparison now checks the inner classification on cold
+  failure and after warming. It keeps the original charge, cache,
+  certainty and zero-unit warm replay assertions. Tests exercise both
+  predicate policies. These checks preserve existing work limits and
+  do not bound total time, memory or every field operation.
+
+### Evidence
+
+Private all-feature Rustdoc JSON for the component module went from
+7/44 to 44/44 documented authored items, with 46/46 under test
+configuration. Ten derived Clone and Debug methods are separate.
+The expanded harness has comments on all six component tests and all
+six touched conversion tests. Across the Hypercurve library 982 of
+2,218 expanded test functions have comments. The inventory does not
+establish whole-crate review.
+
+Passed 91 focused all-feature library tests, 21 public curve integration
+tests, three open-path replay tests, two ellipse stroke resource checks and 12
+default-feature library tests. Fresh processes checked both inverse
+locations and deterministic native re-export of the generated NURBS
+fillet under strict and approximate policies. The separate release matrix
+passed both fixtures within their 900 s deadlines (743.29 s strict and
+746.96 s with the approximate policy requested). The clean parent strict
+control took 745.35 s. Single runs establish completion only.
+Formatting, warning-denied all-feature library and test Clippy, private
+Rustdoc and rendered-page checks passed. Full workflow replay was waived.
+The ignored independent-source control H09 was run separately on both
+revisions. It still returns `Uncertain(Unsupported)` for the zero-sign
+query with a foreign coefficient source. The two-sided polynomial join
+remains open under `crates/hypercurve/FUTURE_WORK.md`.
+
+The retained polynomial comparison corpus matched all 136 dispatch rows
+across the two policies. Each policy recorded two separations by
+refinement and 14 defining signs. The rebuilt-field, warm quartic and
+chord/parallel probe matched another 118 rows. Seven alternating pairs
+of Linux development processes on a Xeon E5-2680 v2 measured three
+completed sequences per sample after warmup and tracing. Medians were
+2.632 s before and 2.611 s after. Both used 1,915,291 allocation or
+reallocation calls requesting 112,434,149 bytes per sample. Instrumented
+test executables grew from 99,968,920 to 100,063,408 bytes. These figures
+cover the probes only. They do not measure peak memory or shipped size.
+
+Local evidence branch `rustdoc-curve-parameter-order-20261216` at
+`96ad0dcf284634c883ceaa291e6840484898cbe3` retains `docs/evidence/2026-12-16-curve-parameter-order`
+(45 files, 309,254 bytes, digest `7040c4ff896862192def83046e1c72a56eba3c7e1d5facedee668a09b7309646`).
+It contains the failing and final patches, compiler inventory summaries, commands,
+test logs, paired measurements and dispatch snapshots.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48211,7 +48302,10 @@ circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and 
 the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
-observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Trace the optional component projection and projective difference fallbacks in Hypercurve parameter comparison, including a refusal before the merged-field fallback. Follow other consumers
+observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Continue with mixed selected-fiber and recursive parameter order. Check refusal
+during projection replay and opposite-direction comparison. For K06, verify
+the agreement deadline across both general phases, certainty observation
+and validation of each timed result before using it as cost evidence. Follow other consumers
 of PCB geometry as their owning modules are audited. Review the other interactive demo
 entry points and their handling of startup, projection and context loss.
 

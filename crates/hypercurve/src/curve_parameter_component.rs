@@ -6,13 +6,21 @@
 
 use super::*;
 
+/// A positive-length interval in increasing compact parameter order.
+/// Both bounds retain their comparison authority, including selected roots.
 #[derive(Clone, Debug)]
 pub(super) struct ComponentParameterInterval2 {
+    /// Lower and upper cuts before endpoint exclusions.
     pub(super) range: CurveParameterRange2,
+    /// Whether the lower and upper cuts belong to this interval, respectively.
     pub(super) inclusion: [bool; 2],
 }
 
 impl ComponentParameterInterval2 {
+    /// Clip a selector cell to the part of the chart that owns it. Both inputs
+    /// must admit a shared endpoint for it to survive. A singleton supplies no
+    /// free interval and returns `None`, as do disjoint inputs. The selector
+    /// checks isolated events separately. An undecided order propagates.
     pub(super) fn intersection(
         &self,
         other: &Self,
@@ -61,6 +69,8 @@ impl ComponentParameterInterval2 {
         }
     }
 
+    /// Test the lower cut first and then the upper cut if needed. An undecided
+    /// comparison stops membership testing before the next cut.
     pub(super) fn contains(
         &self,
         parameter: &CurveParameter2,
@@ -85,11 +95,19 @@ impl ComponentParameterInterval2 {
     }
 }
 
+/// A compact coordinate `u` maps to a source parameter by `(a + bu)/(c + du)`.
+/// The chart retains the original finite owner when an incident ray could
+/// otherwise publish the same contact twice.
 #[derive(Clone, Debug)]
 pub(super) struct ComponentParameterChart2 {
+    /// Coefficients `[a, b]`. The incident map has anchor `a` and `b = ±1 − a`.
     numerator: [Real; 2],
+    /// Coefficients `[c, d]` for one on finite charts and `1 − u` on a ray.
     denominator: [Real; 2],
+    /// Compact bounds before subtracting the finite owner's share.
     interval: ComponentParameterInterval2,
+    /// For rays, the source range, inclusion in increasing source order and
+    /// direction of travel from the anchor. Finite charts have no prior owner.
     finite_owner: Option<(
         CurveParameterRange2,
         [bool; 2],
@@ -98,6 +116,9 @@ pub(super) struct ComponentParameterChart2 {
 }
 
 impl ComponentParameterChart2 {
+    /// Copy the certified map and compact bounds out of the discovery query.
+    /// Finite charts inherit endpoint ownership. Rays exclude the anchor and
+    /// the first barrier or infinity. A failed bound conversion propagates.
     pub(super) fn retain(
         chart: ParameterComponentChart2<'_>,
         policy: &CurveContext,
@@ -147,7 +168,10 @@ impl ComponentParameterChart2 {
     }
 
     /// Partitions the compact chart after subtracting its finite owner.
-    /// Each cut keeps exactly the complement of that owner's endpoint inclusion.
+    /// Each interior cut keeps the complement of the owner's inclusion.
+    /// The anchor and barrier stay open even when a cut is clamped to them.
+    /// Only positive-length cells survive. A pole on the certified ray or
+    /// inverted cut is an error. Uncertain order prevents a partial result.
     pub(super) fn owned_intervals(
         &self,
         policy: &CurveContext,
@@ -246,6 +270,9 @@ impl ComponentParameterChart2 {
         Ok(Classification::Decided(intervals))
     }
 
+    /// Apply a forward or inverse map without imposing unit bounds. Keep the
+    /// input on identity maps. Return `None` only for a proved pole. Unresolved
+    /// denominator signs and unavailable parameter transports propagate.
     fn image(
         parameter: &CurveParameter2,
         numerator: &[Real; 2],
@@ -270,6 +297,10 @@ impl ComponentParameterChart2 {
             .map(Some))
     }
 
+    /// Recover an owned compact coordinate from a source parameter. A finite
+    /// owner takes precedence over a ray. A pole of the inverse map, an open
+    /// endpoint or an out-of-range value gives `None`. An unresolved comparison
+    /// or transport propagates to the caller.
     pub(super) fn local_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -299,6 +330,8 @@ impl ComponentParameterChart2 {
     }
 }
 
+/// Retain both maps in solver order for sharing across selected cells.
+/// Failure or uncertainty on either axis prevents publishing the pair.
 pub(super) fn retain_component_charts(
     charts: [ParameterComponentChart2<'_>; 2],
     policy: &CurveContext,
@@ -320,10 +353,15 @@ pub(super) fn retain_component_charts(
 /// fixed parameters or complete interval axes, including point-image families.
 #[derive(Clone, Debug)]
 pub(crate) struct CurveParameterComponent2 {
+    /// Maps from the solver's compact axes to the two original supports.
     charts: Arc<[ComponentParameterChart2; 2]>,
+    /// Owned cells in solver order after clipping against the chart domains.
     intervals: [ComponentParameterInterval2; 2],
+    /// Relation or fixed coordinates inside the two cells.
     locus: ComponentParameterLocus2,
+    /// Whether external operand order reverses the solver's axis order.
     swapped: bool,
+    /// Common point certified for every pair, when supplied by the kernel.
     point_image: Option<CurvePoint2>,
 }
 
@@ -331,22 +369,40 @@ pub(crate) struct CurveParameterComponent2 {
 /// The last case is an input requirement, never evidence of no solution.
 #[derive(Clone, Debug)]
 pub(crate) enum CurveParameterComponentSelection2 {
+    /// The constraints exclude every pair on this component.
     Empty,
-    Selected([CurveParameter2; 2]),
+    /// Exactly one admissible pair remains.
+    Selected(
+        /// Source parameters in the caller's operand order.
+        [CurveParameter2; 2],
+    ),
+    /// A correspondence or a free product axis still needs a contact.
     NeedsConstraint,
 }
 
+/// Compact parameter pairs before any operand swap. A correspondence
+/// couples the two axes, while a product constrains each independently.
 #[derive(Clone, Debug)]
 enum ComponentParameterLocus2 {
+    /// One selected branch with transport in either direction.
     Correspondence {
+        /// Exact map with the overlap's original selection evidence.
         source: crate::curve_intersection::CurveOverlapCorrespondence2,
+        /// Certified first-axis domain in the map's stored traversal order.
         range: CurveParameterRange2,
+        /// Inclusion at the stored start and end, even for reversed traversal.
         inclusion: [bool; 2],
     },
-    Product([Option<CurveParameter2>; 2]),
+    /// One or both axes vary independently within their owned cells.
+    Product(
+        /// A fixed compact coordinate for each constrained axis and `None` for each free one.
+        [Option<CurveParameter2>; 2],
+    ),
 }
 
 impl CurveParameterComponent2 {
+    /// Bind an existing overlap map to its first-axis traversal and owned cells.
+    /// The caller supplies the certified relation in the charts' axis order.
     pub(super) fn correspondence(
         source: crate::curve_intersection::CurveOverlapCorrespondence2,
         range: CurveParameterRange2,
@@ -367,6 +423,8 @@ impl CurveParameterComponent2 {
         }
     }
 
+    /// Retain the implicit solver's branch, first range and endpoint flags
+    /// together so inverse selection can reuse its fiber evidence.
     pub(super) fn implicit(
         source: BezierParameterComponentOverlap2,
         charts: Arc<[ComponentParameterChart2; 2]>,
@@ -387,6 +445,9 @@ impl CurveParameterComponent2 {
         )
     }
 
+    /// Bind fixed compact coordinates to independently varying intervals.
+    /// At least one coordinate must remain free. A fully specified pair is
+    /// an isolated contact and belongs in the caller's event list.
     pub(super) fn product(
         fixed: [Option<CurveParameter2>; 2],
         charts: Arc<[ComponentParameterChart2; 2]>,
@@ -402,17 +463,21 @@ impl CurveParameterComponent2 {
         }
     }
 
+    /// Attach the kernel's proof that every parameter pair maps to one point.
     pub(super) fn with_point_image(mut self, point: CurvePoint2) -> Self {
         self.point_image = Some(point);
         self
     }
 
+    /// Borrow a known constant image. Absence makes no claim about variation.
     pub(crate) fn point_image(&self) -> Option<&CurvePoint2> {
         self.point_image.as_ref()
     }
 
     /// Returns the original finite chart that selects this axis's source
     /// frame, and whether the component uses its incident extension.
+    /// Axis 0 or 1 follows external operand order. An unresolved transport
+    /// propagates and a pole at a finite boundary is a topology error.
     pub(crate) fn source_chart_range(
         &self,
         axis: usize,
@@ -453,11 +518,14 @@ impl CurveParameterComponent2 {
         )))
     }
 
+    /// Exchange external operand roles without rebuilding the stored maps.
     pub(super) fn swapped(mut self) -> Self {
         self.swapped = !self.swapped;
         self
     }
 
+    /// Check two supplied source coordinates against ownership and the retained
+    /// relation. A failed comparison propagates without excluding the pair.
     pub(crate) fn contains_pair(
         &self,
         first: &CurveParameter2,
@@ -476,6 +544,7 @@ impl CurveParameterComponent2 {
     }
 
     /// Selects a pair using zero, one or two exact source-chart constraints.
+    /// A refused work scope blocks selection even without constraints.
     /// A correspondence determines its opposite contact without reconstructing
     /// a Cartesian point. A product must have every free axis constrained.
     pub(crate) fn constrain(
@@ -484,6 +553,7 @@ impl CurveParameterComponent2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveParameterComponentSelection2>> {
         use CurveParameterComponentSelection2::{Empty, NeedsConstraint, Selected};
+        decided!(crate::policy::decided_after_work(()), Ok);
         if self.swapped {
             constraints.swap(0, 1);
         }
@@ -665,6 +735,11 @@ impl CurveParameterComponent2 {
 
 /// Retains an already-complete finite kernel result without discarding its
 /// source maps, selected component evidence or constant point-image identity.
+/// The input domains must have no incident extensions. Selected overlap
+/// records take precedence. For other overlaps, use the rational parallel
+/// map when available or the source map for a source correspondence.
+/// Isolated contacts stay in the kernel result. Any unresolved conversion
+/// stops retention of the whole list.
 pub(super) fn retain_finite_parallel_components(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -762,23 +837,128 @@ pub(super) fn retain_finite_parallel_components(
     Ok(Classification::Decided(components))
 }
 
+/// Exact chart ownership and contact selection under both predicate policies.
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::decided_ok as decided;
 
+    /// Build a rational test coordinate from integers with nonzero denominator.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
-    fn decided<T>(value: CurveResult<Classification<T>>) -> T {
-        match value.unwrap() {
-            Classification::Decided(value) => value,
-            Classification::Uncertain(_) => {
-                panic!("exact retained component decision was uncertain")
+    /// Reversing traversal leaves lower/upper ownership unchanged. Each
+    /// interior cut belongs to exactly one of the ray and the finite chart.
+    /// A barrier coinciding with an excluded finite endpoint stays open.
+    #[test]
+    fn reversed_half_open_owner_partitions_both_ray_directions() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (direction, sign) in [
+                (BezierParameterRayDirection2::Increasing, 1),
+                (BezierParameterRayDirection2::Decreasing, -1),
+            ] {
+                let anchor = Real::zero();
+                let barrier = BezierParameter2::Exact(Real::from(4 * sign));
+                let finite = CurveParameterRange2::new_validated(
+                    Real::from(4 * sign).into(),
+                    Real::from(2 * sign).into(),
+                );
+                for inclusion in [[false, true], [true, false]] {
+                    for bounded in [false, true] {
+                        let ray = BezierParameterRay2 {
+                            anchor: &anchor,
+                            direction,
+                            barrier: bounded.then_some(&barrier),
+                        };
+                        let range = std::cell::OnceCell::new();
+                        let domain = CurveParameterDomain2::new(&finite, Some(ray))
+                            .with_finite_inclusion(inclusion);
+                        let chart = decided(ComponentParameterChart2::retain(
+                            ParameterComponentChart2 {
+                                domain,
+                                mapping: ParameterComponentMap2::Incident(ray),
+                                range: &range,
+                            },
+                            &policy,
+                        ));
+                        let owned = decided(chart.owned_intervals(&policy));
+                        assert_eq!(owned.len(), if bounded { 1 } else { 2 });
+                        for k in 0..=5 {
+                            let source = CurveParameter2::from(Real::from(k * sign));
+                            let compact = CurveParameter2::from(q(k, k + 1));
+                            let finite_owns = match k * sign {
+                                t if t == (2 * sign).min(4 * sign) => inclusion[0],
+                                t if t == (2 * sign).max(4 * sign) => inclusion[1],
+                                _ => k == 3,
+                            };
+                            let on_ray = k > 0 && (!bounded || k < 4) && !finite_owns;
+                            assert_eq!(
+                                decided(domain.contains_finite_parameter(&source, &policy)),
+                                finite_owns
+                            );
+                            assert_eq!(
+                                decided(chart.local_parameter(&source, &policy)).is_some(),
+                                on_ray
+                            );
+                            assert_eq!(
+                                owned
+                                    .iter()
+                                    .filter(|interval| decided(
+                                        interval.contains(&compact, &policy)
+                                    ))
+                                    .count(),
+                                usize::from(on_ray)
+                            );
+                        }
+                    }
+                }
             }
         }
     }
 
+    /// No constraints leave a free product underdetermined. That outcome
+    /// is unavailable when the enclosing operation has already stopped.
+    #[test]
+    fn component_selection_refusal_precedes_free_axis_result() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        let interval = ComponentParameterInterval2 {
+            range: CurveParameterRange2::unit(),
+            inclusion: [true; 2],
+        };
+        let chart = ComponentParameterChart2 {
+            numerator: [Real::zero(), Real::one()],
+            denominator: [Real::one(), Real::zero()],
+            interval: interval.clone(),
+            finite_owner: None,
+        };
+        let product = CurveParameterComponent2::product(
+            [None, None],
+            Arc::new([chart.clone(), chart]),
+            [interval.clone(), interval],
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let select = || product.constrain([None, None], &policy);
+            let refused = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+                assert!(matches!(
+                    select().unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(
+                refused.result.unwrap_err().kind(),
+                WorkKind::AlgebraicPromotion
+            );
+            assert!(matches!(
+                decided(select()),
+                CurveParameterComponentSelection2::NeedsConstraint
+            ));
+        }
+    }
+
+    /// Check that the two open pieces exclude the closed finite owner, the
+    /// anchor and infinity, and recover each admitted source coordinate.
     #[test]
     fn incident_charts_keep_poles_and_finite_ownership_excluded() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -861,6 +1041,8 @@ mod tests {
         }
     }
 
+    /// A fixed coordinate must match exactly after either operand ordering.
+    /// Two free coordinates still obey their own half-open intervals.
     #[test]
     fn product_components_keep_fixed_axes_and_operand_roles() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -924,6 +1106,9 @@ mod tests {
             )));
         }
     }
+
+    /// A compatible fixed contact alone leaves an affine product free. An
+    /// irrational free contact recovers both parameters in operand order.
     #[test]
     fn contact_constraints_distinguish_free_axes_from_empty_components() {
         use CurveParameterComponentSelection2::{Empty, NeedsConstraint, Selected};
@@ -951,6 +1136,7 @@ mod tests {
                 if swapped {
                     component = component.swapped();
                 }
+                /// Pass the same source constraints through either external operand order.
                 fn inputs(
                     mut pair: [Option<&CurveParameter2>; 2],
                     swapped: bool,
@@ -1008,6 +1194,9 @@ mod tests {
         }
     }
 
+    /// Transport the diagonal relation through oppositely oriented affine
+    /// maps and a ray. Check both directions, a reversed first range and
+    /// contacts that belong exclusively to the finite chart.
     #[test]
     fn one_contact_replays_correspondence_through_both_source_charts() {
         use CurveParameterComponentSelection2::{Empty, NeedsConstraint, Selected};

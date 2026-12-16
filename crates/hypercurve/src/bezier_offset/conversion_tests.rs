@@ -26778,6 +26778,138 @@ fn recursive_polynomial_refinement_reuses_certified_bounds_and_identity() {
     }
 }
 
+/// The positive roots of 2x² = 1 and 8y² = 1 satisfy x = 2y.
+/// Distinct source fields force a merge for equality. After cancellation
+/// even identical storage must not supply a public order or a native proof.
+#[test]
+fn recursive_order_refusal_precedes_identity_and_field_merge() {
+    use crate::test_support::decided_ok;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+    };
+    use std::cmp::Ordering;
+
+    let make = |radicand, scale| {
+        let source = selected_square_root_source(radicand);
+        let field = selected_source_field(vec![source.clone()]);
+        let numerator = field
+            .retained_root_value(&source)
+            .unwrap()
+            .scale(&scale)
+            .unwrap();
+        let scalar = RecursiveQuadraticProjectiveScalar {
+            numerator,
+            denominator: field.constant(Real::one()).unwrap(),
+        };
+        decided_ok(BezierRecursiveProjectiveParameter2::new(
+            scalar,
+            &CurveContext::STRICT,
+        ))
+    };
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let first = make(r!(1 / 2), Real::one());
+        let second = make(r!(1 / 8), Real::from(2));
+        let left = CurveParameter2::from_recursive_projective(first.clone());
+        let right = CurveParameter2::from_recursive_projective(second.clone());
+        let a = first.projective_scalar().unwrap();
+        let b = second.projective_scalar().unwrap();
+        assert!(
+            decided_ok(
+                recursive_field::projective_scalar_joined_projective_difference(a, b, &policy)
+            )
+            .is_none()
+        );
+        for _ in 0..2 {
+            let cancel = CancellationToken::new();
+            let refused = with_cancellable_budget(WorkBudget::UNLIMITED, &cancel, || {
+                cancel.cancel();
+                for other in [&left, &right] {
+                    assert!(
+                        matches!(left.compare(other), Err(crate::ExactCurveError::Blocked(blocker))
+                        if blocker.reason() == UncertaintyReason::BudgetExhausted)
+                    );
+                    assert_eq!(
+                        left.compare_with_policy(other, &policy).unwrap().value,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                }
+                assert_eq!(
+                    first.cmp_by_native_refinement(&first, &policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+                assert!(matches!(
+                    recursive_field::projective_scalar_merged_projective_difference(a, b, &policy)
+                        .unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(refused.result.unwrap_err().kind(), WorkKind::Cancellation);
+            let exact =
+                hypersolve::work_budget::with_budget(WorkBudget::ZERO, || left.compare(&right));
+            assert_eq!(exact.result.unwrap().unwrap(), Ordering::Equal);
+            let difference = decided_ok(
+                recursive_field::projective_scalar_merged_projective_difference(a, b, &policy),
+            )
+            .unwrap();
+            assert_eq!(decided_ok(difference.sign(&policy)), RealSign::Zero);
+            for (x, y) in [(&left, &right), (&right, &left)] {
+                let result = x.compare_with_policy(y, &policy).unwrap();
+                assert_eq!(result.value, Classification::Decided(Ordering::Equal));
+                assert_eq!(result.certainty, crate::CurveCertainty::Certified);
+                assert_eq!(x.compare(y).unwrap(), Ordering::Equal);
+            }
+            assert!(first.data.projection.parameter.get().is_none());
+            assert!(second.data.projection.parameter.get().is_none());
+        }
+    }
+}
+
+/// At t = 1/2 the source (4t−2, 2(2t−1)²) has speed four.
+/// The positive speed and a vanishing component both retain a refused
+/// work scope, even if the stored box alone proves their sign.
+#[test]
+fn recursive_order_refusal_stops_candidate_component_replay() {
+    use crate::test_support::decided_ok;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let parallel = QuadraticBezier2::new(pt!(-2, 2), pt!(0, -2), pt!(2, 2))
+        .parallel_left(r!(1 / 4))
+        .unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided_ok(BezierAlgebraicChord2::try_new(
+            Point2::new(r!(-2), r!(1 / 4)).into(),
+            Point2::new(r!(2), r!(1 / 4)).into(),
+            &policy,
+        ));
+        let system = decided_ok(
+            chord.recursive_projective_parallel_system_with_frame(&parallel, None, true, &policy),
+        )
+        .unwrap();
+        let candidate = BezierParameter2::Exact(r!(1 / 2));
+        let evaluation = decided_ok(system.candidate_evaluation(&candidate, &policy)).unwrap();
+        let certificate = BezierDenseSelectedCandidateBox2 {
+            sources: system.base.sources.clone(),
+            candidate: bezier_parameter_root_representation(&candidate),
+        };
+        let incidence = evaluation.expression_value(&system.incidence).unwrap();
+        for (value, expected) in [
+            (&evaluation.speed, RealSign::Positive),
+            (&incidence, RealSign::Zero),
+        ] {
+            let sign =
+                || system.certified_component_sign(value, &evaluation, &certificate, &policy);
+            let refused = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert_eq!(
+                    sign().unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(decided_ok(sign()), expected);
+        }
+    }
+}
+
 /// The selected unit root of `x^2 - radicand`.
 fn selected_square_root_source(radicand: Real) -> AlgebraicRootRepresentation {
     bezier_parameter_root_representation(&algebraic_parameter(vec![
@@ -27199,12 +27331,11 @@ fn recursive_polynomial_root_signs_queries_over_an_independent_source() {
     }
 }
 
-/// Two retained polynomial roots with overlapping isolators are ordered by
-/// one sign of either defining polynomial at the other root, in that root's
-/// field: equal roots of `f` and `7f` over independently built fields, of a
-/// reciprocal chart and of its own relation, distinct roots of `f` and
-/// `f - 2^-600`, and the roots of `f` and of its conjugate relation.
-/// Neither root is refined to separation or promoted to a global parameter.
+/// Check each order in both directions from the sign of one defining
+/// polynomial at the other root. The complete comparison separates the
+/// conjugate roots by refinement. It uses the sign proof for `f` and `7f`
+/// over independent fields, the reciprocal and its own relation, and the
+/// distinct roots of `f` and `f - 2^-600`. No root needs global projection.
 #[test]
 fn recursive_polynomial_roots_compare_through_retained_defining_signs() {
     let alpha_source = selected_square_root_source(r!(1 / 2));
@@ -27298,6 +27429,11 @@ fn recursive_polynomial_roots_compare_through_retained_defining_signs() {
             rising,
             &policy,
         );
+        #[cfg(feature = "dispatch-trace")]
+        let _record = {
+            hyperreal::dispatch_trace::reset();
+            hyperreal::dispatch_trace::recording_scope()
+        };
         for (first, second, expected) in [
             (&root, &scaled, std::cmp::Ordering::Equal),
             (&root, &shifted, std::cmp::Ordering::Less),
@@ -27310,9 +27446,9 @@ fn recursive_polynomial_roots_compare_through_retained_defining_signs() {
             ] {
                 assert_eq!(
                     policy
-                        .bounded_exact_predicate_pass(
-                            || left.order_against_polynomial_root(right, &policy)
-                        )
+                        .bounded_exact_predicate_pass(|| left
+                            .order_against_polynomial_root(right, &policy)
+                            .map(crate::test_support::decided))
                         .unwrap(),
                     Some(expected)
                 );
@@ -27329,6 +27465,14 @@ fn recursive_polynomial_roots_compare_through_retained_defining_signs() {
             }
             assert!(first.data.projection.parameter.get().is_none());
             assert!(second.data.projection.parameter.get().is_none());
+        }
+        #[cfg(feature = "dispatch-trace")]
+        {
+            let trace = hyperreal::dispatch_trace::take_trace();
+            let count =
+                |path| trace.path_count("hypercurve", "recursive-projective-parameter-order", path);
+            assert_eq!(count("refined-interval-separated"), 2);
+            assert_eq!(count("retained-polynomial-root-sign"), 14);
         }
         assert!(root.data.projection.parameter.get().is_none());
     }
@@ -60341,7 +60485,9 @@ fn recursive_formula_roots_compare_in_equivalent_rebuilt_fields() {
             let outcome = crate::evaluate_under(policy.predicate_policy(), || {
                 let local = policy
                     .bounded_exact_predicate_pass(|| {
-                        formula.order_against_polynomial_root(&root, &policy)
+                        formula
+                            .order_against_polynomial_root(&root, &policy)
+                            .map(crate::test_support::decided)
                     })
                     .unwrap();
                 let complete = formula.cmp_by_refinement(&root, &policy).unwrap();
@@ -60608,6 +60754,8 @@ fn recursive_native_equality_cache_saturates_and_separates_changed_charts() {
     }
 }
 
+/// A cold quartic comparison must retain the first denied refinement.
+/// After retry, a warm equality costs no units but still requires a live scope.
 #[test]
 fn recursive_native_comparison_exhaustion_retries_without_caching_failure() {
     use crate::{WorkBudget, WorkKind, evaluate_with_budget};
@@ -60629,7 +60777,14 @@ fn recursive_native_comparison_exhaustion_retries_without_caching_failure() {
                     refinements: limit,
                     promotions: 0,
                 },
-                || fresh.cmp_bezier_parameter(&native, &policy),
+                || {
+                    let order = fresh.cmp_bezier_parameter(&native, &policy);
+                    assert_eq!(
+                        order.as_ref().unwrap(),
+                        &Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                    order
+                },
             );
             let failure = denied.result.unwrap_err();
             assert_eq!(failure.kind(), WorkKind::RootRefinement);
@@ -60662,6 +60817,14 @@ fn recursive_native_comparison_exhaustion_retries_without_caching_failure() {
             Classification::Decided(Ordering::Equal)
         );
         assert_eq!(fresh.data.projection.equal_natives.lock().unwrap().len(), 1);
+        let refused = evaluate_with_budget(policy.predicate_policy(), WorkBudget::ZERO, || {
+            hypersolve::work_budget::consume(WorkKind::RootRefinement, 1).unwrap_err();
+            assert_eq!(
+                fresh.cmp_bezier_parameter(&native, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
         let warm = evaluate_with_budget(policy.predicate_policy(), WorkBudget::ZERO, || {
             fresh.cmp_bezier_parameter(&native, &policy)
         });
@@ -60912,6 +61075,7 @@ fn recursive_formula_comparisons_replay_equivalent_extension_towers() {
                     (
                         formula
                             .order_against_polynomial_root(&root, &policy)
+                            .map(crate::test_support::decided)
                             .unwrap(),
                         formula.cmp_by_refinement(&root, &policy).unwrap(),
                         root.cmp_by_refinement(&formula, &policy).unwrap(),
