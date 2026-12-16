@@ -7128,6 +7128,8 @@ other => return match other {
 }
 
 impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
+    /// Recover both defining cusp roots when both frames are rational. A missing
+    /// frame leaves this two-root representation unavailable.
     pub(in crate::bezier_offset) fn compact_source_parameters(
         &self,
     ) -> Option<[BezierParameter2; 2]> {
@@ -7139,6 +7141,8 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         ])
     }
 
+    /// Find the authored contact by branch in a retained system. Other systems
+    /// and missing branches give no match.
     fn retained_contact_data(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -7151,6 +7155,8 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             .find(|candidate| candidate.branch == contact.branch)
     }
 
+    /// Borrow the represented system and its contact on the requested branch when
+    /// both are available.
     pub(in crate::bezier_offset) fn represented_contact_data(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -7168,6 +7174,8 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         Some((system, data))
     }
 
+    /// Find the contact in the shared recursive field. A branch from another
+    /// representation cannot be recovered here.
     pub(in crate::bezier_offset) fn recursive_contact_data(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -7577,6 +7585,8 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         )
     }
 
+    /// Sign the oriented tangent dot product by selecting just the dot term of
+    /// the pair predicate.
     pub(crate) fn tangent_dot_sign(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -7631,6 +7641,8 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         )
     }
 
+    /// Materialize the scaled contact radius plus a scaled left quarter-turn of
+    /// it. The zero center coefficient yields a vector in the chosen frame.
     pub(in crate::bezier_offset) fn represented_selected_radial_vector(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -7652,6 +7664,10 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Represent `b C + a R + d J(R) + T` for the chosen center C, radius vector
+    /// R and left quarter-turn J. Incompatible policies and invalid branches are
+    /// topology errors. Missing fields or undecided coordinate selections can
+    /// block materialization.
     pub(in crate::bezier_offset) fn represented_selected_radial_affine(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -7845,6 +7861,8 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         ))
     }
 
+    /// Borrow the other half and its endpoint classification for intersecting a
+    /// replacement chart of the chosen carrier.
     pub(in crate::bezier_offset) fn opposite_contact_carrier(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -8024,6 +8042,10 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         ))
     }
 
+    /// Order this branch against a scalar in the requested half. Use endpoint
+    /// identities, retained cuts or the corresponding angular predicate. A
+    /// missing represented branch is a topology error and a sign can remain
+    /// undecided.
     pub(in crate::bezier_offset) fn represented_contact_order_to_real_for_side(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -8181,6 +8203,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         }
     }
 
+    /// Recover the cut of the common point in the first chart.
     pub(crate) fn first_contact_parameter(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -8188,6 +8211,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         self.contact_parameter_for_side(contact, true)
     }
 
+    /// Recover the cut of the common point in the second chart.
     pub(crate) fn second_contact_parameter(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
@@ -8195,6 +8219,8 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         self.contact_parameter_for_side(contact, false)
     }
 
+    /// Reuse an authored cut when available. Otherwise return a scalar endpoint
+    /// or retain the branch and chart together for later angular comparisons.
     pub(in crate::bezier_offset) fn contact_parameter_for_side(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,

@@ -19845,6 +19845,9 @@ fn algebraic_cusp_semicircle_pair_handles_tangent_disjoint_and_coincident_suppor
     }
 }
 
+/// Compare full, rotated and complementary halves with independent selections.
+/// Check paired boundaries and angular order separately from isolated endpoint
+/// contacts.
 #[test]
 fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() {
     let quarter_turn_to_origin = Similarity2::try_from_real_affine(
@@ -23213,12 +23216,16 @@ fn parallel_chord_keeps_both_near_tangent_circle_contacts() {
     }
 }
 
+/// Build the upper unit half at the origin with an independent quadratic
+/// selection for testing coincidence across different fields.
 fn synthetic_independent_unit_cusp_semicircle(
     policy: &CurveContext,
 ) -> BezierAlgebraicCuspSemicircle2 {
     synthetic_independent_unit_cusp_semicircle_with_center_x(vec![Real::zero()], policy)
 }
 
+/// Evaluate the center abscissa polynomial at the positive square root of one
+/// third. Keep the unit radius and positive x reference direction.
 fn synthetic_independent_unit_cusp_semicircle_with_center_x(
     source_x_numerator: Vec<Real>,
     policy: &CurveContext,
@@ -23236,6 +23243,9 @@ fn synthetic_independent_unit_cusp_semicircle_with_center_x(
     )
 }
 
+/// Isolate a root of the given square in the supplied interval and use it to
+/// evaluate both center polynomials. The synthetic rational frame uses a unit
+/// x normal and the requested signed radius and turn.
 fn synthetic_selected_cusp_semicircle(
     source_x_numerator: Vec<Real>,
     source_y_numerator: Vec<Real>,
@@ -23457,6 +23467,9 @@ fn selected_circle_parameter_location_preserves_ascending_range_inclusions_when_
     }
 }
 
+/// Replace the two normal numerators of a synthetic rational frame. Preserve
+/// its root, center, denominator and traversal and start with an empty
+/// parallel system cache.
 fn synthetic_selected_cusp_semicircle_with_normal(
     source: &BezierAlgebraicCuspSemicircle2,
     normal_x_numerator: Vec<Real>,
@@ -23488,14 +23501,15 @@ fn synthetic_selected_cusp_semicircle_with_normal(
     }
 }
 
+/// Use the isolating interval to select a unit half centered at x = -5 or x =
+/// 0. The root argument checks polynomial membership only. The other factor
+/// must never supply incidence.
 fn synthetic_reducible_cusp_semicircle(
     selected_root: (i64, i64),
     interval: ((i64, i64), (i64, i64)),
     policy: &CurveContext,
 ) -> BezierAlgebraicCuspSemicircle2 {
-    // P(a)=(a-1/4)(a-3/4). The retained frame center is
-    // 10(a-3/4), so the foreign root a=3/4 owns the unit circle at the
-    // origin while the selected a=1/4 circle is centered at (-5,0).
+    // P(a)=(a-1/4)(a-3/4). The frame center has x = 10(a-3/4).
     let rational = |numerator: i64, denominator: i64| {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
     };

@@ -2946,7 +2946,23 @@ impl BezierAlgebraicCuspSemicircleContactLocation2 {
     }
 }
 
+/// Admit a circle correspondence before even an endpoint or range
+/// shortcut. A denied scope cannot use retained coincidence evidence.
+fn consume_overlap_policy(
+    retained: CurveContext,
+    policy: &CurveContext,
+) -> CurveResult<Classification<()>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
+    policy.validate_retained_policy(retained)?;
+    Ok(policy.consume_retained_policy(retained))
+}
+
 impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
+    /// Consume the coincidence proof before using the overlap's chart or bounds.
+    pub(crate) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        consume_overlap_policy(self.map_policy(), policy)
+    }
+
     /// Closed interval in the other carrier’s published chart.
     pub(crate) const fn other_range(&self) -> &CurveParameterRange2 {
         &self.other_range
@@ -3024,6 +3040,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
         other_fragment: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
+        decided!(self.consume_policy(policy)?, Ok);
         let (cusp_overlap, other_overlap) = self.parameter_ranges();
         crate::bezier_split::corresponding_parameter_ranges_are_positive(
             &cusp_overlap,
@@ -3114,8 +3131,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParameter2>> {
         crate::policy::classify_result_with_work(|| {
-            policy.validate_retained_policy(self.map_policy())?;
-            decided!(policy.consume_retained_policy(self.map_policy()), Ok);
+            decided!(self.consume_policy(policy)?, Ok);
             let mut first_order = None;
             for (endpoint, other_start) in [
                 (self.other_range.start(), true),
@@ -3232,8 +3248,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
         crate::policy::classify_result_with_work(|| {
             decided!(parameter.consume_policy(policy)?, Ok);
             let parameter = self.local_cusp_parameter(parameter);
-            policy.validate_retained_policy(self.map_policy())?;
-            decided!(policy.consume_retained_policy(self.map_policy()), Ok);
+            decided!(self.consume_policy(policy)?, Ok);
             for (endpoint, cusp_start) in [(&self.cusp_start, true), (&self.cusp_end, false)] {
                 let order = decided!(parameter.cmp_by_refinement(endpoint, policy)?, Ok);
                 if order.is_eq() {
@@ -4194,6 +4209,11 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
 }
 
 impl BezierAlgebraicCuspSemicirclePairOverlap2 {
+    /// Consume the coincidence proof before using the overlap's chart or bounds.
+    pub(crate) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        consume_overlap_policy(self.data.policy, policy)
+    }
+
     /// Return the relative traversal of the two overlapping halves.
     pub(crate) fn orientation(&self) -> CurveOverlapOrientation2 {
         self.data.orientation
@@ -4317,6 +4337,10 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
 
     /// Maps one retained local parameter across this coincident-circle overlap.
     ///
+    /// The caller establishes membership in the shared arc and admits
+    /// its proof under the current policy. A matching inverse restores
+    /// the original cut before any further transport.
+    ///
     /// Full aligned overlaps reuse the source value directly (or its exact
     /// unit complement). General overlaps retain one shared correspondence
     /// pointer plus the source cut, avoiding a primitive element for the two
@@ -4374,6 +4398,8 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         ))
     }
 
+    /// Return both closed domains in increasing local order. For opposite
+    /// traversals the first lower bound corresponds to the second upper bound.
     pub(crate) fn parameter_ranges(&self) -> (CurveParameterRange2, CurveParameterRange2) {
         (
             CurveParameterRange2::new_validated(
@@ -4395,6 +4421,7 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         second_fragment: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
+        decided!(self.consume_policy(policy)?, Ok);
         let (first_overlap, second_overlap) = self.parameter_ranges();
         crate::bezier_split::corresponding_parameter_ranges_are_positive(
             &first_overlap,
@@ -4439,6 +4466,8 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
             .shares_exact_evidence(target_parameter)
     }
 
+    /// Classify a boundary in the requested chart. A label from the opposite
+    /// chart denotes the interior cut of a partial overlap.
     pub(super) fn endpoint_location(
         endpoint: BezierAlgebraicCuspSemicirclePairEndpoint2,
         first: bool,
@@ -4456,6 +4485,9 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         }
     }
 
+    /// Compare a boundary with a unit cut in the chosen chart. For a foreign
+    /// endpoint use the decreasing radial projection on that half, carrying
+    /// any undecided sign back to the caller.
     pub(super) fn endpoint_order_to_real(
         &self,
         endpoint: BezierAlgebraicCuspSemicirclePairEndpoint2,
@@ -4550,6 +4582,10 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         })
     }
 
+    /// Compare the image of an admitted scalar cut with a scalar on the
+    /// destination half. Combine the starting radii's dot and cross terms in
+    /// the source traversal direction. The projection orders cuts only while
+    /// the source stays on the shared arc.
     pub(super) fn mapped_exact_parameter_order_to_real(
         &self,
         source: &Real,
@@ -4679,6 +4715,47 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         })
     }
 
+    /// Locate a cut at or beyond the one interior boundary of a partial
+    /// overlap. Return that boundary's order relative to the cut and its
+    /// exact image on the other half. Full overlaps have no such boundary.
+    ///
+    /// The diameter projection folds across this endpoint. Neither a
+    /// comparison nor an interval bound can use its continuation there.
+    fn partial_boundary_image(
+        &self,
+        first: bool,
+        cut: &Real,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<(std::cmp::Ordering, Real)>>> {
+        use BezierAlgebraicCuspSemicircleContactLocation2::{End, Interior, Start};
+        let boundaries = if first {
+            self.data.first_boundaries
+        } else {
+            self.data.second_boundaries
+        };
+        for (index, endpoint) in boundaries.into_iter().enumerate() {
+            if Self::endpoint_location(endpoint, first) != Interior {
+                continue;
+            }
+            let order = decided!(
+                self.endpoint_order_to_real(endpoint, first, cut, policy)?,
+                Ok
+            );
+            if order.is_eq() || order.is_gt() == (index == 0) {
+                let image = match Self::endpoint_location(endpoint, !first) {
+                    Start => Real::zero(),
+                    End => Real::one(),
+                    Interior => unreachable!("an overlap boundary belongs to one semicircle"),
+                };
+                return Ok(Classification::Decided(Some((order, image))));
+            }
+        }
+        Ok(Classification::Decided(None))
+    }
+
+    /// Compare an image with any scalar in the destination chart. Invert
+    /// only on the shared arc. Its orientation determines whether the
+    /// source comparison must be reversed.
     pub(super) fn mapped_parameter_order_to_real(
         &self,
         source: &BezierAlgebraicCuspSemicircleParameter2,
@@ -4694,46 +4771,30 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
             Some(false) => return Err(CurveError::InvalidBezierParameter),
             None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
         }
-        // A partial coincident-circle overlap does not define the inverse map
-        // outside its retained target range. In particular, mapping target
-        // endpoint 0 or 1 back through that partial overlap can select the
-        // antipodal source point and invert the global range test. Refine the
-        // already-authoritative forward image instead. This proves strict
-        // interior cuts are inside [0, 1] without adjoining the source field
-        // to either selected-circle field.
-        if compare_reals(target, &Real::zero(), policy) == Some(std::cmp::Ordering::Equal)
-            || compare_reals(target, &Real::one(), policy) == Some(std::cmp::Ordering::Equal)
+        let inverse = match decided!(
+            self.partial_boundary_image(!source_first, target, policy)?,
+            Ok
+        ) {
+            Some((order, _)) if !order.is_eq() => return Ok(Classification::Decided(order)),
+            Some((_, endpoint)) => BezierAlgebraicCuspSemicircleParameter2::Exact(endpoint),
+            None => self.map_parameter(
+                &BezierAlgebraicCuspSemicircleParameter2::Exact(target.clone()),
+                !source_first,
+            ),
+        };
+        let order = source.cmp_by_refinement(&inverse, policy)?;
+        // Coincident non-dyadic cuts need never separate. A scalar witness
+        // lets the original angular predicate prove equality directly.
+        if let Classification::Uncertain(reason) = order
+            && !reason.is_resource_failure()
+            && let Some(value) = decided!(
+                crate::policy::optional_specialization(source.scalar_value(policy)?),
+                Ok
+            )
         {
-            for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-                let bracket = match self.mapped_parameter_bracket(
-                    source,
-                    source_first,
-                    refinement_steps,
-                    policy,
-                )? {
-                    Classification::Decided(bracket) => bracket,
-                    Classification::Uncertain(_) => continue,
-                };
-                let (start, end) = cusp_semicircle_parameter_bracket_bounds(&bracket);
-                if compare_reals(end, target, policy) == Some(std::cmp::Ordering::Less) {
-                    return Ok(Classification::Decided(std::cmp::Ordering::Less));
-                }
-                if compare_reals(start, target, policy) == Some(std::cmp::Ordering::Greater) {
-                    return Ok(Classification::Decided(std::cmp::Ordering::Greater));
-                }
-                if compare_reals(start, end, policy) == Some(std::cmp::Ordering::Equal)
-                    && compare_reals(start, target, policy) == Some(std::cmp::Ordering::Equal)
-                {
-                    return Ok(Classification::Decided(std::cmp::Ordering::Equal));
-                }
-            }
-            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+            return self.mapped_exact_parameter_order_to_real(&value, source_first, target, policy);
         }
-        let inverse = self.map_parameter(
-            &BezierAlgebraicCuspSemicircleParameter2::Exact(target.clone()),
-            !source_first,
-        );
-        Ok(source.cmp_by_refinement(&inverse, policy)?.map(|order| {
+        Ok(order.map(|order| {
             if self.data.orientation == CurveOverlapOrientation2::Same {
                 order
             } else {
@@ -4742,6 +4803,9 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
         }))
     }
 
+    /// Enclose the transported cut at the requested bisection depth.
+    /// Intersect the source bracket with the shared arc before mapping
+    /// its ends. The enclosing hull works in either traversal direction.
     pub(super) fn mapped_parameter_bracket(
         &self,
         source: &BezierAlgebraicCuspSemicircleParameter2,
@@ -4758,6 +4822,14 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
             };
         }
         let mapped_bracket = |source: &Real| {
+            if let Some((_, image)) = decided!(
+                self.partial_boundary_image(source_first, source, policy)?,
+                Ok
+            ) {
+                return Ok(Classification::Decided(
+                    BezierAlgebraicCuspSemicircleParameterBracket2::Exact(image),
+                ));
+            }
             refine_algebraic_cusp_semicircle_parameter_bracket(None, refinement_steps, |target| {
                 self.mapped_exact_parameter_order_to_real(source, source_first, target, policy)
             })
@@ -6533,6 +6605,11 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
 }
 
 impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
+    /// Consume the coincidence proof before using the overlap's chart or bounds.
+    pub(crate) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        consume_overlap_policy(self.map.data.policy, policy)
+    }
+
     /// Pair source and angular cuts in increasing angular order, reversing the
     /// source order when the chart directions disagree.
     pub(super) fn corresponding_endpoints(
@@ -6623,6 +6700,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
         other_fragment: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
+        decided!(self.consume_policy(policy)?, Ok);
         let (cusp_overlap, other_overlap) = self.parameter_ranges();
         crate::bezier_split::corresponding_parameter_ranges_are_positive(
             &cusp_overlap,
@@ -6642,8 +6720,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
         parameter: &BezierAlgebraicSelectedFiberParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<&BezierAlgebraicCuspSemicircleParameter2>>> {
-        self.map.validate_policy(policy)?;
-        decided!(policy.consume_retained_policy(self.map.data.policy), Ok);
+        decided!(self.consume_policy(policy)?, Ok);
         let mut first_order = None;
         for (endpoint, cusp) in self.corresponding_endpoints() {
             let order = decided!(parameter.cmp_by_refinement(endpoint, policy)?, Ok);
@@ -6807,8 +6884,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicSelectedFiberParameter2>> {
         decided!(parameter.consume_policy(policy)?, Ok);
-        self.map.validate_policy(policy)?;
-        decided!(policy.consume_retained_policy(self.map.data.policy), Ok);
+        decided!(self.consume_policy(policy)?, Ok);
         for (index, (other, cusp)) in self.corresponding_endpoints().into_iter().enumerate() {
             let order = decided!(parameter.cmp_by_refinement(cusp, policy)?, Ok);
             if order.is_eq() {

@@ -168,12 +168,19 @@ pub enum CurveOverlapOrientation2 {
 /// explicit because a strict exact branch predicate can select an open end.
 #[derive(Clone, Debug)]
 pub struct CurveIntersectionOverlap2 {
+    /// Zero-based span in the first operand.
     pub(crate) first_span_index: usize,
+    /// Zero-based span in the second operand.
     pub(crate) second_span_index: usize,
+    /// Local closure in first-span traversal order.
     pub(crate) first_range: CurveParameterRange2,
+    /// Local closure with endpoints paired to those of the first range.
     pub(crate) second_range: CurveParameterRange2,
+    /// Whether increasing local coordinates agree on the common arc.
     pub(crate) orientation: CurveOverlapOrientation2,
+    /// Membership of the paired start and end, in that order.
     pub(crate) endpoint_inclusion: [bool; 2],
+    /// Original map used for lookup and further restriction.
     pub(crate) parameter_correspondence: CurveOverlapCorrespondence2,
 }
 
@@ -181,12 +188,16 @@ pub struct CurveIntersectionOverlap2 {
 /// Clipping an overlap changes its active domain, never the map's basis.
 #[derive(Clone, Debug)]
 pub(crate) struct RationalCurveOverlap2 {
+    /// Native transport for the entire certified component.
     source: RationalBezierOverlapParameterCorrespondence2,
+    /// First chart interval against which the map was derived.
     first_range: BezierParameterRange2,
+    /// Corresponding second chart interval before any restriction.
     second_range: BezierParameterRange2,
 }
 
 impl RationalCurveOverlap2 {
+    /// Bind the native correspondence to the ranges that define its coordinates.
     fn new(
         source: RationalBezierOverlapParameterCorrespondence2,
         overlap: &crate::RationalBezierIntersectionOverlap2,
@@ -198,6 +209,8 @@ impl RationalCurveOverlap2 {
         }
     }
 
+    /// Intersect both active ranges through the original map. Return no ranges
+    /// when no positive span survives and propagate undecided comparisons.
     pub(crate) fn clipped_ranges(
         &self,
         first: &CurveParameterRange2,
@@ -213,12 +226,35 @@ impl RationalCurveOverlap2 {
 /// Each case retains the kernel's original parameter and selected-field authority.
 #[derive(Clone, Debug)]
 pub(crate) enum CurveCircleOverlap2 {
-    Pair(crate::bezier_offset::BezierAlgebraicCuspSemicirclePairOverlap2),
-    Mapped(crate::bezier_offset::BezierAlgebraicCuspSemicircleMappedOverlap2),
-    Selected(crate::bezier_offset::BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2),
+    /// Both operands use selected circle halves.
+    Pair(
+        /// Common arc and the two angular frames.
+        crate::bezier_offset::BezierAlgebraicCuspSemicirclePairOverlap2,
+    ),
+    /// A rational or analytic chart traces the circle.
+    Mapped(
+        /// Monotone visit with its ordinary source parameter.
+        crate::bezier_offset::BezierAlgebraicCuspSemicircleMappedOverlap2,
+    ),
+    /// The companion parameter depends on a selected base root.
+    Selected(
+        /// Rational overlap preserving that joint selection.
+        crate::bezier_offset::BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2,
+    ),
 }
 
 impl CurveCircleOverlap2 {
+    /// Observe the retained correspondence before a range or identity
+    /// shortcut can discard the map and return only its scalar endpoints.
+    fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        match self {
+            Self::Pair(source) => source.consume_policy(policy),
+            Self::Mapped(source) => source.consume_policy(policy),
+            Self::Selected(source) => source.consume_policy(policy),
+        }
+    }
+
+    /// Compare increasing local directions independently of operand order.
     pub(crate) fn orientation(&self) -> CurveOverlapOrientation2 {
         match self {
             Self::Pair(source) => source.orientation(),
@@ -227,6 +263,8 @@ impl CurveCircleOverlap2 {
         }
     }
 
+    /// Recover the two native domains in their own chart conventions. Consult the
+    /// orientation when pairing their boundaries.
     pub(crate) fn parameter_ranges(&self) -> (CurveParameterRange2, CurveParameterRange2) {
         match self {
             Self::Pair(source) => source.parameter_ranges(),
@@ -235,6 +273,9 @@ impl CurveCircleOverlap2 {
         }
     }
 
+    /// Transport an admitted cut forward from the first carrier or back from the
+    /// second. The input must use the matching parameter family. A missing image
+    /// and an undecided predicate are distinct outcomes.
     fn map_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -243,6 +284,7 @@ impl CurveCircleOverlap2 {
     ) -> CurveResult<Classification<Option<CurveParameter2>>> {
         match self {
             Self::Pair(source) => {
+                decided!(source.consume_policy(policy)?, Ok);
                 let parameter = parameter
                     .as_algebraic_cusp()
                     .ok_or(CurveError::InvalidCurveParameter)?;
@@ -255,12 +297,15 @@ impl CurveCircleOverlap2 {
         }
     }
 
+    /// Clip the common arc by both active domains, preserving corresponding
+    /// endpoint pairs. Return no span for disjoint or singleton intersections.
     pub(crate) fn clipped_ranges(
         &self,
         first: &CurveParameterRange2,
         second: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<(CurveParameterRange2, CurveParameterRange2)>>> {
+        decided!(self.consume_policy(policy)?, Ok);
         // Both ranges pair corresponding endpoints; independently sorting the
         // second range would erase the map's orientation.
         let (first_overlap, second_overlap) = self.parameter_ranges();
@@ -285,6 +330,7 @@ impl CurveCircleOverlap2 {
         second: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<[CurveParameter2; 2]>>> {
+        decided!(self.consume_policy(policy)?, Ok);
         use crate::bezier_split::CurveParameterDomain2;
         let (first_overlap, second_overlap) = self.parameter_ranges();
         for parameter in [
@@ -341,29 +387,59 @@ impl CurveCircleOverlap2 {
 /// the support evidence required to restrict the correspondence again.
 #[derive(Clone, Debug)]
 pub(crate) enum CurveOverlapCorrespondence2 {
+    /// Transport within a rational overlap cell.
     Rational {
+        /// Native map and its original basis intervals.
         source: RationalCurveOverlap2,
+        /// True when the public first span uses the second native chart.
         swapped: bool,
     },
+    /// Follow a component of the joint parameter equations.
     ParameterComponent {
+        /// Selected component and its parameter transport.
         source: crate::bezier_offset::BezierParameterComponentOverlap2,
+        /// True when operand order reverses the solver's axes.
         swapped: bool,
     },
+    /// Relate coincident charts on a selected circle.
     Circle {
+        /// Angular or companion chart owning the monotone visit.
         source: CurveCircleOverlap2,
+        /// True when the native map starts on the public second operand.
         swapped: bool,
     },
+    /// Relate a selected chord to a rational span on its line.
     ChordRational {
+        /// Line incidence and source chart for this cell.
         source: Arc<crate::bezier_offset::BezierAlgebraicChordRationalOverlap2>,
+        /// True for transport from chord to rational span in public forward
+        /// order.
         chord_first: bool,
     },
-    PolynomialPair(Arc<polynomial_curve_pair::PolynomialPairCorrespondence2>),
-    PolynomialChord(Arc<polynomial_curve_section::PolynomialChordCorrespondence2>),
-    PolynomialRational(Arc<polynomial_curve_rational::PolynomialRationalCorrespondence2>),
+    /// Relate two selected polynomial branches.
+    PolynomialPair(
+        /// Shared branch correspondence for restriction and inversion.
+        Arc<polynomial_curve_pair::PolynomialPairCorrespondence2>,
+    ),
+    /// Relate a selected polynomial branch and a line segment.
+    PolynomialChord(
+        /// Section map including the chord coordinate.
+        Arc<polynomial_curve_section::PolynomialChordCorrespondence2>,
+    ),
+    /// Relate a selected polynomial branch and a rational chart.
+    PolynomialRational(
+        /// Source correspondence retaining the branch selection.
+        Arc<polynomial_curve_rational::PolynomialRationalCorrespondence2>,
+    ),
+    /// Transport between two collinear directed chords.
     Chords {
+        /// First line segment with its selected endpoints.
         first: crate::BezierAlgebraicChord2,
+        /// Second line segment with its selected endpoints.
         second: crate::BezierAlgebraicChord2,
+        /// First interval defining the common segment.
         first_range: CurveParameterRange2,
+        /// Second interval corresponding to the first.
         second_range: CurveParameterRange2,
     },
 }
@@ -489,6 +565,7 @@ impl CurveOverlapCorrespondence2 {
         )
     }
 
+    /// Keep the native operand order and both original rational chart ranges.
     pub(crate) fn rational(
         source: RationalBezierOverlapParameterCorrespondence2,
         overlap: &crate::RationalBezierIntersectionOverlap2,
@@ -499,6 +576,8 @@ impl CurveOverlapCorrespondence2 {
         }
     }
 
+    /// Clip both active domains in the map's own operand order and restore the
+    /// caller's order. Propagate any unresolved endpoint transport.
     pub(crate) fn clipped_ranges(
         &self,
         first_range: &CurveParameterRange2,
@@ -3565,6 +3644,15 @@ impl CurveIntersectionPairBlocker2 {
 }
 
 impl CurveIntersectionOverlap2 {
+    /// A paired cut or an unchanged restriction still relies on the
+    /// original proof that the two circle charts coincide.
+    fn consume_circle_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        match &self.parameter_correspondence {
+            CurveOverlapCorrespondence2::Circle { source, .. } => source.consume_policy(policy),
+            _ => Ok(Classification::Decided(())),
+        }
+    }
+
     /// Map a first-span local parameter to the corresponding second-span parameter.
     /// Values outside this component, including excluded endpoints, return `None`.
     /// An undecided comparison or unavailable interior map propagates a typed error.
@@ -3597,6 +3685,7 @@ impl CurveIntersectionOverlap2 {
         };
         let op = CurveOperation2::Intersection;
         resolve_certified_operation(&crate::policy::principal_context(), |policy| {
+            decided!(self.consume_circle_policy(policy)?, Ok);
             let start = decided!(parameter.cmp_by_refinement(source.start(), policy)?, Ok);
             if start == std::cmp::Ordering::Equal {
                 return Ok(Classification::Decided(
@@ -3682,12 +3771,16 @@ impl CurveIntersectionOverlap2 {
         })
     }
 
+    /// Intersect the two active domains with the requested limits and retain the
+    /// original traversal and open ends. Reuse unchanged bounds only after
+    /// checking any retained circle proof. A singleton has no positive span.
     pub(crate) fn restrict_raw(
         &self,
         first: &CurveParameterRange2,
         second: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Self>>> {
+        decided!(self.consume_circle_policy(policy)?, Ok);
         let clip = |active, limit| {
             crate::bezier_split::intersect_parameter_ranges(active, limit, policy).map(|result| {
                 result.map(|bounds| {
@@ -3739,6 +3832,7 @@ impl CurveIntersectionOverlap2 {
         second_range: CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
+        decided!(self.consume_circle_policy(policy)?, Ok);
         let mut endpoint_inclusion = [true, true];
         for (index, parameter) in [first_range.start(), first_range.end()]
             .into_iter()

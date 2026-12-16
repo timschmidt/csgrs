@@ -49639,6 +49639,86 @@ This was a configuration review. No workflow changed.
   substitutes for an item inventory. Crate-local formatting inherits
   rustfmt defaults through the configuration under `crates/`.
 
+## Hypercurve partial circle charts and overlap certainty (16 December 2026)
+
+Reviewed selected semicircle overlap and inverse publication against
+`94c4b9478d1486fd03128114b78049f595ceaee2` under P8–P11, P14–P20
+and P35–P37. The domain here is positive coincidence of two selected
+halves, plus rational and analytic companion visits, their finite cuts,
+closed singleton contacts and further restriction. No public names changed.
+
+- In `crates/hypercurve/src/bezier_offset.rs` read the pair and chord
+  declarations, then the chart labels, mapped cut and tangent evidence
+  through `mapped_point_parameters_through_rational_overlaps`. Documented
+  the source selections, traversal signs, dependent roots, finite inverse
+  and distinction between missing evidence and a proved empty inverse.
+- In `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs` reviewed the
+  pair overlap implementation and policy admission on the three maps.
+  In `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`
+  followed evidence policy, scalar projection, parameter comparison,
+  branch access, radial transport and direct pair chart lookup. Checked
+  the boundary producer in `bezier_offset/cusp_semicircle/pair_kernel.rs`
+  and the paired clipping consumers in `bezier_split.rs` and
+  `curve_support_intersection.rs`. Further review is needed for isolated
+  pair contacts, including direct tangent signs and radial materialization
+  when the retained policy is qualified or work has been denied.
+- In `crates/hypercurve/src/curve_intersection.rs` checked the overlap
+  descriptor, correspondence variants, native operand order, mapping and
+  clipping, singleton replay, public lookup and restriction. In both
+  expansions, cloning includes the map while descriptor equality compares
+  span indices, ranges, orientation and endpoint inclusion. Equality alone
+  cannot establish that the maps transport interior cuts identically.
+  Checked generated cloning and formatting on the overlap records and
+  variant coverage including all sixteen mapped parameter cases in Debug.
+- Reviewed the selected frame fixtures and the full, partial and
+  endpoint-only pair control in `bezier_offset/conversion_tests.rs`.
+  Added nine tests in `bezier_offset/conversion_tests/overlap_replay.rs`.
+  Seven reproduced failures. The crossing trim and denied singleton
+  replay also exercise composition and retry.
+
+An analytic quarter cut at u = 1/2 maps to 1/3 in the upper unit chart and
+3/4 on the half beginning at the south pole. The old inverse reported
+that image below 1/8 by extending a partial map past its shared arc.
+Compare against the foreign boundary first and clamp bracket ends to
+that arc before transport. After two rotations the depth-one bracket had
+collapsed to 1/2, excluding the exact 23/30. Depths 1, 2, 4 and 8 now
+enclose it. When inverse refinement alone cannot prove equality, an
+available scalar witness can resolve it through the angular predicate.
+The order fixture covers reversed traversal and both operand orders.
+
+A qualified coincidence could also produce certified scalar endpoints,
+unchanged restrictions, positive spans and direct images. Admit the
+retained proof before those shortcuts. A denied inverse could publish
+a completed list. Check work before admission, batch append and duplicate
+publication, and propagate resource failures through optional equality
+and local regularity checks. The retry fixture covers empty, singleton
+and duplicate lists.
+
+With default and all features, private library Rustdoc passed with warnings
+denied. Checked rendered prose including both public overlap pages and
+the existing formula regression. Each inventory removed 195 declaration
+gaps and one existing test gap with no additional missing identities.
+Default and all features respectively still lack prose on 2,283 and 2,284
+declarations, none public in these inventories. Expanded libtest has
+1,145/2,260 and 1,210/2,325 documented tests. There are 525 outstanding
+declarations in the offset root. Derived and handwritten trait members,
+re-exports, generated items and line review remain separate obligations.
+
+Workspace formatting, Hypercurve all-feature library and test Clippy with
+warnings denied, and 25 inventory tooling tests passed. All 60 focused
+all-feature tests passed in debug and release. The default debug run passed
+26 replay tests. Release integration passed 65 curve intersection and
+57 SVG replay tests, 22 HyperBREP retained parameter and extrusion tests,
+and three HyperDRC board and outline tests. Nine fresh release processes
+completed the order, nested enclosure and clipping fixtures. Rational
+overlap completed 250 iterations and each of four corner edits completed
+ten. No comparative performance or universal closure claim is made.
+Full workflow checks were waived for this session.
+
+Local evidence branch `rustdoc-pair-charts-20261216` at
+`eca3bdc6f0bde32f30611ade67643f9e7deb34ec` retains `docs/evidence/2026-12-16-pair-charts`
+(55 files, 976,433 bytes, digest `b0e9b3e67bdcd89f6ec9b222b018eacd76683dafd9b204e46032cbaf7a9a6e6c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

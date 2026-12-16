@@ -589,3 +589,388 @@ fn selected_overlap_refusal_is_retryable() {
         }
     }
 }
+
+/// The two unit halves meet on the first quadrant. A source cut at
+/// t = u/(1+u) maps to (1+u)/2 on the half starting at the south pole.
+fn quadrant_pair(
+    policy: &CurveContext,
+) -> (
+    BezierAlgebraicCuspSemicircle2,
+    BezierAlgebraicCuspSemicircle2,
+    BezierAlgebraicCuspSemicircleMappedOverlap2,
+) {
+    let (first, _, quarter) = general_analytic_circle_overlap(policy);
+    let rotate = Similarity2::try_from_real_affine(
+        Real::zero(),
+        Real::one(),
+        -Real::one(),
+        Real::zero(),
+        Real::zero(),
+        Real::zero(),
+    )
+    .unwrap();
+    let second = synthetic_independent_unit_cusp_semicircle(policy)
+        .transform_similarity(&rotate)
+        .unwrap();
+    (first, second, quarter)
+}
+
+/// Require a positive-length overlap in the supplied operand order.
+fn circle_pair_overlap(
+    first: &BezierAlgebraicCuspSemicircle2,
+    second: &BezierAlgebraicCuspSemicircle2,
+    policy: &CurveContext,
+) -> BezierAlgebraicCuspSemicirclePairOverlap2 {
+    let BezierAlgebraicCuspSemicirclePairIntersections2::Overlap(pair) =
+        decided_ok(first.pair_intersections(second, policy))
+    else {
+        panic!("expected coincident circle halves with a common arc")
+    };
+    pair
+}
+
+/// An interior cut of the destination chart can still be outside the
+/// overlap. Its radial dot alone can select a reflected point of the source.
+#[test]
+fn partial_pair_orders_the_full_target_chart() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (first, second, quarter) = quadrant_pair(&policy);
+        let source = decided_ok(quarter.cusp_parameter_for_other(&r!(1 / 2).into(), &policy));
+        for reversed in [false, true] {
+            let target = if reversed {
+                second.reversed()
+            } else {
+                second.clone()
+            };
+            for swapped in [false, true] {
+                let (a, b) = if swapped {
+                    (&target, &first)
+                } else {
+                    (&first, &target)
+                };
+                let pair = circle_pair_overlap(a, b, &policy);
+                let image = pair.map_parameter(&source, !swapped);
+                let expected = if reversed { r!(1 / 4) } else { r!(3 / 4) };
+                for value in [
+                    r!(1 / 8),
+                    r!(7 / 8),
+                    r!(1 / 2),
+                    expected.clone(),
+                    Real::zero(),
+                    Real::one(),
+                ] {
+                    assert_eq!(
+                        image.order_to_real(&value, &policy).unwrap(),
+                        Classification::Decided(compare_reals(&expected, &value, &policy).unwrap()),
+                        "target {value:?}, reversed={reversed}, swapped={swapped}",
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Retain a qualified proof of coincidence whose chart bounds are exact.
+fn qualified_pair() -> BezierAlgebraicCuspSemicirclePairOverlap2 {
+    let policy = CurveContext::APPROXIMATE_512;
+    let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+    let pair = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        circle_pair_overlap(&circle, &circle.reversed(), &policy)
+    })
+    .into_unverified();
+    assert_eq!(pair.data.policy, policy);
+    pair
+}
+
+/// Publish the two oriented ranges as a closed single-span component.
+fn public_circle_component(
+    source: crate::curve_intersection::CurveCircleOverlap2,
+) -> crate::CurveIntersectionOverlap2 {
+    let (first_range, second) = source.parameter_ranges();
+    let orientation = source.orientation();
+    let second_range = if orientation == CurveOverlapOrientation2::Reversed {
+        CurveParameterRange2::new_validated(second.end().clone(), second.start().clone())
+    } else {
+        second
+    };
+    crate::CurveIntersectionOverlap2 {
+        first_span_index: 0,
+        second_span_index: 0,
+        first_range,
+        second_range,
+        orientation,
+        endpoint_inclusion: [true, true],
+        parameter_correspondence: crate::curve_intersection::CurveOverlapCorrespondence2::Circle {
+            source,
+            swapped: false,
+        },
+    }
+}
+
+/// Reuse of a full pair still consumes the evidence that the two
+/// semicircles coincide, even if every exposed cut is zero or one.
+#[test]
+fn full_pair_clipping_inherits_coincidence_policy() {
+    use crate::curve_intersection::CurveCircleOverlap2;
+    let policy = CurveContext::APPROXIMATE_512;
+    let pair = qualified_pair();
+    let (a, b) = pair.parameter_ranges();
+    let overlap = CurveCircleOverlap2::Pair(pair.clone());
+    let clipped = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        overlap.clipped_ranges(&a, &b, &policy)
+    });
+    assert_eq!(clipped.certainty(), CurveCertainty::Approximate512Consumed);
+    assert!(decided_ok(clipped.into_unverified()).is_some());
+    let positive = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        pair.has_positive_overlap(&a, &b, &policy)
+    });
+    assert_eq!(positive.certainty(), CurveCertainty::Approximate512Consumed);
+    assert!(decided_ok(positive.into_unverified()));
+}
+
+/// Even if the paired endpoint is a stored scalar, identifying its mate
+/// uses the original correspondence in both directions.
+#[test]
+fn public_pair_lookup_inherits_coincidence_policy() {
+    use crate::curve_intersection::CurveCircleOverlap2;
+    let policy = CurveContext::APPROXIMATE_512;
+    let selected = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        selected_fiber_rational_quarter_overlap(&policy).2
+    })
+    .into_unverified();
+    for source in [
+        CurveCircleOverlap2::Pair(qualified_pair()),
+        CurveCircleOverlap2::Mapped(qualified_overlap()),
+        CurveCircleOverlap2::Selected(selected),
+    ] {
+        let component = public_circle_component(source);
+        for (a, b) in [
+            (
+                component.first_range.start(),
+                component.second_range.start(),
+            ),
+            (component.first_range.end(), component.second_range.end()),
+        ] {
+            let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+                component.second_parameter(a)
+            });
+            assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+            assert_eq!(result.into_unverified().unwrap().as_ref(), Some(b));
+            let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+                component.first_parameter(b)
+            });
+            assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+            assert_eq!(result.into_unverified().unwrap().as_ref(), Some(a));
+            assert!(
+                evaluate_under(PredicatePolicy::STRICT, || component.second_parameter(a))
+                    .into_unverified()
+                    .is_err()
+            );
+        }
+    }
+}
+
+/// A restriction with unchanged bounds republishes the overlap proof.
+#[test]
+fn public_pair_restriction_inherits_coincidence_policy() {
+    use crate::curve_intersection::CurveCircleOverlap2;
+    let component = public_circle_component(CurveCircleOverlap2::Pair(qualified_pair()));
+    let limits = |range: &CurveParameterRange2| [range.start().clone(), range.end().clone()];
+    let query = || {
+        component.restrict(
+            limits(&component.first_range),
+            limits(&component.second_range),
+        )
+    };
+    let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, query);
+    assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+    assert!(result.into_unverified().unwrap().is_some());
+    assert!(
+        evaluate_under(PredicatePolicy::STRICT, query)
+            .into_unverified()
+            .is_err()
+    );
+}
+
+/// Restrict an analytic quarter cut after changing the owning half.
+/// The source arc [1/4,3/8] maps to [2/3,4/5], disjoint from [1/8,1/4].
+/// A crossing trim ending at 3/4 must recover the preimage 1/3.
+#[test]
+fn partial_pair_restriction_preserves_analytic_cuts() {
+    use crate::curve_intersection::CurveCircleOverlap2;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (first, second, quarter) = quadrant_pair(&policy);
+        let pair = circle_pair_overlap(&first, &second, &policy);
+        let component = public_circle_component(CurveCircleOverlap2::Pair(pair));
+        let source = |u: Real| {
+            CurveParameter2::from_algebraic_cusp(decided_ok(
+                quarter.cusp_parameter_for_other(&u.into(), &policy),
+            ))
+        };
+        let cut = |t: Real| {
+            CurveParameter2::from_algebraic_cusp(BezierAlgebraicCuspSemicircleParameter2::Exact(t))
+        };
+        let span = [source(r!(1 / 3)), source(r!(3 / 5))];
+        let restrict = |end: Real| {
+            crate::tests::decided(
+                component
+                    .restrict_with_policy(span.clone(), [cut(r!(1 / 8)), cut(end)], &policy)
+                    .unwrap()
+                    .value,
+            )
+        };
+        assert!(restrict(r!(1 / 4)).is_none());
+        let clipped = restrict(r!(3 / 4)).unwrap();
+        for (actual, expected) in [
+            (clipped.first_range.start(), r!(1 / 4)),
+            (clipped.first_range.end(), r!(1 / 3)),
+            (clipped.second_range.start(), r!(2 / 3)),
+            (clipped.second_range.end(), r!(3 / 4)),
+        ] {
+            assert_eq!(
+                actual.same_value(&cut(expected), &policy).unwrap(),
+                Classification::Decided(true)
+            );
+        }
+    }
+}
+
+/// Two changes of angular chart must enclose the same cut even at depth
+/// one. With u = 1/4, a clockwise frame rotation of tangent half-angle
+/// 1/4 gives (u+1/4)/(1-u/4) = 8/15. A further clockwise quarter-turn
+/// therefore puts the point at t = (1+8/15)/2 = 23/30.
+#[test]
+fn partial_pair_nested_brackets_cover_the_original_point() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (first, _, quarter) = general_analytic_circle_overlap(&policy);
+        let rotate = |x: Real, y: Real| {
+            Similarity2::try_from_real_affine(
+                x.clone(),
+                y.clone(),
+                -y,
+                x,
+                Real::zero(),
+                Real::zero(),
+            )
+            .unwrap()
+        };
+        let second = synthetic_independent_unit_cusp_semicircle(&policy)
+            .transform_similarity(&rotate(r!(15 / 17), r!(8 / 17)))
+            .unwrap();
+        let third = second
+            .transform_similarity(&rotate(Real::zero(), Real::one()))
+            .unwrap();
+        let ab = circle_pair_overlap(&first, &second, &policy);
+        let bc = circle_pair_overlap(&second, &third, &policy);
+        let original = decided_ok(quarter.cusp_parameter_for_other(&r!(1 / 4).into(), &policy));
+        let intermediate = ab.map_parameter(&original, true);
+        let image = bc.map_parameter(&intermediate, true);
+        let expected = r!(23 / 30);
+        for depth in [1, 2, 4, 8] {
+            let bracket = decided_ok(image.parameter_bracket(depth, &policy));
+            let (lo, hi) = cusp_semicircle_parameter_bracket_bounds(&bracket);
+            assert!(
+                compare_reals(lo, &expected, &policy).unwrap().is_le()
+                    && compare_reals(hi, &expected, &policy).unwrap().is_ge(),
+                "depth {depth} lost 23/30 in {bracket:?}"
+            );
+        }
+    }
+}
+
+/// Completion of an inverse is a publication boundary even if there are
+/// no isolated roots, or a duplicate can be recognized structurally.
+#[test]
+fn mapped_inverse_candidate_publication_respects_denial_and_retry() {
+    let parameter = BezierParameter2::Exact(r!(1 / 3));
+    let retained = BezierAlgebraicCuspSemicircleMappedPointParameterRef2::Ordinary(&parameter);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for count in 0..=2 {
+            let finish = || {
+                finish_mapped_point_parameter_candidates(
+                    vec![CurveParameter2::from(parameter.clone()); count],
+                    &[],
+                    &[],
+                    &[],
+                    None,
+                    retained,
+                    true,
+                    &policy,
+                )
+            };
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert!(matches!(
+                    finish(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            let candidates = decided_ok(finish()).unwrap();
+            assert_eq!(
+                candidates,
+                vec![CurveParameter2::from(parameter.clone()); count.min(1)]
+            );
+        }
+    }
+}
+
+/// A caller may transport a cut through the retained correspondence
+/// directly, without clipping first. Even an identity needs the proof.
+#[test]
+fn direct_pair_transport_inherits_coincidence_policy() {
+    use crate::curve_intersection::CurveCircleOverlap2;
+    let policy = CurveContext::APPROXIMATE_512;
+    let component = public_circle_component(CurveCircleOverlap2::Pair(qualified_pair()));
+    let query = || {
+        component.parameter_correspondence.map_parameter(
+            component.first_range.start(),
+            true,
+            &policy,
+        )
+    };
+    let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, query);
+    assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+    assert_eq!(
+        decided_ok(result.into_unverified()).as_ref(),
+        Some(component.second_range.start())
+    );
+    assert!(matches!(
+        policy.strict_predicate_pass(query),
+        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+    ));
+}
+
+/// Two opposite half ranges on the reversed correspondence share only
+/// their midpoint. A refusal during replay must leave the same cut reusable.
+#[test]
+fn full_pair_singleton_observes_denial_and_retry() {
+    use crate::curve_intersection::CurveCircleOverlap2;
+    let policy = CurveContext::APPROXIMATE_512;
+    let source = CurveCircleOverlap2::Pair(qualified_pair());
+    let cut =
+        |t| CurveParameter2::from_algebraic_cusp(BezierAlgebraicCuspSemicircleParameter2::Exact(t));
+    let half = cut(r!(1 / 2));
+    let range = CurveParameterRange2::new_validated(cut(Real::zero()), half.clone());
+    let query = || source.singleton_contact(&range, &range, &policy);
+    let denied = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        assert!(matches!(
+            query(),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted
+            ))
+        ));
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, query);
+    assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+    assert_eq!(
+        decided_ok(result.into_unverified()),
+        Some([half.clone(), half])
+    );
+}
