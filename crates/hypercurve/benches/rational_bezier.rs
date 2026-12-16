@@ -1,31 +1,19 @@
+//! Strict rational Bézier workloads for monotonicity, contact replay,
+//! derivative images, degree elevation, evaluation and splitting.
+//! The large-curve timings include lossy coordinate extraction for a checksum
+//! only. No rounded coordinate feeds a geometric decision.
+
+/// Shared exact literals and per-operation certainty assertions.
+#[macro_use]
 #[path = "../tests/support/mod.rs"]
 mod support;
 use std::hint::black_box;
 use std::time::Instant;
+use support::IntoCertified;
 
 use hypercurve::{
-    Axis2, Classification, Curve2, CurveCertainty, CurveIntersectionResult2, Point2,
-    PredicatePolicy, RationalBezier2, Real,
+    Axis2, Curve2, CurveIntersectionResult2, Point2, PredicatePolicy, RationalBezier2, Real,
 };
-
-fn r(value: i32) -> Real {
-    value.into()
-}
-
-fn q(numerator: i32, denominator: i32) -> Real {
-    (r(numerator) / r(denominator)).expect("benchmark denominator is nonzero")
-}
-
-fn p(x: i32, y: i32) -> Point2 {
-    Point2::new(r(x), r(y))
-}
-
-fn decided<T>(classification: Classification<T>) -> T {
-    match classification {
-        Classification::Decided(value) => value,
-        Classification::Uncertain(reason) => panic!("benchmark unexpectedly uncertain: {reason:?}"),
-    }
-}
 
 /// Exact contact and overlap evidence through the public curve interface.
 fn contacts(
@@ -37,16 +25,20 @@ fn contacts(
         Curve2::from(first.clone()).intersect_curve(&Curve2::from(second.clone()))
     })
     .expect("benchmark contacts are exact");
-    assert_eq!(evidence.certainty, CurveCertainty::Certified);
-    let evidence = evidence.value;
+    let evidence = evidence.into_certified();
     assert!(evidence.is_complete(), "benchmark contacts are complete");
     evidence
 }
 
+/// Count isolated contacts and positive-length overlaps on these fixtures.
+/// None of the inputs has a constant component.
 fn evidence_count(evidence: &CurveIntersectionResult2) -> usize {
     evidence.contacts().len() + evidence.overlaps().len()
 }
 
+/// Read HYPERCURVE_BENCH_RATIONAL_CONTROLS as a usize, defaulting to 64
+/// on absence or parse failure. Clamp to 2 through i32::MAX for the control
+/// coordinates. Large counts can still exceed available memory.
 fn large_rational_control_count() -> usize {
     std::env::var("HYPERCURVE_BENCH_RATIONAL_CONTROLS")
         .ok()
@@ -55,6 +47,8 @@ fn large_rational_control_count() -> usize {
         .clamp(2, i32::MAX as usize)
 }
 
+/// Read HYPERCURVE_BENCH_RATIONAL_ITERATIONS as a u32. A missing or invalid
+/// value selects ten iterations. Zero selects one so elapsed time divides safely.
 fn large_rational_iterations() -> u32 {
     std::env::var("HYPERCURVE_BENCH_RATIONAL_ITERATIONS")
         .ok()
@@ -63,39 +57,51 @@ fn large_rational_iterations() -> u32 {
         .max(1)
 }
 
+/// Produce increasing integer abscissas, oscillating ordinates and positive
+/// cyclic weights for the configured control count. An index beyond i32 fails.
 fn large_rational_inputs(control_count: usize) -> (Vec<Point2>, Vec<Real>) {
     let controls = (0..control_count)
         .map(|index| {
             let x = i32::try_from(index).unwrap();
             let y = i32::try_from(index.wrapping_mul(19) % 37).unwrap() - 18;
-            p(x, y)
+            pt!(x, y)
         })
         .collect();
     let weights = (0..control_count)
-        .map(|index| r(i32::try_from(index % 5 + 1).unwrap()))
+        .map(|index| Real::from(i32::try_from(index % 5 + 1).unwrap()))
         .collect();
     (controls, weights)
 }
 
-fn bench_large_rational_bezier() {
+/// Which large-curve measurements to emit after parsing the operation filter.
+enum LargeWorkload {
+    /// Run cold and warmed evaluation, then exact subdivision.
+    Both,
+    /// Time construction with evaluation and then reuse a warmed curve.
+    Evaluation,
+    /// Subdivide the same input repeatedly at its parameter midpoint.
+    Split,
+}
+
+/// Time the requested half-parameter operations. Cold evaluation includes
+/// cloning both control arrays and constructing the curve. The warmed loop
+/// reuses the same curve. Subdivision consumes both output control counts.
+/// Any failed construction, operation or checksum conversion aborts the run.
+fn bench_large_rational_bezier(workload: LargeWorkload) {
     let policy = PredicatePolicy::STRICT;
     let control_count = large_rational_control_count();
     let iterations = large_rational_iterations();
     let (controls, weights) = large_rational_inputs(control_count);
-    let parameter = q(1, 2);
-    let operation = std::env::var("HYPERCURVE_BENCH_RATIONAL_OPERATION").ok();
-    let run_evaluation = operation
-        .as_deref()
-        .is_none_or(|value| value == "evaluation");
-    let run_split = operation.as_deref().is_none_or(|value| value == "split");
+    let parameter = r!(1 / 2);
 
-    if run_evaluation {
+    if !matches!(workload, LargeWorkload::Split) {
         let started = Instant::now();
         let mut cold_checksum = 0_usize;
         for _ in 0..iterations {
             let curve = RationalBezier2::try_new(controls.clone(), weights.clone()).unwrap();
-            let point =
-                crate::support::under_value(&policy, || curve.point_at(&parameter)).unwrap();
+            let point = crate::support::under(&policy, || curve.point_at(&parameter))
+                .unwrap()
+                .into_certified();
             cold_checksum ^= black_box(point.x().to_f64_lossy().unwrap().to_bits() as usize);
         }
         let elapsed = started.elapsed();
@@ -105,12 +111,15 @@ fn bench_large_rational_bezier() {
         );
 
         let curve = RationalBezier2::try_new(controls.clone(), weights.clone()).unwrap();
-        crate::support::under_value(&policy, || curve.point_at(&parameter)).unwrap();
+        crate::support::under(&policy, || curve.point_at(&parameter))
+            .unwrap()
+            .into_certified();
         let started = Instant::now();
         let mut cached_checksum = 0_usize;
         for _ in 0..iterations {
-            let point =
-                crate::support::under_value(&policy, || curve.point_at(&parameter)).unwrap();
+            let point = crate::support::under(&policy, || curve.point_at(&parameter))
+                .unwrap()
+                .into_certified();
             cached_checksum ^= black_box(point.y().to_f64_lossy().unwrap().to_bits() as usize);
         }
         let elapsed = started.elapsed();
@@ -120,17 +129,14 @@ fn bench_large_rational_bezier() {
         );
     }
 
-    if run_split {
+    if !matches!(workload, LargeWorkload::Evaluation) {
         let curve = RationalBezier2::try_new(controls, weights).unwrap();
         let started = Instant::now();
         let mut split_checksum = 0_usize;
         for _ in 0..iterations {
-            let (left, right) = decided(
-                crate::support::under_classified_result(&policy, || {
-                    curve.split_at_exact(&parameter)
-                })
-                .unwrap(),
-            );
+            let (left, right) = crate::support::under(&policy, || curve.split_at_exact(&parameter))
+                .unwrap()
+                .into_certified();
             split_checksum ^=
                 black_box(left.homogeneous_controls().len() + right.homogeneous_controls().len());
         }
@@ -142,26 +148,41 @@ fn bench_large_rational_bezier() {
     }
 }
 
+/// Validate the optional large-operation selection before timing anything.
+/// Setting HYPERCURVE_BENCH_RATIONAL_ONLY skips the fixed-size fixtures.
+/// Otherwise run those fixtures first, including a stationary monotone cubic
+/// and its reversing counterexample. A blocker or qualified result fails
+/// the strict contact measurements.
 fn main() {
+    let workload = match std::env::var("HYPERCURVE_BENCH_RATIONAL_OPERATION").as_deref() {
+        Err(std::env::VarError::NotPresent) => LargeWorkload::Both,
+        Ok("evaluation") => LargeWorkload::Evaluation,
+        Ok("split") => LargeWorkload::Split,
+        _ => panic!("HYPERCURVE_BENCH_RATIONAL_OPERATION must be evaluation or split, or unset"),
+    };
     if std::env::var_os("HYPERCURVE_BENCH_RATIONAL_ONLY").is_some() {
-        bench_large_rational_bezier();
+        bench_large_rational_bezier(workload);
         return;
     }
 
     let policy = PredicatePolicy::STRICT;
     let curve = RationalBezier2::try_new(
-        vec![p(0, 0), p(1, 3), p(3, 3), p(4, 0)],
-        vec![r(1), r(2), r(3), r(4)],
+        vec![pt!(0, 0), pt!(1, 3), pt!(3, 3), pt!(4, 0)],
+        vec![r!(1), r!(2), r!(3), r!(4)],
     )
     .expect("benchmark curve is valid");
     let general = hypercurve::Curve2::from(curve.clone());
     let start = hypercurve::CurvePoint2::from(curve.start().clone());
     crate::support::under(&policy, || general.point_locations(&start))
-        .expect("benchmark point incidence is exact");
+        .expect("benchmark point incidence is exact")
+        .into_certified();
 
     let stationary_monotone_curve = || {
-        RationalBezier2::try_new(vec![p(0, 0), p(1, 0), p(0, 0), p(1, 0)], vec![r(1); 4])
-            .expect("benchmark stationary curve is valid")
+        RationalBezier2::try_new(
+            vec![pt!(0, 0), pt!(1, 0), pt!(0, 0), pt!(1, 0)],
+            vec![r!(1); 4],
+        )
+        .expect("benchmark stationary curve is valid")
     };
     let cold_monotonicity_inputs = (0..250)
         .map(|_| stationary_monotone_curve())
@@ -170,10 +191,11 @@ fn main() {
     let mut cold_monotonicity_count = 0_usize;
     for curve in &cold_monotonicity_inputs {
         cold_monotonicity_count = cold_monotonicity_count.wrapping_add(black_box(usize::from(
-            crate::support::under_value(black_box(&policy), || {
+            crate::support::under(black_box(&policy), || {
                 black_box(curve).axis_is_monotone(Axis2::X)
             })
-            .expect("benchmark monotonicity is exact"),
+            .expect("benchmark monotonicity is exact")
+            .into_certified(),
         )));
     }
     let elapsed = started.elapsed();
@@ -187,9 +209,9 @@ fn main() {
         .map(|_| {
             RationalBezier2::try_new(
                 (0..=12)
-                    .map(|index| p(index, (index * index) % 7))
+                    .map(|index| pt!(index, (index * index) % 7))
                     .collect(),
-                (0..=12).map(|index| r(1 + index % 3)).collect(),
+                (0..=12).map(|index| Real::from(1 + index % 3)).collect(),
             )
             .expect("benchmark high-degree curve is valid")
         })
@@ -199,10 +221,11 @@ fn main() {
     for curve in &high_degree_monotonicity_inputs {
         high_degree_monotonicity_count =
             high_degree_monotonicity_count.wrapping_add(black_box(usize::from(
-                crate::support::under_value(black_box(&policy), || {
+                crate::support::under(black_box(&policy), || {
                     black_box(curve).axis_is_monotone(Axis2::X)
                 })
-                .expect("benchmark high-degree monotonicity is exact"),
+                .expect("benchmark high-degree monotonicity is exact")
+                .into_certified(),
             )));
     }
     let elapsed = started.elapsed();
@@ -214,18 +237,20 @@ fn main() {
 
     let stationary_monotone = stationary_monotone_curve();
     assert!(
-        crate::support::under_value(&policy, || stationary_monotone.axis_is_monotone(Axis2::X))
+        crate::support::under(&policy, || stationary_monotone.axis_is_monotone(Axis2::X))
             .expect("benchmark monotonicity is exact")
+            .into_certified()
     );
     let monotonicity_iterations = 100_000_u32;
     let started = Instant::now();
     let mut monotonicity_count = 0_usize;
     for _ in 0..monotonicity_iterations {
         monotonicity_count = monotonicity_count.wrapping_add(black_box(usize::from(
-            crate::support::under_value(black_box(&policy), || {
+            crate::support::under(black_box(&policy), || {
                 black_box(&stationary_monotone).axis_is_monotone(Axis2::X)
             })
-            .expect("benchmark monotonicity is exact"),
+            .expect("benchmark monotonicity is exact")
+            .into_certified(),
         )));
     }
     let elapsed = started.elapsed();
@@ -236,16 +261,20 @@ fn main() {
 
     let reversing_inputs = (0..2_000)
         .map(|_| {
-            RationalBezier2::try_new(vec![p(0, 0), p(1, 0), p(1, 0), p(0, 0)], vec![r(1); 4])
-                .expect("benchmark reversing curve is valid")
+            RationalBezier2::try_new(
+                vec![pt!(0, 0), pt!(1, 0), pt!(1, 0), pt!(0, 0)],
+                vec![r!(1); 4],
+            )
+            .expect("benchmark reversing curve is valid")
         })
         .collect::<Vec<_>>();
     let started = Instant::now();
     let mut reversing_count = 0_usize;
     for curve in &reversing_inputs {
         reversing_count += usize::from(
-            crate::support::under_value(&policy, || curve.axis_is_monotone(Axis2::X))
-                .expect("benchmark reversing monotonicity is exact"),
+            crate::support::under(&policy, || curve.axis_is_monotone(Axis2::X))
+                .expect("benchmark reversing monotonicity is exact")
+                .into_certified(),
         );
     }
     let elapsed = started.elapsed();
@@ -262,7 +291,7 @@ fn main() {
         let incidence =
             crate::support::under(&policy, || general.point_locations(black_box(&start)))
                 .expect("benchmark point incidence is exact")
-                .value;
+                .into_certified();
         incidence_count = incidence_count.wrapping_add(black_box(match incidence {
             hypercurve::CurvePointLocations2::EntireCurve => 1,
             hypercurve::CurvePointLocations2::Components(components) => components.len(),
@@ -275,18 +304,16 @@ fn main() {
         elapsed / iterations
     );
 
-    let related_first = decided(
-        crate::support::under_classified_result(&policy, || {
-            curve.subcurve_between_exact(&Real::zero(), &q(3, 4))
-        })
-        .expect("benchmark source subdivision is exact"),
-    );
-    let related_second = decided(
-        crate::support::under_classified_result(&policy, || {
-            curve.subcurve_between_exact(&q(1, 4), &Real::one())
-        })
-        .expect("benchmark source subdivision is exact"),
-    );
+    let related_first = crate::support::under(&policy, || {
+        curve.subcurve_between_exact(&Real::zero(), &r!(3 / 4))
+    })
+    .expect("benchmark source subdivision is exact")
+    .into_certified();
+    let related_second = crate::support::under(&policy, || {
+        curve.subcurve_between_exact(&r!(1 / 4), &Real::one())
+    })
+    .expect("benchmark source subdivision is exact")
+    .into_certified();
     let lineage_iterations = 5_000_u32;
     let started = Instant::now();
     let mut lineage_count = 0_usize;
@@ -301,13 +328,15 @@ fn main() {
     );
 
     let nonlinear_line = RationalBezier2::try_new(
-        vec![p(0, 0), Point2::new(q(1, 4), r(0)), p(1, 0)],
-        vec![r(1), r(1), r(1)],
+        vec![pt!(0, 0), Point2::new(r!(1 / 4), r!(0)), pt!(1, 0)],
+        vec![r!(1), r!(1), r!(1)],
     )
     .expect("benchmark line image is valid");
-    let partial_line =
-        RationalBezier2::try_new(vec![Point2::new(q(1, 2), r(0)), p(1, 0)], vec![r(1), r(1)])
-            .expect("benchmark partial line image is valid");
+    let partial_line = RationalBezier2::try_new(
+        vec![Point2::new(r!(1 / 2), r!(0)), pt!(1, 0)],
+        vec![r!(1), r!(1)],
+    )
+    .expect("benchmark partial line image is valid");
     let algebraic_overlap_iterations = 500_u32;
     let started = Instant::now();
     let mut algebraic_overlap_count = 0_usize;
@@ -329,22 +358,22 @@ fn main() {
 
     let partial_parabola = RationalBezier2::try_new(
         vec![
-            Point2::new(q(1, 2), q(1, 4)),
-            Point2::new(q(3, 4), q(1, 2)),
-            p(1, 1),
+            Point2::new(r!(1 / 2), r!(1 / 4)),
+            Point2::new(r!(3 / 4), r!(1 / 2)),
+            pt!(1, 1),
         ],
-        vec![r(1); 3],
+        vec![r!(1); 3],
     )
     .expect("benchmark partial parabola is valid");
     let nonlinear_parabola = RationalBezier2::try_new(
         vec![
-            p(0, 0),
-            Point2::new(q(1, 8), r(0)),
-            Point2::new(q(1, 3), q(1, 24)),
-            Point2::new(q(5, 8), q(1, 4)),
-            p(1, 1),
+            pt!(0, 0),
+            Point2::new(r!(1 / 8), r!(0)),
+            Point2::new(r!(1 / 3), r!(1 / 24)),
+            Point2::new(r!(5 / 8), r!(1 / 4)),
+            pt!(1, 1),
         ],
-        vec![r(1); 5],
+        vec![r!(1); 5],
     )
     .expect("benchmark nonlinear parabola is valid");
     let graph_overlap_iterations = 250_u32;
@@ -367,13 +396,13 @@ fn main() {
     );
 
     let parabola = RationalBezier2::try_new(
-        vec![p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1)],
-        vec![r(1), r(1), r(1)],
+        vec![pt!(0, 0), Point2::new(r!(1 / 2), r!(0)), pt!(1, 1)],
+        vec![r!(1), r!(1), r!(1)],
     )
     .expect("benchmark parabola is valid");
     let horizontal = RationalBezier2::try_new(
-        vec![Point2::new(r(0), q(1, 2)), Point2::new(r(1), q(1, 2))],
-        vec![r(1), r(1)],
+        vec![Point2::new(r!(0), r!(1 / 2)), Point2::new(r!(1), r!(1 / 2))],
+        vec![r!(1), r!(1)],
     )
     .expect("benchmark line is valid");
     let crossing = contacts(&parabola, &horizontal, &policy);
@@ -397,16 +426,16 @@ fn main() {
     );
 
     let pi_conic = RationalBezier2::try_new(
-        vec![p(0, 0), Point2::new(q(1, 2), r(0)), p(1, 1)],
+        vec![pt!(0, 0), Point2::new(r!(1 / 2), r!(0)), pt!(1, 1)],
         vec![Real::one(), Real::pi(), Real::one()],
     )
     .expect("benchmark pi-weight conic is valid");
     let elevated_horizontal = RationalBezier2::try_new(
         vec![
-            Point2::new(r(0), q(1, 2)),
-            Point2::new(q(1, 3), q(1, 2)),
-            Point2::new(q(2, 3), q(1, 2)),
-            Point2::new(r(1), q(1, 2)),
+            Point2::new(r!(0), r!(1 / 2)),
+            Point2::new(r!(1 / 3), r!(1 / 2)),
+            Point2::new(r!(2 / 3), r!(1 / 2)),
+            Point2::new(r!(1), r!(1 / 2)),
         ],
         vec![Real::one(); 4],
     )
@@ -434,7 +463,7 @@ fn main() {
             general_parabola.derivatives_at(black_box(&selected_parameter), black_box(3))
         })
         .expect("algebraic derivatives remain exact")
-        .into_value();
+        .into_certified();
         derivative_count = derivative_count.wrapping_add(black_box(derivatives.len()));
     }
     let elapsed = started.elapsed();
@@ -443,15 +472,16 @@ fn main() {
         elapsed / derivative_iterations
     );
 
-    let exact_parameter = q(1, 2);
+    let exact_parameter = r!(1 / 2);
     let exact_derivative_iterations = 20_000_u32;
     let started = Instant::now();
     let mut exact_derivative_count = 0_usize;
     for _ in 0..exact_derivative_iterations {
-        let derivatives = crate::support::under_value(&policy, || {
+        let derivatives = crate::support::under(&policy, || {
             curve.derivatives_at(black_box(&exact_parameter), black_box(3))
         })
-        .expect("exact benchmark derivatives are certified");
+        .expect("exact benchmark derivatives are certified")
+        .into_certified();
         exact_derivative_count = exact_derivative_count.wrapping_add(black_box(derivatives.len()));
     }
     let elapsed = started.elapsed();
@@ -460,11 +490,16 @@ fn main() {
         elapsed / exact_derivative_iterations
     );
 
-    let disjoint_cubic =
-        RationalBezier2::try_new(vec![p(10, 0), p(11, 1), p(11, 2), p(10, 3)], vec![r(1); 4])
-            .expect("benchmark disjoint cubic is valid");
-    let conic = RationalBezier2::try_new(vec![p(1, 0), p(1, 1), p(0, 1)], vec![r(1), r(1), r(2)])
-        .expect("benchmark conic is valid");
+    let disjoint_cubic = RationalBezier2::try_new(
+        vec![pt!(10, 0), pt!(11, 1), pt!(11, 2), pt!(10, 3)],
+        vec![r!(1); 4],
+    )
+    .expect("benchmark disjoint cubic is valid");
+    let conic = RationalBezier2::try_new(
+        vec![pt!(1, 0), pt!(1, 1), pt!(0, 1)],
+        vec![r!(1), r!(1), r!(2)],
+    )
+    .expect("benchmark conic is valid");
     let disjoint_contacts_iterations = 2_000_u32;
     let started = Instant::now();
     let mut disjoint_contacts_count = 0_usize;
@@ -509,7 +544,10 @@ fn main() {
             black_box(&parabola_curve).intersection_topology(black_box(&horizontal_curve))
         })
         .unwrap()
-        .into_value();
+        .into_certified();
+        assert!(topology.result().is_complete());
+        assert_eq!(topology.result().contacts().len(), 1);
+        assert_eq!((topology.first().len(), topology.second().len()), (2, 2));
         topology_count = topology_count
             .wrapping_add(black_box(topology.first().len() + topology.second().len()));
     }
@@ -522,8 +560,8 @@ fn main() {
     let elevation_inputs = (0..1_000)
         .map(|_| {
             RationalBezier2::try_new(
-                vec![p(0, 0), p(1, 3), p(3, 3), p(4, 0)],
-                vec![r(1), r(2), r(3), r(4)],
+                vec![pt!(0, 0), pt!(1, 3), pt!(3, 3), pt!(4, 0)],
+                vec![r!(1), r!(2), r!(3), r!(4)],
             )
             .unwrap()
         })
@@ -554,5 +592,5 @@ fn main() {
         elapsed / retained_elevation_iterations
     );
 
-    bench_large_rational_bezier();
+    bench_large_rational_bezier(workload);
 }

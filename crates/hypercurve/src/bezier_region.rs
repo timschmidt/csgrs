@@ -3961,6 +3961,9 @@ impl CurveRegion2 {
     /// parameters. Rational extensions stay inside the incident endpoint's
     /// first projective pole; analytic replacements certify source regularity
     /// and the absence of parallel cusps on the actual replacement range.
+    ///
+    /// A cancelled or exhausted work scope blocks publication, including a
+    /// no-solution result. Retry in a fresh scope with sufficient resources.
     pub fn chamfer_loop_vertex_by_setbacks(
         &self,
         loop_index: usize,
@@ -3990,7 +3993,7 @@ impl CurveRegion2 {
         mode: CurveCornerMode2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<CurveCornerSolutions2<Self>>> {
-        resolve_certified_operation(policy, |attempt| {
+        crate::curve::resolve_corner_edit(CurveOperation2::Chamfer, policy, |attempt| {
             self.chamfer_loop_vertex_by_setbacks_raw(
                 loop_index,
                 vertex_index,
@@ -4002,6 +4005,9 @@ impl CurveRegion2 {
         })
     }
 
+    /// Reject absent loops, edit the selected fragment chain and regularize
+    /// each candidate with the original fill semantics. A failed candidate
+    /// aborts the batch. The caller guards publication and certainty.
     fn chamfer_loop_vertex_by_setbacks_raw(
         &self,
         loop_index: usize,
@@ -4038,6 +4044,9 @@ impl CurveRegion2 {
     /// support exact exterior-ray fillet contacts. Direct Bezier incident
     /// cells are partitioned at projective and regularity barriers, and retain
     /// exact or algebraic cuts without endpoint materialization.
+    ///
+    /// A cancelled or exhausted work scope blocks publication, including a
+    /// no-solution result. Retry in a fresh scope with sufficient resources.
     pub fn fillet_loop_vertex(
         &self,
         loop_index: usize,
@@ -4064,11 +4073,14 @@ impl CurveRegion2 {
         mode: CurveCornerMode2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<CurveCornerSolutions2<Self>>> {
-        resolve_certified_operation(policy, |attempt| {
+        crate::curve::resolve_corner_edit(CurveOperation2::Fillet, policy, |attempt| {
             self.fillet_loop_vertex_raw(loop_index, vertex_index, request, mode, attempt)
         })
     }
 
+    /// Reject absent loops, edit the selected fragment chain and regularize
+    /// each candidate with the original fill semantics. A failed candidate
+    /// aborts the batch. The caller guards publication and certainty.
     fn fillet_loop_vertex_raw(
         &self,
         loop_index: usize,

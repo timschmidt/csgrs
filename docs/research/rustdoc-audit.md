@@ -48251,6 +48251,107 @@ Local evidence branch `rustdoc-chord-order-20261216` at
 It includes the patches, mutations, test and inventory results, cost
 samples, traces and reproduction instructions.
 
+## Hypercurve corner publication and algebraic split images (16 December 2026)
+
+Reviewed the full authored-domain search in
+`crates/hypercurve/src/curve_corner_domain.rs` and reconstruction in
+`crates/hypercurve/src/curve_corner_reconstruction.rs`. Covered closed
+sweeps, one-sided spline limits, source maps, finite and extended chart
+pairs, reversal, trim order, native and selected contacts, and publication
+of the rebuilt chain. In `crates/hypercurve/src/curve.rs` and
+`crates/hypercurve/src/bezier_region.rs` this review covers the corner
+entry points and supporting solve and publication code only.
+
+On `e87886625` a cancelled path chamfer with zero setbacks returned a
+certified empty candidate set inside the work scope. The enclosing scope
+discarded that result separately. Also, an empty second set of cuts
+overrode a first-side budget refusal with `OutsideTrimDomain`. Path and
+region fillets and chamfers now check for denied work before solving and
+before publishing any successful result. A failed solve keeps its error.
+The checks do not charge work units or bound the cost of the whole solve.
+The cut combiner stops on invalid input, resource refusal or a proved
+empty first side. An ordinary geometric blocker still allows an empty
+second side to exclude all pairs. Tests cover the error precedence, lazy
+evaluation, refusal during a solve, cancellation and fresh retry under
+both policies (P6, P8–P11 and P35–P37).
+
+Reviewed `crates/hypercurve/tests/hypercurve_path_closure.rs` throughout.
+Duplicating the first major-arc candidate passed the old assertions.
+Unit chord cuts from (1,0) now require both signs of √3/2 at x = 1/2.
+The untouched spline span must give (27/32,57/32) at knot 11/2 and
+(11/8,17/8) at 6 in both traversals. The shared parallel fixture keeps
+four parameter charts, repeated cuts and a collapsed circular domain.
+
+Reviewed `crates/hypercurve/src/algebraic_image_tests.rs`,
+`crates/hypercurve/src/split_materialization_tests.rs` and
+`crates/hypercurve/src/rational_bezier_tests.rs` throughout. Revisited
+`crates/hypercurve/src/endpoint_image_tests.rs` and shared strict root
+isolation and weighted controls through `crates/hypercurve/src/test_support.rs`.
+Two private property tests now name and check midpoint values using
+independent Bernstein formulas. Deleting both incident images after a
+split passed the original test. The revised test requires the position
+and first three derivatives of (t,t²) on both sides at t = √2/2. Both
+the omitted-image and duplicated-candidate mutations now fail.
+
+The weighted cubic crosses x = 49/20 above the finite segment at y = 9/4.
+The quarter-circle trims under t = 2u/(1+u) now require the local cuts
+8/15 and 7/15. Other fixtures check isolated roots, paired projections
+and tangency (P14–P20). The π-weighted conic returns a single half-height
+contact and two pieces per side in either order. STRICT certifies the
+topology. Under APPROXIMATE_512 the point-incidence polynomial's zero
+test consumes a terminal. The regression checks that the receipt remains
+qualified through topology construction.
+
+All features passed 74 focused library tests, 15 further budget
+and region tests, 34 stationary fillet cases and nine polynomial chamfer
+cases. The default build passed 72 focused tests plus the two extended
+fillet cases in an earlier 48-test run. Both builds passed all 13 path
+tests. After consolidating a duplicate macro import, 12 ran again per
+build. The expanded fixture bodies matched including the long case after
+aligning line numbers. Workspace formatting, Hypercurve all-feature
+library and test Clippy and private all-feature Rustdoc passed with
+warnings denied for Clippy and Rustdoc. The release capability driver
+passed all 12 catalog rows from the path and polynomial chamfer targets
+with stable inputs. The repeat-chamfer process completed in 116.56 s
+against its 180 s limit. This run preceded the benchmark-only edits.
+
+Checked rendered private pages and private JSON with test configuration.
+The seven focused library files had prose on 58 of 59 named items.
+The remaining member is the derived `Debug::fmt` on `AuthoredCircularDomain2`.
+All 11 local path harness items and all 13 expanded tests had prose.
+The 61 focused library tests had prose. Across Hypercurve's all-feature
+library harness the count moved from 991 of 2,225 to 1,047 of 2,227.
+Exact path references alone do not establish full item review.
+
+Reviewed `crates/hypercurve/benches/curve_path.rs` and
+`crates/hypercurve/benches/rational_bezier.rs` throughout. With only
+the large workloads enabled, an unknown operation used to exit zero with
+no measurements. It now fails before timing. The Cargo regression in
+`crates/hypercurve/scripts/test-rational-bezier-bench.sh` checks the
+unfiltered default, both valid selections and the misspelling. It failed
+on the parent and passed in both feature configurations after the fix.
+Both benches now consume the certification receipts. The path bench
+checks complete intersection results and the rectangle edge splits
+independently of the XOR checksums. The 36 debug workload names and
+checksums matched the original fixtures. The added assertions run inside
+timed loops. All 18 local names in the two private JSON inventories
+had prose and both bench targets passed all-feature Clippy.
+
+Seven alternating process pairs ran the original major-arc and spline
+chamfers with certified receipts and unchanged 124-entry traces.
+STRICT retained 14,712 dispatches and 16,336 allocation or reallocation
+requests for 1,061,324 bytes per two-run sample. APPROXIMATE_512 retained
+15,068 dispatches and 16,360 requests for 1,063,444 bytes. Median debug
+times moved from 28.22 to 28.18 ms and 28.65 to 28.64 ms respectively.
+The instrumented test executable grew from 52,487,936 to 52,512,696 bytes.
+These shared-host samples do not bound peak memory or release performance.
+
+Local evidence branch `rustdoc-corner-publication-20261216` at
+`326e67e5a8e3c7bb19620a971d987f6556345031` retains `docs/evidence/2026-12-16-corner-publication`
+(60 files, 462,659 bytes, digest `43bcb2db9976cf79083b3f0e34d4f3e6b2aba52fa995d1f4076d37f8ceb85296`).
+It includes the patches, mutations, test and inventory results, cost
+samples, traces and reproduction instructions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

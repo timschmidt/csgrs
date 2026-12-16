@@ -1,83 +1,41 @@
+//! Algebraic point and derivative projections for polynomial and rational
+//! Bézier sources. Distinguish finite affine evaluation, selected roots and
+//! the domain accepted by the public curve.
+
+use crate::test_support::{decided, decided_ok, sqrt_half_parameter, strict_parameter};
 use crate::{
-    BezierAlgebraicImageStatus, BezierAlgebraicParameter2, BezierParameterInterval,
-    BezierParameterPolynomial, Classification, CurveContext, Point2, QuadraticBezier2,
-    RationalQuadraticBezier2, Real,
+    BezierAlgebraicImageStatus, Classification, CubicBezier2, CurveContext, Point2,
+    QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2, Real,
 };
-use crate::{CubicBezier2, RationalBezier2};
 use proptest::prelude::*;
 
-fn r(value: i32) -> Real {
-    value.into()
-}
-
-fn q(numerator: i32, denominator: i32) -> Real {
-    (Real::from(numerator) / Real::from(denominator)).unwrap()
-}
-
-fn policy() -> CurveContext {
-    CurveContext::STRICT
-}
-
-fn p(x: i32, y: i32) -> Point2 {
-    pt!(x, y)
-}
-
-use crate::test_support::{decided, decided_ok};
-
-fn polynomial(coefficients: Vec<Real>) -> BezierParameterPolynomial {
-    decided(
-        BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, &policy())
-            .unwrap(),
-    )
-}
-
-fn interval(start: Real, end: Real) -> BezierParameterInterval {
-    decided_ok(BezierParameterInterval::try_new_with_policy(
-        start,
-        end,
-        &policy(),
-    ))
-}
-
-fn isolate(
-    polynomial: BezierParameterPolynomial,
-    interval: BezierParameterInterval,
-) -> BezierAlgebraicParameter2 {
-    decided(
-        BezierAlgebraicParameter2::try_isolate_with_policy(polynomial, interval, &policy())
-            .unwrap(),
-    )
-}
-
-fn sqrt_half_parameter() -> BezierAlgebraicParameter2 {
-    isolate(polynomial(vec![r(-1), r(0), r(2)]), interval(q(1, 2), r(1)))
-}
-
+/// At t = √(1/2), inspect the power coefficients for (t², 2t) and the reduced
+/// velocity (2t, 2). Keep the irrational ordinate selected.
 #[test]
 fn quadratic_point_and_tangent_images_retain_algebraic_coordinate_evidence() {
-    let curve = QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2));
+    let curve = QuadraticBezier2::new(pt!(0, 0), pt!(0, 1), pt!(1, 2));
     let parameter = sqrt_half_parameter();
 
     let point = decided(
         curve
-            .point_at_algebraic_parameter(&parameter, &policy())
+            .point_at_algebraic_parameter(&parameter, &CurveContext::STRICT)
             .unwrap(),
     );
     let tangent = decided(
         curve
-            .tangent_at_algebraic_parameter(&parameter, &policy())
+            .tangent_at_algebraic_parameter(&parameter, &CurveContext::STRICT)
             .unwrap(),
     );
 
     assert_eq!(point.status(), BezierAlgebraicImageStatus::Transformed);
     assert_eq!(
         point.x().unwrap().numerator_coefficients(),
-        &[r(0), r(0), r(1)]
+        &[r!(0), r!(0), r!(1)]
     );
     assert!(point.x().unwrap().representation().unwrap().is_valid());
     assert_eq!(
         point.y().unwrap().numerator_coefficients(),
-        &[r(0), r(2), r(0)]
+        &[r!(0), r!(2), r!(0)]
     );
     assert!(
         point
@@ -92,9 +50,9 @@ fn quadratic_point_and_tangent_images_retain_algebraic_coordinate_evidence() {
     assert_eq!(tangent.status(), BezierAlgebraicImageStatus::Transformed);
     assert_eq!(
         tangent.dx().unwrap().numerator_coefficients(),
-        &[r(0), r(2)]
+        &[r!(0), r!(2)]
     );
-    assert_eq!(tangent.dy().unwrap().numerator_coefficients(), &[r(2)]);
+    assert_eq!(tangent.dy().unwrap().numerator_coefficients(), &[r!(2)]);
     assert_eq!(
         tangent
             .dy()
@@ -102,47 +60,51 @@ fn quadratic_point_and_tangent_images_retain_algebraic_coordinate_evidence() {
             .representation()
             .unwrap()
             .exact_point_witness(),
-        Some(&r(2))
+        Some(&r!(2))
     );
 }
 
+/// Keep the cubic numerators for (t³, 3t) and reduce 3t² to 3/2 at the selected
+/// positive root.
 #[test]
 fn cubic_point_and_tangent_images_use_power_basis_resultants() {
-    let curve = CubicBezier2::new(p(0, 0), p(0, 1), p(0, 2), p(1, 3));
+    let curve = CubicBezier2::new(pt!(0, 0), pt!(0, 1), pt!(0, 2), pt!(1, 3));
     let parameter = sqrt_half_parameter();
 
     let point = decided(
         curve
-            .point_at_algebraic_parameter(&parameter, &policy())
+            .point_at_algebraic_parameter(&parameter, &CurveContext::STRICT)
             .unwrap(),
     );
     let tangent = decided(
         curve
-            .tangent_at_algebraic_parameter(&parameter, &policy())
+            .tangent_at_algebraic_parameter(&parameter, &CurveContext::STRICT)
             .unwrap(),
     );
 
     assert_eq!(point.status(), BezierAlgebraicImageStatus::Transformed);
     assert_eq!(
         point.x().unwrap().numerator_coefficients(),
-        &[r(0), r(0), r(0), r(1)]
+        &[r!(0), r!(0), r!(0), r!(1)]
     );
     assert_eq!(
         point.y().unwrap().numerator_coefficients(),
-        &[r(0), r(3), r(0), r(0)]
+        &[r!(0), r!(3), r!(0), r!(0)]
     );
     assert_eq!(tangent.status(), BezierAlgebraicImageStatus::Transformed);
-    assert_eq!(tangent.dx().unwrap().numerator_coefficients(), &[q(3, 2)]);
+    assert_eq!(tangent.dx().unwrap().numerator_coefficients(), &[r!(3 / 2)]);
     assert!(tangent.dx().unwrap().representation().unwrap().is_valid());
-    assert_eq!(tangent.dy().unwrap().numerator_coefficients(), &[r(3)]);
+    assert_eq!(tangent.dy().unwrap().numerator_coefficients(), &[r!(3)]);
 }
 
+/// The isolator includes the minimum of (t − 3/4)². Require the selected value
+/// to lie strictly between zero and 1/16 under both policies.
 #[test]
 fn nonmonotone_coordinate_image_is_certified_without_sampling() {
     let curve = QuadraticBezier2::new(
-        Point2::new(q(9, 16), r(0)),
-        Point2::new(q(-3, 16), r(1)),
-        Point2::new(q(1, 16), r(2)),
+        Point2::new(r!(9 / 16), r!(0)),
+        Point2::new(r!(-3 / 16), r!(1)),
+        Point2::new(r!(1 / 16), r!(2)),
     );
     let parameter = sqrt_half_parameter();
 
@@ -155,43 +117,47 @@ fn nonmonotone_coordinate_image_is_certified_without_sampling() {
 
         assert_eq!(point.status(), BezierAlgebraicImageStatus::Transformed);
         let x = point.x().unwrap();
-        assert_eq!(x.numerator_coefficients(), &[q(9, 16), q(-3, 2), r(1)]);
+        assert_eq!(x.numerator_coefficients(), &[r!(9 / 16), r!(-3 / 2), r!(1)]);
         assert!(x.representation().unwrap().is_valid());
         assert_eq!(
             x.compare_to_real(&Real::zero(), &policy),
             Classification::Decided(std::cmp::Ordering::Greater)
         );
         assert_eq!(
-            x.compare_to_real(&q(1, 16), &policy),
+            x.compare_to_real(&r!(1 / 16), &policy),
             Classification::Decided(std::cmp::Ordering::Less)
         );
         assert_eq!(
             point.y().unwrap().numerator_coefficients(),
-            &[r(0), r(2), r(0)]
+            &[r!(0), r!(2), r!(0)]
         );
     }
 }
 
+/// Check the conic numerators over 1 + 2t and the retained coordinate
+/// representations for its first two derivatives. Check handle size separately
+/// from value equality.
 #[test]
 fn rational_quadratic_point_and_tangent_images_retain_quotient_evidence() {
     let conic =
-        RationalQuadraticBezier2::try_new(p(0, 0), p(2, 4), p(6, 0), r(1), r(2), r(3)).unwrap();
+        RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(2, 4), pt!(6, 0), r!(1), r!(2), r!(3))
+            .unwrap();
     let parameter = sqrt_half_parameter();
 
     let point = decided(
         conic
-            .point_at_algebraic_parameter(&parameter, &policy())
+            .point_at_algebraic_parameter(&parameter, &CurveContext::STRICT)
             .unwrap(),
     );
     let tangent = decided(
         conic
-            .derivatives_at_algebraic_parameter(&parameter, 1, &policy())
+            .derivatives_at_algebraic_parameter(&parameter, 1, &CurveContext::STRICT)
             .unwrap()
             .map(|mut images| images.remove(0)),
     );
     let second_derivative = decided(
         conic
-            .derivatives_at_algebraic_parameter(&parameter, 2, &policy())
+            .derivatives_at_algebraic_parameter(&parameter, 2, &CurveContext::STRICT)
             .unwrap()
             .map(|mut images| images.remove(1)),
     );
@@ -206,15 +172,15 @@ fn rational_quadratic_point_and_tangent_images_retain_quotient_evidence() {
     assert_eq!(point.status(), BezierAlgebraicImageStatus::Transformed);
     assert_eq!(
         point.x().unwrap().numerator_coefficients(),
-        &[r(0), r(8), r(10)]
+        &[r!(0), r!(8), r!(10)]
     );
     assert_eq!(
         point.y().unwrap().numerator_coefficients(),
-        &[r(0), r(16), r(-16)]
+        &[r!(0), r!(16), r!(-16)]
     );
     assert_eq!(
         point.x().unwrap().denominator_coefficients(),
-        &[r(1), r(2), r(0)]
+        &[r!(1), r!(2), r!(0)]
     );
     assert!(point.x().unwrap().representation().unwrap().is_valid());
     assert!(point.y().unwrap().representation().unwrap().is_valid());
@@ -244,18 +210,18 @@ fn rational_quadratic_point_and_tangent_images_retain_quotient_evidence() {
     );
 }
 
+/// A linear selector gives 1/π directly. Require singleton coordinate witnesses
+/// agreeing with exact evaluation even though the parameter is irrational.
 #[test]
 fn rational_point_image_transforms_exact_real_linear_root() {
     let conic =
-        RationalQuadraticBezier2::try_new(p(0, 0), p(2, 4), p(6, 0), r(1), r(2), r(3)).unwrap();
-    let parameter = isolate(
-        polynomial(vec![r(-1), Real::pi()]),
-        interval(q(1, 4), q(1, 2)),
-    );
+        RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(2, 4), pt!(6, 0), r!(1), r!(2), r!(3))
+            .unwrap();
+    let parameter = strict_parameter(vec![r!(-1), Real::pi()], r!(1 / 4), r!(1 / 2));
 
     let point = decided(
         conic
-            .point_at_algebraic_parameter(&parameter, &policy())
+            .point_at_algebraic_parameter(&parameter, &CurveContext::STRICT)
             .unwrap(),
     );
 
@@ -268,7 +234,7 @@ fn rational_point_image_transforms_exact_real_linear_root() {
     assert_eq!(exact_parameter, &(Real::one() / Real::pi()).unwrap());
     assert!(exact_parameter.exact_rational_ref().is_none());
     let Classification::Decided(exact_point) =
-        conic.point_at_with_policy(exact_parameter.clone(), &policy())
+        conic.point_at_with_policy(exact_parameter.clone(), &CurveContext::STRICT)
     else {
         panic!("the exact parameter must evaluate to an affine conic point");
     };
@@ -305,23 +271,26 @@ fn rational_point_image_transforms_exact_real_linear_root() {
     assert!(point.retained_parameter().is_none());
 }
 
+/// Vary translation, orientation, axes, weights and exact evaluation sites.
+/// Require strict equality with both conic and promoted evaluations and strict
+/// separation from their unit displacements.
 #[test]
 fn conic_point_images_reuse_exact_evaluation_across_weight_charts() {
     for translation in [Real::zero(), Real::pi()] {
         for weights in [
-            [r(1), r(2), r(3)],
-            [r(2), r(3), r(5)],
-            [r(1), q(-1, 2), r(1)],
-            [r(2), Real::pi(), r(3)],
-            [r(1), Real::pi(), r(1)],
-            [r(1), q(1, 2).sqrt().unwrap(), r(1)],
+            [r!(1), r!(2), r!(3)],
+            [r!(2), r!(3), r!(5)],
+            [r!(1), r!(-1 / 2), r!(1)],
+            [r!(2), Real::pi(), r!(3)],
+            [r!(1), Real::pi(), r!(1)],
+            [r!(1), r!(1 / 2).sqrt().unwrap(), r!(1)],
         ] {
             for reverse in [false, true] {
                 for swap_axes in [false, true] {
                     let mut controls = [
-                        Point2::new(translation.clone(), r(0)),
-                        Point2::new(r(2) + &translation, r(4)),
-                        Point2::new(r(6) + &translation, r(0)),
+                        Point2::new(translation.clone(), r!(0)),
+                        Point2::new(r!(2) + &translation, r!(4)),
+                        Point2::new(r!(6) + &translation, r!(0)),
                     ];
                     if swap_axes {
                         controls =
@@ -343,12 +312,11 @@ fn conic_point_images_reuse_exact_evaluation_across_weight_charts() {
                     .unwrap();
                     let promoted = RationalBezier2::from(conic.clone());
                     for t in [
-                        q(1, 2),
-                        (r(1) / Real::pi()).unwrap(),
-                        (r(2).sqrt().unwrap() / r(2)).unwrap(),
+                        r!(1 / 2),
+                        (r!(1) / Real::pi()).unwrap(),
+                        (r!(2).sqrt().unwrap() / r!(2)).unwrap(),
                     ] {
-                        let parameter =
-                            isolate(polynomial(vec![-t.clone(), r(1)]), interval(r(0), r(1)));
+                        let parameter = strict_parameter(vec![-t.clone(), r!(1)], r!(0), r!(1));
                         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
                             let image = decided(
                                 conic
@@ -372,8 +340,8 @@ fn conic_point_images_reuse_exact_evaluation_across_weight_charts() {
                                         Classification::Decided(std::cmp::Ordering::Equal),
                                     );
                                     for (other, expected) in [
-                                        (value - r(1), std::cmp::Ordering::Greater),
-                                        (value + r(1), std::cmp::Ordering::Less),
+                                        (value - r!(1), std::cmp::Ordering::Greater),
+                                        (value + r!(1), std::cmp::Ordering::Less),
                                     ] {
                                         assert_eq!(
                                             coordinate
@@ -391,9 +359,39 @@ fn conic_point_images_reuse_exact_evaluation_across_weight_charts() {
     }
 }
 
+/// For weights (1, w, 1), W(1/2) = (1+w)/2 and W′(1/2) = 0.
+/// Compare each affine coordinate and velocity with these closed forms.
+/// The generated controls and weights keep integer intermediates in range.
+fn check_midpoint_projection(
+    point: &crate::RationalBezierAlgebraicPointImage2,
+    tangent: &crate::RationalBezierAlgebraicTangentImage2,
+    controls: [[i32; 3]; 2],
+    weight: i32,
+) -> Result<(), TestCaseError> {
+    for ((position, velocity), [a, b, c]) in [(point.x(), tangent.dx()), (point.y(), tangent.dy())]
+        .into_iter()
+        .zip(controls)
+    {
+        let axis = (Real::from(a + 2 * weight * b + c) / Real::from(2 * (1 + weight))).unwrap();
+        let speed = (Real::from(2 * (c - a)) / Real::from(1 + weight)).unwrap();
+        for (coordinate, expected) in [(position, axis), (velocity, speed)] {
+            prop_assert_eq!(
+                coordinate
+                    .unwrap()
+                    .compare_to_real(&expected, &CurveContext::STRICT),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
+        }
+    }
+    Ok(())
+}
+
 proptest! {
+    /// Generate small integer control nets. Check the selected midpoint and its
+    /// derivative against the quadratic Bernstein formulas, including
+    /// stationary cases.
     #[test]
-    fn linear_coordinate_images_match_exact_midpoint_values(
+    fn quadratic_images_match_exact_midpoint_values(
         x0 in -8_i32..=8,
         x1 in -8_i32..=8,
         x2 in -8_i32..=8,
@@ -406,14 +404,11 @@ proptest! {
             pt!(x1, y1),
             pt!(x2, y2),
         );
-        let parameter = isolate(
-            polynomial(vec![r(-1), r(2)]),
-            interval(q(2, 5), q(3, 5)),
-        );
+        let parameter = strict_parameter(vec![r!(-1), r!(2)],r!(2 / 5), r!(3 / 5));
 
-        let point = decided_ok(curve.point_at_algebraic_parameter(&parameter, &policy()));
-        let tangent = decided_ok(curve.tangent_at_algebraic_parameter(&parameter, &policy()));
-        let exact_point = curve.point_at(q(1, 2));
+        let point = decided_ok(curve.point_at_algebraic_parameter(&parameter, &CurveContext::STRICT));
+        let tangent = decided_ok(curve.tangent_at_algebraic_parameter(&parameter, &CurveContext::STRICT));
+        let exact_point = curve.point_at(r!(1 / 2));
 
         prop_assert_eq!(point.status(), BezierAlgebraicImageStatus::Transformed);
         prop_assert_eq!(
@@ -425,10 +420,14 @@ proptest! {
             Some(exact_point.y())
         );
         prop_assert_eq!(tangent.status(), BezierAlgebraicImageStatus::Transformed);
+        check_midpoint_projection(&point,&tangent,[[x0,x1,x2],[y0,y1,y2]],1_i32)?;
     }
 
+    /// Generate unit end weights and positive integer middle weights. Require
+    /// affine and derivative projections at 1/2 to agree with the weighted
+    /// Bernstein formulas.
     #[test]
-    fn rational_line_image_matches_exact_midpoint_values(
+    fn rational_quadratic_images_match_exact_midpoint_values(
         x0 in -8_i32..=8,
         x1 in -8_i32..=8,
         x2 in -8_i32..=8,
@@ -441,18 +440,15 @@ proptest! {
             pt!(x0, y0),
             pt!(x1, y1),
             pt!(x2, y2),
-            r(1),
-            r(w1),
-            r(1),
+            r!(1),
+            Real::from(w1),
+            r!(1),
         ).unwrap();
-        let parameter = isolate(
-            polynomial(vec![r(-1), r(2)]),
-            interval(q(2, 5), q(3, 5)),
-        );
+        let parameter = strict_parameter(vec![r!(-1), r!(2)],r!(2 / 5), r!(3 / 5));
 
-        let point = decided_ok(conic.point_at_algebraic_parameter(&parameter, &policy()));
-        let tangent = decided(conic.derivatives_at_algebraic_parameter(&parameter, 1, &policy()).unwrap().map(|mut images| images.remove(0)));
-        let exact_point = match conic.point_at_with_policy(q(1, 2), &policy()) {
+        let point = decided_ok(conic.point_at_algebraic_parameter(&parameter, &CurveContext::STRICT));
+        let tangent = decided(conic.derivatives_at_algebraic_parameter(&parameter, 1, &CurveContext::STRICT).unwrap().map(|mut images| images.remove(0)));
+        let exact_point = match conic.point_at_with_policy(r!(1 / 2), &CurveContext::STRICT) {
             Classification::Decided(point) => point,
             Classification::Uncertain(reason) => panic!("midpoint unexpectedly uncertain: {reason:?}"),
         };
@@ -467,26 +463,30 @@ proptest! {
             Some(exact_point.y())
         );
         prop_assert_eq!(tangent.status(), BezierAlgebraicImageStatus::Transformed);
+        check_midpoint_projection(&point,&tangent,[[x0,x1,x2],[y0,y1,y2]],w1)?;
     }
 }
 
+/// For 4t² = π, require x = π²/4 and 1 < y < 2 with certified coordinate
+/// comparisons under both policies.
 #[test]
 fn polynomial_point_images_retain_nonrational_source_roots() {
     use crate::{Axis2, CurveCertainty, CurvePoint2};
     use std::cmp::Ordering;
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let root = isolate(
-            polynomial(vec![-Real::pi(), r(0), r(4)]),
-            interval(q(3, 4), r(1)),
-        );
-        let curve = QuadraticBezier2::new(p(0, 0), p(0, 1), Point2::new(Real::pi(), r(2)));
+        let root = strict_parameter(vec![-Real::pi(), r!(0), r!(4)], r!(3 / 4), r!(1));
+        let curve = QuadraticBezier2::new(pt!(0, 0), pt!(0, 1), Point2::new(Real::pi(), r!(2)));
         let image = decided_ok(curve.point_at_algebraic_parameter(&root, &policy));
         let point = CurvePoint2::from(image);
         for (axis, coordinate, expected) in [
-            (Axis2::X, Real::pi() * Real::pi() * q(1, 4), Ordering::Equal),
-            (Axis2::Y, r(1), Ordering::Greater),
-            (Axis2::Y, r(2), Ordering::Less),
+            (
+                Axis2::X,
+                Real::pi() * Real::pi() * r!(1 / 4),
+                Ordering::Equal,
+            ),
+            (Axis2::Y, r!(1), Ordering::Greater),
+            (Axis2::Y, r!(2), Ordering::Less),
         ] {
             let reference = CurvePoint2::from(Point2::new(coordinate.clone(), coordinate));
             let outcome = point
@@ -498,6 +498,9 @@ fn polynomial_point_images_retain_nonrational_source_roots() {
     }
 }
 
+/// Check eight quotient derivatives after multiplication by a common factor. An
+/// excluded root elsewhere in the defining polynomial must not block the
+/// selected regular root or acquire a finite value itself.
 #[test]
 fn high_order_derivative_images_preserve_selected_source_domains() {
     use crate::{HomogeneousControl2, UncertaintyReason};
@@ -506,6 +509,8 @@ fn high_order_derivative_images_preserve_selected_source_domains() {
     // C(t)=(t/(1+t),1/(1+t)), authored with a common homogeneous factor F.
     // Keep the original domain: roots of F are still excluded even though
     // the affine quotient would have a removable singularity there.
+    /// Small binomial coefficients for the independent power-to-Bernstein
+    /// conversion. These fixtures use degrees at most 17 and k ≤ n.
     fn choose(n: usize, k: usize) -> u64 {
         (0..k.min(n - k)).fold(1, |value, j| value * (n - j) as u64 / (j + 1) as u64)
     }
@@ -517,7 +522,7 @@ fn high_order_derivative_images_preserve_selected_source_domains() {
                 let coefficient = Real::from(choose(factor_power, j));
                 if has_pole {
                     factor[2 * j] = &factor[2 * j] - &coefficient;
-                    factor[2 * j + 2] = &factor[2 * j + 2] + r(3) * coefficient;
+                    factor[2 * j + 2] = &factor[2 * j + 2] + r!(3) * coefficient;
                 } else {
                     factor[2 * j] = coefficient;
                 }
@@ -548,18 +553,18 @@ fn high_order_derivative_images_preserve_selected_source_domains() {
             // For the pole case, P=(2t^2-1)(3t^2-1). The denominator is not
             // invertible modulo all of P, but it is nonzero at the selected root.
             let source = if has_pole {
-                vec![r(1), r(0), r(-5), r(0), r(6)]
+                vec![r!(1), r!(0), r!(-5), r!(0), r!(6)]
             } else {
-                vec![r(-1), r(0), r(2)]
+                vec![r!(-1), r!(0), r!(2)]
             };
-            let parameter = isolate(polynomial(source.clone()), interval(q(2, 3), q(3, 4)));
+            let parameter = strict_parameter(source.clone(), r!(2 / 3), r!(3 / 4));
             let images = decided(
                 curve
                     .derivatives_at_algebraic_parameter(&parameter, 8, &policy)
                     .unwrap(),
             );
             assert_eq!(images.len(), 8);
-            let t = (r(2).sqrt().unwrap() / r(2)).unwrap();
+            let t = (r!(2).sqrt().unwrap() / r!(2)).unwrap();
             let denominator = Real::one() + t;
             let mut power = denominator.clone();
             let mut factorial = 1_u64;
@@ -568,7 +573,8 @@ fn high_order_derivative_images_preserve_selected_source_domains() {
                 factorial *= order as u64;
                 power *= &denominator;
                 // d^k(1/(1+t)) = (-1)^k k!/(1+t)^(k+1), and x=1-y.
-                let dy = (r(if order % 2 == 0 { 1 } else { -1 }) * Real::from(factorial) / &power)
+                let dy = (Real::from(if order % 2 == 0 { 1 } else { -1 }) * Real::from(factorial)
+                    / &power)
                     .unwrap();
                 for (coordinate, expected) in [
                     (image.dx().unwrap(), -dy.clone()),
@@ -581,7 +587,7 @@ fn high_order_derivative_images_preserve_selected_source_domains() {
                 }
             }
             if has_pole {
-                let pole = isolate(polynomial(source), interval(q(1, 2), q(3, 5)));
+                let pole = strict_parameter(source, r!(1 / 2), r!(3 / 5));
                 assert!(matches!(
                     curve.derivatives_at_algebraic_parameter(&pole, 8, &policy),
                     Ok(Classification::Uncertain(UncertaintyReason::Boundary))
@@ -591,6 +597,9 @@ fn high_order_derivative_images_preserve_selected_source_domains() {
     }
 }
 
+/// Compare derivatives at zero with the sparse series of (t, 1)/(1 + tᵈ)
+/// through order 2d for d = 8 and 40. Keep the factorial exact beyond machine
+/// integer range.
 #[test]
 fn selected_derivative_jets_preserve_high_order_rational_tails() {
     use crate::HomogeneousControl2;
@@ -605,16 +614,16 @@ fn selected_derivative_jets_preserve_high_order_rational_tails() {
             let controls = (0..=degree)
                 .map(|i| {
                     HomogeneousControl2::new(
-                        q(i, degree),
+                        (Real::from(i) / Real::from(degree)).unwrap(),
                         Real::one(),
-                        r(if i == degree { 2 } else { 1 }),
+                        Real::from(if i == degree { 2 } else { 1 }),
                     )
                 })
                 .collect();
             let curve = decided(
                 RationalBezier2::from_homogeneous_controls_with_policy(controls, &policy).unwrap(),
             );
-            let parameter = isolate(polynomial(vec![r(0), r(1)]), interval(r(-1), r(1)));
+            let parameter = strict_parameter(vec![r!(0), r!(1)], r!(-1), r!(1));
             let images = decided(
                 curve
                     .derivatives_at_algebraic_parameter(&parameter, 2 * degree as usize, &policy)
@@ -624,13 +633,13 @@ fn selected_derivative_jets_preserve_high_order_rational_tails() {
             let mut factorial = Real::one();
             for (index, image) in images.iter().enumerate() {
                 let order = index as i32 + 1;
-                factorial *= r(order);
+                factorial *= Real::from(order);
                 for (coordinate, exponent) in [
                     (image.dx().unwrap(), order - 1),
                     (image.dy().unwrap(), order),
                 ] {
                     let expected = if exponent % degree == 0 {
-                        r(if (exponent / degree) % 2 == 0 { 1 } else { -1 }) * &factorial
+                        Real::from(if (exponent / degree) % 2 == 0 { 1 } else { -1 }) * &factorial
                     } else {
                         Real::zero()
                     };
@@ -645,6 +654,8 @@ fn selected_derivative_jets_preserve_high_order_rational_tails() {
     }
 }
 
+/// Separate evaluation on exterior algebraic parameters from admission to a
+/// finite authored curve.
 #[cfg(test)]
 mod finite_parameter_interval_contract {
     use crate::{
@@ -657,6 +668,8 @@ mod finite_parameter_interval_contract {
 
     use crate::test_support::{decided, decided_ok};
 
+    /// Isolate −√2 for a negative selector and √2 otherwise, using the policy
+    /// being exercised.
     fn square_root(sign: i32, policy: &CurveContext) -> BezierAlgebraicParameter2 {
         let (lower, upper) = if sign < 0 { (-2, -1) } else { (1, 2) };
         let interval = decided(
@@ -680,6 +693,8 @@ mod finite_parameter_interval_contract {
         )
     }
 
+    /// Evaluate both exterior roots on the polynomial support (t, t²). The
+    /// native unit segment must reject each parameter.
     #[test]
     fn exterior_root_images_preserve_equations_and_native_curve_domains() {
         let source =
@@ -720,6 +735,8 @@ mod finite_parameter_interval_contract {
         }
     }
 
+    /// Check that the positive Bernstein weights on [0, 1] do not license
+    /// evaluation at the two roots of 2 − t² outside that interval.
     #[test]
     fn positive_unit_weights_do_not_admit_exterior_algebraic_poles() {
         // W(t)=2-t² has Bernstein weights (2,2,1), all positive on
@@ -743,23 +760,31 @@ mod finite_parameter_interval_contract {
     }
 }
 
+/// Follow selected resultant roots through point projection and splitting.
 mod rational_resultant_projection {
     use super::*;
     use crate::{
         BezierParameter2, Curve2, CurveIntersectionCandidates2, RationalBezierIntersectionContacts2,
     };
 
+    /// Intersect y = x² with y = 1/2 on the unit domain. Both parameters equal
+    /// √(1/2). Require exact projections and derivatives, retained contact
+    /// coordinates and a complete two-piece split on each side.
     #[test]
     fn rational_resultant_retains_algebraic_parameter_projections() {
         let policy = CurveContext::STRICT;
         let parabola = RationalBezier2::try_new(
-            vec![Point2::new(r(0), r(0)), Point2::new(q(1, 2), r(0)), p(1, 1)],
-            vec![r(1), r(1), r(1)],
+            vec![
+                Point2::new(r!(0), r!(0)),
+                Point2::new(r!(1 / 2), r!(0)),
+                pt!(1, 1),
+            ],
+            vec![r!(1), r!(1), r!(1)],
         )
         .unwrap();
         let horizontal = RationalBezier2::try_new(
-            vec![Point2::new(r(0), q(1, 2)), Point2::new(r(1), q(1, 2))],
-            vec![r(1), r(1)],
+            vec![Point2::new(r!(0), r!(1 / 2)), Point2::new(r!(1), r!(1 / 2))],
+            vec![r!(1), r!(1)],
         )
         .unwrap();
         let candidates = parabola
@@ -827,10 +852,10 @@ mod rational_resultant_projection {
                 .and_then(|coordinate| coordinate.exact_point_witness())
                 .cloned()
         };
-        assert_eq!(represented_coordinate(2, true), Some(r(0)));
-        assert_eq!(represented_coordinate(2, false), Some(r(2)));
-        assert_eq!(represented_coordinate(3, true), Some(r(0)));
-        assert_eq!(represented_coordinate(3, false), Some(r(0)));
+        assert_eq!(represented_coordinate(2, true), Some(r!(0)));
+        assert_eq!(represented_coordinate(2, false), Some(r!(2)));
+        assert_eq!(represented_coordinate(3, true), Some(r!(0)));
+        assert_eq!(represented_coordinate(3, false), Some(r!(0)));
         let contacts = parabola
             .intersection_contacts(&horizontal, &policy)
             .unwrap();
@@ -842,10 +867,24 @@ mod rational_resultant_projection {
         assert!(contacts[0].second_parameter().scalar().is_none());
         assert!((contacts[0].point()).coordinates().is_none());
 
+        let expected = (r!(2).sqrt().unwrap() / r!(2)).unwrap();
+        for parameter in [&first_parameters[0], &second_parameters[0]] {
+            assert_eq!(
+                parameter
+                    .cmp_by_refinement_with_policy(
+                        &BezierParameter2::Exact(expected.clone()),
+                        &policy
+                    )
+                    .unwrap(),
+                Classification::Decided(std::cmp::Ordering::Equal)
+            );
+        }
         let topology = Curve2::from(parabola)
             .intersection_topology_with_policy(&Curve2::from(horizontal), &policy)
-            .unwrap()
-            .into_value();
+            .unwrap();
+        assert_eq!(topology.certainty, crate::CurveCertainty::Certified);
+        let topology = topology.into_value();
+        assert!(topology.result().is_complete() && topology.result().overlaps().is_empty());
         assert_eq!(topology.result().contacts().len(), 1);
         assert_eq!(topology.first().len(), 2);
         assert_eq!(topology.second().len(), 2);

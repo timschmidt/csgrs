@@ -2,67 +2,11 @@
 //! direct evaluation, retained endpoints and chord transforms. The expected
 //! coordinates come from the source polynomials and rational functions.
 
+use crate::test_support::{decided, decided_ok, sqrt_half_parameter, strict_parameter};
 use crate::{
-    BezierAlgebraicImageStatus, BezierAlgebraicParameter2, BezierParameterInterval,
-    BezierParameterPolynomial, Classification, CurveContext, Point2, QuadraticBezier2,
-    RationalQuadraticBezier2, Real,
+    BezierAlgebraicImageStatus, Classification, CubicBezier2, CurveContext, Point2,
+    QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2, Real,
 };
-use crate::{CubicBezier2, RationalBezier2};
-
-/// Use strict predicates to construct the shared parameter fixtures.
-fn policy() -> CurveContext {
-    CurveContext::STRICT
-}
-
-use crate::test_support::{decided, decided_ok};
-
-/// Construct the ordered isolator under the fixture policy and require a decided result.
-fn interval(start: Real, end: Real) -> BezierParameterInterval {
-    decided_ok(BezierParameterInterval::try_new_with_policy(
-        start,
-        end,
-        &policy(),
-    ))
-}
-
-/// Select the unique source root in the supplied interval before requesting an endpoint image.
-fn isolate(
-    polynomial: BezierParameterPolynomial,
-    interval: BezierParameterInterval,
-) -> BezierAlgebraicParameter2 {
-    decided(
-        BezierAlgebraicParameter2::try_isolate_with_policy(polynomial, interval, &policy())
-            .unwrap(),
-    )
-}
-
-/// Construct a Cartesian control or expected point from exact integer coordinates.
-fn p(x: i32, y: i32) -> Point2 {
-    pt!(x, y)
-}
-
-/// Build a parameter polynomial from constant through leading power.
-fn polynomial(coefficients: Vec<Real>) -> BezierParameterPolynomial {
-    decided(
-        BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, &policy())
-            .unwrap(),
-    )
-}
-
-/// Form an exact ratio for fixture controls, polynomial coefficients and isolating bounds.
-fn q(numerator: i32, denominator: i32) -> Real {
-    (Real::from(numerator) / Real::from(denominator)).unwrap()
-}
-
-/// Embed a fixture integer in the exact real domain.
-fn r(value: i32) -> Real {
-    value.into()
-}
-
-/// Select the positive root of 2t²−1 in [1/2, 1].
-fn sqrt_half_parameter() -> BezierAlgebraicParameter2 {
-    isolate(polynomial(vec![r(-1), r(0), r(2)]), interval(q(1, 2), r(1)))
-}
 
 /// Reject the double pole of the rational quadratic under both policies, then compare
 /// finite points on either side against exact Cartesian values.
@@ -73,9 +17,10 @@ fn rational_point_images_require_finite_affine_coordinates() {
     // D(t) = (1-2t)^2, with y numerator -1/2 at the pole.
     // There is no affine point to admit, even though the parameter is exact.
     let conic =
-        RationalQuadraticBezier2::try_new(p(0, 0), p(1, 1), p(2, 0), r(1), r(-1), r(1)).unwrap();
+        RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(1, 1), pt!(2, 0), r!(1), r!(-1), r!(1))
+            .unwrap();
     let general = RationalBezier2::from(conic.clone());
-    let pole = isolate(polynomial(vec![r(-1), r(2)]), interval(q(2, 5), q(3, 5)));
+    let pole = strict_parameter(vec![r!(-1), r!(2)], r!(2 / 5), r!(3 / 5));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for _ in 0..2 {
             for result in [
@@ -98,13 +43,10 @@ fn rational_point_images_require_finite_affine_coordinates() {
             }
         }
         for (parameter_value, expected) in [
-            (q(1, 4), Point2::new(r(-1), q(-3, 2))),
-            (q(3, 4), Point2::new(r(3), q(-3, 2))),
+            (r!(1 / 4), Point2::new(r!(-1), r!(-3 / 2))),
+            (r!(3 / 4), Point2::new(r!(3), r!(-3 / 2))),
         ] {
-            let parameter = isolate(
-                polynomial(vec![-parameter_value, r(1)]),
-                interval(r(0), r(1)),
-            );
+            let parameter = strict_parameter(vec![-parameter_value, r!(1)], r!(0), r!(1));
             for image in [
                 decided(
                     conic
@@ -139,13 +81,16 @@ fn polynomial_point_images_share_exact_replay_across_coefficient_domains() {
         let root = sqrt_half_parameter();
         let sqrt_two = Real::from(2).sqrt().unwrap();
         for coefficient in [sqrt_two.clone(), Real::pi()] {
-            let quadratic =
-                QuadraticBezier2::new(p(0, 0), p(0, 1), Point2::new(coefficient.clone(), r(2)));
+            let quadratic = QuadraticBezier2::new(
+                pt!(0, 0),
+                pt!(0, 1),
+                Point2::new(coefficient.clone(), r!(2)),
+            );
             let cubic = CubicBezier2::new(
-                p(0, 0),
-                p(0, 1),
-                p(0, 2),
-                Point2::new(coefficient.clone(), r(3)),
+                pt!(0, 0),
+                pt!(0, 1),
+                pt!(0, 2),
+                Point2::new(coefficient.clone(), r!(3)),
             );
             let quadratic_endpoint = decided(
                 BezierAlgebraicEndpointImage2::quadratic(&quadratic, &root, &policy).unwrap(),
@@ -160,12 +105,12 @@ fn polynomial_point_images_share_exact_replay_across_coefficient_domains() {
                             .unwrap(),
                     ),
                     &quadratic_endpoint,
-                    Point2::new(&coefficient * q(1, 2), sqrt_two.clone()),
+                    Point2::new(&coefficient * r!(1 / 2), sqrt_two.clone()),
                 ),
                 (
                     decided_ok(cubic.point_at_algebraic_parameter(&root, &policy)),
                     &cubic_endpoint,
-                    Point2::new(&coefficient * &sqrt_two * q(1, 4), &sqrt_two * q(3, 2)),
+                    Point2::new(&coefficient * &sqrt_two * r!(1 / 4), &sqrt_two * r!(3 / 2)),
                 ),
             ] {
                 for point in [image, decided_ok(endpoint.point()).clone()] {
@@ -188,15 +133,18 @@ fn polynomial_endpoint_derivatives_replay_exact_values_in_the_shared_carrier() {
 
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let root = sqrt_half_parameter();
-        let sqrt_two = r(2).sqrt().unwrap();
+        let sqrt_two = r!(2).sqrt().unwrap();
         for coefficient in [sqrt_two.clone(), Real::pi()] {
-            let quadratic =
-                QuadraticBezier2::new(p(0, 0), p(0, 1), Point2::new(coefficient.clone(), r(2)));
+            let quadratic = QuadraticBezier2::new(
+                pt!(0, 0),
+                pt!(0, 1),
+                Point2::new(coefficient.clone(), r!(2)),
+            );
             let cubic = CubicBezier2::new(
-                p(0, 0),
-                p(0, 1),
-                p(0, 2),
-                Point2::new(coefficient.clone(), r(3)),
+                pt!(0, 0),
+                pt!(0, 1),
+                pt!(0, 2),
+                Point2::new(coefficient.clone(), r!(3)),
             );
             let quadratic_endpoint = decided(
                 BezierAlgebraicEndpointImage2::quadratic(&quadratic, &root, &policy).unwrap(),
@@ -215,7 +163,7 @@ fn polynomial_endpoint_derivatives_replay_exact_values_in_the_shared_carrier() {
                     ),
                     decided_ok(quadratic_endpoint.tangent()),
                     &coefficient * &sqrt_two,
-                    r(2),
+                    r!(2),
                 ),
                 (
                     decided(
@@ -224,8 +172,8 @@ fn polynomial_endpoint_derivatives_replay_exact_values_in_the_shared_carrier() {
                             .unwrap(),
                     ),
                     quadratic_endpoint.second_derivative().unwrap(),
-                    &coefficient * r(2),
-                    r(0),
+                    &coefficient * r!(2),
+                    r!(0),
                 ),
                 (
                     decided(
@@ -234,8 +182,8 @@ fn polynomial_endpoint_derivatives_replay_exact_values_in_the_shared_carrier() {
                             .unwrap(),
                     ),
                     decided_ok(cubic_endpoint.tangent()),
-                    &coefficient * q(3, 2),
-                    r(3),
+                    &coefficient * r!(3 / 2),
+                    r!(3),
                 ),
                 (
                     decided(
@@ -244,8 +192,8 @@ fn polynomial_endpoint_derivatives_replay_exact_values_in_the_shared_carrier() {
                             .unwrap(),
                     ),
                     cubic_endpoint.second_derivative().unwrap(),
-                    &coefficient * &sqrt_two * r(3),
-                    r(0),
+                    &coefficient * &sqrt_two * r!(3),
+                    r!(0),
                 ),
                 (
                     decided(
@@ -254,8 +202,8 @@ fn polynomial_endpoint_derivatives_replay_exact_values_in_the_shared_carrier() {
                             .unwrap(),
                     ),
                     cubic_endpoint.third_derivative().unwrap(),
-                    &coefficient * r(6),
-                    r(0),
+                    &coefficient * r!(6),
+                    r!(0),
                 ),
             ] {
                 for image in [&direct, retained] {
@@ -285,10 +233,11 @@ fn rational_derivative_images_require_finite_affine_domain() {
     // Its first three derivatives are (-2/d^2, 2/d^3),
     // (8/d^3, -12/d^4), and (-48/d^4, 96/d^5).
     let conic =
-        RationalQuadraticBezier2::try_new(p(0, 0), p(1, 1), p(2, 0), r(1), r(-1), r(1)).unwrap();
+        RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(1, 1), pt!(2, 0), r!(1), r!(-1), r!(1))
+            .unwrap();
     let general = RationalBezier2::from(conic.clone());
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-        let pole = isolate(polynomial(vec![r(-1), r(2)]), interval(r(0), r(1)));
+        let pole = strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
         for _ in 0..2 {
             for image in [
                 conic
@@ -325,15 +274,15 @@ fn rational_derivative_images_require_finite_affine_domain() {
             assert!(decided_ok(images).is_empty());
         }
         for (value, expected) in [
-            (q(1, 4), [(-8, -16), (-64, -192), (-768, -3072)]),
-            (q(3, 4), [(-8, 16), (64, -192), (-768, 3072)]),
+            (r!(1 / 4), [(-8, -16), (-64, -192), (-768, -3072)]),
+            (r!(3 / 4), [(-8, 16), (64, -192), (-768, 3072)]),
         ] {
-            let parameter = isolate(polynomial(vec![-value, r(1)]), interval(r(0), r(1)));
+            let parameter = strict_parameter(vec![-value, r!(1)], r!(0), r!(1));
             let check = |image: &crate::RationalBezierAlgebraicTangentImage2, order: usize| {
                 let (dx, dy) = expected[order - 1];
                 for (coordinate, value) in [(image.dx().unwrap(), dx), (image.dy().unwrap(), dy)] {
                     assert_eq!(
-                        coordinate.compare_to_real(&r(value), &policy),
+                        coordinate.compare_to_real(&Real::from(value), &policy),
                         Classification::Decided(Ordering::Equal)
                     );
                 }
@@ -393,35 +342,33 @@ fn translated_chord_replays_source_when_coordinate_isolation_declines() {
 
     for (bits, offset, neighbor) in [
         (1200, Real::pi(), false),
-        (1200, r(3).sqrt().unwrap(), false),
-        (2048, r(3).sqrt().unwrap(), false),
+        (1200, r!(3).sqrt().unwrap(), false),
+        (2048, r!(3).sqrt().unwrap(), false),
         (2048, Real::pi(), true),
     ] {
         let epsilon = Real::new(
             hyperreal::Rational::from_bigint_fraction(BigInt::from(1), BigUint::from(1_u8) << bits)
                 .unwrap(),
         );
-        let half = q(1, 2);
+        let half = r!(1 / 2);
         let coefficients = if neighbor {
-            let next = &half + &epsilon * r(2);
-            vec![&half * &next, r(0), -(&half + next), r(0), r(1)]
+            let next = &half + &epsilon * r!(2);
+            vec![&half * &next, r!(0), -(&half + next), r!(0), r!(1)]
         } else {
-            vec![-&half, r(0), r(1)]
+            vec![-&half, r!(0), r!(1)]
         };
-        let parameter = isolate(
-            polynomial(coefficients),
-            interval(
-                (&half - &epsilon).sqrt().unwrap(),
-                (&half + &epsilon).sqrt().unwrap(),
-            ),
+        let parameter = strict_parameter(
+            coefficients,
+            (&half - &epsilon).sqrt().unwrap(),
+            (&half + &epsilon).sqrt().unwrap(),
         );
-        let curve = QuadraticBezier2::new(p(0, 0), Point2::new(half.clone(), r(0)), p(1, 0));
+        let curve = QuadraticBezier2::new(pt!(0, 0), Point2::new(half.clone(), r!(0)), pt!(1, 0));
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let image = decided_ok(curve.point_at_algebraic_parameter(&parameter, &policy));
             let root = image.x().unwrap().representation().unwrap();
             let report = transform_algebraic_root_affine(
                 root,
-                r(1),
+                r!(1),
                 offset.clone(),
                 policy.predicate_policy(),
             );
@@ -430,18 +377,26 @@ fn translated_chord_replays_source_when_coordinate_isolation_declines() {
             let source = image.parameter().clone();
             let endpoint = CurvePoint2::from(image);
             let chord = decided_ok(BezierAlgebraicChord2::try_new(
-                p(0, 0).into(),
+                pt!(0, 0).into(),
                 endpoint.clone(),
                 &policy,
             ));
             let translate = |chord: &BezierAlgebraicChord2, dx| {
-                decided_ok(chord.transform_affine(&r(1), &r(0), &r(0), &r(1), &dx, &r(0), &policy))
+                decided_ok(chord.transform_affine(
+                    &r!(1),
+                    &r!(0),
+                    &r!(0),
+                    &r!(1),
+                    &dx,
+                    &r!(0),
+                    &policy,
+                ))
             };
             if neighbor {
                 use hypersolve::work_budget::{self, WorkBudget, WorkKind};
                 let denied = work_budget::with_budget(WorkBudget::ZERO, || {
                     let result = chord
-                        .transform_affine(&r(1), &r(0), &r(0), &r(1), &offset, &r(0), &policy)
+                        .transform_affine(&r!(1), &r!(0), &r!(0), &r!(1), &offset, &r!(0), &policy)
                         .unwrap();
                     assert!(matches!(
                         result,
@@ -470,18 +425,18 @@ fn translated_chord_replays_source_when_coordinate_isolation_declines() {
                 );
             }
             let (x, y, denominator) = image.retained_coordinate_polynomials().unwrap();
-            assert_eq!(&x[..2], &[offset.clone(), r(1)]);
+            assert_eq!(&x[..2], &[offset.clone(), r!(1)]);
             assert!(
                 x[2..]
                     .iter()
                     .chain(y)
-                    .all(|coefficient| coefficient == &r(0))
+                    .all(|coefficient| coefficient == &r!(0))
             );
-            assert_eq!(denominator[0], r(1));
+            assert_eq!(denominator[0], r!(1));
             assert!(
                 denominator[1..]
                     .iter()
-                    .all(|coefficient| coefficient == &r(0))
+                    .all(|coefficient| coefficient == &r!(0))
             );
             assert_eq!(
                 image.parameter().polynomial_coefficients,

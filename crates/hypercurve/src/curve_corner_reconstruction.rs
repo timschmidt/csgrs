@@ -5,6 +5,10 @@ use super::*;
 use crate::BezierSplitFragment2;
 use crate::bezier_region::curve_corner_chain::CurveCornerChain2;
 
+/// Decide whether native trimming can keep the available contact evidence.
+/// Require geometry and Cartesian coordinates plus an exact parameter unless
+/// the corner is unchanged or a native circle can use its sweep directly.
+/// A retained rational arc needs the chain to preserve its inverse witness.
 pub(super) fn corner_has_native_reconstruction(
     curve: &Curve2,
     cut: &CornerCut2,
@@ -25,12 +29,24 @@ pub(super) fn corner_has_native_reconstruction(
 /// The solver selects a cut in the complete authored domain before this
 /// conversion. Only reconstruction uses the source's rational chart partition.
 struct CornerSourceFragments2 {
+    /// Complete incident source in traversal order, including untouched
+    /// spans. A native circular extension may already replace its sweep.
     fragments: Vec<BezierSplitFragment2>,
+    /// Index of the span retained next to the join, including at a seam.
     cut_index: usize,
+    /// Selected point, local parameter or deferred marker, and placement.
+    /// A trim exactly retaining a whole span is recorded as its corner.
     cut: CornerTrimCut2,
 }
 
 impl CornerSourceFragments2 {
+    /// Locate the selected cut in the source fragments. At a shared seam
+    /// keep the incoming span for a previous cut and the outgoing span for
+    /// a next cut, respecting reversal. Extensions use the incident span.
+    /// Native arcs can require a rational inverse or an extended sweep.
+    /// A deferred fillet contact leaves this work to the retained frame.
+    /// Missing evidence blocks reconstruction. A parameter outside the
+    /// required charts or a malformed source can invalidate the edit.
     fn new(
         curve: &Curve2,
         cut: CornerCut2,
@@ -334,6 +350,9 @@ impl CornerSourceFragments2 {
     }
 }
 
+/// Invert the source map as (parameter − offset) / scale. Do not clip to
+/// the unit interval because an extension may lie outside it. Reject a
+/// failed division and preserve uncertainty from the affine image.
 fn local_parameter(
     parameter: &CurveParameter2,
     scale: &Real,
@@ -344,18 +363,19 @@ fn local_parameter(
 ) -> ExactCurveResult<CurveParameter2> {
     let inverse = (Real::one() / scale)
         .map_err(|cause| ExactCurveError::invalid(operation, family, cause.into()))?;
-    match parameter
-        .affine_image_unbounded(&inverse, &(-offset * &inverse), policy)
-        .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-    {
-        Classification::Decided(parameter) => Ok(parameter),
-        Classification::Uncertain(reason) => {
-            Err(ExactCurveError::blocked(operation, family, reason))
-        }
-    }
+    ExactCurveError::decided_for(
+        operation,
+        family,
+        parameter
+            .affine_image_unbounded(&inverse, &(-offset * &inverse), policy)
+            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?,
+    )
 }
 
 impl CurvePath2 {
+    /// Rebuild the two retained sides and the line joining their selected
+    /// contacts. Keep rational circle witnesses for extensions. The chain
+    /// can discard an inadmissible candidate or return a typed error.
     pub(super) fn reconstruct_selected_chamfer(
         &self,
         previous_index: usize,
@@ -387,6 +407,9 @@ impl CurvePath2 {
         )
     }
 
+    /// Pass the selected center, traversal, radius and any deferred contact
+    /// to the chain with both source domains. A discarded candidate yields
+    /// `None`. Reconstruction and path validation failures propagate.
     pub(super) fn reconstruct_selected_fillet(
         &self,
         previous_index: usize,
@@ -430,6 +453,10 @@ impl CurvePath2 {
         )
     }
 
+    /// Lower adjacent authored curves into a temporary chain. Two cuts at
+    /// the seam of one closed curve share a single fragment sequence. Splice
+    /// a successful replacement back in cyclic order and validate all joins.
+    /// Preserve candidate rejection separately from invalid or blocked edits.
     fn reconstruct_corner(
         &self,
         previous_index: usize,
@@ -512,6 +539,10 @@ impl CurvePath2 {
 }
 
 impl CurvePath2 {
+    /// Reject crossed trims on a single closed input. Use native curves when
+    /// both cuts and the center carry the required coordinates and any deferred
+    /// arc is native. Otherwise rebuild from retained evidence. Return `None`
+    /// for a rejected solution and propagate trim or connectivity errors.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn publish_fillet_corner(
         &self,

@@ -4,19 +4,22 @@ use super::*;
 use crate::CurveParameterRange2;
 use std::borrow::Cow;
 
+/// Attribute an undecidable cut or incidence to its original support.
+/// A recorded work refusal takes precedence over a later geometric answer.
 fn decided<T>(
     value: Classification<T>,
     operation: CurveOperation2,
     family: CurveFamily2,
 ) -> ExactCurveResult<T> {
-    match value {
-        Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => {
-            Err(ExactCurveError::blocked(operation, family, reason))
-        }
-    }
+    ExactCurveError::decided_for(
+        operation,
+        family,
+        crate::policy::classification_after_work(value),
+    )
 }
 
+/// Compare two cuts in the same parameter chart under the requested policy.
+/// Preserve invalid comparisons and blockers with their corner operation.
 pub(super) fn parameter_order(
     first: &CurveParameter2,
     second: &CurveParameter2,
@@ -24,15 +27,13 @@ pub(super) fn parameter_order(
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<std::cmp::Ordering> {
-    match first
-        .cmp_by_refinement(second, policy)
-        .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
-    {
-        Classification::Decided(order) => Ok(order),
-        Classification::Uncertain(reason) => {
-            Err(ExactCurveError::blocked(operation, family, reason))
-        }
-    }
+    decided(
+        first
+            .cmp_by_refinement(second, policy)
+            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?,
+        operation,
+        family,
+    )
 }
 
 /// Closed authored sweeps on one incident circular support. A chord's side
@@ -40,10 +41,18 @@ pub(super) fn parameter_order(
 /// reconstruction. The original selected endpoints remain its exact authority.
 #[derive(Debug)]
 pub(super) struct AuthoredCircularDomain2 {
+    /// Each chord joins the two selected ends in ascending source order.
+    /// On the incident circle, the stored side and the chord endpoints form
+    /// the closed sweep. Other supports contribute no entry.
     sweeps: Vec<(crate::BezierAlgebraicChord2, LineSide)>,
 }
 
 impl AuthoredCircularDomain2 {
+    /// Clip native spans to the authored domain and retain circular spans
+    /// with the incident center and squared radius. Evaluate the lower limit
+    /// from the right and the upper from the left. Inverse contact parameters
+    /// are unnecessary. A failed decomposition, comparison or chord blocks
+    /// construction or reports the invalid source to the caller.
     pub(super) fn new(
         authored: &Curve2,
         incident: &CircularArc2,
@@ -131,6 +140,8 @@ impl AuthoredCircularDomain2 {
     }
 }
 
+/// Compare centers and squared radii independently of sweep and direction.
+/// Stop on the first difference. An undecidable component blocks the test.
 fn same_circular_support(
     first: &CircularArc2,
     second: &CircularArc2,
@@ -162,6 +173,10 @@ impl Curve2 {
     /// Two cuts on one closed authored curve must leave a nonempty interval
     /// between them. Enumeration over several charts can also produce the
     /// opposite pairing, whose trims have already passed each other.
+    /// Extensions and unpartitioned noncircular carriers defer to the
+    /// reconstruction rules. For a full native circle compare the seam
+    /// against the contact chord. On restricted and spline sources require
+    /// strict traversal order, accounting for reversed restrictions.
     pub(super) fn corner_cuts_leave_authored_interval(
         &self,
         previous: &CornerCut2,
@@ -236,6 +251,10 @@ impl Curve2 {
     /// A rational chart partitions enumeration, never the authored trim domain.
     /// The incident chart still owns an extension ray. Every finite chart is
     /// searched from the same exact corner location before global placement.
+    /// For nonzero setbacks, keep strict interior source parameters and
+    /// coalesce adjacent seam visits only on both parameter and point equality.
+    /// A zero setback keeps the incident corner. Circular extensions must
+    /// avoid closed authored sweeps. Invalid or uncertain cuts propagate.
     pub(super) fn chamfer_cuts_in_authored_domain(
         &self,
         incident: ExactCornerCarrier2<'_>,
@@ -509,12 +528,20 @@ impl Curve2 {
 /// One finite source chart. The optional map names its location in the authored
 /// curve; an unpartitioned carrier keeps its established support machinery.
 struct FilletSourceChart2<'a> {
+    /// Borrow a single source or own the retained or native span that the
+    /// carrier preparation will solve in its local chart.
     curve: Cow<'a, Curve2>,
+    /// For a partition, map local u to authored scale × u + offset.
+    /// An unpartitioned source uses its own carrier's mapping.
     source_map: Option<(Real, Real)>,
+    /// Lazily shared across opposite chart pairings for this one solve.
+    /// The inner cache tracks the predicate policy used for sweep evidence.
     circular_domain: OnceLock<Arc<PolicyEvaluationCache<AuthoredCircularDomain2>>>,
 }
 
 impl FilletSourceChart2<'_> {
+    /// Share sweep membership work only for a circular chart allowed to
+    /// extend beyond the authored curve. Trim-only charts need no exclusion.
     fn circular_domain_cache(
         &self,
         circular: bool,
@@ -530,6 +557,8 @@ impl FilletSourceChart2<'_> {
         )
     }
 
+    /// Prepare the incident end for the preceding side or the start for
+    /// the following side. Propagate carrier errors before pairing charts.
     fn prepare(
         &self,
         previous: bool,
@@ -541,6 +570,8 @@ impl FilletSourceChart2<'_> {
         Ok(preparation)
     }
 
+    /// Mark internal seams as chart boundaries so the solver can retain
+    /// one side of a contact while excluding the outer authored endpoints.
     fn domain(&self, mode: CurveCornerMode2) -> FilletContactDomain2 {
         if self.source_map.is_some() {
             FilletContactDomain2::SourceChart(mode)
@@ -551,6 +582,10 @@ impl FilletSourceChart2<'_> {
 }
 
 impl Curve2 {
+    /// Partition a restricted source or multi-span spline in traversal
+    /// order. Retain affine source maps for contact selection and replay.
+    /// A single span keeps its original curve, including any restriction.
+    /// Lowering or spline decomposition can fail under the active policy.
     fn finite_fillet_charts(
         &self,
         policy: &CurveContext,
@@ -602,6 +637,11 @@ impl CurvePath2 {
     /// authoritative. Each preparation is reused across the opposite charts.
     /// Internal endpoint contacts belong to the chart that survives the cut,
     /// so a seam needs neither duplicate publication nor all-pairs deduplication.
+    /// Return `None` for the ordinary single-carrier solver. A partitioned
+    /// solve skips crossed pairs on one curve, permits extensions only at
+    /// the incident ends, and collects counterclockwise candidates first.
+    /// An error aborts the batch. An empty completed batch reports that
+    /// no contact pair survived the trim domain.
     pub(super) fn fillets_in_authored_domain(
         &self,
         vertex_index: usize,

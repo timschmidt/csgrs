@@ -23,3 +23,42 @@ pub(crate) fn decided_ok<T, E: std::fmt::Debug>(result: Result<crate::Classifica
         Err(error) => panic!("unexpected error: {error:?}"),
     }
 }
+
+/// Construct an algebraic parameter under strict predicates. Coefficients
+/// run from the constant term upward. The closed interval must isolate a
+/// single root. Any invalid input or undecided step fails the fixture.
+#[track_caller]
+pub(crate) fn strict_parameter(
+    coefficients: Vec<crate::Real>,
+    start: crate::Real,
+    end: crate::Real,
+) -> crate::BezierAlgebraicParameter2 {
+    let policy = &crate::CurveContext::STRICT;
+    let polynomial = decided_ok(
+        crate::BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy),
+    );
+    let interval = decided_ok(crate::BezierParameterInterval::try_new_with_policy(
+        start, end, policy,
+    ));
+    decided_ok(crate::BezierAlgebraicParameter2::try_isolate_with_policy(
+        polynomial, interval, policy,
+    ))
+}
+
+/// Use the positive root of 2t² − 1 for point and derivative projections.
+/// The isolating interval [1/2, 1] does not fix an exact rational parameter.
+pub(crate) fn sqrt_half_parameter() -> crate::BezierAlgebraicParameter2 {
+    strict_parameter(vec![r!(-1), r!(0), r!(2)], r!(1 / 2), r!(1))
+}
+
+/// A rational cubic with increasing abscissas and weights 1 through 4.
+/// Its parameter midpoint is (49/20, 9/4). Use the same authored controls
+/// for line contacts, overlaps and reconstruction after multiple cuts.
+pub(crate) fn weighted_cubic() -> crate::RationalBezier2 {
+    use crate::Point2;
+    crate::RationalBezier2::try_new(
+        vec![pt!(0, 0), pt!(1, 3), pt!(3, 3), pt!(4, 0)],
+        vec![r!(1), r!(2), r!(3), r!(4)],
+    )
+    .unwrap()
+}

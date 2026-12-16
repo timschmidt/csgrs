@@ -29,10 +29,12 @@ use crate::bezier_split::{CurveParameterDomain2, CurveParameterRange2};
 use curve_subdivision::CurveSourceRange2;
 pub(crate) use curve_subdivision::CurveSourceSpan2;
 
+/// Publish selected cuts on their original charts or rebuild the incident chain.
 #[path = "curve_corner_reconstruction.rs"]
 mod curve_corner_reconstruction;
 use curve_corner_reconstruction::corner_has_native_reconstruction;
 
+/// Enumerate admissible contacts across the full authored trim domain.
 #[path = "curve_corner_domain.rs"]
 mod curve_corner_domain;
 
@@ -2733,6 +2735,9 @@ impl CurvePath2 {
     /// Reconstruction shares the exact chain
     /// machinery used by regions, with a native scalar specialization where
     /// its coordinates and parameters are already available.
+    ///
+    /// A cancelled or exhausted work scope blocks publication, including a
+    /// no-solution result. Retry in a fresh scope with sufficient resources.
     pub fn chamfer_vertex_by_setbacks(
         &self,
         vertex_index: usize,
@@ -2759,7 +2764,7 @@ impl CurvePath2 {
         mode: CurveCornerMode2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<CurveCornerSolutions2<Self>>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_corner_edit(CurveOperation2::Chamfer, policy, |attempt| {
             self.chamfer_vertex_by_setbacks_raw(
                 vertex_index,
                 previous_setback,
@@ -2770,6 +2775,10 @@ impl CurvePath2 {
         })
     }
 
+    /// Validate the incident curves and nonnegative distances, then pair
+    /// admissible cuts in the authored charts. Discard collapsed or crossed
+    /// pairs and rebuild the others, retaining selected points where needed.
+    /// The caller supplies the predicate observation and work checks.
     pub(crate) fn chamfer_vertex_by_setbacks_raw(
         &self,
         vertex_index: usize,
@@ -2819,21 +2828,22 @@ impl CurvePath2 {
             mode,
             policy,
         );
-        if matches!(&previous_cuts, Ok(cuts) if cuts.is_empty()) {
-            return Ok(CurveCornerSolutions2::NoSolution(
-                CurveCornerNoSolution2::OutsideTrimDomain,
-            ));
-        }
-        let next_cuts = next.chamfer_cuts_in_authored_domain(
-            next_carrier,
-            next_source.source_chart(),
-            &next_setback,
-            next_sign,
-            false,
-            mode,
+        let solutions = combine_chamfer_cuts(
+            previous_cuts,
+            || {
+                next.chamfer_cuts_in_authored_domain(
+                    next_carrier,
+                    next_source.source_chart(),
+                    &next_setback,
+                    next_sign,
+                    false,
+                    mode,
+                    policy,
+                )
+            },
+            previous.family(),
             policy,
-        );
-        let solutions = combine_chamfer_cuts(previous_cuts, next_cuts, previous.family(), policy)?;
+        )?;
         let solutions = try_map_corner_solutions(solutions, |solution| {
             if previous_index == next_index
                 && !previous.corner_cuts_leave_authored_interval(
@@ -2950,6 +2960,9 @@ impl CurvePath2 {
     /// their full projective continuation even with a noncircular partner.
     /// A selected incident restriction whose carrier does not retain that
     /// circular support still uses its analytic incident domain.
+    ///
+    /// A cancelled or exhausted work scope blocks publication, including a
+    /// no-solution result. Retry in a fresh scope with sufficient resources.
     pub fn fillet_vertex(
         &self,
         vertex_index: usize,
@@ -2973,11 +2986,14 @@ impl CurvePath2 {
         mode: CurveCornerMode2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<CurveCornerSolutions2<Self>>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_corner_edit(CurveOperation2::Fillet, policy, |attempt| {
             self.fillet_vertex_raw(vertex_index, request, mode, attempt)
         })
     }
 
+    /// Validate the radius and select contacts across all finite charts or
+    /// use one incident carrier pair. Map accepted solutions back into the
+    /// path. The caller owns work checks and the certainty observation.
     pub(crate) fn fillet_vertex_raw(
         &self,
         vertex_index: usize,
@@ -3054,6 +3070,8 @@ impl CurvePath2 {
         )?))
     }
 
+    /// Find the incoming and outgoing curves at a vertex. Index zero joins
+    /// the last curve to the first and requires certified closure.
     fn corner_curve_indices(
         &self,
         vertex_index: usize,
@@ -5466,6 +5484,23 @@ pub(crate) fn try_map_corner_solutions<T, U>(
     }
 }
 
+/// Run a path or region edit under its predicate policy. Poll before solving
+/// and before releasing any completed candidate set, including an empty one.
+/// Preserve diagnostics from a failed solve and charge no units for polling.
+pub(crate) fn resolve_corner_edit<T>(
+    operation: CurveOperation2,
+    policy: &CurveContext,
+    solve: impl FnOnce(&CurveContext) -> ExactCurveResult<CurveCornerSolutions2<T>>,
+) -> ExactCurveResult<CurveOutcome<CurveCornerSolutions2<T>>> {
+    resolve_certified_operation(policy, |attempt| {
+        ExactCurveError::decided(operation, crate::policy::decided_after_work(()))?;
+        let solutions = solve(attempt)?;
+        ExactCurveError::decided(operation, crate::policy::decided_after_work(solutions))
+    })
+}
+
+/// Require a certified or policy-qualified nonnegative radius or setback.
+/// Zero is valid input. The caller decides whether it leaves a corner to edit.
 pub(crate) fn validate_corner_design_value(
     value: &Real,
     operation: CurveOperation2,
@@ -5487,6 +5522,9 @@ pub(crate) fn validate_corner_design_value(
     }
 }
 
+/// Solve chord setbacks on two prepared carriers. A zero pair yields no
+/// edit. Otherwise combine their finite and permitted extension contacts
+/// under the supplied policy, preserving smooth-run ownership.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_exact_chamfer_corner(
     previous: ExactCornerCarrier2<'_>,
@@ -5518,43 +5556,52 @@ pub(crate) fn solve_exact_chamfer_corner(
         previous_family,
         policy,
     );
-    if matches!(&previous_cuts, Ok(cuts) if cuts.is_empty()) {
-        return Ok(CurveCornerSolutions2::NoSolution(
-            CurveCornerNoSolution2::OutsideTrimDomain,
-        ));
-    }
-    let next_cuts = corner_chamfer_cuts(
-        next,
-        next_setback,
-        next_sign,
-        false,
-        mode,
-        next_logical_run,
-        CurveOperation2::Chamfer,
-        next_family,
+    combine_chamfer_cuts(
+        previous_cuts,
+        || {
+            corner_chamfer_cuts(
+                next,
+                next_setback,
+                next_sign,
+                false,
+                mode,
+                next_logical_run,
+                CurveOperation2::Chamfer,
+                next_family,
+                policy,
+            )
+        },
+        previous_family,
         policy,
-    );
-    combine_chamfer_cuts(previous_cuts, next_cuts, previous_family, policy)
+    )
 }
 
+/// Pair distinct contacts in solve order. An empty side excludes all pairs,
+/// even if the first geometric predicate was inconclusive. Invalid inputs
+/// and resource failures are terminal. Avoid requesting the other side when
+/// the first side already excludes the edit or has a terminal error.
 fn combine_chamfer_cuts(
     previous_cuts: ExactCurveResult<CornerCuts2>,
-    next_cuts: ExactCurveResult<CornerCuts2>,
+    next_cuts: impl FnOnce() -> ExactCurveResult<CornerCuts2>,
     previous_family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<CurveCornerSolutions2<ChamferCorner2>> {
-    if matches!(&previous_cuts, Ok(cuts) if cuts.is_empty()) {
-        return Ok(CurveCornerSolutions2::NoSolution(
-            CurveCornerNoSolution2::OutsideTrimDomain,
-        ));
+    let outside = CurveCornerSolutions2::NoSolution(CurveCornerNoSolution2::OutsideTrimDomain);
+    let previous_cuts = match previous_cuts {
+        Ok(cuts) if cuts.is_empty() => return Ok(outside),
+        Err(ExactCurveError::Blocked(blocker)) if !blocker.reason().is_resource_failure() => {
+            if crate::error::optional_exact_proof(next_cuts())?.is_some_and(|cuts| cuts.is_empty())
+            {
+                return Ok(outside);
+            }
+            return Err(ExactCurveError::Blocked(blocker));
+        }
+        other => other?,
+    };
+    let next_cuts = next_cuts()?;
+    if next_cuts.is_empty() {
+        return Ok(outside);
     }
-    if matches!(&next_cuts, Ok(cuts) if cuts.is_empty()) {
-        return Ok(CurveCornerSolutions2::NoSolution(
-            CurveCornerNoSolution2::OutsideTrimDomain,
-        ));
-    }
-    let previous_cuts = previous_cuts?;
-    let next_cuts = next_cuts?;
     let mut candidates = CornerSolutionAccumulator::Empty;
     for previous in previous_cuts.iter() {
         for next in next_cuts.iter() {
@@ -5637,6 +5684,80 @@ enum FilletLinearSource2<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The solver can finish constructing a candidate after cancellation or
+    /// denied work. Neither that candidate nor an empty result may escape.
+    #[test]
+    fn corner_publication_observes_late_refusal() {
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for op in [CurveOperation2::Chamfer, CurveOperation2::Fillet] {
+                for candidate in [
+                    CurveCornerSolutions2::Unique(()),
+                    CurveCornerSolutions2::NoSolution(CurveCornerNoSolution2::OutsideTrimDomain),
+                ] {
+                    let outcome = with_budget(WorkBudget::ZERO, || {
+                        let result = resolve_corner_edit(op, &policy, |_| {
+                            consume(WorkKind::RootRefinement, 1).unwrap_err();
+                            Ok(candidate)
+                        });
+                        assert_eq!(
+                            result.err(),
+                            Some(ExactCurveError::blocked_unattributed(
+                                op,
+                                crate::UncertaintyReason::BudgetExhausted
+                            ))
+                        );
+                    });
+                    assert_eq!(outcome.result.unwrap_err().kind(), WorkKind::RootRefinement);
+                }
+            }
+        }
+    }
+
+    /// An empty second cut set can exclude a geometric candidate even when
+    /// the first side is undecided. It cannot erase a refusal or an invalid
+    /// source. Retain the failing side's family in the diagnostic.
+    #[test]
+    fn chamfer_cuts_preserve_terminal_failures() {
+        use crate::UncertaintyReason::{BudgetExhausted, Ordering, StorageUnavailable};
+        let op = CurveOperation2::Chamfer;
+        let family = CurveFamily2::QuadraticBezier;
+        let geometric = ExactCurveError::blocked(op, family, Ordering);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let combine = |previous, next| combine_chamfer_cuts(previous, || next, family, &policy);
+            assert!(matches!(
+                combine(Err(geometric.clone()), Ok(CornerCuts2::default())),
+                Ok(CurveCornerSolutions2::NoSolution(
+                    CurveCornerNoSolution2::OutsideTrimDomain
+                ))
+            ));
+            for error in [
+                ExactCurveError::blocked(op, family, BudgetExhausted),
+                ExactCurveError::blocked(op, family, StorageUnavailable),
+                ExactCurveError::invalid(op, family, CurveError::InvalidCurveParameter),
+            ] {
+                assert_eq!(
+                    combine(Err(error.clone()), Ok(CornerCuts2::default())).err(),
+                    Some(error.clone())
+                );
+                assert_eq!(
+                    combine_chamfer_cuts(
+                        Err(error.clone()),
+                        || panic!("terminal failure must stop enumeration"),
+                        family,
+                        &policy
+                    )
+                    .err(),
+                    Some(error.clone())
+                );
+                assert_eq!(
+                    combine(Err(geometric.clone()), Err(error.clone())).err(),
+                    Some(error)
+                );
+            }
+        }
+    }
 
     #[test]
     fn native_line_subcurves_keep_support_offset_and_traversal() {
