@@ -48073,6 +48073,109 @@ Local evidence branch `rustdoc-curve-parameter-order-20261216` at
 It contains the failing and final patches, compiler inventory summaries, commands,
 test logs, paired measurements and dispatch snapshots.
 
+## Hypercurve K06 contact benchmark (16 December 2026)
+
+Reviewed every item in `crates/hypercurve/src/bezier_offset/k06_selected_field_bench.rs`,
+including the system allocator adapter, thread-local counters, center imports,
+fixture construction and exact endpoint checks, trace filtering, timing,
+policy receipts and cancellation. Traced the general route through
+`crates/hypercurve/src/polynomial_curve_selected_circle.rs` and compared its
+output contract with the semicircle chord kernel. The common result is a
+set of selected points. Agreement cannot validate the kernel's two
+parameters or its tangent signs. K06 remains a rejected consolidation
+experiment under `crates/hypercurve/PERFORMANCE.md`.
+
+For P6, P8–P11, P19–P20 and P35–P37 the old harness accepted terminal
+equality for a symbolic zero under `APPROXIMATE_512`. A callback that
+never checked cancellation also published success with zero time left.
+Both regressions failed before correction. The comparison now requires
+certified setup, intersections, selection and both equality predicates.
+The rational branch box uses certified integer bounds. Approximate
+coordinate displays stay outside decisions.
+
+One 120 s cooperative deadline covers each initial route. For the general
+route that includes full-circle sections and half selection together.
+A late callback loses its result even without polling. Unwinding closes
+the watchdog channel. A long uninterruptible call can still overrun.
+Setup, matching and repetitions have no deadline. Each timed list must
+match the initial kernel list before publication, with the full-circle
+count preserved. Validation follows warm calls so it cannot prime them.
+Counts and requested bytes describe one thread's allocator traffic.
+
+### Results
+
+Passed four ordinary tests with default features and with all features
+in development, and with all features in release. In addition to the
+two failures above these exercise incomplete versus conflicting evidence,
+changed counts, duplicates, permutations and the exact two-section
+square-root-center lines selecting two points or none under both policies.
+
+The intermediate all-feature release run completed 14/18 cases. Both
+offset lines on the ellipse-cusp fixture exceeded the 120 s allowance
+under both policies. The old label `DISAGREE` conflated expiration
+with different points. The final regression distinguishes `INCOMPLETE`
+from `DISAGREE`. Both remain failed comparisons. Neither permits timing.
+
+A second release run on the final harness used only `dispatch-trace`,
+native CPU instructions and thin LTO. It certified the same
+14 cases and reported the same four deadline failures. The center
+ellipse solve and selection took 113.003 s and 112.832 s respectively
+under strict and approximate policy requests. In each build, the
+recorded curve and solver paths matched across policies for all
+completed cases.
+Both runs kept the same deadline and one cold sample per completed case.
+General calls over five seconds skipped warm samples. The separate
+center-import diagnostic passed in each build. Traces from incomplete
+calls describe only work before cancellation. The runs shared the host
+with other validation. They do not establish a speedup or a general
+completion bound.
+
+Private all-feature test Rustdoc JSON changed from 13/52 to 56/56
+documented items, including both generated thread-local keys and the
+authored formatter. Two derived Debug methods were counted separately.
+All six expanded test functions have comments. The full library harness
+has 987 comments on 2,222 tests, leaving substantial review work.
+
+### Polynomial line sections
+
+Completed the authored review of `crates/hypercurve/tests/polynomial_line_components.rs`,
+`crates/hypercurve/tests/polynomial_algebraic_lines.rs` and
+`crates/hypercurve/tests/support/polynomial_line_fixtures.rs`. Both
+suites share directed segment construction, graph decomposition and
+the existing exact literal macros. Traced branch selection, removal of
+the coincident line factor for residual sections, similarity pullback,
+positive-length clipping, singleton contact and retained affine mapping
+in `crates/hypercurve/src/polynomial_curve.rs`,
+`crates/hypercurve/src/polynomial_curve_section.rs` and
+`crates/hypercurve/src/curve_intersection.rs`. Only those consumer paths
+were checked in this pass.
+
+- Under P14–P20 the old endpoint assertion accepted a second copy of the
+  first clipped pair. The same mutation failed the revised assertion.
+  For `t = (x + 2)/4` the endpoints are (2/5, 3/5) and (1/2, 5/8)
+  in first-operand order. All 24 transform, reversal and swap cases
+  also transport (9/20, 49/80) both ways and reject (1/4, 9/16).
+  After a zero-budget refusal the parabola retry now checks opposite
+  root signs in addition to the common quadratic equation.
+- For the radical horizontal lines spanning ±√3, x = 1/2 maps to
+  1/2 ± √3/12. Checked both directions, the selected conjugate,
+  reuse of split pieces and disjointness at a 2⁻⁸⁰ displacement.
+  For the strictly increasing quintic graph, a decreasing chord has
+  negative tangent determinant in graph-first order. Verified both
+  signs and two pieces per input alongside both defining equations.
+- Both configurations passed five component tests and seven
+  algebraic-line tests each. The expanded tests went from 0/12 to
+  12/12 documented. Private test inventories went from 1/6 and 1/9 to
+  10/10 and 12/12 including shared modules and macros in each binary.
+  Warning-denied Clippy and workspace formatting passed. The full
+  workflow suite was waived.
+
+Local evidence branch `rustdoc-k06-benchmark-20261216` at
+`5d063f51a56cdffb1c5be6c790fbd674b7d39acb` retains `docs/evidence/2026-12-16-k06-benchmark`
+(32 files, 2,723,737 bytes, digest `d8dcfde6aee7d514a3f0186fb16f61e4e5bc1a39665ed1b61ea9fb6908048bc3`).
+It includes both benchmark configurations, patches, inventories,
+test logs, the duplicate-endpoint mutation and reproduction commands.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -48303,9 +48406,7 @@ the recursive circle/parallel consumer. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Continue with mixed selected-fiber and recursive parameter order. Check refusal
-during projection replay and opposite-direction comparison. For K06, verify
-the agreement deadline across both general phases, certainty observation
-and validation of each timed result before using it as cost evidence. Follow other consumers
+during projection replay and opposite-direction comparison. Follow other consumers
 of PCB geometry as their owning modules are audited. Review the other interactive demo
 entry points and their handling of startup, projection and context loss.
 

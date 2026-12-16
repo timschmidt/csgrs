@@ -1,14 +1,13 @@
-//! K06: head-to-head of the selected polynomial field circle route against the
-//! cusp-semicircle chord kernel on their only common partner family, finite
-//! rational lines. Run with:
+//! Compare the selected polynomial field circle solver and the semicircle
+//! chord kernel on finite rational lines (K06). Each route must produce
+//! certified points that match in both directions. The comparison concerns
+//! point sets only. The kernel's contact parameters and tangent signs have
+//! no counterpart in the filtered section list.
 //!
-//! ```text
-//! cargo +1.99.1 test --locked --release -p hypercurve --lib k06_ -- --ignored --nocapture
-//! ```
-//!
-//! Every case first checks that both routes publish the same contacts (exact
-//! point equality), the same count and the same certainty. Cost is compared
-//! only for agreeing cases.
+//! Run the long comparison and the import diagnostic with
+//! `cargo test --release -p hypercurve --lib k06_ -- --ignored --nocapture`.
+//! Enable `dispatch-trace` to collect paths and use one timed sample.
+//! Neither configuration establishes equivalence on other partner families.
 
 use super::*;
 use crate::bezier_algebraic_image::parameter_representation;
@@ -20,41 +19,53 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-// Per-thread counters keep parallel unit tests from polluting a measurement.
-// The allocator only delegates to `System`; no allocation behavior changes.
+/// Test allocator forwarding requests to the system after recording their
+/// sizes on the calling thread. Counts allocation traffic, including requests
+/// that may fail. It does not measure peak live storage or worker traffic.
 struct CountingAllocator;
+/// Shared by all tests linked into this library test binary.
 #[global_allocator]
 static K06_ALLOCATOR: CountingAllocator = CountingAllocator;
 thread_local! {
+    /// Number of allocation and reallocation requests on this thread.
     static CALLS: Cell<u64> = const { Cell::new(0) };
+    /// Sum of requested sizes, counting a resize at its full new size.
     static BYTES: Cell<u64> = const { Cell::new(0) };
 }
+/// Add a request to each available thread-local counter. The benchmark
+/// assumes totals fit in u64. During thread teardown either update can decline.
 fn count(bytes: usize) {
     let _ = CALLS.try_with(|calls| calls.set(calls.get() + 1));
     let _ = BYTES.try_with(|total| total.set(total.get() + bytes as u64));
 }
 // SAFETY: every operation forwards unchanged to the system allocator.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Record the layout size and pass the caller's valid layout to `System`.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count one request and preserve the allocator's zero-initialization contract.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         count(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Release the original system block with its matching layout, leaving totals cumulative.
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         unsafe { System.dealloc(pointer, layout) }
     }
+    /// Count the full new size and delegate resizing of the caller's live block to `System`.
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         count(size);
         unsafe { System.realloc(pointer, layout, size) }
     }
 }
+/// Snapshot this thread's cumulative request count and bytes for differencing.
 fn allocations() -> (u64, u64) {
     (CALLS.with(Cell::get), BYTES.with(Cell::get))
 }
 
+/// Form an exact fixture ratio. Every supplied denominator must be nonzero.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
@@ -99,7 +110,8 @@ fn sqrt_center(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
     .unwrap()
 }
 
-/// The first selected cusp of a parallel at distance `distance`.
+/// Select the first reported cusp on the unit source interval. These fixtures
+/// require a decided singularity analysis and an isolated algebraic parameter.
 fn first_cusp(parallel: &BezierParallel2, policy: &CurveContext) -> BezierAlgebraicParameter2 {
     let analysis = decided(
         parallel
@@ -160,8 +172,11 @@ fn ellipse_cusp(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
     .unwrap()
 }
 
+/// Construct a fresh semicircle with its selected center for the requested policy.
 type Fixture = fn(&CurveContext) -> BezierAlgebraicCuspSemicircle2;
 
+/// Import one Cartesian coordinate (true for x) as a strict polynomial
+/// point form with unit denominator. Propagate a failed field import.
 fn coordinate(
     point: &CurvePoint2,
     x: bool,
@@ -181,6 +196,8 @@ fn coordinate(
     )
 }
 
+/// Diagnostic midpoint estimates after 60 requested refinement steps.
+/// An unavailable coordinate becomes NaN. Neither estimate enters a predicate.
 fn approximate(point: &CurvePoint2) -> (f64, f64) {
     let refined = |x: bool| {
         let interval =
@@ -215,11 +232,15 @@ fn generators_above(
 /// A finite rational line `y = x/3 + k` for `x0 <= x <= x1`, as both an exact
 /// chord and a polynomial branch whose endpoints are the chord endpoints.
 struct Line {
+    /// Positive rational slope shared by the chord and implicit equation.
     slope: Real,
+    /// Exact y coordinate at x = 0 on the supporting line.
     intercept: Real,
+    /// Increasing rational abscissas of the two endpoints.
     x: [Real; 2],
 }
 impl Line {
+    /// Decode the intercept in units of 1/1024 and both abscissas in units of 1/64.
     fn new(intercept_over_1024: i64, x_over_64: [i64; 2]) -> Self {
         Self {
             slope: q(1, 3),
@@ -227,9 +248,11 @@ impl Line {
             x: x_over_64.map(|x| q(x, 64)),
         }
     }
+    /// Evaluate the support without clipping to the finite segment.
     fn y(&self, x: &Real) -> Real {
         &self.slope * x + &self.intercept
     }
+    /// Require a decided chord on the two rational endpoints in increasing x order.
     fn chord(&self, policy: &CurveContext) -> BezierAlgebraicChord2 {
         decided(
             BezierAlgebraicChord2::try_new(
@@ -240,21 +263,27 @@ impl Line {
             .unwrap(),
         )
     }
+    /// Decompose the implicit line over the same x extent with at least unit vertical
+    /// clearance. Require one branch and exact agreement at both endpoints.
     fn branch(&self) -> crate::Curve2 {
         // m*x - y + k = 0; coefficients[i][j] multiplies x^i y^j.
         let equation = BivariatePolynomial::new(vec![
             vec![self.intercept.clone(), Real::from(-1_i8)],
             vec![self.slope.clone()],
         ]);
-        let ys = [self.y(&self.x[0]), self.y(&self.x[1])];
-        let ys = ys.map(|y| y.to_f64_lossy().unwrap());
+        // The slope is positive and the fixture endpoints are increasing.
+        // Leave a unit of clearance without converting either ordinate to f64.
         let topology = decompose_bivariate_curve(
             &equation,
             &BivariateCurveDomain {
                 first: self.x.clone(),
                 second: [
-                    Real::from(ys[0].min(ys[1]).floor() as i64 - 1),
-                    Real::from(ys[0].max(ys[1]).ceil() as i64 + 1),
+                    Real::from(
+                        i64::try_from(self.y(&self.x[0]).floor_certified().unwrap()).unwrap(),
+                    ) - Real::one(),
+                    Real::from(
+                        i64::try_from(self.y(&self.x[1]).ceil_certified().unwrap()).unwrap(),
+                    ) + Real::one(),
                 ],
             },
             BivariateTopologyConfig::default(),
@@ -286,25 +315,44 @@ impl Line {
     }
 }
 
-/// A route result, kept separate by outcome kind.
+/// The benchmark compares selected point lists only after the enclosing
+/// policy observation has accepted the full computation.
 #[derive(Debug)]
 enum Outcome {
-    Certified(Vec<CurvePoint2>),
-    Uncertain(String),
-    Failed(String),
+    /// Complete point list. Its enclosing observation must also certify the computation.
+    Certified(
+        /// Selected points, empty for a proved miss.
+        Vec<CurvePoint2>,
+    ),
+    /// The computation consumed a policy terminal, so its result cannot qualify for timing.
+    Approximate,
+    /// The predicate declined or the cooperative agreement budget expired.
+    Uncertain(
+        /// Debug form of the blocker or the exceeded resource.
+        String,
+    ),
+    /// An operation returned an error before a complete contact list was available.
+    Failed(
+        /// Debug form of the underlying error.
+        String,
+    ),
 }
+
 impl Outcome {
+    /// Describe completion or the failure that makes timing ineligible.
     fn certainty(&self) -> String {
         match self {
             Self::Certified(_) => "certified".into(),
+            Self::Approximate => "approximate terminal consumed".into(),
             Self::Uncertain(reason) => format!("uncertain({reason})"),
             Self::Failed(error) => format!("failed({error})"),
         }
     }
 }
 
-/// The per-case kernel, through the same `pub(crate)` entry point used by the
-/// region Boolean and corner engines.
+/// Collect points through the semicircle chord kernel used by region and
+/// corner operations. The enclosing `certified` observation must validate
+/// the receipt before the caller uses the decided list.
 fn kernel_route(
     circle: &BezierAlgebraicCuspSemicircle2,
     chord: &BezierAlgebraicChord2,
@@ -319,9 +367,9 @@ fn kernel_route(
     }
 }
 
-/// The general route intersects the complete circle, then needs the same
-/// half-circle selection the kernel owns. Both phases are returned so the
-/// selection cost can be reported separately.
+/// Return the exact center and full-circle contacts on the finite polynomial
+/// branch. Preserve center uncertainty and section errors. The caller times
+/// half-circle selection separately and observes both stages for certainty.
 fn general_route_sections(
     circle: &BezierAlgebraicCuspSemicircle2,
     branch: &crate::Curve2,
@@ -346,6 +394,9 @@ fn general_route_sections(
         Err(error) => Err(Outcome::Failed(format!("{error:?}"))),
     }
 }
+/// Filter full-circle sections by membership on the same semicircle as
+/// the chord kernel. Discard the partial list if any membership fails.
+/// The enclosing `certified` observation checks the complete selection.
 fn general_route_select(
     circle: &BezierAlgebraicCuspSemicircle2,
     sections: Vec<CurvePoint2>,
@@ -366,85 +417,124 @@ fn general_route_select(
     Outcome::Certified(points)
 }
 
-/// Wall-clock limit for the agreement step. Cancellation is cooperative
-/// (`hypersolve::work_budget`); a cancelled route publishes no value.
+/// One cooperative allowance per route in the agreement pass. Fixture
+/// construction, cross-route checks and the timing loops are outside it.
 const AGREEMENT_DEADLINE: Duration = Duration::from_secs(120);
 
-trait Cancelled {
-    fn cancelled(reason: String) -> Self;
-}
-impl Cancelled for Outcome {
-    fn cancelled(reason: String) -> Self {
-        Self::Uncertain(reason)
-    }
-}
-impl<T> Cancelled for Result<T, Outcome> {
-    fn cancelled(reason: String) -> Self {
-        Err(Outcome::Uncertain(reason))
-    }
-}
-
-fn with_deadline<T: Cancelled>(work: impl FnOnce() -> T) -> T {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let token = hypersolve::work_budget::CancellationToken::new();
-    let done = Arc::new(AtomicBool::new(false));
-    let watchdog = {
-        let (token, done) = (token.clone(), done.clone());
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            while !done.load(Ordering::Acquire) {
-                if start.elapsed() >= AGREEMENT_DEADLINE {
-                    token.cancel();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
+/// Run a complete route with a shared cancellation token for all phases.
+/// The timer starts before spawning the watchdog. A late return cannot
+/// publish success even if no work checkpoint observed cancellation.
+/// Blocking work can still overrun the allowance. Dropping the sender on
+/// unwind wakes the scoped watchdog without leaving a sleeping thread.
+fn with_deadline<T>(
+    limit: Duration,
+    work: impl FnOnce() -> Result<T, Outcome>,
+) -> Result<T, Outcome> {
+    use hypersolve::work_budget::{CancellationToken, WorkBudget, with_cancellable_budget};
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    let start = Instant::now();
+    let token = CancellationToken::new();
+    std::thread::scope(|scope| {
+        let (done, receiver) = channel();
+        let watchdog = token.clone();
+        scope.spawn(move || {
+            if receiver.recv_timeout(limit.saturating_sub(start.elapsed()))
+                == Err(RecvTimeoutError::Timeout)
+            {
+                watchdog.cancel();
             }
-        })
-    };
-    let outcome = hypersolve::work_budget::with_cancellable_budget(
-        hypersolve::work_budget::WorkBudget::UNLIMITED,
-        &token,
-        work,
-    );
-    done.store(true, Ordering::Release);
-    watchdog.join().unwrap();
-    match outcome.result {
-        Ok(value) => value,
-        Err(exceeded) => T::cancelled(format!(
-            "not completed within {}s: {exceeded:?}",
-            AGREEMENT_DEADLINE.as_secs()
-        )),
+        });
+        let result = with_cancellable_budget(WorkBudget::UNLIMITED, &token, work);
+        let elapsed = start.elapsed();
+        let _ = done.send(());
+        if elapsed >= limit {
+            return Err(Outcome::Uncertain(format!(
+                "agreement deadline {limit:?} reached"
+            )));
+        }
+        result
+            .result
+            .map_err(|reason| Outcome::Uncertain(format!("{reason:?}")))?
+    })
+}
+
+/// Observe the whole operation, including nested predicates. A decided
+/// result is eligible for comparison only if it consumed no terminal.
+fn certified<T>(policy: &CurveContext, work: impl FnOnce() -> T) -> Result<T, Outcome> {
+    crate::evaluate_under(policy.predicate_policy(), work)
+        .certified()
+        .ok_or(Outcome::Approximate)
+}
+
+/// Failure to establish certified point-set agreement in an initial or timed run.
+#[derive(Debug)]
+enum ComparisonFailure {
+    /// At least one route or point predicate lacked a certified answer.
+    Incomplete(
+        /// The affected computation and its reason for declining.
+        String,
+    ),
+    /// Completed comparisons refuted agreement.
+    Disagreement(
+        /// The count, predicate or matching condition that failed.
+        String,
+    ),
+}
+
+impl std::fmt::Display for ComparisonFailure {
+    /// Use separate labels so a missed deadline cannot be read as conflicting geometry.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Incomplete(reason) => write!(f, "INCOMPLETE ({reason})"),
+            Self::Disagreement(reason) => write!(f, "DISAGREE ({reason})"),
+        }
     }
 }
 
-fn agreement(kernel: &Outcome, general: &Outcome, policy: &CurveContext) -> Result<usize, String> {
+/// Require equal counts and a unique counterpart in each direction. Both
+/// point APIs must agree without consuming terminal equality. This checks
+/// correspondence between routes, independent of the order of their lists.
+fn agreement(
+    kernel: &Outcome,
+    general: &Outcome,
+    policy: &CurveContext,
+) -> Result<usize, ComparisonFailure> {
+    use ComparisonFailure::{Disagreement, Incomplete};
     let (Outcome::Certified(kernel), Outcome::Certified(general)) = (kernel, general) else {
-        return Err(format!(
-            "certainty differs or is not certified: kernel={} general={}",
+        return Err(Incomplete(format!(
+            "kernel={} general={}",
             kernel.certainty(),
             general.certainty()
-        ));
+        )));
     };
     if kernel.len() != general.len() {
-        return Err(format!(
+        return Err(Disagreement(format!(
             "count differs: kernel={} general={}",
             kernel.len(),
             general.len()
-        ));
+        )));
     }
-    let equal = |a: &CurvePoint2, b: &CurvePoint2| -> Result<bool, String> {
-        let public = a
-            .coincides_with(b)
-            .map_err(|error| format!("coincides_with: {error:?}"))?;
-        let local = match a.same_point(b, policy) {
-            Classification::Decided(value) => value,
-            Classification::Uncertain(reason) => return Err(format!("same_point: {reason:?}")),
-        };
-        if public != local {
-            return Err("coincides_with and same_point disagree".into());
-        }
-        Ok(public)
+    let equal = |a: &CurvePoint2, b: &CurvePoint2| -> Result<bool, ComparisonFailure> {
+        let proof = crate::evaluate_under(policy.predicate_policy(), || {
+            let public = a
+                .coincides_with(b)
+                .map_err(|error| Incomplete(format!("coincides_with: {error:?}")))?;
+            let local = match a.same_point(b, policy) {
+                Classification::Decided(value) => value,
+                Classification::Uncertain(reason) => {
+                    return Err(Incomplete(format!("same_point: {reason:?}")));
+                }
+            };
+            if public != local {
+                return Err(Disagreement(
+                    "coincides_with and same_point disagree".into(),
+                ));
+            }
+            Ok(public)
+        });
+        proof
+            .certified()
+            .ok_or_else(|| Incomplete("contact comparison consumed a terminal".into()))?
     };
     for (first, second, name) in [(kernel, general, "kernel"), (general, kernel, "general")] {
         for point in first {
@@ -453,15 +543,17 @@ fn agreement(kernel: &Outcome, general: &Outcome, policy: &CurveContext) -> Resu
                 matches += usize::from(equal(point, other)?);
             }
             if matches != 1 {
-                return Err(format!(
+                return Err(Disagreement(format!(
                     "a {name} contact matched {matches} contacts of the other route"
-                ));
+                )));
             }
         }
     }
     Ok(kernel.len())
 }
 
+/// Time one black-boxed result through materialization, before validation
+/// or drop. Return this thread's allocation call and requested byte deltas.
 fn measured<T>(work: impl FnOnce() -> T) -> (T, Duration, (u64, u64)) {
     let before = allocations();
     let start = Instant::now();
@@ -471,6 +563,7 @@ fn measured<T>(work: impl FnOnce() -> T) -> (T, Duration, (u64, u64)) {
     (value, elapsed, (after.0 - before.0, after.1 - before.1))
 }
 
+/// Format the upper median and extremes of a nonempty timing sample in microseconds.
 fn spread(mut samples: Vec<Duration>) -> String {
     samples.sort();
     let us = |d: Duration| d.as_secs_f64() * 1e6;
@@ -481,6 +574,7 @@ fn spread(mut samples: Vec<Duration>) -> String {
         us(samples[samples.len() - 1])
     )
 }
+/// Return the upper median of nonempty allocation counts or byte totals.
 fn median_u64(mut samples: Vec<u64>) -> u64 {
     samples.sort_unstable();
     samples[samples.len() / 2]
@@ -501,6 +595,7 @@ fn traced<T>(work: impl FnOnce() -> T) -> (T, Vec<String>) {
     }
 }
 
+/// Drain the trace and sort only the curve and solver path counts for display.
 #[cfg(feature = "dispatch-trace")]
 fn trace_lines() -> Vec<String> {
     let trace = hyperreal::dispatch_trace::take_trace();
@@ -526,10 +621,15 @@ const REPETITIONS: usize = if cfg!(feature = "dispatch-trace") {
     9
 };
 
+/// Compare nine line and semicircle pairs under both policies. Each route
+/// gets one deadline for initial agreement. Require certified, matching
+/// contacts again after every timed call. Timed runs have no watchdog.
+/// General calls over five seconds in the initial check get at most three
+/// cold samples and skip the warm loop. Field-import diagnostics are advisory.
 #[test]
 #[ignore = "K06 benchmark: run in release with --ignored --nocapture"]
 fn k06_selected_field_route_versus_cusp_chord_kernel() {
-    // Lines have slope 1/3; intercepts are in 1/1024 and x ranges in 1/64.
+    // Lines have slope 1/3. Intercepts are in 1/1024 and x ranges in 1/64.
     // "center" passes within 1e-3 of the circle center; "above"/"below" are
     // shifted vertically by ~0.6 r. Centers (from 60-step field enclosures):
     // sqrt-center (0.70711, 0) r=2 upper half; cubic-cusp (3.54969, -0.65526)
@@ -569,30 +669,35 @@ fn k06_selected_field_route_versus_cusp_chord_kernel() {
             let label = format!("{fixture_name}/{line_name}/{policy:?}");
 
             // Agreement first, on fresh objects.
-            // Each route gets the same wall-clock deadline here; a route that
-            // does not finish is reported, not timed.
-            let (circle, chord) = (fixture(&policy), line.chord(&policy));
+            // Report incomplete routes and skip their timed repetitions.
+            let (circle, chord) = certified(&policy, || (fixture(&policy), line.chord(&policy)))
+                .expect("certified kernel inputs");
             let started = Instant::now();
-            let (kernel, kernel_trace) =
-                traced(|| with_deadline(|| kernel_route(&circle, &chord, &policy)));
-            let kernel_agreement_time = started.elapsed();
-            let (circle, branch) = (fixture(&policy), line.branch());
-            let started = Instant::now();
-            let ((general, center, full_count), general_trace) = traced(|| {
-                match with_deadline(|| Ok(general_route_sections(&circle, &branch, &policy)))
-                    .and_then(|sections| sections)
-                {
-                    Ok((center, sections)) => {
-                        let full_count = sections.len();
-                        (
-                            with_deadline(|| general_route_select(&circle, sections, &policy)),
-                            Some(center),
-                            Some(full_count),
-                        )
-                    }
-                    Err(outcome) => (outcome, None, None),
-                }
+            let (kernel, kernel_trace) = traced(|| {
+                with_deadline(AGREEMENT_DEADLINE, || {
+                    certified(&policy, || kernel_route(&circle, &chord, &policy))
+                })
+                .unwrap_or_else(|outcome| outcome)
             });
+            let kernel_agreement_time = started.elapsed();
+            let (circle, branch) = certified(&policy, || (fixture(&policy), line.branch()))
+                .expect("certified general inputs");
+            let started = Instant::now();
+            let (general_result, general_trace) = traced(|| {
+                with_deadline(AGREEMENT_DEADLINE, || {
+                    let (center, sections) = certified(&policy, || {
+                        general_route_sections(&circle, &branch, &policy)
+                    })??;
+                    let full_count = sections.len();
+                    let selected =
+                        certified(&policy, || general_route_select(&circle, sections, &policy))?;
+                    Ok((selected, center, full_count))
+                })
+            });
+            let (general, center, full_count) = match general_result {
+                Ok((outcome, center, count)) => (outcome, Some(center), Some(count)),
+                Err(outcome) => (outcome, None, None),
+            };
             let general_agreement_time = started.elapsed();
             eprintln!(
                 "K06 {label}: agreement-step wall time kernel={:.3}s general={:.3}s",
@@ -606,16 +711,14 @@ fn k06_selected_field_route_versus_cusp_chord_kernel() {
             let count = match agreement(&kernel, &general, &policy) {
                 Ok(count) => count,
                 Err(reason) => {
-                    eprintln!(
-                        "K06 {label}: DISAGREE ({reason}); kernel={kernel:?}; general={general:?}"
-                    );
-                    failures.push(label);
+                    eprintln!("K06 {label}: {reason}");
+                    failures.push(format!("{label}: {reason}"));
                     continue;
                 }
             };
 
-            // Field structure: each general contact field must extend the
-            // retained center field, rather than a join with a foreign field.
+            // Report whether each general contact field extends the retained
+            // center field. A missing import or unrelated field gives None.
             let center_field = center
                 .as_ref()
                 .and_then(|center| coordinate(center, true).ok())
@@ -642,6 +745,11 @@ fn k06_selected_field_route_versus_cusp_chord_kernel() {
             // Cold timings: fresh fixture objects per repetition, construction
             // outside the timed region. Warm repeats the call on the same
             // objects. Slow general cases get fewer repetitions and no warm.
+            // Compare after the warm call so the validation cannot warm its caches.
+            let check = |sample: &Outcome| {
+                agreement(&kernel, sample, &policy)
+                    .unwrap_or_else(|reason| panic!("{label}: timed result {reason}"));
+            };
             let slow = general_agreement_time > Duration::from_secs(5);
             let general_repetitions = if slow {
                 REPETITIONS.min(3)
@@ -652,39 +760,60 @@ fn k06_selected_field_route_versus_cusp_chord_kernel() {
             let mut kernel_warm = Vec::new();
             let mut kernel_alloc = (Vec::new(), Vec::new());
             for _ in 0..REPETITIONS {
-                let (circle, chord) = (fixture(&policy), line.chord(&policy));
-                let (_, elapsed, alloc) = measured(|| kernel_route(&circle, &chord, &policy));
+                let (circle, chord) =
+                    certified(&policy, || (fixture(&policy), line.chord(&policy)))
+                        .expect("certified kernel inputs");
+                let (cold, elapsed, alloc) = certified(&policy, || {
+                    measured(|| kernel_route(&circle, &chord, &policy))
+                })
+                .expect("certified cold kernel sample");
+                let (warm, repeated, _) = certified(&policy, || {
+                    measured(|| kernel_route(&circle, &chord, &policy))
+                })
+                .expect("certified warm kernel sample");
+                check(&cold);
+                check(&warm);
                 kernel_time.push(elapsed);
                 kernel_alloc.0.push(alloc.0);
                 kernel_alloc.1.push(alloc.1);
-                kernel_warm.push(measured(|| kernel_route(&circle, &chord, &policy)).1);
+                kernel_warm.push(repeated);
             }
             let mut general_time = Vec::new();
             let mut general_warm = Vec::new();
             let mut select_time = Vec::new();
             let mut general_alloc = (Vec::new(), Vec::new());
             for _ in 0..general_repetitions {
-                let (circle, branch) = (fixture(&policy), line.branch());
-                let (sections, solve, solve_alloc) =
-                    measured(|| general_route_sections(&circle, &branch, &policy));
-                let (_, select, select_alloc) =
-                    measured(|| general_route_select(&circle, sections.unwrap().1, &policy));
+                let (circle, branch) = certified(&policy, || (fixture(&policy), line.branch()))
+                    .expect("certified general inputs");
+                let (sections, solve, solve_alloc) = certified(&policy, || {
+                    measured(|| general_route_sections(&circle, &branch, &policy))
+                })
+                .expect("certified cold section sample");
+                let (_, sections) = sections.expect("complete cold sections");
+                assert_eq!(Some(sections.len()), full_count);
+                let (cold, select, select_alloc) = certified(&policy, || {
+                    measured(|| general_route_select(&circle, sections, &policy))
+                })
+                .expect("certified cold selection sample");
+                if !slow {
+                    let ((warm, count), elapsed, _) = certified(&policy, || {
+                        measured(|| {
+                            let (_, sections) = general_route_sections(&circle, &branch, &policy)
+                                .expect("complete warm sections");
+                            let count = sections.len();
+                            (general_route_select(&circle, sections, &policy), count)
+                        })
+                    })
+                    .expect("certified warm general sample");
+                    assert_eq!(Some(count), full_count);
+                    check(&warm);
+                    general_warm.push(elapsed);
+                }
+                check(&cold);
                 general_time.push(solve + select);
                 select_time.push(select);
                 general_alloc.0.push(solve_alloc.0 + select_alloc.0);
                 general_alloc.1.push(solve_alloc.1 + select_alloc.1);
-                if !slow {
-                    general_warm.push(
-                        measured(|| {
-                            general_route_select(
-                                &circle,
-                                general_route_sections(&circle, &branch, &policy).unwrap().1,
-                                &policy,
-                            )
-                        })
-                        .1,
-                    );
-                }
             }
             eprintln!(
                 "K06 {label}: AGREE count={count} full_circle_sections={full_count:?} certainty={} \
@@ -709,7 +838,7 @@ fn k06_selected_field_route_versus_cusp_chord_kernel() {
             );
         }
     }
-    assert!(failures.is_empty(), "K06 disagreements: {failures:?}");
+    assert!(failures.is_empty(), "K06 comparison failures: {failures:?}");
 }
 
 /// The general route imports every substituted coefficient from the circle
@@ -744,5 +873,88 @@ fn k06_center_field_imports() {
             import.as_secs_f64() * 1e6,
             join.as_secs_f64() * 1e6,
         );
+    }
+}
+
+/// Agreement must reject terminal equality even when both point APIs return true.
+#[test]
+fn k06_qualified_agreement_is_not_certified() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let point = |x| CurvePoint2::from(Point2::new(x, Real::zero()));
+    let exact = Outcome::Certified(vec![point(Real::zero())]);
+    let symbolic = Outcome::Certified(vec![point(
+        crate::test_support::terminally_unresolved_zero(),
+    )]);
+    let result = crate::evaluate_under(policy.predicate_policy(), || {
+        agreement(&exact, &symbolic, &policy)
+    });
+    assert_eq!(
+        result.certainty(),
+        crate::CurveCertainty::Approximate512Consumed
+    );
+    assert!(matches!(
+        result.into_unverified(),
+        Err(ComparisonFailure::Incomplete(_))
+    ));
+}
+
+/// A callback that never polls still loses its result when no time remains.
+#[test]
+fn k06_overdue_route_is_not_certified() {
+    let overdue = with_deadline(Duration::ZERO, || Ok(42)).unwrap_err();
+    assert!(matches!(&overdue, Outcome::Uncertain(reason) if reason.contains("deadline")));
+    let empty = Outcome::Certified(Vec::new());
+    let error = agreement(&empty, &overdue, &CurveContext::STRICT).unwrap_err();
+    assert!(matches!(error, ComparisonFailure::Incomplete(_)));
+    assert!(error.to_string().starts_with("INCOMPLETE"));
+    assert_eq!(with_deadline(AGREEMENT_DEADLINE, || Ok(42)).unwrap(), 42);
+}
+
+/// A qualified step cannot be used as a certified empty contact set.
+/// Neither a changed count, a duplicate nor a different point may pass.
+#[test]
+fn k06_timed_result_requires_certified_matching_points() {
+    let policy = CurveContext::APPROXIMATE_512;
+    assert!(matches!(
+        certified(&policy, || {
+            policy.observe_approximate_512();
+            Outcome::Certified(Vec::new())
+        }),
+        Err(Outcome::Approximate)
+    ));
+    let point = |x: i32| CurvePoint2::from(Point2::new(Real::from(x), Real::zero()));
+    let pair = Outcome::Certified(vec![point(0), point(1)]);
+    for other in [vec![], vec![point(0), point(0)], vec![point(1), point(2)]] {
+        let error = agreement(&pair, &Outcome::Certified(other), &policy).unwrap_err();
+        assert!(matches!(error, ComparisonFailure::Disagreement(_)));
+        assert!(error.to_string().starts_with("DISAGREE"));
+    }
+    let reversed = Outcome::Certified(vec![point(1), point(0)]);
+    assert_eq!(agreement(&pair, &reversed, &policy).unwrap(), 2);
+}
+
+/// For the upper half of the radius-two circle centered at (√½, 0),
+/// y = x/3 + 1 crosses twice, while y = x/3 − 1 stays below the diameter
+/// throughout the disk. Both supporting lines cut the full circle twice.
+#[test]
+fn k06_square_root_center_keeps_both_and_neither_section() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (intercept, expected) in [(1024, 2), (-1024, 0)] {
+            let line = Line::new(intercept, [-338, 430]);
+            let (circle, chord, branch) = certified(&policy, || {
+                (sqrt_center(&policy), line.chord(&policy), line.branch())
+            })
+            .unwrap();
+            let kernel = certified(&policy, || kernel_route(&circle, &chord, &policy)).unwrap();
+            let (_, sections) = certified(&policy, || {
+                general_route_sections(&circle, &branch, &policy)
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(sections.len(), 2);
+            let general =
+                certified(&policy, || general_route_select(&circle, sections, &policy)).unwrap();
+            assert_eq!(agreement(&kernel, &general, &policy).unwrap(), expected);
+        }
     }
 }

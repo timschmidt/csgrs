@@ -1,67 +1,54 @@
 //! Algebraic-coordinate line sections keep the original selected polynomial.
 
-use hypercurve::{
-    Curve2, CurveOverlapOrientation2, CurvePoint2, LineSeg2, Point2, PolynomialCurveSet2, Real,
-    Similarity2,
-};
+/// Exact rational factors for the selected inputs and near-coincident lines.
+#[macro_use]
+#[path = "../src/test_macros.rs"]
+mod test_macros;
+
+/// Native segments and selected branches shared by the line section fixtures.
+#[path = "support/polynomial_line_fixtures.rs"]
+mod fixtures;
+use fixtures::{curves, line};
+
+use hypercurve::{Curve2, CurveOverlapOrientation2, CurvePoint2, Real, Similarity2};
 use hyperreal::RealSign;
-use hypersolve::bivariate_topology::{
-    BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
-};
-use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
+use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
-fn q(n: i64, d: i64) -> Real {
-    (Real::from(n) / Real::from(d)).unwrap()
-}
-
+/// Return `F(x, y) = y⁵ + 5y + 5 − x` in ascending powers of x and then y.
 fn equation() -> BivariatePolynomial {
-    // y^5 + 5y + 5 - x; F_y = 5y^4 + 5 is strictly positive.
     BivariatePolynomial::new(vec![
         vec![5.into(), 5.into(), 0.into(), 0.into(), 0.into(), 1.into()],
         vec![(-1).into()],
     ])
 }
 
-fn curves(equation: BivariatePolynomial, y: [Real; 2]) -> PolynomialCurveSet2 {
-    let topology = decompose_bivariate_curve(
-        &equation,
-        &BivariateCurveDomain {
-            first: [(-1).into(), 1.into()],
-            second: y,
-        },
-        BivariateTopologyConfig::default(),
-    )
-    .unwrap();
-    PolynomialCurveSet2::from_topology(topology, AlgebraicFiberRootIsolationConfig::default())
-        .unwrap()
-}
-
+/// Require a single graph on the box. The fiber derivative `5y⁴ + 5` is positive
+/// and the signs at −2 and 2 are opposite throughout [−1, 1].
 fn quintic() -> Curve2 {
     let set = curves(equation(), [(-2).into(), 2.into()]);
     assert_eq!(set.curves().len(), 1);
     set.curves()[0].clone()
 }
 
-fn line(x0: Real, y0: Real, x1: Real, y1: Real) -> Curve2 {
-    LineSeg2::try_new(Point2::new(x0, y0), Point2::new(x1, y1))
-        .unwrap()
-        .into()
-}
-
+/// The positive root of `2α² = 1` in (0, 1), used as a line coordinate.
 fn alpha() -> Real {
     (Real::from(2).sqrt().unwrap() / Real::from(2)).unwrap()
 }
 
+/// Four interior x coordinates built from square, cube and seventh roots,
+/// including a sum of independent square roots.
 fn abscissas() -> [Real; 4] {
     [
         alpha(),
-        Real::from(2).cbrt().unwrap() * q(1, 2),
-        Real::from(2).root_n(7).unwrap() * q(1, 2),
-        (Real::from(2).sqrt().unwrap() + Real::from(3).sqrt().unwrap()) * q(1, 4),
+        Real::from(2).cbrt().unwrap() * r!(1 / 2),
+        Real::from(2).root_n(7).unwrap() * r!(1 / 2),
+        (Real::from(2).sqrt().unwrap() + Real::from(3).sqrt().unwrap()) * r!(1 / 4),
     ]
 }
 
+/// Substitute the retained point into the original equation with unit
+/// denominator and require an exactly zero value.
 fn on_quintic(point: &CurvePoint2) {
     assert_eq!(
         point
@@ -76,6 +63,8 @@ fn on_quintic(point: &CurvePoint2) {
     );
 }
 
+/// Check the selected fiber by its equation and abscissa, then rebuild the
+/// point from its definition and require exact coincidence.
 #[test]
 fn algebraic_abscissa_keeps_the_original_quintic_fiber() {
     let curve = quintic();
@@ -101,6 +90,9 @@ fn algebraic_abscissa_keeps_the_original_quintic_fiber() {
     }
 }
 
+/// Each vertical crosses the graph once. Vary the abscissa, endpoint field,
+/// direction and operand order. Require transverse orientation, parameter
+/// replay, two pieces per input and a single contact on the reused pieces.
 #[test]
 fn original_irrational_vertical_line_splits_and_requeries() {
     let source = quintic();
@@ -174,6 +166,8 @@ fn original_irrational_vertical_line_splits_and_requeries() {
     }
 }
 
+/// The segment stays above the axis while the graph stays below it.
+/// Check both operand orders and require both operands to remain whole.
 #[test]
 fn original_irrational_sloped_line_is_certifiably_disjoint() {
     // The original frontier input is entirely above y=0, while the unique
@@ -188,26 +182,35 @@ fn original_irrational_sloped_line_is_certifiably_disjoint() {
     }
 }
 
+/// The decreasing chord meets the increasing graph once in `0 < x < 1`.
+/// Verify both equations, signed transversality, parameter replay and
+/// intersection of the split pieces with the other operand.
 #[test]
 fn algebraic_sloped_line_keeps_its_selected_contact() {
     let curve = quintic();
     for alpha in [
         alpha(),
-        Real::from(2).cbrt().unwrap() * q(1, 2),
-        Real::from(2).root_n(7).unwrap() * q(1, 2),
-        (Real::from(2).sqrt().unwrap() + Real::from(3).sqrt().unwrap()) * q(1, 8),
+        Real::from(2).cbrt().unwrap() * r!(1 / 2),
+        Real::from(2).root_n(7).unwrap() * r!(1 / 2),
+        (Real::from(2).sqrt().unwrap() + Real::from(3).sqrt().unwrap()) * r!(1 / 8),
     ] {
         let cut = line((-1).into(), -alpha.clone(), 1.into(), (-1).into());
         // y = (alpha-1)x/2 - (alpha+1)/2; the decreasing line crosses the
         // increasing quintic graph exactly once, at a positive x below 1.
-        let slope = (&alpha - Real::one()) * q(1, 2);
-        let offset = -(&alpha + Real::one()) * q(1, 2);
-        for (first, second) in [(&curve, &cut), (&cut, &curve)] {
+        let slope = (&alpha - Real::one()) * r!(1 / 2);
+        let offset = -(&alpha + Real::one()) * r!(1 / 2);
+        for (first, second, sign) in [
+            (&curve, &cut, RealSign::Negative),
+            (&cut, &curve, RealSign::Positive),
+        ] {
             let topology = first.intersection_topology(second).unwrap();
             assert!(topology.result().is_complete());
             assert_eq!(topology.result().contacts().len(), 1);
             assert!(topology.result().overlaps().is_empty());
             let contact = &topology.result().contacts()[0];
+            assert_eq!((topology.first().len(), topology.second().len()), (2, 2));
+            assert!(contact.is_certified_transverse());
+            assert_eq!(contact.tangent_cross_sign(), Some(sign));
             on_quintic(contact.point());
             assert_eq!(
                 contact
@@ -239,6 +242,9 @@ fn algebraic_sloped_line_keeps_its_selected_contact() {
     }
 }
 
+/// Select only the horizontal branch at the requested signed radical.
+/// Check the oriented overlap, interior transport and reuse of the central
+/// segment. The line displaced by 2⁻⁸⁰ must be disjoint.
 #[test]
 fn algebraic_component_lines_keep_selected_overlaps() {
     let root2 = Real::from(2).sqrt().unwrap();
@@ -322,6 +328,24 @@ fn algebraic_component_lines_keep_selected_overlaps() {
                                 Ordering::Equal
                             );
                         }
+                        // At x = 1/2 the directed segment parameter is 1/2 ± √3/12.
+                        let delta = Real::from(3).sqrt().unwrap() * r!(1 / 12);
+                        let t = if descending {
+                            r!(1 / 2) - delta
+                        } else {
+                            r!(1 / 2) + delta
+                        };
+                        let (u, v) = if branch_first {
+                            (r!(1 / 2), t)
+                        } else {
+                            (t, r!(1 / 2))
+                        };
+                        let u = u.into();
+                        let v = v.into();
+                        let mapped = overlap.second_parameter(&u).unwrap().unwrap();
+                        assert_eq!(mapped.compare(&v).unwrap(), Ordering::Equal);
+                        let inverse = overlap.first_parameter(&v).unwrap().unwrap();
+                        assert_eq!(inverse.compare(&u).unwrap(), Ordering::Equal);
                         let (branch_piece, line_piece) = if branch_first {
                             (&topology.first()[0], &topology.second()[1])
                         } else {
@@ -332,7 +356,9 @@ fn algebraic_component_lines_keep_selected_overlaps() {
                         assert_eq!(next.result().overlaps().len(), 1);
                     }
                 }
-                let tiny = q(1, 1_i64 << 40) * q(1, 1_i64 << 40);
+                // A displacement of 2^−80 is nonzero even when display coordinates coincide.
+                let step = (Real::one() / Real::from(1_i64 << 40)).unwrap();
+                let tiny = &step * &step;
                 let shifted = line((-2).into(), &height + &tiny, 2.into(), &height + &tiny);
                 assert!(
                     set.curves()[selected]
@@ -345,12 +371,15 @@ fn algebraic_component_lines_keep_selected_overlaps() {
     }
 }
 
+/// Substitute into independently transformed equations after a quarter turn
+/// or reflection with translation. Check tangent orientation and replay
+/// from each parameter, the retained definition and the split pieces.
 #[test]
 fn algebraic_line_sections_survive_rational_similarities() {
     let source = quintic();
     let native = line((-1).into(), -alpha(), 1.into(), (-1).into());
-    let m = (alpha() - Real::one()) * q(1, 2);
-    let b = -(alpha() + Real::one()) * q(1, 2);
+    let m = (alpha() - Real::one()) * r!(1 / 2);
+    let b = -(alpha() + Real::one()) * r!(1 / 2);
     for (transform, polynomial, line_form, reflected) in [
         (
             Similarity2::try_from_real_affine(
@@ -486,6 +515,9 @@ fn algebraic_line_sections_survive_rational_similarities() {
     }
 }
 
+/// Require a typed refusal at zero budget and a complete finite-budget retry.
+/// After dropping the inputs, re-intersect the retained pieces and recover
+/// the same certified point across a change of policy and back.
 #[test]
 fn algebraic_line_sections_retry_and_retain_certainty() {
     let (branch_piece, line_piece, point) = {

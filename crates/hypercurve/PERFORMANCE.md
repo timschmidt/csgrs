@@ -468,7 +468,7 @@ binding qualification.
 ## K06: selected polynomial field route versus cusp semicircle kernels (2026-11-03)
 
 **Verdict: rejected.** On the only partner family the two routes share,
-finite rational lines, both routes give identical certified contacts in all
+finite rational lines, the harness reported matching contact points in all
 18 cases. The general route is 31–61 times slower on the two rational-frame
 fixtures, and 19–33 times slower without the half-selection filter. On the
 ellipse-offset fixture it is about 10,000 times slower: it
@@ -532,15 +532,32 @@ Each line is both an exact `BezierAlgebraicChord2` and a one-branch
 
 ### Agreement
 
-Agreement was checked for all 18 cases: 3 fixtures × 3 lines × `STRICT` and
-`APPROXIMATE_512`. Each case runs with a 120 s cooperative-cancellation
-deadline. In every case:
-- both routes are certified;
-- the counts are equal (0, 1 or 2 selected contacts out of 2 full-circle sections);
-- every contact matches exactly one contact of the other route under both
-  `coincides_with` and `same_point`.
+The November harness (`88bdf6e16`) compared three fixtures on three lines
+under `STRICT` and `APPROXIMATE_512`. The routes returned equal counts
+(0, 1 or 2 selected contacts from two full-circle sections). Every point
+matched exactly one point in the other list in both directions under
+`coincides_with` and `same_point`. This compares positions only. It does
+not check the kernel's parameters or tangent signs.
 
-No disagreement was found.
+The harness called decided lists certified without checking for consumed
+approximation terminals. It gave the kernel, full-circle solve and
+half-selection separate 120 s cooperative allowances. A late return could
+pass before the watchdog observed it. Timed repetitions did not repeat the
+point comparisons. The measurements below describe that historical run.
+
+The 16 December harness observes certainty during setup, both routes and
+point comparison. One 120 s allowance per route covers initial agreement,
+including both phases of the general route. A late return fails even when
+the solver never polls. The deadline excludes setup, point matching and
+timed calls. Each timed list must match the initial certified kernel list
+before the harness prints the result.
+
+Two December release runs with tracing each failed the benchmark. Each
+certified 14 of 18 comparisons. The general route missed the deadline for
+both shifted ellipse-cusp lines under each policy. The four incomplete
+cases supply no timings or evidence of differing point sets. The
+[Rustdoc audit](../../docs/research/rustdoc-audit.md#hypercurve-k06-contact-benchmark-16-december-2026)
+records the configurations and logs.
 
 ### Measurements
 
@@ -613,8 +630,8 @@ therefore counted structurally, not with trace counts. The trace paths
 recorded per route are listed below.
 
 `STRICT` traces, center line. The other two lines take the same paths, with
-equal general-route counts. All 36 `APPROXIMATE_512` traces (18 cases × 2
-routes) are identical to their `STRICT` counterparts. The trace build also
+equal general-route counts. The report pairs 18 `APPROXIMATE_512` traces (9 cases × 2
+routes) with 18 identical `STRICT` counterparts. The trace build also
 reproduced agreement in all 18 cases.
 
 | Fixture | Kernel paths | General paths |

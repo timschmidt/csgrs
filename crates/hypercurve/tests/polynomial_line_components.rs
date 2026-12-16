@@ -2,22 +2,28 @@
 //! The remaining branches are retained separately, including their contacts
 //! with that line. These tests do not construct filled polynomial regions.
 
+/// Shared exact literals for rational parameters and the small disjoint gap.
+#[macro_use]
+#[path = "../src/test_macros.rs"]
+mod test_macros;
+
+/// Native segments and selected branches shared by the line section fixtures.
+#[path = "support/polynomial_line_fixtures.rs"]
+mod fixtures;
+use fixtures::{curves, line};
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveOverlapOrientation2, CurveParameter2,
-    CurveParameterRange2, LineSeg2, Point2, PolynomialCurveSet2, Real, Similarity2,
+    CurveParameterRange2, Point2, PolynomialCurveSet2, Real, Similarity2,
 };
 use hyperreal::RealSign;
-use hypersolve::bivariate_topology::{
-    BivariateCurveDomain, BivariateTopologyConfig, decompose_bivariate_curve,
-};
-use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
+use hypersolve::BivariatePolynomial;
 use std::cmp::Ordering;
 
-fn q(n: i64, d: i64) -> Real {
-    (Real::from(n) / Real::from(d)).unwrap()
-}
-
+/// Expand distinct integer monomials `(x degree, y degree, coefficient)`.
+/// Require a complete decomposition on [−1, 1] × [−2, 2] with default limits
+/// and keep the selected graph branches in topology order.
 fn set(coefficients: &[(usize, usize, i64)]) -> PolynomialCurveSet2 {
     let mut rows = Vec::<Vec<Real>>::new();
     for &(i, j, coefficient) in coefficients {
@@ -26,29 +32,15 @@ fn set(coefficients: &[(usize, usize, i64)]) -> PolynomialCurveSet2 {
         rows[i].resize(width, Real::zero());
         rows[i][j] = coefficient.into();
     }
-    let topology = decompose_bivariate_curve(
-        &BivariatePolynomial::new(rows),
-        &BivariateCurveDomain {
-            first: [(-1).into(), 1.into()],
-            second: [(-2).into(), 2.into()],
-        },
-        BivariateTopologyConfig::default(),
-    )
-    .unwrap();
-    PolynomialCurveSet2::from_topology(topology, AlgebraicFiberRootIsolationConfig::default())
-        .unwrap()
+    curves(BivariatePolynomial::new(rows), [(-2).into(), 2.into()])
 }
 
-fn line(x0: Real, y0: Real, x1: Real, y1: Real) -> Curve2 {
-    LineSeg2::try_new(Point2::new(x0, y0), Point2::new(x1, y1))
-        .unwrap()
-        .into()
-}
-
+/// Restrict `y = x` to the segment from abscissa `a` to `b`, allowing descent.
 fn diagonal(a: Real, b: Real) -> Curve2 {
     line(a.clone(), a, b.clone(), b)
 }
 
+/// Require mathematical equality with the expected scalar, regardless of parameter storage.
 fn equals(parameter: &CurveParameter2, expected: Real) {
     assert_eq!(
         parameter.compare(&expected.into()).unwrap(),
@@ -56,6 +48,10 @@ fn equals(parameter: &CurveParameter2, expected: Real) {
     );
 }
 
+/// Check the affine correspondence `t = (x + 2)/4` through an algebraic trim,
+/// similarities, traversal reversal, operand exchange, clipping and reuse.
+/// A singleton gives a tangent contact and a positive gap gives no contact.
+/// Reauthoring the line backwards changes its map to `t = (2 − x)/4`.
 #[test]
 fn component_overlap_keeps_algebraic_trims_and_original_correspondence() {
     // F = y - x, with one complete graph branch on [-1, 1].
@@ -69,12 +65,12 @@ fn component_overlap_keeps_algebraic_trims_and_original_correspondence() {
         BezierAlgebraicParameter2::try_isolate(
             BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 2.into()])
                 .unwrap(),
-            BezierParameterInterval::try_new(q(1, 2), 1.into()).unwrap(),
+            BezierParameterInterval::try_new(r!(1 / 2), 1.into()).unwrap(),
         )
         .unwrap(),
     ));
     let native = native
-        .restrict_source(CurveParameterRange2::try_new(q(1, 2).into(), beta.clone()).unwrap())
+        .restrict_source(CurveParameterRange2::try_new(r!(1 / 2).into(), beta.clone()).unwrap())
         .unwrap();
     for transform in [
         None,
@@ -172,8 +168,8 @@ fn component_overlap_keeps_algebraic_trims_and_original_correspondence() {
 
                     // This clips both active domains using the original map
                     // t = (x + 2)/4, not a map rebased on the current overlap.
-                    let branch_limit = [q(1, 4).into(), q(1, 2).into()];
-                    let line_limit = [q(3, 5).into(), Real::one().into()];
+                    let branch_limit = [r!(1 / 4).into(), r!(1 / 2).into()];
+                    let line_limit = [r!(3 / 5).into(), Real::one().into()];
                     let clipped = if branch_first {
                         overlap.restrict(branch_limit, line_limit)
                     } else {
@@ -186,14 +182,52 @@ fn component_overlap_keeps_algebraic_trims_and_original_correspondence() {
                     } else {
                         (clipped.second_range(), clipped.first_range())
                     };
-                    for (s, t) in [(s.start(), t.start()), (s.end(), t.end())] {
-                        if s.compare(&q(2, 5).into()).unwrap() == Ordering::Equal {
-                            equals(t, q(3, 5));
-                        } else {
-                            equals(s, q(1, 2));
-                            equals(t, q(5, 8));
-                        }
+                    // Every range follows the traversal of the first operand.
+                    let descending = if branch_first {
+                        curve_reversed
+                    } else {
+                        line_reversed
+                    };
+                    let mut expected = [(r!(2 / 5), r!(3 / 5)), (r!(1 / 2), r!(5 / 8))];
+                    if descending {
+                        expected.reverse();
                     }
+                    for ((s, t), (x, parameter)) in [(s.start(), t.start()), (s.end(), t.end())]
+                        .into_iter()
+                        .zip(expected)
+                    {
+                        equals(s, x);
+                        equals(t, parameter);
+                    }
+                    assert_eq!(clipped.orientation(), overlap.orientation());
+                    assert!(clipped.includes_start() && clipped.includes_end());
+
+                    // Probe the interior map and a pair that only belonged to the original overlap.
+                    let (a, b, outside_a, outside_b) = if branch_first {
+                        (r!(9 / 20), r!(49 / 80), r!(1 / 4), r!(9 / 16))
+                    } else {
+                        (r!(49 / 80), r!(9 / 20), r!(9 / 16), r!(1 / 4))
+                    };
+                    equals(
+                        &clipped
+                            .second_parameter(&a.clone().into())
+                            .unwrap()
+                            .unwrap(),
+                        b.clone(),
+                    );
+                    equals(&clipped.first_parameter(&b.into()).unwrap().unwrap(), a);
+                    assert!(
+                        clipped
+                            .second_parameter(&outside_a.into())
+                            .unwrap()
+                            .is_none()
+                    );
+                    assert!(
+                        clipped
+                            .first_parameter(&outside_b.into())
+                            .unwrap()
+                            .is_none()
+                    );
                     let topology = first.intersection_topology(second).unwrap();
                     assert_eq!(
                         (topology.first().len(), topology.second().len()),
@@ -219,7 +253,7 @@ fn component_overlap_keeps_algebraic_trims_and_original_correspondence() {
     }
     for native in [
         diagonal((-3).into(), (-2).into()),
-        diagonal(Real::one() + q(1, 1_000_000_000_000), 2.into()),
+        diagonal(Real::one() + r!(1 / 1_000_000_000_000_i64), 2.into()),
     ] {
         assert!(curve.intersect_curve(&native).unwrap().is_disjoint());
     }
@@ -258,15 +292,18 @@ fn component_overlap_keeps_algebraic_trims_and_original_correspondence() {
         }
         equals(
             overlap.first_range().start(),
-            if branch_first { (-1).into() } else { q(1, 4) },
+            if branch_first { (-1).into() } else { r!(1 / 4) },
         );
         equals(
             overlap.first_range().end(),
-            if branch_first { 1.into() } else { q(3, 4) },
+            if branch_first { 1.into() } else { r!(3 / 4) },
         );
     }
 }
 
+/// At the node of `y² − x²`, require two diagonal overlaps and two transverse
+/// contacts with the opposite diagonal. Reversal, operand order and reflection
+/// each change the sign of the tangent determinant.
 #[test]
 fn component_line_keeps_transverse_contacts_with_other_branches() {
     // y^2 - x^2 = (y - x)(y + x). On each side of the node,
@@ -360,6 +397,8 @@ fn component_line_keeps_transverse_contacts_with_other_branches() {
     }
 }
 
+/// Distinguish both halves of the horizontal component of `y(y − x²)` from
+/// the two parabola halves that touch the same line only at the origin.
 #[test]
 fn component_line_keeps_tangent_contacts_with_other_branches() {
     // y(y-x^2) has a line branch and a parabola tangent to it at the origin.
@@ -391,6 +430,8 @@ fn component_line_keeps_tangent_contacts_with_other_branches() {
     }
 }
 
+/// Only the middle branch of `y(y² − 2)` may overlap the axis. Both
+/// irrational horizontal branches must be disjoint in either operand order.
 #[test]
 fn component_selection_keeps_distinct_irrational_branches() {
     // y(y^2-2) has three horizontal branches. The rational component at
@@ -412,6 +453,10 @@ fn component_selection_keeps_distinct_irrational_branches() {
     }
 }
 
+/// Deny the first charged section step, retry with finite allowances, and
+/// recover both selected endpoints of `y = 2x² − 1` on the axis. Check
+/// incidence, derivative signs, point definitions and certified reuse of
+/// the split pieces through a strict, approximate and strict policy sequence.
 #[test]
 fn component_sections_retry_a_reached_budget() {
     // y(y + 1 - 2x^2) has nonrational transverse intersections at
@@ -473,6 +518,20 @@ fn component_sections_retry_a_reached_budget() {
                 .compare_to_real(&Real::zero())
                 .unwrap(),
             Ordering::Equal
+        );
+        // Cross((1, 4x), (4, 0)) = −16x. Require opposite roots independently of
+        // the quadratic relation, which alone also accepts the same root twice.
+        assert_eq!(
+            contact
+                .point()
+                .affine_form(1.into(), 0.into(), 0.into())
+                .compare_to_real(&Real::zero())
+                .unwrap(),
+            if sign == RealSign::Positive {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
         );
         let s = contact.first().parameter().unwrap();
         let t = contact.second().parameter().unwrap();
