@@ -9,7 +9,27 @@ import tempfile
 import unittest
 
 from check_rustdoc_fields import field_coverage
+from check_rustdoc_html import check_introduction
 from check_rustdoc_items import item_coverage
+
+
+class IntroductionTests(unittest.TestCase):
+    """Check the type's rendered prose independently of its member documentation."""
+
+    def test_inlined_type_introduction(self):
+        """A documented field cannot supply the type's opening paragraph."""
+        field = '<div class="docblock"><p>Parameter of the visit.</p></div>'
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "struct.Visit.html"
+            page.write_text(field)
+            self.assertEqual(check_introduction(page), f"{page} has no introduction")
+            start = '<details class="toggle top-doc"><div class="docblock"><p>'
+            end = '</p></div></details>' + field
+            intro = 'One <code>Visit</code>\non a curve.'
+            page.write_text(start + intro + end)
+            self.assertIsNone(check_introduction(page))
+            page.write_text(start + intro + '\nOne Visit\non a curve.' + end)
+            self.assertEqual(check_introduction(page), f"{page} repeats its introduction")
 
 
 class FieldCoverageTests(unittest.TestCase):

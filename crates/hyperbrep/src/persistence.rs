@@ -18,9 +18,12 @@ use crate::{
 
 mod admission;
 mod limits;
-/// Set inclusive archive input limits and identify the resource, cap and observed
-/// count when admission stops before exact scalar reconstruction.
-pub use limits::{ArchiveLimitExceeded, ArchiveLimits, ArchiveResource};
+/// The observed amount can exceed the allowance by more than one for aggregate charges.
+pub use limits::ArchiveLimitExceeded;
+/// Each limit is inclusive. Raising it permits another attempt with the same archive.
+pub use limits::ArchiveLimits;
+/// The reported amount counts the resource in the same units as the corresponding limit.
+pub use limits::ArchiveResource;
 mod parallel;
 use parallel::{RawParallelPcurve, raw_parallel_source};
 mod planar_points;

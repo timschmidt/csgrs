@@ -6,41 +6,11 @@ Compiler-derived members are counted separately in the audit ledger.
 """
 
 import argparse
-from html.parser import HTMLParser
 import json
 from pathlib import Path
 
+from check_rustdoc_html import check_introduction
 from check_rustdoc_items import item_coverage
-
-
-class Introduction(HTMLParser):
-    """Collect the visible text of an item's first Rustdoc paragraph."""
-
-    def __init__(self):
-        """Wait for the item's documentation before collecting paragraph text."""
-        super().__init__()
-        self.in_docs = False
-        self.in_paragraph = False
-        self.done = False
-        self.text = []
-
-    def handle_starttag(self, tag, attrs):
-        """Ignore navigation and declarations before the first documentation block."""
-        if tag == "div" and "docblock" in dict(attrs).get("class", "").split():
-            self.in_docs = True
-        if self.in_docs and not self.done and tag == "p":
-            self.in_paragraph = True
-
-    def handle_data(self, data):
-        """Include text inside links and inline code in reading order."""
-        if self.in_paragraph:
-            self.text.append(data)
-
-    def handle_endtag(self, tag):
-        """Ignore fields and methods following the item introduction."""
-        if self.in_paragraph and tag == "p":
-            self.in_paragraph = False
-            self.done = True
 
 
 def check(inventory, root):
@@ -75,14 +45,8 @@ def check(inventory, root):
         kind = next(iter(target["inner"]))
         prefix = "fn" if kind == "function" else kind
         page = root / module / f"{prefix}.{name}.html"
-        intro = Introduction()
-        intro.feed(page.read_text())
-        intro.close()
-        lines = [line.strip() for line in "".join(intro.text).splitlines() if line.strip()]
-        if not lines:
-            errors.append(f"{page} has no introduction")
-        elif any(lines[:n] == lines[n : 2 * n] for n in range(1, len(lines) // 2 + 1)):
-            errors.append(f"{page} repeats its introduction")
+        if error := check_introduction(page):
+            errors.append(error)
         checked += 1
     if not checked:
         errors.append("no inlined exports checked")

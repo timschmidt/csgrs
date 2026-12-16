@@ -45581,16 +45581,98 @@ Local evidence branch `rustdoc-hyperbrep-archive-indices-20261215` at
 `4e56149a36d25fd788ee7c1045f52b75fbefe420` retains 91 files (458,414 bytes).
 Verified digest `17a87c548ece7e7d70a33742fb0662f1369248c4464ce0ab33e8d06a6022cac0`.
 
+## HyperBREP planar contacts and Rustdoc exports (15 December 2026)
+
+Reviewed the chart and contact contracts against `0e2b776d4` for P6,
+P19, P20, P30 and P37. The parent had repeated HTML introductions,
+undocumented private helpers and a stale explanation of the projected
+intersection fallback. The geometry algorithms are unchanged.
+
+- In `crates/hyperbrep/src/geometry.rs` reviewed the module declarations,
+  exports and helpers through `Pcurve`. Traced directed Bézier span lifting,
+  scalar endpoint requirements, selected cuts, reversal, reflection and
+  inverse visits through boundary edits and attachment. Reviewed the
+  two-plane axis test and metric transport separately. A partial overlap
+  with the first plane still needs clipping. Reviewed
+  `crates/hyperbrep/src/parameter.rs` through the selected range and
+  scalar chart conversions.
+- In `crates/hyperbrep/src/geometry/curve_curve.rs` traced planar views,
+  projection, rational pairs and tensor pullback. Hypercurve's
+  `CurveIntersectionContext::result_view` checks span pairs for resource
+  failures before publishing a partial report. Taking the first blocker
+  from that report cannot hide a later resource refusal in that scan.
+  For a projected overlap the spatial solver can locate selected points
+  separately at isolated plane crossings. The old comment ruled this out.
+- In `crates/hyperbrep/tests/curve_curve_contacts.rs` the new witness
+  projects onto (3t, 6t²) with t = 2s/(1+s). The spatial coordinate
+  2t³ − 1 vanishes once. Both operand orders check zero-budget refinement
+  refusal, its inner planar cause, the two exact parameters, both evaluations
+  and the independent spatial point on retry. The parent also returned
+  one point on each of 34 exploratory projections, including reversals
+  and four constant projections. No lost refusal appeared under the eight
+  refinement limits tried on the 16 weighted cases.
+- Reviewed `crates/hyperbrep/tests/selected_planar_images.rs` and
+  `crates/hyperbrep/tests/support/selected_planar_images.rs` through
+  root selection, qualification, reversal, affine transport, repeated
+  cuts, material separation, empty identities and archive corruption.
+  At the selected zero of 2t³ − 1 the numerator −3t(1−t) stays nonzero.
+  The strengthened test distinguishes an invalid evaluation parameter
+  from a blocked finite enclosure, checks the operation and family, and
+  retains finite endpoints before and after replay.
+
+Reviewed the relevant bindings in `crates/hyperbrep/src/lib.rs` and
+`crates/hyperbrep/src/persistence.rs`. On Rustdoc 1.100.0 a grouped
+root export repeated intermediate prose even with just one name inside
+braces. The parent failed on three archive limit pages and
+`CurveCurveOverlap`. Documenting the intermediate geometry bindings
+exposed 23 failures in each build. Individual exports fixed all of them.
+The same 112 public root bindings retained their names, sources and glob
+status. All 53 public geometry, parameter and persistence bindings have
+prose. Normalized production sources matched after accounting for comments,
+whitespace, import grouping and trailing tuple commas.
+
+`scripts/test-hyperbrep-rustdoc.py` requires the 23 pages and checks
+the opening paragraphs of all 149 root struct and enum pages in each
+build. Shared the parser in `scripts/check_rustdoc_html.py` with
+`scripts/test-hyperpath-rustdoc.py`. Removing the type description
+from the generated `Pcurve` page exposed a false pass on field prose.
+`scripts/test-rustdoc-fields.py` now checks that case, a valid introduction
+and repeated multiline text containing inline markup. The parser looks
+inside Rustdoc's `top-doc` element. Both HyperBREP builds, the Hyperpath
+HTML and JSON check and all eight inventory tests passed.
+
+The all-feature private and hidden inventory found prose on 4,622/4,960
+named library items and 4,735/5,106 with test configuration, excluding
+imports, implementation blocks, associated types and derived members.
+The reviewed interval from `resolve_planar_classification` through
+`Pcurve` had 47/47, the parameter file 28/28 and the curve pair file
+47/47 (48/48 with test configuration). Checked 37 geometry bindings
+in expansion including 17 crate-visible bindings absent from JSON.
+Inspected nine rendered excerpts. Native and WASI inventories each
+covered 57 declarations across the two integration targets, 35 expanded
+test functions and the local scalar corruption helper. Whole-file
+review of the geometry module remains open.
+
+Release checks passed 418 library tests, 162 integration tests across
+18 targets, six doctests, ten downstream HyperBREP I/O tests and 64
+Hypercurve intersection tests. Both edited integration targets also
+passed all 35 cases without defaults and all 35 on `wasm32-wasip1`
+with Node 24.18.0. Workspace formatting, all-feature HyperBREP library
+and test Clippy, warning-denied public and private HTML and WASI target
+checks passed. Full workflow checks were waived for this session.
+
+Local evidence branch `rustdoc-hyperbrep-planar-exports-20261215` at
+`1e5faf944514c3c5b238fb71f140bf07c5b93e66` retains 57 files (233,120 bytes).
+Verified digest `9098c9e9d7a794eff40e996f0fc95f595cd03e8f6078165129f40d249f1ab5ce`.
+
 ## Next work
 
 Continue the HyperBREP construction and geometry review.
-Continue with the spatial parameter and pcurve helpers before
-`Curve3` and the surface pair implementations in
-`crates/hyperbrep/src/geometry.rs`. Check whether the first
-planar blocker can hide a later resource refusal in
-`intersect_planar_views` or the tensor pullback. Check the
-projected rational contact path when a blocker or overlap
-causes scalar point location to replace planar matching.
+Continue the surface pair implementations in
+`crates/hyperbrep/src/geometry.rs` and the plane lift, section pcurve
+and tensor helpers starting at `lift_curve_from_plane_frame_with_affine_parameter`.
+Trace the isometry fallback in `TransformMetric::arc_frame` when computing
+the similarity scale encounters a resource limit.
 Reproduce each diagnostic on the target before changing it.
 Trace chart availability through atlas results and mixed components
 before claiming both operand images are usable for trimming.
@@ -45695,10 +45777,12 @@ Check whether grouped power-of-ten scaling can reduce the measured
 normalization cost. Compare the exact integer divisor, digit and carry
 behavior and account for temporary large integers.
 
-Trace how the noncoplanar rational-pair projection handles simultaneous
-shared-component, uncertainty and incomplete-replay blockers. Check the
-planar-view fallback after a refused similarity and the selected planar
-point fallback after an undecided coordinate comparison. Check how the curve-string
+Trace precedence of mixed non-resource blockers and incomplete
+replay in the rational-pair projection. Check whether a final coordinate
+comparison in `certified_branch_point` can independently exhaust work.
+The graph probes with similarity and rational images did not reproduce
+a lost refusal under refinement, promotion or coefficient limits.
+Check how the curve-string
 trim selector reports multiple blockers when an overlap and an undecided
 point query appear in opposite orders.
 

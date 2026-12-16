@@ -1,9 +1,14 @@
+//! Exact plane lifts and replay checks for the selected planar-image integration tests.
+
 use hyperbrep::*;
 use hypercurve::{
     BezierParameter2, BezierParameterRange2, CubicBezier2, Curve2, Point2 as Uv, QuadraticBezier2,
 };
 use std::cmp::Ordering;
 
+/// Trim and reverse every piece of the certified approximation to a left parallel
+/// at distance 1/10. Exercise four input limits and a corrupted scalar, then check
+/// the original same-parameter bound 1/20 and source index through replay and reversal.
 pub fn parallel_fidelity_survives_spatial_restriction_and_native_replay() {
     let source = hypercurve::CurvePath2::try_new(vec![
         QuadraticBezier2::new(
@@ -62,6 +67,7 @@ pub fn parallel_fidelity_survives_spatial_restriction_and_native_replay() {
                 matches!(RawModel::from_json(&json, &limits), Err(PersistenceError::ResourceLimit(error)) if error.resource == resource)
             );
         }
+        /// Damage the first embedded fidelity definition at the encoded scalar and stop searching.
         fn corrupt_scalar(value: &mut serde_json::Value) -> bool {
             if let Some(native) = value.get_mut("ParallelFidelity") {
                 let encoded = native["definition"].as_str().unwrap();
@@ -114,15 +120,17 @@ pub fn parallel_fidelity_survives_spatial_restriction_and_native_replay() {
     }
 }
 
-// Reuse the unchanged original full cap, including quadratic closing segments.
+/// Reuse the original normal-parallel cap with three straight quadratic closing spans.
 #[allow(dead_code)]
 #[path = "parallel_profile_extrusion.rs"]
 mod prior;
 
+/// Form an exact fixture ratio with a known nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Select the unique unit root of 2(scale · t)³ = 1 for scale 1 or 2 without a stored scalar.
 fn root(scale: i32) -> Parameter {
     let curve = root_source(scale);
     let CurveParameterLocation::Parameters(mut parameters) =
@@ -136,6 +144,7 @@ fn root(scale: i32) -> Parameter {
     parameter
 }
 
+/// Encode x(t) = 2(scale · t)³ − 1 on the x-axis as a unit-weight cubic.
 fn root_source(scale: i32) -> Curve3 {
     Curve3::rational_bezier(
         [-1, -1, -1, 2 * scale * scale * scale - 1]
@@ -146,6 +155,7 @@ fn root_source(scale: i32) -> Curve3 {
     .unwrap()
 }
 
+/// Lift (u,v) to (5 + 2u + v, −2 + u + 3v, 7 − u + 2v), where x − y + z = 14.
 fn frame(source: Curve2) -> Curve3 {
     Curve3::planar_image(
         source,
@@ -156,6 +166,7 @@ fn frame(source: Curve2) -> Curve3 {
     .unwrap()
 }
 
+/// Encode (t,t³) with an exactly linear first coordinate on the unit interval.
 fn polynomial() -> Curve2 {
     CubicBezier2::new(
         Uv::from_values(0, 0),
@@ -166,6 +177,7 @@ fn polynomial() -> Curve2 {
     .into()
 }
 
+/// Take the unit left parallel of (4t,4t(1−t)) over the directed range from a to b.
 fn parallel(a: i32, b: i32) -> Curve2 {
     let source = QuadraticBezier2::new(
         Uv::from_values(0, 0),
@@ -185,6 +197,7 @@ fn parallel(a: i32, b: i32) -> Curve2 {
     .unwrap()
 }
 
+/// Validate a new model from native JSON and require a byte-identical second encoding.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let model = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -195,6 +208,7 @@ fn reload(model: &Model) -> Model {
     model
 }
 
+/// Optionally save a native fixture under `HYPERBREP_SELECTED_PLANAR_ARTIFACT_DIR` on non-Wasm hosts.
 fn archive(model: &Model, name: &str) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(directory) = std::env::var_os("HYPERBREP_SELECTED_PLANAR_ARTIFACT_DIR") {
@@ -210,6 +224,9 @@ fn archive(model: &Model, name: &str) {
     let _ = (model, name);
 }
 
+/// Compare an independently lifted cubic with its selected planar image using
+/// two linear identities and strict x bounds. Check the plane equation again on
+/// unit, extended and reversed parallel charts.
 pub fn selected_planar_points_keep_frame_and_source_correlation() {
     let curve = frame(polynomial());
     let parameter = root(1);
@@ -272,6 +289,8 @@ pub fn selected_planar_points_keep_frame_and_source_correlation() {
     }
 }
 
+/// Replay the cubic and reversed parallel with and without a separate curve
+/// entry. Compare transformed vertices with the direct point transform.
 pub fn selected_planar_points_replay_sources_and_affine_transforms() {
     let transform = transform();
     for (i, source) in [polynomial(), parallel(1, 0)].into_iter().enumerate() {
@@ -303,6 +322,7 @@ pub fn selected_planar_points_replay_sources_and_affine_transforms() {
     }
 }
 
+/// Combine shear, nonuniform scaling, translation and orientation reversal (determinant −12).
 fn transform() -> Matrix4 {
     Matrix4::from_row_major([
         (-2).into(),
@@ -324,6 +344,7 @@ fn transform() -> Matrix4 {
     ])
 }
 
+/// Check material, boundary and exterior at mid-height and two opposite uses of every edge.
 fn check_cap(model: &Model) {
     let solid = model.solids().next().unwrap();
     for (point, expected) in [
@@ -349,6 +370,8 @@ fn check_cap(model: &Model) {
     }
 }
 
+/// Split the same lifted edge at the cubic root and then half that root,
+/// locating the retained first piece by its upper parameter after reload.
 pub fn selected_parallel_edge_splits_replay_the_whole_cap() {
     let bodies =
         builder::extrude_curve_region(&prior::original_parallel_cap(), 0.into(), 3.into()).unwrap();
@@ -374,6 +397,7 @@ pub fn selected_parallel_edge_splits_replay_the_whole_cap() {
     archive(second.model(), "split-twice");
 }
 
+/// Extrude the full arch to height three, split its first planar-image edge and replay the model.
 fn split_cap() -> Model {
     let bodies =
         builder::extrude_curve_region(&prior::original_parallel_cap(), 0.into(), 3.into()).unwrap();
@@ -385,6 +409,7 @@ fn split_cap() -> Model {
     reload(edge.split(root(1)).unwrap().model())
 }
 
+/// Classify the union at one point, giving interior precedence over any boundary hit.
 fn location(model: &Model, point: &Point3) -> SolidPointLocation {
     let mut result = SolidPointLocation::Outside;
     for solid in model.solids() {
@@ -397,6 +422,8 @@ fn location(model: &Model, point: &Point3) -> SolidPointLocation {
     result
 }
 
+/// Remove and restore the middle slab twice. Check both directed differences,
+/// the three height samples, replay of the empty result and subsequent empty operands.
 pub fn selected_parallel_splits_continue_through_boolean_sets() {
     let original = split_cap();
     let original = BodySet::from_solid(original.solids().next().unwrap());
@@ -456,6 +483,8 @@ pub fn selected_parallel_splits_continue_through_boolean_sets() {
     );
 }
 
+/// Probe y = 2 and its two 10⁻¹² offsets at x = 2 in the original and transformed
+/// models. Check both live and replayed solids for retained selections and paired uses.
 pub fn selected_parallel_splits_transform_and_preserve_near_separation() {
     let original = split_cap();
     let transform = transform();
@@ -495,6 +524,8 @@ pub fn selected_parallel_splits_transform_and_preserve_near_separation() {
     }
 }
 
+/// Alter the frame, chart, vertex parameter or selected pcurve support one at a time.
+/// Require the wrong parallel distance to fail complete edge-use support validation.
 pub fn selected_planar_archives_reject_forged_sources_and_recover() {
     use serde_json::{Value, json};
     let model = split_cap();
@@ -559,6 +590,9 @@ pub fn selected_planar_archives_reject_forged_sources_and_recover() {
     }
 }
 
+/// Check a denied inverse and retry, then require certified plane incidence under
+/// strict, approximate and strict policies in sequence. A separate zero-budget
+/// coordinate query may finish without charged work or report a refusal.
 pub fn selected_planar_policies_and_work_exhaustion_recover() {
     let source = root_source(1);
     let denied = OperationContext::strict(WorkBudget::ZERO)
@@ -602,6 +636,8 @@ pub fn selected_planar_policies_and_work_exhaustion_recover() {
     check_cap(&split_cap());
 }
 
+/// Exercise the selected zero of W(t) = 2t³ − 1 before and after native replay.
+/// The y numerator is −3t(1−t), so the pole is genuine despite finite endpoints.
 pub fn selected_planar_poles_remain_typed_failures() {
     let source: Curve2 = hypercurve::RationalBezier2::try_new(
         vec![
@@ -621,11 +657,28 @@ pub fn selected_planar_poles_remain_typed_failures() {
     let model = builder.finish().unwrap();
     let cold = reload(&model);
     for curve in [&curve, cold.curves().next().unwrap().geometry()] {
+        use hypercurve::{
+            CurveError, CurveFamily2, CurveOperation2, ExactCurveError, UncertaintyReason,
+        };
+
+        let pole = root(1);
+        assert!(curve.domain().contains(&pole).unwrap());
         assert!(matches!(
-            curve.point_at(&root(1)),
-            Err(GeometryError::PlanarCurve(_))
+            curve.point_at(&pole),
+            Err(GeometryError::PlanarCurve(ExactCurveError::Invalid {
+                operation: CurveOperation2::Evaluation,
+                family: Some(CurveFamily2::RationalBezier),
+                cause: CurveError::InvalidCurveParameter,
+            }))
         ));
-        assert!(curve.bounds().is_err());
+        let GeometryError::PlanarCurve(ExactCurveError::Blocked(blocker)) =
+            curve.bounds().unwrap_err()
+        else {
+            panic!("expected a blocked finite enclosure");
+        };
+        assert_eq!(blocker.family(), Some(CurveFamily2::RationalBezier));
+        assert_eq!(blocker.operation(), CurveOperation2::NativeTopology);
+        assert_eq!(blocker.reason(), UncertaintyReason::Boundary);
         curve.point_at(&Real::zero().into()).unwrap();
         curve.point_at(&Real::one().into()).unwrap();
     }

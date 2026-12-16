@@ -13,7 +13,7 @@ use super::*;
 use hypercurve::CurvePointLocations2;
 
 mod overlap;
-/// Closed spatial overlap returned by the curve intersection dispatcher.
+/// Reversing an operand can pair the lower bound of one interval with the upper bound of the other.
 pub use overlap::CurveCurveOverlap;
 
 /// One isolated exact incidence between two spatial curves.
@@ -63,9 +63,14 @@ impl Curve3 {
     /// when both parameter charts can be lifted. Changing frames on a planar
     /// image requires a certified planar similarity. A solver refusal while
     /// transforming the source retains its [planar cause](GeometryError::PlanarCurve).
-    /// Open overlaps and collapsed
-    /// parameter components in that route return an unsupported result. A
-    /// line crossing a planar image’s plane is located on the image.
+    /// Open overlaps and collapsed parameter components in that route
+    /// return an unsupported result. A line crossing a planar image’s plane
+    /// is located on the image. For a rational curve with isolated plane
+    /// crossings, match their parameters against the projected curve's
+    /// contacts. A projected overlap, collapsed component or incomplete
+    /// report requires a separate point-location query at each crossing.
+    /// That query must return isolated visits. A solver refusal propagates
+    /// before a partial intersection can be used.
     /// Lines against circular or elliptic arcs solve one exact quadratic
     /// (coplanar) or locate the single plane crossing, with arc parameters from
     /// the arc's exact point location. Circular arcs meet on their radical line
@@ -765,10 +770,11 @@ fn intersect_planar_image_rational(
             })
             .collect::<GeometryResult<Vec<_>>>()?,
     )?;
-    // Locating a point selected on the other curve is not available, so the
-    // planar source is intersected with the whole projected curve once: at a
-    // plane contact s the projection is the contact point, and the source
-    // parameter is read from the planar contact whose curve parameter is s.
+    // At a plane contact s the projection is the contact point. Match s
+    // against a complete list of isolated projected contacts when available.
+    // Otherwise locate the projected point itself, keeping its selected
+    // parameter. Hypercurve returns resource refusals as errors before
+    // publishing a report, including for pairs with other blockers.
     let planar = materialized.curve.intersect_curve(&projected)?;
     let planar_contacts = if planar.blockers().is_empty()
         && planar.overlaps().is_empty()

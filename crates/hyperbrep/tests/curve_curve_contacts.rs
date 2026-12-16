@@ -1309,3 +1309,58 @@ fn planar_intersection_preserves_a_refused_source_transform() {
         assert!(found[0].point.coincides_with(&pi(5, 0, 0).into()).unwrap());
     }
 }
+
+/// The plane projection covers the entire parabola (3t,6t²), with
+/// t = 2s/(1+s) from weights 2ⁱ. Only the root 2t³ = 1 lies in z = 0.
+/// Keep both parameters through the projected overlap in either operand order.
+#[test]
+fn projected_overlap_recovers_the_single_spatial_crossing() {
+    use hypercurve::{Curve2, Point2 as Uv, RationalBezier2};
+
+    let controls = [(0, 0), (1, 0), (2, 2), (3, 6)];
+    let source = Curve2::from(
+        RationalBezier2::try_new(
+            controls.map(|(x, y)| Uv::from_values(x, y)).to_vec(),
+            vec![Real::one(); 4],
+        )
+        .unwrap(),
+    );
+    let image = Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    let piercing = Curve3::rational_bezier(
+        vec![pi(0, 0, -1), pi(1, 0, -1), pi(2, 2, -1), pi(3, 6, 1)],
+        [1, 2, 4, 8].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let t = q(1, 2).root_n(3).unwrap();
+    let s = (&t / (Real::from(2) - &t)).unwrap();
+    let expected = p(Real::from(3) * &t, Real::from(6) * &t * &t, Real::zero());
+    for (a, b, first, second) in [(&image, &piercing, &t, &s), (&piercing, &image, &s, &t)] {
+        let mut observed = None;
+        let denied = OperationContext::strict(WorkBudget::ZERO)
+            .evaluate(|| observed = Some(a.intersect_curve(b).unwrap_err()));
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Some(GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(blocker))) =
+            observed
+        else {
+            panic!("expected the planar work refusal, got {observed:?}");
+        };
+        assert_eq!(
+            blocker.reason(),
+            hypercurve::UncertaintyReason::BudgetExhausted
+        );
+        assert_eq!(
+            blocker.operation(),
+            hypercurve::CurveOperation2::Intersection
+        );
+        let found = points(a, b);
+        assert_eq!(found.len(), 1);
+        assert!(equal(&found[0].first, first.clone()));
+        assert!(equal(&found[0].second, second.clone()));
+        assert!(
+            found[0]
+                .point
+                .coincides_with(&expected.clone().into())
+                .unwrap()
+        );
+    }
+}

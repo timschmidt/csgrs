@@ -38,9 +38,12 @@ mod pcurve;
 mod periodic_charts;
 mod planar_image;
 mod sweep_progress;
-pub(crate) use sweep_progress::{
-    SweepProgress, certified_straight_sweep_image, certified_sweep_progress,
-};
+/// Distinguish affine section progress from strictly positive nonlinear progress.
+pub(crate) use sweep_progress::SweepProgress;
+/// Recover normalized scalar controls when the entire sweep follows a segment monotonically.
+pub(crate) use sweep_progress::certified_straight_sweep_image;
+/// Certify a strictly positive section derivative over the closed path interval.
+pub(crate) use sweep_progress::certified_sweep_progress;
 mod plane_tensor;
 mod planes;
 mod point;
@@ -50,21 +53,46 @@ mod selected_pcurves;
 mod spline;
 mod surface_point;
 mod tensor_graph;
-pub(crate) use tensor_graph::{
-    GraphTrim, circular_arc_of, polynomial_graph_piece, source_circular_arc,
-};
+/// Carry the oriented UV boundary piece used by tensor graph integration.
+pub(crate) use tensor_graph::GraphTrim;
+/// Recognize a circular image under a similarity for measurement in its current chart.
+pub(crate) use tensor_graph::circular_arc_of;
+/// Recover polynomial coordinates and directed bounds for integration of a graph branch.
+pub(crate) use tensor_graph::polynomial_graph_piece;
+/// Retain the source circle and its affine map when the image need not be circular.
+pub(crate) use tensor_graph::source_circular_arc;
 mod tensor_image;
 mod tensor_image_location;
+/// Recover scalar coordinates only after certifying the candidates against the selected point.
 pub(crate) use tensor_image::certified_scalar_point;
 mod torus_atlas;
 mod transform;
 mod translation;
 mod vector;
+/// Keep the original spatial curve and its composed affine transform for replay.
 pub(crate) use affine_image::AffineCurve3;
+/// Nested affine images compose their matrices while preserving the original parameter chart.
 pub use affine_image::AffineCurveGeometry;
-pub use analytic::{CircularArcGeometry, ConeGeometry, CylinderGeometry, TorusGeometry};
-pub use conical_revolution::{ConeBranch, ConicalRevolution, ConicalRevolutionChart};
-pub use curve_curve::{CurveCurveIntersection, CurveCurveOverlap, CurveCurvePoint};
+/// Reversal changes the angular traversal while leaving the radius unchanged.
+pub use analytic::CircularArcGeometry;
+/// The second coordinate measures slant distance from the apex.
+pub use analytic::ConeGeometry;
+/// The axial coordinate is a signed length along the frame axis.
+pub use analytic::CylinderGeometry;
+/// The two periodic parameters describe the major and minor circles.
+pub use analytic::TorusGeometry;
+/// Identify a generator half by its position relative to the apex parameter.
+pub use conical_revolution::ConeBranch;
+/// Recover the cone relation of a line revolution before selecting either branch.
+pub use conical_revolution::ConicalRevolution;
+/// The chart converts both longitude and generator position to native cone coordinates.
+pub use conical_revolution::ConicalRevolutionChart;
+/// Distinguish disjoint curves, isolated parameter pairs, overlaps and mixed results.
+pub use curve_curve::CurveCurveIntersection;
+/// The map can be nonlinear even when the two parameter ranges have identical bounds.
+pub use curve_curve::CurveCurveOverlap;
+/// Distinct parameter pairs can identify the same spatial point on a self-intersecting curve.
+pub use curve_curve::CurveCurvePoint;
 use curve_plane::{
     intersect_nurbs_plane, intersect_planar_image_plane, intersect_rational_bezier_plane,
 };
@@ -72,21 +100,42 @@ use location::{
     locate_ellipse_arc_parameters, locate_line_parameter, locate_nurbs_parameters,
     locate_rational_bezier_parameters,
 };
+/// Store the UV curve, its plane frame and the map from spatial to planar parameter.
+pub(crate) use planar_image::PlanarCurve3;
+/// A negative source slope reverses parameter order in the spatial chart.
 pub use planar_image::PlanarCurveGeometry;
-pub(crate) use planar_image::{PlanarCurve3, certified_branch_point, represented_curve_point};
+/// Replay the defining branch maps and verify the resulting scalar coordinates.
+pub(crate) use planar_image::certified_branch_point;
+/// Require planar coordinates at a scalar parameter for consumers of represented points.
+pub(crate) use planar_image::represented_curve_point;
 use planes::intersect_planes;
-pub use point::{Axis, GeometricPoint3};
+/// Select a Cartesian component for a spatial point or vector query.
+pub use point::Axis;
+/// A missing scalar view still permits comparisons through the source evidence.
+pub use point::GeometricPoint3;
+/// Retain the zero-angle source and directed orbit for validation and replay.
 pub(crate) use rotation::RotationCurve3;
+/// The zero-angle point can lie outside the swept interval.
 pub use rotation::RotationCurveGeometry;
 use rotation::rotation_transform;
-pub use spline::{NurbsCurveGeometry, RationalBezierCurveGeometry};
+/// Use the authored knot interval when interpreting a spatial parameter.
+pub use spline::NurbsCurveGeometry;
+/// The control hull encloses the image because the weights are positive.
+pub use spline::RationalBezierCurveGeometry;
+/// Retain a UV path, parameter correspondence and tensor for exact spatial evaluation.
 pub(crate) use tensor_image::TensorCurve3;
+/// The source parameter selects both UV coordinates for a single tensor evaluation.
 pub use tensor_image::TensorCurveGeometry;
+/// Share the similarity scale check across one batch of affine geometry transforms.
 pub(crate) use transform::TransformMetric;
+/// Retain the sweep origin and displacement without materializing selected coordinates.
 pub(crate) use translation::TranslationCurve3;
+/// The displacement is the change from parameter zero to parameter one.
 pub use translation::TranslationCurveGeometry;
+/// Compare a linear form directly when a derivative has no stored coordinate vector.
 pub use vector::GeometricVector3;
 
+/// Return the decided value or keep the planar uncertainty reason in the geometry error.
 pub(crate) fn resolve_planar_classification<T>(
     classification: Classification<T>,
 ) -> GeometryResult<T> {
@@ -197,16 +246,27 @@ pub enum CurveParameterLocation {
     None,
     /// All certified exact parameters whose images equal the point.
     /// Selected algebraic roots need not have a stored `Real` view.
-    Parameters(Vec<Parameter>),
+    Parameters(
+        /// Isolated visits in the curve’s public parameter chart.
+        Vec<Parameter>,
+    ),
     /// Complete preimages preserving continuous components or distinct source
     /// germs, with exact chart maps and endpoint inclusion.
     /// Component charts map local parameters into this spatial curve's domain.
     /// Adjacent source charts need not be merged; isolated visits remain explicit.
-    Components(Vec<hypercurve::CurveLocationComponent2>),
+    Components(
+        /// Parameter sets with their owning spans, affine charts and endpoint flags.
+        Vec<hypercurve::CurveLocationComponent2>,
+    ),
     /// Every parameter in the curve domain maps to the point.
     EntireDomain,
 }
 
+/// Lift a directed range from one native Bézier span into its curve's scalar chart.
+/// Each local value `t` maps to `start + (end − start)t`. Keep the direction so
+/// boundary edits can reverse both members of an overlap together. An absent
+/// span is unsupported and a selected bound without a stored scalar cannot
+/// supply a [`hypercurve::ParamRange`]. Native promotion errors propagate.
 pub(crate) fn native_span_parameter_range(
     curve: &Curve2,
     index: usize,
@@ -235,11 +295,13 @@ pub(crate) fn native_span_parameter_range(
 /// edge use and surface.
 #[derive(Clone, Debug)]
 pub struct Pcurve {
+    /// Retained UV geometry with its directed parameter chart and source evidence.
     curve: Curve2,
 }
 
 impl Pcurve {
-    /// Binds an exact Hypercurve carrier for later use by BREP topology.
+    /// Retain the planar curve unchanged. Edge and surface agreement is
+    /// checked when the topology is validated.
     pub fn new(curve: Curve2) -> Self {
         Self { curve }
     }
@@ -249,21 +311,24 @@ impl Pcurve {
         &self.curve
     }
 
-    /// Returns the planar curve family.
+    /// Return the underlying family, including the source family of a restriction.
     pub fn kind(&self) -> CurveFamily2 {
         self.curve.family()
     }
 
-    /// Returns the first parameter in this pcurve's directed retained chart.
+    /// Clone the first parameter in traversal order, preserving a selected endpoint.
+    /// A reversed restriction can start above its [last parameter](Self::domain_end).
     pub fn domain_start(&self) -> GeometryResult<Parameter> {
         Parameter::from_curve(self.curve.parameter_endpoints().0)
     }
 
-    /// Returns the last parameter in this pcurve's directed retained chart.
+    /// Clone the last parameter in traversal order, preserving a selected endpoint.
+    /// This can be the lower bound of the retained source interval.
     pub fn domain_end(&self) -> GeometryResult<Parameter> {
         Parameter::from_curve(self.curve.parameter_endpoints().1)
     }
 
+    /// Borrow the first scalar in traversal order or reject a selected-only endpoint for contour use.
     pub(crate) fn represented_start(&self) -> GeometryResult<&Real> {
         crate::context::strict(|| {
             self.curve
@@ -274,6 +339,7 @@ impl Pcurve {
         })
     }
 
+    /// Borrow the last scalar in traversal order or reject a selected-only endpoint for contour use.
     pub(crate) fn represented_end(&self) -> GeometryResult<&Real> {
         crate::context::strict(|| {
             self.curve
@@ -284,11 +350,16 @@ impl Pcurve {
         })
     }
 
-    /// Evaluates a face-local point without discarding selected image evidence.
+    /// Evaluate a public chart parameter under strict predicates. The returned
+    /// UV point may retain a selected source without scalar coordinates.
+    /// Planar domain and evaluation failures retain their Hypercurve cause.
     pub fn point_at(&self, parameter: &Parameter) -> GeometryResult<hypercurve::CurvePoint2> {
         crate::context::strict(|| Ok(self.curve.point_at(&parameter.curve_parameter())?))
     }
 
+    /// Evaluate a scalar parameter for a consumer that needs two represented UV coordinates.
+    /// An analytic parallel can supply them from its source. Other selected-only
+    /// images return [`GeometryError::UnsupportedPcurveContour`].
     pub(crate) fn evaluate_real(&self, parameter: &Real) -> GeometryResult<Point2> {
         crate::context::strict(|| {
             let point = represented_curve_point(&self.curve, parameter)?;
@@ -296,7 +367,10 @@ impl Pcurve {
         })
     }
 
-    /// Splits this pcurve exactly at a strict interior public parameter.
+    /// Split at a strict interior public parameter and return the pieces in
+    /// traversal order. Selected cuts retain source charts. Native scalar
+    /// subdivision can rebase a piece, so inspect each result's directed ends.
+    /// A failed split returns the underlying planar error.
     pub fn split_at(&self, parameter: &Parameter) -> GeometryResult<(Self, Self)> {
         crate::context::strict(|| {
             let (first, second) = self.curve.split_at(parameter.curve_parameter())?;
@@ -304,11 +378,14 @@ impl Pcurve {
         })
     }
 
-    /// Returns the same exact parameter-space image with reversed traversal.
+    /// Reverse traversal of the UV image. A native curve reflects its parameter
+    /// interval, while a retained source restriction keeps its source parameters.
+    /// See [`Curve2::reversal_parameter_affine_map`] for the chord convention.
     pub fn reversed(&self) -> GeometryResult<Self> {
         crate::context::strict(|| Ok(Self::new(self.curve.reversed()?)))
     }
 
+    /// Evaluate the directed ends for a contour requiring both scalar parameters and scalar points.
     pub(crate) fn endpoints(&self) -> GeometryResult<(Point2, Point2)> {
         Ok((
             self.evaluate_real(self.represented_start()?)?,
@@ -316,6 +393,7 @@ impl Pcurve {
         ))
     }
 
+    /// Clone a directly stored line or circular arc. Other representations cannot supply this segment view.
     pub(crate) fn segment(&self) -> GeometryResult<Segment2> {
         match self.curve.geometry() {
             Some(CurveGeometry2::Line(line)) => Ok(Segment2::Line(line.clone())),
@@ -324,6 +402,7 @@ impl Pcurve {
         }
     }
 
+    /// Borrow a native arc without attempting to recognize a circle in another representation.
     pub(crate) fn circular_arc(&self) -> Option<&hypercurve::CircularArc2> {
         match self.curve.geometry() {
             Some(CurveGeometry2::CircularArc(arc)) => Some(arc),
@@ -331,6 +410,7 @@ impl Pcurve {
         }
     }
 
+    /// Borrow a native segment without inferring straightness from two endpoints.
     pub(crate) fn line_segment(&self) -> Option<&hypercurve::LineSeg2> {
         match self.curve.geometry() {
             Some(CurveGeometry2::Line(line)) => Some(line),
@@ -339,7 +419,10 @@ impl Pcurve {
     }
 
     /// Recovers every incident public parameter without replacing the native
-    /// chart or discarding selected-root authority.
+    /// chart or discarding selected-root authority. A certified side test
+    /// excludes points off a native supporting line. The finite inverse
+    /// decides on-line visits. An entire preimage or a result requiring
+    /// component charts cannot be expressed by this list.
     pub(crate) fn parameters_at_point(
         &self,
         point: &hypercurve::CurvePoint2,
@@ -374,6 +457,10 @@ impl Pcurve {
         })
     }
 
+    /// Reflect `u` to `reflection_sum − u` and reverse traversal for a reflected face.
+    /// The two orientation changes preserve a native arc's clockwise flag. Other
+    /// than native lines and arcs, delegate both operations to Hypercurve and
+    /// propagate failures constructing or transporting the exact image.
     pub(crate) fn reflected_and_reversed_x(&self, reflection_sum: Real) -> GeometryResult<Self> {
         let reflect = |point: &hypercurve::Point2| {
             hypercurve::Point2::new(&reflection_sum - point.x(), point.y().clone())
@@ -1179,6 +1266,11 @@ impl Curve3 {
         self.axis_clearance_from_witness(axis_origin, axis, &witness)
     }
 
+    /// Test clearance using a nonzero witness perpendicular to the unit axis.
+    /// Intersect with the plane spanned by the axis and witness. Test isolated
+    /// contacts against the second plane through the axis, or intersect that
+    /// plane directly if the whole curve lies in the first. A partial overlap
+    /// with the first plane needs further clipping and returns unsupported.
     fn axis_clearance_from_witness(
         &self,
         axis_origin: &Point3,
@@ -2004,10 +2096,17 @@ impl Curve3 {
         })
     }
 
+    /// Transport one curve under the supplied affine map with a fresh metric cache.
+    /// Model transforms share the same scale proof across several carriers.
     pub(crate) fn transformed(&self, transform: &Matrix4) -> GeometryResult<Self> {
         self.transformed_with_metric(&TransformMetric::new(transform))
     }
 
+    /// Transform the defining data in the original chart. Rational controls
+    /// and planar or tensor frames accept affine transport. A rotation can
+    /// retain its entire orbit as an affine image if similarity fails.
+    /// Native conic arcs require a similarity or an isometry on their own
+    /// plane. Propagate frame, arithmetic and reconstruction errors.
     pub(crate) fn transformed_with_metric(
         &self,
         metric: &TransformMetric<'_>,
