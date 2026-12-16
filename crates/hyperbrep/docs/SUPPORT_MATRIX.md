@@ -722,7 +722,8 @@ preserves the underlying Hypercurve blocker in `GeometryError::PlanarCurve`.
 | Tensor-image curve / plane, sphere, cylinder, cone or ring torus | The surface equation pulled back through the curve's tensor is decomposed on the unit square; Hypercurve intersects the UV source with every branch and locates isolated points, returning simple/repeated contacts with selected parameters in the curve's chart, coincident ranges, none or contained. Cone roots on the opposite nappe are rejected. Vertical pullback components are decomposed in the exchanged chart, but Hypercurve's curve/curve intersection does not yet accept the resulting mapped branches, so such cuts, repeated/boundary components, uncertified tangencies and apex-crossing contained tensors fail typed |
 | Unit-square zero sets with vertical line components (tensor sections, tensor-image contacts, tensor-image point location, line/tensor contacts) | Tried first for every vertical component, falling back to the swapped-chart decomposition: Hypersolve's exact axis-content extraction splits the pullback into a pure-`u` factor, pure-`v` factor and primitive remainder. Pure-`u` components become exact chords `u = r` over its roots in [0, 1]; the others decompose natively. Branches of different parts are split at their exact Hypercurve crossings and isolated points on another part are dropped. Pure-`u` roots without a scalar view (for example u = cbrt(1/4)) and crossings Hypercurve cannot decide fail typed |
 | Plane / extrusion surface | Transverse native line/rational Bézier/NURBS curve; parallel none or lifted profile-contact lines |
-| Plane / revolution surface | Authored-axis transverse none, isolated axis point, or one/more exact profile-contact circles with native pcurves on both carriers; finite multi-span NURBS contacts map to authored knot parameters and deduplicate knot seams |
+| Plane / revolution surface | A plane normal to the axis can miss, contain the revolution or meet it in an axis point, charted circles or both. Shared NURBS knots retain their authored parameter |
+| Ring torus / sphere centered on its axis | Zero, one tangent or two latitude circles for any sphere pole direction. Matching or mirrored frames give both pcurves |
 | Coaxial revolution / revolution surface | Line/rational Bézier/NURBS meridians in certified positive-radius axial half-planes reduce to exact Hypercurve contacts; represented contacts lift to latitude circles, equal or reversed complete meridians are coincident, and equal/mirrored angular frames retain both native pcurves |
 | Parallel cylinder / cylinder | None, coincident, tangent line, or two axial lines |
 | Nonparallel cylinder / cylinder; cylinder / off-axis sphere; cylinder / off-axis or tilted ring torus | The common points lie in an exactly bounded cylinder height range, covered by an exact atlas of ten rational quadratic tensor patches (rational seam points and weights from half-angle tangents 0, ±5/12, ±3/4, ±4/3, ±12/5, ∞); each patch is sectioned completely. The result is the complete set of exact tensor-image pieces and isolated points, with no operand pcurves claimed and with pieces meeting at atlas seams that are not physical vertices. The pieces depend on which cylinder is charted. Beyond the ordinary dyadic height trials, sphere and torus sections bound rows around the projected center. Transverse cylinders bound the squared reach using the axis cross product. The large-height sphere fixtures cover separation and seam tangency |
@@ -827,10 +828,16 @@ Authored-axis transverse plane/revolution intersections instead solve the
 exact finite profile/plane relation and orbit each isolated positive-radius
 profile point into one spatial circle. The planar pcurve is its native exact
 projection and the revolution pcurve is `(angle, constant-profile-parameter)`.
-Axis contact remains an isolated point. A contained profile interval,
-mixed singular-point/circle coverage, and coincident circles with distinct
-profile parameters remain explicit unsupported relations rather than losing
-their multiplicity.
+Repeated axis visits contribute one spatial point, possibly beside
+circles. The point can retain a selected root without scalar coordinates.
+A selected off-axis point without those coordinates still fails with
+`UnrepresentablePoint`. The entire profile in the plane gives
+`ContainedSurface` on the revolution operand. Partial intervals and
+distinct profile visits to one positive radius remain unsupported.
+These [carrier results](../../../docs/research/rustdoc-audit.md#hyperbrep-revolution-and-sphere-sections-16-december-2026)
+do not guarantee a face trim. A required inverse on the revolution
+can still leave `FacePairTrim::NotAvailable`.
+
 Coaxial revolution/revolution intersections project each supported meridian
 into a common exact `(radius, axial-height)` frame after proving every affine
 control lies in one strictly positive radial half-plane. Hypercurve then owns

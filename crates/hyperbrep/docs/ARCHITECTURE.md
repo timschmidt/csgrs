@@ -822,18 +822,29 @@ exact pcurve on each surface operand. Hypercurve region trimming preserves the
 promoted Bézier span and top-level public parameter range for every fragment;
 HyperBREP intersects those ranges and uses exact `Curve3::subcurve`
 materialization. An axis-normal plane/revolution query first intersects the
-finite authored profile with the plane. Every isolated positive-radius
-profile point becomes its exact rotational orbit: one spatial circle, one
-native planar projection, and one constant-profile revolution pcurve sharing
-the circle-angle domain. Axis contacts remain isolated points. A contained
-profile interval, a mixed point-and-circle result, or multiple profile
-parameters covering the same spatial circle remains explicit unsupported
-evidence because the retained relation does not pretend those are one
-single-valued pcurve. Finite NURBS meridians are decomposed into exact rational
+finite authored profile with the plane. If the whole profile lies in that
+plane, so does its entire rotational image. For isolated visits, each
+distinct positive radius with a represented point and parameter gives
+a spatial circle, a planar projection and a constant-profile revolution
+pcurve sharing the circle-angle domain. Repeated visits to one positive
+radius and partial profile overlaps remain unsupported.
+
+The plane intersects the axis at one point. Every axis visit represents
+that same point, which can occur alongside the circles. A selected profile
+point without scalar coordinates can still prove equality to the projection
+of the plane origin onto the axis. The result keeps a selected witness.
+Finite NURBS meridians are decomposed into exact rational
 Bézier knot spans for the plane relation; isolated parameters are mapped back
 to the authoritative knot domain and contacts shared by adjacent spans are
-deduplicated before circle publication. A coaxial revolution/revolution query
-instead proves that both supported affine-control meridians occupy one
+deduplicated before circle publication.
+
+A sphere centered on a ring torus axis intersects the torus in at most
+two latitude circles. Solve the meridian circles in the sphere frame for
+parallel polar and torus axes and in the torus frame for tilted poles.
+Only matching or mirrored frames provide both longitude maps.
+
+A coaxial revolution/revolution query proves that both supported
+affine-control meridians occupy one
 strictly positive radial half-plane, projects them into a shared exact
 `(radius, axial-height)` chart, and delegates their complete contacts to
 Hypercurve. Represented parameters lift directly to latitude circles. Equal

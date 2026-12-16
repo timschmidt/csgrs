@@ -14,6 +14,32 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP revolution and sphere sections (16 December 2026)
+
+Keep the [additional section results](rustdoc-audit.md#hyperbrep-revolution-and-sphere-sections-16-december-2026).
+Compare with `650c9aff6` on x86-64 Linux, release mode, CPU 8. The first
+three rows return the same kinds of complete results. The last four
+replace errors. Timings there measure the cost of new capabilities.
+Reconsider the cost of the single latitude case at phase close. Its warm
+median rose by 3.6% in this run and 3.7% in an earlier eleven-pair run.
+
+| Section | Cold µs before → after | Warm µs before → after | Calls per warm batch | Batch requests before → after | Batch bytes before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One latitude | 62.88 → 66.18 | 11.58 → 12.00 | 500 | 9,515 → 9,515 | 3,132,960 → 3,132,960 |
+| One axis contact | 39.83 → 40.14 | 5.98 → 5.98 | 500 | 5,500 → 5,500 | 1,828,000 → 1,828,000 |
+| Aligned sphere and torus | 499.51 → 474.67 | 193.69 → 195.20 | 150 | 167,422 → 167,422 | 11,629,208 → 11,629,208 |
+| Axis point and two latitudes | 157.60 → 153.00 | 33.66 → 34.94 | 100 | 4,715 → 4,915 | 2,280,160 → 2,301,760 |
+| Coplanar annulus | 12.09 → 12.38 | 1.60 → 1.63 | 500 | 500 → 500 | 464,000 → 464,000 |
+| Selected axis contact | 512.38 → 703.41 | 104.58 → 185.56 | 60 | 25,501 → 57,361 | 2,051,876 → 3,138,116 |
+| Tilted sphere poles | 8.72 → 177.33 | 1.00 → 33.29 | 150 | 0 → 13,200 | 0 → 1,507,200 |
+
+Times are median microseconds per intersection across fifteen alternating
+process pairs. Cold measures the first intersection after fixture setup.
+Warm batches follow one untimed call per case. Requests count reallocations
+at replacement sizes. The development client grew by 2,520 file bytes
+and 2,236 text bytes. The probes do not establish a time bound, peak
+memory use or shipped size.
+
 ### HyperBREP bilinear plane sections (16 December 2026)
 
 Keep the [section corrections](rustdoc-audit.md#hyperbrep-bilinear-plane-sections-16-december-2026).

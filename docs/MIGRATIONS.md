@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP revolution and sphere sections (2026-12-16)
+
+Callers of `Surface::intersect_surface` can now receive additional exact
+results for [two surface pairs](../crates/hyperbrep/docs/SUPPORT_MATRIX.md).
+Signatures and the archive format stay the same.
+
+- For a plane normal to a revolution axis, inspect both `points()` and
+  `surface_curves()` in `Components`. Repeated axis visits contribute a
+  single point. Use exact incidence when `try_coordinates()` is absent.
+  If the plane contains the full profile, `ContainedSurface` identifies
+  the revolution operand. Check face trimming separately.
+- For a sphere centered on a ring torus axis, tilted poles can now yield
+  `None`, `Circle` or `Circles`. These circles carry spatial geometry.
+  Require both pcurves explicitly before using a chart-dependent operation.
+
 ## HyperDRC width and apparent text height (2026-12-15)
 
 The three [profile checks](../crates/hyperdrc/src/checks/layer/width.rs)

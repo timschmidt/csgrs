@@ -276,3 +276,54 @@ fn non_coaxial_equal_tori_cross_known_points() {
         )));
     }
 }
+
+/// The pole of the sphere is unrelated to its center. In the torus
+/// meridian the two centers are (0,4) and (3,0), five units apart.
+/// Sphere radii 4 and 6 give external and internal contact at heights
+/// ±4/5. At radius 5 the same two equations give two disjoint orbits.
+#[test]
+fn sphere_poles_do_not_restrict_torus_sections() {
+    let ring = torus(Point3::origin());
+    for radius in [3, 4, 5, 6, 7] {
+        let sphere = Surface::sphere(
+            pi(0, 0, 4),
+            Vector3::y(),
+            Vector3::z(),
+            Vector3::x(),
+            Real::from(radius),
+        )
+        .unwrap();
+        for result in [
+            ring.intersect_surface(&sphere),
+            sphere.intersect_surface(&ring),
+        ] {
+            let circles = match result.unwrap() {
+                SurfaceSurfaceIntersection::None if radius == 3 || radius == 7 => continue,
+                SurfaceSurfaceIntersection::Circle(c) if radius == 4 || radius == 6 => vec![c],
+                SurfaceSurfaceIntersection::Circles(cs) if radius == 5 => {
+                    assert_eq!(cs.len(), 2);
+                    assert_ne!(cs[0].start().unwrap(), cs[1].start().unwrap());
+                    cs
+                }
+                other => panic!("unexpected section for sphere radius {radius}: {other:?}"),
+            };
+            for circle in circles {
+                assert_eq!(circle.kind(), Curve3Kind::CircleArc);
+                assert_eq!(circle.domain().start().try_real(), Some(&Real::zero()));
+                assert_eq!(circle.domain().end().try_real(), Some(&Real::tau()));
+                let start = circle.start().unwrap();
+                assert_eq!(start.y, Real::zero());
+                if radius != 5 {
+                    let (r, z) = if radius == 4 { (12, 4) } else { (18, -4) };
+                    assert_eq!(start, Point3::new(q(r, 5), Real::zero(), q(z, 5)));
+                }
+                for support in [&ring, &sphere] {
+                    assert!(matches!(
+                        support.intersect_curve(&circle).unwrap(),
+                        CurveSurfaceIntersection::Contained
+                    ));
+                }
+            }
+        }
+    }
+}

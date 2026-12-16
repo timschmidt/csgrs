@@ -45772,12 +45772,103 @@ Local evidence branch `rustdoc-hyperbrep-bilinear-sections-20261216` at
 `8c54a01c22d573abe1d07bcb49aa585485dce5bf` retains 241 files (1,289,790 bytes).
 Verified digest `e4175164d574c5381254de03d6a2fde26c1d3424241e8f4b6bbc711ad9af31c8`.
 
+## HyperBREP revolution and sphere sections (16 December 2026)
+
+On `650c9aff6` reviewed `crates/hyperbrep/src/geometry.rs` from
+`intersect_plane_extrusion` through `intersect_coaxial_revolutions`
+and from `intersect_plane_sphere` through `intersect_spheres`. These
+helpers own the carrier relation. The operand order, charts, selected
+parameters and downstream use concern P6, P17–P20, P30 and P35–P37.
+Traced profile contacts, atlas dispatch, point comparison, edge image
+validation and face trimming. See the [caller changes](../MIGRATIONS.md#hyperbrep-revolution-and-sphere-sections-2026-12-16)
+and [cost measurements](feature-tradeoffs.md#hyperbrep-revolution-and-sphere-sections-16-december-2026).
+
+### Plane normal to a revolution axis
+
+The four new cases in `crates/hyperbrep/tests/revolution_contacts.rs`
+failed on the parent. Three returned `UnsupportedIntersection` and the
+cubic returned `UnrepresentablePoint`.
+
+- A full orbit preserves axial height. At the plane's height there is
+  exactly one axis point. Retain it once alongside the circles. The
+  shifted x-axis fixture uses profile knots 2, 7 and 11, both axis
+  directions and both operand orders. Check quarter turns in both charts,
+  validate each complete restricted image and cut the arc again after
+  native replay. The first test draft assumed both maps were affine.
+  The plane uses an angular sweep. The test now checks its exact endpoints
+  as well as the revolution map. A separate fixture distinguishes repeated
+  axis visits from a circle of radius `10⁻¹²`.
+- At `x = z = 2t³ − 1`, compare the selected point directly with the
+  plane origin's projection onto the axis. Verify the root and source
+  on reload, strict and preview policy certainty, zero budget refusal
+  and retry. Moving y by `10⁻¹²` still requires a represented circle
+  and fails explicitly.
+- A wholly coplanar profile gives `ContainedSurface` on the revolution
+  operand. Strengthened the previous annulus refusal case to require
+  containment. Partial profile intervals and two profile parameters
+  giving one positive radius still return `UnsupportedIntersection`.
+  The mixed result counts spatial images. It does not enumerate every
+  singular parameter visit or establish trim support on a face requiring
+  a revolution inverse.
+
+### Sphere centered on a ring torus axis
+
+The atlas dispatch already selected the meridian route by center.
+That route rejected a tilted polar axis. The new case in
+`crates/hyperbrep/tests/torus_atlas_sections.rs` reproduced the rejection.
+Use the torus frame for tilted poles and preserve the previous aligned
+and mirrored chart routes. For meridian centers five units apart and
+tube radius one, radii 3 and 7 miss, 4 and 6 touch, and 5 crosses twice.
+Check both operand orders, tangent locations, full angular intervals and
+containment of each circle on both surfaces. The unit fixture also
+checks both heights for a tilted torus. Tilted poles get spatial circles
+without pcurves.
+
+### Replay and documentation checks
+
+In a temporary copy changed only the two exact child filters for the
+selected attachment test in `crates/hyperbrep/src/geometry.rs` and
+the native tensor archive in `crates/hyperbrep/src/geometry/interval_ranges/tests.rs`.
+Both passed with zero child tests. Reused the archive transport in
+`crates/hyperbrep/tests/support/model_replay.rs`. Both mutations now
+fail on the missing confirmation. The permanent negative control checks
+this failure even for an empty payload. The attachment test uses stdin,
+preserves its external fixture path and checks stable bytes before and
+after continuation.
+
+The all-feature private and hidden Rustdoc JSON inventory found
+37 documented named items in the two production ranges. The library
+count rose from 4,663 to 4,693 of 4,963. With test configuration it
+is 4,817 of 5,114. This inventory excludes imports, impl records,
+associated types and generated derives. No named gap remained directly
+in `geometry.rs` in either view. Checked eleven rendered excerpts.
+Reviewed the previously undocumented geometry unit tests and checked
+all 76 functions and harness calls in expanded Rust. Also checked the
+four replay functions and nine interval test functions there.
+Native and WASI private HTML, JSON and expansion checks for the three
+section targets covered 30 documented items and 27 test functions
+per configuration. Counts alone cannot establish a complete review.
+
+All 27 section cases passed natively with all features and without
+defaults, and with all features on `wasm32-wasip1` under Node 24.18.0.
+Passed 95 more integration cases across thirteen targets, 14 HyperBREP
+I/O tests and ten doctests across both crates. After the replay change,
+all 419 native unit tests and all 48 tests across the five integration
+targets sharing the helper passed. The final public and private
+warning-denied docs, both HTML checks, workspace formatting, all-feature
+library and test Clippy and WASI test compilation passed. Fresh-process
+replay ran natively. Full workflow verification was waived for this session.
+
+Local evidence branch `rustdoc-hyperbrep-revolution-sections-20261216` at
+`52b1680fa3bce41bb7d0cffdeb5219db0f55e712` retains 141 files (321,698 bytes).
+Verified digest `1436b78d2bec162ec321ce6e1b4f88b7741d2ec4b1b0972a018d9f331efdd061`.
+
 ## Next work
 
-Continue the HyperBREP construction and geometry review. In
-`crates/hyperbrep/src/geometry.rs` review `intersect_plane_extrusion`
-through `intersect_coaxial_revolutions` and continue from
-`intersect_plane_sphere`. Trace non-scalar clipping cuts and the
+Continue the HyperBREP construction, Boolean and validation review.
+Check how trimmed revolution faces consume axis contacts and coplanar
+containment. Review distinct chart lifts on coincident extrusion generators.
+Trace non-scalar clipping cuts and the
 fallback when `rational_curve_bounds_inside_unit_square` cannot obtain
 a certified box. Check whether any resource failure is lost there.
 The `TransformMetric::arc_frame` scale fallback remains open. Thirty

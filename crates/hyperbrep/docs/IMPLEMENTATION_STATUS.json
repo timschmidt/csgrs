@@ -6101,6 +6101,32 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-bilinear-plane-sections-16-december-2026",
       "limits": "The bilinear construction uses positive weights on a single patch. Clipped translation graphs require representable interval cuts and decidable contact membership. The public mixed result retains isolated spatial images without enumerating every UV preimage of a coincident point."
+    },
+    {
+      "id": "revolution-and-sphere-sections",
+      "source_base_revision": "650c9aff6",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Keep an axis contact alongside distinct latitudes, including a selected axis witness, and identify a wholly coplanar revolution. A sphere centered on the ring torus axis can use the torus frame when its poles tilt.",
+      "source": "../src/geometry.rs",
+      "regressions": [
+        "plane_retains_axis_point_with_latitudes",
+        "plane_coalesces_only_axis_visits",
+        "plane_retains_selected_axis_contact",
+        "plane_distinguishes_contained_and_partial_revolutions",
+        "sphere_poles_do_not_restrict_torus_sections"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-revolution-and-sphere-sections-16-december-2026",
+      "limits": "Plane cuts require a normal parallel to the revolution axis. Isolated circles require represented profile data and distinct radii. Partial profile overlaps remain unsupported. Tilted sphere poles give spatial circles without operand pcurves."
     }
   ],
   "work_packages": [

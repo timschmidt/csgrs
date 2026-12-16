@@ -143,7 +143,8 @@ fn affine_transform_reversal_and_exact_reconstruction_feed_the_next_range_query(
 /// Send a subdivided tensor through a native archive and rederive coordinates, partials and box corners in the child process.
 #[test]
 fn fresh_process_native_archive_replay_rebuilds_surface_and_range_authority() {
-    use std::io::{Read, Write};
+    use crate::geometry::model_replay;
+    use std::io::Read;
     /// Signals that the test must read the native archive from standard input.
     const KEY: &str = "HYPERBREP_INTERVAL_SURFACE_REPLAY_CHILD";
     if std::env::var_os(KEY).is_none() {
@@ -153,21 +154,11 @@ fn fresh_process_native_archive_replay_rebuilds_surface_and_range_authority() {
         let mut builder = ArenaModelBuilder::new();
         builder.surface(lower).unwrap();
         let archive = builder.finish().unwrap().to_json().unwrap();
-        let mut child=std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact","geometry::interval_ranges::tests::fresh_process_native_archive_replay_rebuilds_surface_and_range_authority","--nocapture"])
-            .env(KEY,"1").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(archive.as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        model_replay::send(
+            "geometry::interval_ranges::tests::fresh_process_native_archive_replay_rebuilds_surface_and_range_authority",
+            KEY,
+            "1",
+            &archive,
         );
         return;
     }
@@ -214,6 +205,7 @@ fn fresh_process_native_archive_replay_rebuilds_surface_and_range_authority() {
             (Real::one() / Real::from(4)).unwrap()
         )
     );
+    model_replay::confirm(KEY);
 }
 
 /// Compare all native dispatch counters, certified values and certainty for cold and warm sources across four preparation histories.

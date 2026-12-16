@@ -5371,6 +5371,17 @@ impl Surface {
 
     /// Intersects this surface with another supported surface.
     ///
+    /// A plane perpendicular to a revolution axis can meet the axis
+    /// and one or more latitude circles in the same cut. The axis point
+    /// can keep a selected profile root. Each circle needs a represented
+    /// profile point and parameter. Full profile containment names the
+    /// revolution operand. Partial overlaps and multiple profile visits
+    /// to the same positive radius remain unsupported.
+    ///
+    /// A sphere centered on a ring torus axis can meet it in full circles
+    /// even with tilted sphere poles. Only matching or mirrored angular
+    /// frames supply both parameter maps for these circles.
+    ///
     /// On a positive-weight bilinear patch, a plane can meet one isolated
     /// corner and a separate rational branch. [Mixed components](SurfaceSurfaceIntersection::Components)
     /// retain both unless the branch itself visits that spatial point.
@@ -7907,6 +7918,12 @@ fn bernstein_product(first: &[Real], second: &[Real]) -> GeometryResult<Vec<Real
     Ok(product)
 }
 
+/// Cut the complete extrusion, including negative displacement. A plane
+/// parallel to the rulings lifts isolated profile visits to unbounded
+/// lines with represented anchors. A contained interval needs a surface
+/// overlap and is unsupported. Otherwise project a line, rational Bézier
+/// or NURBS profile along the ruling and retain the plane coordinates and
+/// the displacement graph in the original profile parameter.
 fn intersect_plane_extrusion(
     plane: &PlaneSurface,
     surface: &ExtrusionSurface,
@@ -7979,6 +7996,12 @@ fn intersect_plane_extrusion(
     )))
 }
 
+/// A plane normal to the axis preserves every revolution orbit that
+/// meets it. Solve once on the finite profile. A complete overlap gives
+/// containment. Partial overlaps and repeated positive radii need additional
+/// chart evidence and fail explicitly. Each distinct positive radius needs
+/// a represented profile point and parameter. All zero radii give the same
+/// spatial point, which may retain a selected root alongside the circles.
 fn intersect_plane_revolution(
     plane: &PlaneSurface,
     surface: &RevolutionSurface,
@@ -7995,9 +8018,12 @@ fn intersect_plane_revolution(
     let plane_surface = Surface::plane(plane.origin.clone(), plane.u.clone(), plane.v.clone())?;
     let points = match plane_surface.intersect_curve(&surface.profile)? {
         CurveSurfaceIntersection::None => return Ok(SurfaceSurfaceIntersection::None),
-        CurveSurfaceIntersection::Contained
-        | CurveSurfaceIntersection::Overlap(_)
-        | CurveSurfaceIntersection::Components(_) => {
+        CurveSurfaceIntersection::Contained => {
+            return Ok(SurfaceSurfaceIntersection::ContainedSurface(
+                SurfaceIntersectionOperand::Second,
+            ));
+        }
+        CurveSurfaceIntersection::Overlap(_) | CurveSurfaceIntersection::Components(_) => {
             return Err(GeometryError::UnsupportedIntersection);
         }
         CurveSurfaceIntersection::Points(points) => points,
@@ -8006,11 +8032,18 @@ fn intersect_plane_revolution(
     let mut singular = None;
     let mut radii = Vec::<Real>::with_capacity(points.len());
     for point in points {
-        let relative = point
-            .point
-            .try_coordinates()
-            .ok_or(GeometryError::UnrepresentablePoint)?
-            - &surface.axis_origin;
+        let Some(coordinates) = point.point.try_coordinates() else {
+            // The cut is normal to the unit axis. Its unique axis point is
+            // the orthogonal projection of any plane point onto that axis.
+            let height = (&plane.origin - &surface.axis_origin).dot(&surface.axis);
+            let center = surface.axis_origin.clone() + surface.axis.clone() * height;
+            if !point.point.coincides_with(&center.into())? {
+                return Err(GeometryError::UnrepresentablePoint);
+            }
+            singular = Some(point.point);
+            continue;
+        };
+        let relative = coordinates - &surface.axis_origin;
         let axial_parameter = relative.dot(&surface.axis);
         let center = surface.axis_origin.clone() + surface.axis.clone() * axial_parameter.clone();
         let radial = relative - surface.axis.clone() * axial_parameter;
@@ -8021,9 +8054,9 @@ fn intersect_plane_revolution(
             crate::STRICT_PREDICATES,
         ))? == Ordering::Equal
         {
-            if singular.replace(center).is_some() {
-                return Err(GeometryError::UnsupportedIntersection);
-            }
+            // Every such orbit is the same singleton. Keep a selected
+            // witness if a previous visit supplied one.
+            singular.get_or_insert_with(|| center.into());
             continue;
         }
         let radius = radius_squared.sqrt().map_err(GeometryError::Numeric)?;
@@ -8058,26 +8091,31 @@ fn intersect_plane_revolution(
             ),
         ));
     }
-    if let Some(point) = singular {
-        if sections.is_empty() {
-            return Ok(SurfaceSurfaceIntersection::Point(Box::new((point).into())));
-        }
-        return Err(GeometryError::UnsupportedIntersection);
+    if sections.is_empty()
+        && let Some(point) = singular
+    {
+        return Ok(SurfaceSurfaceIntersection::Point(Box::new(point)));
     }
-    Ok(match sections.len() {
-        0 => SurfaceSurfaceIntersection::None,
-        1 => SurfaceSurfaceIntersection::Curve(Box::new(
-            sections.pop().expect("one revolution section"),
-        )),
-        _ => SurfaceSurfaceIntersection::Curves(sections),
-    })
+    Ok(SurfaceSurfaceIntersection::from_points_and_traces(
+        singular.into_iter().collect(),
+        sections,
+    ))
 }
 
+/// One positive-radius profile in a common axial chart.
 struct ProjectedRevolutionMeridian {
+    /// Exact radius and signed height over the authored profile parameter.
     curve: Curve2,
+    /// Unit radial direction at revolution angle zero in the spatial frame.
     radial_direction: Vector3,
 }
 
+/// Choose the first nonzero radial control as the angular reference
+/// and require every control on its open half-plane through the common
+/// axis. Positive weights then keep the entire profile at positive radius.
+/// Project supported line and spline controls in the original parameter.
+/// Reject an axial or misaligned control even if the curve itself might
+/// avoid the axis. Undecided incidence and numeric errors propagate.
 fn project_revolution_meridian(
     surface: &RevolutionSurface,
     common_axis_origin: &Point3,
@@ -8149,6 +8187,12 @@ fn project_revolution_meridian(
     })
 }
 
+/// Require a shared axis line, allowing opposite orientations. Compare
+/// the projected complete meridians in either traversal before intersecting
+/// them. Lift distinct contacts at scalar parameters to full circles. Equal
+/// radial references support both charts, with reversed angle on an opposed
+/// axis. Other references retain spatial circles only. Reject partial
+/// overlap, incomplete relations and repeated meridian locations.
 fn intersect_coaxial_revolutions(
     first: &RevolutionSurface,
     second: &RevolutionSurface,
@@ -9101,6 +9145,10 @@ fn intersect_plane_v_linear_tensor_iso(
     Ok(SurfaceSurfaceIntersection::Curve(Box::new(section)))
 }
 
+/// Compare squared plane distance to squared radius before projecting
+/// the center. Tangency gives a point. A secant normal to the polar axis
+/// keeps the sphere latitude and the plane projection. Other secants give
+/// a spatial circle with its first radial direction along the plane u axis.
 fn intersect_plane_sphere(
     plane: &PlaneSurface,
     sphere: &SphereSurface,
@@ -9177,6 +9225,11 @@ fn intersect_plane_sphere(
     }
 }
 
+/// Classify by the axis component of the plane normal. A normal parallel
+/// to the axis yields a constant-height circle with both charts. An oblique
+/// cut stretches one diameter into the major axis of a spatial ellipse.
+/// For a plane parallel to the rulings, compare the squared distance to
+/// the axis with the squared radius to select zero, one or two generators.
 fn intersect_plane_cylinder(
     plane: &PlaneSurface,
     cylinder: &CylinderSurface,
@@ -9298,6 +9351,10 @@ fn intersect_plane_cylinder(
     }
 }
 
+/// Cut the nonnegative nappe. Perpendicular cuts below, at and above
+/// the apex give no contact, the apex and a charted circle respectively.
+/// A plane containing the axis yields two generators with affine plane
+/// and cone charts starting at zero slant. Other cuts are unsupported.
 fn intersect_plane_cone(
     plane: &PlaneSurface,
     cone: &ConeSurface,
@@ -9415,6 +9472,11 @@ fn cone_section_parameters(
     Ok((parameter, radius))
 }
 
+/// Section a ring torus by a plane perpendicular to its axis or through
+/// that axis. The former yields zero, one or two latitude circles and the
+/// latter two meridians. All retain both charts. An offset parallel to the
+/// axis admits only certified outer separation or the outer tangent point.
+/// Other configurations return an unsupported intersection.
 fn intersect_plane_torus(
     plane: &PlaneSurface,
     torus: &TorusSurface,
@@ -9583,6 +9645,10 @@ fn intersect_plane_torus(
     }
 }
 
+/// Project parallel axes into one transverse plane. Concentric equal
+/// circles mean coincident cylinders. The other circle pairs lift to no
+/// contact or one or two unbounded lines along the first axis. Nonparallel
+/// axes belong to the atlas route. Unresolved comparisons propagate.
 fn intersect_parallel_cylinders(
     first: &CylinderSurface,
     second: &CylinderSurface,
@@ -9676,6 +9742,10 @@ fn intersect_parallel_cylinders(
     ]))
 }
 
+/// Require the sphere center on the cylinder axis. Compare squared radii
+/// to obtain zero, one or two constant-height circles. Matching or mirrored
+/// frames also retain both charts, accounting for the cylinder origin's
+/// axial displacement and the sphere's own latitude sign.
 fn intersect_coaxial_sphere_cylinder(
     sphere: &SphereSurface,
     cylinder: &CylinderSurface,
@@ -9773,6 +9843,10 @@ fn intersect_coaxial_sphere_cylinder(
     }
 }
 
+/// Solve the sphere equation in cone slant distance with the sphere
+/// center on the axis. Discard negative roots. Retain the apex at zero
+/// even beside a positive-radius orbit. Matching or mirrored frames support
+/// both sphere latitude and cone slant maps. Otherwise keep spatial circles.
 fn intersect_coaxial_sphere_cone(
     sphere: &SphereSurface,
     cone: &ConeSurface,
@@ -9885,6 +9959,10 @@ fn intersect_coaxial_sphere_cone(
     }
 }
 
+/// The unique positive slant on a common axis is cylinder radius
+/// divided by the cone's sine. Construct the orbit in the cone frame.
+/// Matching or mirrored frames also give the cylinder's signed height
+/// and angular correspondence. Reject displaced axes.
 fn intersect_coaxial_cylinder_cone(
     cylinder: &CylinderSurface,
     cone: &ConeSurface,
@@ -9937,6 +10015,11 @@ fn intersect_coaxial_cylinder_cone(
     )))
 }
 
+/// Require a common axis line. For equally directed cones, equal angles
+/// give coincidence or separation according to the apex displacement.
+/// Otherwise intersect the meridian rays, rejecting negative slants and
+/// retaining an apex at zero. Equal frames support both slant charts.
+/// Opposed axes use the inward-facing ray calculation separately.
 fn intersect_coaxial_cones(
     first: &ConeSurface,
     second: &ConeSurface,
@@ -10040,6 +10123,10 @@ fn intersect_coaxial_cones(
     )))
 }
 
+/// With opposite axes the second apex must lie strictly ahead of the
+/// first for the cones to share a circle. A common apex gives a point.
+/// Solve the two inward meridian rays with the sum-of-angles sine and
+/// retain both slant charts only for mirrored frames.
 fn intersect_counteroriented_coaxial_cones(
     first: &ConeSurface,
     second: &ConeSurface,
@@ -10098,6 +10185,8 @@ fn intersect_counteroriented_coaxial_cones(
     )))
 }
 
+/// Prove equality of all three corresponding unit directions in order.
+/// Stop at the first mismatch and propagate an unresolved comparison.
 fn orthonormal_frames_equal(
     first: &OrthonormalFrame3,
     second: &OrthonormalFrame3,
@@ -10115,6 +10204,8 @@ fn orthonormal_frames_equal(
         })
 }
 
+/// Keep v fixed while longitude follows the spatial angle or `τ − angle`.
+/// The reverse map exchanges the two representatives of the periodic seam.
 fn angular_iso_v_pcurve(
     domain: ParameterRange,
     constant: Real,
@@ -10133,6 +10224,9 @@ fn angular_iso_v_pcurve(
     }
 }
 
+/// Test the frame relation that preserves the zero-angle ray but negates
+/// the second direction and axis. It permits exact longitude reversal
+/// without a phase shift. An undecided equality propagates.
 fn orthonormal_frames_mirrored(
     first: &OrthonormalFrame3,
     second: &OrthonormalFrame3,
@@ -10153,11 +10247,22 @@ fn orthonormal_frames_mirrored(
     })
 }
 
+/// Complete relation of two circles in the common radial and axial plane.
 enum MeridianCircleIntersection {
+    /// The entire meridian circle is shared.
     Coincident,
-    Points(Vec<(Real, Real)>),
+    /// Zero, one or two isolated contacts.
+    Points(
+        /// Each pair gives signed radial position followed by axial height.
+        Vec<(Real, Real)>,
+    ),
 }
 
+/// Intersect positive-radius circles in a shared meridian plane.
+/// Handle concentricity, strict separation and strict nesting first.
+/// The common chord midpoint is on the line of centers. Its squared
+/// half-length distinguishes tangency from two distinct crossings.
+/// Return exact coordinates or propagate arithmetic and predicate failures.
 fn intersect_meridian_circles(
     first_center_x: &Real,
     first_center_y: &Real,
@@ -10244,21 +10349,26 @@ fn intersect_meridian_circles(
     Ok(MeridianCircleIntersection::Points(points))
 }
 
+/// Intersect meridian circles when the sphere center lies on the torus
+/// axis. The torus hole excludes the axis, so each contact sweeps a full
+/// circle. Parallel poles preserve the sphere frame. Tilted poles require
+/// only the torus frame for the spatial answer. Retain latitude pcurves
+/// only for matching or mirrored frames.
 fn intersect_coaxial_sphere_torus(
     sphere: &SphereSurface,
     torus: &TorusSurface,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
-    if decided_order(compare_reals(
+    let aligned = decided_order(compare_reals(
         &sphere.frame.z.cross(&torus.frame.z).norm_squared(),
         &Real::zero(),
         crate::STRICT_PREDICATES,
-    ))? != Ordering::Equal
-    {
-        return Err(GeometryError::UnsupportedIntersection);
-    }
+    ))? == Ordering::Equal;
+    // A sphere has no distinguished geometric axis. Preserve its native
+    // longitude frame when possible, otherwise use the torus meridian.
+    let frame = if aligned { &sphere.frame } else { &torus.frame };
     let center_offset = &torus.center - &sphere.center;
-    let axial_offset = center_offset.dot(&sphere.frame.z);
-    let radial_offset = center_offset - sphere.frame.z.clone() * &axial_offset;
+    let axial_offset = center_offset.dot(&frame.z);
+    let radial_offset = center_offset - frame.z.clone() * &axial_offset;
     if decided_order(compare_reals(
         &radial_offset.norm_squared(),
         &Real::zero(),
@@ -10285,8 +10395,8 @@ fn intersect_coaxial_sphere_torus(
         MeridianCircleIntersection::Points(points) => points,
     };
 
-    let frames_equal = orthonormal_frames_equal(&sphere.frame, &torus.frame)?;
-    let frames_mirrored = orthonormal_frames_mirrored(&sphere.frame, &torus.frame)?;
+    let frames_equal = aligned && orthonormal_frames_equal(&sphere.frame, &torus.frame)?;
+    let frames_mirrored = aligned && orthonormal_frames_mirrored(&sphere.frame, &torus.frame)?;
     let retain_pcurves = frames_equal || frames_mirrored;
     let canonical_angle = |angle: Real| -> GeometryResult<Real> {
         Ok(
@@ -10305,11 +10415,11 @@ fn intersect_coaxial_sphere_torus(
     let mut curves = Vec::with_capacity(profile_points.len());
     let mut retained = Vec::with_capacity(profile_points.len());
     for (radial_distance, sphere_height) in profile_points {
-        let center = sphere.center.clone() + sphere.frame.z.clone() * &sphere_height;
+        let center = sphere.center.clone() + frame.z.clone() * &sphere_height;
         let curve = Curve3::circle_arc(
             center.clone(),
-            sphere.frame.x.clone(),
-            sphere.frame.y.clone(),
+            frame.x.clone(),
+            frame.y.clone(),
             radial_distance.clone(),
             Real::zero(),
             Real::tau(),
@@ -10345,6 +10455,10 @@ fn intersect_coaxial_sphere_torus(
     }
 }
 
+/// Substitute the cylinder radius into the torus meridian circle.
+/// The remaining squared height selects zero, one or two orbits in the
+/// cylinder frame. Matching or mirrored frames also retain cylinder height
+/// and the torus angle measured about its own tube center.
 fn intersect_coaxial_cylinder_torus(
     cylinder: &CylinderSurface,
     torus: &TorusSurface,
@@ -10445,6 +10559,10 @@ fn intersect_coaxial_cylinder_torus(
     }
 }
 
+/// Project the torus meridian center onto the cone generator. Subtract
+/// the squared transverse distance from the squared tube radius to obtain
+/// the squared slant offset. Keep positive slants only, since a ring torus
+/// misses the apex. Matching or mirrored frames admit both angular maps.
 fn intersect_coaxial_cone_torus(
     cone: &ConeSurface,
     torus: &TorusSurface,
@@ -10606,6 +10724,10 @@ fn tori_certifiably_disjoint(first: &TorusSurface, second: &TorusSurface) -> Geo
     Ok(false)
 }
 
+/// Express both ring meridians in the first torus's radial and axial
+/// coordinates. Equal circles give coincident carriers. Each isolated
+/// intersection sweeps one latitude, with both tube angles retained for
+/// matching or mirrored frames. Reject noncoaxial arguments here.
 fn intersect_coaxial_tori(
     first: &TorusSurface,
     second: &TorusSurface,
@@ -10709,6 +10831,11 @@ fn intersect_coaxial_tori(
     }
 }
 
+/// Compare centers, then center distance against the sum and absolute
+/// difference of radii. Internal and external tangency both give one point.
+/// For a proper circle use the plane perpendicular to the line of centers.
+/// Both latitude maps require axial centers and matching or mirrored frames.
+/// Otherwise return a spatial circle. Unresolved comparisons propagate.
 fn intersect_spheres(
     first: &SphereSurface,
     second: &SphereSurface,
@@ -12454,6 +12581,11 @@ fn nurbs_from_homogeneous(
 #[path = "geometry/periodic_tests.rs"]
 mod periodic_tests;
 
+/// Share the integration fixtures' archive transport and receiver checks with unit tests.
+#[cfg(test)]
+#[path = "../tests/support/model_replay.rs"]
+mod model_replay;
+
 /// Existing coordinate fixtures must keep their represented view after migration.
 #[cfg(test)]
 pub(crate) fn represented_test_surface_parameter(point: hypercurve::CurvePoint2) -> Point2 {
@@ -12461,8 +12593,10 @@ pub(crate) fn represented_test_surface_parameter(point: hypercurve::CurvePoint2)
     Point2::new(coordinates.x().clone(), coordinates.y().clone())
 }
 
+/// Exact geometry, validation, section and replay witnesses for the spatial kernel.
 #[cfg(test)]
 mod tests {
+    /// Keep the two represented coordinates when entering a selected-point API.
     fn retained_uv(point: &super::Point2) -> hypercurve::CurvePoint2 {
         hypercurve::Point2::new(point.x.clone(), point.y.clone()).into()
     }
@@ -12471,18 +12605,22 @@ mod tests {
     use hyperlimit::point3_equal;
     use hyperreal::Rational;
 
+    /// Lift a signed fixture integer into the exact scalar domain.
     fn r(value: i32) -> Real {
         Real::from(value)
     }
 
+    /// Construct an expected ratio without passing through a floating-point value.
     fn q(numerator: i64, denominator: u64) -> Real {
         Real::new(Rational::fraction(numerator, denominator).unwrap())
     }
 
+    /// Locate a fixture point at three exact integer coordinates.
     fn p(x: i32, y: i32, z: i32) -> Point3 {
         Point3::new(r(x), r(y), r(z))
     }
 
+    /// Require decided spatial equality under the test oracle policy.
     fn assert_points_equal(left: &Point3, right: &Point3) {
         assert_eq!(
             point3_equal(left, right, crate::TEST_ORACLE_PREDICATES).value(),
@@ -12490,6 +12628,7 @@ mod tests {
         );
     }
 
+    /// Check the oriented integral about the conic center on full and partial arcs, invalid bounds and a clipped line.
     #[test]
     fn analytic_area_vectors_preserve_native_domains_and_orientation() {
         for (a, b) in [(r(2), r(2)), (r(2), r(3))] {
@@ -12569,6 +12708,7 @@ mod tests {
         );
     }
 
+    /// Map one contact on a scaled plane to π/6 on a quarter circle and π/3 after reversal.
     #[test]
     fn circular_clipping_preserves_angular_parameter_correspondence() {
         let plane =
@@ -12627,6 +12767,7 @@ mod tests {
         }
     }
 
+    /// Keep the start and end of a complete turn distinct in either traversal.
     #[test]
     fn circular_clipping_preserves_distinct_periodic_endpoint_parameters() {
         let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
@@ -12670,6 +12811,7 @@ mod tests {
         }
     }
 
+    /// Clip the reversed middle half of a retained segment with increasing source parameters and decreasing x.
     #[test]
     fn retained_clipping_preserves_restricted_reversed_domain() {
         let source = SurfaceIntersectionPcurve::retained_curve(Curve2::from(
@@ -12718,6 +12860,7 @@ mod tests {
         }
     }
 
+    /// Reverse the middle half of a ruling graph and check both the spatial interval and the profile coordinate.
     #[test]
     fn linear_section_clipping_preserves_restricted_reversed_domain() {
         let profile = Curve3::line(p(0, 0, 0), p(4, 0, 0)).unwrap();
@@ -12775,6 +12918,7 @@ mod tests {
         }
     }
 
+    /// Locate (3,4) on a radius-five arc in both directions, reject a nearby point and retain both seam visits.
     #[test]
     fn circular_pcurve_contact_parameter_replays_exact_point() {
         let point = Point2::new(r(3), r(4));
@@ -12822,6 +12966,7 @@ mod tests {
         assert_eq!(parameters[1].try_real(), Some(&Real::one()));
     }
 
+    /// Recover exact fractions on oblique and axis-aligned segments, excluding normal offsets and extensions.
     #[test]
     fn line_pcurve_preimages_preserve_finite_domains_and_reversal() {
         for (dx, dy) in [(6, 8), (0, 8), (6, 0)] {
@@ -12880,6 +13025,7 @@ mod tests {
         }
     }
 
+    /// Reject a forged certified circle with matching endpoints and require byte stability on refusal and on a true boundary.
     #[test]
     fn circular_boundary_replays_spatial_image_despite_cached_certificate() {
         use crate::topology::{BuildError, TopologyEditError};
@@ -12935,6 +13081,7 @@ mod tests {
         assert_eq!(unchanged.to_json().unwrap(), original);
     }
 
+    /// Distinguish coincident torus images from rotated or displaced charts and check cone frame identity.
     #[test]
     fn common_analytic_chart_proof_distinguishes_image_and_parameterization() {
         let torus = |x, y, center| Surface::torus(center, x, y, Vector3::z(), r(5), r(2)).unwrap();
@@ -12980,6 +13127,7 @@ mod tests {
         );
     }
 
+    /// Distinguish zero from an unresolved exponential difference in point and vector division, including the error source.
     #[test]
     fn homogeneous_projection_retains_numeric_failure_causes() {
         use hyperreal::Problem;
@@ -13016,6 +13164,7 @@ mod tests {
         }
     }
 
+    /// Require strict endpoint rejection despite a provisional caller, warm cache and preview policy, then verify scope restoration.
     #[test]
     fn pcurve_evaluation_is_strict_inside_an_approximate_scope() {
         let curve = Pcurve::new(Curve2::from(
@@ -13071,6 +13220,7 @@ mod tests {
         assert_eq!(previewed.into_unverified().unwrap_err(), strict_error);
     }
 
+    /// Check a segment midpoint and reject evaluation beyond the closed unit interval.
     #[test]
     fn line_uses_real_domain_and_exact_evaluation() {
         let curve = Curve3::line(p(0, 0, 0), p(2, 4, 6)).unwrap();
@@ -13082,6 +13232,7 @@ mod tests {
         );
     }
 
+    /// Check the midpoint, constant derivative and control bounds of a unit-weight linear span.
     #[test]
     fn rational_bezier_evaluates_homogeneously() {
         let curve =
@@ -13094,6 +13245,7 @@ mod tests {
         assert_points_equal(&bounds.maxs, &p(2, 4, 6));
     }
 
+    /// Reject unallocatable Bézier and spline derivative orders while allowing a closed-form zero on a line.
     #[test]
     fn derivative_order_capacity_overflow_is_typed() {
         let controls = vec![p(0, 0, 0), p(2, 4, 6)];
@@ -13121,6 +13273,7 @@ mod tests {
         );
     }
 
+    /// Exercise zero-order refusal, polynomial termination, rational quotient derivatives and the circle's four-step cycle.
     #[test]
     fn every_curve_family_exposes_exact_positive_order_derivatives() {
         let line = Curve3::line(p(0, 0, 0), p(2, 4, 6)).unwrap();
@@ -13248,6 +13401,7 @@ mod tests {
         }
     }
 
+    /// Evaluate the second linear spline span and its tangent using the global knot parameter.
     #[test]
     fn nurbs_uses_its_exact_active_domain() {
         let curve = Curve3::nurbs(
@@ -13271,6 +13425,7 @@ mod tests {
         );
     }
 
+    /// Recover and reverse line parameters, rebase Bézier fragments and keep spline restrictions in their native chart.
     #[test]
     fn reversal_split_and_line_parameter_location_are_exact() {
         let line = Curve3::line(p(1, 2, 3), p(5, 10, 15)).unwrap();
@@ -13354,6 +13509,7 @@ mod tests {
         );
     }
 
+    /// Distinguish missing, isolated, selected and constant preimages and recover circle seam and spline parameters.
     #[test]
     fn rational_bezier_and_arc_parameter_location_is_certified() {
         let rational = Curve3::rational_bezier(
@@ -13460,6 +13616,7 @@ mod tests {
         );
     }
 
+    /// Check the translated plane point and both authored basis vectors as partial derivatives.
     #[test]
     fn parameterized_plane_retains_authored_frame() {
         let surface = Surface::plane(p(1, 2, 3), Vector3::x(), Vector3::z()).unwrap();
@@ -13472,6 +13629,7 @@ mod tests {
         assert_eq!(partials.v().try_coordinates().unwrap().0, Vector3::z().0);
     }
 
+    /// Verify the bilinear midpoint, its two tangents and the control box enclosing the patch.
     #[test]
     fn tensor_rational_bezier_surface_is_exact_and_bounded_by_its_control_net() {
         let surface = Surface::rational_bezier(
@@ -13503,6 +13661,7 @@ mod tests {
         assert_points_equal(&bounds.maxs, &p(2, 4, 2));
     }
 
+    /// Check authored displacement and angular derivatives plus bounds about translated axes.
     #[test]
     fn extrusion_and_revolution_surfaces_retain_exact_authored_parameters() {
         let extrusion = Surface::extrusion(
@@ -13569,6 +13728,7 @@ mod tests {
         assert_points_equal(&bounds.maxs, &p(3, 4, 5));
     }
 
+    /// Check both charts, a two-circle arc profile, singleton and contained orbits and the unsupported axial cut.
     #[test]
     fn transverse_planes_retain_exact_revolution_profile_sections() {
         let profile = Curve3::line(p(2, 0, -1), p(4, 0, 1)).unwrap();
@@ -13699,10 +13859,10 @@ mod tests {
             Vector3::z(),
         )
         .unwrap();
-        assert_eq!(
-            coincident_profile.intersect_surface(&plane).unwrap_err(),
-            GeometryError::UnsupportedIntersection
-        );
+        assert!(matches!(
+            coincident_profile.intersect_surface(&plane).unwrap(),
+            SurfaceSurfaceIntersection::ContainedSurface(SurfaceIntersectionOperand::First)
+        ));
         let axial = Surface::plane(Point3::origin(), Vector3::x(), Vector3::z()).unwrap();
         assert_eq!(
             revolution.intersect_surface(&axial).unwrap_err(),
@@ -13710,6 +13870,7 @@ mod tests {
         );
     }
 
+    /// Verify a spline knot orbit, swapped and mirrored maps, rotated frames and full coincidence.
     #[test]
     fn coaxial_spline_revolutions_retain_exact_meridian_contacts() {
         let profile = Curve3::nurbs(
@@ -13847,6 +14008,7 @@ mod tests {
         ));
     }
 
+    /// Reject partial overlap, offset axes and a profile crossing the axis.
     #[test]
     fn coaxial_revolution_overlap_and_meridian_contracts_are_explicit() {
         let first = Surface::revolution(
@@ -13889,6 +14051,7 @@ mod tests {
         );
     }
 
+    /// Require a typed scalar-chart failure when a selected quadratic meridian root has no scalar parameter.
     #[test]
     fn algebraic_revolution_meridian_contacts_are_not_approximated() {
         let quadratic = Surface::revolution(
@@ -13917,6 +14080,7 @@ mod tests {
         );
     }
 
+    /// Check independent knot domains and partial scaling at the native midpoint.
     #[test]
     fn tensor_nurbs_surface_uses_both_exact_active_domains_and_partials() {
         let surface = Surface::nurbs(
@@ -13971,6 +14135,7 @@ mod tests {
         );
     }
 
+    /// Verify iso-curves and both axis splits with rebased Bézier and original spline parameters.
     #[test]
     fn tensor_surface_subdivision_preserves_exact_images_on_both_axes() {
         let bezier = Surface::rational_bezier(
@@ -14078,6 +14243,7 @@ mod tests {
         );
     }
 
+    /// Reject malformed grids and sweep inputs, then check translated and reflected control order.
     #[test]
     fn tensor_surface_validation_and_affine_retention_are_explicit() {
         assert_eq!(
@@ -14308,6 +14474,7 @@ mod tests {
         );
     }
 
+    /// Retain exponent one, native constant coordinates, transverse profile rulings and disjointness.
     #[test]
     fn linear_tensor_surfaces_intersect_parallel_planes_in_exact_iso_curves() {
         let rational = Surface::rational_bezier(
@@ -14422,6 +14589,7 @@ mod tests {
         assert_eq!(tensor_parameter, Point2::new(q(1, 2), q(1, 2)));
     }
 
+    /// Recover (3/8,1/2) on oblique graphs and reject a clip requiring an unrepresented scalar root.
     #[test]
     fn u_linear_tensor_surfaces_retain_exact_non_isoparametric_plane_sections() {
         let controls = vec![
@@ -14522,6 +14690,7 @@ mod tests {
         );
     }
 
+    /// Partition along two disjoint spline fragments, check stable replay and reject a forged interior control.
     #[test]
     fn partial_nurbs_tensor_sections_retain_multiple_disjoint_exact_fragments() {
         let controls = vec![
@@ -14654,6 +14823,7 @@ mod tests {
         );
     }
 
+    /// Verify four distinct owners after a pair of traces meet a prior diagonal cut and replay the partition.
     #[test]
     fn surface_trace_chains_keep_prior_cut_junctions() {
         let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -14715,6 +14885,7 @@ mod tests {
         );
     }
 
+    /// Verify three distinct owners when two traces meet on a cuboid boundary and replay the partition.
     #[test]
     fn surface_trace_chains_keep_existing_boundary_junctions() {
         let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -14776,6 +14947,7 @@ mod tests {
         );
     }
 
+    /// Attach a selected vertical cut, reject forged chord references and refine after confirmed fresh-process replay.
     #[test]
     fn selected_pcurve_endpoints_attach_without_boundary_contact_records() {
         let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -14880,206 +15052,212 @@ mod tests {
                 .unwrap();
             assert_eq!(again.to_json().unwrap(), text);
         };
+        /// An empty value selects stdin and a path selects an external attachment archive.
         const INPUT: &str = "HYPERBREP_SELECTED_ATTACHMENT_REPLAY";
-        if let Some(path) = std::env::var_os(INPUT) {
-            let text = std::fs::read_to_string(path).unwrap();
-            let cold = crate::ImportedModel::from_json(&text, &crate::ArchiveLimits::default())
-                .unwrap()
-                .validate()
+        let build = || {
+            let materialized = trace.first_pcurve().materialize().unwrap();
+            let hypercurve::CurvePointLocations2::Locations(locations) =
+                materialized.curve().point_locations(&point(1)).unwrap()
+            else {
+                unreachable!()
+            };
+            let middle = materialized
+                .spatial_parameter_at(&locations[0].parameter().unwrap())
                 .unwrap();
-            continue_after_replay(&cold);
-            assert_eq!(cold.to_json().unwrap(), text);
-            return;
-        }
-        let materialized = trace.first_pcurve().materialize().unwrap();
-        let hypercurve::CurvePointLocations2::Locations(locations) =
-            materialized.curve().point_locations(&point(1)).unwrap()
-        else {
-            unreachable!()
-        };
-        let middle = materialized
-            .spatial_parameter_at(&locations[0].parameter().unwrap())
-            .unwrap();
-        let parts = [
-            trace
-                .restrict_source(
-                    ParameterRange::new(trace.curve().domain().start().clone(), middle.clone())
-                        .unwrap(),
-                )
-                .unwrap(),
-            trace
-                .restrict_source(
-                    ParameterRange::new(middle, trace.curve().domain().end().clone()).unwrap(),
-                )
-                .unwrap(),
-        ];
-        assert_eq!(
-            selected.compare(&q(1, 4).into()).unwrap(),
-            Ordering::Greater
-        );
-        assert_eq!(selected.compare(&q(7, 8).into()).unwrap(), Ordering::Less);
-        for parts in [
-            parts.clone(),
-            [parts[1].clone(), parts[0].clone()],
-            [parts[1].reversed().unwrap(), parts[0].reversed().unwrap()],
-        ] {
-            let (chained, partition) = model
-                .split_face_by_surface_curves(face, &parts, SurfaceIntersectionOperand::First)
-                .unwrap();
-            assert_eq!(partition.faces.len(), 2);
-            assert_eq!(partition.traces.len(), 2);
-            let receipts = partition
-                .traces
-                .iter()
-                .map(|trace| {
-                    let crate::ArenaSurfaceCurveFaceSplit::ChainMember(receipt) = &trace.splits[0]
-                    else {
-                        panic!("one atomic chain edit");
-                    };
-                    receipt
-                })
-                .collect::<Vec<_>>();
-            assert!(Arc::ptr_eq(&receipts[0].chain, &receipts[1].chain));
-            assert_ne!(receipts[0].chain_index, receipts[1].chain_index);
-            assert_eq!(receipts[0].chain.edges.len(), 2);
-            for edge in &receipts[0].chain.edges {
-                assert_eq!(chained.uses_of_edge(*edge).unwrap().len(), 2);
-            }
-            // The root bounds above put the vertical chain strictly between
-            // x=1/2 and x=7/4. Both levels must select opposite material faces.
-            for y in [q(1, 2), q(3, 2)] {
-                let mut material = [Vec::new(), Vec::new()];
-                for descendant in &partition.faces {
-                    for (side, x) in [q(1, 2), q(7, 4)].into_iter().enumerate() {
-                        match chained
-                            .classify_surface_parameter_on_face(
-                                *descendant,
-                                &CurvePoint2::new(x, y.clone()).into(),
-                            )
-                            .unwrap()
-                        {
-                            Classification::Decided(hypercurve::ContourPointLocation::Inside) => {
-                                material[side].push(*descendant)
+            let parts = [
+                trace
+                    .restrict_source(
+                        ParameterRange::new(trace.curve().domain().start().clone(), middle.clone())
+                            .unwrap(),
+                    )
+                    .unwrap(),
+                trace
+                    .restrict_source(
+                        ParameterRange::new(middle, trace.curve().domain().end().clone()).unwrap(),
+                    )
+                    .unwrap(),
+            ];
+            assert_eq!(
+                selected.compare(&q(1, 4).into()).unwrap(),
+                Ordering::Greater
+            );
+            assert_eq!(selected.compare(&q(7, 8).into()).unwrap(), Ordering::Less);
+            for parts in [
+                parts.clone(),
+                [parts[1].clone(), parts[0].clone()],
+                [parts[1].reversed().unwrap(), parts[0].reversed().unwrap()],
+            ] {
+                let (chained, partition) = model
+                    .split_face_by_surface_curves(face, &parts, SurfaceIntersectionOperand::First)
+                    .unwrap();
+                assert_eq!(partition.faces.len(), 2);
+                assert_eq!(partition.traces.len(), 2);
+                let receipts = partition
+                    .traces
+                    .iter()
+                    .map(|trace| {
+                        let crate::ArenaSurfaceCurveFaceSplit::ChainMember(receipt) =
+                            &trace.splits[0]
+                        else {
+                            panic!("one atomic chain edit");
+                        };
+                        receipt
+                    })
+                    .collect::<Vec<_>>();
+                assert!(Arc::ptr_eq(&receipts[0].chain, &receipts[1].chain));
+                assert_ne!(receipts[0].chain_index, receipts[1].chain_index);
+                assert_eq!(receipts[0].chain.edges.len(), 2);
+                for edge in &receipts[0].chain.edges {
+                    assert_eq!(chained.uses_of_edge(*edge).unwrap().len(), 2);
+                }
+                // The root bounds above put the vertical chain strictly between
+                // x=1/2 and x=7/4. Both levels must select opposite material faces.
+                for y in [q(1, 2), q(3, 2)] {
+                    let mut material = [Vec::new(), Vec::new()];
+                    for descendant in &partition.faces {
+                        for (side, x) in [q(1, 2), q(7, 4)].into_iter().enumerate() {
+                            match chained
+                                .classify_surface_parameter_on_face(
+                                    *descendant,
+                                    &CurvePoint2::new(x, y.clone()).into(),
+                                )
+                                .unwrap()
+                            {
+                                Classification::Decided(
+                                    hypercurve::ContourPointLocation::Inside,
+                                ) => material[side].push(*descendant),
+                                Classification::Decided(
+                                    hypercurve::ContourPointLocation::Outside,
+                                ) => {}
+                                other => panic!("strict interior witness: {other:?}"),
                             }
-                            Classification::Decided(hypercurve::ContourPointLocation::Outside) => {}
-                            other => panic!("strict interior witness: {other:?}"),
                         }
                     }
+                    assert_eq!(material[0].len(), 1);
+                    assert_eq!(material[1].len(), 1);
+                    assert_ne!(material[0], material[1]);
                 }
-                assert_eq!(material[0].len(), 1);
-                assert_eq!(material[1].len(), 1);
-                assert_ne!(material[0], material[1]);
-            }
-            let chained_json = chained.to_json().unwrap();
-            assert_eq!(
-                crate::ImportedModel::from_json(&chained_json, &crate::ArchiveLimits::default())
+                let chained_json = chained.to_json().unwrap();
+                assert_eq!(
+                    crate::ImportedModel::from_json(
+                        &chained_json,
+                        &crate::ArchiveLimits::default()
+                    )
                     .unwrap()
                     .validate()
                     .unwrap()
                     .to_json()
                     .unwrap(),
-                chained_json
-            );
-        }
-        let before = model.to_json().unwrap();
-        let wrong_face = model
-            .faces()
-            .find(|(_, face)| {
-                model.surface(face.surface()).unwrap().plane_origin() == Some(&p(0, 0, 0))
-            })
-            .unwrap()
-            .0;
-        assert!(matches!(
-            model.split_face_by_surface_curve(
-                wrong_face,
-                &trace,
-                SurfaceIntersectionOperand::First
-            ),
-            Err(crate::TopologyEditError::SurfaceCurveEndpointImageMismatch { .. })
-        ));
-        assert_eq!(model.to_json().unwrap(), before);
-        let (split, detail) = model
-            .split_face_by_surface_curve(face, &trace, SurfaceIntersectionOperand::First)
-            .unwrap();
-        let edge = split.edge(detail.open().unwrap().face.edge).unwrap();
-        assert_eq!(
-            split
-                .uses_of_edge(detail.open().unwrap().face.edge)
+                    chained_json
+                );
+            }
+            let before = model.to_json().unwrap();
+            let wrong_face = model
+                .faces()
+                .find(|(_, face)| {
+                    model.surface(face.surface()).unwrap().plane_origin() == Some(&p(0, 0, 0))
+                })
                 .unwrap()
-                .len(),
-            2
-        );
-        for vertex in [edge.start(), edge.end()] {
-            assert!(
+                .0;
+            assert!(matches!(
+                model.split_face_by_surface_curve(
+                    wrong_face,
+                    &trace,
+                    SurfaceIntersectionOperand::First
+                ),
+                Err(crate::TopologyEditError::SurfaceCurveEndpointImageMismatch { .. })
+            ));
+            assert_eq!(model.to_json().unwrap(), before);
+            let (split, detail) = model
+                .split_face_by_surface_curve(face, &trace, SurfaceIntersectionOperand::First)
+                .unwrap();
+            let edge = split.edge(detail.open().unwrap().face.edge).unwrap();
+            assert_eq!(
                 split
-                    .vertex(vertex)
+                    .uses_of_edge(detail.open().unwrap().face.edge)
                     .unwrap()
-                    .point()
-                    .try_coordinates()
-                    .is_none()
+                    .len(),
+                2
             );
-        }
-        let text = split.to_json().unwrap();
-        let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let definitions = raw["selection"]["parameters"].as_array().unwrap();
-        let selector = definitions
-            .iter()
-            .position(|v| v.get("PointOnChord").is_some())
-            .unwrap();
-        for reference in [selector, definitions.len(), 0] {
+            for vertex in [edge.start(), edge.end()] {
+                assert!(
+                    split
+                        .vertex(vertex)
+                        .unwrap()
+                        .point()
+                        .try_coordinates()
+                        .is_none()
+                );
+            }
+            let text = split.to_json().unwrap();
+            let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let definitions = raw["selection"]["parameters"].as_array().unwrap();
+            let selector = definitions
+                .iter()
+                .position(|v| v.get("PointOnChord").is_some())
+                .unwrap();
+            for reference in [selector, definitions.len(), 0] {
+                let mut forged = raw.clone();
+                forged["selection"]["parameters"][selector]["PointOnChord"]["chord"] =
+                    serde_json::json!(reference);
+                let forged = serde_json::to_string(&forged).unwrap();
+                assert!(
+                    crate::ImportedModel::from_json(&forged, &crate::ArchiveLimits::default())
+                        .and_then(|raw| raw.validate())
+                        .is_err()
+                );
+            }
             let mut forged = raw.clone();
-            forged["selection"]["parameters"][selector]["PointOnChord"]["chord"] =
-                serde_json::json!(reference);
-            let forged = serde_json::to_string(&forged).unwrap();
+            forged["selection"]["parameters"][selector]["PointOnChord"]["point"] =
+                serde_json::json!({"Coordinates": [Real::zero(), Real::zero()]});
             assert!(
-                crate::ImportedModel::from_json(&forged, &crate::ArchiveLimits::default())
-                    .and_then(|raw| raw.validate())
-                    .is_err()
+                crate::ImportedModel::from_json(
+                    &serde_json::to_string(&forged).unwrap(),
+                    &crate::ArchiveLimits::default()
+                )
+                .and_then(|raw| raw.validate())
+                .is_err()
             );
-        }
-        let mut forged = raw.clone();
-        forged["selection"]["parameters"][selector]["PointOnChord"]["point"] =
-            serde_json::json!({"Coordinates": [Real::zero(), Real::zero()]});
-        assert!(
-            crate::ImportedModel::from_json(
-                &serde_json::to_string(&forged).unwrap(),
-                &crate::ArchiveLimits::default()
-            )
-            .and_then(|raw| raw.validate())
-            .is_err()
-        );
-        let limited = crate::ArchiveLimits {
-            dependency_depth: 2,
-            ..Default::default()
-        };
-        assert!(matches!(
-            crate::ImportedModel::from_json(&text, &limited),
-            Err(crate::PersistenceError::ResourceLimit(_))
-        ));
+            let limited = crate::ArchiveLimits {
+                dependency_depth: 2,
+                ..Default::default()
+            };
+            assert!(matches!(
+                crate::ImportedModel::from_json(&text, &limited),
+                Err(crate::PersistenceError::ResourceLimit(_))
+            ));
 
-        let cold = crate::ImportedModel::from_json(&text, &crate::ArchiveLimits::default())
-            .unwrap()
-            .validate()
-            .unwrap();
-        assert_eq!(cold.to_json().unwrap(), text);
-        continue_after_replay(&cold);
-        let path = std::env::temp_dir().join(format!(
-            "hyperbrep-selected-attachment-{}.json",
-            std::process::id()
-        ));
-        std::fs::write(&path, text).unwrap();
-        let replay = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "geometry::tests::selected_pcurve_endpoints_attach_without_boundary_contact_records", "--nocapture"])
-            .env(INPUT, &path).output().unwrap();
-        std::fs::remove_file(path).unwrap();
-        assert!(
-            replay.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&replay.stdout),
-            String::from_utf8_lossy(&replay.stderr)
+            text
+        };
+        model_replay::in_both(
+            "geometry::tests::selected_pcurve_endpoints_attach_without_boundary_contact_records",
+            INPUT,
+            build,
+            |text| {
+                let cold = crate::ImportedModel::from_json(text, &crate::ArchiveLimits::default())
+                    .unwrap()
+                    .validate()
+                    .unwrap();
+                assert_eq!(cold.to_json().unwrap(), text);
+                continue_after_replay(&cold);
+                assert_eq!(cold.to_json().unwrap(), text);
+            },
         );
     }
 
+    /// An unmatched exact filter exits successfully without consuming the archive.
+    #[test]
+    #[should_panic(expected = "missing verified selected model HYPERBREP_ABSENT_RECEIVER")]
+    fn replay_requires_the_intended_receiver() {
+        model_replay::send(
+            "geometry::tests::absent_receiver",
+            "HYPERBREP_ABSENT_RECEIVER",
+            "",
+            "",
+        );
+    }
+
+    /// Require a single crossing vertex for four tensor faces and stable replay under trace permutation.
     #[test]
     fn crossing_tensor_surface_curves_are_atomized_by_exact_pcurve_contacts() {
         let controls = vec![vec![p(0, 0, 0), p(2, 0, 0)], vec![p(0, 2, 0), p(2, 2, 0)]];
@@ -15162,6 +15340,7 @@ mod tests {
         );
     }
 
+    /// Check shared loop edges, conserved area and volume, reversal and replay after one interior cut.
     #[test]
     fn closed_planar_surface_curve_authors_identity_shared_outer_and_inner_wires() {
         let (model, solid) = crate::construction::cuboid(p(0, 0, 0), p(10, 10, 10)).unwrap();
@@ -15261,6 +15440,7 @@ mod tests {
         assert_eq!(reversed.to_json().unwrap(), json);
     }
 
+    /// Require three faces with conserved area and volume after nested cuts in either order and direction.
     #[test]
     fn nested_closed_surface_curves_partition_descendants_independent_of_order_and_direction() {
         let (model, solid) = crate::construction::cuboid(p(0, 0, 0), p(10, 10, 10)).unwrap();
@@ -15373,6 +15553,7 @@ mod tests {
         );
     }
 
+    /// Resolve a line and closed loop into three open cuts and check the four faces under reversal and replay.
     #[test]
     fn boundary_trace_atomizes_a_closed_curve_into_unambiguous_descendant_segments() {
         let (model, solid) = crate::construction::cuboid(p(0, 0, 0), p(10, 10, 10)).unwrap();
@@ -15478,6 +15659,7 @@ mod tests {
         );
     }
 
+    /// Check the transposed graph midpoint in Bézier and native spline coordinates, then split and reload both patches.
     #[test]
     fn v_linear_tensor_surfaces_retain_noniso_sections_and_native_domains() {
         let controls = vec![
@@ -15619,6 +15801,7 @@ mod tests {
         );
     }
 
+    /// Reject an interior control edit that preserves both endpoints of a rational graph cut.
     #[test]
     fn rational_tensor_graph_sections_split_and_revalidate_trimmed_topology() {
         let controls = vec![
@@ -15677,6 +15860,7 @@ mod tests {
         );
     }
 
+    /// Certify a quartic image by nine exact evaluations and test clipping, translation and forged graph rejection.
     #[test]
     fn polynomial_bilinear_plane_sections_are_exact_clipped_and_replayable() {
         let controls = vec![vec![p(0, 0, 0), p(2, 0, 0)], vec![p(0, 2, 0), p(2, 2, 1)]];
@@ -15978,6 +16162,7 @@ mod tests {
         );
     }
 
+    /// Check the weighted quartic identity in both chart systems and revalidate full and clipped cuts.
     #[test]
     fn rational_bilinear_plane_sections_preserve_weighted_homogeneous_images() {
         let controls = vec![vec![p(0, 0, 0), p(2, 0, 0)], vec![p(0, 2, 0), p(2, 2, 1)]];
@@ -16411,6 +16596,7 @@ mod tests {
         );
     }
 
+    /// Separate pole branches, factored rulings, corner points and contained patches, including trims with a hole.
     #[test]
     fn bilinear_poles_partition_into_exact_bounded_branches() {
         let controls = vec![
@@ -17003,6 +17189,7 @@ mod tests {
         );
     }
 
+    /// Check the affine map into the native knot span before partitioning and reloading the patch.
     #[test]
     fn single_span_nurbs_tensor_graph_sections_retain_native_domain_through_topology() {
         let controls = vec![
@@ -17064,6 +17251,7 @@ mod tests {
         );
     }
 
+    /// Check identity correspondence across the interior knot and reject a forged spline graph after splitting.
     #[test]
     fn multi_span_nurbs_tensor_graph_sections_materialize_split_and_replay_exactly() {
         let controls = vec![
@@ -17208,6 +17396,7 @@ mod tests {
         );
     }
 
+    /// Check rational projections, knot-span clipping, generator contacts and unsupported strip overlap.
     #[test]
     fn extrusion_surfaces_intersect_planes_in_exact_native_curves_and_lines() {
         let profile = Curve3::rational_bezier(
@@ -17985,6 +18174,7 @@ mod tests {
         ));
     }
 
+    /// Intersect x = 2 with y = 3 and distinguish parallel displacement from a change of frame.
     #[test]
     fn plane_plane_intersection_is_exact() {
         let x_two = Surface::plane(p(2, 0, 0), Vector3::y(), Vector3::z()).unwrap();
@@ -18013,6 +18203,7 @@ mod tests {
         ));
     }
 
+    /// Distinguish a charted latitude, one or two generators, a miss and an oblique ellipse.
     #[test]
     fn plane_cylinder_intersection_retains_circles_ellipses_and_axial_lines() {
         let cylinder = Surface::cylinder(
@@ -18117,6 +18308,7 @@ mod tests {
         }
     }
 
+    /// Check the upper cone's apex, latitude and generators and count transverse torus circles through tangency.
     #[test]
     fn transverse_planes_retain_exact_cone_and_torus_sections() {
         let cone = Surface::cone(
@@ -18303,6 +18495,7 @@ mod tests {
         );
     }
 
+    /// Verify the principal axis and diagonal angles, the origin convention and an algebraically zero abscissa.
     #[test]
     fn certified_atan2_retains_exact_axes_quadrants_and_symbolic_cancellation() {
         let quarter = (Real::pi() / r(4)).unwrap();
@@ -18344,6 +18537,7 @@ mod tests {
         );
     }
 
+    /// Retain two meridians through the axis and check displaced cuts, including the outer tangent point.
     #[test]
     fn axial_plane_through_ring_torus_retains_two_exact_meridian_circles() {
         let torus = Surface::torus(
@@ -18504,6 +18698,7 @@ mod tests {
         })
     }
 
+    /// Count parallel generators and verify the perpendicular case against the two planes z = ±x.
     #[test]
     fn parallel_cylinder_intersections_retain_exact_axial_lines() {
         let cylinder = Surface::cylinder(
@@ -18587,6 +18782,7 @@ mod tests {
         }
     }
 
+    /// Check chart retention, tangency and separation, then locate the shifted sphere's two cylinder seam heights.
     #[test]
     fn coaxial_sphere_cylinder_intersections_retain_exact_circles() {
         let cylinder = Surface::cylinder(
@@ -18778,6 +18974,7 @@ mod tests {
         assert!(atlas_has_end(&ends, &r(2), &r(0), &-z));
     }
 
+    /// Distinguish upper latitudes, a lone apex and mixed contacts under operand reversal and changes of chart.
     #[test]
     fn coaxial_sphere_cone_intersections_retain_native_slant_circles() {
         let semi_angle = q(3, 4).atan().unwrap();
@@ -19065,6 +19262,7 @@ mod tests {
         );
     }
 
+    /// Check the cone slant coordinate in both operand orders and distinguish mirrored and rotated frames.
     #[test]
     fn coaxial_cylinder_cone_intersection_retains_native_slant_circle() {
         let semi_angle = q(3, 4).atan().unwrap();
@@ -19192,6 +19390,7 @@ mod tests {
         );
     }
 
+    /// Check co-oriented and opposing cones for a shared apex, latitude, coincidence or separation.
     #[test]
     fn coaxial_cone_intersections_retain_native_slant_circle() {
         let wide_angle = Real::one().atan().unwrap();
@@ -19444,6 +19643,7 @@ mod tests {
         ));
     }
 
+    /// Count torus latitudes for axial and radial shifts and check tangent, nested and rotated profiles.
     #[test]
     fn coaxial_torus_intersections_retain_native_latitude_circles() {
         let first = Surface::torus(
@@ -19685,6 +19885,7 @@ mod tests {
         // tests/torus_atlas_sections.rs.
     }
 
+    /// Check the two meridian heights, frame-dependent charts, atlas seam visits and tilted sphere poles.
     #[test]
     fn coaxial_sphere_torus_intersections_retain_native_latitude_circles() {
         let sphere = Surface::sphere(
@@ -19894,12 +20095,24 @@ mod tests {
             r(1),
         )
         .unwrap();
-        assert_eq!(
-            sphere.intersect_surface(&transverse).unwrap_err(),
-            GeometryError::UnsupportedIntersection
-        );
+        // The transverse sphere chart cannot parameterize both latitudes,
+        // but the sphere center still lies on the torus axis.
+        let SurfaceSurfaceIntersection::Circles(circles) =
+            sphere.intersect_surface(&transverse).unwrap()
+        else {
+            panic!("two spatial circles in the transverse torus frame");
+        };
+        assert_eq!(circles.len(), 2);
+        let height = (r(35).sqrt().unwrap() / r(6)).unwrap();
+        for (circle, y) in circles.iter().zip([height.clone(), -height]) {
+            assert_points_equal(
+                &circle.start().unwrap(),
+                &Point3::new(q(17, 6), y, Real::zero()),
+            );
+        }
     }
 
+    /// Check coaxial latitude counts and the exact cylinder seam heights for displaced and transverse tori.
     #[test]
     fn coaxial_cylinder_torus_intersections_retain_native_latitude_circles() {
         let cylinder = Surface::cylinder(
@@ -20120,6 +20333,7 @@ mod tests {
         assert!(atlas_has_end(&ends, &q(7, 2), &r(0), &-z));
     }
 
+    /// Verify cone slants and torus latitudes through tangency and recover the displaced seam points.
     #[test]
     fn coaxial_cone_torus_intersections_retain_native_latitude_circles() {
         let quarter_pi = (Real::pi() / r(4)).unwrap();
@@ -20339,6 +20553,7 @@ mod tests {
         );
     }
 
+    /// Check equatorial and tangent planes and distinguish spatial, charted and mirrored sphere intersections.
     #[test]
     fn plane_sphere_and_sphere_sphere_intersections_retain_exact_circles() {
         let sphere = Surface::sphere(
@@ -20544,6 +20759,7 @@ mod tests {
         ));
     }
 
+    /// Verify analytic positions and partials, singular normals at poles and apex, and out-of-domain rejection.
     #[test]
     fn analytic_surfaces_use_exact_domains_evaluation_and_partials() {
         let cylinder =
@@ -20649,6 +20865,7 @@ mod tests {
         );
     }
 
+    /// Reject a repeated cylinder basis vector, a zero sphere radius and equal torus radii.
     #[test]
     fn analytic_surface_constructors_reject_invalid_exact_geometry() {
         assert_eq!(
@@ -20687,6 +20904,7 @@ mod tests {
         );
     }
 
+    /// Check quarter-turn endpoints, parameter identity across circle trims and rejection of a three-π sweep.
     #[test]
     fn named_circle_and_ellipse_arcs_retain_exact_angle_semantics() {
         let half_pi = (Real::pi() / r(2)).unwrap();
