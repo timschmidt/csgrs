@@ -2144,6 +2144,8 @@ fn bounded_point_import_reuses_certified_native_fiber_parameters() {
     }
 }
 
+/// Linear and quadratic fibers keep their local projective roots across
+/// refinement, changes of gauge and point import under a bounded pass.
 #[test]
 fn selected_fiber_points_reuse_projective_roots_without_global_promotion() {
     let half = r!(1 / 2);
@@ -25121,6 +25123,8 @@ fn retained_polynomial_base_roots_select_the_nonnegative_sheet_on_any_axis() {
     }
 }
 
+/// Evaluate the parabola at both roots of 2t² = 1. Check equality against
+/// independently constructed coordinates and distinguish the offset sheets.
 #[test]
 fn analytic_point_equality_replays_algebraic_source_and_normal_sheet() {
     let fraction = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -25231,6 +25235,8 @@ fn analytic_point_equality_replays_algebraic_source_and_normal_sheet() {
     }
 }
 
+/// Compare raw, reduced, reversed and rotated tangents over one selected
+/// root. Only the zero displacement discards the choice of direction.
 #[test]
 fn selected_analytic_point_replays_reduced_and_opposite_frames_locally() {
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -43977,6 +43983,8 @@ fn analytic_tangent_unit_direction_cancels_shared_point_fields() {
     }
 }
 
+/// At t=1/2 the straight source gives (1,0). A tangent shift of four and
+/// a left offset of three must give singleton bounds at (5,3).
 #[test]
 fn analytic_parallel_point_retains_tangent_displacement_in_one_frame() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
@@ -61731,3 +61739,5 @@ mod cusp_contact;
 mod lazy_endpoint;
 
 mod overlap_replay;
+
+mod parallel_point;

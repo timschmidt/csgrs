@@ -66,6 +66,7 @@ impl CurvePoint2 {
                     return Ok(image.consume_policy(policy));
                 }
                 CurvePointData2::AlgebraicChordPair(pair) => return Ok(pair.consume_policy(policy)),
+                CurvePointData2::AnalyticParallel(point) => return Ok(point.consume_policy(policy)),
                 CurvePointData2::AlgebraicChordParallel(displaced) => {
                     decided!(displaced.consume_policy(policy), Ok);
                     point = displaced.source_endpoint();

@@ -48908,6 +48908,97 @@ Local evidence branch `rustdoc-cusp-overlap-20261216` at
 (40 files, 544,491 bytes, digest `ebee21742daaa4d12759cb4de7868286aa0eeb72c1af82a057c13601f1b6e163`).
 It includes the patches, test logs, inventories and replay steps.
 
+## Hypercurve analytic parallel points and chord incidence (16 December 2026)
+
+Reviewed `crates/hypercurve/src/bezier_offset/parallel/point.rs` and
+`crates/hypercurve/src/bezier_offset/conversion_tests/parallel_point.rs`
+throughout. An analytic point retains a source parameter, the left normal
+distance, an optional tangent displacement and a translation. At a source
+cusp an oriented limiting frame can replace the raw differential. The
+consumer may use Bézier, selected-fiber or recursive parameter evidence,
+and coordinate normalization must preserve the root and positive speed
+sheet. This review concerns P4, P6, P8–P10, P14–P16, P19–P20 and P35–P37.
+
+All 16 new regressions failed on `9ad395c3c0153850d79855a5ec89909761f0b5e3`.
+The following adjacent reviews cover only the stated items.
+
+- `crates/hypercurve/src/curve_point.rs` now admits analytic points
+  before shared identity or constant queries. The point method checks
+  both the construction and its retained parameter. Previously a clone
+  could compare equal under strict policy or report a certified result
+  after a qualified construction. A fresh point around a qualified fiber
+  also exposed that parameter to strict export.
+- `crates/hypercurve/src/bezier_offset.rs` documents point storage,
+  tangent fields, chart selection and structural identity. The scalar
+  enclosure comparison stops on storage or work refusal, even if the
+  callback returns a separating box. A terminal tie requires a final
+  interval known to contain the query scalar. The original fallback
+  returned a definite order after a denied bound.
+- Projection, frame displacement, residuals and bounds retain the point
+  policy. Translation preserves the dependency and clears both caches.
+  Work checks precede lookup and publication. Tests exercise the exact
+  point `(1,1)`, both cold and warm refusals, retry, reversed tangent
+  displacements, strict subpasses and independent observations.
+- `crates/hypercurve/src/bezier_offset/recursive_field.rs` encloses the
+  unsquared chord incidence with positive speed and checks the source
+  weight. Previously the diagonal query returned `On` at the pole
+  `W=(1−2t)²=0` with nonzero numerator, and at a stationary nonzero
+  offset without a selected limit. Neither supplies a valid point.
+  The optional side predicate now declines both. The zero-distance
+  source `((2t−1)²,0)` at `t=1/2` still lies on the diagonal.
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs` registers
+  the regressions and documents four existing checks for local fiber
+  reuse, algebraic normal sheets, equivalent and opposite frames, and
+  joint tangent and normal shifts.
+
+The default and all-feature Rustdoc test inventories each found all
+44 declarations documented in the point module and all six in the
+regression module. Both checked 20 expanded test descriptions and four
+adjacent changed functions. The all-feature private HTML contains the
+43 point methods and the shared coordinate comparison. The JSON checks
+also cover the four adjacent types, their fields and variants.
+Hypercurve library declarations with docs total 9,323/12,146 by default
+and 9,948/12,772 with all features. Test builds cover 9,848/12,989
+and 10,518/13,660 respectively. The latter includes all 261 tracked
+library sources and still has gaps in 42. Expanded test descriptions
+cover 1,062/2,223 and 1,127/2,288 respectively. Named re-export
+prose is separate at 22/266 and 22/315. Ten of the repository's 3,347
+Rust paths still lack an exact ledger reference.
+A ledger reference alone does not establish complete review.
+
+The final focused selections passed 51 default and
+51 all-feature tests. The broader optimized selection
+passed 145 repository tests plus the measurement probe. The three
+manual offset drivers each reported completion for 33 iterations per
+revision. Checksums matched at 4, 4 and 6 for the nested chord cap,
+rational cap and pair lens respectively. The 37 release integration targets
+passed 482 cases including point definitions, affine queries, policy
+closure, Boolean and corner operations, work refusal and fresh-process
+SVG replay. Selections overlap. Package formatting, all-feature library
+and test Clippy, and private Rustdoc passed. Full workflows were waived.
+
+At the straight source midpoint with tangent displacement four and
+normal distance three the probe verified the exact point `(5,3)`,
+bounds, field reuse, scalar order, linear and circle residuals and
+equality. Both policies certified every run. Dispatch traces matched
+at 1,069 strict and 2,127 approximate-policy events per warmed probe.
+Allocation totals per 100 repetitions matched at 38,800 calls and
+4,468,800 requested bytes under strict policy and 42,800 calls and
+4,700,800 bytes under approximate policy. Seven alternating pairs under
+concurrent load gave medians of 16.47 and
+16.15 ms strict and 22.90 and
+22.45 ms approximate, parent then final. After the
+other suites finished, seven pairs gave 10.02 and
+10.06 ms strict and 13.86 and
+13.91 ms approximate. Instrumented test executables
+measured 51,850,552 and 51,897,568 bytes. These are
+local measurements of one workload and include no shipped size estimate.
+
+Local evidence branch `rustdoc-parallel-point-20261216` at
+`e647faf21282a658e2dffc7890dbdb54f1fd1113` retains `docs/evidence/2026-12-16-parallel-point`
+(30 files, 273,873 bytes, digest `1f6e3c98571ee8633cb09513310c27a7f4815eb42b5aaeef82ab404980994ef4`).
+It includes the patches, test logs, inventories and replay steps.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

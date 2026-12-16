@@ -5072,17 +5072,23 @@ pub(crate) struct BezierAlgebraicChordParallelPoint2 {
 
 /// One exact point on an analytic Bezier parallel at a retained parameter.
 ///
-/// The point evaluates `P(t) + d*(-H_y,H_x)/sqrt(H dot H)` lazily. Its one-word
-/// handle keeps the selected parameter and normalized source expression
-/// together without adjoining the speed square root or rounding coordinates.
+/// For the oriented tangent `H` and left quarter turn `J`, the point is
+/// `P(t) + (a H + d JH)/|H| + translation`. A retained one-sided frame
+/// may replace the raw source tangent. With both distances zero the
+/// source needs no tangent. The parameter and normal sheet stay shared
+/// across coordinate, incidence and equality queries.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAnalyticParallelPoint2 {
+    /// Shared source, frame and lazy exact evidence for this point.
     data: Arc<BezierAnalyticParallelPointData2>,
 }
 
+/// One selected parallel evaluation with its optional frame and world shift.
 #[derive(Debug)]
 struct BezierAnalyticParallelPointData2 {
+    /// Base curve and signed distance along its left unit normal.
     parallel: BezierParallel2,
+    /// Scalar selection in the source chart, before applying either displacement.
     parameter: BezierAnalyticParallelPointParameter2,
     /// Optional source-oriented tangent field after cancelling a common
     /// hodograph factor on one regular branch.  Ordinary parallel points use
@@ -5093,27 +5099,49 @@ struct BezierAnalyticParallelPointData2 {
     /// Signed displacement along the source's unit tangent. The parallel
     /// distance already stores the orthogonal unit-normal displacement.
     tangent_distance: Real,
+    /// World x shift after both frame displacements.
     translation_x: Real,
+    /// World y shift after both frame displacements.
     translation_y: Real,
+    /// Construction receipt for this layer. Selected scalar evidence is checked separately.
     policy: CurveContext,
+    /// Last reusable box with its query policy and parameter refinement depth.
     bounds_cache: Mutex<Option<(CurveContext, usize, Aabb2)>>,
+    /// First successful homogeneous witness with a strictly positive denominator.
     recursive_projective_point: OnceLock<BezierRecursiveQuadraticProjectivePoint2>,
 }
 
+/// Oriented tangent polynomials for one regular branch, including its finite limit.
 #[derive(Debug, PartialEq)]
 struct BezierAnalyticParallelTangentField2 {
+    /// Horizontal component in increasing powers of the source parameter.
     x: Vec<Real>,
+    /// Vertical component with the same scale and orientation as the horizontal one.
     y: Vec<Real>,
 }
 
+/// Retained scalar charts supported by analytic point predicates.
 #[derive(Clone, Debug, PartialEq)]
 enum BezierAnalyticParallelPointParameter2 {
-    Bezier(BezierParameter2),
-    SelectedFiber(BezierAlgebraicSelectedFiberParameter2),
-    RecursiveProjective(BezierRecursiveProjectiveParameter2),
+    /// Represented scalar or an isolated univariate root.
+    Bezier(
+        /// Original selection and its defining evidence.
+        BezierParameter2,
+    ),
+    /// Root selected over an existing algebraic base.
+    SelectedFiber(
+        /// Original selection and its defining evidence.
+        BezierAlgebraicSelectedFiberParameter2,
+    ),
+    /// Scalar or root authority in a recursive field.
+    RecursiveProjective(
+        /// Original selection and its defining evidence.
+        BezierRecursiveProjectiveParameter2,
+    ),
 }
 
 impl BezierAnalyticParallelPointParameter2 {
+    /// Wrap the retained chart for region operations without projecting its root.
     fn curve_parameter(&self) -> CurveParameter2 {
         match self {
             Self::Bezier(parameter) => parameter.clone().into(),
@@ -5126,6 +5154,7 @@ impl BezierAnalyticParallelPointParameter2 {
         }
     }
 
+    /// Test structural agreement in the same chart. A mismatch leaves scalar equality open.
     fn matches_region_parameter(&self, parameter: &CurveParameter2) -> bool {
         match self {
             Self::Bezier(retained) => parameter
@@ -5633,6 +5662,8 @@ impl PartialEq for BezierAlgebraicChordParallelPoint2 {
 }
 
 impl PartialEq for BezierAnalyticParallelPoint2 {
+    /// Match shared storage or identical source, frame, shifts and construction
+    /// policy. Cache contents and geometric coincidences do not enter this test.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.parallel == other.data.parallel
@@ -14149,41 +14180,46 @@ fn quadrivariate_power_basis_interval(
     Some(value)
 }
 
+/// Order one retained coordinate against a scalar using conservative boxes.
+/// A bounded pass stops after eight steps. A permitted approximate tie
+/// requires a final box proved to contain the scalar. Work and storage
+/// refusal stop the comparison even if the next box could separate them.
 fn retained_bounds_axis_order_to_real(
     mut bounds_at: impl FnMut(usize) -> Classification<Aabb2>,
     axis: Axis2,
     value: &Real,
     policy: &CurveContext,
 ) -> Classification<std::cmp::Ordering> {
-    let mut terminal_refined = false;
+    use crate::policy::{decided_after_work, optional_predicate};
+    decided!(decided_after_work(()));
+    let mut terminal_overlap = false;
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
         if policy.has_bounded_exact_predicate_budget() && refinement_steps > 8 {
             break;
         }
-        let Classification::Decided(bounds) = bounds_at(refinement_steps) else {
+        let Some(bounds) = decided!(optional_predicate(bounds_at(refinement_steps))) else {
             continue;
         };
-        terminal_refined |= refinement_steps == 512;
         let coordinate = real_interval_from_axis(&bounds, axis);
-        if compare_reals(&coordinate.upper, value, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Less)
-        {
-            return Classification::Decided(std::cmp::Ordering::Less);
+        let upper = compare_reals(&coordinate.upper, value, &CurveContext::STRICT);
+        if upper == Some(std::cmp::Ordering::Less) {
+            return decided_after_work(std::cmp::Ordering::Less);
         }
-        if compare_reals(&coordinate.lower, value, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Greater)
-        {
-            return Classification::Decided(std::cmp::Ordering::Greater);
+        let lower = compare_reals(&coordinate.lower, value, &CurveContext::STRICT);
+        if lower == Some(std::cmp::Ordering::Greater) {
+            return decided_after_work(std::cmp::Ordering::Greater);
         }
         if compare_reals(&coordinate.lower, value, &CurveContext::STRICT)
             == Some(std::cmp::Ordering::Equal)
             && compare_reals(&coordinate.upper, value, &CurveContext::STRICT)
                 == Some(std::cmp::Ordering::Equal)
         {
-            return Classification::Decided(std::cmp::Ordering::Equal);
+            return decided_after_work(std::cmp::Ordering::Equal);
         }
+        terminal_overlap = refinement_steps == 512 && lower.is_some() && upper.is_some();
     }
-    if terminal_refined && policy.permits_approximate_512() {
+    decided!(decided_after_work(()));
+    if terminal_overlap && policy.permits_approximate_512() {
         policy.observe_approximate_512();
         Classification::Decided(std::cmp::Ordering::Equal)
     } else {

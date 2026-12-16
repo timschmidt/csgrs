@@ -2845,15 +2845,15 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         })
     }
 
-    /// Signs this chord's physical oriented incidence over a retained target
-    /// parameter interval.  The target speed stays a positive interval root;
-    /// coefficient fields remain independent of the monotone root authority.
-    pub(super) fn incidence_interval_sign(
+    /// Enclose the unsquared incidence numerator. A displaced source
+    /// requires strictly positive speed throughout the box. Undisplaced
+    /// systems use unit speed, so a stationary source remains admissible.
+    fn incidence_interval(
         &self,
         parameter: &RealInterval,
         refinement_steps: usize,
         coefficient_precision: i32,
-    ) -> Option<RealSign> {
+    ) -> Option<RealInterval> {
         let rational = self.polynomial_interval_on_real_interval(
             &self.incidence.rational,
             parameter,
@@ -2874,10 +2874,10 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
                 coefficient_precision,
             )?
             .nonnegative_square_root(Some(coefficient_precision))?;
-        let incidence = radical
-            .multiply(&speed)
-            .map(|radical| rational.add(&radical))?;
-        dense_strict_interval_sign(&incidence)
+        if speed.strict_nonzero_sign() != Some(RealSign::Positive) {
+            return None;
+        }
+        radical.multiply(&speed).map(|term| rational.add(&term))
     }
 
     /// Signs the conjugate sheet `a - b*sqrt(S)` of the incidence over a
@@ -2916,28 +2916,49 @@ impl BezierRecursiveProjectiveChordParallelSystem2 {
         dense_strict_interval_sign(&conjugate)
     }
 
-    /// Orient an interval-certified incidence sign by the homogeneous source weight. Both
-    /// bounds use the supplied source refinements and coefficient precision. Return absence
-    /// when either sign is unavailable or the weight is zero.
+    /// Orient the unsquared numerator by a nonzero homogeneous weight.
+    /// A decided `None` proves that this finite enclosure contains zero.
+    /// Failure to prove a valid frame, weight or overlap cannot authorize
+    /// terminal incidence. The caller chooses whether to refine or replay
+    /// the selected field before consuming a terminal result.
     pub(super) fn oriented_incidence_interval_sign(
         &self,
         parameter: &RealInterval,
         refinement_steps: usize,
         coefficient_precision: i32,
-    ) -> Option<RealSign> {
-        let incidence_sign =
-            self.incidence_interval_sign(parameter, refinement_steps, coefficient_precision)?;
-        let weight = self.polynomial_interval_on_real_interval(
-            &self.source_weight,
-            parameter,
-            refinement_steps,
-            coefficient_precision,
-        )?;
-        let weight_sign = dense_strict_interval_sign(&weight)?;
-        if weight_sign == RealSign::Zero {
-            return None;
+    ) -> Classification<Option<RealSign>> {
+        let Some(incidence) =
+            self.incidence_interval(parameter, refinement_steps, coefficient_precision)
+        else {
+            return Classification::Uncertain(UncertaintyReason::Predicate);
+        };
+        let sign = dense_strict_interval_sign(&incidence);
+        if sign.is_none()
+            && (refinement_steps < 512
+                || !matches!(
+                    real_sign(&incidence.lower, &CurveContext::STRICT),
+                    Some(RealSign::Negative | RealSign::Zero)
+                )
+                || !matches!(
+                    real_sign(&incidence.upper, &CurveContext::STRICT),
+                    Some(RealSign::Positive | RealSign::Zero)
+                ))
+        {
+            return Classification::Uncertain(UncertaintyReason::Predicate);
         }
-        Some(product_sign(incidence_sign, weight_sign))
+        let Some(weight_sign @ (RealSign::Positive | RealSign::Negative)) = self
+            .polynomial_interval_on_real_interval(
+                &self.source_weight,
+                parameter,
+                refinement_steps,
+                coefficient_precision,
+            )
+            .as_ref()
+            .and_then(dense_strict_interval_sign)
+        else {
+            return Classification::Uncertain(UncertaintyReason::Boundary);
+        };
+        crate::policy::decided_after_work(sign.map(|sign| product_sign(sign, weight_sign)))
     }
 
     /// Evaluate in the retained coefficient field at the given real parameter and query the

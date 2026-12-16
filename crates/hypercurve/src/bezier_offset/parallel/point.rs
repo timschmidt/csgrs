@@ -2,13 +2,31 @@
 //! equality and order against other retained point evidence.
 
 use super::*;
+use crate::policy::{decided_after_work, optional_predicate};
 
 impl BezierAnalyticParallelPoint2 {
+    /// Admit both the frame construction and its selected scalar before
+    /// any decision, including storage identity and warm cache reads.
+    /// The root may have been selected in an earlier observation.
+    pub(crate) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
+        decided!(decided_after_work(()));
+        decided!(policy.consume_retained_policy(self.data.policy));
+        match &self.data.parameter {
+            BezierAnalyticParallelPointParameter2::Bezier(_) => Classification::Decided(()),
+            BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) => {
+                parameter.data.authority.consume_policy(policy)
+            }
+            BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) => {
+                policy.consume_retained_policy(parameter.data.policy)
+            }
+        }
+    }
+
     /// The original source evaluation, without a replacement tangent frame,
     /// tangent displacement or translation. Only certified constructions can
     /// supply identities that will later be replayed under a strict policy.
     pub(crate) fn native_parallel_evaluation(&self) -> Option<(&BezierParallel2, CurveParameter2)> {
-        if !CurveContext::STRICT.accepts_retained_policy(self.data.policy)
+        if !self.consume_policy(&CurveContext::STRICT).is_decided()
             || self.data.frame_tangent.is_some()
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
@@ -32,7 +50,7 @@ impl BezierAnalyticParallelPoint2 {
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Option<crate::classify::LineSide>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
+        if !self.consume_policy(policy).is_decided() {
             return Ok(None);
         }
         let support = chord.retained_support();
@@ -48,8 +66,8 @@ impl BezierAnalyticParallelPoint2 {
             || start.data.frame_tangent != end.data.frame_tangent
             || start.data.translation_x != end.data.translation_x
             || start.data.translation_y != end.data.translation_y
-            || !policy.accepts_retained_policy(start.data.policy)
-            || !policy.accepts_retained_policy(end.data.policy)
+            || !start.consume_policy(policy).is_decided()
+            || !end.consume_policy(policy).is_decided()
         {
             #[cfg(test)]
             if std::env::var_os("HYPERCURVE_DEBUG_CHORD_PAIR_SIDES").is_some() {
@@ -450,7 +468,7 @@ impl BezierAnalyticParallelPoint2 {
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Option<crate::classify::LineSide>> {
-        if !policy.accepts_retained_policy(self.data.policy)
+        if !self.consume_policy(policy).is_decided()
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
         {
             return Ok(None);
@@ -526,7 +544,7 @@ impl BezierAnalyticParallelPoint2 {
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<bool> {
-        if !policy.accepts_retained_policy(self.data.policy)
+        if !self.consume_policy(policy).is_decided()
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_y.zero_status() != ZeroKnowledge::Zero
@@ -553,12 +571,15 @@ impl BezierAnalyticParallelPoint2 {
     /// Classifies this retained parameter's point against another chord using
     /// its unsquared incidence equation and local parameter evidence. Native
     /// field replay precedes deep independent interval refinement.
+    /// A terminal on-line decision requires an admitted finite source,
+    /// a regular displaced frame and an enclosure containing zero.
+    /// Missing evidence makes this optional proof decline.
     pub(in crate::bezier_offset) fn retained_parameter_oriented_side_to_chord(
         &self,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Option<crate::classify::LineSide>> {
-        if !policy.accepts_retained_policy(self.data.policy)
+        if !self.consume_policy(policy).is_decided()
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_y.zero_status() != ZeroKnowledge::Zero
@@ -746,24 +767,23 @@ impl BezierAnalyticParallelPoint2 {
         else {
             return Ok(None);
         };
-        let native_side = || -> CurveResult<Option<crate::classify::LineSide>> {
-            Ok(
-                match policy.strict_predicate_pass(|| {
-                    system.incidence_sign_at_recursive_parameter(parameter, policy)
-                })? {
-                    Classification::Decided(sign) => {
-                        Some(to_side(sign, "retained-recursive-incidence-sign"))
-                    }
-                    Classification::Uncertain(_) => None,
-                },
-            )
+        let native_side = || {
+            policy.strict_predicate_pass(|| {
+                system.incidence_sign_at_recursive_parameter(parameter, policy)
+            })
         };
-        let mut terminal_refined = false;
+        let mut terminal_overlap = false;
         let mut refined = parameter.clone();
         for refinement_steps in [0_usize, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if refinement_steps == 16 {
-                if let Some(side) = policy.bounded_exact_predicate_pass(native_side)? {
-                    return Ok(Some(side));
+                match classification_after_work(policy.bounded_exact_predicate_pass(native_side)?) {
+                    Classification::Decided(sign) => {
+                        return Ok(Some(to_side(sign, "retained-recursive-incidence-sign")));
+                    }
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(None);
+                    }
+                    Classification::Uncertain(_) => {}
                 }
                 if policy.has_bounded_exact_predicate_budget() {
                     return Ok(None);
@@ -772,27 +792,39 @@ impl BezierAnalyticParallelPoint2 {
             refined =
                 match policy.strict_predicate_pass(|| refined.refined(refinement_steps, policy))? {
                     Classification::Decided(parameter) => parameter,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(None);
+                    }
                     Classification::Uncertain(_) => continue,
                 };
-            terminal_refined |= refinement_steps == 512;
             let parameter_interval = RealInterval {
                 lower: refined.data.lower.clone(),
                 upper: refined.data.upper.clone(),
             };
             let coefficient_bits = refinement_steps.max(64).min(i32::MAX as usize) as i32;
-            let Some(sign) = system.oriented_incidence_interval_sign(
+            match system.oriented_incidence_interval_sign(
                 &parameter_interval,
                 refinement_steps,
                 -coefficient_bits,
-            ) else {
-                continue;
-            };
-            return Ok(Some(to_side(sign, "retained-monotone-incidence-interval")));
+            ) {
+                Classification::Decided(Some(sign)) => {
+                    return Ok(Some(to_side(sign, "retained-monotone-incidence-interval")));
+                }
+                Classification::Decided(None) => terminal_overlap = refinement_steps == 512,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(None);
+                }
+                Classification::Uncertain(_) => {}
+            }
         }
-        if let Some(side) = native_side()? {
-            return Ok(Some(side));
+        match classification_after_work(native_side()?) {
+            Classification::Decided(sign) => {
+                return Ok(Some(to_side(sign, "retained-recursive-incidence-sign")));
+            }
+            Classification::Uncertain(reason) if reason.is_resource_failure() => return Ok(None),
+            Classification::Uncertain(_) => {}
         }
-        if terminal_refined && policy.permits_approximate_512() {
+        if terminal_overlap && policy.permits_approximate_512() {
             policy.observe_approximate_512();
             return Ok(Some(crate::classify::LineSide::On));
         }
@@ -815,6 +847,11 @@ impl BezierAnalyticParallelPoint2 {
             || !policy.accepts_retained_policy(other.data.policy)
         {
             return None;
+        }
+        for point in [self, other] {
+            if let Classification::Uncertain(reason) = point.consume_policy(policy) {
+                return Some(Classification::Uncertain(reason));
+            }
         }
         let displacement = &other.data.tangent_distance - &self.data.tangent_distance;
         match real_sign(&displacement, &CurveContext::STRICT) {
@@ -862,6 +899,11 @@ impl BezierAnalyticParallelPoint2 {
         )
     }
 
+    /// Sign the chord's cross or dot product with the displacement from
+    /// this point to `other`. Both must use a common rational source
+    /// and frame at one recursive parameter. Try the contact identity for
+    /// a cross, then evaluate the hodograph against the support line.
+    /// Missing field joins or a vanishing displacement can leave no proof.
     pub(in crate::bezier_offset) fn shared_rational_tangent_relation_sign_to_chord(
         &self,
         other: &Self,
@@ -890,13 +932,7 @@ impl BezierAnalyticParallelPoint2 {
                 "retained rational tangent candidate shared={shared_frame} parameter={parameter} source={source}"
             );
         }
-        if !shared_frame
-            || self.data.parallel != other.data.parallel
-            || self.data.parameter != other.data.parameter
-            || self.data.frame_tangent != other.data.frame_tangent
-            || self.data.translation_x != other.data.translation_x
-            || self.data.translation_y != other.data.translation_y
-        {
+        if !shared_frame {
             return None;
         }
         let BezierAnalyticParallelPointParameter2::RecursiveProjective(parameter) =
@@ -907,6 +943,11 @@ impl BezierAnalyticParallelPoint2 {
         let BezierParallelSource2::Rational(source) = self.data.parallel.source() else {
             return None;
         };
+        for point in [self, other] {
+            if let Classification::Uncertain(reason) = point.consume_policy(policy) {
+                return Some(Ok(Classification::Uncertain(reason)));
+            }
+        }
         let displacement = &other.data.tangent_distance - &self.data.tangent_distance;
         let source_direction = match real_sign(&displacement, &CurveContext::STRICT) {
             Some(sign @ (RealSign::Negative | RealSign::Positive)) => sign,
@@ -1116,7 +1157,7 @@ impl BezierAnalyticParallelPoint2 {
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_y.zero_status() != ZeroKnowledge::Zero
-            || !policy.accepts_retained_policy(self.data.policy)
+            || !self.consume_policy(policy).is_decided()
         {
             return None;
         }
@@ -1212,6 +1253,9 @@ impl BezierAnalyticParallelPoint2 {
         })())
     }
 
+    /// Retain a Bézier source parameter on the specified parallel with no
+    /// additional shift. The caller selects the branch and parameter.
+    /// Coordinate evaluation checks the denominator and any required speed.
     pub(crate) fn new(
         parallel: BezierParallel2,
         parameter: BezierParameter2,
@@ -1225,6 +1269,8 @@ impl BezierAnalyticParallelPoint2 {
         )
     }
 
+    /// Retain the selected root over its base parameter without computing
+    /// a global eliminant. No tangent displacement or translation is added.
     pub(crate) fn new_selected_fiber(
         parallel: BezierParallel2,
         parameter: BezierAlgebraicSelectedFiberParameter2,
@@ -1258,6 +1304,10 @@ impl BezierAnalyticParallelPoint2 {
         )
     }
 
+    /// Attach an optional oriented frame for a one-sided source limit.
+    /// Keep the native Bézier, selected-fiber or recursive chart. Other
+    /// region parameters have no representation here. The caller certifies
+    /// the frame on the selected branch and the sign of the displacement.
     pub(in crate::bezier_offset) fn new_with_region_parameter_and_frame_tangent(
         parallel: BezierParallel2,
         parameter: &CurveParameter2,
@@ -1313,6 +1363,9 @@ impl BezierAnalyticParallelPoint2 {
         let BezierAnalyticParallelPointParameter2::Bezier(parameter) = &self.data.parameter else {
             return Ok(None);
         };
+        if let Classification::Uncertain(reason) = self.consume_policy(policy) {
+            return Ok(Some(Classification::Uncertain(reason)));
+        }
         let point = source.homogeneous_power_basis()?;
         let target = target.homogeneous_power_basis()?;
         let point_axis = match axis {
@@ -1388,6 +1441,9 @@ impl BezierAnalyticParallelPoint2 {
         )
     }
 
+    /// Start with the source differential and no world translation.
+    /// The supplied distance multiplies the unit tangent. Both caches
+    /// start empty and clones subsequently share their successful proofs.
     pub(in crate::bezier_offset) fn new_with_tangent_distance_parameter(
         parallel: BezierParallel2,
         parameter: BezierAnalyticParallelPointParameter2,
@@ -1409,6 +1465,9 @@ impl BezierAnalyticParallelPoint2 {
         }
     }
 
+    /// Borrow the reduced tangent at a selected branch limit, otherwise
+    /// request the source differential and propagate any construction error.
+    /// The components have increasing powers and are not normalized.
     pub(in crate::bezier_offset) fn frame_tangent_power_basis(
         &self,
     ) -> CurveResult<(&[Real], &[Real])> {
@@ -1487,6 +1546,8 @@ impl BezierAnalyticParallelPoint2 {
         {
             return Ok(Classification::Decided(None));
         }
+        decided!(self.consume_policy(policy), Ok);
+        decided!(end.consume_policy(policy), Ok);
         let displacement = &end.data.tangent_distance - &self.data.tangent_distance;
         let displacement_sign = match real_sign(&displacement, &CurveContext::STRICT) {
             Some(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
@@ -1767,6 +1828,9 @@ impl BezierAnalyticParallelPoint2 {
                     &policy.strict_counterpart(),
                 )? {
                     Classification::Decided(sign) => Some(sign),
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => None,
                 }
             }
@@ -1828,6 +1892,9 @@ impl BezierAnalyticParallelPoint2 {
                     }
                     Classification::Decided(RealSign::Zero) => {}
                     Classification::Uncertain(reason) => {
+                        if reason.is_resource_failure() {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         unresolved_component.get_or_insert(reason);
                     }
                 }
@@ -1970,17 +2037,14 @@ impl BezierAnalyticParallelPoint2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticProjectivePoint2>>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "an analytic-parallel point entered a recursive field under a different policy"
-                    .into(),
-            ));
-        }
+        policy.validate_retained_policy(self.data.policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let Some(point) = self.data.recursive_projective_point.get() {
             return Ok(Classification::Decided(Some(point.clone())));
         }
-        let result =
-            policy.strict_predicate_pass(|| self.compute_recursive_projective_point(policy))?;
+        let result = classification_after_work(
+            policy.strict_predicate_pass(|| self.compute_recursive_projective_point(policy))?,
+        );
         if let Classification::Decided(Some(point)) = result {
             // Clones and concurrent queries must reuse the same selected
             // field, not merely reconstruct equivalent coefficient towers.
@@ -1994,6 +2058,11 @@ impl BezierAnalyticParallelPoint2 {
         Ok(result)
     }
 
+    /// Build the cold projective witness under the caller's strict pass.
+    /// Prefer a local parameter field. A bounded pass can reuse a projection
+    /// but declines a new global promotion. Constant frames translate directly.
+    /// A varying displaced frame needs positive speed. An unavailable field
+    /// can leave the point without this optional representation.
     pub(in crate::bezier_offset) fn compute_recursive_projective_point(
         &self,
         policy: &CurveContext,
@@ -2005,8 +2074,14 @@ impl BezierAnalyticParallelPoint2 {
                 // Keep the local field's correlations even when another query
                 // has also cached a higher-degree native projection.
                 if let Some(parameter) = parameter.recursive_projective_parameter(policy)?
-                    && let Ok(Classification::Decided(Some(point))) =
-                        self.recursive_projective_point_from_recursive_parameter(&parameter, policy)
+                    && let Some(Some(point)) = decided!(
+                        optional_coordinate_proof(
+                            self.recursive_projective_point_from_recursive_parameter(
+                                &parameter, policy
+                            )
+                        ),
+                        Ok
+                    )
                 {
                     return Ok(Classification::Decided(Some(point)));
                 }
@@ -2154,9 +2229,14 @@ impl BezierAnalyticParallelPoint2 {
         Ok(Classification::Decided(Some(point)))
     }
 
+    /// Test whether two live handles refer to the same definition and caches.
+    /// Different allocations can still represent the same geometric point.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
+
+    /// Identify a shared definition for the lifetime of the replay walk.
+    /// The caller keeps its handle alive. The address has no serialized meaning.
     pub(crate) fn replay_storage_key(&self) -> *const () {
         Arc::as_ptr(&self.data).cast()
     }
@@ -2217,6 +2297,11 @@ impl BezierAnalyticParallelPoint2 {
             return Ok(None);
         }
 
+        for point in [self, other] {
+            if let Classification::Uncertain(reason) = point.consume_policy(policy) {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        }
         let source = self.data.parallel.source_power_basis()?;
         let unit_weight = [Real::one()];
         let weight = source.weight.unwrap_or(&unit_weight);
@@ -2289,11 +2374,8 @@ impl BezierAnalyticParallelPoint2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<CurvePoint2>>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "analytic-parallel point entered a predicate under a different policy".into(),
-            ));
-        }
+        policy.validate_retained_policy(self.data.policy)?;
+        decided!(self.consume_policy(policy), Ok);
         // A zero-displacement image already has a one-field authority.
         // Warming an optional scalar view must not replace that relation in
         // later predicates that can prove more with the original root.
@@ -2312,8 +2394,10 @@ impl BezierAnalyticParallelPoint2 {
                 &source, parameter, policy,
             )? {
                 Classification::Decided(point) => return Ok(Classification::Decided(Some(point))),
-                Classification::Uncertain(UncertaintyReason::Boundary) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                Classification::Uncertain(reason)
+                    if reason == UncertaintyReason::Boundary || reason.is_resource_failure() =>
+                {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(_) => {}
             }
@@ -2336,12 +2420,8 @@ impl BezierAnalyticParallelPoint2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "analytic-parallel point entered a represented predicate under a different policy"
-                    .into(),
-            ));
-        }
+        policy.validate_retained_policy(self.data.policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if matches!(
             &self.data.parameter,
             BezierAnalyticParallelPointParameter2::RecursiveProjective(_)
@@ -2359,22 +2439,31 @@ impl BezierAnalyticParallelPoint2 {
         let weight = source.weight.unwrap_or(&unit);
         let zero_frame = self.data.parallel.distance().zero_status() == ZeroKnowledge::Zero
             && self.data.tangent_distance.zero_status() == ZeroKnowledge::Zero;
+        let coordinates =
+            |x: Classification<AlgebraicRootRepresentation>,
+             y: Classification<AlgebraicRootRepresentation>| match (x, y) {
+                (Classification::Decided(x), Classification::Decided(y)) => {
+                    Classification::Decided([x, y])
+                }
+                (Classification::Uncertain(reason), _) if reason.is_resource_failure() => {
+                    Classification::Uncertain(reason)
+                }
+                (_, Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                    Classification::Uncertain(reason)
+                }
+                (Classification::Uncertain(UncertaintyReason::Unsupported), _)
+                | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
+                    Classification::Uncertain(UncertaintyReason::Unsupported)
+                }
+                _ => Classification::Uncertain(UncertaintyReason::Predicate),
+            };
         let translated_coordinates =
             |x: AlgebraicRootRepresentation, y: AlgebraicRootRepresentation| {
                 let x =
                     represented_affine_coordinate(&[(&x, &Real::one())], &self.data.translation_x);
                 let y =
                     represented_affine_coordinate(&[(&y, &Real::one())], &self.data.translation_y);
-                match (x, y) {
-                    (Classification::Decided(x), Classification::Decided(y)) => {
-                        Classification::Decided([x, y])
-                    }
-                    (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-                    | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                        Classification::Uncertain(UncertaintyReason::Unsupported)
-                    }
-                    _ => Classification::Uncertain(UncertaintyReason::Predicate),
-                }
+                coordinates(x, y)
             };
         if let BezierAnalyticParallelPointParameter2::SelectedFiber(parameter) =
             &self.data.parameter
@@ -2391,6 +2480,9 @@ impl BezierAnalyticParallelPoint2 {
                 Classification::Decided(RealSign::Zero) => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => false,
             };
             if denominator_nonzero {
@@ -2398,24 +2490,18 @@ impl BezierAnalyticParallelPoint2 {
                                         y_numerator: &[Real],
                                         denominator: &[Real]|
                  -> CurveResult<
-                    Option<[AlgebraicRootRepresentation; 2]>,
+                    Classification<Option<[AlgebraicRootRepresentation; 2]>>,
                 > {
-                    let x = parameter.represented_retained_field_rational_value(
-                        x_numerator,
-                        denominator,
-                        policy,
-                    )?;
-                    let y = parameter.represented_retained_field_rational_value(
-                        y_numerator,
-                        denominator,
-                        policy,
-                    )?;
-                    Ok(match (x, y) {
-                        (Classification::Decided(Some(x)), Classification::Decided(Some(y))) => {
-                            Some([x, y])
-                        }
-                        _ => None,
-                    })
+                    let image = |numerator| {
+                        parameter.represented_retained_field_rational_value(
+                            numerator,
+                            denominator,
+                            policy,
+                        )
+                    };
+                    let x = decided!(optional_specialization(image(x_numerator)?), Ok);
+                    let y = decided!(optional_specialization(image(y_numerator)?), Ok);
+                    Ok(Classification::Decided(x.zip(y).map(|(x, y)| [x, y])))
                 };
                 let translated_x = polynomial_add(
                     source.x_numerator,
@@ -2427,7 +2513,7 @@ impl BezierAnalyticParallelPoint2 {
                 );
                 if zero_frame {
                     if let Some(coordinates) =
-                        represented_pair(&translated_x, &translated_y, weight)?
+                        decided!(represented_pair(&translated_x, &translated_y, weight)?, Ok)
                     {
                         return Ok(Classification::Decided(coordinates));
                     }
@@ -2452,6 +2538,9 @@ impl BezierAnalyticParallelPoint2 {
                                 "analytic point frame had negative squared speed".into(),
                             ));
                         }
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         Classification::Uncertain(_) => false,
                     };
                     if speed_positive {
@@ -2466,7 +2555,7 @@ impl BezierAnalyticParallelPoint2 {
                         let speed = policy.strict_predicate_pass(|| {
                             polynomial_square_root(&speed_squared, policy)
                         })?;
-                        if let Classification::Decided(Some(speed)) = speed {
+                        if let Some(speed) = decided!(optional_specialization(speed), Ok) {
                             let speed_predicate = bivariate_outer_product(&[Real::one()], &speed);
                             let speed = match policy.strict_predicate_pass(|| {
                                 parameter.predicate_sign(&speed_predicate, policy)
@@ -2480,6 +2569,11 @@ impl BezierAnalyticParallelPoint2 {
                                         UncertaintyReason::Boundary,
                                     ));
                                 }
+                                Classification::Uncertain(reason)
+                                    if reason.is_resource_failure() =>
+                                {
+                                    return Ok(Classification::Uncertain(reason));
+                                }
                                 Classification::Uncertain(_) => None,
                             };
                             if let Some(speed) = speed {
@@ -2492,9 +2586,10 @@ impl BezierAnalyticParallelPoint2 {
                                     &polynomial_multiply(&translated_y, &speed),
                                     &polynomial_multiply(weight, &frame_y),
                                 );
-                                if let Some(coordinates) =
-                                    represented_pair(&numerator_x, &numerator_y, &denominator)?
-                                {
+                                if let Some(coordinates) = decided!(
+                                    represented_pair(&numerator_x, &numerator_y, &denominator)?,
+                                    Ok
+                                ) {
                                     return Ok(Classification::Decided(coordinates));
                                 }
                             }
@@ -2532,32 +2627,37 @@ impl BezierAnalyticParallelPoint2 {
                             let mut represented_x = None;
                             let mut represented_y = None;
                             for refinement_steps in [8, 16, 32, 64, 128, 256, 512] {
-                                let Classification::Decided(bounds) =
-                                    policy.strict_predicate_pass(|| {
+                                let Some(bounds) = decided!(
+                                    optional_predicate(policy.strict_predicate_pass(|| {
                                         self.conservative_bounds_refined(refinement_steps, policy)
-                                    })
-                                else {
+                                    })),
+                                    Ok
+                                ) else {
                                     continue;
                                 };
                                 if represented_x.is_none()
-                                    && let Classification::Decided(value) =
-                                        represented_univariate_coordinate(
+                                    && let Some(value) = decided!(
+                                        optional_predicate(represented_univariate_coordinate(
                                             &x_coefficients,
                                             bounds.min().x(),
                                             bounds.max().x(),
                                             &provenance,
-                                        )
+                                        )),
+                                        Ok
+                                    )
                                 {
                                     represented_x = Some(value);
                                 }
                                 if represented_y.is_none()
-                                    && let Classification::Decided(value) =
-                                        represented_univariate_coordinate(
+                                    && let Some(value) = decided!(
+                                        optional_predicate(represented_univariate_coordinate(
                                             &y_coefficients,
                                             bounds.min().y(),
                                             bounds.max().y(),
                                             &provenance,
-                                        )
+                                        )),
+                                        Ok
+                                    )
                                 {
                                     represented_y = Some(value);
                                 }
@@ -2710,18 +2810,13 @@ impl BezierAnalyticParallelPoint2 {
             ],
             &self.data.translation_y,
         );
-        Ok(match (x, y) {
-            (Classification::Decided(x), Classification::Decided(y)) => {
-                Classification::Decided([x, y])
-            }
-            (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-            | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                Classification::Uncertain(UncertaintyReason::Unsupported)
-            }
-            _ => Classification::Uncertain(UncertaintyReason::Predicate),
-        })
+        Ok(coordinates(x, y))
     }
 
+    /// Reuse exact scalar witnesses from a warm projective point or
+    /// evaluate a scalar source parameter directly. A zero displacement
+    /// needs no unit frame. An unresolved nonzero shift at a stationary
+    /// parameter reports a boundary. A missing scalar view returns `None`.
     pub(crate) fn represented_point(
         &self,
         policy: &CurveContext,
@@ -2729,6 +2824,7 @@ impl BezierAnalyticParallelPoint2 {
         if !policy.accepts_retained_policy(self.data.policy) {
             return Ok(Classification::Decided(None));
         }
+        decided!(self.consume_policy(policy), Ok);
         if let Some(point) =
             self.data.recursive_projective_point.get().and_then(
                 BezierRecursiveQuadraticProjectivePoint2::exact_point_with_retained_witnesses,
@@ -2779,17 +2875,16 @@ impl BezierAnalyticParallelPoint2 {
         ))))
     }
 
+    /// Add a world-space shift without changing the selected root or frame.
+    /// Preserve the construction policy across observations and discard
+    /// both coordinate caches because their values refer to the old point.
     pub(in crate::bezier_offset) fn translated(
         &self,
         delta_x: &Real,
         delta_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "analytic-parallel point was translated under a different predicate policy".into(),
-            ));
-        }
+        policy.validate_retained_policy(self.data.policy)?;
         Ok(Self {
             data: Arc::new(BezierAnalyticParallelPointData2 {
                 parallel: self.data.parallel.clone(),
@@ -2798,21 +2893,22 @@ impl BezierAnalyticParallelPoint2 {
                 tangent_distance: self.data.tangent_distance.clone(),
                 translation_x: &self.data.translation_x + delta_x,
                 translation_y: &self.data.translation_y + delta_y,
-                policy: policy.retained_object_policy(),
+                policy: policy.retained_object_policy_with_dependencies([self.data.policy]),
                 bounds_cache: Mutex::new(None),
                 recursive_projective_point: OnceLock::new(),
             }),
         })
     }
 
+    /// Enclose the displaced point at the requested parameter refinement.
+    /// A box computed with the same policy at equal or greater depth may
+    /// answer directly. Only a completed enclosure can replace the cache.
     pub(crate) fn conservative_bounds_refined(
         &self,
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> Classification<Aabb2> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
+        decided!(self.consume_policy(policy));
         if let Ok(cache) = self.data.bounds_cache.lock()
             && let Some((cached_policy, cached_steps, bounds)) = cache.as_ref()
             && cached_policy == policy
@@ -2842,10 +2938,8 @@ impl BezierAnalyticParallelPoint2 {
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> Classification<Aabb2> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
-        match &self.data.parameter {
+        decided!(self.consume_policy(policy));
+        classification_after_work(match &self.data.parameter {
             BezierAnalyticParallelPointParameter2::Bezier(parameter) => {
                 let parameter = parameter
                     .clone()
@@ -2903,15 +2997,19 @@ impl BezierAnalyticParallelPoint2 {
                     &self.data.translation_y,
                 )
             }
-        }
+        })
     }
 
+    /// Compare a single coordinate with a scalar. Try bounded enclosures,
+    /// then an exact source residual and finally deeper enclosures. Only a
+    /// permitted terminal comparison can qualify an unresolved overlap.
     pub(in crate::bezier_offset) fn axis_coordinate_order_to_real(
         &self,
         axis: Axis2,
         value: &Real,
         policy: &CurveContext,
     ) -> Classification<std::cmp::Ordering> {
+        decided!(self.consume_policy(policy));
         let bounded = policy.bounded_exact_predicate_pass(|| {
             retained_bounds_axis_order_to_real(
                 |steps| self.conservative_bounds_refined(steps, policy),
@@ -2920,12 +3018,12 @@ impl BezierAnalyticParallelPoint2 {
                 policy,
             )
         });
-        if matches!(bounded, Classification::Decided(_)) {
+        if bounded.is_decided() || bounded.is_resource_failure() {
             return bounded;
         }
-        if let Ok(Classification::Decided(sign)) =
+        if let Some(sign) = decided!(optional_coordinate_proof(
             policy.strict_predicate_pass(|| self.axis_residual_sign(axis, value, policy))
-        {
+        )) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -2970,6 +3068,8 @@ impl BezierAnalyticParallelPoint2 {
         let Some(authority) = parameter.polynomial_authority() else {
             return Ok(Classification::Decided(None));
         };
+        decided!(self.consume_policy(policy), Ok);
+        decided!(other.validate_image(policy)?, Ok);
         // Only import the older point. Requiring a common field containing
         // the query's Cartesian image would first forget the very local
         // root/coefficient relation this predicate is meant to preserve.
@@ -3047,6 +3147,9 @@ impl BezierAnalyticParallelPoint2 {
             }))
     }
 
+    /// Evaluate a power-basis sign in the retained parameter chart.
+    /// Use the selected fiber as the second variable or replay the recursive
+    /// root's own predicate. No coordinate or speed root is needed.
     pub(in crate::bezier_offset) fn parameter_polynomial_sign(
         &self,
         polynomial: &[Real],
@@ -3089,11 +3192,8 @@ impl BezierAnalyticParallelPoint2 {
         value: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "analytic-parallel axis predicate crossed retained policies".into(),
-            ));
-        }
+        policy.validate_retained_policy(self.data.policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let source = self.data.parallel.source_power_basis()?;
         let unit_weight = [Real::one()];
         let weight = source.weight.unwrap_or(&unit_weight);
@@ -3190,12 +3290,8 @@ impl BezierAnalyticParallelPoint2 {
         radius_squared: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "analytic-parallel point entered a circle predicate under a different policy"
-                    .into(),
-            ));
-        }
+        policy.validate_retained_policy(self.data.policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let source = self.data.parallel.source_power_basis()?;
         let unit_weight = [Real::one()];
         let weight = source.weight.unwrap_or(&unit_weight);
@@ -3300,7 +3396,7 @@ impl BezierAnalyticParallelPoint2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Option<bool>> {
-        if !policy.accepts_retained_policy(self.data.policy)
+        if !self.consume_policy(policy).is_decided()
             || self.data.parallel.distance().zero_status() != ZeroKnowledge::Zero
             || self.data.tangent_distance.zero_status() != ZeroKnowledge::Zero
         {
@@ -3385,6 +3481,8 @@ impl BezierAnalyticParallelPoint2 {
         {
             return Ok(Classification::Decided(None));
         }
+        decided!(self.consume_policy(policy), Ok);
+        decided!(other.consume_policy(policy), Ok);
         policy.strict_predicate_pass(|| {
             if self.data.parameter != other.data.parameter {
                 match self
@@ -3449,18 +3547,30 @@ impl BezierAnalyticParallelPoint2 {
         })
     }
 
+    /// Compare the represented position using identity, a common parameter
+    /// and unit frame, or exact similarity transport before importing a joint
+    /// field. If none decides, use the retained point refinement protocol.
+    /// A resource refusal ends the search.
     pub(crate) fn same_point_evidence(
         &self,
         other: &CurvePoint2,
         policy: &CurveContext,
     ) -> Classification<bool> {
+        decided!(self.consume_policy(policy));
+        match other.validate_image(policy) {
+            Ok(valid) => decided!(valid),
+            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                return Classification::Uncertain(reason);
+            }
+            Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
+        }
         if let CurvePoint2(CurvePointData2::AnalyticParallel(other)) = other {
             if self == other {
                 return Classification::Decided(true);
             }
-            if let Ok(Classification::Decided(Some(equal))) =
+            if let Some(Some(equal)) = decided!(optional_coordinate_proof(
                 self.shared_parameter_point_equality(other, policy)
-            {
+            )) {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -3502,9 +3612,9 @@ impl BezierAnalyticParallelPoint2 {
         // and its positive-speed frame in the shared field; independently
         // materialized coordinates are only a later fallback.
         let retained = CurvePoint2::from(self.clone());
-        if let Ok(Classification::Decided(Some(equal))) =
+        if let Some(Some(equal)) = decided!(optional_coordinate_proof(
             recursive_projective_point_evidence_equality(&retained, other, policy)
-        {
+        )) {
             return Classification::Decided(equal);
         }
         retained_point_evidence_equality_by_refinement(&retained, other, policy)
