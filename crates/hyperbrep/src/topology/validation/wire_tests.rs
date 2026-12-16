@@ -282,18 +282,11 @@ fn split_circular_segment_area_survives_irrational_similarities() {
     replay_area(&final_model, &(expected * q(2, 1_000_000)));
 }
 
-/// A positive difference of exponentials whose sign requires more precision
-/// than the default strict comparison supplies.
-fn small_positive_height() -> Real {
-    let tiny: Real = "1e-2000".parse().unwrap();
-    (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + &tiny).exp().unwrap()
-}
-
 /// A thin quadratic lens has two distinct branches. An unresolved planar pair
 /// must preserve the failure to certify them instead of reporting a crossing.
 #[test]
 fn undecided_wire_simplicity_retains_its_pair_blocker() {
-    let height = small_positive_height();
+    let height = unresolved_positive_difference();
     let lens = |h| {
         vec![
             Curve3::line(point(0, 0), point(2, 0)).unwrap(),
@@ -351,7 +344,7 @@ fn undecided_wire_simplicity_retains_its_pair_blocker() {
 /// Query the actual staged wires, retaining incomplete intersection evidence.
 #[test]
 fn undecided_nesting_retains_its_pair_blocker() {
-    let height = small_positive_height();
+    let height = unresolved_positive_difference();
     let mut builder = ArenaModelBuilder::new();
     let plane = Surface::plane(point(0, 0), Vector3::x(), Vector3::y()).unwrap();
     let corners = [point(0, 0), point(4, 0), point(4, 4), point(0, 4)];

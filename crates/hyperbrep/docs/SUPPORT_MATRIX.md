@@ -219,6 +219,15 @@ authority. This is partial solver-work accounting: scalar precision, complete
 geometry work, memory, deadlines, cancellation and worker allocations are not
 covered. See the [operation-scope contract](ARCHITECTURE.md#operation-scopes).
 
+During [edge admission](../../../docs/research/rustdoc-audit.md#edge-and-chart-diagnostics-15-december-2026), a refused endpoint
+comparison reaches the builder as a geometry error. The enclosing
+budget receipt distinguishes cancellation from denied refinement.
+A represented vertex can still supply an inverse proof after ordinary
+uncertainty. Normalizing a rational Bézier image to a single bilinear
+NURBS span preserves a blocked homogeneous endpoint projection.
+This check uses the existing scalar sign evidence and can succeed
+after refinement.
+
 ## Planar polynomial branch prerequisite
 
 Hypercurve consumes complete admitted rational bivariate zero-set graphs as

@@ -17,6 +17,70 @@ fn exact(actual: Real, expected: Real) {
     );
 }
 
+/// A spatial key comparison can refuse solver work even though the caller
+/// supplied a deterministic insertion order. Only ordinary predicate
+/// uncertainty may fall back to that order for these keys.
+#[test]
+fn trace_order_preserves_a_refused_coordinate_comparison() {
+    let plane = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    let trace = |source_index, origin| {
+        let exact_key = Curve3::translation(origin, Vector3::y()).unwrap();
+        OrderedSurfaceCurveTrace {
+            source_index,
+            intersection: SurfaceIntersectionCurve::on_plane(exact_key.clone(), &plane).unwrap(),
+            exact_key,
+        }
+    };
+    // The abscissa is the unique unit root of 32t⁵ − 2t − 1.
+    let selected = |y| {
+        let roots = hypercurve::BezierParameterPolynomial::try_new_power_basis(
+            [-1, -2, 0, 0, 0, 32].map(Real::from).to_vec(),
+        )
+        .unwrap()
+        .isolate_unit_interval_roots()
+        .unwrap();
+        assert_eq!(roots.len(), 1);
+        let t = Parameter::from_curve(&roots[0].clone().into()).unwrap();
+        Curve3::line(point(0, y, 0), point(1, y, 0))
+            .unwrap()
+            .point_at(&t)
+            .unwrap()
+    };
+    let left = trace(1, selected(0));
+    let right = trace(0, selected(2));
+    let mut observed = None;
+    let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO)
+        .evaluate(|| observed = Some(compare_ordered_surface_curve_traces(&left, &right)));
+    assert_eq!(
+        denied.result.unwrap_err().kind(),
+        crate::WorkKind::RootRefinement
+    );
+    assert!(
+        matches!(observed, Some(Err(GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(b))))
+        if b.reason() == hypercurve::UncertaintyReason::BudgetExhausted)
+    );
+    assert_eq!(
+        compare_ordered_surface_curve_traces(&left, &right),
+        Ok(Ordering::Less)
+    );
+
+    let delta = unresolved_positive_difference();
+    let left = trace(1, Point3::origin().into());
+    let right = trace(0, Point3::new(delta.clone(), 2.into(), 0.into()).into());
+    assert_eq!(
+        compare_ordered_surface_curve_traces(&left, &right),
+        Ok(Ordering::Greater)
+    );
+    assert_eq!(
+        delta.refine_sign_until(-8192),
+        Some(hyperreal::RealSign::Positive)
+    );
+    assert_eq!(
+        compare_ordered_surface_curve_traces(&left, &right),
+        Ok(Ordering::Less)
+    );
+}
+
 /// Discard whole-solid proofs in a private copy to exercise fresh
 /// admission with the same endpoint and boundary-image evidence.
 fn append_admitted(model: &ArenaModel, builder: &mut ArenaModelBuilder) -> Vec<SolidId> {

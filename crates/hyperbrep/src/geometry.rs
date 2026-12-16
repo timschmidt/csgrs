@@ -2084,7 +2084,10 @@ pub enum SurfaceParameterDomain {
     /// Every real parameter is accepted.
     Unbounded,
     /// A finite closed exact interval.
-    Closed(ParameterRange),
+    Closed(
+        /// Inclusive bounds in this axis’s native parameter, including selected endpoints.
+        ParameterRange,
+    ),
     /// A periodic parameter with canonical start and positive period.
     Periodic {
         /// Canonical period start.
@@ -2102,7 +2105,9 @@ pub enum SurfaceParameterDomain {
 /// Canonical two-dimensional parameter domain of a surface.
 #[derive(Clone, Debug)]
 pub struct SurfaceDomain {
+    /// Admissible first coordinates of the authored chart.
     u: SurfaceParameterDomain,
+    /// Admissible second coordinates of the authored chart.
     v: SurfaceParameterDomain,
 }
 
@@ -2121,7 +2126,9 @@ impl SurfaceDomain {
 /// First partial derivatives of a parametric surface.
 #[derive(Clone, Debug)]
 pub struct SurfacePartials {
+    /// Spatial derivative with v held fixed, including any selected source relation.
     u: GeometricVector3,
+    /// Spatial derivative with u held fixed. Its order after u fixes the normal orientation.
     v: GeometricVector3,
 }
 
@@ -2131,12 +2138,21 @@ pub enum CurveSurfaceIntersection {
     /// The finite curve does not meet the surface.
     None,
     /// The finite curve meets the surface at isolated exact points.
-    Points(Vec<CurveSurfacePoint>),
+    Points(
+        /// Each contact pairs the spatial image with its curve parameter and root classification.
+        Vec<CurveSurfacePoint>,
+    ),
     /// A finite exact subinterval of the curve belongs to the surface.
-    Overlap(crate::ParameterRange),
+    Overlap(
+        /// Closed range in the original curve chart on which every point belongs to the surface.
+        crate::ParameterRange,
+    ),
     /// Multiple coincident ranges, or isolated points together with ranges.
     /// Points contained in an overlap closure are omitted from the point list.
-    Components(CurveSurfaceComponents),
+    Components(
+        /// Disjoint overlap ranges and the isolated contacts that remain outside them.
+        CurveSurfaceComponents,
+    ),
     /// The entire finite curve belongs to the surface.
     Contained,
 }
@@ -2155,7 +2171,9 @@ pub struct CurveSurfacePoint {
 /// Complete isolated and coincident components in the spatial curve's chart.
 #[derive(Clone, Debug)]
 pub struct CurveSurfaceComponents {
+    /// Isolated contacts after removing points covered by closed overlaps.
     points: Vec<CurveSurfacePoint>,
+    /// Maximal disjoint intervals of coincidence in the curve parameter.
     overlaps: Vec<crate::ParameterRange>,
 }
 
@@ -2198,52 +2216,94 @@ pub enum SurfaceSurfaceIntersection {
     Coincident,
     /// The intersection is the complete bounded domain of one surface,
     /// exactly contained in the other surface's carrier.
-    ContainedSurface(SurfaceIntersectionOperand),
-    /// The surfaces touch at one exact point.
-    Point(Box<GeometricPoint3>),
+    ContainedSurface(
+        /// Operand whose full domain supplies the common patch.
+        SurfaceIntersectionOperand,
+    ),
+    /// The surfaces share a single isolated point.
+    Point(
+        /// Spatial solution, retaining the generating parameter if selected.
+        Box<GeometricPoint3>,
+    ),
     /// The surfaces meet at multiple isolated exact points.
-    Points(Vec<GeometricPoint3>),
-    /// Two planes meet in an unbounded exact line.
-    Line(Box<SurfaceIntersectionLine>),
+    Points(
+        /// Distinct isolated images with their exact point representations.
+        Vec<GeometricPoint3>,
+    ),
+    /// The surfaces share a single unbounded straight line.
+    Line(
+        /// An anchor and direction spanning the common line for all real parameters.
+        Box<SurfaceIntersectionLine>,
+    ),
     /// The surfaces meet in multiple unbounded exact lines.
-    Lines(Vec<SurfaceIntersectionLine>),
+    Lines(
+        /// Independent line descriptions, each with its own spatial anchor and direction.
+        Vec<SurfaceIntersectionLine>,
+    ),
     /// The surfaces meet in one exact lower-bounded ray.
-    Ray(Box<SurfaceIntersectionRay>),
+    Ray(
+        /// The spatial half-line and its two affine chart images share one lower bound.
+        Box<SurfaceIntersectionRay>,
+    ),
     /// The surfaces meet in multiple exact lower-bounded rays.
-    Rays(Vec<SurfaceIntersectionRay>),
+    Rays(
+        /// Each generator retains its direction and both operand charts, even at a shared apex.
+        Vec<SurfaceIntersectionRay>,
+    ),
     /// The surfaces meet in one exact full circle.
-    Circle(Curve3),
+    Circle(
+        /// Circular spatial carrier traversing a complete turn.
+        Curve3,
+    ),
     /// The surfaces meet in multiple exact full circles.
-    Circles(Vec<Curve3>),
+    Circles(
+        /// Full spatial circles, each retaining its own frame and radius.
+        Vec<Curve3>,
+    ),
     /// The surfaces meet in one exact full noncircular ellipse.
-    Ellipse(Curve3),
-    /// Two finite carriers meet in one exact curve with retained parameter
-    /// images on both surfaces.
-    Curve(Box<SurfaceIntersectionCurve>),
-    /// Two finite carriers meet in exact branches with retained parameter
-    /// images on both surfaces. Branches may share singular or event endpoints.
-    Curves(Vec<SurfaceIntersectionCurve>),
-    /// The surfaces meet in exact components of more than one dimension.
-    Components(Box<SurfaceIntersectionComponents>),
+    Ellipse(
+        /// Closed spatial carrier with both semi-axis vectors and a full angular sweep.
+        Curve3,
+    ),
+    /// One finite spatial branch with a chart record for each operand.
+    /// Either chart may be unavailable, for example after internal atlas conversion.
+    Curve(
+        /// The spatial curve owns the common parameter used to evaluate available charts.
+        Box<SurfaceIntersectionCurve>,
+    ),
+    /// Multiple finite branches with per-operand chart availability.
+    /// Branches may share singular or event endpoints.
+    Curves(
+        /// Each trace retains its own domain, operand evidence and any endpoint contacts.
+        Vec<SurfaceIntersectionCurve>,
+    ),
+    /// The result mixes isolated points or different forms of curve evidence.
+    Components(
+        /// Isolated points, bare spatial curves and traces grouped by the evidence they carry.
+        Box<SurfaceIntersectionComponents>,
+    ),
 }
 
-/// Exact mixed-dimensional components of one surface/surface intersection.
+/// Exact components of a surface intersection with multiple kinds of evidence.
 ///
-/// Spatial curves appear in `curves` when an exact parameter image on both
-/// authored carriers is unavailable. Curves in `surface_curves` retain both
-/// exact pcurves. At least two of the three collections are nonempty in
+/// Spatial branches in `curves` have no attached chart records. Branches in
+/// `surface_curves` track each chart separately. An unavailable mapping fails
+/// explicitly on evaluation. At least two of the three collections are nonempty in
 /// relations produced by [`Surface::intersect_surface`].
 #[derive(Clone, Debug)]
 pub struct SurfaceIntersectionComponents {
+    /// Isolated spatial solutions, including points without scalar coordinates.
     points: Vec<GeometricPoint3>,
+    /// Spatial branches stored without surface parameter maps.
     curves: Vec<Curve3>,
+    /// Branches with per-operand chart records and image evidence.
     surface_curves: Vec<SurfaceIntersectionCurve>,
 }
 
 impl SurfaceSurfaceIntersection {
-    /// Whether some curve component carries no exact pcurve on either
-    /// operand, such as a piece sectioned through an internal exact atlas.
-    /// Face-trimming consumers need operand pcurves and cannot use it.
+    /// Detect a retained trace with neither operand image certified, as
+    /// produced by internal atlas sectioning. Face trimming rejects these
+    /// traces. Spatial curves without chart records bypass this check.
     pub(crate) fn has_curve_without_operand_pcurves(&self) -> bool {
         let unavailable =
             |curve: &SurfaceIntersectionCurve| curve.image_certificates == [false, false];
@@ -2257,6 +2317,7 @@ impl SurfaceSurfaceIntersection {
 }
 
 impl SurfaceIntersectionComponents {
+    /// Group already classified components. Debug builds require at least two nonempty collections.
     pub(crate) fn new(
         points: Vec<GeometricPoint3>,
         curves: Vec<Curve3>,
@@ -2285,11 +2346,12 @@ impl SurfaceIntersectionComponents {
         &self.curves
     }
 
-    /// Returns exact curve components with pcurves on both surfaces.
+    /// Returns branches with per-operand chart records, including unavailable mappings.
     pub fn surface_curves(&self) -> &[SurfaceIntersectionCurve] {
         &self.surface_curves
     }
 
+    /// Exchange operand evidence on each trace without reordering the components.
     fn swapped(mut self) -> Self {
         self.surface_curves = self
             .surface_curves
@@ -2330,14 +2392,20 @@ pub struct SurfaceIntersectionCurve {
 /// instead of re-solving incidence from independently formed coordinates.
 #[derive(Clone, Debug)]
 pub(crate) struct SurfaceIntersectionBoundaryContact {
+    /// Spatial carrier of the contacted boundary edge before any subsequent split.
     curve: Curve3,
+    /// Canonical preimage on the boundary carrier, used to test current edge trims.
     parameter: Parameter,
+    /// Original edge parameter available for reuse across affine edge uses.
     affine_parameter: Option<Parameter>,
+    /// Exact contact in the face chart for splitting the matching pcurve.
     pcurve_point: hypercurve::CurvePoint2,
+    /// Shared spatial image from which a split vertex can be staged.
     spatial_point: GeometricPoint3,
 }
 
 impl SurfaceIntersectionBoundaryContact {
+    /// Bundle the caller’s incidence evidence without projecting or comparing the points again.
     pub(crate) fn new(
         curve: Curve3,
         parameter: Parameter,
@@ -2354,10 +2422,12 @@ impl SurfaceIntersectionBoundaryContact {
         }
     }
 
+    /// Borrow the carrier used to identify candidate edges after a split.
     pub(crate) const fn curve(&self) -> &Curve3 {
         &self.curve
     }
 
+    /// Borrow the edge parameter against which current trims are checked.
     pub(crate) const fn parameter(&self) -> &Parameter {
         &self.parameter
     }
@@ -2369,18 +2439,24 @@ impl SurfaceIntersectionBoundaryContact {
         self.affine_parameter.as_ref()
     }
 
+    /// Borrow the face coordinates for the incident edge use.
     pub(crate) const fn pcurve_point(&self) -> &hypercurve::CurvePoint2 {
         &self.pcurve_point
     }
 
+    /// Borrow the vertex image, preserving any selected parameter evidence.
     pub(crate) const fn spatial_point(&self) -> &GeometricPoint3 {
         &self.spatial_point
     }
 }
 
+/// Boundary incidences for one operand, grouped by trace traversal.
+/// Several edges may meet at an endpoint. Empty lists carry no incidence proof.
 #[derive(Clone, Debug, Default)]
 struct SurfaceIntersectionBoundaryContacts {
+    /// Candidate owners at the first point of the current traversal.
     start: Vec<SurfaceIntersectionBoundaryContact>,
+    /// Candidate owners at the last point of the current traversal.
     end: Vec<SurfaceIntersectionBoundaryContact>,
 }
 
@@ -2394,6 +2470,7 @@ pub enum SurfaceIntersectionOperand {
 }
 
 impl SurfaceIntersectionOperand {
+    /// Track the same surface after reversing the order of the query operands.
     const fn swapped(self) -> Self {
         match self {
             Self::First => Self::Second,
@@ -2405,16 +2482,22 @@ impl SurfaceIntersectionOperand {
 /// Exact surface-parameter image of a retained intersection curve.
 #[derive(Clone, Debug)]
 pub struct SurfaceIntersectionPcurve {
+    /// Spatial parameters accepted before mapping to the source chart.
     domain: ParameterRange,
+    /// Multiplier in `source = source_scale * spatial + source_offset`.
     source_scale: Real,
+    /// Translation in the source chart, composed with trims and reversals.
     source_offset: Real,
+    /// Recipe for turning the mapped source parameter into surface coordinates.
     mapping: SurfaceIntersectionPcurveMapping,
 }
 
 /// Materialized exact Hypercurve pcurve and its spatial-parameter map.
 #[derive(Clone, Debug)]
 pub struct MaterializedSurfacePcurve {
+    /// Oriented planar carrier in its own parameter chart.
     curve: Curve2,
+    /// Map from that carrier’s parameter back to the spatial intersection parameter.
     correspondence: SurfacePcurveCorrespondence,
 }
 
@@ -2450,31 +2533,53 @@ impl SurfacePcurveCorrespondence {
     }
 }
 
+/// Evaluate a surface chart at the source parameter after applying the retained affine map.
 #[derive(Clone, Debug)]
 enum SurfaceIntersectionPcurveMapping {
+    /// No operand chart is available. Evaluation reports an unsupported intersection.
     Unsupported,
+    /// Evaluate a native planar curve directly in the authored surface chart.
     RetainedCurve {
+        /// Exact UV carrier with its own parameter selection.
         curve: Curve2,
     },
+    /// Express an on-plane spatial image in the plane’s potentially oblique basis.
     PlaneProjection {
+        /// Spatial source evaluated or projected before taking chart coordinates.
         spatial: Curve3,
+        /// Spatial point assigned chart coordinates (0, 0).
         origin: Point3,
+        /// Displacement for one unit of u at fixed v.
         u: Vector3,
+        /// Independent displacement for one unit of v at fixed u.
         v: Vector3,
     },
+    /// Intersect each translated profile ruling with a plane. The profile parameter
+    /// occupies one axis and the solved ruling coordinate occupies the other.
     LinearPlaneSection {
+        /// Spatial curve giving the zero-displacement point of each ruling.
         profile: Curve3,
+        /// Reference point for the plane equation.
         plane_origin: Point3,
+        /// Normal used to measure both the residual and the ruling displacement.
         plane_normal: Vector3,
+        /// Known nonzero dot product of the normal and the ruling displacement.
         denominator: Real,
+        /// Chart axis whose coordinate equals the profile parameter.
         profile_axis: TensorAxis,
+        /// Multiplier converting the solved ruling fraction to a native chart increment.
         coefficient_scale: Real,
+        /// Native ruling coordinate at zero displacement.
         coefficient_offset: Real,
     },
+    /// Vary u with the mapped source parameter along a constant-v trace.
     TensorIsoV {
+        /// Fixed v coordinate in the operand chart.
         constant: Real,
     },
+    /// Vary v with the mapped source parameter along a constant-u trace.
     TensorIsoU {
+        /// Fixed u coordinate in the operand chart.
         constant: Real,
     },
 }
@@ -2527,6 +2632,8 @@ impl SurfaceIntersectionCurve {
         Ok(result)
     }
 
+    /// Start a trace with both image certificates set and no contact evidence.
+    /// Callers must establish both images or clear the corresponding flags before publication.
     pub(crate) fn new(
         curve: Curve3,
         first_pcurve: SurfaceIntersectionPcurve,
@@ -2543,6 +2650,8 @@ impl SurfaceIntersectionCurve {
         }
     }
 
+    /// Use one plane chart twice for a curve already proved to lie on it.
+    /// Reject a nonplanar carrier without attempting a geometric fit.
     pub(crate) fn on_plane(curve: Curve3, surface: &Surface) -> GeometryResult<Self> {
         Self::on_coincident_planes(curve, surface, surface)
     }
@@ -2566,6 +2675,8 @@ impl SurfaceIntersectionCurve {
         ))
     }
 
+    /// Project a known on-plane curve onto just the specified operand.
+    /// Reject a nonplane and leave the opposite image explicitly unavailable.
     pub(crate) fn on_single_plane(
         curve: Curve3,
         surface: &Surface,
@@ -2587,6 +2698,7 @@ impl SurfaceIntersectionCurve {
         Ok(intersection)
     }
 
+    /// Build test charts from native domains without granting either image certificate.
     #[cfg(test)]
     pub(crate) fn from_exact_pcurves(
         curve: Curve3,
@@ -2602,6 +2714,8 @@ impl SurfaceIntersectionCurve {
         Ok(intersection)
     }
 
+    /// Adopt two proved UV images sharing the spatial parameter. Conversion
+    /// of either native domain can fail. The caller establishes correspondence.
     pub(crate) fn from_certified_exact_pcurves(
         curve: Curve3,
         first_pcurve: Curve2,
@@ -2614,6 +2728,7 @@ impl SurfaceIntersectionCurve {
         ))
     }
 
+    /// Record two certified constant-v traces with u equal to the spatial parameter.
     pub(crate) fn from_iso_v_pcurves(
         curve: Curve3,
         first_constant: Real,
@@ -2674,6 +2789,7 @@ impl SurfaceIntersectionCurve {
         Ok(Some(Self::new(curve, pcurve.clone(), pcurve)))
     }
 
+    /// Exchange both charts, their proofs and contacts while keeping spatial traversal.
     fn swapped(mut self) -> Self {
         std::mem::swap(&mut self.first_pcurve, &mut self.second_pcurve);
         self.image_certificates.swap(0, 1);
@@ -2684,6 +2800,7 @@ impl SurfaceIntersectionCurve {
         self
     }
 
+    /// Replace both endpoint lists on one operand using the current traversal order.
     pub(crate) fn with_boundary_contacts(
         mut self,
         operand: SurfaceIntersectionOperand,
@@ -2704,12 +2821,12 @@ impl SurfaceIntersectionCurve {
         &self.curve
     }
 
-    /// Returns the exact pcurve on the first surface operand.
+    /// Returns the first chart record. An unavailable map fails on evaluation.
     pub const fn first_pcurve(&self) -> &SurfaceIntersectionPcurve {
         &self.first_pcurve
     }
 
-    /// Returns the exact pcurve on the second surface operand.
+    /// Returns the second chart record. An unavailable map fails on evaluation.
     pub const fn second_pcurve(&self) -> &SurfaceIntersectionPcurve {
         &self.second_pcurve
     }
@@ -2722,6 +2839,7 @@ impl SurfaceIntersectionCurve {
         }
     }
 
+    /// Whether the entire trace image has been established on this operand.
     pub(crate) const fn has_image_certificate(&self, operand: SurfaceIntersectionOperand) -> bool {
         match operand {
             SurfaceIntersectionOperand::First => self.image_certificates[0],
@@ -2729,6 +2847,7 @@ impl SurfaceIntersectionCurve {
         }
     }
 
+    /// Borrow all recorded boundary hits at the current traversal start on this operand.
     pub(crate) fn start_boundary_contacts(
         &self,
         operand: SurfaceIntersectionOperand,
@@ -2739,6 +2858,7 @@ impl SurfaceIntersectionCurve {
         }
     }
 
+    /// Borrow all recorded boundary hits at the current traversal end on this operand.
     pub(crate) fn end_boundary_contacts(
         &self,
         operand: SurfaceIntersectionOperand,
@@ -2749,9 +2869,10 @@ impl SurfaceIntersectionCurve {
         }
     }
 
-    /// Restricts a retained planar section in its original common parameter
-    /// chart, including selected endpoints. No coordinate reconstruction or
-    /// unit-interval rebasing occurs. Other spatial families remain typed.
+    /// Restricts a planar or tensor image, including supported affine images,
+    /// in its original chart. Selected endpoints keep their defining relations.
+    /// Only unchanged ends retain boundary hits. Out-of-domain bounds,
+    /// undecided comparisons and unsupported spatial families return errors.
     pub fn restrict_source(&self, range: ParameterRange) -> GeometryResult<Self> {
         crate::context::strict(|| {
             let curve = self.curve.restrict_source(range.clone())?;
@@ -2779,6 +2900,8 @@ impl SurfaceIntersectionCurve {
         })
     }
 
+    /// Use a native subcurve for two represented bounds. If either is selected,
+    /// require a spatial carrier that supports restriction in the source chart.
     pub(crate) fn trimmed_interval(
         &self,
         start: &Parameter,
@@ -2791,7 +2914,9 @@ impl SurfaceIntersectionCurve {
     }
 
     /// Restricts the spatial curve and both exact pcurve mappings to one
-    /// increasing represented parameter interval.
+    /// increasing represented parameter interval. Each chart follows the
+    /// resulting spatial domain. Only unchanged ends retain boundary hits.
+    /// Unavailable scalar bounds and failed domain comparisons propagate.
     pub fn subcurve(&self, start: &Real, end: &Real) -> GeometryResult<Self> {
         crate::context::strict(|| {
             let curve = self.curve.subcurve(start, end)?;
@@ -2850,7 +2975,8 @@ impl SurfaceIntersectionCurve {
     }
 
     /// Returns the same exact spatial and two-operand parameter-space images
-    /// with one common reversed traversal.
+    /// with one common reversed traversal. Boundary hits exchange ends on
+    /// each operand. Image certificates and factor order stay with the trace.
     pub fn reversed(&self) -> GeometryResult<Self> {
         crate::context::strict(|| {
             Ok(Self {
@@ -2872,6 +2998,9 @@ impl SurfaceIntersectionCurve {
     }
 }
 
+/// Check the directed endpoint images against the target range. If exchanged,
+/// compose the inverse traversal chart into the affine map and reverse the curve.
+/// Reject incompatible bounds and propagate undecided comparisons or reversal failures.
 fn orient_affine_surface_pcurve(
     mut curve: Curve2,
     mut scale: Real,
@@ -2901,6 +3030,9 @@ fn orient_affine_surface_pcurve(
     })
 }
 
+/// Fit the directed scalar endpoints to the spatial interval by an affine map.
+/// Selected endpoints without scalars are unsupported here. Division by an
+/// unproved or zero span propagates the numeric error.
 fn materialized_surface_pcurve_from_matching_domains(
     curve: Curve2,
     target_domain: &ParameterDomain,
@@ -2946,18 +3078,23 @@ pub struct SurfaceIntersectionRay {
     pub direction: Vector3,
     /// Authoritative lower bound of the ray parameter.
     pub minimum: Real,
+    /// First operand chart evaluated at the spatial ray parameter.
     first_pcurve: SurfaceIntersectionParameterRay,
+    /// Second operand chart evaluated at the same parameter.
     second_pcurve: SurfaceIntersectionParameterRay,
 }
 
 /// Exact affine surface-parameter image of an intersection ray.
 #[derive(Clone, Debug)]
 pub struct SurfaceIntersectionParameterRay {
+    /// Chart image of parameter zero, even if the lower bound excludes zero.
     origin: Point2,
+    /// Change in chart coordinates per unit of spatial ray parameter.
     direction: Vector2,
 }
 
 impl SurfaceIntersectionRay {
+    /// Store the spatial ray and both affine images with one inclusive lower bound.
     fn new(
         point: Point3,
         direction: Vector3,
@@ -2974,6 +3111,7 @@ impl SurfaceIntersectionRay {
         }
     }
 
+    /// Exchange the charts without changing the spatial origin, direction or bound.
     fn swapped(mut self) -> Self {
         std::mem::swap(&mut self.first_pcurve, &mut self.second_pcurve);
         self
@@ -2992,11 +3130,12 @@ impl SurfaceIntersectionRay {
 }
 
 impl SurfaceIntersectionParameterRay {
+    /// Pair the chart origin with its derivative in the spatial ray parameter.
     fn new(origin: Point2, direction: Vector2) -> Self {
         Self { origin, direction }
     }
 
-    /// Returns the surface parameter at one authoritative ray parameter.
+    /// Evaluates the affine chart. The caller checks the spatial ray’s minimum.
     pub fn point_at(&self, parameter: &Real) -> Point2 {
         self.origin.clone() + self.direction.clone() * parameter
     }
@@ -3023,6 +3162,7 @@ impl SurfacePartials {
         &self.v
     }
 
+    /// Wrap two represented derivatives in authored axis order for the chain rule.
     fn from_coordinates(u: Vector3, v: Vector3) -> Self {
         Self {
             u: GeometricVector3::from_coordinates(u),

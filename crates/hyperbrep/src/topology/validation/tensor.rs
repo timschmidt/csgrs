@@ -810,6 +810,58 @@ fn validate_authored_rulings(
 mod tests {
     use super::*;
 
+    /// The weight at the lower corner initially blocks affine projection.
+    /// Refining its sign must permit both traversals of the same native chart.
+    #[test]
+    fn native_chart_retains_the_endpoint_projection_blocker() {
+        let normalize = |curve: &Curve2| {
+            normalize_single_span_nurbs_pcurve(curve, &2.into(), &5.into(), &3.into(), &7.into())
+        };
+        for reverse in [false, true] {
+            let weight = unresolved_positive_difference();
+            let mut uv = vec![
+                CurvePoint2::new(2.into(), 3.into()),
+                CurvePoint2::new(5.into(), 7.into()),
+            ];
+            let mut weights = vec![weight.clone(), Real::one()];
+            if reverse {
+                uv.reverse();
+                weights.reverse();
+            }
+            let source = RationalBezier2::try_new(uv, weights).unwrap();
+            let failure =
+                RationalBezier2::from_homogeneous_controls(source.homogeneous_controls().to_vec())
+                    .unwrap_err();
+            assert!(matches!(&failure, hypercurve::ExactCurveError::Blocked(b)
+                if b.reason() == hypercurve::UncertaintyReason::RealSign
+                    && b.operation() == hypercurve::CurveOperation2::Construction));
+            let curve = Curve2::from(source);
+            assert_eq!(
+                normalize(&curve).unwrap_err(),
+                BuildError::Geometry(failure.into())
+            );
+            assert_eq!(
+                weight.refine_sign_until(-8192),
+                Some(hyperreal::RealSign::Positive)
+            );
+            let mapped = normalize(&curve).unwrap();
+            let Some(CurveGeometry2::RationalBezier(net)) = mapped.geometry() else {
+                panic!("expected the original rational family");
+            };
+            let (lower, upper) = if reverse {
+                (net.end(), net.start())
+            } else {
+                (net.start(), net.end())
+            };
+            assert_eq!(lower, &CurvePoint2::new(0.into(), 0.into()));
+            assert_eq!(upper, &CurvePoint2::new(1.into(), 1.into()));
+            assert_eq!(
+                net.homogeneous_controls()[usize::from(reverse)].weight(),
+                &weight
+            );
+        }
+    }
+
     /// The two endpoints agree after changing the second column. A Bézier
     /// or two-span NURBS edge at half width detects its changed interior,
     /// while the edge on the untouched first column still certifies.

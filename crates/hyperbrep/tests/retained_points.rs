@@ -607,3 +607,71 @@ fn rotation_clearance_preserves_a_resource_stop_after_an_undecided_normal() {
     let start = orbit().unwrap().point_at(&Real::zero().into()).unwrap();
     assert!(start.coincides_with(&selected).unwrap());
 }
+
+/// Inverse location can exclude the off-axis vertex without work. It must
+/// never replace a refusal from the earlier x comparison with a mismatch.
+#[test]
+fn edge_endpoint_refusal_survives_an_easy_inverse_exclusion() {
+    use hyperbrep::{BuildError, Endpoint, ModelBuilder, ParameterRange, WorkKind};
+    use hypersolve::work_budget::{CancellationToken, with_cancellable_budget};
+
+    for endpoint in [Endpoint::Start, Endpoint::End] {
+        let t = root();
+        let curve = Curve3::line(Point3::origin(), point(1, 0, 0)).unwrap();
+        let off_axis = Point3::new(rational(1, 2), Real::one(), Real::zero());
+        let image = curve.point_at(&t).unwrap();
+        let mut builder = ModelBuilder::new();
+        let wrong = builder.vertex(off_axis.clone().into()).unwrap();
+        let right = builder.vertex(image.clone()).unwrap();
+        let key = builder.curve(curve.clone()).unwrap();
+        let (fixed, range) = match endpoint {
+            Endpoint::Start => (
+                point(1, 0, 0),
+                ParameterRange::new(t.clone(), Real::one().into()),
+            ),
+            Endpoint::End => (
+                Point3::origin(),
+                ParameterRange::new(Real::zero().into(), t.clone()),
+            ),
+        };
+        let fixed = builder.vertex(fixed.into()).unwrap();
+        let range = range.unwrap();
+        let mut stage = |vertex| {
+            let (start, end) = match endpoint {
+                Endpoint::Start => (vertex, &fixed),
+                Endpoint::End => (&fixed, vertex),
+            };
+            builder.edge(start, end, &key, range.clone()).map(|_| ())
+        };
+        let zero = OperationContext::strict(WorkBudget::ZERO);
+        let mut reference = None;
+        let denied = zero.evaluate(|| reference = Some(image.coincides_with(&off_axis.into())));
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let failure = reference.unwrap().unwrap_err();
+        assert!(
+            matches!(&failure, GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(b))
+            if b.reason() == hypercurve::UncertaintyReason::BudgetExhausted
+                && b.operation() == hypercurve::CurveOperation2::Classification)
+        );
+
+        let mut observed = None;
+        let attempt = zero.evaluate(|| observed = Some(stage(&wrong)));
+        assert_eq!(attempt.result, denied.result);
+        assert_eq!(
+            observed.take(),
+            Some(Err(BuildError::Geometry(failure.clone())))
+        );
+        let token = CancellationToken::new();
+        let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            observed = Some(stage(&wrong));
+        });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(observed, Some(Err(BuildError::Geometry(failure))));
+        assert_eq!(
+            stage(&wrong),
+            Err(BuildError::EdgeEndpointMismatch { endpoint })
+        );
+        stage(&right).unwrap();
+    }
+}

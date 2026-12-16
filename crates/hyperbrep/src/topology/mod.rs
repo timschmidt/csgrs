@@ -55,6 +55,14 @@ pub(crate) use model::ConstructionScope;
 use records::FaceBoundary;
 pub use records::*;
 
+/// A positive difference of exponentials whose sign requires more precision
+/// than the default strict comparison supplies.
+#[cfg(test)]
+fn unresolved_positive_difference() -> Real {
+    let tiny: Real = "1e-2000".parse().unwrap();
+    (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + &tiny).exp().unwrap()
+}
+
 #[cfg(test)]
 mod builder_tests;
 #[cfg(test)]

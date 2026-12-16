@@ -125,6 +125,10 @@ impl ModelBuilder {
     }
     /// Adds an edge after checking all key owners and exact endpoints.
     ///
+    /// A proved disagreement identifies the offending endpoint. A refused
+    /// comparison preserves the geometry error and leaves the builder
+    /// unchanged so the caller can retry with more work.
+    ///
     /// A circle, ellipse, or retained rotation spanning exactly one period may
     /// use the same vertex at both endpoints. A retained invertible affine image
     /// inherits that periodicity. Other carriers with a shared endpoint return

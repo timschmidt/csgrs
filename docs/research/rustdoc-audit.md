@@ -45182,15 +45182,97 @@ Local evidence branch `rustdoc-hyperbrep-prism-voids-20261215`
 at `84d1a68152e039faeed8222b90d734a6bfce0887` retains 67 files (707,336 bytes).
 Verified digest `e5fe0df1a57a8c4deaa28b2b10bda27784171f0bfe5237443906b9dbeb25bb24`.
 
+## Edge and chart diagnostics (15 December 2026)
+
+On `023638175`, the spatial edge builder could replace an exhausted
+coordinate comparison with a proved endpoint mismatch. On the unit
+x-axis segment take the selected unit root of 32t⁵ − 2t − 1 and
+the vertex (1/2, 1, 0). With no refinements, the x comparison stops.
+Inverse location can nevertheless exclude the vertex by y alone.
+The enclosing receipt retained the stop while the builder lost it.
+
+The 50-case probe varied the carrier, x coordinate and height.
+Three of six refused comparisons lost the diagnostic. Only those
+three inner errors changed. The direct checks and unrestricted
+retry results agreed across revisions. The public regression covers
+both ends, zero work, cancellation and retry with the wrong and
+correct vertex. The same builder rejects the former and admits
+the latter. Hypercurve reports `BudgetExhausted` internally and
+the enclosing receipt identifies cancellation or root refinement.
+
+A separate chart conversion replaced a blocked rational Bézier
+construction with `EdgeUseSupportMismatch`. On [2,5] × [3,7] the
+lower endpoint weight is exp(π + 2δ) − exp(π + δ), δ = 10⁻²⁰⁰⁰.
+Its strict sign is initially unresolved. Both traversals preserve
+`RealSign` and the original construction context. After sign
+refinement the unit corners and the weight agree exactly. This
+witness covers scalar projection. Solver cancellation was exercised
+separately at edge admission.
+Trace comparison already propagated denied refinement. Its new
+control distinguishes the permitted source order on an unresolved
+predicate from geometric order after sign refinement.
+
+### Review boundaries
+
+- `crates/hyperbrep/src/geometry.rs` from `SurfaceParameterDomain`
+  through the `SurfacePartials` methods. Checked the chart maps
+  against pcurve evaluation and materialization, ray construction,
+  trimming, edge attachment and operand exchange. Documented all 17
+  tuple fields in these enums. Stored chart records can lack image
+  certificates. The spatial-to-source affine map and materialized
+  pcurve-to-spatial map run in opposite directions.
+- `crates/hyperbrep/src/topology/helpers.rs` at the three proof
+  decisions above and `crates/hyperbrep/src/ownership/staging.rs`
+  at `ModelBuilder::edge`. Inverse membership reuses the common
+  candidate check. The entire-domain case keeps the domain proof
+  already made by evaluation. Ordinary uncertainty can still use
+  another witness. Invalid inputs and resource failures stop.
+- `crates/hyperbrep/src/topology/validation/tensor.rs` at the
+  single-span conversion and its new regression. Checked the shared
+  precision fixture in `crates/hyperbrep/src/topology/mod.rs` and
+  its uses in `crates/hyperbrep/src/topology/validation/wire_tests.rs`
+  and `crates/hyperbrep/src/topology/builder_tests.rs`.
+- Reviewed `crates/hyperbrep/tests/retained_points.rs` through
+  the new endpoint test, including shared source identity, independent
+  equal images, weighted forms, parallel reads and stronger retries.
+
+### Inventory and checks
+
+HyperBREP all-feature Rustdoc JSON with private and hidden items,
+excluding generated derives, imports, impl containers and associated
+types, reports 3,744/4,957 documented library items, up from 3,654.
+The test configuration reports 3,854/5,103. The reviewed geometry
+section contributes 193/193 and 194/194 respectively. Staging,
+topology helpers, the topology module itself and tensor validation
+contribute 553/553 and 555/555 across those four source paths.
+Single-item omissions changed each of those totals as expected.
+Expanded output separately checked four unit tests, six helpers
+and the 23 integration declarations including 17 tests. Verified
+12 rendered passages. File inventories do not establish line review.
+
+Passed 418 library tests and 186 integration tests across 19 targets
+in all-feature release mode, 52 default-feature tests, six doctests,
+30 downstream STEP tests and the kernel benchmark. Workspace
+formatting, HyperBREP all-feature library and test Clippy with
+warnings denied and public and private all-feature and private
+default Rustdoc passed. Verbose builds included dependency warnings.
+The owner waived the complete workflow suite. The
+[completed replay comparison](feature-tradeoffs.md#hyperbrep-endpoint-and-chart-failures-15-december-2026)
+retains identical archive bytes under both policies. Dispatch totals
+vary across runs. General geometry coverage remains incomplete.
+
+Local evidence branch `rustdoc-hyperbrep-trace-proofs-20261215`
+at `f2026a1a88fcc0d861d9d5a4ed722ca9269321f6` retains 61 files (524,706 bytes).
+Verified digest `5a50f7c63f8a7d82b71facc41ec07e43d3aa6f78f1d28e14e86716b95e37b618`.
+
 ## Next work
 
 Continue the HyperBREP construction and geometry review.
-Trace exhaustion and cancellation through
-`normalize_single_span_nurbs_pcurve` when homogeneous reconstruction
-is undecided, `require_curve_point_at_parameter` when a coincidence
-check leads to inverse location, and `compare_ordered_surface_curve_traces`
-when a comparison falls back to source order. Reproduce any loss of
-the original failure before changing these alternative proofs.
+Continue from `Surface` and its private carrier records in
+`crates/hyperbrep/src/geometry.rs`. Check the mapping from each
+surface kind to its domain, cached bounds and chart preconditions.
+Trace chart availability through atlas results and mixed components
+before claiming both operand images are usable for trimming.
 Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.

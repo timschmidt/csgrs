@@ -5979,6 +5979,29 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#prism-cavity-admission-15-december-2026",
       "limits": "The projection proof requires a single disk between horizontal caps, certified translated walls and planar cavities with straight edges. Curved exterior contact was checked at the nesting layer. Analytic cavity proofs and general curved point queries remain separate."
+    },
+    {
+      "id": "edge-and-chart-diagnostics",
+      "source_base_revision": "023638175",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Preserve a refused endpoint comparison before inverse location. Retain the Hypercurve construction error from single-span NURBS chart conversion. Check trace insertion order after refused work and ordinary uncertainty.",
+      "source": "../src/topology/helpers.rs",
+      "regressions": [
+        "edge_endpoint_refusal_survives_an_easy_inverse_exclusion",
+        "native_chart_retains_the_endpoint_projection_blocker",
+        "trace_order_preserves_a_refused_coordinate_comparison"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#edge-and-chart-diagnostics-15-december-2026",
+      "limits": "Endpoint work was denied on selected line images. Chart projection used an unresolved scalar sign. The latter does not establish solver cancellation handling or complete scalar work accounting."
     }
   ],
   "work_packages": [

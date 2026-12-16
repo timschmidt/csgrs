@@ -1308,8 +1308,9 @@ pub(super) fn planar_rational_bezier_curve(
 
 /// Map a rational Bézier pcurve into the unit chart of a bilinear
 /// NURBS span. Translate homogeneous coordinates by the weighted lower
-/// bounds and scale by each span. A different family or an undecided
-/// reconstruction fails the support check. Numeric errors propagate.
+/// bounds and divide by each span. Reject other families as support
+/// mismatches. Preserve division failures and the original construction
+/// error when a homogeneous endpoint cannot be projected.
 pub(super) fn normalize_single_span_nurbs_pcurve(
     curve: &Curve2,
     u_start: &Real,
@@ -1335,13 +1336,9 @@ pub(super) fn normalize_single_span_nurbs_pcurve(
             ))
         })
         .collect::<Result<Vec<_>, BuildError>>()?;
-    let Classification::Decided(curve) =
-        crate::error::classified(RationalBezier2::from_homogeneous_controls(controls))
-            .map_err(GeometryError::from)?
-    else {
-        return Err(BuildError::EdgeUseSupportMismatch);
-    };
-    Ok(Curve2::from(curve))
+    Ok(Curve2::from(
+        RationalBezier2::from_homogeneous_controls(controls).map_err(GeometryError::from)?,
+    ))
 }
 
 /// Check rational Bézier or NURBS control nets up to one nonzero scale.
@@ -2187,11 +2184,10 @@ pub(super) fn require_point_equal(
     }
 }
 
-/// Evaluate the requested point and test coincidence with the retained
-/// vertex. If coincidence errors and the vertex has scalar coordinates,
-/// try inverse location on the curve. Accept a matching parameter or
-/// component, preserving the first failed candidate comparison when no
-/// other candidate proves equality.
+/// Test the vertex against the evaluated image. Only an inconclusive
+/// comparison and a represented vertex permit an inverse proof. Preserve
+/// resource stops and invalid input even if inversion could exclude the
+/// vertex cheaply. A proved exclusion returns the caller's endpoint error.
 pub(super) fn require_curve_point_at_parameter(
     curve: &Curve3,
     parameter: &Parameter,
@@ -2202,38 +2198,20 @@ pub(super) fn require_curve_point_at_parameter(
     let unresolved = match evaluated.coincides_with(point) {
         Ok(true) => return Ok(()),
         Ok(false) => return Err(mismatch),
-        Err(error) => error,
+        Err(error) if error.allows_alternative_proof() => error,
+        Err(error) => return Err(error.into()),
     };
     let Some(coordinates) = point.try_coordinates() else {
         return Err(unresolved.into());
     };
-    match curve.parameters_of(coordinates)? {
-        CurveParameterLocation::EntireDomain => Ok(()),
-        CurveParameterLocation::None => Err(mismatch),
-        location @ CurveParameterLocation::Components(_) => {
-            if location.contains(parameter, curve.domain())? {
-                Ok(())
-            } else {
-                Err(mismatch)
-            }
-        }
-        CurveParameterLocation::Parameters(parameters) => {
-            let mut unresolved = None;
-            for candidate in parameters {
-                match candidate.compare(parameter) {
-                    Ok(std::cmp::Ordering::Equal) => return Ok(()),
-                    Ok(_) => {}
-                    Err(error) => {
-                        unresolved.get_or_insert(error);
-                    }
-                }
-            }
-            if let Some(error) = unresolved {
-                Err(BuildError::Geometry(error))
-            } else {
-                Err(mismatch)
-            }
-        }
+    let location = curve.parameters_of(coordinates)?;
+    // Evaluation already established membership in the carrier domain.
+    if matches!(location, CurveParameterLocation::EntireDomain)
+        || location.contains(parameter, curve.domain())?
+    {
+        Ok(())
+    } else {
+        Err(mismatch)
     }
 }
 

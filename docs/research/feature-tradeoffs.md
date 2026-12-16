@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP endpoint and chart failures (15 December 2026)
+
+Keep the [geometry diagnostics](../../crates/hyperbrep/src/topology/helpers.rs)
+when a [proof stops](rustdoc-audit.md#edge-and-chart-diagnostics-15-december-2026).
+An endpoint can be off the line and still have a refused coordinate
+comparison. The builder now stops at the refusal. A blocked
+projection likewise preserves its planar operation and reason.
+
+On x86-64 Linux the two-cavity edit and replay from the following
+entry returned the same certified 102,149 bytes and volume 952.
+For four alternating process pairs per policy, 60 warm samples
+per revision gave median milliseconds of 22.407 → 22.477 under
+`STRICT` and 22.235 → 22.425 under `APPROXIMATE_512`.
+Across both policies the maximum warm allocation count stayed at
+54,685, peak requested bytes at 1,066,068 and post-drop requested
+bytes at 192,218 with one reference retained. Maximum process RSS
+rose from 15,148 to 15,404 KiB. Probe text shrank by 1,548 bytes
+and its file by 1,960 bytes. Concurrent builds and varying dispatch
+totals on both revisions preclude a speed or dispatch equivalence
+claim. These measurements describe a successful staging workload.
+They do not measure failure latency or shipped artifacts.
+
 ### HyperBREP prism cavity admission (15 December 2026)
 
 Keep the [edge projection and cavity checks](../../crates/hyperbrep/src/topology/validation/shell.rs)
