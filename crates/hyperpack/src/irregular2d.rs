@@ -4,7 +4,8 @@
 //! Retained geometry is immutable and keyed by stable item ids, so it cannot
 //! silently outlive the shapes from which it was built. Replay remains the
 //! authority: unsupported curves, concave decomposition, and undecidable
-//! predicates propagate as [`FeasibilityStatus::Unknown`].
+//! predicates can leave overlap [`FeasibilityStatus::Unknown`]. A resource
+//! refusal from an obstacle operation is an [`IrregularPackError2::ExactCurve`].
 
 use std::{cmp::Ordering, collections::BTreeMap, fmt};
 
@@ -12,7 +13,6 @@ use hypercurve::{
     Contour2, ContourPointLocation, CurveError, ExactCurveError, Point2, Segment2,
     TranslationObstacle2, TranslationObstacleBlocker2, translation_obstacle_convex,
 };
-use hyperlimit::PredicatePolicy;
 use hyperreal::{Real, RealSign};
 
 use crate::{FeasibilityStatus, ItemId, PackError, SheetBin2};
@@ -222,6 +222,12 @@ pub struct IrregularBottomLeftReport2 {
 
 impl IrregularPacking2 {
     /// Construct an immutable item inventory and its exact pairwise no-fit cache.
+    ///
+    /// Each unordered pair is built under strict topology. Geometric blockers
+    /// remain in the cache for inspection. Duplicate IDs, curve errors or
+    /// resource refusals abort construction without publishing a partial cache.
+    /// A single item has no pair to validate. Retained obstacle vertices
+    /// carry the original segment indices into the two stored contours.
     #[inline]
     pub fn new(items: &[IrregularSheetItem2]) -> IrregularPackResult2<Self> {
         let item_map = items
@@ -233,7 +239,6 @@ impl IrregularPacking2 {
             return Err(PackError::DuplicateItem.into());
         }
 
-        let policy = PredicatePolicy::STRICT;
         let ids = item_map.keys().cloned().collect::<Vec<_>>();
         let mut pairs = BTreeMap::new();
         let mut ready_pair_count = 0;
@@ -242,15 +247,14 @@ impl IrregularPacking2 {
             for moving_index in (fixed_index + 1)..ids.len() {
                 let fixed_id = ids[fixed_index].clone();
                 let moving_id = ids[moving_index].clone();
-                let report = hypercurve::evaluate_under(policy, || {
+                let report = hypercurve::with_strict_topology(|| {
                     translation_obstacle_convex(
                         &item_map[&fixed_id].shape,
                         &item_map[&moving_id].shape,
                     )
-                })
-                .into_unverified()?;
-                let obstacle = report.obstacle().cloned();
+                })?;
                 let blocker = report.blocker().cloned();
+                let obstacle = report.into_obstacle();
                 if obstacle.is_some() {
                     ready_pair_count += 1;
                 } else {
@@ -364,6 +368,12 @@ impl IrregularPacking2 {
     }
 
     /// Replay translations against sheet containment and the retained no-fit cache.
+    ///
+    /// Boundary contact is allowed. A proved overlap, duplicate placement or
+    /// sheet escape is infeasible even if another pair has no usable obstacle.
+    /// Unplaced items are counted separately. This checks the supplied subset.
+    /// An obstacle query that fails validation or runs out of resources returns
+    /// [`IrregularPackError2::ExactCurve`] with the operation and cause.
     #[inline]
     pub fn verify(
         &self,
@@ -371,7 +381,6 @@ impl IrregularPacking2 {
         placements: &[IrregularSheetPlacement2],
     ) -> IrregularPackResult2<IrregularSheetVerification2> {
         bin.size.validate()?;
-        let policy = PredicatePolicy::STRICT;
         let mut status = FeasibilityStatus::Feasible;
         let mut containment_checks = 0;
         let mut no_overlap_checks = 0;
@@ -410,7 +419,7 @@ impl IrregularPacking2 {
                         continue;
                     }
                     no_overlap_checks += 1;
-                    match classify_pair(self, left, right, policy)? {
+                    match classify_pair(self, left, right)? {
                         PairStatus::SeparatedOrTouching => {}
                         PairStatus::Overlapping => {
                             status = FeasibilityStatus::Infeasible;
@@ -522,12 +531,13 @@ fn canonical_pair<'a>(
         .expect("packing cache contains every distinct item pair")
 }
 
-/// Classify moving minus fixed translation. A construction or classification blocker leaves overlap unknown.
+/// Classify moving minus fixed translation in canonical ID order. Missing
+/// geometry or an undecided predicate leaves overlap unknown. Keep resource
+/// failures retryable and propagate invalid input with its operation.
 fn classify_pair(
     packing: &IrregularPacking2,
     left: &IrregularSheetPlacement2,
     right: &IrregularSheetPlacement2,
-    policy: PredicatePolicy,
 ) -> IrregularPackResult2<PairStatus> {
     let (fixed, moving) = if left.item < right.item {
         (left, right)
@@ -539,16 +549,16 @@ fn classify_pair(
         return Ok(PairStatus::Unknown);
     };
     let translation = Point2::new(&moving.x - &fixed.x, &moving.y - &fixed.y);
-    let location =
-        hypercurve::evaluate_under(policy, || obstacle.classify_translation(&translation))
-            .into_unverified();
+    let location = hypercurve::with_strict_topology(|| obstacle.classify_translation(&translation));
     Ok(match location {
         Ok(ContourPointLocation::Inside) => PairStatus::Overlapping,
         Ok(ContourPointLocation::Boundary | ContourPointLocation::Outside) => {
             PairStatus::SeparatedOrTouching
         }
-        Err(ExactCurveError::Blocked(_)) => PairStatus::Unknown,
-        Err(ExactCurveError::Invalid { cause, .. }) => return Err(cause.into()),
+        Err(ExactCurveError::Blocked(b)) if !b.reason().is_resource_failure() => {
+            PairStatus::Unknown
+        }
+        Err(error) => return Err(error.into()),
     })
 }
 
@@ -821,5 +831,51 @@ mod tests {
             )
             .unwrap();
         assert_eq!(replay.status, FeasibilityStatus::Unknown);
+    }
+
+    /// An exhausted obstacle query must preserve its resource error through packing replay.
+    #[test]
+    fn cancelled_cache_and_replay_preserve_the_operation() {
+        use hypercurve::{
+            CancellationToken, CurveOperation2, UncertaintyReason, WorkBudget, WorkKind,
+        };
+        let items = [rectangle("a", 1, 1), rectangle("b", 1, 1)];
+        let packing = IrregularPacking2::new(&items).unwrap();
+        let bin = SheetBin2::new(Rect2::new(r(2), r(1)).unwrap());
+        let placements = [("b", 1), ("a", 0)].map(|(name, x)| IrregularSheetPlacement2 {
+            item: id(name),
+            x: r(x),
+            y: r(0),
+        });
+        let token = CancellationToken::new();
+        let attempt = hypercurve::evaluate_with_cancellable_budget(
+            hypercurve::PredicatePolicy::STRICT,
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                token.cancel();
+                let replay = packing.verify(&bin, &placements);
+                let build = IrregularPacking2::new(&items);
+                assert!(
+                    matches!(&replay, Err(IrregularPackError2::ExactCurve(ExactCurveError::Blocked(b)))
+                    if b.operation() == CurveOperation2::Classification
+                    && b.reason() == UncertaintyReason::BudgetExhausted),
+                    "replay returned {:?}",
+                    replay.map(|v| v.status)
+                );
+                assert!(
+                    matches!(build, Err(IrregularPackError2::ExactCurve(ExactCurveError::Blocked(b)))
+                    if b.operation() == CurveOperation2::Construction
+                    && b.reason() == UncertaintyReason::BudgetExhausted)
+                );
+            },
+        );
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = IrregularPacking2::new(&items).unwrap();
+        assert_eq!(retry, packing);
+        assert_eq!(
+            retry.verify(&bin, &placements).unwrap().status,
+            FeasibilityStatus::Feasible
+        );
     }
 }

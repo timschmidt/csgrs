@@ -325,7 +325,7 @@ pub use svg::{
 pub use transform::Similarity2;
 pub use translation_obstacle::{
     TranslationObstacle2, TranslationObstacleBlocker2, TranslationObstacleEvidence2,
-    TranslationObstacleOperand2, translation_obstacle_convex,
+    TranslationObstacleOperand2, TranslationObstacleVertexSource2, translation_obstacle_convex,
 };
 #[cfg(feature = "triangulation")]
 pub use triangulation::{FiniteTriangle2, triangulate_finite_rings, triangulate_linear_contours};

@@ -46822,6 +46822,91 @@ Local evidence branch `rustdoc-hyperdrc-excellon-20261216` at
 fixture generator, probes, results and the
 [duplicate-file measurements](feature-tradeoffs.md#hyperdrc-excellon-import-and-comparisons-16-december-2026).
 
+## Hypercurve translation obstacles and Hyperpack replay (16 December 2026)
+
+Reviewed `crates/hypercurve/src/translation_obstacle.rs` in full against
+`dc68b20ff`, the exports in `crates/hypercurve/src/lib.rs` and the
+downstream cache, proposal and verification paths and tests in
+`crates/hyperpack/src/irregular2d.rs`. The contract covers P6, P13–P19
+and P35–P37 for translation of simple convex line polygons of either
+winding. See the [caller changes](../MIGRATIONS.md#hypercurve-translation-obstacles-and-hyperpack-replay-2026-12-16).
+
+A translation belongs to the closed obstacle exactly when it equals
+a fixed point minus a moving point. For these polygons only interior
+membership forbids a Hyperpack placement. Boundary contact is allowed.
+Reviewed self-contact validation, signed area, junctions, point equality
+and the policy and budget wrappers. Unsupported segments, self-contact
+and concavity retain geometric blockers. Counts distinguish failure on
+the first operand, the second operand and the merge. Invalid geometry
+can return an error. Self-contact checks can inspect every pair, and
+there is no total work or allocation bound. Reservation failures in the
+new work vectors have a storage blocker. This does not cover allocations
+inside scalars, point handles or shared contour operations.
+
+The original merge accumulated edge deltas and asked point equality
+whether to remove the closing vertex. A false comparison can also mean
+that equality is unresolved. Seven controls including radical triangles
+and two radical chains with 49 combined edges showed no extra edge on
+the parent. Both policies still give certified results with the same
+counts, self-contact and origin classifications on those controls.
+
+Previously no input vertex indices survived in the result. The new
+merge retains each pair of original segment starts. Counterclockwise
+convex cycles starting at minimum (y, x) begin with angles in [0, π).
+After a step each live head is within a half-turn of the emitted
+direction because every turn is strictly between zero and π. The cross
+sign orders the two heads and zero advances both. Once one cycle
+finishes its first vertex stays fixed for the other cycle's remaining
+edges. Each pair is emitted before advancing, and the last edge closes
+onto the original first handle. Subtraction gives each vertex directly.
+Adjacent source pairs identify both contributing runs even across the
+seam, reversal or collinear cleanup.
+
+A test-only patch reproduced two failures inside active work scopes.
+Cancellation still allowed an obstacle, and a previously denied promotion
+still allowed `Boundary`. The outer receipt alone could not prevent
+consumption inside the callback. A separate parent test reproduced
+`Feasible` during cancelled Hyperpack replay. The obstacle entry points
+now poll before work and publication. Hyperpack builds and queries the
+cache under strict topology and propagates resource and validation errors
+with their operation. This covers actual obstacle calls. An empty or
+single-item inventory has no pair construction. Replay can skip pair
+queries on a sheet escape. Inspect the outer budget result in all cases.
+
+A separate integer check enumerated the 76 noncollinear triples on a
+3 by 3 grid. For each ordered pair it took the monotone-chain convex
+hull of all nine differences. Every output vertex in traversal order
+and every recomputed source difference agreed under STRICT and
+APPROXIMATE_512 with certified receipts. Per policy the 5,776 obstacles
+had three, four, five and six edges in 196, 592, 2,560 and 2,428 cases
+respectively. This finite check does not cover arbitrary symbolic inputs.
+
+Seven new Hypercurve tests cover retry, source pairs, mixed winding,
+merged directions, a second obstacle built from the result, geometric
+blockers, qualified collinearity with strict replay and unaddressable
+storage. One new Hyperpack test checks both cancelled operations and
+fresh replay. Passed 25 focused Hypercurve tests under all features,
+ten obstacle tests without defaults and the public example. Hyperpack
+passed 231 tests including its doctest, counting the fresh-process replay
+once. Passed workspace formatting, Hypercurve library and test Clippy,
+Hyperpack all-target Clippy and both all-feature public and private doc
+builds with warnings denied. Checked rendered pages. Full workflows were
+waived.
+
+The all-feature private and hidden compiler inventory for the obstacle
+module went from 29/53 to 61/61 documented non-derived items normally,
+29/56 to 63/63 in test mode and 0/3 to 10/10 expanded tests. Eighteen
+derived members are separate. The Hypercurve library still has gaps
+at 9,696/13,247 normally, 10,165/14,144 in test mode and 919/2,199
+expanded tests.
+
+Local evidence branch `rustdoc-translation-obstacle-20261216` at
+`9dff2d9f9978568ade0bee8db4009efab50b22c8` retains `docs/evidence/2026-12-16-translation-obstacle`,
+41 files, 124,614 bytes, manifest digest
+`8dea1af7dee86ebac650584dbbff5135dcea83863cac1326ca850fbbde2ae4d6`. It contains the patches, build and test commands, inventories,
+geometry and resource probes, results and the
+[comparison samples](feature-tradeoffs.md#hypercurve-translation-obstacles-and-hyperpack-replay-16-december-2026).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve translation obstacles and Hyperpack replay (16 December 2026)
+
+Keep the [vertex sources and work checks](rustdoc-audit.md#hypercurve-translation-obstacles-and-hyperpack-replay-16-december-2026).
+Each surviving obstacle vertex retains two original indices. The vector
+requests room for at most the sum of the normalized vertex counts. The
+merge streams outgoing edges and materializes each point by subtraction.
+Hyperpack moves the result into its pair cache.
+
+Two right triangles with legs (4, 3) and (2, 1) produced the expected
+six ordered vertices, area 17 and certified interior and contact
+classifications under both policies. The Linux x86-64 development
+executable grew from 8,544,384 to 8,559,976 bytes with debug info off.
+Across seven alternating fresh-process pairs after a warm-up pair,
+median elapsed time for 250 constructions, checks and drops on reused
+inputs went from 78.95 to 79.19 ms under STRICT and 79.26 to 79.35 ms
+under APPROXIMATE_512. Both versions reported 12,864 KiB peak RSS
+including process startup. That common floor obscures small differences.
+
+The obstacle itself grew from 80 to 96 bytes before the index allocation.
+In a separate Hyperpack development example, built from isolated revisions,
+the cache and replay result together retained less requested heap on the
+tested touching unit squares. The totals include all pairs and the report.
+The same inputs were used for three calls per size. Both warm calls agreed.
+
+| Squares | Pairs | Warm allocations | Resizes | Requested bytes | Peak live bytes | Retained bytes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | 1 | 128 → 119 | 2 → 0 | 12,598 → 11,734 | 6,240 → 6,184 | 4,824 → 4,768 |
+| 8 | 28 | 2,898 → 2,646 | 56 → 0 | 233,720 → 205,480 | 46,744 → 41,128 | 45,328 → 39,712 |
+
+Warm drops left zero incremental bytes. First-call peaks for the two
+sizes went from 7,816 to 7,616 and 48,008 to 42,392 bytes. These include
+cache initialization. Private stack depth was 28,672 bytes in both builds
+above empty calibration on an 8 MiB mapping at 4 KiB resolution. The
+probe excludes input creation and the caller stack. Its binary grew
+from 8,845,424 to 8,860,648 bytes. The figures establish no release
+memory bound. Recheck larger polygons and nonparallel edges where
+source index storage grows with the number of surviving vertices.
+
 ### HyperDRC Excellon import and comparisons (16 December 2026)
 
 Keep the [drill import and comparison fixes](rustdoc-audit.md#hyperdrc-excellon-import-and-comparisons-16-december-2026).

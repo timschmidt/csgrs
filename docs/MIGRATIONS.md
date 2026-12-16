@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve translation obstacles and Hyperpack replay (2026-12-16)
+
+Use `TranslationObstacle2::vertex_sources()` to trace each counterclockwise
+boundary vertex to the two original segment starts. Subtract the moving
+point from the fixed point. Keep the source contours in their original
+order. Equality now includes the source indices. Compare geometry separately
+when inventories have been rotated, reversed or subdivided.
+
+Check the outer `ExactCurveResult` before checking the inner geometric
+blocker. Construction and classification now return `ExactCurveError::Blocked`
+for denied work, including cancellation. An unresolved area sign produces
+`UncertainOrdering`. A missing or zero area still produces `InvalidOrientation`.
+Only the fixed count is present if normalization stopped on the moving input.
+
+In Hyperpack, match `IrregularPackError2::ExactCurve` for resource refusals
+and invalid obstacle queries. Keep the enclosing budget receipt and retry
+denied work in a fresh scope. Geometric blockers can still leave a pair
+unknown. The [replay review](research/rustdoc-audit.md#hypercurve-translation-obstacles-and-hyperpack-replay-16-december-2026)
+covers the change in observable behavior inside a cancelled callback.
+
 ## HyperDRC Excellon import and comparisons (2026-12-16)
 
 Update exhaustive matches on `ExcellonIssueKind` for three new variants
