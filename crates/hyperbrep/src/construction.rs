@@ -5273,6 +5273,8 @@ fn contour_from_profile(profile: &[Point2]) -> Result<Contour2, ConstructionErro
     Ok(Contour2::try_new(segments).map_err(GeometryError::from)?)
 }
 
+/// Publish a single extrusion of already oriented loops with increasing
+/// cap heights. Return only after complete model validation.
 fn extrude_normalized_loops(
     loops: &[Vec<Point2>],
     z_min: Real,
@@ -5283,6 +5285,8 @@ fn extrude_normalized_loops(
     Ok((builder.finish()?, solid))
 }
 
+/// Stage an outward shell and certify it as one solid with no separate
+/// cavities. Holes in the cap loops form through openings.
 fn add_normalized_extrusion(
     builder: &mut ArenaModelBuilder,
     loops: &[Vec<Point2>],
@@ -5294,12 +5298,19 @@ fn add_normalized_extrusion(
     Ok(builder.solid(shell, Vec::new())?)
 }
 
+/// Which side of an extruded closed boundary is material.
 #[derive(Clone, Copy)]
 enum ShellDirection {
+    /// Material occupies the extrusion.
     Outward,
+    /// Material surrounds the cavity.
     Inward,
 }
 
+/// Lift normalized loops to both cap levels. Share edges by vertex pair
+/// and orient both cap trims and unit-square wall charts for the requested
+/// material side. Requires nonempty simple loops with the exterior first.
+/// The resulting closed shell still needs solid-level nesting validation.
 fn add_normalized_extrusion_shell(
     builder: &mut ArenaModelBuilder,
     loops: &[Vec<Point2>],
@@ -5435,6 +5446,8 @@ fn add_normalized_extrusion_shell(
     Ok(builder.shell(faces)?)
 }
 
+/// Stage a single-loop plane face from matching spatial vertex indices
+/// and local parameters. Reuse the enclosing shell’s shared edges.
 #[allow(clippy::too_many_arguments)]
 fn add_planar_face(
     builder: &mut ArenaModelBuilder,
@@ -5461,6 +5474,9 @@ fn add_planar_face(
     )
 }
 
+/// Attach a plane chart to ordered spatial and parameter loops. The first
+/// loop is required and bounds the exterior. Subsequent loops delimit holes.
+/// Plane, wire and trim validation errors propagate.
 #[allow(clippy::too_many_arguments)]
 fn add_planar_region_face(
     builder: &mut ArenaModelBuilder,
@@ -5489,6 +5505,9 @@ fn add_planar_region_face(
     Ok(builder.face(surface, orientation, outer, wires)?)
 }
 
+/// Close a polygon with one unit line per unordered vertex pair. Each use
+/// has a directed local line and the exact identity or reversal map to the
+/// shared edge. The parameter slice must match the vertex count.
 fn add_planar_wire(
     builder: &mut ArenaModelBuilder,
     points: &[Point3],
@@ -5536,10 +5555,13 @@ fn add_planar_wire(
     Ok(builder.wire(edge_uses)?)
 }
 
+/// Copy both represented coordinates unchanged into the planar kernel.
 fn curve_point(point: &Point2) -> CurvePoint2 {
     CurvePoint2::new(point.x.clone(), point.y.clone())
 }
 
+/// Require a strictly positive extent on the named axis. Equal or reversed
+/// limits are invalid and an unresolved ordering keeps its predicate details.
 fn require_increasing(min: &Real, max: &Real, axis: Axis) -> Result<(), ConstructionError> {
     match compare_reals(min, max, crate::STRICT_PREDICATES) {
         PredicateOutcome::Decided {
@@ -5583,9 +5605,8 @@ mod tests {
     use crate::geometry::SurfaceExactData;
     use crate::{EdgeUseId, ModelCounts, SolidPointLocation};
 
-    // Assertions compare independently constructed exact representations. Keep
-    // production predicates strict while allowing the test oracle to finish a
-    // comparison when structural certification alone cannot normalize them.
+    /// Compare independently derived scalar expectations under the test
+    /// oracle policy, leaving production admission on strict predicates.
     fn compare_reals(
         left: &Real,
         right: &Real,
@@ -5594,6 +5615,7 @@ mod tests {
         hyperlimit::compare_reals(left, right, crate::TEST_ORACLE_PREDICATES)
     }
 
+    /// Compare spatial points with the same independent test policy.
     fn point3_equal(
         left: &Point3,
         right: &Point3,
@@ -5602,14 +5624,17 @@ mod tests {
         hyperlimit::point3_equal(left, right, crate::TEST_ORACLE_PREDICATES)
     }
 
+    /// Represent a small integer fixture exactly.
     fn r(value: i32) -> Real {
         Real::from(value)
     }
 
+    /// Construct an exact spatial test point from integer coordinates.
     fn p(x: i32, y: i32, z: i32) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
+    /// Construct a planar profile vertex from integer coordinates.
     fn p2(x: i32, y: i32) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
@@ -9264,13 +9289,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn line_arc_contour_extrusion_retains_curved_caps_and_side_surface() {
-        let contour = Contour2::try_new(vec![
+    /// Upper half disk with two quarter arcs and a diameter, traversed
+    /// counterclockwise about the origin. Requires a positive radius.
+    fn upper_half_disk(radius: i32) -> Contour2 {
+        Contour2::try_new(vec![
             Segment2::Arc(
                 CircularArc2::try_from_center(
-                    CurvePoint2::new(r(2), r(0)),
-                    CurvePoint2::new(r(0), r(2)),
+                    CurvePoint2::new(r(radius), r(0)),
+                    CurvePoint2::new(r(0), r(radius)),
                     CurvePoint2::new(r(0), r(0)),
                     false,
                 )
@@ -9278,19 +9304,60 @@ mod tests {
             ),
             Segment2::Arc(
                 CircularArc2::try_from_center(
-                    CurvePoint2::new(r(0), r(2)),
-                    CurvePoint2::new(r(-2), r(0)),
+                    CurvePoint2::new(r(0), r(radius)),
+                    CurvePoint2::new(r(-radius), r(0)),
                     CurvePoint2::new(r(0), r(0)),
                     false,
                 )
                 .unwrap(),
             ),
             Segment2::Line(
-                LineSeg2::try_new(CurvePoint2::new(r(-2), r(0)), CurvePoint2::new(r(2), r(0)))
-                    .unwrap(),
+                LineSeg2::try_new(
+                    CurvePoint2::new(r(-radius), r(0)),
+                    CurvePoint2::new(r(radius), r(0)),
+                )
+                .unwrap(),
             ),
         ])
-        .unwrap();
+        .unwrap()
+    }
+
+    /// The corner (3,4) lies on the radius-five wall. A unit change
+    /// in width distinguishes strict clearance from positive overlap.
+    /// Stage candidates against a shared outer shell without publishing
+    /// them, so a rejected attempt can be followed by another proof.
+    #[test]
+    fn curved_prism_tests_the_projected_edges_of_a_planar_cavity() {
+        let (model, solid) = extrude_contour(&upper_half_disk(5), r(0), r(10)).unwrap();
+        let outer = model.solid(solid).unwrap().outer();
+        let mut builder = ArenaModelBuilder::new();
+        model.append_to_builder(&mut builder).unwrap();
+        for width in [3, 4, 2] {
+            let inner = add_normalized_extrusion_shell(
+                &mut builder,
+                &[vec![p2(0, 3), p2(width, 3), p2(width, 4), p2(0, 4)]],
+                r(2),
+                r(8),
+                ShellDirection::Inward,
+            )
+            .unwrap();
+            let expected = if width == 2 {
+                Ok(())
+            } else {
+                Err(BuildError::VoidShellOutside(inner))
+            };
+            assert_eq!(
+                builder.certify_void_shell_nesting(outer, &[inner]),
+                expected
+            );
+        }
+    }
+
+    /// Check the half disk's native arc supports, measurements,
+    /// classification and exact continuation after extrusion.
+    #[test]
+    fn line_arc_contour_extrusion_retains_curved_caps_and_side_surface() {
+        let contour = upper_half_disk(2);
         let (model, solid) = extrude_contour(&contour, r(0), r(3)).unwrap();
         assert_eq!(
             model.counts(),
@@ -11057,6 +11124,8 @@ mod tests {
         );
     }
 
+    /// Subtract two disjoint inward volumes of 24 and 16. Verify the
+    /// wall, cavity and material locations and recheck the reflected cavity.
     #[test]
     fn extrusion_void_shells_are_nested_inward_and_change_material_queries() {
         let outer = [p2(0, 0), p2(10, 0), p2(10, 10), p2(0, 10)];
@@ -11119,6 +11188,8 @@ mod tests {
         );
     }
 
+    /// Identical footprints are valid across a positive height gap.
+    /// Contact with another cavity or the outer cap invalidates the solid.
     #[test]
     fn separated_voids_may_share_a_planar_footprint_but_contact_is_rejected() {
         let outer = [p2(0, 0), p2(10, 0), p2(10, 10), p2(0, 10)];

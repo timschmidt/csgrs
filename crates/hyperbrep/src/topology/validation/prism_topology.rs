@@ -157,11 +157,10 @@ impl ArenaModelBuilder {
         }))
     }
 
-    /// Recover a single upper contour and two vertex levels for the
-    /// vertical prism nesting test. Require represented vertices and
-    /// a horizontal upper loop. The caller needs a constant footprint
-    /// throughout the height. Two vertex levels alone do not establish
-    /// that property for oblique translations.
+    /// Prove a translation between horizontal caps with one boundary
+    /// each. Recover its horizontal drift per unit height. Two levels
+    /// alone prove neither the cap pairing nor a constant footprint.
+    /// Unsupported families return `None` and failed predicates propagate.
     pub(in crate::topology) fn certified_z_prism_shell(
         &self,
         shell: ShellId,
@@ -173,81 +172,64 @@ impl ArenaModelBuilder {
             return Ok(None);
         }
         let faces = &self.shell_ref(shell)?.faces;
-        let mut vertices = HashSet::new();
-        for face_id in faces {
-            vertices.extend(self.face_boundary_vertex_set(self.face_ref(*face_id)?)?);
+        let groups = self.canonical_prism_face_groups(faces)?;
+        let mut horizontal = Vec::new();
+        for group in &groups {
+            let face = self.face_ref(faces[group[0]])?;
+            let plane = self
+                .canonical_prism_plane(face.surface)?
+                .expect("canonical plane group");
+            let (u, v) = plane.plane_directions().expect("canonical plane");
+            if real_values_equal(&u.0[2], &Real::zero())?
+                && real_values_equal(&v.0[2], &Real::zero())?
+            {
+                horizontal.push((
+                    plane.plane_origin().expect("canonical plane").z.clone(),
+                    group,
+                ));
+            }
         }
-        let Some(first_vertex) = vertices.iter().next() else {
+        let [first, second] = horizontal.as_slice() else {
             return Ok(None);
         };
-        let first_z = self
-            .vertex_ref(*first_vertex)?
-            .represented_point()?
-            .z
-            .clone();
-        let mut z_min = first_z.clone();
-        let mut z_max = first_z;
-        for vertex in &vertices {
-            let z = &self.vertex_ref(*vertex)?.represented_point()?.z;
-            if decided_model_order(compare_reals(z, &z_min, crate::STRICT_PREDICATES))?
-                == std::cmp::Ordering::Less
-            {
-                z_min = z.clone();
-            }
-            if decided_model_order(compare_reals(z, &z_max, crate::STRICT_PREDICATES))?
-                == std::cmp::Ordering::Greater
-            {
-                z_max = z.clone();
-            }
-        }
-        if decided_model_order(compare_reals(&z_min, &z_max, crate::STRICT_PREDICATES))?
-            != std::cmp::Ordering::Less
-        {
+        let ((z_min, lower), (z_max, upper)) = match decided_model_order(compare_reals(
+            &first.0,
+            &second.0,
+            crate::STRICT_PREDICATES,
+        ))? {
+            std::cmp::Ordering::Less => (first, second),
+            std::cmp::Ordering::Greater => (second, first),
+            std::cmp::Ordering::Equal => return Ok(None),
+        };
+        let Some(translation) = self.certify_prism_cap_pair(faces, lower, upper)? else {
+            return Ok(None);
+        };
+        let bottom = self
+            .cap_boundary_use_loops(faces, lower)?
+            .expect("certified cap boundary");
+        let top = self
+            .cap_boundary_use_loops(faces, upper)?
+            .expect("certified cap boundary");
+        if bottom.len() != 1 || top.len() != 1 {
             return Ok(None);
         }
-        for vertex in &vertices {
-            let z = &self.vertex_ref(*vertex)?.represented_point()?.z;
-            if decided_model_order(compare_reals(z, &z_min, crate::STRICT_PREDICATES))?
-                != std::cmp::Ordering::Equal
-                && decided_model_order(compare_reals(z, &z_max, crate::STRICT_PREDICATES))?
-                    != std::cmp::Ordering::Equal
-            {
-                return Ok(None);
-            }
+        let mut segments = Vec::with_capacity(top[0].len());
+        for edge_use in &top[0] {
+            let (start, end) = self.directed_vertices(*edge_use)?;
+            segments.push(self.projected_cap_segment(
+                *edge_use,
+                self.vertex_ref(start)?.represented_point()?,
+                self.vertex_ref(end)?.represented_point()?,
+            )?);
         }
-
-        for group in self.canonical_prism_face_groups(faces)? {
-            let Some(boundaries) = self.cap_boundary_use_loops(faces, &group)? else {
-                continue;
-            };
-            if boundaries.len() != 1 {
-                continue;
-            }
-            let mut segments = Vec::with_capacity(boundaries[0].len());
-            let mut horizontal_cap = true;
-            for edge_use in &boundaries[0] {
-                let (start, end) = self.directed_vertices(*edge_use)?;
-                let start = self.vertex_ref(start)?.represented_point()?;
-                let end = self.vertex_ref(end)?.represented_point()?;
-                if decided_model_order(compare_reals(&start.z, &z_max, crate::STRICT_PREDICATES))?
-                    != std::cmp::Ordering::Equal
-                    || decided_model_order(compare_reals(&end.z, &z_max, crate::STRICT_PREDICATES))?
-                        != std::cmp::Ordering::Equal
-                {
-                    horizontal_cap = false;
-                    break;
-                }
-                segments.push(self.projected_cap_segment(*edge_use, start, end)?);
-            }
-            if horizontal_cap {
-                return Ok(Some(CertifiedZPrismShell {
-                    contour: Contour2::try_new(segments).map_err(GeometryError::from)?,
-                    z_min,
-                    z_max,
-                }));
-            }
-        }
-        Ok(None)
+        let height = z_max - z_min;
+        Ok(Some(CertifiedZPrismShell {
+            dx_dz: (&translation.0[0] / &height).map_err(GeometryError::Numeric)?,
+            dy_dz: (&translation.0[1] / height).map_err(GeometryError::Numeric)?,
+            contour: Contour2::try_new(segments).map_err(GeometryError::from)?,
+            z_min: z_min.clone(),
+            z_max: z_max.clone(),
+        }))
     }
 
     /// Project a directed horizontal line or circular arc to XY.
@@ -521,30 +503,32 @@ impl ArenaModelBuilder {
     /// require each wall group to have one loop with two complete chains
     /// and edges from both caps. Callers check admissible supports before
     /// this topology test. It does not compute signed volume.
+    /// Return the displacement from the first cap to the second on
+    /// success, `None` for a mismatch and an error for failed decisions.
     pub(in crate::topology) fn certify_prism_cap_pair(
         &self,
         faces: &[FaceId],
         first_group: &[usize],
         second_group: &[usize],
-    ) -> Result<bool, BuildError> {
+    ) -> Result<Option<Vector3>, BuildError> {
         let Some(first_boundary) = self.cap_boundary_use_loops(faces, first_group)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(second_boundary) = self.cap_boundary_use_loops(faces, second_group)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let first_count = first_boundary.iter().map(Vec::len).sum::<usize>();
         let second_count = second_boundary.iter().map(Vec::len).sum::<usize>();
         if first_count < 2 || second_count < 2 {
-            return Ok(false);
+            return Ok(None);
         }
         let first_face = self.face_ref(faces[first_group[0]])?;
         let second_face = self.face_ref(faces[second_group[0]])?;
         let Some(first_surface) = self.canonical_prism_plane(first_face.surface)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(second_surface) = self.canonical_prism_plane(second_face.surface)? else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some((first_u, first_v)) = first_surface.plane_directions() else {
             unreachable!("canonical prism support is a plane");
@@ -561,13 +545,13 @@ impl ArenaModelBuilder {
             crate::STRICT_PREDICATES,
         ))? != std::cmp::Ordering::Equal
         {
-            return Ok(false);
+            return Ok(None);
         }
 
         let first_vertices = self.boundary_loop_vertex_set(&first_boundary)?;
         let second_vertices = self.boundary_loop_vertex_set(&second_boundary)?;
         if !first_vertices.is_disjoint(&second_vertices) {
-            return Ok(false);
+            return Ok(None);
         }
         let first_edges = self.boundary_loop_edge_set(&first_boundary)?;
         let second_edges = self.boundary_loop_edge_set(&second_boundary)?;
@@ -579,15 +563,15 @@ impl ArenaModelBuilder {
             &second_edges,
         )?
         else {
-            return Ok(false);
+            return Ok(None);
         };
         if cross_paths.len() < 2 {
-            return Ok(false);
+            return Ok(None);
         }
         let translation = &cross_paths[0].displacement;
         for path in &cross_paths[1..] {
             if !vectors_equal(translation, &path.displacement)? {
-                return Ok(false);
+                return Ok(None);
             }
         }
         let cross_edges = cross_paths
@@ -617,10 +601,10 @@ impl ArenaModelBuilder {
                 &cylinder.axis.cross(&first_u.cross(first_v)).norm_squared(),
                 &Real::zero(),
             )? {
-                return Ok(false);
+                return Ok(None);
             }
             let Some((u_min, u_max, v_min, v_max)) = self.cylinder_face_rectangle(face_id)? else {
-                return Ok(false);
+                return Ok(None);
             };
             if decided_model_order(compare_reals(
                 &(&u_max - &u_min),
@@ -628,7 +612,7 @@ impl ArenaModelBuilder {
                 crate::STRICT_PREDICATES,
             ))? == std::cmp::Ordering::Greater
             {
-                return Ok(false);
+                return Ok(None);
             }
             let a = (first_surface.plane_origin().expect("cap plane") - cylinder.origin)
                 .dot(cylinder.axis);
@@ -636,7 +620,7 @@ impl ArenaModelBuilder {
                 .dot(cylinder.axis);
             let (lower, upper) = exact_real_min_max(&[a, b])?;
             if !real_values_equal(&v_min, &lower)? || !real_values_equal(&v_max, &upper)? {
-                return Ok(false);
+                return Ok(None);
             }
         }
         let lateral_edges = lateral_indices
@@ -708,10 +692,10 @@ impl ArenaModelBuilder {
         }
         for group in lateral_groups {
             let Some(boundaries) = self.cap_boundary_use_loops(faces, &group)? else {
-                return Ok(false);
+                return Ok(None);
             };
             if boundaries.len() != 1 {
-                return Ok(false);
+                return Ok(None);
             }
             let edges = self.boundary_loop_edge_set(&boundaries)?;
             let first_count = edges.intersection(&first_edges).count();
@@ -725,7 +709,7 @@ impl ArenaModelBuilder {
                     .count();
                 covered != 0 && covered != path.edges.len()
             }) {
-                return Ok(false);
+                return Ok(None);
             }
             if first_count == 0
                 || second_count == 0
@@ -736,10 +720,10 @@ impl ArenaModelBuilder {
                     != 2
                 || edges.len() != first_count + second_count + cross_count
             {
-                return Ok(false);
+                return Ok(None);
             }
         }
-        Ok(true)
+        Ok(cross_paths.into_iter().next().map(|path| path.displacement))
     }
 
     /// Collect the start vertices in wire traversal order into a set.

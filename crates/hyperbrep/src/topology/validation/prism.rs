@@ -58,11 +58,10 @@ impl ArenaModelBuilder {
         let groups = self.canonical_prism_face_groups(faces)?;
         for first_index in 0..groups.len() {
             for second_index in (first_index + 1)..groups.len() {
-                if self.certify_prism_cap_pair(
-                    faces,
-                    &groups[first_index],
-                    &groups[second_index],
-                )? {
+                if self
+                    .certify_prism_cap_pair(faces, &groups[first_index], &groups[second_index])?
+                    .is_some()
+                {
                     return Ok(true);
                 }
             }
@@ -100,7 +99,10 @@ impl ArenaModelBuilder {
             for second_index in (first_index + 1)..groups.len() {
                 let first_group = &groups[first_index];
                 let second_group = &groups[second_index];
-                if !self.certify_prism_cap_pair(faces, first_group, second_group)? {
+                if self
+                    .certify_prism_cap_pair(faces, first_group, second_group)?
+                    .is_none()
+                {
                     continue;
                 }
                 let first_face = self.face_ref(faces[first_group[0]])?;

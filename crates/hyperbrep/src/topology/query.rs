@@ -31,7 +31,9 @@ impl ArenaModel {
     /// Classifies material and boundary membership using a retained solid
     /// certificate when available, including primitives, sweeps and axial shells.
     ///
-    /// The planar fallback tests trimmed face paths from retained pcurves. Ray
+    /// The planar fallback uses native planes and tensor faces with a
+    /// certified affine parameterization. It tests retained pcurve trims
+    /// in that same chart. Other unsupported faces return an error. Ray
     /// directions that hit an edge or vertex are discarded and retried; if
     /// every deterministic direction is degenerate, the result stays an
     /// explicit unresolved error.
@@ -1134,7 +1136,8 @@ impl ArenaModel {
     ) -> Result<Option<SolidPointLocation>, QueryError> {
         let mut crossings = 0_usize;
         for face_id in &self.shell(shell).expect("validated shell ID").faces {
-            let (_, u, v) = self.face_plane(*face_id)?;
+            let plane = self.face_plane(*face_id)?;
+            let (u, v) = plane.plane_directions().expect("verified plane");
             let denominator = u.cross(v).dot(direction);
             if decided_model_order(compare_reals(
                 &denominator,
@@ -1144,7 +1147,7 @@ impl ArenaModel {
             {
                 continue;
             }
-            let plane_value = self.face_plane_value(*face_id, point)?;
+            let plane_value = planar_surface_value(&plane, point);
             let parameter = ((-plane_value) / denominator).map_err(GeometryError::Numeric)?;
             match decided_model_order(compare_reals(
                 &parameter,
@@ -1255,19 +1258,20 @@ impl ArenaModel {
         }
     }
 
-    // The generic point classifier below casts rays against planar faces.
-    // Solids with curved faces are classified by their certified family
-    // records; any other curved face is an unsupported intersection, not an
-    // invariant that admission guarantees.
-    /// Borrow a validated face's plane frame. A curved face without a
-    /// family classifier reports an unsupported intersection.
-    fn face_plane(&self, face: FaceId) -> Result<(&Point3, &Vector3, &Vector3), GeometryError> {
+    /// Recover a plane with the exact parameterization used by the trims.
+    /// Borrow native planes. Tensor faces require a proof of an affine
+    /// chart, since a plane containing the image can use different axes.
+    /// Unsupported supports and undecided grid checks remain explicit.
+    fn face_plane(&self, face: FaceId) -> Result<std::borrow::Cow<'_, Surface>, GeometryError> {
         let face = self.face(face).expect("validated face ID");
         let surface = self.surface(face.surface).expect("validated surface ID");
-        match (surface.plane_origin(), surface.plane_directions()) {
-            (Some(origin), Some((u, v))) => Ok((origin, u, v)),
-            _ => Err(GeometryError::UnsupportedIntersection),
+        if surface.kind() == SurfaceKind::Plane {
+            return Ok(std::borrow::Cow::Borrowed(surface));
         }
+        surface
+            .affine_parameter_plane()?
+            .map(std::borrow::Cow::Owned)
+            .ok_or(GeometryError::UnsupportedIntersection)
     }
 
     /// Evaluate the unnormalized plane equation in the support frame.
@@ -1277,8 +1281,8 @@ impl ArenaModel {
         face: FaceId,
         point: &Point3,
     ) -> Result<Real, GeometryError> {
-        let (origin, u, v) = self.face_plane(face)?;
-        Ok(u.cross(v).dot(&(point - origin)))
+        let plane = self.face_plane(face)?;
+        Ok(planar_surface_value(&plane, point))
     }
 
     /// Solve the plane frame's Gram system for a coplanar point, then
@@ -1289,19 +1293,8 @@ impl ArenaModel {
         face: FaceId,
         point: &Point3,
     ) -> Result<Classification<ContourPointLocation>, GeometryError> {
-        let (origin, u, v) = self.face_plane(face)?;
-        let displacement = point - origin;
-        let uu = u.dot(u);
-        let uv = u.dot(v);
-        let vv = v.dot(v);
-        let du = displacement.dot(u);
-        let dv = displacement.dot(v);
-        let determinant = &uu * &vv - &uv * &uv;
-        let parameter_u =
-            ((&du * &vv - &dv * &uv) / &determinant).map_err(GeometryError::Numeric)?;
-        let parameter_v =
-            ((&dv * &uu - &du * &uv) / determinant).map_err(GeometryError::Numeric)?;
-        let point = CurvePoint2::new(parameter_u, parameter_v);
+        let plane = self.face_plane(face)?;
+        let point = project_point_to_surface_plane(point, &plane).map_err(build_error_geometry)?;
         self.classify_surface_parameter_on_face(face, &point.into())
     }
 

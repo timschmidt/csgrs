@@ -157,7 +157,7 @@ impl ArenaModelBuilder {
     /// Use center distances for spheres, extremal clearance for a sphere and
     /// one cylinder, and meridian contacts and containment for revolutions
     /// in the same axial frame. Otherwise try straight planar shells or
-    /// vertical prisms with strictly contained height and footprint.
+    /// a single-loop prism containing straight planar cavities.
     /// An unsupported combination or unresolved predicate stops admission.
     /// The pairwise phase can visit every pair of cavities.
     pub(in crate::topology) fn validate_void_shell_nesting(
@@ -287,99 +287,100 @@ impl ArenaModelBuilder {
             }
             return Ok(());
         }
-        let all_straight_planar = self.is_straight_planar_shell(outer)?
-            && voids
-                .iter()
-                .map(|shell| self.is_straight_planar_shell(*shell))
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .all(|planar| planar);
-        if all_straight_planar {
+        for shell in voids {
+            if !self.has_planar_faces_and_straight_edges(*shell)? {
+                return Err(BuildError::UnsupportedSolidShell(*shell));
+            }
+        }
+        if self.is_straight_planar_shell(outer)? {
             return self.validate_planar_void_shell_nesting(outer, voids);
         }
-        let outer_prism = self
-            .certified_z_prism_shell(outer)?
-            .ok_or(BuildError::UnsupportedSolidShell(outer))?;
-        let mut void_prisms = Vec::with_capacity(voids.len());
-        for void_shell in voids {
-            let prism = self
-                .certified_z_prism_shell(*void_shell)?
-                .ok_or(BuildError::UnsupportedSolidShell(*void_shell))?;
+        if let Some(prism) = self.certified_z_prism_shell(outer)? {
+            for shell in voids {
+                if !self.prism_contains_polyhedron(&prism, *shell)? {
+                    return Err(BuildError::VoidShellOutside(*shell));
+                }
+            }
+            return self.validate_planar_void_pairs(voids);
+        }
+        if self.has_planar_faces_and_straight_edges(outer)? {
+            return self.validate_planar_void_shell_nesting(outer, voids);
+        }
+        Err(BuildError::UnsupportedSolidShell(outer))
+    }
+
+    /// Test every vertex against the open cap slab and project each
+    /// spatial edge parallel to the generators onto the upper cap.
+    /// A connected edge graph missing the contour needs one inside
+    /// witness. Each projected face lies inside too, since the cap is
+    /// a simple disk without holes. The same holds for the enclosed
+    /// volume by taking intervals along the generators. A collapsed
+    /// projection contributes only its already connected endpoint.
+    fn prism_contains_polyhedron(
+        &self,
+        prism: &CertifiedZPrismShell,
+        shell: ShellId,
+    ) -> Result<bool, BuildError> {
+        let mut projected = HashMap::new();
+        let mut vertices = self
+            .shell_vertex_set(shell)?
+            .into_iter()
+            .collect::<Vec<_>>();
+        vertices.sort_unstable();
+        for vertex in vertices {
+            let point = self.vertex_ref(vertex)?.represented_point()?;
             if decided_model_order(compare_reals(
-                &outer_prism.z_min,
                 &prism.z_min,
+                &point.z,
                 crate::STRICT_PREDICATES,
             ))? != std::cmp::Ordering::Less
                 || decided_model_order(compare_reals(
+                    &point.z,
                     &prism.z_max,
-                    &outer_prism.z_max,
                     crate::STRICT_PREDICATES,
                 ))? != std::cmp::Ordering::Less
-                || !outer_prism
-                    .contour
-                    .intersect_contour(&prism.contour)
-                    .map_err(GeometryError::from)?
-                    .is_empty()
-                || !classification_is_inside(
-                    crate::error::classified(
-                        outer_prism
-                            .contour
-                            .classify_point(prism.contour.segments()[0].start()),
-                    )
-                    .map_err(GeometryError::from)?,
+            {
+                return Ok(false);
+            }
+            let height = &prism.z_max - &point.z;
+            let image = CurvePoint2::new(
+                &point.x + &height * &prism.dx_dz,
+                &point.y + height * &prism.dy_dz,
+            );
+            if projected.is_empty()
+                && !classification_is_inside(
+                    crate::error::classified(prism.contour.classify_point(&image))
+                        .map_err(GeometryError::from)?,
                 )?
             {
-                return Err(BuildError::VoidShellOutside(*void_shell));
+                return Ok(false);
             }
-            void_prisms.push((*void_shell, prism));
+            projected.insert(vertex, image);
         }
-
-        for first_index in 0..void_prisms.len() {
-            for second_index in (first_index + 1)..void_prisms.len() {
-                let (first_shell, first) = &void_prisms[first_index];
-                let (second_shell, second) = &void_prisms[second_index];
-                let separated_in_z = decided_model_order(compare_reals(
-                    &first.z_max,
-                    &second.z_min,
-                    crate::STRICT_PREDICATES,
-                ))? == std::cmp::Ordering::Less
-                    || decided_model_order(compare_reals(
-                        &second.z_max,
-                        &first.z_min,
-                        crate::STRICT_PREDICATES,
-                    ))? == std::cmp::Ordering::Less;
-                if separated_in_z {
-                    continue;
-                }
-                let boundaries_intersect = !first
-                    .contour
-                    .intersect_contour(&second.contour)
-                    .map_err(GeometryError::from)?
-                    .is_empty();
-                let nested = classification_is_inside(
-                    crate::error::classified(
-                        first
-                            .contour
-                            .classify_point(second.contour.segments()[0].start()),
-                    )
-                    .map_err(GeometryError::from)?,
-                )? || classification_is_inside(
-                    crate::error::classified(
-                        second
-                            .contour
-                            .classify_point(first.contour.segments()[0].start()),
-                    )
-                    .map_err(GeometryError::from)?,
-                )?;
-                if boundaries_intersect || nested {
-                    return Err(BuildError::IntersectingVoidShells {
-                        first: *first_shell,
-                        second: *second_shell,
-                    });
+        if projected.is_empty() {
+            return Err(BuildError::EmptyShell);
+        }
+        let mut edges = self
+            .shell_edge_set(&self.shell_ref(shell)?.faces)?
+            .into_iter()
+            .collect::<Vec<_>>();
+        edges.sort_unstable();
+        for id in edges {
+            let edge = self.edge_ref(id)?;
+            let (a, b) = (&projected[&edge.start], &projected[&edge.end]);
+            if curve_points_equal(a, b)? {
+                continue;
+            }
+            let line = Segment2::Line(
+                LineSeg2::try_new(a.clone(), b.clone()).map_err(GeometryError::from)?,
+            );
+            for segment in prism.contour.segments() {
+                if !super::axial_shell::only_contacts_at(&line, segment, &[])? {
+                    return Ok(false);
                 }
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// For straight planar shells exclude every outer-to-cavity contact
@@ -394,7 +395,11 @@ impl ArenaModelBuilder {
             if self.planar_shells_contact(outer, *void_shell)? {
                 return Err(BuildError::VoidShellOutside(*void_shell));
             }
-            let vertices = self.shell_vertex_set(*void_shell)?;
+            let mut vertices = self
+                .shell_vertex_set(*void_shell)?
+                .into_iter()
+                .collect::<Vec<_>>();
+            vertices.sort_unstable();
             for vertex in vertices {
                 if self.classify_point_against_planar_shell(
                     outer,
@@ -405,8 +410,59 @@ impl ArenaModelBuilder {
                 }
             }
         }
+        self.validate_planar_void_pairs(voids)
+    }
+
+    /// Bound a straight planar cavity by its vertex extrema. Restrict
+    /// this optional filter to stored rationals so it cannot require
+    /// ordering unrelated algebraic coordinates before the contact test.
+    fn planar_cavity_bounds(&self, shell: ShellId) -> Result<Option<Aabb>, BuildError> {
+        let mut bounds = None;
+        let mut vertices = self
+            .shell_vertex_set(shell)?
+            .into_iter()
+            .collect::<Vec<_>>();
+        vertices.sort_unstable();
+        for vertex in vertices {
+            let Some(point) = self.vertex_ref(vertex)?.point().try_coordinates() else {
+                return Ok(None);
+            };
+            if !(point.x.is_rational() && point.y.is_rational() && point.z.is_rational()) {
+                return Ok(None);
+            }
+            union_point_bounds(&mut bounds, point, point)?;
+        }
+        Ok(bounds.map(|(min, max)| Aabb::new(min, max)))
+    }
+
+    /// Exclude shared boundary points and either direction of enclosure
+    /// in space, including crossings between disjoint cap levels.
+    /// Only strict box separation can skip a pair. Touching, overlapping
+    /// or unavailable boxes leave the complete face proof in force.
+    fn validate_planar_void_pairs(&self, voids: &[ShellId]) -> Result<(), BuildError> {
+        if voids.len() < 2 {
+            return Ok(());
+        }
+        let bounds = voids
+            .iter()
+            .map(|shell| self.planar_cavity_bounds(*shell))
+            .collect::<Result<Vec<_>, _>>()?;
         for first_index in 0..voids.len() {
             for second_index in (first_index + 1)..voids.len() {
+                if let (Some(a), Some(b)) = (&bounds[first_index], &bounds[second_index])
+                    && matches!(
+                        hyperlimit::ordered_aabb3s_intersect(
+                            &a.mins,
+                            &a.maxs,
+                            &b.mins,
+                            &b.maxs,
+                            crate::STRICT_PREDICATES
+                        ),
+                        PredicateOutcome::Decided { value: false, .. }
+                    )
+                {
+                    continue;
+                }
                 let first = voids[first_index];
                 let second = voids[second_index];
                 if self.planar_shells_contact(first, second)?

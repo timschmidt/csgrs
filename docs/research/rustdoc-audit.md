@@ -45085,13 +45085,106 @@ Local evidence branch `rustdoc-hyperbrep-graph-rims-20261215`
 at `9b9362a9595d7856787ebb991c46e48d421324c0` retains 93 files (800,389 bytes).
 Verified digest `3ac2bd53344352d774cc991634e5e273300f3197d80cb46c1c74689ffa60e52f`.
 
+## Prism cavity admission (15 December 2026)
+
+On `7e649dafe`, changing a single wall of a cube to an equivalent
+bilinear Bézier surface changed the nesting decision. The cavity
+had top footprint [2,4] × [2,4] at z = 8 and a lower rim shifted by
+−3 in x at z = 2. The lower rim reached x = −1. A second example
+shifted the rim by +3 into a neighboring cavity. Editing and cold
+validation accepted both. A 32-case comparison of the two encodings
+found ten invalid acceptances and sixteen unsupported point queries.
+All four initial regressions failed on the parent.
+
+### Review and proof boundaries
+
+Reviewed the following paths for P6, P17–P20 and P35–P37.
+The coverage counts below describe the compiler inventory. The
+source review in this pass covers the named operations and consumers.
+
+- `crates/hyperbrep/src/construction.rs` builds the two cap layers,
+  shared spatial edges, independent line pcurves, reversal maps and
+  inward unit-square wall charts. Traced the outward and inward
+  loops through solid admission. Reviewed square, separated-height,
+  skew and half-disk witnesses and documented the shared fixtures.
+- `crates/hyperbrep/src/topology/mod.rs` and
+  `crates/hyperbrep/src/topology/validation/prism_topology.rs`
+  retain horizontal drift from the proved lower-to-upper cap pair.
+  `crates/hyperbrep/src/topology/validation/prism.rs` also consumes
+  that pair decision for family recognition and orientation.
+- `crates/hyperbrep/src/topology/validation/shell.rs` requires every
+  vertex between the open caps. Project each straight edge to the
+  top plane along the generators. A connected projected edge graph
+  disjoint from the contour needs one interior witness. Each face
+  stays inside because the cap is a disk. The enclosed solid follows
+  by taking intervals on the generators. Projection onto a profile
+  with holes would need additional evidence. The general planar
+  route remains available for oblique caps.
+- `crates/hyperbrep/src/topology/validation/axial_shell.rs` and
+  `crates/hyperbrep/src/topology/validation/axial_shell/contacts.rs`
+  share the native segment relation. An empty list of allowed
+  contacts excludes tangency and overlap and retains uncertainty.
+  The radius-five half disk exercises clearance, point contact
+  at (3,4) and crossing in the builder's nesting proof.
+- `crates/hyperbrep/src/topology/validation/planar.rs` compares
+  projected boundary chords and classifies cuts in the same plane.
+  Check cavity pairs by spatial contact and reciprocal containment.
+  `crates/hyperbrep/src/topology/helpers.rs` supplies ordered extrema
+  for the rational vertex boxes. Only strict separation skips a pair.
+- `crates/hyperbrep/src/topology/query.rs` uses the original surface
+  chart when projecting to retained pcurves. Tensor supports require
+  a proved affine chart. Mere coplanarity cannot supply that mapping.
+- `crates/hyperbrep/src/boolean_kernel.rs` previously converted every
+  failed nesting proof into a possible representative-point query.
+  Now a single exterior goes directly to group validation. Only an
+  unsupported shell can nominate a candidate by representative in
+  the multiple-exterior search. The first revision lost the specific
+  `VoidShellOutside` error on point contact. The existing regression
+  caught it. The unchanged assertion passed after the routing fix.
+  Injected typed failures at the assignment decision verify that
+  cancellation, budget denial and undecided ordering bypass the
+  representative. This does not exercise a cancelled Boolean end to end.
+- `crates/hyperbrep/tests/prism_cavities.rs` covers a 2⁻⁸⁰ gap and
+  intrusion, crossing between disjoint caps, a reentrant notch with
+  every vertex inside, modified archives, affine wall queries and
+  a change to oblique caps with exterior and inward tensor walls.
+
+### Evidence and limitations
+
+All 32 final outcomes agreed across wall encodings. Twelve models
+validated. Fresh readers rejected both invalid parent archives and
+preserved the valid 102,149-byte control with two cavities, volume
+952 and six independently checked locations. See the
+[paired measurements](feature-tradeoffs.md#hyperbrep-prism-cavity-admission-15-december-2026)
+for timing, allocations, size and variable dispatch counts.
+
+All-feature private JSON found 591/591 named items in the nine
+topology files under both library and test configurations. Checked
+21/21 selected Boolean items and 11/11 construction items in the
+library, 22/22 and 17/17 with test helpers. The library inventory
+rose from 3,616/4,949 to 3,654/4,957, excluding derived members,
+unnamed items, impl containers, imports and associated types.
+Checked the expanded declarations of all eleven integration items,
+seven unit tests and ten proof functions. Verified eleven rendered
+passages. The inventory is independent of a complete line review.
+
+Release checks passed 416 library tests, 155 integration tests
+across 18 targets, 16 default-feature tests, six doctests
+and 30 downstream STEP tests. The kernel benchmark completed.
+Workspace formatting, HyperBREP all-feature library and test Clippy
+with warnings denied, public and private all-feature Rustdoc and
+private default Rustdoc passed. Verbose builds reported dependency
+warnings. The owner waived the full workflow
+suite. General curved cavity admission, arbitrary tensor charts
+and complete repository documentation remain open.
+
+Local evidence branch `rustdoc-hyperbrep-prism-voids-20261215`
+at `84d1a68152e039faeed8222b90d734a6bfce0887` retains 67 files (707,336 bytes).
+Verified digest `e5fe0df1a57a8c4deaa28b2b10bda27784171f0bfe5237443906b9dbeb25bb24`.
+
 ## Next work
 
-Continue the HyperBREP construction and geometry review. Check
-the vertical prism nesting fallback with an oblique translation
-and mixed planar and curved or tensor supports. Test whether it
-proves a constant XY footprint and whether Boolean cavity assignment
-preserves a resource refusal before trying a representative point.
+Continue the HyperBREP construction and geometry review.
 Trace exhaustion and cancellation through
 `normalize_single_span_nurbs_pcurve` when homogeneous reconstruction
 is undecided, `require_curve_point_at_parameter` when a coincidence

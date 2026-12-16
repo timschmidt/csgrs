@@ -9,6 +9,7 @@ use crate::topology::*;
 use std::cmp::Ordering;
 
 mod contacts;
+pub(super) use contacts::only_contacts_at;
 mod sections;
 #[cfg(test)]
 mod tests;

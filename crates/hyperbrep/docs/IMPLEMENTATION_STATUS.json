@@ -5950,6 +5950,35 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#tensor-graphs-with-planar-rims-15-december-2026",
       "limits": "Requires a certified injective projection and a positive height proof in the profile interior. The interval proof uses complete closed overlaps. The reversed graph check diagnoses a zero fan. Other curved shell families and general nonuniform rational line parameterizations remain outside this proof."
+    },
+    {
+      "id": "prism-cavity-admission",
+      "source_base_revision": "7e649dafe",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Project complete straight cavity edges along the certified exterior translation. Exclude touching and overlapping cavities in space. Use affine tensor charts for trimmed point queries and retain nesting errors during Boolean assembly.",
+      "source": "../src/topology/validation/shell.rs",
+      "regressions": [
+        "wall_contact_depends_on_the_whole_cavity",
+        "cavity_pairs_need_contact_checks_between_caps",
+        "replay_rechecks_cavity_separation",
+        "tilted_cavities_retain_material_queries",
+        "a_concave_wall_can_cut_a_generator_between_inside_vertices",
+        "oblique_caps_preserve_inward_tensor_charts",
+        "curved_prism_tests_the_projected_edges_of_a_planar_cavity",
+        "cavity_assignment_propagates_nesting_failures",
+        "contained_skew_planar_difference_rejects_exact_point_contact"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#prism-cavity-admission-15-december-2026",
+      "limits": "The projection proof requires a single disk between horizontal caps, certified translated walls and planar cavities with straight edges. Curved exterior contact was checked at the nesting layer. Analytic cavity proofs and general curved point queries remain separate."
     }
   ],
   "work_packages": [

@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP prism cavity admission (15 December 2026)
+
+Keep the [edge projection and cavity checks](../../crates/hyperbrep/src/topology/validation/shell.rs)
+for [tilted and crossing cavities](rustdoc-audit.md#prism-cavity-admission-15-december-2026).
+A single projected upper rim admitted invalid solids. Use every
+projected edge and check pairs in space. A strict gap between exact
+rational boxes eliminates a pair before face intersection. The full
+test still handles touching boxes and unavailable bounds.
+
+The common x86-64 Linux release workload built a box with two
+cavities, sheared one cavity and replaced one exterior wall with
+an affine Bézier patch. Each run serialized the model, revalidated
+and reserialized it and checked volume 952 twice. Both policies
+gave the same certified 102,149 bytes on both revisions. The
+newly supported point queries were tested separately. Four pairs
+of processes per policy alternated revision order with 60 warm
+samples per revision and policy, including allocation counting.
+
+| Caller policy | Parent median ms | Current median ms | Current range ms |
+| --- | ---: | ---: | ---: |
+| `STRICT` | 32.322 | 22.264 | 22.134–22.485 |
+| `APPROXIMATE_512` | 32.079 | 22.237 | 21.968–22.454 |
+
+Warm allocation calls fell from 75,500 to 54,685. Peak requested
+live bytes fell from 1,070,268 to 1,066,068. Maximum process RSS
+was 15,468 and 15,412 KiB respectively. The development executable
+grew by 22,568 bytes including 16,340 bytes of text. Dispatch totals
+ranged from 430,104 to 430,132 on the parent and 290,412 to 290,424
+here. Counts varied across processes on both revisions in word-sized
+rational comparisons and retained non-dyadic facts. Builds ran
+concurrently. These are observations for one completed model.
+Shipped size and costs for many overlapping cavity boxes remain
+unmeasured. Revisit the quadratic pair traversal on those models.
+
 ### HyperBREP tensor graphs with planar rims (15 December 2026)
 
 Keep the [graph orientation proof](../../crates/hyperbrep/src/topology/validation/tensor_graph.rs)

@@ -2390,7 +2390,7 @@ pub(super) fn compute_bounds(data: &ModelData) -> Result<Option<Aabb>, GeometryE
 }
 
 /// Extend the running box by two already ordered corners using strict comparisons.
-fn union_point_bounds(
+pub(super) fn union_point_bounds(
     bounds: &mut Option<(Point3, Point3)>,
     lower: &Point3,
     upper: &Point3,

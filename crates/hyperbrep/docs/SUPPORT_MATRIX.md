@@ -1550,6 +1550,16 @@ pairwise coincident-region, boundary-segment, and transverse-line material
 checks; contacts without the corresponding shared topological edge or vertex
 produce `SelfIntersectingSolidShell`. Outer/void and void/void pairs
 additionally require exact non-contact, strict containment, and non-nesting.
+For [separate planar cavities](../../../docs/research/rustdoc-audit.md#prism-cavity-admission-15-december-2026) in a translated
+prism with horizontal single-loop line and circular-arc caps, strict
+containment requires a positive cap gap and clearance of every edge
+projected along the actual generators. Cavity pairs require strict
+spatial separation, even with disjoint top and bottom contours.
+The planar contact test can use certified straight spline edges and
+tensor planes in a common spatial frame. Point queries using stored
+trims require a native plane or a proved affine parameter chart.
+General curved cavities still require a separate family certificate.
+
 Selected curved shells outside the retained analytic/sweep/loft certificates,
 or outside an exact canonical reduction to one of them, remain the general
 curved-shell self-intersection boundary.

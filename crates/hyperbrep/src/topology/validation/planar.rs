@@ -44,6 +44,19 @@ impl ArenaModelBuilder {
         &self,
         shell: ShellId,
     ) -> Result<bool, BuildError> {
+        if !self.has_planar_faces_and_straight_edges(shell)? {
+            return Ok(false);
+        }
+        self.certify_translation_shell_topology(shell)
+    }
+
+    /// Recognize planar supports and affine line images, including
+    /// certified spline encodings. The vertex chords then describe the
+    /// complete spatial boundary, independent of the local trim charts.
+    pub(super) fn has_planar_faces_and_straight_edges(
+        &self,
+        shell: ShellId,
+    ) -> Result<bool, BuildError> {
         for face_id in &self.shell_ref(shell)?.faces {
             let face = self.face_ref(*face_id)?;
             if self.canonical_prism_plane(face.surface)?.is_none() {
@@ -58,7 +71,7 @@ impl ArenaModelBuilder {
                 }
             }
         }
-        self.certify_translation_shell_topology(shell)
+        Ok(true)
     }
 
     /// Allow extra partition edges on a common planar support when both
@@ -289,6 +302,21 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Use a plane containing the spatial face for chord-based tests.
+    /// A tensor plane's axes need not coincide with the pcurve chart.
+    fn spatial_plane(
+        &self,
+        surface: SurfaceId,
+    ) -> Result<std::borrow::Cow<'_, Surface>, BuildError> {
+        let support = self.surface_ref(surface)?;
+        if support.kind() == SurfaceKind::Plane {
+            return Ok(std::borrow::Cow::Borrowed(support));
+        }
+        self.canonical_prism_plane(surface)?
+            .map(std::borrow::Cow::Owned)
+            .ok_or(GeometryError::UnsupportedIntersection.into())
+    }
+
     /// Check all face pairs across two straight planar shells. Even a
     /// single shared point prevents strict nesting. Unexpected intersection
     /// families count as contact. Unresolved comparisons are build errors.
@@ -301,15 +329,15 @@ impl ArenaModelBuilder {
             for second_id in &self.shell_ref(second_shell)?.faces {
                 let first = self.face_ref(*first_id)?;
                 let second = self.face_ref(*second_id)?;
-                let first_surface = self.surface_ref(first.surface)?;
-                let second_surface = self.surface_ref(second.surface)?;
-                match first_surface.intersect_surface(second_surface)? {
+                let first_surface = self.spatial_plane(first.surface)?;
+                let second_surface = self.spatial_plane(second.surface)?;
+                match first_surface.intersect_surface(&second_surface)? {
                     crate::SurfaceSurfaceIntersection::None => {}
                     crate::SurfaceSurfaceIntersection::Coincident => {
                         if self.coincident_planar_faces_conflict(
                             *first_id,
                             *second_id,
-                            first_surface,
+                            &first_surface,
                             false,
                         )? {
                             return Ok(true);
@@ -540,7 +568,8 @@ impl ArenaModelBuilder {
                 contacts: Vec::new(),
             });
         }
-        let surface = self.surface_ref(face.surface)?;
+        let plane = self.spatial_plane(face.surface)?;
+        let surface = plane.as_ref();
         let line_start = point.clone() + direction.clone() * &lower;
         let line_end = point.clone() + direction.clone() * &upper;
         let source = LineSeg2::try_new(
@@ -550,13 +579,20 @@ impl ArenaModelBuilder {
         .map_err(GeometryError::from)?;
         let region = self.face_region_in_plane_frame(face_id, surface)?;
         let mut cuts = vec![lower.clone(), upper.clone()];
-        for wire in face.boundary_wires() {
-            for segment in self.build_wire_contour(*wire)?.segments() {
+        // Intersect the same projected chords used to classify the cuts.
+        // A canonical plane can differ from the authored tensor chart.
+        let contours = region
+            .native_contours_fast_path()
+            .map_err(GeometryError::from)?
+            .ok_or(GeometryError::UnsupportedIntersection)?;
+        for contour in contours
+            .material_contours()
+            .iter()
+            .chain(contours.hole_contours())
+        {
+            for segment in contour.segments() {
                 let Segment2::Line(boundary) = segment else {
-                    return Ok(FaceLineMaterial {
-                        intervals: Vec::new(),
-                        contacts: Vec::new(),
-                    });
+                    return Err(GeometryError::UnsupportedIntersection.into());
                 };
                 match source
                     .intersect_line(boundary)
@@ -658,7 +694,8 @@ impl ArenaModelBuilder {
     ) -> Result<SolidPointLocation, BuildError> {
         for face_id in &self.shell_ref(shell)?.faces {
             let face = self.face_ref(*face_id)?;
-            let surface = self.surface_ref(face.surface)?;
+            let plane = self.spatial_plane(face.surface)?;
+            let surface = plane.as_ref();
             if decided_model_order(compare_reals(
                 &planar_surface_value(surface, point),
                 &Real::zero(),
@@ -710,7 +747,8 @@ impl ArenaModelBuilder {
         let mut crossings = 0_usize;
         for face_id in &self.shell_ref(shell)?.faces {
             let face = self.face_ref(*face_id)?;
-            let surface = self.surface_ref(face.surface)?;
+            let plane = self.spatial_plane(face.surface)?;
+            let surface = plane.as_ref();
             let (u, v) = surface
                 .plane_directions()
                 .expect("planar shell classifier prevalidates planes");

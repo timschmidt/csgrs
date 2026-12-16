@@ -2095,34 +2095,73 @@ fn average_planar_points(
     )))
 }
 
+/// One destination edge and the source-side facts needed to establish
+/// whether a later face can share it.
 #[derive(Clone)]
 struct StitchedEdge {
+    /// Edge already staged in the result.
     id: crate::EdgeId,
+    /// Destination carrier reusable for another trim of the same source.
     curve_id: crate::Curve3Id,
+    /// Exact point at the start of the stored trim.
     start: crate::GeometricPoint3,
+    /// Exact point at the end of the stored trim.
     end: crate::GeometricPoint3,
+    /// Spatial support in the destination parameterization.
     curve: Curve3,
+    /// Retained parameter interval, including selected endpoints.
     domain: crate::ParameterRange,
+    /// Whether the first operand supplied this edge.
     is_first: bool,
+    /// A single selected use leaves room for the opposite operand.
     cross_matchable: bool,
 }
 
 /// Exact parameter transport from one validated source edge to its copy.
 #[derive(Clone)]
 struct StitchedEdgeTransfer {
+    /// Staged edge shared by mapped face uses.
     id: crate::EdgeId,
+    /// Whether the destination traverses the source backwards.
     reversed: bool,
+    /// Trim interval in destination coordinates.
     domain: crate::ParameterRange,
+    /// Multiplier in the source-to-destination parameter map.
     scale: Real,
+    /// Translation applied after scaling the source parameter.
     offset: Real,
 }
 
+/// Selected face with the incidence and orientation needed for shell assembly.
 struct StitchedFace {
+    /// New face in the destination arena.
     id: FaceId,
+    /// Shared destination edges used to find connected components.
     edges: Vec<crate::EdgeId>,
+    /// Source shell role adjusted for Boolean face reversal.
     source_outer_after_reversal: bool,
 }
 
+/// Use a representative only to nominate a container for a shell family
+/// lacking a nesting proof. A proved contact or escape rules it out.
+/// Preserve invalid input, exhaustion, cancellation and undecided predicates.
+/// The assembled set of cavities still requires full certification.
+fn selected_void_candidate(
+    nesting: Result<(), crate::BuildError>,
+    representative: impl FnOnce() -> Result<bool, crate::BuildError>,
+) -> Result<bool, crate::BuildError> {
+    match nesting {
+        Ok(()) => Ok(true),
+        Err(crate::BuildError::VoidShellOutside(_)) => Ok(false),
+        Err(crate::BuildError::UnsupportedSolidShell(_)) => representative(),
+        Err(error) => Err(error),
+    }
+}
+
+/// Split selected faces at shared events, transfer trims and group
+/// incident faces into shells. Resolve each cavity against exactly one
+/// exterior, then revalidate the complete solids before publication.
+/// An empty selection yields a successful empty Boolean result.
 fn stitch_graph_faces(
     graph: &ArenaSolidIntersectionGraph,
     operation: BooleanOperation,
@@ -2242,30 +2281,30 @@ fn stitch_graph_faces(
     }
     let mut assigned_voids = vec![Vec::new(); outer_shells.len()];
     for void_shell in void_shells {
+        // With one possible container, certify the entire group below.
+        // Preserve its specific contact or containment diagnostic.
+        if let [only] = assigned_voids.as_mut_slice() {
+            only.push(void_shell);
+            continue;
+        }
         let mut container = None;
         for (index, outer_shell) in outer_shells.iter().enumerate() {
-            let contains = if builder
-                .certify_void_shell_nesting(*outer_shell, &[void_shell])
-                .is_ok()
-            {
-                true
-            } else if builder
-                .shell_is_planar(*outer_shell)
-                .map_err(ConstructionError::from)?
-            {
-                match builder.shell_representative_point(void_shell) {
-                    Ok(representative) => {
-                        builder
-                            .classify_point_against_planar_shell(*outer_shell, &representative)
-                            .map_err(ConstructionError::from)?
-                            == SolidPointLocation::Inside
+            let contains = selected_void_candidate(
+                builder.certify_void_shell_nesting(*outer_shell, &[void_shell]),
+                || {
+                    if !builder.shell_is_planar(*outer_shell)? {
+                        return Ok(false);
                     }
-                    Err(crate::BuildError::EmptyShell) => false,
-                    Err(error) => return Err(ConstructionError::from(error).into()),
-                }
-            } else {
-                false
-            };
+                    match builder.shell_representative_point(void_shell) {
+                        Ok(point) => Ok(builder
+                            .classify_point_against_planar_shell(*outer_shell, &point)?
+                            == SolidPointLocation::Inside),
+                        Err(crate::BuildError::EmptyShell) => Ok(false),
+                        Err(error) => Err(error),
+                    }
+                },
+            )
+            .map_err(ConstructionError::from)?;
             if contains && container.replace(index).is_some() {
                 return Err(BooleanError::AmbiguousSelectedVoid { shell: void_shell });
             }
@@ -7959,6 +7998,38 @@ mod tests {
     use crate::Point3;
     use proptest::prelude::*;
 
+    /// A representative inside the exterior cannot override an earlier
+    /// refusal or proved contact. Retry with a completed nesting proof.
+    #[test]
+    fn cavity_assignment_propagates_nesting_failures() {
+        use crate::BuildError;
+        let shell = ShellId::from_index(0).unwrap();
+        let forbidden = || panic!("unexpected representative");
+        for error in [
+            GeometryError::Numeric(hyperreal::Problem::Exhausted),
+            GeometryError::Numeric(hyperreal::Problem::Cancelled),
+            GeometryError::PlanarClassificationUnresolved(UncertaintyReason::Ordering),
+            GeometryError::WorkBudget(
+                crate::BudgetExceeded::new(crate::WorkKind::RootRefinement, 0, 0, 1).unwrap(),
+            ),
+        ] {
+            let refusal = BuildError::Geometry(error);
+            assert_eq!(
+                selected_void_candidate(Err(refusal.clone()), forbidden),
+                Err(refusal)
+            );
+        }
+        assert_eq!(
+            selected_void_candidate(Err(BuildError::VoidShellOutside(shell)), forbidden),
+            Ok(false)
+        );
+        assert_eq!(
+            selected_void_candidate(Err(BuildError::UnsupportedSolidShell(shell)), || Ok(true)),
+            Ok(true)
+        );
+        assert_eq!(selected_void_candidate(Ok(()), forbidden), Ok(true));
+    }
+
     // Assertions compare independently constructed exact representations. Keep
     // production predicates strict while allowing the test oracle to finish a
     // comparison when structural certification alone cannot normalize them.
@@ -9995,6 +10066,8 @@ mod tests {
         );
     }
 
+    /// Rotate by an exact orthonormal frame and place the lowest corner of
+    /// a unit cube at height (z_translation_numerator − 12)/25.
     fn rational_corner_transform(z_translation_numerator: i32) -> Matrix4 {
         let fraction = |numerator: i32| {
             (Real::from(numerator) / Real::from(25)).expect("nonzero rational denominator")
@@ -15874,6 +15947,8 @@ mod tests {
         ));
     }
 
+    /// A gap of 1/25 leaves one cavity and volume seven. Check the
+    /// removed center and replay the assembled solid.
     #[test]
     fn contained_skew_planar_difference_publishes_an_exact_void_shell() {
         let (outer, outer_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -15907,6 +15982,8 @@ mod tests {
         .unwrap();
     }
 
+    /// Closing that gap puts just the lowest corner on the exterior.
+    /// Preserve the nesting diagnostic through the Boolean fallback.
     #[test]
     fn contained_skew_planar_difference_rejects_exact_point_contact() {
         let (outer, outer_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();

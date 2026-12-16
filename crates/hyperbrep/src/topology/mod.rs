@@ -278,10 +278,14 @@ impl BuilderSolidCertificates {
     }
 }
 
-/// Single-contour vertical prism used for cavity nesting.
+/// Translated disk between horizontal caps used for cavity nesting.
 #[derive(Clone, Debug)]
 struct CertifiedZPrismShell {
-    /// Complete projected boundary in the xy plane.
+    /// Horizontal x displacement per unit increase in z.
+    dx_dz: Real,
+    /// Horizontal y displacement per unit increase in z.
+    dy_dz: Real,
+    /// Complete upper boundary in the xy plane.
     contour: Contour2,
     /// Lower cap height.
     z_min: Real,

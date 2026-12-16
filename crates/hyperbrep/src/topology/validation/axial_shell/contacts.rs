@@ -5,7 +5,7 @@ use hypercurve::{ArcArcIntersection, LineArcIntersection, SegmentIntersection};
 /// Accepts disjoint segments or isolated contacts whose positions match allowed
 /// vertex images. Any common interval fails this ownership test. An unresolved
 /// primitive relation propagates its planar classification reason.
-pub(super) fn only_contacts_at(
+pub(in crate::topology::validation) fn only_contacts_at(
     a: &Segment2,
     b: &Segment2,
     allowed: &[CurvePoint2],
