@@ -6,7 +6,7 @@
 
 /// A populated height-sensitive row above this many millimeters needs
 /// package-level clearance notes. Exactly five does not trigger the rule.
-pub(super) const TALL_COMPONENT_HEIGHT_MM: &str = "5";
+pub(super) const TALL_COMPONENT_HEIGHT_MM: u8 = 5;
 
 /// Look for oven settings, profiling or time above liquidus for dense packages.
 pub(super) fn mentions_reflow_profile_handoff(text: &str) -> bool {
@@ -189,11 +189,16 @@ pub(super) fn mentions_fabrication_marking_zone_handoff(text: &str) -> bool {
     )
 }
 
-/// Match phrases and stems as substrings. Three short process abbreviations
-/// need token boundaries to distinguish "digital", "diagram" and "aerospace".
+/// Match phrases and stems as substrings. Require whole ASCII tokens for
+/// ambiguous short terms so that words such as digital, predict and ceramic
+/// cannot supply process, test or component evidence.
 pub(super) fn has_any(text: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|&needle| match needle {
-        "tal" | "iag" | "osp" => super::has_ascii_token(text, &[needle]),
-        _ => text.contains(needle),
+    needles.iter().any(|&needle| {
+        text.contains(needle)
+            && match needle {
+                "tal" | "iag" | "osp" | "ic" | "ict" | "fct" | "drc" | "erc" | "lot" | "fai"
+                | "aql" => super::has_ascii_token(text, &[needle]),
+                _ => true,
+            }
     })
 }

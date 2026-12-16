@@ -5,6 +5,31 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC production artifacts (2026-12-16)
+
+The [package review](../crates/hyperdrc/src/checks/README.md#artifact-checks)
+keeps both public entry points and all input types. Consumers comparing
+warnings or baselines should account for these changes.
+
+- Coordinates and component heights accept one optional `mm` suffix.
+  Rotations accept one optional `deg` suffix. Case is ignored. Wrong or
+  repeated suffixes no longer supply numeric keys. Different designators
+  must share the same exact point and side to produce a placement collision.
+  Repeated rows for one designator still get their own warning.
+- Supplied tables with a recognized reference heading participate in
+  comparisons even when empty. Omitting a file supplies no evidence.
+  Unfitted parts are known BOM references for netlists. Placing one still
+  produces a population warning. Padded ranges preserve their leading zeros.
+- A placeholder contributes no part comparison key. Value and footprint
+  conflicts are checked independently. A fitted row with a blank quantity
+  now warns. Counts distinguish exhausted exact expansion from malformed
+  data. Price checks reject repeated currency marks and broken thousands
+  groups. Orientation marks are separate from numeric angles.
+- Release dates must be valid calendar days. Parent directories and the
+  word `review` no longer create revision conflicts. The checker recognizes
+  equivalent layer-count spellings and checks word boundaries for
+  ambiguous abbreviations and listed order parameters.
+
 ## HyperDRC Gerber metadata (2026-12-16)
 
 The public types and entry points keep their names. Consumers of

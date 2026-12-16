@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC production artifacts (16 December 2026)
+
+Keep the [artifact review changes](rustdoc-audit.md#hyperdrc-production-artifacts-16-december-2026).
+The Linux development probe compared `4d22e2d62` with the change. Each
+sequence ran centroid diagnostics and the package review on 257 placement
+and 257 fitted BOM rows. Equivalent whole-turn rotations must agree.
+The only finding must identify R1 and R257 at the same point. Inputs
+were built before timing. Reports were checked and dropped inside it.
+
+An intermediate version took 275.874 ms against 251.397 ms per five
+sequences. The final version shares each populated row's lowercase
+descriptions across package checks. Lifecycle text stays confined to
+the procurement checks that consume it. Only positive substring matches
+need the extra token-boundary check. The table uses the new paired run.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Median ms per five sequences | 276.769 | 251.627 |
+| Allocations / reallocations | 57,597 / 2,158 | 46,004 / 2,158 |
+| Requested bytes with growth | 2,493,767 | 2,426,965 |
+| Peak live bytes | 887,251 | 887,243 |
+| Held / after drop, bytes | 10,788 / 9,648 | 10,788 / 9,648 |
+| Maximum process RSS, KiB | 12,444 | 12,444 |
+| Probe executable, bytes | 11,521,824 | 11,581,896 |
+
+Each run on a Xeon E5-2680 v2 used a warmup pair followed by seven pairs
+of fresh processes in alternating order. One separate sequence per build
+measured heap through drop. Peak RSS includes startup. The larger probe
+is a development executable. The paired sample does not establish a general speed change.
+Neither the release binary nor adversarial exponents are timing claims.
+
 ### HyperDRC Gerber metadata (16 December 2026)
 
 Keep the [source-order parser](rustdoc-audit.md#hyperdrc-gerber-metadata-16-december-2026).

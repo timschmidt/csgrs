@@ -47902,6 +47902,86 @@ The owner waived full workflow replay. Local evidence branch
 digest `f282391a3b4a8f3fdf56f9ef06dc29346264cae500b5d87bcdf84e8b9bf3d258`), including commands, patches, logs, inventory and
 measurement scripts.
 
+## HyperDRC production artifacts (16 December 2026)
+
+Completed the line-by-line review of `crates/hyperdrc/src/checks/artifacts.rs`
+including its public entry points, private analysis and numeric types, all
+helpers, tests and fixtures. Reviewed the extracted implementation and tests
+in these files.
+
+- `crates/hyperdrc/src/checks/artifacts/bom.rs` checks procurement,
+  quantities, grouped designators, fitted status and package classes.
+- `crates/hyperdrc/src/checks/artifacts/placement.rs` checks exact placement
+  and rotation keys and separates netlist identity from complete pin records.
+- `crates/hyperdrc/src/checks/artifacts/readme.rs` covers order, preflight,
+  assembly and grouped review packet requirements and contradictions.
+- `crates/hyperdrc/src/checks/artifacts/release.rs` covers file naming,
+  drawing size, role evidence and release markers.
+- `crates/hyperdrc/src/checks/artifacts/tests.rs` holds shared fixtures for
+  `crates/hyperdrc/src/checks/artifacts/tests/bom.rs`,
+  `crates/hyperdrc/src/checks/artifacts/tests/tables.rs`,
+  `crates/hyperdrc/src/checks/artifacts/tests/handoff.rs` and
+  `crates/hyperdrc/src/checks/artifacts/tests/regressions.rs`.
+
+Checked the threshold and token matcher in
+`crates/hyperdrc/src/checks/artifact_handoff.rs` and table behavior in
+`crates/hyperdrc/src/checks/artifact_table.rs`. Partial review of crates/hyperdrc/src/app.rs
+traced sidecar diagnostics and the check batch. Updated
+`crates/hyperdrc/src/checks/README.md` and the
+[warning migration](../MIGRATIONS.md#hyperdrc-production-artifacts-2026-12-16).
+
+### Evidence and decisions
+
+P6, P8, P9, P19, P30 and P35–P37 apply. At `4d22e2d62` the original
+83 cases passed. Fifteen new cases failed. All original bodies and
+fixtures compare equal after removing docs and normalizing indentation
+and formatting. The final suite also retains the positive extreme-height
+input and a lifecycle-only classification case.
+
+- The first mixed-field test ran beyond a minute and was stopped. The
+  original expectation incorrectly required exhaustion on price and
+  height. Isolated CLI probes showed that the old price sign and tiny
+  positive height completed. The positive `1e1000000000` height exceeded
+  the three-second observation window. This was a harness timeout.
+  For a positive decimal significand with at most n digits, its magnitude
+  is at least 10⁻ⁿ and below 10ⁿ. When exact expansion is exhausted and
+  the absolute exponent exceeds n, its sign puts the height strictly
+  above or below the 5 mm limit. The sign of the significand is checked
+  separately. Tests include both signs, a power beyond 64 bits and a
+  value 10⁻²⁰ above the threshold. Quantities and angle keys still
+  require materialization and preserve exhaustion warnings.
+- The CLI previously merged R1 with R2 and R3 despite a degree suffix
+  on X and used lengths as rotations. It now identifies both malformed
+  centroid fields on line 3 and the exact R2/R3 collision. The empty
+  netlist supplies six missing pin-record warnings. Unfitted parts keep
+  their BOM identity. Repeats of a single reference do not establish
+  multiple occupants. Tests also cover padded ranges, placeholder keys,
+  independent part conflicts and invalid currency grouping.
+- Date checks use the Gregorian day validator. File markers exclude
+  parent directories. Common review language, embedded abbreviations,
+  longer layer counts and untented vias no longer create the tested
+  false matches. Filename and prose checks remain heuristic. They cannot
+  decide general negation, validate drawings or prove manufacturing
+  readiness. Numeric comparison assumes compatible placement conventions.
+  The reader accepts one physical line per row and has no total work bound.
+
+All-feature Rustdoc JSON for the artifact module and its children moved
+from 15/168 to 176/176 named library items and 15/172 to 184/184 under
+test configuration. Derived members went from 13 to 14 and are counted
+separately. Expanded tests moved from 2/83 to 100/100 locally and
+1,835/2,170 to 1,933/2,187 in the HyperDRC library. These counts measure
+documentation presence. The repository-wide review remains open.
+
+Passed formatting, warning-denied all-feature HyperDRC library and test
+Clippy, public and private documentation and rendered-page checks, five
+doctests, 100 artifact tests, 119 downstream library tests, 20 integration
+tests across five targets and CLI probes. Full workflow replay was waived.
+The [cost record](feature-tradeoffs.md#hyperdrc-production-artifacts-16-december-2026)
+includes the slower intermediate result. Local evidence branch
+`rustdoc-artifact-review-20261216` at `bd633390861276e6c89e1b84a8fb05972154583c` retains
+`docs/evidence/2026-12-16-artifact-review` (43 files, 690,839 bytes,
+digest `d58bc1684bf90e93dbfb3aca3d6c74d4cbc37a6f9a232b30d06ba218ba4c4d7f`) with commands, logs, patches and probes.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47962,7 +48042,7 @@ Follow the file applicability inventory through explicit pair assignments and mi
 unrecognized artwork. Continue the embedded board test review.
 Continue the remaining HyperDRC board tests. Follow assembly defaults
 from the three resolved base thresholds through explicit replacements.
-Review the production artifact checks and diagnostics. Trace the remaining
+Trace the remaining
 Gerber file-role heuristics on malformed positional fields and the limits
 of the two-field pin projection through manifest and sidecar consumers.
 Review duplicate and skipped archive members, extraction limits, abrupt exit with archive

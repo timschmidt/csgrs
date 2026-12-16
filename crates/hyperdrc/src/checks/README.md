@@ -78,8 +78,11 @@ signoff. They should be deterministic, explainable, and conservative:
   checks.
 - [`signal.rs`](signal.rs) contains sensitive-net, mixed-signal partition, and
   quiet-return/guard proximity checks.
-- [`artifacts.rs`](artifacts.rs) contains BOM, centroid, netlist, README, and
-  drawing sidecar checks for assembly/pre-production package readiness.
+- [`artifacts.rs`](artifacts.rs) exposes the package review and table diagnostics.
+  [Part checks](artifacts/bom.rs) and [placement and connectivity checks](artifacts/placement.rs)
+  supply reference and component evidence. [Release notes](artifacts/readme.rs)
+  and [drawing and filename checks](artifacts/release.rs) cover the handoff.
+  [Readiness tests](artifacts/tests.rs) share the public input types.
 - [`artifact_table.rs`](artifact_table.rs) contains the small delimited-table
   parser shared by BOM, centroid, and netlist sidecar checks.
 - [`artifact_handoff.rs`](artifact_handoff.rs) contains package-level README
@@ -1104,88 +1107,61 @@ changing check code.
 
 ## Artifact Checks
 
-[`artifacts.rs`](artifacts.rs) owns `production-artifact-readiness`. It validates
-common BOM, centroid, and netlist comma-, tab-, semicolon-, and
-whitespace-delimited content for required headers,
-manufacturer/supplier procurement metadata, value/description and
-footprint/package coverage, lifecycle/status review, approved alternate
-coverage, same-as-primary alternate detection, broader lifecycle-risk
-vocabulary, optional unit-cost/price sanity, procurement consistency across
-manufacturer/supplier/lifecycle fields, placeholder release metadata such as
-`TBD` or `unknown`,
-quantity/refdes agreement, zero-quantity population intent, assembly/build
-variant handoff parity, common grouped reference notation, DNP/DNI parity
-handling, unusual reference designators,
-duplicate reference designators,
-empty component/placement/netlist sidecars, conflicting MPN value/footprint/
-procurement metadata, malformed centroid coordinates, unusually large placement
-coordinates, placeholder centroid/netlist cells, out-of-range rotations,
-invalid side values, duplicate centroid coordinates,
-duplicate pin/net assignments, repeated netlist pin rows, one-pin net review,
-reference parity between purchase, placement, and netlist artifacts, BOM versus
-centroid assembly-side, value, footprint, and rotation parity, conflicting
-centroid value/footprint/rotation metadata, polarized same-package centroid
-orientation consistency, polarity/MSL/component-height handoff metadata for
-likely sensitive BOM rows, tall-component height/keepout handoff parity, and
-DNP/DNI references that still appear in placement data. Sensitive BOM rows such
-as programmable devices, connectors,
-modules, batteries, crystals, wireless parts, BGA/QFN/LGA packages, and risky
-lifecycle statuses are also checked for lot/date-code or certificate
-traceability, RoHS/REACH/lead-free compliance evidence, and approved-vendor or
-source-control notes. Centroid sidecars must state placement units, placement
-origin, and rotation convention so the assembly house does not have to infer
-export settings. It also checks README artifacts for basic revision/version,
-manufacturing-note content, order parameters, contradictory fabrication,
-layer-count, assembly, coating, programming, and test-fixture notes, rout
-drawing parity for panelized jobs, release preflight evidence, assembly handoff
-evidence for double-sided BOM or placement data, and conditional process notes for
-selective/wave solder or conformal coating. Release preflight evidence includes
-overlay artifact generation plus waiver/baseline diff review so the package
-records both the checker run and finding-set drift. It also infers likely through-hole,
-BGA/CSP/LGA, and programmable BOM rows and expects README handoff notes for
-solder process, X-ray/AOI/inspection, firmware/programming/test coverage,
-firmware revision traceability, programming method, and test-acceptance
-criteria. Likely polarized or pin-1-sensitive rows must also be represented in
-README orientation-review language and an assembly drawing, and likely
-MSL-sensitive packages require package-level moisture handling language in the
-README. Likely polarized references that share the same BOM value/footprint are
-also grouped by centroid rotation so same-package orientation mismatches are
-visible before assembly release. Dense, array, and fine-pitch packages are also
-checked for README reflow-profile, oven-recipe, soak/peak/ramp, or thermal
-profiling handoff language. Populated height values above the internal tall-part
-threshold require README mechanical-height/keepout language and an assembly
-drawing. Rows that look like high-power regulators, LEDs, exposed-pad thermal
-packages, power modules, or heatsinked assemblies require README thermal
-validation language plus an assembly drawing for heatsink, airflow, keepout, or
-thermal-interface review. Low-standoff no-lead and array packages require
-no-clean flux, cleanliness, wash, residue, or ionic-contamination handoff
-language. Likely press-fit/compliant-pin rows require README process-control
-language plus fab and assembly drawings for finished-hole tolerance, insertion
-force, and tooling review. Likely wire-bond, bare-die, and chip-on-board rows
-require README finish/bond-process language plus fab and assembly drawings for
-bondable finish, pad plating, die attach, bond map, loop-height, and pull-test
-review. The same
-path checks first-article/sample approval, production
-acceptance criteria, and lot traceability. It cross-checks README requests for controlled impedance, edge
-plating, castellations, fabrication markings, double-sided assembly, and special
-assembly processes against the presence of fabrication or assembly drawing
-sidecars. Fabrication markings also require explicit allowed-zone, label
-location, silkscreen/legend location, or fab-drawing marking callout language.
-It also checks serialization/barcode handoff and packaging/ESD/moisture notes
-when README release notes mention those workflows. Claimed engineering,
-manufacturing, release, or design review packets must also name the checklist
-summary, stackup, rule deck, plots, DRC/ERC reports, BOM/centroid checks, and
-open manufacturing questions. It checks surface-finish
-compatibility notes for edge contacts, fine-pitch packages,
-press-fit hardware, and wire bonding. It checks
-revision and generated/release date markers across sidecar filenames and README
-content so mixed release packages are caught before handoff. It validates text
-sidecar filenames/extensions for
-recognizable BOM, centroid, netlist, and README roles, and checks
-fabrication/assembly/rout drawing files for common extensions, empty or
-placeholder-sized content, and role-specific filename tokens. Centroid parsing
-accepts generic `Ref/X/Y/Rotation/Side` tables plus common KiCad `.pos`, Altium
-placement CSV, and JLCPCB CPL header/side-value aliases.
+[`artifacts.rs`](artifacts.rs) owns `production-artifact-readiness`.
+Use `text_artifact_parser_diagnostics` to locate malformed headers,
+ragged rows and invalid centroid numbers by source and physical line.
+Use `production_artifact_readiness` to compare the supplied files and
+review assembly instructions. Both APIs return warnings. A clean result
+alone cannot certify the package or its geometry.
+
+### Tables and reference matching
+
+The reader accepts comma, tab, semicolon and simple whitespace tables.
+It handles quoted separators on a single line. It recognizes generic
+`Ref/X/Y/Rotation/Side` headings and common KiCad position, Altium and
+JLCPCB placement aliases. A header without rows still establishes a
+table for comparison when the reference column is recognized. Missing
+files are a manifest concern.
+
+- BOM checks cover quantity, fitted status, variant, part number, value,
+  footprint, maker, supplier, lifecycle, approved alternate, optional cost
+  and conflicting procurement data. A placeholder such as `TBD` gives no
+  comparison key. Grouped references include same-prefix ranges of at
+  most 501 entries. For example, `R009-R011` includes `R010`. An unfitted
+  part may have a netlist pin, but placing it produces a warning.
+- Centroid checks ask for units, origin and rotation convention. A
+  coordinate or component height can carry one `mm` suffix and an angle
+  one `deg` suffix. The checker compares exact rational coordinates
+  within a single file and angles modulo 360 degrees. It assumes
+  compatible export conventions across inputs and does not convert
+  between file units or origins. A repeated row for one designator is
+  distinct from several designators sharing a point on one face.
+- Netlist checks cover repeated pin rows, conflicting assignments and
+  unexpected single-pin nets. Only complete triples establish connections.
+  A reference match across files does not establish correct wiring.
+
+### Assembly and manufacturing instructions
+
+The checker looks for BOM and README evidence of orientation, polarity,
+moisture handling, reflow profile, low-standoff cleaning, thermal review
+and assembly variants. Height-sensitive parts above 5 mm need mechanical
+clearance notes and an assembly drawing. Other cues cover through-hole
+soldering, inspection, programmable devices, firmware identity, test
+acceptance, traceability, compliance and source control. Press-fit and
+wire-bond parts prompt checks for process notes and both drawing roles.
+
+Release notes are checked for fabrication order choices, conflicting
+instructions, coating, panel routing, double-sided assembly, first-article
+approval, lot records, marking zones, serialization, packaging and surface
+finish compatibility. Preflight checks include output regeneration,
+independent viewing, overlays, waiver and baseline review and archive
+evidence. A claimed review packet prompts checks for a summary, stackup,
+rules, plots, reports, part and placement review and open questions.
+
+The checker compares revision and date markers from file stems and note
+text. It reviews drawing extensions, role names and byte counts without
+decoding drawings. Vocabulary matches can miss vendor terms and cannot
+reliably interpret negation. Review findings against the source files.
 
 ## Manifest Checks
 
