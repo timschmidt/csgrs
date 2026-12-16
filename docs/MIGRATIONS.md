@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC boundary distances (2026-12-16)
+
+Board checks that use native boundary distances can now resolve a
+previous `geometry-uncertainty` when an independent edge supplies
+the required proof. Check names and public signatures are unchanged.
+
+- For an inclusive clearance query, one certified close pair or point
+  suffices. This can clear a missing-return warning or establish a drill
+  keepout violation, depending on what the rule asks.
+- For a minimum distance, a proved crossing establishes zero even when
+  another pair is undecided. Without such a proof, an upper bound alone
+  cannot resolve the failed measurement.
+- A valid empty boundary has no minimum and cannot supply a match.
+  A clearance query then needs no sign proof for the limit. Operand
+  validation and the shared work budget still apply.
+
+Review changed findings against the native board. Continue treating
+unsupported or invalid geometry and unresolved required predicates as
+blocking. The infinity convention in the old drawing fixtures is test-only.
+
 ## HyperDRC board neighbors and edges (2026-12-16)
 
 The ten board edge and neighbor checks retain their public paths,

@@ -47764,6 +47764,77 @@ Local evidence branch `rustdoc-board-neighbors-20261216` at
 39 files and 272,120 bytes. The manifest digest is
 `af055b685319f4afaec61d80019f28b2e15642b74ce028678d99837d226b273e`.
 
+## HyperDRC boundary distances (16 December 2026)
+
+Reviewed `crates/hyperdrc/src/checks/distance.rs` and all three children,
+`crates/hyperdrc/src/checks/distance/native.rs`,
+`crates/hyperdrc/src/checks/distance/native_regressions.rs` and
+`crates/hyperdrc/src/checks/distance/finite_legacy.rs`. Partial review of crates/hyperdrc/src/scalar.rs
+covered strict ordering and the remaining test-only less-than consumer.
+Checked the segment metric in `crates/hypercurve/src/segment_metric.rs`,
+grid conversion in `crates/hyperdrc/src/geometry/source_units.rs`,
+the connector, immediate return and drill keepout consumers in
+`crates/hyperdrc/src/checks/board/points.rs`,
+`crates/hyperdrc/src/checks/return_path.rs` and
+`crates/hyperdrc/src/checks/board/fingers.rs`, and their thresholds
+in `crates/hyperdrc/src/app.rs`. Updated `crates/hyperdrc/src/checks/README.md`.
+
+### Evidence and decisions
+
+P6, P8, P9, P19, P30 and P35–P37 apply. At `c9239f7d6` the 34
+distance tests and five gateway audits passed. Ten additional tests
+failed. The final suite keeps all original test bodies and adds four
+further cases.
+
+- The finite adapter squared a tiny separation to zero and reported
+  infinity for a perpendicular foot three units above a long segment.
+  A crossing could pass a negative limit and a warm overlap survived
+  denied work. The fixtures now lift binary inputs exactly and use
+  native segment metrics before rounding. The independent threshold
+  route checks sign before intersection and circle/segment predicates.
+  The exhaustive drawing walk includes supplied holes and internal
+  seams. Only the native region defines the board boundary.
+- An unresolved foot or threshold tie stopped the native query before
+  a later proved match. A two-component case with the first gap at
+  an unresolved unit limit now clears the return review and proves
+  a drill warning with both markers. The first component alone still
+  blocks both. A certified empty boundary needs no threshold sign.
+  Both operands must pass preparation. Invalid inputs, unsupported
+  curves and resource failures remain blocking.
+- One rectangle's lower edge could not be ordered against the other's.
+  An independent crossing of the upper and left edges proves the
+  minimum is zero in both operand orders. When the only possible
+  contact remains undecided, measured positive upper bounds still
+  leave uncertainty. The search after an undecided pair looks for
+  a zero witness. It need not resolve every positive minimum.
+- Tests include strict and approximate enclosing previews, warm
+  prepared queries under shared denial and retry, the 2,000-square
+  index fixture, and gaps of 2⁻⁷⁰⁰ and 2⁷⁰⁰ at equality and one
+  binary64 step below. CLI pairs at 0.5 or 0.25 and 10⁻²⁰ below each limit
+  share one binary64 value per pair. All six decisions matched the
+  exact expectations. Reviewed `crates/hyperdrc/tests/drill_clearance.rs`
+  and retained the three pairs with coverage and marker assertions.
+
+The distance sources have 40/40 named library items and 58/58
+test-configuration items documented in all-feature Rustdoc JSON,
+excluding derived members. Expanded test documentation moved from
+13/34 to 48/48 there and from 1,755/2,142 to 1,790/2,156 in HyperDRC.
+This inventory measures presence. Other modules remain under review.
+
+Passed workspace formatting, warning-denied HyperDRC Clippy on the
+library and tests, public and private all-feature Rustdoc with warnings
+denied, three public and eight private page checks, three doctests,
+53 focused checks, 800 downstream tests with overlap and 155 integration
+tests across 18 targets. See the
+[migration](../MIGRATIONS.md#hyperdrc-boundary-distances-2026-12-16)
+and [consumer measurements](feature-tradeoffs.md#hyperdrc-boundary-distances-16-december-2026).
+The owner waived the full workflow suite.
+
+Local evidence branch `rustdoc-boundary-distances-20261216` at
+`8498233cabb2ef05fdb2aa0efd573e8ed389c67d` retains `docs/evidence/2026-12-16-boundary-distances`
+with 34 files and 214,744 bytes. The manifest digest is
+`cf4f06d3cb18cbb77fa52e30f5e18608eb100e44bd2fe693ee6f0a1af5eff97b`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47822,10 +47893,10 @@ under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
 unrecognized artwork. Continue the embedded board test review.
-Review the distance references in the test-only `finite_legacy` module
-and their relationship to the native distance decisions. Continue the
-remaining board tests. Follow assembly defaults from the three resolved
-base thresholds through explicit replacements.
+Continue the remaining HyperDRC board tests. Follow assembly defaults
+from the three resolved base thresholds through explicit replacements.
+Review the Gerber metadata parser, including its coordinate and operation
+records, then the production artifact checks and diagnostics.
 Review duplicate and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

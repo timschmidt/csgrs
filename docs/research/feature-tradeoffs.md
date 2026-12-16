@@ -14,6 +14,43 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC boundary distances (16 December 2026)
+
+Keep the [boundary search changes](rustdoc-audit.md#hyperdrc-boundary-distances-16-december-2026).
+The search can now use a later certified witness after an unresolved
+comparison. A search that previously stopped at the first undecided
+edge may visit the remaining candidates. Missing finite bounds can
+require every pair. The new work buys a definite answer when possible.
+
+The Linux development probe compared `c9239f7d6` with the revision.
+A 256 by 8 mm board held 32 groups of two square pads and one drill.
+Alternate groups separated the pad boundaries by 1 or 1.25 mm.
+The 1 mm limit gave 16 missing returns, 16 drill keepout warnings
+and 32 connector warnings. Each sequence checked all three reports,
+including names, layers, ordered markers and empty polygon lists.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Median ms per five sequences | 84.038 | 84.234 |
+| Allocations / reallocations | 4,893 / 99 | 4,893 / 99 |
+| Requested bytes with growth | 375,108 | 375,108 |
+| Peak live bytes | 76,882 | 76,882 |
+| Held / after drop, bytes | 68,872 / 30,408 | 68,872 / 30,408 |
+| Maximum process RSS, KiB | 19,004 | 19,252 |
+| Probe executable, bytes | 50,979,392 | 50,988,800 |
+
+The Xeon E5-2680 v2 ran a warmup pair followed by seven alternating
+pairs of fresh processes. Timing covers the three checks, report
+assertions and drop with the input already built. The heap measurement
+covers one separate sequence through drop. RSS includes startup.
+Heap counts and sizes matched. Median time increased by 0.196 ms per
+five sequences, peak process RSS by 248 KiB and development executable
+size by 9,408 bytes. This sample does not establish a general timing
+change or a bound on process memory.
+The probe excludes release binaries, symbolic ties and denial paths.
+The regression suite checks those mathematical and work-limit cases
+separately from the ordinary timing sample.
+
 ### HyperDRC board neighbors and edges (16 December 2026)
 
 Keep the [board review changes](rustdoc-audit.md#hyperdrc-board-neighbors-and-edges-16-december-2026).

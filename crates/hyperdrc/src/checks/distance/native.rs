@@ -2,7 +2,9 @@
 
 use std::cmp::Ordering;
 
-use hypercurve::{Aabb2, Classification, Point2, Segment2};
+use hypercurve::{
+    Aabb2, Classification, ExactCurveError, ExactCurveResult, Point2, Segment2, UncertaintyReason,
+};
 
 use crate::{PREDICATE_POLICY, PcbGeometryUncertainty, PcbRegion, Scalar};
 
@@ -27,6 +29,121 @@ struct NativeSegment {
     bounds: Option<Aabb2>,
     /// Outward floating-point box in minimum-x, minimum-y, maximum-x, maximum-y order.
     finite: Option<[f64; 4]>,
+}
+
+/// Retain the first unresolved measurement or ordering during a search.
+/// A proved threshold hit or a global minimum of zero can make that
+/// decision unnecessary. Invalid input and resource failures interrupt
+/// the search immediately.
+struct MetricEvidence {
+    /// Identify the point or region query in a propagated failure.
+    operation: &'static str,
+    /// Earliest deferred predicate failure in traversal order.
+    unresolved: Option<PcbGeometryUncertainty>,
+}
+
+impl MetricEvidence {
+    /// Begin a query with no outstanding comparisons.
+    fn new(operation: &'static str) -> Self {
+        Self {
+            operation,
+            unresolved: None,
+        }
+    }
+
+    /// Preserve a blocked predicate without treating it as a measured
+    /// distance. Other blockers, including storage denial, must propagate.
+    fn measure(&mut self, result: ExactCurveResult<Scalar>) -> MetricResult<Option<Scalar>> {
+        match result {
+            Ok(squared) => Ok(Some(squared)),
+            Err(ExactCurveError::Blocked(blocker))
+                if matches!(
+                    blocker.reason(),
+                    UncertaintyReason::Ordering
+                        | UncertaintyReason::RealSign
+                        | UncertaintyReason::Predicate
+                ) =>
+            {
+                check_budget(self.operation)?;
+                self.unresolved.get_or_insert_with(|| {
+                    failure(self.operation, ExactCurveError::Blocked(blocker))
+                });
+                Ok(None)
+            }
+            Err(error) => Err(failure(self.operation, error)),
+        }
+    }
+
+    /// Defer an undecided comparison only while there is still a
+    /// possibility of proving the query by another witness.
+    fn order(&mut self, left: &Scalar, right: &Scalar) -> MetricResult<Option<Ordering>> {
+        match compare(left, right, self.operation) {
+            Ok(order) => Ok(Some(order)),
+            Err(error) => {
+                check_budget(self.operation)?;
+                self.unresolved.get_or_insert(error);
+                Ok(None)
+            }
+        }
+    }
+
+    /// Require complete evidence when the search found no decisive witness.
+    fn finish(self) -> MetricResult<()> {
+        self.unresolved.map_or(Ok(()), Err)
+    }
+}
+
+/// An inclusive threshold and its optional outward index radius.
+struct Clearance {
+    /// Distinguish an undecided edge from certified separation.
+    evidence: MetricEvidence,
+    /// Exact square of a certified nonnegative threshold.
+    squared: Scalar,
+    /// Upper enclosure for scheduling only. Missing bounds keep every edge.
+    radius: Option<f64>,
+}
+
+impl Clearance {
+    /// Exclude negative distances before squaring. A required sign
+    /// decision that STRICT cannot certify blocks the search.
+    fn new(operation: &'static str, threshold: &Scalar) -> MetricResult<Option<Self>> {
+        if compare(threshold, &Scalar::zero(), operation)?.is_lt() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            evidence: MetricEvidence::new(operation),
+            squared: threshold * threshold,
+            radius: finite_enclosure(threshold).map(|bounds| bounds[1]),
+        }))
+    }
+
+    /// Return true only on a certified inclusive hit. A false result
+    /// means continue searching. Use [`Self::finish`] after the last pair.
+    fn proves_hit(
+        &mut self,
+        left: Option<&Aabb2>,
+        right: Option<&Aabb2>,
+        measure: impl FnOnce() -> ExactCurveResult<Scalar>,
+    ) -> MetricResult<bool> {
+        if lower_bound_squared(left, right).is_some_and(|lower| {
+            crate::scalar::compare(&lower, &self.squared) == Some(Ordering::Greater)
+        }) {
+            return Ok(false);
+        }
+        let Some(squared) = self.evidence.measure(measure())? else {
+            return Ok(false);
+        };
+        Ok(self
+            .evidence
+            .order(&squared, &self.squared)?
+            .is_some_and(|order| !order.is_gt()))
+    }
+
+    /// Only a fully excluded candidate set proves absence.
+    fn finish(self) -> MetricResult<bool> {
+        self.evidence.finish()?;
+        Ok(false)
+    }
 }
 
 impl PreparedRegionBoundary {
@@ -73,7 +190,10 @@ impl PreparedRegionBoundary {
         })
     }
 
-    /// Return the minimum boundary-to-boundary distance, or None when either boundary is empty.
+    /// Return the minimum distance between boundaries or `None` if either is empty.
+    /// After an unresolved measurement or tie, only a certified contact
+    /// can still prove the global minimum here. A positive upper bound
+    /// alone leaves the first unresolved predicate blocking the result.
     pub(in crate::checks) fn distance_to(&self, other: &Self) -> MetricResult<Option<Scalar>> {
         evaluate("boundary-distance", || {
             let (outer, indexed) = if self.segments.len() <= other.segments.len() {
@@ -81,23 +201,31 @@ impl PreparedRegionBoundary {
             } else {
                 (&other.segments, self)
             };
-            let (Some(left), Some(right)) = (outer.first(), indexed.segments.first()) else {
+            let (Some(first), Some(seed)) = (outer.first(), indexed.segments.first()) else {
                 return Ok(None);
             };
-            let mut minimum = Some(
-                left.segment
-                    .distance_squared(&right.segment)
-                    .map_err(|error| failure("boundary-distance", error))?,
-            );
+            let mut evidence = MetricEvidence::new("boundary-distance");
+            let mut minimum = evidence.measure(first.segment.distance_squared(&seed.segment))?;
             for left in outer {
-                let radius = minimum.as_ref().and_then(|squared| {
-                    squared
-                        .clone()
-                        .sqrt()
-                        .ok()
-                        .and_then(|value| finite_enclosure(&value).map(|b| b[1]))
-                });
+                // After an unresolved pair only a contact can certify
+                // the global lower bound without the missing comparison.
+                let radius = if evidence.unresolved.is_some() {
+                    Some(0.0)
+                } else {
+                    minimum.as_ref().and_then(|squared| {
+                        squared
+                            .clone()
+                            .sqrt()
+                            .ok()
+                            .and_then(|value| finite_enclosure(&value).map(|b| b[1]))
+                    })
+                };
                 for right in indexed.candidates(left.finite.as_ref(), radius) {
+                    // A refused seed was already visited. While it is
+                    // unresolved only a different pair can settle the query.
+                    if minimum.is_none() && std::ptr::eq(left, first) && std::ptr::eq(right, seed) {
+                        continue;
+                    }
                     if let Some(current) = &minimum
                         && lower_bound_squared(left.bounds.as_ref(), right.bounds.as_ref())
                             .is_some_and(|lower| {
@@ -107,22 +235,34 @@ impl PreparedRegionBoundary {
                     {
                         continue;
                     }
-                    let squared = left
-                        .segment
-                        .distance_squared(&right.segment)
-                        .map_err(|error| failure("boundary-distance", error))?;
-                    if minimum.as_ref().map_or(Ok(true), |current| {
-                        compare(&squared, current, "boundary-distance").map(|order| order.is_lt())
-                    })? {
-                        if compare(&squared, &Scalar::zero(), "boundary-distance")?
-                            == Ordering::Equal
-                        {
-                            return Ok(Some(Scalar::zero()));
-                        }
+                    let Some(squared) =
+                        evidence.measure(left.segment.distance_squared(&right.segment))?
+                    else {
+                        continue;
+                    };
+                    if evidence.unresolved.is_none()
+                        && let Some(current) = &minimum
+                        && evidence
+                            .order(&squared, current)?
+                            .is_some_and(|order| !order.is_lt())
+                    {
+                        continue;
+                    }
+                    if evidence.order(&squared, &Scalar::zero())? == Some(Ordering::Equal) {
+                        return Ok(Some(Scalar::zero()));
+                    }
+                    if evidence.unresolved.is_none() {
                         minimum = Some(squared);
                     }
                 }
             }
+            if evidence.unresolved.is_some()
+                && let Some(current) = &minimum
+                && crate::scalar::compare(current, &Scalar::zero()) == Some(Ordering::Equal)
+            {
+                return Ok(Some(Scalar::zero()));
+            }
+            evidence.finish()?;
             minimum
                 .map(|squared| {
                     squared
@@ -133,70 +273,56 @@ impl PreparedRegionBoundary {
         })
     }
 
-    /// Test inclusive boundary clearance. A negative threshold or empty boundary yields false.
+    /// Test inclusive boundary clearance. An empty boundary needs no
+    /// sign decision. Otherwise a negative threshold excludes every pair.
+    /// A later pair can prove contact after an unresolved comparison.
     pub(in crate::checks) fn within(&self, other: &Self, threshold: &Scalar) -> MetricResult<bool> {
         evaluate("boundary-clearance", || {
-            if compare(threshold, &Scalar::zero(), "boundary-clearance")?.is_lt() {
+            if self.segments.is_empty() || other.segments.is_empty() {
                 return Ok(false);
             }
-            let threshold_squared = threshold * threshold;
-            let radius = finite_enclosure(threshold).map(|bounds| bounds[1]);
+            let Some(mut query) = Clearance::new("boundary-clearance", threshold)? else {
+                return Ok(false);
+            };
             for left in &self.segments {
-                for right in other.candidates(left.finite.as_ref(), radius) {
-                    if lower_bound_squared(left.bounds.as_ref(), right.bounds.as_ref()).is_some_and(
-                        |lower| {
-                            crate::scalar::compare(&lower, &threshold_squared)
-                                == Some(Ordering::Greater)
-                        },
-                    ) {
-                        continue;
-                    }
-                    let squared = left
-                        .segment
-                        .distance_squared(&right.segment)
-                        .map_err(|error| failure("boundary-clearance", error))?;
-                    if !compare(&squared, &threshold_squared, "boundary-clearance")?.is_gt() {
+                for right in other.candidates(left.finite.as_ref(), query.radius) {
+                    if query.proves_hit(left.bounds.as_ref(), right.bounds.as_ref(), || {
+                        left.segment.distance_squared(&right.segment)
+                    })? {
                         return Ok(true);
                     }
                 }
             }
-            Ok(false)
+            query.finish()
         })
     }
 
-    /// Test inclusive point-to-boundary distance, considering both material and hole edges.
+    /// Test inclusive point clearance against material and hole edges.
+    /// Empty boundaries and negative thresholds provide no witness.
+    /// An undecided projection blocks absence but can be superseded by a hit.
     pub(in crate::checks) fn point_within(
         &self,
         point: &[Scalar; 2],
         threshold: &Scalar,
     ) -> MetricResult<bool> {
         evaluate("point-boundary-clearance", || {
-            if compare(threshold, &Scalar::zero(), "point-boundary-clearance")?.is_lt() {
+            if self.segments.is_empty() {
                 return Ok(false);
             }
+            let Some(mut query) = Clearance::new("point-boundary-clearance", threshold)? else {
+                return Ok(false);
+            };
             let point = Point2::new(point[0].clone(), point[1].clone());
             let bounds = Aabb2::from_point(point.clone());
             let finite = finite_bounds(&bounds);
-            let threshold_squared = threshold * threshold;
-            let radius = finite_enclosure(threshold).map(|bounds| bounds[1]);
-            for segment in self.candidates(finite.as_ref(), radius) {
-                if lower_bound_squared(Some(&bounds), segment.bounds.as_ref()).is_some_and(
-                    |lower| {
-                        crate::scalar::compare(&lower, &threshold_squared)
-                            == Some(Ordering::Greater)
-                    },
-                ) {
-                    continue;
-                }
-                let squared = segment
-                    .segment
-                    .point_distance_squared(&point)
-                    .map_err(|error| failure("point-boundary-clearance", error))?;
-                if !compare(&squared, &threshold_squared, "point-boundary-clearance")?.is_gt() {
+            for segment in self.candidates(finite.as_ref(), query.radius) {
+                if query.proves_hit(Some(&bounds), segment.bounds.as_ref(), || {
+                    segment.segment.point_distance_squared(&point)
+                })? {
                     return Ok(true);
                 }
             }
-            Ok(false)
+            query.finish()
         })
     }
 

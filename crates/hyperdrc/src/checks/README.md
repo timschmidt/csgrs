@@ -42,9 +42,11 @@ signoff. They should be deterministic, explainable, and conservative:
   KiCad nets, pads, vias, panel graphics, Excellon drills, and
   IPC-D-356 points. [Net layer checks](board/net_layers.rs) review
   transitions, zone presence and uncovered signal copper.
-  [Contact checks](board/fingers.rs) review vias, edge placement and drills. [Inferred pair checks](board/pairs.rs)
+  [Contact checks](board/fingers.rs) review vias, edge placement and drills.
+  [Edge checks](board/edge.rs) share native intrusion queries, including
+  the high-voltage check exported by `safety.rs`. [Inferred pair checks](board/pairs.rs)
   review mate presence, via symmetry and spacing.
-- [`safety.rs`](safety.rs) contains high-voltage edge, voltage-clearance, ESD
+- [`safety.rs`](safety.rs) exports the high-voltage edge check and contains voltage-clearance, ESD
   protection, and TVS/ESD return-path checks.
 - [`mechanical.rs`](mechanical.rs) contains chassis and mounting-hole checks
   that use KiCad drill/copper context but answer mechanical release questions.
@@ -92,7 +94,23 @@ signoff. They should be deterministic, explainable, and conservative:
   material and hole boundaries. Preparation, distance, inclusive clearance,
   point clearance, and nearest-candidate comparisons retain typed uncertainty.
   Optional outward finite bounds only schedule candidates. Missing bounds keep
-  candidates in the query; report chords cannot supply an exact metric.
+  candidates in the query. Report chords cannot supply an exact metric.
+
+The [native distance queries](distance/native.rs) require line or circular
+arc contours. They validate the input regions before treating an empty
+boundary as having no minimum and no close pairs. A nonempty clearance query
+needs the sign of the distance limit. Negative limits exclude contact.
+A single certified hit at or below the limit proves proximity even if
+an earlier projection or comparison was undecided. Without a witness
+the first unresolved decision blocks a clear result. For a minimum,
+a certified crossing proves zero despite an earlier undecided pair.
+A positive upper bound alone cannot do that. Invalid geometry,
+unsupported operations and exhausted resources remain blocking.
+
+The [binary-coordinate fixtures](distance/finite_legacy.rs) walk the
+supplied straight rings exhaustively. They can include internal seams
+that disappear during regularization. Their infinity sentinel for a
+missing pair is confined to tests.
 
 Metric gateways append an attributed `geometry-uncertainty` finding when a
 required query cannot be certified. The shared readiness runner serializes that

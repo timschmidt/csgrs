@@ -1,4 +1,4 @@
-//! Check native drill keepouts through KiCad import, CLI rules and JSON reporting.
+//! Check native drill keepouts and copper boundary distances through KiCad import, CLI rules and JSON reporting.
 
 use std::process::Command;
 
@@ -136,6 +136,91 @@ fn plane_clearance_reports_only_zone_material() {
                 hit["locations"],
                 serde_json::json!([[0., 0.], [-0.5, -0.5]])
             );
+        }
+    }
+}
+
+/// The signal pad is one unit from the return pad, the outline and
+/// the drill center. Each decimal pair rounds to one binary64 value.
+/// At equality only the missing-return rule accepts the contact.
+#[test]
+fn cli_keeps_sub_ulp_distance_limits() {
+    let directory = tempfile::tempdir().unwrap();
+    let board = directory.path().join("distances.kicad_pcb");
+    std::fs::write(
+        &board,
+        r#"(kicad_pcb
+    (net 1 "USB_GOLD") (net 2 "GND")
+    (gr_rect (start 0 0) (end 8 8) (layer "Edge.Cuts"))
+    (footprint fixture (at 0 0)
+        (pad "1" smd rect (at 2 2) (size 2 2) (layers "F.Cu") (net 1))
+        (pad "2" smd rect (at 2 5) (size 2 2) (layers "F.Cu") (net 2))
+        (pad "3" np_thru_hole circle (at 2 4) (size 1 1) (drill 1) (layers "*.Cu"))))"#,
+    )
+    .unwrap();
+    let proximity = "return-path-proximity-readiness";
+    let connector = "connector-return-path-readiness";
+    let finger = "gold-finger-drill-keepout-readiness";
+    for (check, exact, below) in [
+        (proximity, "0.5", "0.49999999999999999999"),
+        (connector, "0.5", "0.49999999999999999999"),
+        (finger, "0.25", "0.24999999999999999999"),
+    ] {
+        assert_eq!(exact.parse::<f64>().unwrap(), below.parse::<f64>().unwrap());
+        for limit in [exact, below] {
+            let (net, edge) = if check == proximity {
+                (limit, "0.5")
+            } else {
+                ("0.25", limit)
+            };
+            let output = Command::new(env!("CARGO_BIN_EXE_hyperdrc"))
+                .arg("--kicad-pcb")
+                .arg(&board)
+                .args([
+                    "--check",
+                    check,
+                    "--kicad-copper-layer",
+                    "F.Cu",
+                    "--net-clearance",
+                    net,
+                    "--clearance",
+                    edge,
+                    "--format",
+                    "json",
+                    "--allow-findings",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let warn = if check == proximity {
+                limit == below
+            } else {
+                limit == exact
+            };
+            let checks = report["coverage"]["checks"].as_array().unwrap();
+            assert_eq!(checks.len(), 1);
+            assert_eq!(checks[0]["check"], check);
+            assert_eq!(checks[0]["status"], if warn { "failed" } else { "passed" });
+            assert_eq!(checks[0]["finding_count"], usize::from(warn));
+            let rows = report["violations"].as_array().unwrap();
+            assert_eq!(rows.len(), usize::from(warn), "{check} at {limit}");
+            if warn {
+                assert_eq!(rows[0]["check"], check);
+                assert_eq!(
+                    rows[0]["locations"],
+                    if check == finger {
+                        serde_json::json!([[2., 4.], [2., 2.]])
+                    } else {
+                        serde_json::json!([[2., 2.]])
+                    }
+                );
+                assert_eq!(rows[0]["total_area"], 0.);
+            }
         }
     }
 }

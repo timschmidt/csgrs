@@ -85,8 +85,7 @@ pub(crate) fn ne(left: &Scalar, right: &Scalar) -> bool {
     )
 }
 
-/// Require certified strict ordering in impedance tests and the finite
-/// distance reference. An undecided order returns false.
+/// Check the strict upper bound in impedance tests. An undecided order returns false.
 #[cfg(test)]
 pub(crate) fn lt(left: &Scalar, right: &Scalar) -> bool {
     compare(left, right) == Some(Ordering::Less)

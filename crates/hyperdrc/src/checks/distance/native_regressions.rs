@@ -4,6 +4,7 @@ use super::native::{
     PreparedRegionBoundary, point_region_boundary_within, region_boundaries_within,
     region_boundary_distance,
 };
+use super::square;
 use crate::geometry::polygons_to_profile;
 use crate::geometry::{Coord, LineString, MultiPolygon};
 use crate::geometry::{Polygon, circle_polygon, rect_polygon};
@@ -179,23 +180,6 @@ fn exhausted_prepared_metric_does_not_publish_a_cached_distance() {
             .contains("budget exhausted")
     );
     assert_eq!(left.distance_to(&right).unwrap(), Some(Scalar::one()));
-}
-
-/// Close a counterclockwise axis-aligned positive-size fixture square at its lower left corner.
-fn square(x: f64, y: f64, size: f64) -> Polygon<f64> {
-    Polygon::new(
-        LineString(vec![
-            Coord { x, y },
-            Coord { x: x + size, y },
-            Coord {
-                x: x + size,
-                y: y + size,
-            },
-            Coord { x, y: y + size },
-            Coord { x, y },
-        ]),
-        Vec::new(),
-    )
 }
 
 /// Two unit squares three units apart at their origins have a boundary gap of two.
@@ -393,4 +377,282 @@ fn unsupported_native_metric_reaches_readiness_receipt() {
     assert!(!coverage.is_complete());
     let serialized = serde_json::to_value(&coverage).unwrap();
     assert_eq!(serialized["checks"][0]["status"], "uncertain");
+}
+
+/// The left component is one unit from the origin. The optional
+/// right component has a strictly shorter gap of one half.
+fn separated_edges(include_close: bool) -> PcbRegion {
+    let mut pieces = vec![square(-3., -1., 2.)];
+    if include_close {
+        pieces.push(square(0.5, -1., 2.));
+    }
+    polygons_to_profile(pieces, None)
+}
+
+/// Keep the inclusive comparison at one undecided under STRICT.
+fn uncertain_unit() -> Scalar {
+    Scalar::one() + crate::test_support::terminal_zero(Scalar::zero())
+}
+
+/// An unresolved equality at the left component cannot hide the closer right one.
+#[test]
+fn point_clearance_allows_later_proof() {
+    let point = [Scalar::zero(), Scalar::zero()];
+    let r = uncertain_unit();
+    let query = |both| point_region_boundary_within(&point, &separated_edges(both), &r);
+    assert!(query(false).is_err());
+    assert!(query(true).unwrap());
+}
+
+/// A quarter-unit square has left gap one and right gap one quarter.
+/// Swapping the operands preserves the proved existence of a close pair.
+#[test]
+fn boundary_clearance_allows_later_proof() {
+    let inner = polygons_to_profile(vec![square(0., 0., 0.25)], None);
+    let r = uncertain_unit();
+    for both in [false, true] {
+        let edges = separated_edges(both);
+        for (left, right) in [(&inner, &edges), (&edges, &inner)] {
+            let answer = region_boundaries_within(left, right, &r);
+            if both {
+                assert!(answer.unwrap());
+            } else {
+                assert!(answer.is_err());
+            }
+        }
+    }
+}
+
+/// A valid empty boundary cannot supply a witness at any limit.
+/// Both sources must still pass construction checks.
+#[test]
+fn empty_search_does_not_require_radius_sign() {
+    let empty = crate::geometry::empty_profile(None);
+    let r = crate::test_support::terminal_zero(Scalar::zero());
+    let edges = separated_edges(true);
+    let point = [Scalar::zero(), Scalar::zero()];
+    assert!(!point_region_boundary_within(&point, &empty, &r).unwrap());
+    for (a, b) in [(&empty, &edges), (&edges, &empty)] {
+        assert!(!region_boundaries_within(a, b, &r).unwrap());
+    }
+    let invalid = empty
+        .clone()
+        .with_exact_construction_error("missing profile");
+    for (a, b) in [(&empty, &invalid), (&invalid, &empty)] {
+        assert!(
+            region_boundaries_within(a, b, &r)
+                .unwrap_err()
+                .detail
+                .contains("missing profile")
+        );
+    }
+}
+
+/// A symbolic x coordinate makes endpoint projection ambiguous on the
+/// bottom edge. A separate vertical edge proves the point is close.
+#[test]
+fn point_clearance_allows_blocked_foot() {
+    let box_region = polygons_to_profile(vec![square(0., 0., 4.)], None);
+    let point = [
+        crate::test_support::terminal_zero(Scalar::zero()),
+        Scalar::from(2),
+    ];
+    assert!(point_region_boundary_within(&point, &box_region, &Scalar::from(3)).unwrap());
+}
+
+/// A later witness clears a return search and proves a drill warning.
+/// Without it both rules retain their blocking geometry finding.
+#[test]
+fn second_component_reaches_board_checks() {
+    use crate::checks::{gold_finger_drill_keepout_readiness, return_path_proximity_readiness};
+    use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
+    let r = uncertain_unit();
+    for both in [false, true] {
+        let mut board = BoardModel {
+            source: "two gaps".into(),
+            board_outline: None,
+            panel_features: None,
+            copper: vec![
+                CopperFeature {
+                    layer: "F.Cu".into(),
+                    kind: CopperKind::Pad,
+                    net: Some("USB".into()),
+                    location: [scalar("0.125"), scalar("0.125")],
+                    region: polygons_to_profile(vec![square(0., 0., 0.25)], None),
+                },
+                CopperFeature {
+                    layer: "F.Cu".into(),
+                    kind: CopperKind::Zone,
+                    net: Some("GND".into()),
+                    location: [(-2).into(), 0.into()],
+                    region: separated_edges(both),
+                },
+            ],
+            drills: vec![DrillFeature {
+                location: [0.into(), 0.into()],
+                diameter: 1.into(),
+                net: None,
+                plated: true,
+            }],
+        };
+        let returns = return_path_proximity_readiness(&board, &[], &r);
+        board.copper[1].net = Some("GOLD".into());
+        let holes = gold_finger_drill_keepout_readiness(
+            &board,
+            &[],
+            &[],
+            &(&r - scalar("0.5")),
+            &Scalar::zero(),
+        );
+        assert_eq!(holes.len(), 1, "{holes:?}");
+        if both {
+            assert!(returns.is_empty(), "{returns:?}");
+            assert_eq!(holes[0].check, "gold-finger-drill-keepout-readiness");
+            assert_eq!(holes[0].locations, [[0., 0.], [-2., 0.]]);
+        } else {
+            assert_eq!(returns.len(), 1);
+            assert_eq!(returns[0].check, "geometry-uncertainty");
+            assert_eq!(holes[0].check, "geometry-uncertainty");
+        }
+    }
+}
+
+/// A strict crossing of the upper and left edges fixes the minimum
+/// at zero even when the two lower edges cannot be ordered.
+#[test]
+fn crossing_settles_ambiguous_pair_minimum() {
+    let left = polygons_to_profile(vec![square(0., 0., 4.)], None);
+    let right = PcbRegion::new(
+        crate::geometry::rectangle_region(
+            &[scalar("0.5"), uncertain_unit()],
+            &[3.into(), 2.into()],
+            &0.into(),
+        )
+        .unwrap(),
+        None,
+    );
+    for (a, b) in [(&left, &right), (&right, &left)] {
+        assert_eq!(
+            region_boundary_distance(a, b).unwrap(),
+            Some(Scalar::zero())
+        );
+        assert!(region_boundaries_within(a, b, &Scalar::zero()).unwrap());
+    }
+}
+
+/// Positive distances from other pairs cannot certify the minimum if
+/// the only possible contact is an unresolved horizontal edge tie.
+#[test]
+fn positive_upper_bound_cannot_clear_ambiguous_contact() {
+    let left = polygons_to_profile(vec![square(0., 0., 4.)], None);
+    let right = PcbRegion::new(
+        crate::geometry::rectangle_region(
+            &[scalar("0.5"), Scalar::from(4) + uncertain_unit()],
+            &[3.into(), 2.into()],
+            &0.into(),
+        )
+        .unwrap(),
+        None,
+    );
+    for (a, b) in [(&left, &right), (&right, &left)] {
+        let error = region_boundary_distance(a, b).unwrap_err();
+        assert_eq!(error.operation, "boundary-distance");
+        assert_eq!(
+            region_boundaries_within(a, b, &Scalar::zero())
+                .unwrap_err()
+                .operation,
+            "boundary-clearance"
+        );
+    }
+}
+
+/// A refused first comparison stays unresolved under both display
+/// policies. A second component supplies an independent witness.
+#[test]
+fn deferred_evidence_remains_strict_under_preview() {
+    let threshold = uncertain_unit();
+    let point = [Scalar::zero(), Scalar::zero()];
+    let inner = polygons_to_profile(vec![square(0., 0., 0.25)], None);
+    let undecided = separated_edges(false);
+    let proved = separated_edges(true);
+    for preview in [
+        hypercurve::CurvePreviewOptions::try_strict(0.1, 0.1).unwrap(),
+        hypercurve::CurvePreviewOptions::try_approximate_512(0.1, 0.1).unwrap(),
+    ] {
+        preview.evaluate(|| {
+            assert_eq!(
+                point_region_boundary_within(&point, &undecided, &threshold)
+                    .unwrap_err()
+                    .operation,
+                "point-boundary-clearance"
+            );
+            assert_eq!(
+                region_boundaries_within(&inner, &undecided, &threshold)
+                    .unwrap_err()
+                    .operation,
+                "boundary-clearance"
+            );
+            assert!(point_region_boundary_within(&point, &proved, &threshold).unwrap());
+            assert!(region_boundaries_within(&inner, &proved, &threshold).unwrap());
+        });
+    }
+}
+
+/// A valid empty query and a later certified hit both reject a denied
+/// work scope. The same prepared boundaries still answer after retry.
+#[test]
+fn denied_scope_blocks_empty_and_decided_alternatives() {
+    let empty = PreparedRegionBoundary::new(&crate::geometry::empty_profile(None)).unwrap();
+    let edges = PreparedRegionBoundary::new(&separated_edges(true)).unwrap();
+    let inner = PreparedRegionBoundary::new(&polygons_to_profile(vec![square(0., 0., 0.25)], None))
+        .unwrap();
+    let r = uncertain_unit();
+    let point = [0.into(), 0.into()];
+    let run = || {
+        [
+            empty.within(&inner, &r),
+            inner.within(&empty, &r),
+            empty.point_within(&point, &r),
+            inner.within(&edges, &r),
+            edges.point_within(&point, &r),
+        ]
+    };
+    let expected = [false, false, false, true, true];
+    assert_eq!(run().map(Result::unwrap), expected);
+    let denied =
+        hypercurve::evaluate_with_budget(PREDICATE_POLICY, hypercurve::WorkBudget::ZERO, || {
+            crate::test_support::deny_refinement();
+            for answer in run() {
+                assert!(answer.unwrap_err().detail.contains("budget exhausted"));
+            }
+        });
+    assert!(denied.result.is_err());
+    assert_eq!(run().map(Result::unwrap), expected);
+}
+
+/// Compare the native decisions to exact powers of two, including
+/// lengths whose squares cannot be represented by a finite nonzero f64.
+#[test]
+fn native_extreme_gaps_retain_closed_threshold() {
+    for scale in [2.0_f64.powi(-700), 2.0_f64.powi(700)] {
+        let r = Scalar::try_from(scale).unwrap();
+        let below = Scalar::try_from(scale.next_down()).unwrap();
+        let left = polygons_to_profile(vec![square(0., 0., scale)], None);
+        let right = polygons_to_profile(vec![square(0., 2. * scale, scale)], None);
+        let probe = [Scalar::zero(), -&r];
+        assert_eq!(
+            region_boundary_distance(&left, &right).unwrap(),
+            Some(r.clone())
+        );
+        for (limit, expected) in [(&r, true), (&below, false)] {
+            assert_eq!(
+                region_boundaries_within(&left, &right, limit).unwrap(),
+                expected
+            );
+            assert_eq!(
+                point_region_boundary_within(&probe, &left, limit).unwrap(),
+                expected
+            );
+        }
+    }
 }
