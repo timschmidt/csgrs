@@ -1888,9 +1888,9 @@ fn face_interior_witnesses(model: &ArenaModel, face: FaceId) -> Result<Vec<Point
 /// for whole surfaces and four longitudes at an interior latitude for spherical caps
 /// or bands. For other trimmed faces classify vertex averages and grids of
 /// denominators 2, 4 and 8. Blocked outer bounds trigger extra boundary probes and
-/// finite chart bounds when available. Stop at eight successes. An empty search
-/// reports a missing witness with the last known blocker and does not prove an empty
-/// face.
+/// finite chart bounds when available. If those probes miss, clip a horizontal
+/// section through the bounds and test its retained intervals. Stop at eight
+/// successes. Missing witnesses do not prove that the face is empty.
 fn face_interior_parameter_witnesses(
     model: &ArenaModel,
     face: FaceId,
@@ -2008,7 +2008,7 @@ fn face_interior_parameter_witnesses(
         }
         Err(error) => return Err(GeometryError::from(error).into()),
     };
-    if let Some((min_x, max_x, min_y, max_y)) = grid_bounds {
+    if let Some((min_x, max_x, min_y, max_y)) = &grid_bounds {
         for denominator_value in [2_u64, 4, 8] {
             let denominator = Real::from(denominator_value);
             for u_index in 1..denominator_value {
@@ -2018,27 +2018,59 @@ fn face_interior_parameter_witnesses(
                     let v_fraction =
                         (Real::from(v_index) / &denominator).map_err(GeometryError::Numeric)?;
                     candidates.push(hypercurve::Point2::new(
-                        &min_x + (&max_x - &min_x) * u_fraction,
-                        &min_y + (&max_y - &min_y) * v_fraction,
+                        min_x + (max_x - min_x) * u_fraction,
+                        min_y + (max_y - min_y) * v_fraction,
                     ));
                 }
             }
         }
     }
     let mut witnesses = Vec::new();
-    for candidate in candidates {
+    let mut consider = |candidate: hypercurve::Point2, witnesses: &mut Vec<_>| {
         match model.classify_surface_parameter_on_face(face, &candidate.clone().into())? {
             Classification::Decided(ContourPointLocation::Inside) => {
                 let parameter = crate::Point2::new(candidate.x().clone(), candidate.y().clone());
                 witnesses.push((surface.evaluate_real(&parameter)?, parameter));
-                if witnesses.len() == 8 {
-                    break;
-                }
             }
             Classification::Decided(
                 ContourPointLocation::Outside | ContourPointLocation::Boundary,
             ) => {}
             Classification::Uncertain(reason) => last_reason = Some(reason),
+        }
+        Ok::<_, GeometryError>(())
+    };
+    for candidate in candidates {
+        consider(candidate, &mut witnesses)?;
+        if witnesses.len() == 8 {
+            return Ok(witnesses);
+        }
+    }
+    if witnesses.is_empty()
+        && let Some((min_x, max_x, min_y, max_y)) = grid_bounds
+    {
+        // A thin annulus can miss every grid point regardless of the
+        // alignment of its seams. Clip in UV and sample the line's source
+        // intervals, including intervals with selected endpoints. A closed
+        // clip can follow a boundary, so still require strict membership.
+        let y = Real::average_pair(&min_y, &max_y);
+        let line = LineSeg2::try_new(
+            hypercurve::Point2::new(min_x, y.clone()),
+            hypercurve::Point2::new(max_x, y),
+        )
+        .map_err(GeometryError::from)?;
+        let region = planar_face_region(model, face)?;
+        for fragment in Curve2::from(line.clone())
+            .trim_inside_region_with_parameters(&region)
+            .map_err(GeometryError::from)?
+        {
+            let t = fragment
+                .parameter_range()
+                .and_then(|range| range.interior_scalar())
+                .map_err(GeometryError::from)?;
+            consider(line.point_at(t), &mut witnesses)?;
+            if witnesses.len() == 8 {
+                break;
+            }
         }
     }
     if witnesses.is_empty() {
@@ -2051,8 +2083,8 @@ fn face_interior_parameter_witnesses(
     }
 }
 
-/// When outer bounds are blocked, propose averages using boundary vertices, values at
-/// parameter 1/2 and pairs of outer and hole probes. Work and storage can grow as the
+/// When outer bounds are blocked, propose averages using vertices, points inside
+/// each curve's own domain and outer–hole pairs. Work and storage can grow as the
 /// product of the boundary sizes. Missing coordinates and invalid evaluations
 /// propagate. Every proposal still requires an interior test.
 fn append_curved_boundary_witness_candidates(
@@ -2063,24 +2095,25 @@ fn append_curved_boundary_witness_candidates(
     vertex_average: &Option<hypercurve::Point2>,
     candidates: &mut Vec<hypercurve::Point2>,
 ) -> Result<(), GeometryError> {
-    let half = (Real::one() / Real::from(2)).map_err(GeometryError::Numeric)?;
+    let probe = |curve: &Curve2| {
+        let parameter = curve.parameter_domain().interior_scalar()?;
+        curve.point_at(&parameter.into())
+    };
     let mut outer_boundary_probes = vertices.to_vec();
     for curve in outer.curves() {
-        let midpoint = curve
-            .point_at(&half.clone().into())
-            .map_err(GeometryError::from)?;
-        let midpoint = midpoint
+        let sample = probe(curve)?
             .coordinates()
             .cloned()
             .ok_or(GeometryError::UnsupportedPcurveContour)?;
-        outer_boundary_probes.push(midpoint.clone());
+        outer_boundary_probes.push(sample.clone());
         candidates.push(
             average_planar_points(&[
-                (curve.start().clone())
+                curve
+                    .start()
                     .coordinates()
-                    .ok_or(GeometryError::UnsupportedPcurveContour)?
-                    .clone(),
-                midpoint.clone(),
+                    .cloned()
+                    .ok_or(GeometryError::UnsupportedPcurveContour)?,
+                sample.clone(),
                 curve
                     .end()
                     .coordinates()
@@ -2091,7 +2124,7 @@ fn append_curved_boundary_witness_candidates(
         );
         if let Some(average) = vertex_average {
             candidates.push(
-                average_planar_points(&[midpoint, average.clone()])?
+                average_planar_points(&[sample, average.clone()])?
                     .expect("two curve points are nonempty"),
             );
         }
@@ -2117,21 +2150,17 @@ fn append_curved_boundary_witness_candidates(
             .map(|curve| curve.start().clone())
             .collect::<Vec<_>>();
         for curve in inner.curves() {
-            inner_boundary_probes.push(
-                curve
-                    .point_at(&half.clone().into())
-                    .map_err(GeometryError::from)?,
-            );
+            inner_boundary_probes.push(probe(curve)?);
         }
         for outer_probe in &outer_boundary_probes {
             for inner_probe in &inner_boundary_probes {
                 candidates.push(
                     average_planar_points(&[
                         outer_probe.clone(),
-                        (inner_probe.clone())
+                        inner_probe
                             .coordinates()
-                            .ok_or(GeometryError::UnsupportedPcurveContour)?
-                            .clone(),
+                            .cloned()
+                            .ok_or(GeometryError::UnsupportedPcurveContour)?,
                     ])?
                     .expect("two boundary probes are nonempty"),
                 );
@@ -8635,6 +8664,79 @@ mod tests {
     /// Lift integer fixture coordinates without an intervening float.
     fn p(x: i32, y: i32, z: i32) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
+    }
+
+    /// Use the authored knot interval on each wire. The bottom midpoints
+    /// are (4, 0) and (4, 2), so their mean lies in the lower strip.
+    /// Also check a narrow frame whose hole covers the full grid.
+    #[test]
+    fn boundary_witnesses_use_each_spline_domain() {
+        let square = |a: i32, b: i32, start: i32| {
+            let points = [(a, a), (b, a), (b, b), (a, b)]
+                .map(|(x, y)| hypercurve::Point2::from_values(x, y));
+            CurvePath2::try_new(
+                (0..4)
+                    .map(|i| {
+                        Curve2::try_nurbs(
+                            1,
+                            vec![points[i].clone(), points[(i + 1) % 4].clone()],
+                            vec![Real::one(); 2],
+                            [start, start, start + 4, start + 4]
+                                .map(Real::from)
+                                .to_vec(),
+                        )
+                        .unwrap()
+                    })
+                    .collect(),
+            )
+            .unwrap()
+        };
+        let outer = square(0, 8, 2);
+        let inner = square(2, 6, 10);
+        let (model, face) = crate::construction::planar_face(
+            &outer,
+            &[inner],
+            Point3::origin(),
+            crate::Vector3::x(),
+            crate::Vector3::y(),
+        )
+        .unwrap();
+        let mut candidates = Vec::new();
+        append_curved_boundary_witness_candidates(
+            &model,
+            &outer,
+            model.face(face).unwrap().inner(),
+            &[],
+            &None,
+            &mut candidates,
+        )
+        .unwrap();
+        assert!(candidates.contains(&hypercurve::Point2::from_values(4, 0)));
+        assert!(candidates.contains(&hypercurve::Point2::from_values(4, 1)));
+
+        let (frame, face) = crate::construction::planar_face(
+            &square(0, 32, 2),
+            &[square(1, 31, 10)],
+            Point3::origin(),
+            crate::Vector3::x(),
+            crate::Vector3::y(),
+        )
+        .unwrap();
+        let witnesses = face_interior_parameter_witnesses(&frame, face).unwrap();
+        assert!(!witnesses.is_empty());
+        for (point, uv) in witnesses {
+            let between = |a: i32, x: &Real, b: i32| {
+                exact_order(&a.into(), x).unwrap() == Ordering::Less
+                    && exact_order(x, &b.into()).unwrap() == Ordering::Less
+            };
+            assert!(between(0, &uv.x, 32) && between(0, &uv.y, 32));
+            assert!(
+                [&uv.x, &uv.y]
+                    .into_iter()
+                    .any(|x| between(0, x, 1) || between(31, x, 32))
+            );
+            assert_eq!(point, Point3::new(uv.x, uv.y, Real::zero()));
+        }
     }
 
     /// Copy a lens with scalar trim limits and selected algebraic vertices. Require

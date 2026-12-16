@@ -14,6 +14,25 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP face witnesses (16 December 2026)
+
+Keep the [face selection repair](rustdoc-audit.md#hyperbrep-face-witnesses-16-december-2026).
+Clipping follows a failed finite search. It can require a fresh UV region
+and storage for all retained intervals. Revisit region reuse at phase
+close. The parent failed before it could stitch the thin annulus.
+
+Three x86-64 Linux processes pinned to CPU 8 ran the public test once
+and then three times each. The median warm time was 216.24 ms per test
+including both seams, construction, checks, replay and cutter selection.
+Each three-run batch requested 224,570,255 bytes in 3,006,655 allocations
+and reallocations. The development client was 32,930,088 bytes. Peak
+memory and shipped size remain unmeasured.
+
+All 66 kernel benchmark receipts matched the original implementation.
+The existing planar selection case took 13.20 → 12.75 ms per iteration
+over 250 iterations. Concurrent builds and one batch per revision
+preclude a speed claim. This case need not enter the new fallback.
+
 ### HyperBREP face charts (16 December 2026)
 
 Keep the [sphere partition fix](rustdoc-audit.md#hyperbrep-face-charts-16-december-2026).

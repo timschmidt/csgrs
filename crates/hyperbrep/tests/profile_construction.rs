@@ -14,8 +14,9 @@ fn circle(x: i32, r: i32, clockwise: bool) -> (Contour2, CurvePath2) {
     )
 }
 
-/// Check the analytic volume and the radial section on both sides of a native round trip.
-fn check(body: BodySet, expected: Real, samples: &[(i32, SolidPointLocation)]) {
+/// Check the analytic volume and radial samples before and after replay.
+/// Return the validated archive model for further operations.
+fn check(body: BodySet, expected: Real, samples: &[(i32, SolidPointLocation)]) -> Model {
     let text = body.model().to_json().unwrap();
     let cold = RawModel::from_json(&text, &ArchiveLimits::default())
         .unwrap()
@@ -38,6 +39,7 @@ fn check(body: BodySet, expected: Real, samples: &[(i32, SolidPointLocation)]) {
             );
         }
     }
+    cold
 }
 
 /// A full arc forms a disk with no additional closing chord.
@@ -79,6 +81,86 @@ fn full_circle_paths_extrude_an_annulus() {
         Real::from(16) * Real::pi(),
         &[(0, Outside), (1, Boundary), (2, Inside), (3, Boundary)],
     );
+}
+
+/// The grid misses the material between radii 995 and 1000. Check both
+/// cap witnesses by squared radius, including a rotated inner seam, then
+/// stitch the contained annulus and verify its bore and volume after replay.
+/// Reuse it as a cutter and require reversed ownership of every wall and cap.
+#[test]
+fn thin_annulus_supplies_interior_face_witnesses() {
+    use SolidPointLocation::*;
+    use boolean::{BooleanOperation, FaceSelectionAction};
+    let (_, outer) = circle(0, 1000, false);
+    let container = builder::cuboid(
+        Point3::new((-1001).into(), (-1001).into(), (-2).into()),
+        Point3::new(1001.into(), 1001.into(), 2.into()),
+    )
+    .unwrap();
+    for seam in [UV::from_values(995, 0), UV::from_values(597, 796)] {
+        let inner = CurvePath2::try_new(vec![Curve2::from(
+            CircularArc2::try_from_center(seam.clone(), seam, UV::from_values(0, 0), true).unwrap(),
+        )])
+        .unwrap();
+        let ring = builder::extrude_path_region(&outer, &[inner], (-1).into(), 1.into()).unwrap();
+        let graph = boolean::intersection_graph(
+            ring.bodies().next().unwrap(),
+            container.bodies().next().unwrap(),
+        )
+        .unwrap();
+        let selection = graph
+            .select_first_faces(BooleanOperation::Intersection)
+            .unwrap();
+        let mut caps = 0;
+        for classified in selection.faces() {
+            assert_eq!(classified.location(), Inside);
+            assert_eq!(classified.action(), FaceSelectionAction::Keep);
+            if classified.face().inner().len() == 1 {
+                caps += 1;
+                let p = classified.witness();
+                let r2 = &p.x * &p.x + &p.y * &p.y;
+                for (bound, order) in [
+                    (995 * 995, std::cmp::Ordering::Greater),
+                    (1000 * 1000, std::cmp::Ordering::Less),
+                ] {
+                    assert_eq!(
+                        hyperlimit::compare_reals(&r2, &Real::from(bound), STRICT_PREDICATES)
+                            .value(),
+                        Some(order)
+                    );
+                }
+            }
+        }
+        assert_eq!(caps, 2);
+        let stitched = graph
+            .stitch_selected_faces(BooleanOperation::Intersection)
+            .unwrap();
+        assert_eq!(stitched.len(), 1);
+        let cold = check(
+            stitched,
+            Real::from(19_950) * Real::pi(),
+            &[
+                (0, Outside),
+                (995, Boundary),
+                (997, Inside),
+                (1000, Boundary),
+                (1001, Outside),
+            ],
+        );
+        let reverse = boolean::intersection_graph(
+            container.bodies().next().unwrap(),
+            cold.solids().next().unwrap(),
+        )
+        .unwrap()
+        .select_second_faces(BooleanOperation::Difference)
+        .unwrap();
+        assert_eq!(reverse.faces().len(), cold.faces().len());
+        assert!(
+            reverse
+                .faces()
+                .all(|f| f.action() == FaceSelectionAction::KeepReversed)
+        );
+    }
 }
 
 /// Require the same exact ring when the complete meridian enters as a path.

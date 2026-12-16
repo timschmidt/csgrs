@@ -1146,13 +1146,23 @@ interior face's outer wire and the surrounding face's inner wire share
 opposite edge uses by identity. Multiple traces are atomized at represented
 pcurve contacts and routed by exact `CurvePath2` classification against the
 current descendant regions.
-After partitioning, `select_first_faces` and `select_second_faces` generate
-exact parameter candidates from the retained pcurve boundary and its certified
-`Aabb2`. Candidate coordinates are merely a search schedule: a point becomes a
-witness only after the complete `CurvePath2` outer/hole classifier proves it
-interior. The corresponding exact surface image is then classified by the
-opposite solid. Boundaryless carriers use canonical parameters derived from
-their declared unbounded, closed, periodic, or lower-bounded domains.
+After partitioning, `select_first_faces` and `select_second_faces` need a
+point strictly inside each face. Whole surfaces use a representative of
+each parameter domain. Spherical caps and bands use four longitudes at an
+interior latitude.
+
+For other trimmed faces, try vertex averages and dyadic grids in the
+outer loop's bounds. If the bounds are blocked, try extra averages from
+boundary probes and use finite chart bounds when available. Each probe
+uses a scalar strictly inside its pcurve's own parameter domain.
+
+If the search finds no witness and has finite grid bounds, clip the
+horizontal bisector of those bounds against the face's UV region. Choose
+an interior scalar from each retained interval on the original line.
+An interval can follow a boundary, so every proposal still needs an
+interior decision against the outer path and all holes. Keep up to eight
+witnesses. The opposite solid can then classify their exact spatial images.
+The search can fail on a valid face.
 
 Selected-result transfer is likewise all-face. Source-local edge identity is
 preserved independent of curve family. Cross-operand candidates are first

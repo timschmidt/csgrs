@@ -46276,13 +46276,74 @@ Local evidence branch `rustdoc-hyperbrep-boolean-tests-20261216` at
 `ef146474a55ad027ed95aaaac8ae32975a88dd5d` retains 37 files (396,463 bytes).
 Verified digest `1c15e5e89bf6826c2bccf9301861d49b13fa0cd01709f0ce730ae103dd45f3e6`.
 
+## HyperBREP face witnesses (16 December 2026)
+
+Checked P6, P14–P15, P17–P20 and P35–P37 on `221d66684`.
+The [capability record](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
+tracks two regressions in Boolean face selection. No public signature,
+archive grammar or predicate policy changed.
+
+### Search and proof
+
+In `crates/hyperbrep/src/boolean_kernel.rs` the bounded grid missed both
+strips of an annular section. Selecting the first solid against a containing
+box returned `FaceInteriorWitnessUnavailable`. After the original search
+fails with finite grid bounds, Hypercurve now clips their horizontal
+bisector against the UV region. For each retained source interval, use
+`interior_scalar` and evaluate the line. The original strict classifier
+checks each proposal against the outer path and all holes before the
+surface supplies a spatial witness. The eight-witness cap still applies.
+The section need not cross the interior on every chart. A failed region
+construction, clip or parameter selection propagates. A search miss
+cannot certify emptiness or resolve an incomplete arrangement.
+
+Separately, a direct exercise of the blocked-bounds proposal helper
+evaluated a NURBS side on `[2, 6]` at `1/2` and returned
+`InvalidCurveParameter`. Both outer and hole curves now provide their
+own strict interior parameters. Checked the lower-strip mean with hole
+knots on `[10, 14]`, then verified strict interior coordinates and surface
+images for a square frame of width one and side 32. The direct test does
+not claim that these NURBS bounds themselves fail.
+
+Reviewed `crates/hyperbrep/tests/profile_construction.rs`, including the
+new public annulus case. It checks both caps between squared radii
+`995²` and `1000²` with aligned and rotated seams, then stitches the
+intersection. The height-two result has one component and volume
+`19,950π`. Checked the bore, walls, exterior and stable native replay,
+then used the replayed solid as the second operand of difference and
+required reversed ownership on all faces. Both original failures also
+trapped under WASI before the fix.
+
+### Verification
+
+All-feature release tests passed 426 library cases and 112 integration
+cases in 14 targets, 28 downstream I/O cases and ten doctests. The
+no-default selection passed 37 cases. WASI under Node passed 105 Boolean
+and 54 integration cases. Workspace formatting, release Clippy for the
+library, tests and kernel and coplanar benches, WASI test compilation,
+warning-denied private and public library docs and rendered introductions
+passed. Verbose Cargo logs included dependency warnings. The owner waived
+full workflow checks. See the [cost record](feature-tradeoffs.md#hyperbrep-face-witnesses-16-december-2026).
+
+Private and hidden compiler inventories retained 4,970 documented named
+items and 5,122 with test configuration under the previous exclusions.
+The separate role inventory flags 841 derived members. Native and WASI
+expansions each had 426 documented unit tests. The selected integration
+targets passed private HTML, JSON and expanded test inventories on both
+platforms. A wider scan using the profile test’s dependency flags found
+three recursion errors and 42 omissions across other test and benchmark
+targets. Those findings need separate verification.
+
+Local evidence branch `rustdoc-hyperbrep-face-witnesses-20261216` at
+`f326cdc41b88198cf33a29ca783a63f3f7c8b3e3` retains 57 files (259,744 bytes).
+Verified digest `2206a7dc78ff42fc32e53ff7062e5f01048f947d25568023058f60b04c3e7189`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
-inventory. Extend expanded test checks to other targets. Exercise interior
-witness search on thin annular faces and verify boundary proposals
-on curves with nonunit parameter intervals. Check collapsed angular
+inventory. Verify the three nonlibrary Rustdoc recursion failures and
+the sweep, extrusion and kernel benchmark omissions. Check collapsed angular
 fibers at poles and apices against trims excluding the canonical seam.
 Review incidence proofs for nearest represented parameters and
 extrusion generator inversion away from the profile plane.

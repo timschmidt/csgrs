@@ -6252,6 +6252,30 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-face-charts-16-december-2026",
       "limits": "Mixed lifts do not supply a single affine longitude law. Original graph fragments retain per-face charts. Presence does not guarantee materialization or supported stitching."
+    },
+    {
+      "id": "face-witnesses",
+      "source_base_revision": "221d66684",
+      "properties": [
+        "P6",
+        "P14",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Use retained pcurve domains for boundary probes. If the grid finds no witness, clip its horizontal bisector in UV and check each candidate against all face trims.",
+      "source": "../src/boolean_kernel.rs",
+      "regressions": [
+        "boundary_witnesses_use_each_spline_domain",
+        "thin_annulus_supplies_interior_face_witnesses"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-face-witnesses-16-december-2026",
+      "limits": "Requires usable chart bounds for the section and supported region clipping. Search remains finite. Missing witnesses do not establish absence of material."
     }
   ],
   "work_packages": [

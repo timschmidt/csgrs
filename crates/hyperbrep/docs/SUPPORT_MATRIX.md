@@ -1610,10 +1610,14 @@ reflection, operand reversal, and persistence.
 both immutable operand snapshots, applies all transferable partitions,
 constructs certified parameter-interior witnesses from each descendant's
 native pcurve region, and classifies those witnesses against the opposite
-solid. Candidate generation uses exact boundary controls and dyadic points in
-exact pcurve bounds; only `CurvePath2` classification proves that a candidate
-is interior. Boundaryless faces use a canonical exact point from the surface
-domain. `BooleanOperation` maps the resulting inside/outside evidence to
+solid. The [face witness tests](../../../docs/research/rustdoc-audit.md#hyperbrep-face-witnesses-16-december-2026)
+cover thin circular and square frames missed by the dyadic grid. A clipped
+UV section supplies additional candidates, each checked against the outer
+path and every hole. Boundary probes use the pcurve's retained interval,
+including nonunit NURBS knot domains. A single section need not find
+material on every valid face. Unavailable witnesses and failed clipping
+remain explicit errors. Boundaryless faces use a canonical exact point
+from the surface domain. `BooleanOperation` maps the resulting inside/outside evidence to
 `Keep`, `KeepReversed`, or `Discard`, and `FaceSelection` accounts for every
 face rather than carrying a skipped-nonplane list. Coincident planar boundaries
 are overpartitioned by exact straight support arrangements and resolved from
