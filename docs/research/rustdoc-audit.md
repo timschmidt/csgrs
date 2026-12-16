@@ -47123,6 +47123,52 @@ Local evidence branch `rustdoc-retained-bounds-20261216` at
 `88e465aa8ab67ed9de9d6e08e0445066e1b28dd88c3ec64993794c53844c66bd`. It contains the patches, commands, inventories, test results,
 composition checks and [measurements](feature-tradeoffs.md#hypercurve-retained-boundary-bounds-16-december-2026).
 
+## HyperDRC fixture workspaces and drill timing (16 December 2026)
+
+Reviewed `crates/hyperdrc/benches/fixture_smoke.rs`,
+`crates/hyperdrc/benches/spatial_index_audit.rs` and
+`crates/hyperdrc/benches/README.md` in full. Checked CLI ingestion
+and the report, drill index, clearance predicate and counting loop.
+This P35–P37 review concerns owned temporary state and benchmark evidence.
+Neither workload demonstrates general geometry or board validity.
+
+The old fixture benchmark removed the existing directory named
+from its process ID, and left a new directory behind on extraction
+panic. Both cases failed independently on `af0ddc6bc` with the
+pending Hypercurve changes. Reviewed and retained
+`scripts/test-hyperdrc-fixture-workspace.py`. It obtains the real
+executable from Cargo and removes `unzip` from the child's search
+path in an isolated root. On POSIX it also pre-creates a marker under
+the matching process ID before replacing the process image. Both
+tests pass with a unique temporary directory, explicit close on
+success and drop on unwind. Abort and external termination remain
+outside the cleanup guarantee.
+
+The 120-second fixture threshold includes both board extractions,
+four selected checks on each KiCad board and layer sanity on the
+CPArti Gerber outline alone. Each report needs an input. Findings
+and incomplete coverage can coexist with a successful smoke run.
+The separate spacing workload includes index construction. Even
+the closest centers are 1 mm apart, so 0.4 mm drills leave at least
+0.6 mm of edge clearance. Require zero findings after timing.
+
+All-feature private and hidden Rustdoc JSON for these harness-free
+targets improved from 0/13 and 0/3 to 13/13 and 3/3 documented
+declarations. Checked rendered helpers, fields and entry points.
+Clippy with warnings denied, formatting, 92 related library tests
+and both optimized workloads passed. The board workload took 91.315 s.
+CPArti and HVP109A returned 12 and 201 active findings respectively.
+The separate CPArti outline run returned zero.
+Spacing reported zero findings over 200 release iterations and one
+debug iteration. No fixture directory remained after the board run.
+Other tests ran concurrently. These observations establish completion
+on this host and do not compare index implementations.
+The owner waived full workflows. Local evidence branch
+`rustdoc-fixture-workspaces-20261216` at `4e03c774797f4a6fd24a3e0ce95dc74777c3a340`
+retains `docs/evidence/2026-12-16-fixture-workspaces`, 17 files,
+36,798 bytes, manifest digest
+`69d1814171035399c50abf855bdd65eefd1e002e58b89ce5400e21b2bb976f25`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
