@@ -5,6 +5,38 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC review drawings and companions (2026-12-16)
+
+Nine renderers in unreleased HyperDRC 0.3 now return
+`Result<_, hyperdrc::report::ReviewError>`. Propagate the result before
+opening a file. The success values remain `String` or, for PDF, `Vec<u8>`.
+The affected functions are `report_to_gerber`, `report_to_gerber_keepout`,
+`report_to_excellon`, `report_to_dxf`, `report_to_pdf`,
+`report_to_kicad_markers`, `merge_report_into_kicad_board`,
+`report_to_gencad_review` and `report_to_ipc2581_review`. The CLI retains
+its existing options. A rendering failure leaves that destination intact.
+Earlier artifacts in the same run can already have been written.
+
+Regenerate affected [review files](research/rustdoc-audit.md#hyperdrc-review-drawings-and-companions-16-december-2026)
+from the source report.
+
+- Gerber selects D10 and closes hole contours. Holes after any earlier
+  exposure are local to the owning region. Handle coordinates outside
+  the 4.6 format and contours with fewer than three distinct grid points.
+- Read the Excellon `FILE_FORMAT` declaration even for short integers.
+  The fractional width is three. A previous `X5` could reimport as 5 mm
+  instead of 0.005 mm. Hit values must fit signed 64-bit thousandths.
+- DXF uses AC1015 records. PDF now preserves positive board Y. Remove
+  any extra vertical reflection previously needed when comparing pages.
+- Merge markers into an original board copy with one root. Layer matching
+  uses direct table entries. Numerical conflicts can use fallback numbers
+  50 and 51, or fail if those are also occupied. Generated hole IDs now
+  include their owning polygon.
+- GenCAD pin measurements use six-place decimals with checked rounding.
+  Parse the new coverage section and `EVIDENCE_ID` field. IPC-2581-style
+  XML includes coverage, evidence IDs, supplied island indices and hole
+  coordinates. These custom companions omit parts of the source report.
+
 ## HyperDRC report evidence (2026-12-16)
 
 SQLite `findings.id` is now a nonunique display and waiver key.

@@ -455,7 +455,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             status_activity("write Gerber overlay", || {
                 std::fs::write(
                     gerber_overlay,
-                    crate::gerber_overlay::report_to_gerber(&report),
+                    crate::gerber_overlay::report_to_gerber(&report)?,
                 )
                 .with_context(|| format!("failed to write {}", gerber_overlay.display()))
             })?;
@@ -464,7 +464,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             status_activity("write Gerber keepout overlay", || {
                 std::fs::write(
                     gerber_keepout_overlay,
-                    crate::gerber_overlay::report_to_gerber_keepout(&report),
+                    crate::gerber_overlay::report_to_gerber_keepout(&report)?,
                 )
                 .with_context(|| format!("failed to write {}", gerber_keepout_overlay.display()))
             })?;
@@ -473,20 +473,20 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             status_activity("write Excellon overlay", || {
                 std::fs::write(
                     excellon_overlay,
-                    crate::excellon_overlay::report_to_excellon(&report),
+                    crate::excellon_overlay::report_to_excellon(&report)?,
                 )
                 .with_context(|| format!("failed to write {}", excellon_overlay.display()))
             })?;
         }
         if let Some(dxf_overlay) = &cli.dxf_overlay {
             status_activity("write DXF overlay", || {
-                std::fs::write(dxf_overlay, crate::dxf_overlay::report_to_dxf(&report))
+                std::fs::write(dxf_overlay, crate::dxf_overlay::report_to_dxf(&report)?)
                     .with_context(|| format!("failed to write {}", dxf_overlay.display()))
             })?;
         }
         if let Some(pdf_overlay) = &cli.pdf_overlay {
             status_activity("write PDF overlay", || {
-                std::fs::write(pdf_overlay, crate::pdf_overlay::report_to_pdf(&report))
+                std::fs::write(pdf_overlay, crate::pdf_overlay::report_to_pdf(&report)?)
                     .with_context(|| format!("failed to write {}", pdf_overlay.display()))
             })?;
         }
@@ -517,7 +517,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             status_activity("write KiCad marker board", || {
                 std::fs::write(
                     kicad_marker_output,
-                    crate::kicad_markers::report_to_kicad_markers(&report),
+                    crate::kicad_markers::report_to_kicad_markers(&report)?,
                 )
                 .with_context(|| format!("failed to write {}", kicad_marker_output.display()))
             })?;
@@ -531,7 +531,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                     .with_context(|| format!("failed to read {}", source_board.display()))?;
                 std::fs::write(
                     kicad_marker_merge_output,
-                    crate::kicad_markers::merge_report_into_kicad_board(&source, &report),
+                    crate::kicad_markers::merge_report_into_kicad_board(&source, &report)?,
                 )
                 .with_context(|| format!("failed to write {}", kicad_marker_merge_output.display()))
             })?;
@@ -549,7 +549,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             status_activity("write GenCAD review output", || {
                 std::fs::write(
                     gencad_review_output,
-                    crate::gencad_review::report_to_gencad_review(&report, &ipc356_reports),
+                    crate::gencad_review::report_to_gencad_review(&report, &ipc356_reports)?,
                 )
                 .with_context(|| format!("failed to write {}", gencad_review_output.display()))
             })?;
@@ -558,7 +558,7 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             status_activity("write IPC-2581 review output", || {
                 std::fs::write(
                     ipc2581_review_output,
-                    crate::ipc2581_review::report_to_ipc2581_review(&report),
+                    crate::ipc2581_review::report_to_ipc2581_review(&report)?,
                 )
                 .with_context(|| format!("failed to write {}", ipc2581_review_output.display()))
             })?;

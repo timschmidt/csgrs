@@ -1,16 +1,24 @@
-//! PDF overlay rendering for report geometry.
-//!
-//! The generated PDF is a compact review artifact: active finding polygons are
-//! filled and stroked, and point-only findings are rendered as circular markers.
+//! Single-page PDF review of active findings. Filled polygons and circular markers
+//! use severity colors. The page represents a rounded display projection. Consult
+//! the report for coverage, labels, waivers and provenance.
 
-use crate::report::{Report, Severity, ViolationPolygon};
+use crate::report::{OverlayBounds, Report, ReviewError, Severity, ViolationPolygon};
 
+/// Convert board millimeters to default PDF user units at 72 points per inch.
 const PT_PER_MM: f64 = 72.0 / 25.4;
+/// Leave half an inch between each extent and the corresponding page edge.
 const PAGE_MARGIN_PT: f64 = 36.0;
 
-/// Convert active report findings into a single-page PDF review overlay.
-pub fn report_to_pdf(report: &Report) -> Vec<u8> {
-    let bounds = report_bounds(report).unwrap_or(Bounds {
+/// Fit a page around active points and rings at board scale with a one millimeter
+/// minimum span per axis. Use a 100 mm square before margins when geometry is absent.
+/// Draw even-odd fills and cubic circle approximations with coordinates rounded to
+/// thousandths of a point.
+///
+/// Return [`ReviewError`] for nonfinite active geometry or overflowing page
+/// arithmetic. The document and stream are buffered in memory. Large finite pages can
+/// exceed viewer limits. No topology or printer-scale guarantee is implied.
+pub fn report_to_pdf(report: &Report) -> Result<Vec<u8>, ReviewError> {
+    let bounds = report.overlay_bounds()?.unwrap_or(OverlayBounds {
         min_x: 0.0,
         min_y: 0.0,
         max_x: 100.0,
@@ -20,6 +28,14 @@ pub fn report_to_pdf(report: &Report) -> Vec<u8> {
     let geometry_height_mm = (bounds.max_y - bounds.min_y).max(1.0);
     let page_width = geometry_width_mm * PT_PER_MM + PAGE_MARGIN_PT * 2.0;
     let page_height = geometry_height_mm * PT_PER_MM + PAGE_MARGIN_PT * 2.0;
+    for value in [page_width, page_height] {
+        if !value.is_finite() {
+            return Err(ReviewError::OutOfRange {
+                format: "PDF",
+                value,
+            });
+        }
+    }
     let marker_radius =
         (geometry_width_mm.max(geometry_height_mm) * PT_PER_MM * 0.005).clamp(2.0, 8.0);
 
@@ -38,39 +54,44 @@ pub fn report_to_pdf(report: &Report) -> Vec<u8> {
             style.stroke[2]
         ));
         for polygon in &violation.polygons {
-            append_polygon(&mut content, polygon, bounds, page_height);
+            append_polygon(&mut content, polygon, bounds);
         }
         for location in &violation.locations {
-            let [x, y] = map_point(*location, bounds, page_height);
+            let [x, y] = map_point(*location, bounds);
             append_circle(&mut content, x, y, marker_radius);
         }
     }
     content.push_str("Q\n");
 
-    build_pdf(page_width, page_height, content.into_bytes())
+    Ok(build_pdf(page_width, page_height, content.into_bytes()))
 }
 
-fn append_polygon(out: &mut String, polygon: &ViolationPolygon, bounds: Bounds, page_height: f64) {
-    append_ring(out, &polygon.exterior, bounds, page_height);
+/// Fill the exterior and holes together by parity, independently of winding. This
+/// operator consumes the path without stroking its edges.
+fn append_polygon(out: &mut String, polygon: &ViolationPolygon, bounds: OverlayBounds) {
+    append_ring(out, &polygon.exterior, bounds);
     for hole in &polygon.holes {
-        append_ring(out, hole, bounds, page_height);
+        append_ring(out, hole, bounds);
     }
     out.push_str("f*\n");
 }
 
-fn append_ring(out: &mut String, ring: &[[f64; 2]], bounds: Bounds, page_height: f64) {
+/// Add one closed subpath in page units, ignoring an empty ring.
+fn append_ring(out: &mut String, ring: &[[f64; 2]], bounds: OverlayBounds) {
     let Some(first) = ring.first().copied() else {
         return;
     };
-    let [x, y] = map_point(first, bounds, page_height);
+    let [x, y] = map_point(first, bounds);
     out.push_str(&format!("{x:.3} {y:.3} m\n"));
     for point in ring.iter().skip(1) {
-        let [x, y] = map_point(*point, bounds, page_height);
+        let [x, y] = map_point(*point, bounds);
         out.push_str(&format!("{x:.3} {y:.3} l\n"));
     }
     out.push_str("h\n");
 }
 
+/// Approximate the marker by four cubic segments with shared tangent directions, then
+/// fill and stroke the closed path.
 fn append_circle(out: &mut String, x: f64, y: f64, radius: f64) {
     let c = radius * 0.552_284_749_831;
     out.push_str(&format!("{:.3} {:.3} m\n", x + radius, y));
@@ -113,13 +134,17 @@ fn append_circle(out: &mut String, x: f64, y: f64, radius: f64) {
     out.push_str("h\nB\n");
 }
 
-fn map_point(point: [f64; 2], bounds: Bounds, page_height: f64) -> [f64; 2] {
+/// Translate the lower left board extent to the page margins. Preserve the positive
+/// direction of both axes in PDF user space.
+fn map_point(point: [f64; 2], bounds: OverlayBounds) -> [f64; 2] {
     [
         PAGE_MARGIN_PT + (point[0] - bounds.min_x) * PT_PER_MM,
-        page_height - PAGE_MARGIN_PT - (point[1] - bounds.min_y) * PT_PER_MM,
+        PAGE_MARGIN_PT + (point[1] - bounds.min_y) * PT_PER_MM,
     ]
 }
 
+/// Serialize a catalog, page tree, page and uncompressed stream. Record byte offsets
+/// after the binary header and append a classic cross-reference table and trailer.
 fn build_pdf(page_width: f64, page_height: f64, content: Vec<u8>) -> Vec<u8> {
     let mut objects = Vec::<Vec<u8>>::new();
     objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
@@ -164,31 +189,15 @@ fn build_pdf(page_width: f64, page_height: f64, content: Vec<u8>) -> Vec<u8> {
     pdf
 }
 
-fn report_bounds(report: &Report) -> Option<Bounds> {
-    let mut bounds = Bounds::empty();
-    for violation in &report.violations {
-        for polygon in &violation.polygons {
-            for point in &polygon.exterior {
-                bounds.include(*point);
-            }
-            for hole in &polygon.holes {
-                for point in hole {
-                    bounds.include(*point);
-                }
-            }
-        }
-        for location in &violation.locations {
-            bounds.include(*location);
-        }
-    }
-    bounds.is_valid().then_some(bounds)
-}
-
+/// Pair RGB fill and stroke colors for one severity.
 struct Style {
+    /// RGB components for polygons and marker interiors.
     fill: [f64; 3],
+    /// RGB components for marker edges.
     stroke: [f64; 3],
 }
 
+/// Select red for errors and yellow for warnings with darker marker edges.
 fn style_for(severity: Severity) -> Style {
     match severity {
         Severity::Error => Style {
@@ -202,45 +211,14 @@ fn style_for(severity: Severity) -> Style {
     }
 }
 
-#[derive(Copy, Clone)]
-struct Bounds {
-    min_x: f64,
-    min_y: f64,
-    max_x: f64,
-    max_y: f64,
-}
-
-impl Bounds {
-    fn empty() -> Self {
-        Self {
-            min_x: f64::INFINITY,
-            min_y: f64::INFINITY,
-            max_x: f64::NEG_INFINITY,
-            max_y: f64::NEG_INFINITY,
-        }
-    }
-
-    fn include(&mut self, point: [f64; 2]) {
-        self.min_x = self.min_x.min(point[0]);
-        self.min_y = self.min_y.min(point[1]);
-        self.max_x = self.max_x.max(point[0]);
-        self.max_y = self.max_y.max(point[1]);
-    }
-
-    fn is_valid(self) -> bool {
-        self.min_x.is_finite()
-            && self.min_y.is_finite()
-            && self.max_x.is_finite()
-            && self.max_y.is_finite()
-    }
-}
-
+/// Check the content stream, object indexing, coordinate orientation and page range.
 #[cfg(test)]
 mod tests {
     use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
 
     use super::report_to_pdf;
 
+    /// Require the PDF envelope, polygon fill and marker paint operations.
     #[test]
     fn renders_a_valid_pdf_with_geometry_stream() {
         let violations = vec![
@@ -279,7 +257,7 @@ mod tests {
             violations,
         };
 
-        let pdf = report_to_pdf(&report);
+        let pdf = report_to_pdf(&report).unwrap();
         let text = String::from_utf8_lossy(&pdf);
 
         assert!(pdf.starts_with(b"%PDF-1.4"));
@@ -288,5 +266,40 @@ mod tests {
         assert!(text.contains("\nf*\n"));
         assert!(text.contains("\nB\n"));
         assert!(text.ends_with("%%EOF\n"));
+    }
+
+    /// A 25.4 mm rise on the board moves the top vertex one inch up in PDF space.
+    #[test]
+    fn asymmetric_triangle_uses_board_axes() {
+        let mut report = crate::report::review_fixture();
+        report.violations[0].polygons.push(ViolationPolygon {
+            area: 322.58,
+            exterior: vec![[0., 0.], [25.4, 0.], [25.4, 25.4]],
+            holes: vec![],
+        });
+        let pdf = report_to_pdf(&report).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("36.000 36.000 m\n108.000 36.000 l\n108.000 108.000 l"));
+        let xref = text
+            .split("startxref\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(pdf[xref..].starts_with(b"xref\n"));
+    }
+
+    /// Reject an overflowing page width despite all input coordinates being finite.
+    #[test]
+    fn finite_endpoints_can_exceed_page_arithmetic() {
+        let mut report = crate::report::review_fixture();
+        report.violations[0].locations = vec![[f64::MAX, 0.], [-f64::MAX, 0.]];
+        assert!(matches!(
+            report_to_pdf(&report),
+            Err(crate::report::ReviewError::OutOfRange { .. })
+        ));
     }
 }

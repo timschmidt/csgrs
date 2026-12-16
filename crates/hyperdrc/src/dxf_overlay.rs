@@ -1,17 +1,24 @@
-//! DXF overlay rendering for report geometry.
-//!
-//! This emits a minimal ASCII DXF review artifact. Polygon rings become closed
-//! lightweight polylines and point-only findings become circles.
+//! ASCII DXF review drawing with one layer per severity. The drawing shows active
+//! outlines and location markers. Source identity, coverage and waiver evidence stay
+//! in the report.
 
-use crate::report::{Report, Severity, ViolationPolygon};
+use crate::report::{Report, ReviewError, Severity, ViolationPolygon};
 
-/// Convert active report findings into a DXF review overlay.
-pub fn report_to_dxf(report: &Report) -> String {
-    let point_radius = point_radius(report);
+/// Build an AC1015 drawing in millimeters with six decimal places. Emit exterior and
+/// hole outlines as independent closed polylines, plus a circle for every location.
+/// The marker radius is 0.5 percent of the larger extent clamped to 0.025–0.25 mm.
+///
+/// Return [`ReviewError::NonFinite`] for nonfinite active geometry. Rings with fewer
+/// than two entries are skipped. The drawing carries no fill semantics or guarantee
+/// against features collapsing on the decimal grid.
+pub fn report_to_dxf(report: &Report) -> Result<String, ReviewError> {
+    let point_radius = report.overlay_bounds()?.map_or(0.125, |bounds| {
+        (bounds.marker_span() * 0.005).clamp(0.025, 0.25)
+    });
     let mut out = String::new();
-    out.push_str("0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n");
+    out.push_str("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n");
     out.push_str("0\nSECTION\n2\nTABLES\n");
-    out.push_str("0\nTABLE\n2\nLAYER\n70\n2\n");
+    out.push_str("0\nTABLE\n2\nLAYER\n5\n1\n100\nAcDbSymbolTable\n70\n2\n");
     append_layer(&mut out, "HYPERDRC_ERROR", 1);
     append_layer(&mut out, "HYPERDRC_WARNING", 2);
     out.push_str("0\nENDTAB\n0\nENDSEC\n");
@@ -31,15 +38,18 @@ pub fn report_to_dxf(report: &Report) -> String {
     }
 
     out.push_str("0\nENDSEC\n0\nEOF\n");
-    out
+    Ok(out)
 }
 
+/// Declare a continuous layer with a fixed name and indexed color in the layer table.
 fn append_layer(out: &mut String, name: &str, color: i32) {
     out.push_str(&format!(
-        "0\nLAYER\n2\n{name}\n70\n0\n62\n{color}\n6\nCONTINUOUS\n"
+        "0\nLAYER\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\n{name}\n70\n0\n62\n{color}\n6\nCONTINUOUS\n"
     ));
 }
 
+/// Emit each ring independently, starting with the exterior. No hatch or hole
+/// association is added.
 fn append_polygon(out: &mut String, layer: &str, polygon: &ViolationPolygon) {
     append_polyline(out, layer, &polygon.exterior);
     for hole in &polygon.holes {
@@ -47,6 +57,8 @@ fn append_polygon(out: &mut String, layer: &str, polygon: &ViolationPolygon) {
     }
 }
 
+/// Omit a repeated final vertex and set the closed flag. Skip sequences shorter than
+/// two points before removing closure.
 fn append_polyline(out: &mut String, layer: &str, ring: &[[f64; 2]]) {
     if ring.len() < 2 {
         return;
@@ -57,87 +69,30 @@ fn append_polyline(out: &mut String, layer: &str, ring: &[[f64; 2]]) {
         ring.len()
     };
     out.push_str(&format!(
-        "0\nLWPOLYLINE\n8\n{layer}\n90\n{closed_len}\n70\n1\n"
+        "0\nLWPOLYLINE\n100\nAcDbEntity\n8\n{layer}\n100\nAcDbPolyline\n90\n{closed_len}\n70\n1\n"
     ));
     for point in ring.iter().take(closed_len) {
         out.push_str(&format!("10\n{:.6}\n20\n{:.6}\n", point[0], point[1]));
     }
 }
 
+/// Place a marker on the finding layer at zero elevation using the shared drawing
+/// radius.
 fn append_circle(out: &mut String, layer: &str, point: [f64; 2], radius: f64) {
     out.push_str(&format!(
-        "0\nCIRCLE\n8\n{layer}\n10\n{:.6}\n20\n{:.6}\n30\n0.000000\n40\n{radius:.6}\n",
+        "0\nCIRCLE\n100\nAcDbEntity\n8\n{layer}\n100\nAcDbCircle\n10\n{:.6}\n20\n{:.6}\n30\n0.000000\n40\n{radius:.6}\n",
         point[0], point[1]
     ));
 }
 
-fn point_radius(report: &Report) -> f64 {
-    let mut bounds = Bounds::empty();
-    for violation in &report.violations {
-        for polygon in &violation.polygons {
-            for point in &polygon.exterior {
-                bounds.include(*point);
-            }
-            for hole in &polygon.holes {
-                for point in hole {
-                    bounds.include(*point);
-                }
-            }
-        }
-        for location in &violation.locations {
-            bounds.include(*location);
-        }
-    }
-
-    if bounds.is_valid() {
-        ((bounds.max_x - bounds.min_x)
-            .max(bounds.max_y - bounds.min_y)
-            .max(1.0)
-            * 0.005)
-            .clamp(0.025, 0.25)
-    } else {
-        0.125
-    }
-}
-
-struct Bounds {
-    min_x: f64,
-    min_y: f64,
-    max_x: f64,
-    max_y: f64,
-}
-
-impl Bounds {
-    fn empty() -> Self {
-        Self {
-            min_x: f64::INFINITY,
-            min_y: f64::INFINITY,
-            max_x: f64::NEG_INFINITY,
-            max_y: f64::NEG_INFINITY,
-        }
-    }
-
-    fn include(&mut self, point: [f64; 2]) {
-        self.min_x = self.min_x.min(point[0]);
-        self.min_y = self.min_y.min(point[1]);
-        self.max_x = self.max_x.max(point[0]);
-        self.max_y = self.max_y.max(point[1]);
-    }
-
-    fn is_valid(&self) -> bool {
-        self.min_x.is_finite()
-            && self.min_y.is_finite()
-            && self.max_x.is_finite()
-            && self.max_y.is_finite()
-    }
-}
-
+/// Verify DXF section, layer, entity and vertex-count records.
 #[cfg(test)]
 mod tests {
     use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
 
     use super::report_to_dxf;
 
+    /// Require a closed outline and a location marker in a terminated drawing.
     #[test]
     fn renders_polylines_and_circles() {
         let violations = vec![
@@ -176,12 +131,28 @@ mod tests {
             violations,
         };
 
-        let dxf = report_to_dxf(&report);
+        let dxf = report_to_dxf(&report).unwrap();
 
         assert!(dxf.contains("SECTION\n2\nENTITIES"));
         assert!(dxf.contains("LWPOLYLINE"));
         assert!(dxf.contains("CIRCLE"));
         assert!(dxf.contains("HYPERDRC_ERROR"));
         assert!(dxf.ends_with("0\nEOF\n"));
+    }
+
+    /// LWPOLYLINE requires a modern DXF header and the polyline subclass.
+    #[test]
+    fn modern_reader_can_locate_ring_vertices() {
+        let mut report = crate::report::review_fixture();
+        report.violations[0].polygons.push(ViolationPolygon {
+            area: 15.,
+            exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.], [0., 0.]],
+            holes: vec![vec![[1., 1.], [2., 1.], [2., 2.], [1., 2.]]],
+        });
+        let text = report_to_dxf(&report).unwrap();
+        assert!(text.contains("$ACADVER\n1\nAC1015\n"));
+        assert!(text.contains("TABLE\n2\nLAYER\n5\n1\n100\nAcDbSymbolTable\n"));
+        assert_eq!(text.matches("100\nAcDbPolyline\n90\n4\n70\n1\n").count(), 2);
+        assert_eq!(text.matches("100\nAcDbCircle\n").count(), 2);
     }
 }

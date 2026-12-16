@@ -1,14 +1,19 @@
-//! IPC-2581-style manufacturing review output.
-//!
-//! This writer emits a small XML companion for manufacturing handoff review. It
-//! is intentionally not a full IPC-2581 replacement package; it preserves
-//! HyperDRC DRC/DFM annotations in an IPC-2581-like sectioned structure until a
-//! complete IPC-2581 object model is available.
+//! HyperDRC XML annotations for manufacturing review. This custom companion uses an
+//! IPC-2581-style organization. It has its own root and supplies no standards-
+//! conforming production package.
 
-use crate::report::{Report, Violation};
+use crate::report::{OverlayBounds, Report, ReviewError, Violation};
 
-/// Render an IPC-2581-style XML review companion from a HyperDRC report.
-pub fn report_to_ipc2581_review(report: &Report) -> String {
+/// Write counts, ordered check outcomes with reasons, active annotations and a
+/// separate waived section when present. Coordinates and areas use at most six
+/// decimal places. The geometry hash attribute repeats the display key. Each
+/// annotation also carries the evidence digest.
+///
+/// Return [`ReviewError::NonFinite`] for nonfinite geometry in either finding list.
+/// This in-memory view omits source spans, detailed diagnostics and input metadata.
+/// Retain the report for that evidence.
+pub fn report_to_ipc2581_review(report: &Report) -> Result<String, ReviewError> {
+    report.validate_export_geometry()?;
     let mut text = String::new();
     text.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     text.push_str("<HyperDRCIPC2581Review version=\"1\">\n");
@@ -29,7 +34,18 @@ pub fn report_to_ipc2581_review(report: &Report) -> String {
         &report.diagnostics.len().to_string(),
     );
     text.push_str("/>\n");
-    text.push_str("  <DFMAnnotations>\n");
+    text.push_str("  <Coverage>\n");
+    for record in &report.coverage.checks {
+        text.push_str("    <Check");
+        push_attr(&mut text, "name", &record.check);
+        push_attr(&mut text, "status", &format!("{:?}", record.status));
+        push_attr(&mut text, "findingCount", &record.finding_count.to_string());
+        if let Some(reason) = &record.reason {
+            push_attr(&mut text, "reason", reason);
+        }
+        text.push_str("/>\n");
+    }
+    text.push_str("  </Coverage>\n  <DFMAnnotations>\n");
     for violation in &report.violations {
         push_violation(&mut text, violation);
     }
@@ -42,19 +58,22 @@ pub fn report_to_ipc2581_review(report: &Report) -> String {
         text.push_str("  </WaivedAnnotations>\n");
     }
     text.push_str("</HyperDRCIPC2581Review>\n");
-    text
+    Ok(text)
 }
 
+/// Emit keys, check, severity, comma-joined layer labels, optional index and message,
+/// locations and polygons. Compute polygon bounds across all of its rings without
+/// inferring topology.
 fn push_violation(text: &mut String, violation: &Violation) {
     text.push_str("    <Annotation");
     push_attr(text, "id", &violation.id);
     push_attr(text, "geometryHash", &violation.id);
+    push_attr(text, "evidenceId", &violation.evidence_id);
+    if let Some(index) = violation.island_index {
+        push_attr(text, "islandIndex", &index.to_string());
+    }
     push_attr(text, "check", &violation.check);
-    push_attr(
-        text,
-        "severity",
-        &format!("{:?}", violation.severity).to_ascii_lowercase(),
-    );
+    push_attr(text, "severity", violation.severity.label());
     push_attr(text, "layers", &violation.layers.join(","));
     push_attr(text, "polygonCount", &violation.polygons.len().to_string());
     push_attr(text, "pointCount", &violation.locations.len().to_string());
@@ -79,7 +98,7 @@ fn push_violation(text: &mut String, violation: &Violation) {
             &polygon.exterior.len().to_string(),
         );
         push_attr(text, "holeCount", &polygon.holes.len().to_string());
-        let bounds = polygon_bounds(polygon);
+        let bounds = OverlayBounds::from_points(polygon.points());
         if let Some(bounds) = bounds {
             push_attr(text, "minX", &format_float(bounds.min_x));
             push_attr(text, "minY", &format_float(bounds.min_y));
@@ -87,68 +106,53 @@ fn push_violation(text: &mut String, violation: &Violation) {
             push_attr(text, "maxY", &format_float(bounds.max_y));
         }
         text.push_str(">\n");
-        text.push_str("        <Exterior>");
-        for point in &polygon.exterior {
-            text.push_str(&format!(
-                "{},{} ",
-                format_float(point[0]),
-                format_float(point[1])
-            ));
+        push_ring(text, "Exterior", &polygon.exterior);
+        for hole in &polygon.holes {
+            push_ring(text, "Hole", hole);
         }
-        text.push_str("</Exterior>\n");
         text.push_str("      </Region>\n");
     }
     text.push_str("    </Annotation>\n");
 }
 
-struct RegionBounds {
-    min_x: f64,
-    min_y: f64,
-    max_x: f64,
-    max_y: f64,
-}
-
-fn polygon_bounds(polygon: &crate::report::ViolationPolygon) -> Option<RegionBounds> {
-    let mut bounds = None::<RegionBounds>;
-    for point in polygon
-        .exterior
-        .iter()
-        .chain(polygon.holes.iter().flat_map(|hole| hole.iter()))
-    {
-        let [x, y] = *point;
-        if !(x.is_finite() && y.is_finite()) {
-            continue;
-        }
-        if let Some(bounds) = &mut bounds {
-            bounds.min_x = bounds.min_x.min(x);
-            bounds.min_y = bounds.min_y.min(y);
-            bounds.max_x = bounds.max_x.max(x);
-            bounds.max_y = bounds.max_y.max(y);
-        } else {
-            bounds = Some(RegionBounds {
-                min_x: x,
-                min_y: y,
-                max_x: x,
-                max_y: y,
-            });
-        }
+/// Write space-separated coordinate pairs in supplied order, preserving any explicit
+/// closing vertex.
+fn push_ring(text: &mut String, tag: &str, ring: &[[f64; 2]]) {
+    text.push_str(&format!("        <{tag}>"));
+    for &[x, y] in ring {
+        text.push_str(&format!("{},{} ", format_float(x), format_float(y)));
     }
-    bounds
+    text.push_str(&format!("</{tag}>\n"));
 }
 
+/// Append a quoted attribute with a fixed internal name and escaped report value.
 fn push_attr(text: &mut String, name: &str, value: &str) {
     text.push_str(&format!(" {name}=\"{}\"", escape_xml(value)));
 }
 
+/// Encode markup and quotes. Preserve tab and line break characters with numeric
+/// references and replace forbidden XML 1.0 characters with U+FFFD.
 fn escape_xml(value: &str) -> String {
     value
+        .chars()
+        .map(|ch| match ch {
+            '\t' | '\n' | '\r' => ch,
+            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+            _ => ch,
+        })
+        .collect::<String>()
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;")
+        .replace('\t', "&#9;")
 }
 
+/// Round a finite value to six places and strip trailing fractional zeros and the
+/// unused decimal point. A negative value can round to `-0`.
 fn format_float(value: f64) -> String {
     let formatted = format!("{value:.6}");
     formatted
@@ -157,12 +161,14 @@ fn format_float(value: f64) -> String {
         .to_string()
 }
 
+/// Check annotations, bounds, text encoding and incomplete check evidence.
 #[cfg(test)]
 mod tests {
     use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
 
     use super::report_to_ipc2581_review;
 
+    /// Verify the root, summary, key alias, layer geometry and escaped message.
     #[test]
     fn ipc2581_review_writes_xml_annotations_and_escapes_values() {
         let violations = vec![Violation::new(
@@ -190,7 +196,7 @@ mod tests {
             violations,
         };
 
-        let xml = report_to_ipc2581_review(&report);
+        let xml = report_to_ipc2581_review(&report).unwrap();
 
         assert!(xml.starts_with("<?xml version=\"1.0\""));
         assert!(xml.contains("<HyperDRCIPC2581Review version=\"1\">"));
@@ -207,5 +213,34 @@ mod tests {
         assert!(xml.contains("maxX=\"1\""));
         assert!(xml.contains("maxY=\"1\""));
         assert!(xml.contains("<Exterior>0,0 1,0 1,1 0,0 </Exterior>"));
+    }
+
+    /// A hole count cannot recover the missing contour. Preserve ordered
+    /// coordinates and both the finding and check evidence in the XML.
+    #[test]
+    fn holes_and_coverage_survive_annotation() {
+        let mut report = crate::report::review_fixture();
+        report.violations[0].polygons.push(ViolationPolygon {
+            area: 15.,
+            exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.]],
+            holes: vec![vec![[1., 1.], [2., 1.], [2., 2.], [1., 2.]]],
+        });
+        let xml = report_to_ipc2581_review(&report).unwrap();
+        assert!(xml.contains("<Hole>1,1 2,1 2,2 1,2 </Hole>"));
+        assert!(xml.contains("missing stackup"));
+        assert!(xml.contains(&report.violations[0].evidence_id));
+        assert!(xml.contains(&report.waived_violations[0].evidence_id));
+    }
+
+    /// Preserve attribute whitespace across XML normalization. Replace forbidden controls.
+    #[test]
+    fn attribute_text_stays_on_one_line() {
+        let mut report = crate::report::review_fixture();
+        report.violations[0].message = Some("one\n\ttwo\r\u{0}".into());
+        assert!(
+            report_to_ipc2581_review(&report)
+                .unwrap()
+                .contains("message=\"one&#10;&#9;two&#13;\u{fffd}\"")
+        );
     }
 }

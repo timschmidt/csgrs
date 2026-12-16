@@ -1,17 +1,20 @@
-//! KiCad review-marker board output.
-//!
-//! This sink writes a standalone `.kicad_pcb` companion with HyperDRC findings
-//! on user layers. It is intentionally not an in-place board editor; preserving
-//! a source KiCad file losslessly needs a richer writer than HyperDRC currently
-//! has.
+//! KiCad user-layer review graphics for active findings. Create a standalone board
+//! or edit a copy of source text. Neither route changes original copper geometry or
+//! recovers exact source boundaries from report points.
 
 use std::hash::{Hash, Hasher};
 
-use crate::report::{Report, Severity, Violation, ViolationPolygon};
+use crate::report::{Report, ReviewError, Severity, Violation, ViolationPolygon};
 
-/// Convert active report findings into a standalone KiCad marker board.
-pub fn report_to_kicad_markers(report: &Report) -> String {
-    let marker_radius = marker_radius(report);
+/// Build a standalone marker board with error and warning user layers. Draw polygon
+/// outlines, dashed holes, location circles and at most one text label per active
+/// occurrence. Values use six decimal places in board units. No geometry means no
+/// marker.
+///
+/// Return [`ReviewError::NonFinite`] for nonfinite active geometry. No layer stack,
+/// nets or other design objects are imported. The resulting projection is intended
+/// for visual review.
+pub fn report_to_kicad_markers(report: &Report) -> Result<String, ReviewError> {
     let mut out = String::new();
     out.push_str("(kicad_pcb\n");
     out.push_str("  (version 20240108)\n");
@@ -31,96 +34,84 @@ pub fn report_to_kicad_markers(report: &Report) -> String {
     );
     out.push_str("  )\n");
 
-    for (index, violation) in report.violations.iter().enumerate() {
-        append_violation_markers(&mut out, violation, index, marker_radius);
-    }
-
+    append_markers(&mut out, report)?;
     out.push_str(")\n");
-    out
+    Ok(out)
 }
 
-/// Insert active report findings into a copy of an existing KiCad board.
-pub fn merge_report_into_kicad_board(source: &str, report: &Report) -> String {
-    let mut board = ensure_marker_layers(source);
-    let markers = report_to_kicad_marker_items(report);
-    if markers.trim().is_empty() {
-        return board;
-    }
-
-    if let Some(index) = board.rfind("\n)") {
-        board.insert_str(index, &markers);
-        if !markers.ends_with('\n') {
-            board.insert(index + markers.len(), '\n');
+/// Insert the same markers inside the root of a copy of one `kicad_pcb` expression.
+/// Preserve existing bytes, including whitespace and quoted text. Add missing user
+/// layers to the direct layer table or create a table. Prefer numbers 44 and 45 with
+/// fallbacks 50 and 51.
+///
+/// # Errors
+///
+/// Return [`ReviewError::Board`] on malformed list structure, duplicate layer tables
+/// or occupied marker numbers without a fallback. Nonfinite active geometry also
+/// fails. This is a structural edit with no full KiCad version or design validation.
+/// Use the original board for each run because earlier markers are retained.
+pub fn merge_report_into_kicad_board(source: &str, report: &Report) -> Result<String, ReviewError> {
+    let (end, table) = crate::sexp::insertion_sites(source, "kicad_pcb", "layers")
+        .map_err(|e| ReviewError::Board(e.to_string()))?;
+    let mut board = source[..end].to_owned();
+    let mut additions = String::new();
+    for (mut id, layer, label) in [
+        (44, "User.1", "HYPERDRC_ERROR"),
+        (45, "User.2", "HYPERDRC_WARNING"),
+    ] {
+        if let Some((_, table)) = &table {
+            if table
+                .children()
+                .iter()
+                .any(|entry| entry.atom_at(1) == Some(layer))
+            {
+                continue;
+            }
+            let occupied = |number| {
+                table
+                    .children()
+                    .iter()
+                    .any(|entry| entry.i32_at(0) == Some(number))
+            };
+            // Older boards often reserve 44 and 45 for Edge.Cuts and Margin.
+            if occupied(id) {
+                id += 6;
+            }
+            if occupied(id) {
+                return Err(ReviewError::Board(format!(
+                    "layer number {id} already in use"
+                )));
+            }
         }
-        board
+        additions.push_str(&format!("    ({id} \"{layer}\" user \"{label}\")\n"));
+    }
+    if let Some((close, _)) = table {
+        board.insert_str(close, &additions);
     } else {
-        board.push('\n');
-        board.push_str(&markers);
-        board
+        board.push_str("  (layers\n");
+        board.push_str(&additions);
+        board.push_str("  )\n");
     }
+    append_markers(&mut board, report)?;
+    board.push_str(&source[end..]);
+    Ok(board)
 }
 
-fn report_to_kicad_marker_items(report: &Report) -> String {
-    let marker_radius = marker_radius(report);
-    let mut out = String::new();
+/// Validate active geometry and choose one marker radius from one percent of the
+/// larger extent clamped to 0.10–1.00 mm. Include occurrence order in marker
+/// identity.
+fn append_markers(out: &mut String, report: &Report) -> Result<(), ReviewError> {
+    let marker_radius = report.overlay_bounds()?.map_or(0.50, |bounds| {
+        (bounds.marker_span() * 0.01).clamp(0.10, 1.00)
+    });
     for (index, violation) in report.violations.iter().enumerate() {
-        append_violation_markers(&mut out, violation, index, marker_radius);
+        append_violation_markers(out, violation, index, marker_radius);
     }
-    out
+    Ok(())
 }
 
-fn ensure_marker_layers(source: &str) -> String {
-    let mut board = source.to_string();
-    let Some(layers_start) = board.find("(layers") else {
-        return board;
-    };
-    let Some(layers_end) = find_list_end(&board, layers_start) else {
-        return board;
-    };
-    let layers = &board[layers_start..layers_end];
-    let mut insert = String::new();
-    if !layers.contains("\"User.1\"") {
-        insert.push_str("    (44 \"User.1\" user \"HYPERDRC_ERROR\")\n");
-    }
-    if !layers.contains("\"User.2\"") {
-        insert.push_str("    (45 \"User.2\" user \"HYPERDRC_WARNING\")\n");
-    }
-    if !insert.is_empty() {
-        board.insert_str(layers_end.saturating_sub(1), &insert);
-    }
-    board
-}
-
-fn find_list_end(text: &str, start: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (offset, ch) in text[start..].char_indices() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_string = true,
-            '(' => depth += 1,
-            ')' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(start + offset + ch.len_utf8());
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
+/// Emit outlines before point markers, then label the first available anchor for this
+/// finding.
 fn append_violation_markers(out: &mut String, violation: &Violation, index: usize, radius: f64) {
     let layer = marker_layer(violation.severity);
     for (polygon_index, polygon) in violation.polygons.iter().enumerate() {
@@ -134,6 +125,9 @@ fn append_violation_markers(out: &mut String, violation: &Violation, index: usiz
     }
 }
 
+/// Write the exterior as a solid unfilled outline and its holes as dashed outlines.
+/// Skip rings shorter than two vertices and use the polygon index to scope each hole
+/// ID.
 fn append_polygon_marker(
     out: &mut String,
     violation: &Violation,
@@ -168,12 +162,14 @@ fn append_polygon_marker(
         out.push_str(")\n");
         out.push_str(&format!(
             "    (stroke (width 0.050000) (type dash))\n    (fill none)\n    (layer \"{layer}\")\n    (uuid {})\n",
-            marker_uuid(&violation.id, index, hole_index, "hole")
+            marker_uuid(&violation.id, index, hole_index, &format!("hole-{polygon_index}"))
         ));
         out.push_str("  )\n");
     }
 }
 
+/// Draw a fixed-width circle on the severity layer with a radius endpoint on the
+/// positive X axis.
 fn append_circle_marker(
     out: &mut String,
     violation: &Violation,
@@ -193,6 +189,8 @@ fn append_circle_marker(
     ));
 }
 
+/// Place the severity and escaped check name at the supplied board location, left and
+/// bottom justified.
 fn append_text_marker(
     out: &mut String,
     violation: &Violation,
@@ -217,6 +215,8 @@ fn append_text_marker(
     ));
 }
 
+/// Prefer the first point, then the first vertex of the first polygon. Return no
+/// anchor when both are absent.
 fn violation_anchor(violation: &Violation) -> Option<[f64; 2]> {
     violation.locations.first().copied().or_else(|| {
         violation
@@ -226,6 +226,7 @@ fn violation_anchor(violation: &Violation) -> Option<[f64; 2]> {
     })
 }
 
+/// Map errors to `User.1` and warnings to `User.2`.
 fn marker_layer(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "User.1",
@@ -233,35 +234,9 @@ fn marker_layer(severity: Severity) -> &'static str {
     }
 }
 
-fn marker_radius(report: &Report) -> f64 {
-    let mut bounds = Bounds::empty();
-    for violation in &report.violations {
-        for polygon in &violation.polygons {
-            for point in &polygon.exterior {
-                bounds.include(*point);
-            }
-            for hole in &polygon.holes {
-                for point in hole {
-                    bounds.include(*point);
-                }
-            }
-        }
-        for location in &violation.locations {
-            bounds.include(*location);
-        }
-    }
-
-    if bounds.is_valid() {
-        ((bounds.max_x - bounds.min_x)
-            .max(bounds.max_y - bounds.min_y)
-            .max(1.0)
-            * 0.01)
-            .clamp(0.10, 1.00)
-    } else {
-        0.50
-    }
-}
-
+/// Format two hashes of the display ID, occurrence, subindex and marker role as a
+/// UUID-shaped label. The hash is toolchain dependent and does not guarantee global
+/// uniqueness or authenticate evidence.
 fn marker_uuid(id: &str, index: usize, sub_index: usize, kind: &str) -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut hasher);
@@ -314,6 +289,8 @@ fn marker_uuid(id: &str, index: usize, sub_index: usize, kind: &str) -> String {
     )
 }
 
+/// Escape quotes and backslashes, flatten line breaks and tabs, and replace
+/// unsupported characters with question marks.
 fn escape_kicad_string(value: &str) -> String {
     value
         .chars()
@@ -327,44 +304,16 @@ fn escape_kicad_string(value: &str) -> String {
         .collect()
 }
 
-struct Bounds {
-    min_x: f64,
-    min_y: f64,
-    max_x: f64,
-    max_y: f64,
-}
-
-impl Bounds {
-    fn empty() -> Self {
-        Self {
-            min_x: f64::INFINITY,
-            min_y: f64::INFINITY,
-            max_x: f64::NEG_INFINITY,
-            max_y: f64::NEG_INFINITY,
-        }
-    }
-
-    fn include(&mut self, point: [f64; 2]) {
-        self.min_x = self.min_x.min(point[0]);
-        self.min_y = self.min_y.min(point[1]);
-        self.max_x = self.max_x.max(point[0]);
-        self.max_y = self.max_y.max(point[1]);
-    }
-
-    fn is_valid(&self) -> bool {
-        self.min_x.is_finite()
-            && self.min_y.is_finite()
-            && self.max_x.is_finite()
-            && self.max_y.is_finite()
-    }
-}
-
+/// Parse generated and merged marker expressions and verify layer and identifier
+/// ownership.
 #[cfg(test)]
 mod tests {
     use crate::report::{Report, Severity, Violation, ViolationPolygon, report_summary};
 
     use super::{merge_report_into_kicad_board, report_to_kicad_markers};
 
+    /// Require standalone layer records, outlines, point graphics and a severity
+    /// label.
     #[test]
     fn kicad_markers_write_user_layer_graphics() {
         let violations = vec![
@@ -403,7 +352,7 @@ mod tests {
             violations,
         };
 
-        let board = report_to_kicad_markers(&report);
+        let board = report_to_kicad_markers(&report).unwrap();
 
         assert!(board.starts_with("(kicad_pcb"));
         assert!(board.contains("(44 \"User.1\" user \"HYPERDRC_ERROR\")"));
@@ -415,6 +364,8 @@ mod tests {
         assert!(board.contains("(layer \"User.2\")"));
     }
 
+    /// Verify preservation of the copper entry and final newline alongside inserted
+    /// markers.
     #[test]
     fn kicad_markers_merge_into_existing_board_copy() {
         let violation = Violation::new(
@@ -439,7 +390,7 @@ mod tests {
         };
         let source = "(kicad_pcb\n  (version 20240108)\n  (layers\n    (0 \"F.Cu\" signal)\n    (31 \"B.Cu\" signal)\n  )\n)\n";
 
-        let board = merge_report_into_kicad_board(source, &report);
+        let board = merge_report_into_kicad_board(source, &report).unwrap();
 
         assert!(board.starts_with("(kicad_pcb"));
         assert!(board.contains("(0 \"F.Cu\" signal)"));
@@ -447,5 +398,73 @@ mod tests {
         assert!(board.contains("(45 \"User.2\" user \"HYPERDRC_WARNING\")"));
         assert!(board.contains("(gr_circle"));
         assert!(board.ends_with(")\n"));
+    }
+
+    /// Match a direct board layer table even if quoted text and nested lists
+    /// contain the same spelling. Keep graphics inside the root on one line.
+    #[test]
+    fn merge_into_compact_board_with_decoys() {
+        let report = crate::report::review_fixture();
+        let source = r#"(kicad_pcb (title_block (title "(layers) µ")) (footprint "x" (pad "1" smd rect (layers "F.Cu"))) (layers (0 "F.Cu" signal "User.1") (31 "B.Cu" signal)))  "#;
+        let text = merge_report_into_kicad_board(source, &report).unwrap();
+        let board = crate::sexp::parse(&text).unwrap();
+        assert_eq!(board.named_children("gr_circle").count(), 2);
+        let layers = board.named_child("layers").unwrap();
+        for name in ["User.1", "User.2"] {
+            assert_eq!(
+                layers
+                    .children()
+                    .iter()
+                    .filter(|l| l.atom_at(1) == Some(name))
+                    .count(),
+                1
+            );
+        }
+        assert!(text.contains(r#"(title "(layers) µ")"#));
+        assert!(text.ends_with(")  "));
+    }
+
+    /// Equal hole indices on different polygons must have distinct UUIDs.
+    #[test]
+    fn marker_ids_include_the_hole_owner() {
+        let mut report = crate::report::review_fixture();
+        for a in [0., 10.] {
+            report.violations[0].polygons.push(ViolationPolygon {
+                area: 15.,
+                exterior: vec![[a, 0.], [a + 4., 0.], [a + 4., 4.], [a, 4.]],
+                holes: vec![vec![[a + 1., 1.], [a + 2., 1.], [a + 2., 2.], [a + 1., 2.]]],
+            });
+        }
+        let text = report_to_kicad_markers(&report).unwrap();
+        let board = crate::sexp::parse(&text).unwrap();
+        let ids: std::collections::HashSet<_> = board
+            .named_children("gr_poly")
+            .map(|poly| poly.named_child("uuid").unwrap().atom_at(1).unwrap())
+            .collect();
+        assert_eq!(ids.len(), 4);
+    }
+
+    /// Preserve Edge.Cuts when its number matches the standalone marker default.
+    /// Do not publish an invalid board when both choices are occupied.
+    #[test]
+    fn layer_conflicts_and_invalid_boards_are_explicit() {
+        let report = crate::report::review_fixture();
+        let source = r#"(kicad_pcb (layers (44 "Edge.Cuts" user) (45 "Margin" user)))"#;
+        let text = merge_report_into_kicad_board(source, &report).unwrap();
+        assert!(text.contains(r#"(44 "Edge.Cuts" user)"#));
+        assert!(text.contains(r#"(50 "User.1" user"#));
+        assert!(text.contains(r#"(51 "User.2" user"#));
+        for invalid in [
+            "(kicad_pcb",
+            "(kicad_pcb) (extra)",
+            "(other)",
+            "(kicad_pcb (layers) (layers))",
+            r#"(kicad_pcb (layers (44 "Edge.Cuts" user) (50 "other" user)))"#,
+        ] {
+            assert!(matches!(
+                merge_report_into_kicad_board(invalid, &report),
+                Err(crate::report::ReviewError::Board(_))
+            ));
+        }
     }
 }

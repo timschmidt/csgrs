@@ -46576,6 +46576,91 @@ Local evidence branch `rustdoc-hyperdrc-reports-20261216` at
 `docs/evidence/2026-12-16-hyperdrc-reports`. Verified 32 files,
 138,172 bytes, digest `46ce1579c3f8a6c1822519c6f3a804ed3eebf315f24c0e00c262ec864847a94b`.
 
+## HyperDRC review drawings and companions (16 December 2026)
+
+Reviewed the output boundary at `614c37aed` for P6, P19, P30 and P37.
+The five drawings project active display geometry. The two companions
+also inspect waived findings. All seven formats build the result in
+memory. Keep the source report for complete evidence and the original
+board for exact geometry.
+
+### Authored review
+
+Read the following eight modules and their tests in full.
+
+- `crates/hyperdrc/src/gerber_overlay.rs` selects D10 before flashing
+  and checks the 4.6 grid before conversion. A clear hole could erase
+  an earlier finding. After the first exposure, each polygon now groups
+  its contours in one region. Reimport and strict classifications along
+  a horizontal line check the exterior, a hole and an earlier island in
+  both orders. Three distinct grid points are required. Rounding can
+  still change topology.
+- `crates/hyperdrc/src/excellon_overlay.rs` declares the integer and
+  fractional widths so a five-micron hit survives reimport. Checked carry,
+  signed range and bounding-box centers used for polygon markers.
+- `crates/hyperdrc/src/dxf_overlay.rs` supplies the AC1015 subclass and
+  layer records for millimeter outlines and circles. The previous sample
+  failed to load because the polyline subclass was absent.
+- `crates/hyperdrc/src/pdf_overlay.rs` maps positive board Y upward
+  once. Checked finite page extents, even-odd fills, cubic markers,
+  stream lengths and cross references.
+- `crates/hyperdrc/src/kicad_markers.rs` and
+  `crates/hyperdrc/src/sexp.rs` share tokenization and closing byte
+  offsets. Checked compact boards, quoted and nested decoys, root and
+  layer ownership, occupied layer numbers and IDs for holes in different
+  polygons. Reuse an unmarked source. Earlier markers remain, hashes
+  can collide and structural checks do not validate all KiCad dialects.
+  Parsing has no configured nesting limit.
+- `crates/hyperdrc/src/gencad_review.rs` projects ordered coverage,
+  selected finding evidence and checked six-place test pin decimals.
+  A mixed fraction used to split one field into two. The regression
+  for cancellation also covers rational conversion and a clean retry.
+  The refinement floor of −256 limits precision, leaving total work
+  unbounded by that setting.
+- `crates/hyperdrc/src/ipc2581_review.rs` preserves holes, island indices
+  when supplied, coverage and evidence IDs in custom XML. Checked escaping
+  and both waiver states. Neither companion claims production interchange.
+
+Read `crates/hyperdrc/tests/layer_sanity.rs` through the CLI regressions.
+An out-of-range Gerber export leaves a previous file intact and a valid
+retry replaces it. Rechecked the affected validation, bounds, failure
+sources and tests in `crates/hyperdrc/src/report.rs` and traced the nine
+calls in `crates/hyperdrc/src/app.rs`. This pass gives partial credit
+only for the application. Rendering precedes the corresponding write.
+Successful earlier writes can survive a later failure.
+
+See the [migration](../MIGRATIONS.md#hyperdrc-review-drawings-and-companions-2026-12-16)
+and [artifact sizes](feature-tradeoffs.md#hyperdrc-review-drawings-and-companions-16-december-2026).
+
+### Checks and limits
+
+Ten new regressions failed on the parent. A further cancellation test
+failed during implementation. With all HyperDRC features, 222 focused
+library tests, 103 tests across ten integration targets and three
+doctests passed. Workspace formatting, HyperDRC all-target Clippy,
+public docs with `docsrs` and private docs passed with warnings denied
+where applicable. Inspected generated HTML for both builds. On one
+two-pad CLI sample, ezdxf 1.4.5 read four entities with no audit errors
+or repairs, PyMuPDF 2.2 located both marker centers and an XML parser
+checked coverage and evidence.
+
+The hidden and private compiler inventories for the eight modules went
+from 31/148 to 98/98 named non-derived items normally and from 31/156
+to 106/106 with `cfg(test)`. The report model measured 107/107 and
+110/110. The nine files have 48 derived items counted separately and
+39/39 documented expanded tests. Library totals remain 3,566/4,416,
+3,986/4,943 and 1,387/2,033 expanded tests respectively. These counts
+exclude the integration target and do not establish complete review.
+
+Local evidence branch `rustdoc-hyperdrc-overlays-20261216` at
+`ad19c393512d834105885d3360d5652db0d8cb6d` contains
+`docs/evidence/2026-12-16-hyperdrc-overlays` with 28 files,
+192,659 bytes and manifest digest
+`0b5425f29b7649af4e2169282fa5692881a93ad586a29674a9f4aad748b0724d`.
+It includes the parent regression patch, final Rust diff, reader probe,
+compiler inventories, commands and focused results. Full workflow checks
+were waived for this session.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

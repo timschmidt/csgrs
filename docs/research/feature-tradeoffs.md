@@ -14,6 +14,22 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC review drawings and companions (16 December 2026)
+
+Keep [checked review rendering](rustdoc-audit.md#hyperdrc-review-drawings-and-companions-16-december-2026).
+Seven formats share a finite geometry check and five drawing formats
+share active bounds. Marker merge tokenizes the board and retains the
+layer table, adding temporary storage relative to substring search.
+Reconsider retaining source spans from initial board import at phase close.
+
+On one KiCad board with two small pads, the CLI emitted one active
+finding with two polygon rings and two locations. The revised DXF
+used 937 bytes, PDF 1,041, Gerber 627, keepout 635, Excellon 322,
+standalone markers 1,568, merged board 1,483, GenCAD 579 and XML
+1,286. The original 667-byte DXF failed to load. The development CLI
+used 116,169,168 bytes on x86-64 Linux. These are artifact sizes only.
+No matched timing, peak memory or release size claim.
+
 ### HyperDRC report evidence (16 December 2026)
 
 Keep [occurrence and coverage preservation](rustdoc-audit.md#hyperdrc-report-evidence-16-december-2026).

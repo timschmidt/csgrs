@@ -173,28 +173,158 @@ pub struct ViolationPolygon {
     pub holes: Vec<Vec<[f64; 2]>>,
 }
 
-impl Report {
-    /// Reject nonfinite geometry before opening a database or building a columnar
-    /// batch. JSON would otherwise substitute null for a coordinate or area.
-    pub(crate) fn validate_export_geometry(&self) -> anyhow::Result<()> {
-        for v in self.violations.iter().chain(&self.waived_violations) {
-            anyhow::ensure!(
-                v.total_area.is_finite()
-                    && v.locations.iter().flatten().all(|x| x.is_finite())
-                    && v.polygons.iter().all(|p| {
-                        p.area.is_finite()
-                            && p.exterior
-                                .iter()
-                                .chain(p.holes.iter().flatten())
-                                .flatten()
-                                .all(|x| x.is_finite())
-                    }),
-                "nonfinite report geometry for {} ({})",
-                v.check,
-                v.id
-            );
+/// Failure to produce a review artifact. No partial rendering is returned.
+#[derive(Debug)]
+pub enum ReviewError {
+    /// A finding contains a nonfinite area or coordinate.
+    NonFinite {
+        /// Check name on the malformed finding.
+        check: String,
+        /// Display key, which can occur more than once.
+        id: String,
+    },
+    /// A finite coordinate or a derived extent cannot be encoded.
+    OutOfRange {
+        /// Output format whose numeric range was exceeded.
+        format: &'static str,
+        /// Board coordinate in millimeters, or computed page extent in points.
+        value: f64,
+    },
+    /// A Gerber contour has fewer than three distinct grid vertices.
+    CollapsedContour,
+    /// An invalid board or conflicting layer table prevents a marker merge.
+    Board(
+        /// Explanation of the structural failure.
+        String,
+    ),
+    /// Checked conversion of an exact IPC-D-356 measurement failed.
+    Probe {
+        /// One-based test pin ordinal across all input files.
+        index: usize,
+        /// Underlying rounding, resource or cancellation failure.
+        source: hyperreal::Problem,
+    },
+}
+
+impl std::fmt::Display for ReviewError {
+    /// Include the affected finding, format, board structure or pin in the diagnostic.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NonFinite { check, id } => {
+                write!(f, "nonfinite report geometry for {check} ({id})")
+            }
+            Self::OutOfRange { format, value } => write!(f, "{format} cannot represent {value}"),
+            Self::CollapsedContour => {
+                f.write_str("Gerber contour has fewer than three distinct grid vertices")
+            }
+            Self::Board(reason) => write!(f, "KiCad marker merge failed: {reason}"),
+            Self::Probe { index, source } => write!(f, "GenCAD test pin {index}: {source}"),
         }
-        Ok(())
+    }
+}
+
+impl std::error::Error for ReviewError {
+    /// Preserve the scalar error for callers that distinguish aborted evaluation.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Probe { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// Finite review limits in board millimeters, computed from the display points.
+#[derive(Clone, Copy)]
+pub(crate) struct OverlayBounds {
+    /// Smallest included horizontal coordinate.
+    pub(crate) min_x: f64,
+    /// Lowest included board coordinate.
+    pub(crate) min_y: f64,
+    /// Largest included horizontal coordinate.
+    pub(crate) max_x: f64,
+    /// Highest included board coordinate.
+    pub(crate) max_y: f64,
+}
+
+impl OverlayBounds {
+    /// Bound an already validated point stream. Empty streams have no bounds.
+    pub(crate) fn from_points<'a>(points: impl IntoIterator<Item = &'a [f64; 2]>) -> Option<Self> {
+        let mut points = points.into_iter();
+        let &[x, y] = points.next()?;
+        let mut bounds = Self {
+            min_x: x,
+            min_y: y,
+            max_x: x,
+            max_y: y,
+        };
+        for &[x, y] in points {
+            bounds.min_x = bounds.min_x.min(x);
+            bounds.max_x = bounds.max_x.max(x);
+            bounds.min_y = bounds.min_y.min(y);
+            bounds.max_y = bounds.max_y.max(y);
+        }
+        Some(bounds)
+    }
+
+    /// Size markers relative to the larger extent, with a one millimeter
+    /// reference floor. Each format applies its own marker limits.
+    pub(crate) fn marker_span(self) -> f64 {
+        (self.max_x - self.min_x)
+            .max(self.max_y - self.min_y)
+            .max(1.)
+    }
+}
+
+impl Report {
+    /// Reject nonfinite geometry before encoding the full report, including waivers.
+    pub(crate) fn validate_export_geometry(&self) -> Result<(), ReviewError> {
+        self.violations
+            .iter()
+            .chain(&self.waived_violations)
+            .try_for_each(Violation::validate_geometry)
+    }
+
+    /// Check active geometry and bound its locations and polygon rings. Waived
+    /// findings do not contribute to an active overlay or its marker sizes.
+    pub(crate) fn overlay_bounds(&self) -> Result<Option<OverlayBounds>, ReviewError> {
+        self.violations
+            .iter()
+            .try_for_each(Violation::validate_geometry)?;
+        Ok(OverlayBounds::from_points(self.violations.iter().flat_map(
+            |v| {
+                v.polygons
+                    .iter()
+                    .flat_map(ViolationPolygon::points)
+                    .chain(&v.locations)
+            },
+        )))
+    }
+}
+
+impl ViolationPolygon {
+    /// Visit exterior coordinates followed by each hole in report order.
+    pub(crate) fn points(&self) -> impl Iterator<Item = &[f64; 2]> {
+        self.exterior.iter().chain(self.holes.iter().flatten())
+    }
+}
+
+impl Violation {
+    /// Check numeric finiteness. Ring validity and area consistency remain caller obligations.
+    fn validate_geometry(&self) -> Result<(), ReviewError> {
+        if self.total_area.is_finite()
+            && self.locations.iter().flatten().all(|x| x.is_finite())
+            && self
+                .polygons
+                .iter()
+                .all(|p| p.area.is_finite() && p.points().flatten().all(|x| x.is_finite()))
+        {
+            Ok(())
+        } else {
+            Err(ReviewError::NonFinite {
+                check: self.check.clone(),
+                id: self.id.clone(),
+            })
+        }
     }
 }
 
@@ -841,5 +971,29 @@ mod tests {
             assert!(write(&report, &path).is_err());
             assert!(!path.exists());
         }
+    }
+
+    /// Waived geometry is irrelevant to active drawings but participates in
+    /// full annotations. A nonfinite hole vertex must not escape either guard.
+    #[test]
+    fn review_validation_follows_the_exported_occurrences() {
+        let mut report = super::review_fixture();
+        report.waived_violations[0].polygons.push(ViolationPolygon {
+            area: 0.,
+            exterior: vec![],
+            holes: vec![vec![[f64::NAN, 0.]]],
+        });
+        assert!(crate::dxf_overlay::report_to_dxf(&report).is_ok());
+        assert!(matches!(
+            crate::ipc2581_review::report_to_ipc2581_review(&report),
+            Err(super::ReviewError::NonFinite { .. })
+        ));
+        report
+            .violations
+            .push(report.waived_violations.pop().unwrap());
+        assert!(matches!(
+            crate::dxf_overlay::report_to_dxf(&report),
+            Err(super::ReviewError::NonFinite { .. })
+        ));
     }
 }

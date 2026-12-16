@@ -66,3 +66,48 @@ fn source_profiles_and_whole_layers_use_different_area_gates() {
         json!(["layer.kicad_pcb:B.Cu", "layer.kicad_pcb:F.Cu"])
     );
 }
+
+/// An out-of-grid finding must fail before opening the requested artifact,
+/// even when the CLI permits active findings. Retry on a representable board.
+#[test]
+fn gerber_range_failure_preserves_the_previous_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("markers.gbr");
+    std::fs::write(&path, "previous").unwrap();
+    let render = |x: &str| {
+        std::fs::write(
+            dir.path().join("review.kicad_pcb"),
+            format!(
+                r#"(kicad_pcb (footprint fixture (at 0 0)
+                (pad "1" smd rect (at {x} 0.25) (size 1 0.25) (layers "F.Cu"))))"#
+            ),
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_hyperdrc"))
+            .current_dir(dir.path())
+            .args([
+                "--kicad-pcb",
+                "review.kicad_pcb",
+                "--check",
+                "layer-sanity",
+                "--min-area",
+                "0.25",
+                "--min-width",
+                "0.5",
+                "--allow-findings",
+                "--gerber-overlay",
+                "markers.gbr",
+            ])
+            .output()
+            .unwrap()
+    };
+    let rejected = render("10001");
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("Gerber 4.6 cannot represent"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "previous");
+    let retry = render("0.125");
+    assert!(retry.status.success());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("X125000Y250000D03*"));
+    assert!(text.ends_with("M02*\n"));
+}
