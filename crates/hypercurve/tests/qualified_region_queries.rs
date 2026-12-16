@@ -582,3 +582,67 @@ fn qualified_nonempty_similarity_output_retains_source_topology_receipt() {
         }
     }
 }
+
+/// The two quadratic spans stay within the control strip −1 ≤ y ≤ 1.
+/// A radius-three disk cannot fit, so the early round erosion returns empty.
+/// The strip only bounds retained material. It cannot validate a discarded
+/// positive-height cap from an earlier approximate union.
+#[test]
+fn round_erosion_strip_proof_retains_normalization_receipts() {
+    use hypercurve::{BooleanOp, CurveOperation2, OffsetCornerStyle2, evaluate_under};
+    let path = CurvePath2::try_new(vec![
+        QuadraticBezier2::new(point(4, 0), point(6, -1), point(8, 0)).into(),
+        QuadraticBezier2::new(point(8, 0), point(6, 1), point(4, 0)).into(),
+    ])
+    .unwrap();
+    let lens = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
+        &[path],
+        &[hypercurve::CurveRegionLoopRole::Material],
+        &[FillRule::EvenOdd],
+    )
+    .unwrap();
+    let (_, collapsed) = positive_height_qualified_empty_region();
+    let approximate = PredicatePolicy::APPROXIMATE_512;
+    let qualified = evaluate_under(approximate, || {
+        lens.boolean_region(&collapsed, BooleanOp::Union).unwrap()
+    });
+    assert_eq!(
+        qualified.certainty(),
+        CurveCertainty::Approximate512Consumed
+    );
+    let qualified = qualified.into_unverified();
+    assert!(!qualified.is_empty());
+    let erode = |region: &CurveRegion2| region.offset(Real::from(-3), &OffsetCornerStyle2::Round);
+    for policy in [
+        PredicatePolicy::STRICT,
+        approximate,
+        PredicatePolicy::STRICT,
+    ] {
+        let attempt = without_refinement_or_promotion(policy, || erode(&qualified));
+        if let Err(error) = attempt.as_unverified() {
+            assert_eq!(error.operation(), CurveOperation2::Offset);
+        }
+        if let Some(empty) = check_qualified_region_query(attempt, policy) {
+            assert!(empty.is_empty());
+            for replay in [
+                PredicatePolicy::STRICT,
+                approximate,
+                PredicatePolicy::STRICT,
+            ] {
+                if let Some(rebuilt) = check_qualified_region_query(
+                    without_refinement_or_promotion(replay, || empty.regularized_region()),
+                    replay,
+                ) {
+                    assert!(rebuilt.is_empty());
+                }
+            }
+        }
+        // A qualified result must never taint the shared exact empty region.
+        let exact = without_refinement_or_promotion(policy, || erode(&lens))
+            .certified()
+            .unwrap()
+            .unwrap();
+        assert!(exact.is_empty());
+        assert!(exact.regularized_region().unwrap().is_empty());
+    }
+}

@@ -1,16 +1,27 @@
-//! Exact Boolean completion on generated boundary pairs and retained failure geometries.
-//! The deterministic matrices check selected contacts and overlaps. The differential
-//! compares batch and single-operation regions under the strict predicate policy.
+//! Exact region Booleans on generated and retained hard cases.
+//!
+//! The family matrices check contacts and regularized filled sets. Generated
+//! inputs also supply exact vertical sections independent of the arrangement.
+//! Batch and immediate results share geometry code, so their agreement alone
+//! cannot establish correct set membership.
+#[path = "support/boolean_membership.rs"]
+mod boolean_membership;
+use boolean_membership::expected_locations;
+
 #[path = "../benches/common/pathological.rs"]
 mod pathological_fixture;
 mod support;
 
 use std::collections::HashSet;
 
+use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
+use support::IntoCertified;
+
 use hypercurve::{
-    BooleanOp, CircularArc2, CubicBezier2, Curve2, CurvePath2, CurveRegion2, CurveRegionLoopRole,
-    FillRule, LineSeg2, Point2, PredicatePolicy, QuadraticBezier2, RationalBezier2,
-    RationalQuadraticBezier2, Real, Similarity2,
+    BooleanOp, CircularArc2, CubicBezier2, Curve2, CurveOverlapOrientation2, CurvePath2,
+    CurveRegion2, CurveRegionBooleanResults2, CurveRegionLoopRole, FillRule, LineSeg2, Point2,
+    PredicatePolicy, QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2, Real,
+    RegionPointLocation, Similarity2,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestCaseError};
@@ -189,7 +200,10 @@ fn clamped_cubic_knots() -> Vec<Real> {
     ]
 }
 
-/// Construct one of eight native horizontal edge families with the requested endpoints and control offset.
+/// Use the family code modulo eight to select a line, CCW arc, polynomial
+/// quadratic or cubic, rational quadratic or cubic, cubic B-spline or NURBS.
+/// For arcs the sagitta is half the magnitude of `outward`. The other curved
+/// spans use `outward` as the signed vertical shift of interior controls.
 fn generated_boundary_curve(
     family: u8,
     start: Point2,
@@ -342,7 +356,9 @@ fn generated_boolean_case_strategy() -> impl Strategy<Value = GeneratedBooleanCa
         .prop_map(|(first, second)| GeneratedBooleanCase { first, second })
 }
 
-/// Replay seeds from the source-adjacent regressions file and request 32 random cases by default.
+/// Replay source-adjacent failures and request 32 random cases by default.
+/// `HYPERCURVE_EXACT_BOOLEAN_FUZZ_CASES` overrides the count. A malformed
+/// count fails setup. A failing case can shrink for up to 1,024 iterations.
 fn exact_boolean_fuzz_config() -> ProptestConfig {
     let cases = std::env::var("HYPERCURVE_EXACT_BOOLEAN_FUZZ_CASES")
         .ok()
@@ -362,28 +378,30 @@ fn exact_boolean_fuzz_config() -> ProptestConfig {
     }
 }
 
-/// Require blocker-free intersection and batch construction. When requested, compare each immediate result by structural equality or an empty exact XOR.
+/// Require certified contact discovery and all four regularized results.
+/// Optionally compare each separate call by structural equality or empty XOR.
+/// Return the batch so the caller can apply independent set expectations.
 fn exact_boolean_results(
     label: &str,
     first: &CurveRegion2,
     second: &CurveRegion2,
     compare_individual_calls: bool,
-) -> Result<(), String> {
+) -> Result<CurveRegionBooleanResults2, String> {
     let policy = PredicatePolicy::STRICT;
-    let evidence = crate::support::under(&policy, || first.intersect_region(second))
+    let evidence = support::under(&policy, || first.intersect_region(second))
         .map_err(|error| format!("{label}: exact intersection failed: {error}"))?
-        .value;
+        .into_certified();
     if !evidence.blockers().is_empty() {
         return Err(format!(
             "{label}: exact intersection retained blockers: {:#?}",
             evidence.blockers()
         ));
     }
-    let batch = crate::support::under(&policy, || first.boolean_regions(second)).map_err(|error| {
+    let batch = support::under(&policy, || first.boolean_regions(second)).map_err(|error| {
         let immediate = BOOLEAN_OPERATIONS.map(|operation| {
             (
                 operation,
-                crate::support::under(&policy, || first.boolean_region(second, operation)).err(),
+                support::under(&policy, || first.boolean_region(second, operation)).err(),
             )
         });
         let contacts = evidence
@@ -406,26 +424,23 @@ fn exact_boolean_results(
             evidence.overlaps().len(),
         )
     })?
-    .value;
+    .into_certified();
     if compare_individual_calls {
         for operation in BOOLEAN_OPERATIONS {
-            let immediate =
-                crate::support::under(&policy, || first.boolean_region(second, operation))
-                    .map_err(|error| {
-                        format!(
-                            "{label}: immediate {operation:?} failed after batch success: {error}"
-                        )
-                    })?
-                    .value;
+            let immediate = support::under(&policy, || first.boolean_region(second, operation))
+                .map_err(|error| {
+                    format!("{label}: immediate {operation:?} failed after batch success: {error}")
+                })?
+                .into_certified();
             if &immediate != batch.region(operation)
-                && !crate::support::under(&policy, || immediate
+                && !support::under(&policy, || immediate
                     .boolean_region(batch.region(operation), BooleanOp::Xor))
                     .map_err(|error| {
                         format!(
                             "{label}: exact {operation:?} differential failed after structural mismatch: {error}"
                         )
                     })?
-                    .value
+                    .into_certified()
                     .is_empty()
             {
                 return Err(format!(
@@ -433,6 +448,91 @@ fn exact_boolean_results(
                 ));
             }
         }
+    }
+    Ok(batch)
+}
+
+/// Require the four regularized results to classify the same exact probe in
+/// union, intersection, left difference and XOR order. A blocker or approximate
+/// receipt fails the case even when other operations classify the probe.
+fn check_locations(
+    batch: &CurveRegionBooleanResults2,
+    probe: &Point2,
+    expected: [RegionPointLocation; 4],
+) -> Result<(), String> {
+    let query = probe.clone().into();
+    for (op, expected) in BOOLEAN_OPERATIONS.into_iter().zip(expected) {
+        let actual = support::under(&PredicatePolicy::STRICT, || {
+            batch.region(op).classify_point(&query)
+        })
+        .map_err(|error| format!("{op:?} at {probe:?}: {error}"))?
+        .into_certified();
+        if actual != expected {
+            return Err(format!(
+                "{op:?} at {probe:?}: expected {expected:?}, got {actual:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Vertical distance from the chord to the symmetric edge at its midpoint.
+/// For Béziers, the sum of the interior Bernstein weights at t = 1/2
+/// divided by the total weight gives the fraction of the control shift.
+/// The arc uses its sagitta. Each spline consists of one clamped span.
+fn midpoint_rise(spec: &GeneratedRegion, family: u8) -> Real {
+    let h = spec.curvature;
+    let n = spec.weight_numerator;
+    let d = spec.weight_denominator;
+    match family % 8 {
+        0 => Real::zero(),
+        1 | 2 => fraction(h, 2),
+        3 | 6 => fraction(3 * h, 4),
+        4 => fraction(n * h, d + n),
+        5 | 7 => fraction(3 * n * h, d + 3 * n),
+        _ => unreachable!(),
+    }
+}
+
+/// Check the two exact edge midpoints and an interior point on the vertical
+/// centerline of one generated operand. Only the other operand needs a point
+/// query to predict the Boolean. Two boundary hits need local side information,
+/// so leave those to the deterministic overlap and tangency cases.
+fn check_section(
+    batch: &CurveRegionBooleanResults2,
+    spec: &GeneratedRegion,
+    region: &CurveRegion2,
+    other: &CurveRegion2,
+    first: bool,
+) -> Result<(), String> {
+    let x = integer(spec.origin_x) + fraction(spec.width, 2);
+    let lower = integer(spec.origin_y) - midpoint_rise(spec, spec.lower_family);
+    let upper = integer(spec.origin_y + spec.height) + midpoint_rise(spec, spec.upper_family);
+    let middle = integer(spec.origin_y) + fraction(spec.height, 2);
+    for (y, expected) in [(lower, Boundary), (middle, Inside), (upper, Boundary)] {
+        let probe = Point2::new(x.clone(), y);
+        let query = probe.clone().into();
+        let locate = |operand: &CurveRegion2| {
+            support::under(&PredicatePolicy::STRICT, || operand.classify_point(&query))
+                .map(|result| result.into_certified())
+                .map_err(|error| format!("operand at {probe:?}: {error}"))
+        };
+        let actual = locate(region)?;
+        if actual != expected {
+            return Err(format!(
+                "generated section at {probe:?}: expected {expected:?}, got {actual:?}"
+            ));
+        }
+        let other = locate(other)?;
+        let (left, right) = if first {
+            (expected, other)
+        } else {
+            (other, expected)
+        };
+        let Some(locations) = expected_locations(left, right) else {
+            continue;
+        };
+        check_locations(batch, &probe, locations)?;
     }
     Ok(())
 }
@@ -556,7 +656,8 @@ fn retired_uniform_weight_area_case() -> RetiredFailureCase {
     }
 }
 
-/// Place a weighted cubic below a polynomial cubic at the previously pruned crossing.
+/// The weighted cubic starts one unit lower than the polynomial cubic
+/// but lies above it at x = 4. The lower boundaries cross on both sides.
 fn retired_candidate_interval_pruning_case() -> RetiredFailureCase {
     let first = GeneratedRegion {
         origin_x: 0,
@@ -591,13 +692,27 @@ fn retired_candidate_interval_pruning_case() -> RetiredFailureCase {
 #[test]
 fn retired_candidate_interval_pruning_completes() {
     let case = retired_candidate_interval_pruning_case();
-    exact_boolean_results(
+    let batch = exact_boolean_results(
         "retired candidate interval pruning",
         &case.first,
         &case.second,
         true,
     )
     .unwrap();
+    // At x = 4 the lower edges are 20 − 3/5 and 21 − 9/4.
+    // The center belongs only to the second region at this height.
+    check_locations(&batch, &point(4, 19), [Inside, Outside, Outside, Inside]).unwrap();
+    // At each end the first region extends lower. Its difference must
+    // retain both disconnected pieces separated by the central crossing.
+    assert_eq!(batch.difference().boundary_loops().len(), 2);
+    for x in [0, 8] {
+        check_locations(
+            &batch,
+            &point(x, 20),
+            [Boundary, Outside, Boundary, Boundary],
+        )
+        .unwrap();
+    }
 }
 
 /// Recover the two weighted cubic boundaries whose contact exceeds the former parameter-image limit.
@@ -693,7 +808,14 @@ fn shared_endpoint_xor_case() -> (CurveRegion2, CurveRegion2) {
 #[test]
 fn shared_endpoint_xor_completes() {
     let (first, second) = shared_endpoint_xor_case();
-    exact_boolean_results("shared endpoint XOR", &first, &second, true).unwrap();
+    let batch = exact_boolean_results("shared endpoint XOR", &first, &second, true).unwrap();
+    assert_eq!(batch.xor().boundary_loops().len(), 2);
+    check_locations(
+        &batch,
+        &point(15, 24),
+        [Boundary, Boundary, Boundary, Boundary],
+    )
+    .unwrap();
 }
 
 /// Keep the branch geometry in the corpus as well as its individual regression.
@@ -977,11 +1099,11 @@ fn retired_thermal_spoke_circular_subtraction_case() -> RetiredFailureCase {
         weight_numerator: 1,
         weight_denominator: 1,
     });
-    let first = crate::support::under(&PredicatePolicy::STRICT, || {
+    let first = support::under(&PredicatePolicy::STRICT, || {
         horizontal.boolean_region(&vertical, BooleanOp::Union)
     })
     .unwrap()
-    .value;
+    .into_certified();
     RetiredFailureCase {
         failure: RetiredFailure::ThermalSpokeCircularSubtraction,
         first,
@@ -1015,7 +1137,7 @@ fn retired_transformed_degree_elevated_line_case() -> RetiredFailureCase {
     )
     .unwrap();
     let policy = PredicatePolicy::STRICT;
-    let transformed = crate::support::under(&policy, || {
+    let transformed = support::under(&policy, || {
         source.transform_affine(
             &Real::zero(),
             &-Real::one(),
@@ -1026,7 +1148,7 @@ fn retired_transformed_degree_elevated_line_case() -> RetiredFailureCase {
         )
     })
     .unwrap()
-    .into_value();
+    .into_certified();
     RetiredFailureCase {
         failure: RetiredFailure::TransformedDegreeElevatedLineImage,
         first: transformed,
@@ -1084,7 +1206,7 @@ fn retired_circular_line_endpoint_case() -> RetiredFailureCase {
 /// Translate a second radius-five disk by four units to produce two transverse contacts.
 fn retired_distinct_circular_conic_contacts_case() -> RetiredFailureCase {
     let policy = PredicatePolicy::STRICT;
-    let translated = crate::support::under(&policy, || {
+    let translated = support::under(&policy, || {
         exact_circle_region(1, false).transform_affine(
             &Real::one(),
             &Real::zero(),
@@ -1095,7 +1217,7 @@ fn retired_distinct_circular_conic_contacts_case() -> RetiredFailureCase {
         )
     })
     .unwrap()
-    .into_value();
+    .into_certified();
     RetiredFailureCase {
         failure: RetiredFailure::DistinctCircularConicContacts,
         first: exact_circle_region(0, false),
@@ -1142,6 +1264,35 @@ fn retired_failure_corpus() -> Vec<RetiredFailureCase> {
     ]
 }
 
+/// Both compound materials contain the full closed unit disk in their
+/// interior. Its deletion must leave one hole. No contact with the outer
+/// boundary can explain a missing or reversed inner loop.
+#[test]
+fn circular_subtraction_preserves_the_hole_and_its_rim() {
+    for case in [
+        retired_thermal_spoke_circular_subtraction_case(),
+        retired_signed_compound_circular_subtraction_case(),
+    ] {
+        let batch =
+            exact_boolean_results("interior disk", &case.first, &case.second, true).unwrap();
+        for cut in [batch.difference(), batch.xor()] {
+            assert_eq!(cut.boundary_loops().len(), 2);
+            let restored = support::under(&PredicatePolicy::STRICT, || {
+                cut.boolean_region(&case.second, BooleanOp::Union)?
+                    .boolean_region(&case.first, BooleanOp::Xor)
+            })
+            .unwrap()
+            .into_certified();
+            assert!(restored.is_empty());
+        }
+        check_locations(&batch, &point(0, 0), [Inside, Inside, Outside, Outside]).unwrap();
+        check_locations(&batch, &point(-3, 0), [Inside, Outside, Inside, Inside]).unwrap();
+        for (x, y) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
+            check_locations(&batch, &point(x, y), [Inside, Boundary, Boundary, Boundary]).unwrap();
+        }
+    }
+}
+
 /// Check category coverage and run intersection and batch construction for each retained pair.
 #[test]
 fn retired_exact_curve_region_boolean_failures_remain_in_the_corpus() {
@@ -1171,8 +1322,6 @@ fn retired_exact_curve_region_boolean_failures_remain_in_the_corpus() {
 /// traversed by x=20+8t and x=28−9u in opposite directions.
 #[test]
 fn independently_elevated_edges_keep_the_exact_overlap_correspondence() {
-    use hypercurve::CurveOverlapOrientation2;
-    use support::IntoCertified;
     let edge = |start, end, degree| {
         let elevated =
             RationalBezier2::try_new(vec![point(start, 0), point(end, 0)], vec![Real::one(); 2])
@@ -1213,9 +1362,6 @@ fn independently_elevated_edges_keep_the_exact_overlap_correspondence() {
 /// its arcs preserves the disk, including the boundary point (3,4).
 #[test]
 fn coincident_circle_booleans_preserve_the_disk_and_canonical_empty() {
-    use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
-    use support::IntoCertified;
-
     for case in [
         retired_circular_shared_component_case(),
         retired_reversed_projective_conic_case(),
@@ -1255,10 +1401,46 @@ fn coincident_circle_booleans_preserve_the_disk_and_canonical_empty() {
     }
 }
 
-/// Exercise the mixed polyline fixture through strict intersection and the four-operation batch.
+/// Six distinct contacts lie on the lower clip cubic, including three
+/// on the same opposing cubic. Two more lie on the top edge. Compare
+/// parameters in each clip chart to detect duplicates without rounding.
 #[test]
 fn algebraic_polyline_contacts_preserve_exact_contact_distinction() {
     let case = retired_algebraic_polyline_case();
+    let report = support::under(&PredicatePolicy::STRICT, || {
+        case.first.intersect_region(&case.second)
+    })
+    .unwrap()
+    .into_certified();
+    assert!(report.is_complete());
+    assert!(report.overlaps().is_empty());
+    assert_eq!(report.contacts().len(), 8);
+    for (clip, expected) in [(0, &[1, 2, 3, 3, 3, 4][..]), (2, &[5, 6][..])] {
+        let contacts: Vec<_> = report
+            .contacts()
+            .iter()
+            .filter(|c| c.second().fragment_index() == clip)
+            .collect();
+        let mut fragments: Vec<_> = contacts
+            .iter()
+            .map(|c| c.first().fragment_index())
+            .collect();
+        fragments.sort_unstable();
+        assert_eq!(fragments, expected);
+        for (index, contact) in contacts.iter().enumerate() {
+            assert!(contact.is_certified_transverse());
+            for previous in &contacts[..index] {
+                let order = support::under(&PredicatePolicy::STRICT, || {
+                    contact
+                        .second_parameter()
+                        .compare(previous.second_parameter())
+                })
+                .unwrap()
+                .into_certified();
+                assert!(!order.is_eq(), "duplicate contact on clip fragment {clip}");
+            }
+        }
+    }
     exact_boolean_results(
         "algebraic polyline contact distinction",
         &case.first,
@@ -1268,7 +1450,8 @@ fn algebraic_polyline_contacts_preserve_exact_contact_distinction() {
     .unwrap();
 }
 
-/// Admit forward and reversed material boundaries with identical fill semantics and compare Boolean entry points.
+/// Forward and reversed rational boundaries enclose the same set. Require
+/// cancellation, shared midpoint locations and agreement of Boolean entry points.
 #[test]
 fn authored_loop_semantics_support_reversed_nonuniform_rational_regions() {
     let specification = GeneratedRegion {
@@ -1296,13 +1479,19 @@ fn authored_loop_semantics_support_reversed_nonuniform_rational_regions() {
         &[FillRule::NonZero],
     )
     .unwrap();
-    exact_boolean_results(
+    let batch = exact_boolean_results(
         "oppositely oriented nonuniform rational regions",
         &forward,
         &reversed,
         true,
     )
     .unwrap();
+    assert!(batch.difference().is_empty() && batch.xor().is_empty());
+    check_locations(&batch, &point(2, 1), [Inside, Inside, Outside, Outside]).unwrap();
+    // At x = 2 each weight-2/3 cubic reaches 2 units beyond its chord.
+    for y in [-5, 7] {
+        check_locations(&batch, &point(2, y), [Boundary, Boundary, Outside, Outside]).unwrap();
+    }
 }
 
 /// Build the reference region with a selected lower carrier and straight upper edge.
@@ -1345,38 +1534,91 @@ fn promoted_family(family: u8) -> hypercurve::CurveFamily2 {
     }
 }
 
-/// Require contact evidence involving the expected promoted families in operand order.
+/// Locate the intended pair even when several edges promote to lines.
+/// The endpoint fixture requires the shared corner (4, −4). In the shifted
+/// fixture, compare the two derivatives against the diagonals to prove a
+/// crossing even if the report has no stored transversality certificate.
 fn assert_selected_family_pair_contact(
     label: &str,
     first: &CurveRegion2,
     second: &CurveRegion2,
     first_family: u8,
     second_family: u8,
+    endpoint: bool,
 ) {
-    let evidence = first
-        .intersect_region(second)
-        .expect("the deterministic family fixture has exact contact evidence");
-    let exercised_carrier_pairs = evidence
+    let evidence = support::under(&PredicatePolicy::STRICT, || first.intersect_region(second))
+        .expect("deterministic fixture must have contact evidence")
+        .into_certified();
+    assert!(evidence.is_complete(), "{label}");
+    let corner = point(4, -4).into();
+    let selected = evidence
         .contacts()
         .iter()
-        .map(|contact| {
-            (
-                contact.first().carrier_index(),
-                contact.first().curve().family(),
-                contact.second().carrier_index(),
-                contact.second().curve().family(),
-            )
+        .filter(|c| {
+            if c.first().curve().family() != promoted_family(first_family)
+                || c.second().curve().family() != promoted_family(second_family)
+            {
+                return false;
+            }
+            if endpoint {
+                // A prepared all-line square can have a different seam.
+                support::under(&PredicatePolicy::STRICT, || {
+                    let first = c.first().curve();
+                    let second = c.second().curve();
+                    Ok::<_, hypercurve::ExactCurveError>(
+                        c.point().expect("finite contact").coincides_with(&corner)?
+                            && first.end().coincides_with(&corner)?
+                            && second.start().coincides_with(&corner)?
+                            && first
+                                .point_at(c.first_parameter())?
+                                .coincides_with(&corner)?
+                            && second
+                                .point_at(c.second_parameter())?
+                                .coincides_with(&corner)?,
+                    )
+                })
+                .unwrap()
+                .into_certified()
+            } else {
+                c.first().fragment_index() == 0 && c.second().fragment_index() == 0
+            }
         })
         .collect::<Vec<_>>();
-    assert!(
-        exercised_carrier_pairs.iter().any(|(_, first, _, second)| {
-            *first == promoted_family(first_family) && *second == promoted_family(second_family)
-        }),
-        "{label} must exercise its selected carrier pair; observed {exercised_carrier_pairs:?}"
-    );
+    let [contact] = selected.as_slice() else {
+        panic!("{label}: expected one contact on the selected spans, found {selected:?}");
+    };
+    if endpoint {
+        return;
+    }
+    // The first direction has dx > |dy| and the second has dy > |dx|.
+    // This proves a positive determinant without combining root fields.
+    for (carrier, parameter, first) in [
+        (contact.first(), contact.first_parameter(), true),
+        (contact.second(), contact.second_parameter(), false),
+    ] {
+        let (sum, difference) = support::under(&PredicatePolicy::STRICT, || {
+            let v = carrier.curve().derivative_at(parameter)?;
+            Ok::<_, hypercurve::ExactCurveError>((
+                v.compare_linear_form(&Real::one(), &Real::one(), &Real::zero())?,
+                v.compare_linear_form(&Real::one(), &-Real::one(), &Real::zero())?,
+            ))
+        })
+        .unwrap()
+        .into_certified();
+        assert!(sum.is_gt(), "{label}");
+        assert!(
+            if first {
+                difference.is_gt()
+            } else {
+                difference.is_lt()
+            },
+            "{label}"
+        );
+    }
 }
 
-/// Translate a quarter-turned region and exercise all 64 ordered family pairs.
+/// Check a certified crossing and material on both sides of the overlap
+/// for all 64 translated quarter-turn pairs.
 #[test]
 fn deterministic_transverse_curve_family_pair_matrix_completes() {
     let quarter_turn = exact_quarter_turn(-2, -2);
@@ -1396,19 +1638,24 @@ fn deterministic_transverse_curve_family_pair_matrix_completes() {
                 &second,
                 first_family,
                 second_family,
+                false,
             );
-            exact_boolean_results(
+            let batch = exact_boolean_results(
                 &label,
                 &first,
                 &second,
                 first_family >= 2 || second_family >= 2,
             )
             .unwrap_or_else(|failure| panic!("{failure}"));
+            check_locations(&batch, &point(0, 0), [Inside, Inside, Outside, Outside]).unwrap();
+            check_locations(&batch, &point(0, 3), [Inside, Outside, Inside, Inside]).unwrap();
+            check_locations(&batch, &point(-5, 0), [Inside, Outside, Outside, Inside]).unwrap();
         }
     }
 }
 
-/// Exercise the 64 family pairs on a quarter-turn fixture sharing boundary endpoints.
+/// The 64 quarter-turned pairs meet at (4, −4) and intersect in a square.
+/// Each nonlinear span contributes a separate cap to the symmetric difference.
 #[test]
 fn deterministic_endpoint_curve_family_pair_matrix_completes() {
     let quarter_turn = exact_quarter_turn(0, 0);
@@ -1427,14 +1674,34 @@ fn deterministic_endpoint_curve_family_pair_matrix_completes() {
                 &second,
                 first_family,
                 second_family,
+                true,
             );
-            exact_boolean_results(
+            let batch = exact_boolean_results(
                 &label,
                 &first,
                 &second,
                 first_family >= 2 || second_family >= 2,
             )
             .unwrap_or_else(|failure| panic!("{failure}"));
+            // Both contain the full square. One may extend below it, the
+            // other to its right. These open caps cannot intersect.
+            assert_eq!(batch.difference().is_empty(), first_family == 0, "{label}");
+            assert_eq!(
+                batch.xor().boundary_loops().len(),
+                usize::from(first_family != 0) + usize::from(second_family != 0),
+                "{label}"
+            );
+            let square = deterministic_family_region(0);
+            assert!(
+                support::under(&PredicatePolicy::STRICT, || batch
+                    .intersection()
+                    .boolean_region(&square, BooleanOp::Xor))
+                .unwrap()
+                .into_certified()
+                .is_empty(),
+                "{label}"
+            );
+            check_locations(&batch, &point(0, 0), [Inside, Inside, Outside, Outside]).unwrap();
         }
     }
 }
@@ -1522,9 +1789,9 @@ fn tangent_family_region(family: u8, material_above: bool, outer_y: i16) -> Curv
         ]
     } else {
         vec![
-            crate::support::under(&PredicatePolicy::STRICT, || tangent.reversed())
+            support::under(&PredicatePolicy::STRICT, || tangent.reversed())
                 .expect("the tangent carrier reverses exactly")
-                .into_value(),
+                .into_certified(),
             Curve2::from(LineSeg2::try_new(point(-4, endpoint_y), point(-4, outer_y)).unwrap()),
             Curve2::from(LineSeg2::try_new(point(-4, outer_y), point(4, outer_y)).unwrap()),
             Curve2::from(LineSeg2::try_new(point(4, outer_y), point(4, endpoint_y)).unwrap()),
@@ -1538,7 +1805,9 @@ fn tangent_family_region(family: u8, material_above: bool, outer_y: i16) -> Curv
     .expect("the tangent fixture bounds a simple exact region")
 }
 
-/// Require a line overlap or a nontransverse origin contact before building each Boolean batch.
+/// Opposing spans share a line or touch at the origin. The intersection
+/// must regularize away. Only opposite straight sides give the origin a
+/// full neighborhood of material in the union and XOR.
 #[test]
 fn deterministic_tangent_curve_family_pair_matrix_completes() {
     for first_family in 0_u8..8 {
@@ -1547,14 +1816,15 @@ fn deterministic_tangent_curve_family_pair_matrix_completes() {
             let second = tangent_family_region(second_family, false, -8);
             let label = format!("deterministic tangent family pair {first_family}/{second_family}");
             let evidence =
-                crate::support::under(&PredicatePolicy::STRICT, || first.intersect_region(&second))
+                support::under(&PredicatePolicy::STRICT, || first.intersect_region(&second))
                     .unwrap_or_else(|error| panic!("{label}: exact intersection failed: {error}"))
-                    .into_value();
+                    .into_certified();
             if first_family == 0 && second_family == 0 {
                 assert!(
                     evidence.overlaps().iter().any(|overlap| {
                         overlap.first().carrier_index() == 0
                             && overlap.second().carrier_index() == 4
+                            && overlap.overlap().orientation() == CurveOverlapOrientation2::Reversed
                     }),
                     "{label}: the coincident line pair must retain overlap evidence"
                 );
@@ -1562,23 +1832,36 @@ fn deterministic_tangent_curve_family_pair_matrix_completes() {
                 let origin = point(0, 0);
                 assert!(
                     evidence.contacts().iter().any(|contact| {
-                        matches!((contact.point()).and_then(|point| point.coordinates()), Some(point) if point == &origin) && !contact.is_certified_transverse()
+                        contact.first().curve().family() == promoted_family(first_family)
+                            && contact.second().curve().family() == promoted_family(second_family)
+                            && contact.point().and_then(|p| p.coordinates()) == Some(&origin)
+                            && !contact.is_certified_transverse()
                     }),
                     "{label}: the selected pair must retain its nontransverse contact"
                 );
             }
-            exact_boolean_results(
+            let batch = exact_boolean_results(
                 &label,
                 &first,
                 &second,
                 first_family >= 2 || second_family >= 2,
             )
             .unwrap_or_else(|failure| panic!("{failure}"));
+            assert!(batch.intersection().is_empty(), "{label}");
+            let seam = if first_family == 0 && second_family == 0 {
+                Inside
+            } else {
+                Boundary
+            };
+            check_locations(&batch, &point(0, 0), [seam, Outside, Boundary, seam]).unwrap();
+            check_locations(&batch, &point(0, 6), [Inside, Outside, Inside, Inside]).unwrap();
+            check_locations(&batch, &point(0, -6), [Inside, Outside, Outside, Inside]).unwrap();
         }
     }
 }
 
-/// Require overlap evidence for sixteen equal-image family combinations, including mixed Bézier and spline carriers.
+/// Check sixteen equal-image span pairs. The taller region contains the
+/// shorter, so only the strip between heights eight and ten survives XOR.
 #[test]
 fn deterministic_coincident_curve_family_images_complete() {
     let pairs = [
@@ -1603,42 +1886,50 @@ fn deterministic_coincident_curve_family_images_complete() {
         let first = tangent_family_region(first_family, true, 8);
         let second = tangent_family_region(second_family, true, 10);
         let label = format!("deterministic coincident family image {first_family}/{second_family}");
-        let evidence =
-            crate::support::under(&PredicatePolicy::STRICT, || first.intersect_region(&second))
-                .unwrap_or_else(|error| panic!("{label}: exact intersection failed: {error}"))
-                .into_value();
+        let evidence = support::under(&PredicatePolicy::STRICT, || first.intersect_region(&second))
+            .unwrap_or_else(|error| panic!("{label}: exact intersection failed: {error}"))
+            .into_certified();
         assert!(
             evidence.overlaps().iter().any(|overlap| {
-                if first_family == 0 {
-                    overlap.first().carrier_index() == 0 && overlap.second().carrier_index() == 4
-                } else {
-                    overlap.first().curve().family() != hypercurve::CurveFamily2::Line
-                        && overlap.second().curve().family() != hypercurve::CurveFamily2::Line
-                }
+                overlap.first().fragment_index() == 0
+                    && overlap.second().fragment_index() == 0
+                    && (first_family != 0
+                        || (overlap.first().carrier_index() == 0
+                            && overlap.second().carrier_index() == 4))
+                    && overlap.first().curve().family() == promoted_family(first_family)
+                    && overlap.second().curve().family() == promoted_family(second_family)
+                    && overlap.overlap().orientation() == CurveOverlapOrientation2::Same
             }),
             "{label}: the selected coincident image must retain overlap evidence"
         );
-        exact_boolean_results(
+        let batch = exact_boolean_results(
             &label,
             &first,
             &second,
             first_family >= 2 || second_family >= 2,
         )
         .unwrap_or_else(|failure| panic!("{failure}"));
+        assert!(batch.difference().is_empty(), "{label}");
+        check_locations(&batch, &point(0, 0), [Boundary, Boundary, Outside, Outside]).unwrap();
+        check_locations(&batch, &point(0, 6), [Inside, Inside, Outside, Outside]).unwrap();
+        check_locations(&batch, &point(0, 9), [Inside, Outside, Outside, Inside]).unwrap();
     }
 }
 
 proptest! {
     #![proptest_config(exact_boolean_fuzz_config())]
 
-    /// Replay and shrink generated regions whose batch or individual Boolean construction fails or disagrees.
+    /// Replay and shrink failures of construction, batch agreement or exact
+    /// membership on the centerline of either generated operand.
     #[test]
     fn generated_exact_curve_region_booleans_complete_and_match_immediate_results(
         case in generated_boolean_case_strategy(),
     ) {
         let first = generated_region(&case.first);
         let second = generated_region(&case.second);
-        exact_boolean_results("generated exact curve-region pair", &first, &second, true)
+        let batch = exact_boolean_results("generated exact curve-region pair", &first, &second, true)
             .map_err(TestCaseError::fail)?;
+        check_section(&batch, &case.first, &first, &second, true).map_err(TestCaseError::fail)?;
+        check_section(&batch, &case.second, &second, &first, false).map_err(TestCaseError::fail)?;
     }
 }

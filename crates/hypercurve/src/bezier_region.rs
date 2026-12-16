@@ -4573,7 +4573,9 @@ impl CurveRegion2 {
     /// Validate the corner style even for the empty region. Empty input
     /// then stays empty without a sign query. At zero distance return the
     /// regularized source. For a round erosion, a certified strip narrower
-    /// than the disk diameter can prove that no material survives.
+    /// than the disk diameter can prove that no material survives. The
+    /// proof bounds the retained boundary. It requires the source topology
+    /// to be admissible and preserves its qualification on the empty result.
     ///
     /// The filled side determines each signed left offset. Dilation uses
     /// an offset boundary walk when every hole is certified to survive by
@@ -4632,14 +4634,18 @@ impl CurveRegion2 {
                 return Ok(Classification::Uncertain(reason));
             }
         }
-        if matches!(corner_style, OffsetCornerStyle2::Round)
-            && !self.data.boundary_loops.is_empty()
-            && real_sign(&distance, policy) == Some(RealSign::Negative)
-            && self.boundary_fits_strip_narrower_than(&(Real::zero() - &distance), policy)
+        if matches!(corner_style, OffsetCornerStyle2::Round) && !self.data.boundary_loops.is_empty()
         {
-            // No disk of the erosion radius fits in the filled set, so its
-            // round erosion is empty; skip the offset arrangement entirely.
-            return Ok(Classification::Decided(Self::empty()));
+            // The strip proof bypasses regularized_region_raw. Its control
+            // hull cannot bound material discarded by earlier normalization.
+            self.validate_regularized_topology_replay(CurveOperation2::Offset, policy)?;
+            if real_sign(&distance, policy) == Some(RealSign::Negative)
+                && self.boundary_fits_strip_narrower_than(&(Real::zero() - &distance), policy)
+            {
+                return Ok(Classification::Decided(
+                    Self::empty().with_consumed_topology_policy(policy),
+                ));
+            }
         }
         // Offsets act on the regularized filled set. Obtain its boundary
         // ownership from the arrangement before asking for incident sides;

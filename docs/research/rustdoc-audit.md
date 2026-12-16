@@ -49213,6 +49213,76 @@ Local evidence branch `rustdoc-composed-workloads-20261216` at
 `5a7390be5392910141aa00987ddaccd7818ebb8d` retains `docs/evidence/2026-12-16-composed-workloads`
 (16 files, 124,218 bytes, digest `da99987d727adc7fc038dba9c7ccd98d98660bd0f67259c5fb030a22d15bb57f`).
 
+## Region Boolean membership and qualified round erosion (16 December 2026)
+
+On `942fbbb4f` the round erosion strip proof in
+`crates/hypercurve/src/bezier_region.rs` could bypass the source's
+normalization receipt. A pair of polynomial quadratics stays within
+`−1 ≤ y ≤ 1`. A disk of radius three cannot fit. Union with a disjoint
+positive-height cap that collapsed under `APPROXIMATE_512` leaves
+this lens with qualified topology. Strict normalization refused it
+but strict erosion returned a certified empty set. The authorized
+erosion also reported certified and its result admitted strict replay.
+A square and a cap with a straight closing edge did not reproduce it.
+
+For P8, P9 and P17–P20 the round shortcut now validates the source
+before using its hull and retains consumed decisions on the empty
+output. The new `crates/hypercurve/tests/qualified_region_queries.rs`
+case failed on the parent. It checks strict denial, authorized
+completion and replay, strict retry and the exact lens control with
+zero refinements and promotions. Reviewed these operations and the
+retained-policy helpers. Private JSON found documentation on 186/301
+default and 187/302 all-feature declarations in `bezier_region.rs`,
+including the five inspected methods. Checked the rendered offset
+contract. The other sections still need review.
+
+Read `crates/hypercurve/tests/hypercurve_curve_region_boolean.rs`,
+`crates/hypercurve/tests/hypercurve_curve_region_boolean_fuzz.rs`
+and `crates/hypercurve/tests/support/boolean_membership.rs`. Checked
+the domain, preparation of the selected carriers and the difference
+between decision receipts and retained topology. Circle and capsule
+half-grid probes now use squared distances. The two-boundary case
+needs separate seam ownership. Generated center sections use the arc
+sagitta or normalized midpoint Bernstein weights. The opposite
+operand's classification supplies the other local state.
+
+All 64 shifted pairs have a selected crossing. Nine lack a stored
+transversality certificate. The first tangent satisfies `dx > |dy|`
+and the second `dy > |dx|` in every case, proving a positive determinant
+without forming a common field. The 64 endpoint pairs replay the
+parameters at `(4, −4)`. The 64 tangency and 16 coincident cases check
+the material and canceled seams. The original 20 hard pairs and
+persisted seeds remain. The mixed polyline test distinguishes all
+eight contacts by opposing fragment and parameter. Seven scratch
+changes to the arrangements and expectations failed as intended.
+
+Both optimized Boolean targets passed 39 and 14 tests in each
+configuration with 128 requested generated cases per run and distinct
+seeds. Private JSON found 24/24 and 85/85 authored declarations and
+2/2 in the shared helper. The qualification target has 6/6. All 67
+expanded registrations had descriptions in each configuration. Nine
+derived trait members lack independent prose in the fuzz target.
+All-feature qualification, disappearance, selected-fiber, composition
+and SVG replay targets passed 132 tests with 12 existing ignored cases.
+Default qualification and disappearance passed 25. Four focused
+library tests passed. HyperDRC passed 16 cases and HyperBREP one.
+The board target selected zero by default and passed 13 with layout.
+Formatting, targeted all-feature Clippy and private library Rustdoc
+passed. Full workflows were waived.
+
+The offset bench completed ten exact Bézier dilations with ten loops.
+A separate development probe checked 512 warm erosions and replays
+per trial, three trials per mode. Peak extra requested heap was
+152 bytes for the exact lens under either policy and 440 for the
+qualified lens under the authorized policy. Every trial had zero net
+live-byte change. The instrumented binary was 23,178,688 bytes.
+Keep the qualification repair for correctness. These measurements
+establish neither a speed change nor a shipped size estimate.
+
+Local evidence branch `rustdoc-boolean-erosion-20261216` at
+`d7bbc23631a586ff6c91383dca310037001d39dc` retains `docs/evidence/2026-12-16-boolean-erosion`
+(31 files, 256,149 bytes, digest `0ab921733197d052ff99939e73380b25b74870f990e671ac3114549d83ececc2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

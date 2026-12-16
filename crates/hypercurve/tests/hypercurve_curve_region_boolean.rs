@@ -1,3 +1,14 @@
+//! Region intersection and regularized Boolean regressions.
+//!
+//! Test exact chart replay, filled-set ownership and reuse of generated
+//! boundaries. Separate local predicate receipts from the qualification
+//! retained by earlier terminal decisions.
+
+#[path = "support/boolean_membership.rs"]
+mod boolean_membership;
+use boolean_membership::expected_locations;
+use support::IntoCertified;
+
 #[macro_use]
 mod support;
 use hypercurve::{
@@ -10,16 +21,21 @@ use hypercurve::{
     QuadraticBezier2, RationalBezier2,
 };
 
+/// Construct an exact Cartesian fixture point from signed integers.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Fail on a consumed terminal before extracting the operation's payload.
 fn certified<T>(outcome: impl support::IntoCertified<T>) -> T {
     outcome.into_certified()
 }
 
 use crate::support::decided;
 
+/// Rechart the cap between x = −y² and x = −y on 0 ≤ y ≤ 1. Check
+/// bounds and membership in both directions on three shifted domains,
+/// including degree elevation to a rational quintic.
 #[test]
 fn finite_bezier_charts_preserve_bounds_boundary_and_winding() {
     use hypercurve::{CurveGeometry2, RationalQuadraticBezier2};
@@ -98,7 +114,7 @@ fn finite_bezier_charts_preserve_bounds_boundary_and_winding() {
                         Curve2::try_line(endpoints[0].clone().into(), endpoints[1].clone().into())
                     })
                     .unwrap()
-                    .into_value();
+                    .into_certified();
                     let path = certified(
                         crate::support::under(&policy, || CurvePath2::try_new(vec![curve, chord]))
                             .unwrap(),
@@ -156,6 +172,8 @@ fn finite_bezier_charts_preserve_bounds_boundary_and_winding() {
     }
 }
 
+/// Test finite restrictions on either side of the weight zero at 1 − 1/√2.
+/// The pole in the original chart must not invalidate either retained cap.
 #[test]
 fn native_chart_poles_do_not_block_finite_region_queries() {
     use hypercurve::CurveGeometry2;
@@ -165,7 +183,7 @@ fn native_chart_poles_do_not_block_finite_region_queries() {
         vec![Real::one(), -Real::one(), -Real::one()],
     )
     .unwrap();
-    // W = 1-4t+2t² has a pole between these two finite restrictions.
+    // W = 1-4t+2t² vanishes between the two finite restrictions.
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (start, end) in [(Real::zero(), q(1, 4)), (q(3, 4), Real::one())] {
             let a = crate::support::under_value(&policy, || source.point_at(&start)).unwrap();
@@ -182,7 +200,7 @@ fn native_chart_poles_do_not_block_finite_region_queries() {
                 Curve2::try_line(b.clone().into(), a.clone().into())
             })
             .unwrap()
-            .into_value();
+            .into_certified();
             let range = decided(
                 crate::support::under_classified_result(&policy, || {
                     CurveParameterRange2::try_new(start.into(), end.into())
@@ -236,12 +254,14 @@ fn native_chart_poles_do_not_block_finite_region_queries() {
     }
 }
 
+/// Choose a miter limit of 1,000 for the symbolic zero-offset fixture.
 fn sharp_offset() -> OffsetCornerStyle2 {
     OffsetCornerStyle2::Miter {
         limit: Real::from(1_000),
     }
 }
 
+/// Connect the corners of a positive-size axis-aligned rectangle counterclockwise.
 fn square_path(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> CurvePath2 {
     let points = [
         point(min_x, min_y),
@@ -263,6 +283,8 @@ fn square_path(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> CurvePath2 {
     CurvePath2::try_new(curves).unwrap()
 }
 
+/// Admit a single material loop with even-odd fill. One caller deliberately
+/// supplies qualified connectivity and checks its later normalization.
 fn path_region(path: &CurvePath2, policy: &PredicatePolicy) -> CurveRegion2 {
     crate::support::under(policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -275,6 +297,8 @@ fn path_region(path: &CurvePath2, policy: &PredicatePolicy) -> CurveRegion2 {
     .into_value()
 }
 
+/// Apply one regularized operation to two material paths under the supplied
+/// policy. Fixtures using this helper require an exact decision.
 fn boolean_paths(
     first: &CurvePath2,
     second: &CurvePath2,
@@ -285,9 +309,10 @@ fn boolean_paths(
         path_region(first, policy).boolean_region(&path_region(second, policy), operation)
     })
     .unwrap()
-    .into_value()
+    .into_certified()
 }
 
+/// Fill a positive-size rectangle by even-odd winding, allowing unequal side lengths.
 fn square(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> CurveRegion2 {
     CurveRegion2::try_from_boundary_paths(
         &[square_path(min_x, min_y, max_x, max_y)],
@@ -296,6 +321,7 @@ fn square(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> CurveRegion2 {
     .unwrap()
 }
 
+/// Evaluate a published parameter in its report's retained chart and require certification.
 fn replay_carrier(
     carrier: &hypercurve::CurveRegionCarrier2,
     parameter: &hypercurve::CurveParameter2,
@@ -306,6 +332,7 @@ fn replay_carrier(
     point.value
 }
 
+/// Require a certified decision of point equality across the two representations.
 fn assert_same_point(
     first: &hypercurve::CurvePoint2,
     second: &hypercurve::CurvePoint2,
@@ -317,6 +344,9 @@ fn assert_same_point(
     assert_eq!(same.value, Classification::Decided(true));
 }
 
+/// Replay both charts of every contact and both endpoint pairs of each
+/// overlap. Repeated carrier indices must share storage, including blockers.
+/// Geometric agreement is checked separately by point coincidence.
 fn assert_report_replays(
     report: &hypercurve::CurveRegionIntersectionResult2,
     policy: &PredicatePolicy,
@@ -364,6 +394,8 @@ fn assert_report_replays(
     }
 }
 
+/// Swap and reverse rectangular inputs with or without an overlapping side.
+/// A cloned chord contact must remain evaluable after dropping both inputs.
 #[test]
 fn region_intersection_carriers_replay_prepared_charts_and_outlive_inputs() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -386,7 +418,7 @@ fn region_intersection_carriers_replay_prepared_charts_and_outlive_inputs() {
                     )
                 })
                 .unwrap()
-                .into_value();
+                .into_certified();
                 let second = crate::support::under(&policy, || {
                     CurveRegion2::try_from_boundary_paths(
                         &[second_path],
@@ -394,7 +426,7 @@ fn region_intersection_carriers_replay_prepared_charts_and_outlive_inputs() {
                     )
                 })
                 .unwrap()
-                .into_value();
+                .into_certified();
                 for (first, second) in [(&first, &second), (&second, &first)] {
                     let report =
                         crate::support::under(&policy, || first.intersect_region(second)).unwrap();
@@ -406,7 +438,7 @@ fn region_intersection_carriers_replay_prepared_charts_and_outlive_inputs() {
                 }
                 let contact = crate::support::under(&policy, || first.intersect_region(&second))
                     .unwrap()
-                    .value
+                    .into_certified()
                     .contacts()[0]
                     .clone();
                 assert_eq!(
@@ -438,6 +470,8 @@ fn region_intersection_carriers_replay_prepared_charts_and_outlive_inputs() {
     }
 }
 
+/// Intersect a probe with a union and with canceled material. Internal seams
+/// and a matching material and hole must contribute no boundary evidence.
 #[test]
 fn region_intersection_removes_authored_internal_and_canceled_boundaries() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -450,7 +484,7 @@ fn region_intersection_removes_authored_internal_and_canceled_boundaries() {
             )
         })
         .unwrap()
-        .value;
+        .into_certified();
         let probe = square(1, 1, 5, 3);
         // The probe crosses both authored interior seams, but lies wholly
         // inside the represented union. Neither seam belongs to its boundary.
@@ -469,7 +503,7 @@ fn region_intersection_removes_authored_internal_and_canceled_boundaries() {
             )
         })
         .unwrap()
-        .value;
+        .into_certified();
         for (first, second) in [(&canceled, &probe), (&probe, &canceled)] {
             let report = crate::support::under(&policy, || first.intersect_region(second)).unwrap();
             assert_eq!(report.certainty, CurveCertainty::Certified);
@@ -480,6 +514,9 @@ fn region_intersection_removes_authored_internal_and_canceled_boundaries() {
     }
 }
 
+/// Intersect the unique radius-1/4 trim-only fillet with the same parabolic
+/// cap on three parameter domains. Reuse the resulting region in another
+/// intersection and replay all reported contact and overlap parameters.
 #[test]
 fn selected_fillet_region_intersection_closes_through_exterior_cap_booleans() {
     use hypercurve::{CurveCornerMode2, CurveGeometry2};
@@ -537,7 +574,7 @@ fn selected_fillet_region_intersection_closes_through_exterior_cap_booleans() {
                 Curve2::try_line(point(-1, 1).into(), point(0, 0).into())
             })
             .unwrap()
-            .into_value();
+            .into_certified();
             let cap_path = certified(
                 crate::support::under(&policy, || CurvePath2::try_new(vec![curve, chord])).unwrap(),
             );
@@ -558,8 +595,8 @@ fn selected_fillet_region_intersection_closes_through_exterior_cap_booleans() {
                 )
             })
             .unwrap()
-            .value;
-            // These operands have not been explicitly regularized by the caller.
+            .into_certified();
+            // Let intersection and Boolean preparation handle both admitted regions.
             for (first, second) in [(&region, &cap), (&cap, &region)] {
                 let report =
                     crate::support::under(&policy, || first.intersect_region(second)).unwrap();
@@ -588,10 +625,12 @@ fn selected_fillet_region_intersection_closes_through_exterior_cap_booleans() {
     }
 }
 
+/// Admit a radius-two disk centered on the x axis under strict policy.
 fn circle(center_x: Real) -> CurveRegion2 {
     circle_with_policy(center_x, &PredicatePolicy::STRICT)
 }
 
+/// Construct a native disk from two semicircles with positive integer radius.
 fn integer_circle(center_x: i64, radius: i64) -> CurveRegion2 {
     let contour = Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(point(center_x - radius, 0), Real::one()),
@@ -601,6 +640,8 @@ fn integer_circle(center_x: i64, radius: i64) -> CurveRegion2 {
     CurveRegion2::try_from_native_material_contours(vec![contour]).unwrap()
 }
 
+/// Use two unit bulges for a radius-two disk at a possibly symbolic abscissa.
+/// The calling fixture checks the policy consumed by subsequent Booleans.
 fn circle_with_policy(center_x: Real, policy: &PredicatePolicy) -> CurveRegion2 {
     let contour = Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(
@@ -620,10 +661,13 @@ fn circle_with_policy(center_x: Real, policy: &PredicatePolicy) -> CurveRegion2 
     .into_value()
 }
 
+/// Center the horizontal capsule on the x axis.
 fn capsule(center_x: i64) -> CurveRegion2 {
     capsule_at(center_x, 0)
 }
 
+/// Sweep a radius-two disk along a horizontal segment of length six.
+/// The two straight sides and two semicircles form a native contour.
 fn capsule_at(center_x: i64, center_y: i64) -> CurveRegion2 {
     let contour = Contour2::from_bulge_vertices(&[
         BulgeVertex2::new(point(center_x - 3, center_y - 2), Real::zero()),
@@ -635,6 +679,7 @@ fn capsule_at(center_x: i64, center_y: i64) -> CurveRegion2 {
     CurveRegion2::try_from_native_material_contours(vec![contour]).unwrap()
 }
 
+/// Build a unit-height rectangle from the origin with an exact positive symbolic width.
 fn symbolic_rectangle(width: Real) -> CurveRegion2 {
     let points = [
         Point2::new(Real::zero(), Real::zero()),
@@ -660,6 +705,8 @@ fn symbolic_rectangle(width: Real) -> CurveRegion2 {
     .unwrap()
 }
 
+/// Close the quadratic through (−2, 4) and (2, 4) with its chord. The
+/// symbolic middle control sets the depth of the cap below y = 4.
 fn symbolic_quadratic_cap(control_y: Real, policy: &PredicatePolicy) -> CurveRegion2 {
     let path = CurvePath2::try_new(vec![
         Curve2::from(QuadraticBezier2::new(
@@ -681,6 +728,8 @@ fn symbolic_quadratic_cap(control_y: Real, policy: &PredicatePolicy) -> CurveReg
     .into_value()
 }
 
+/// Embed a symbolic first interior height in a unit-weight rational cubic.
+/// When the height is zero, its image is the bottom of the four-unit square.
 fn symbolic_general_line_region(control_y: Real, policy: &PredicatePolicy) -> CurveRegion2 {
     let bottom = RationalBezier2::try_new(
         vec![
@@ -710,6 +759,8 @@ fn symbolic_general_line_region(control_y: Real, policy: &PredicatePolicy) -> Cu
     .into_value()
 }
 
+/// Split two radius-two semicircles into rational spans and elevate each to
+/// degree three before admission, preserving the symbolic center.
 fn symbolic_elevated_circle(center_x: Real, policy: &PredicatePolicy) -> CurveRegion2 {
     let left = Point2::new(&center_x - Real::from(2_i8), Real::zero());
     let right = Point2::new(center_x + Real::from(2_i8), Real::zero());
@@ -744,19 +795,20 @@ fn symbolic_elevated_circle(center_x: Real, policy: &PredicatePolicy) -> CurveRe
     .into_value()
 }
 
+/// Require certified strict membership at an exact probe, including on the boundary.
 fn assert_location(region: &CurveRegion2, point: Point2, expected: RegionPointLocation) {
     assert_eq!(
         crate::support::under(&PredicatePolicy::STRICT, || region
             .classify_point(&point.clone().into()))
         .unwrap()
-        .into_value(),
+        .into_certified(),
         expected
     );
 }
 
-// Approximate construction is still approximate when a later query can
-// locally classify its retained boundary. Require the inherited receipt as
-// well as every original geometric expectation.
+/// Require strict rejection on both sides of an authorized readback.
+/// The approximate query must report both the expected location and its
+/// inherited terminal decision.
 fn assert_qualified_location(region: &CurveRegion2, point: Point2, expected: RegionPointLocation) {
     for policy in [
         PredicatePolicy::STRICT,
@@ -778,10 +830,12 @@ fn assert_qualified_location(region: &CurveRegion2, point: Point2, expected: Reg
     }
 }
 
+/// Count lines and arcs across material and hole contours. A missing native
+/// view or an uncertified publication fails these line and circle fixtures.
 fn native_segment_counts(region: &CurveRegion2, policy: &PredicatePolicy) -> (usize, usize) {
     let native = crate::support::under(policy, || region.native_contours_fast_path())
         .expect("native publication must not fail")
-        .into_value();
+        .into_certified();
     let Some(native) = native else {
         panic!("certified line/circular Boolean output must publish native contours");
     };
@@ -796,17 +850,19 @@ fn native_segment_counts(region: &CurveRegion2, policy: &PredicatePolicy) -> (us
         })
 }
 
+/// Exercise empty and identical operands. Check all four set identities
+/// and require the shortcuts to avoid new candidate pairs and fragments.
 #[test]
 fn boolean_batch_short_circuits_empty_and_identical_operands() {
     let empty = CurveRegion2::empty();
     let policy = PredicatePolicy::STRICT;
     let region = crate::support::under(&policy, || square(0, 0, 4, 4).regularized_region())
         .unwrap()
-        .into_value();
+        .into_certified();
 
     let empty_first = crate::support::under(&policy, || empty.boolean_regions(&region))
         .unwrap()
-        .into_value();
+        .into_certified();
     assert_eq!(empty_first.union(), &region);
     assert!(empty_first.intersection().is_empty());
     assert!(empty_first.difference().is_empty());
@@ -814,17 +870,32 @@ fn boolean_batch_short_circuits_empty_and_identical_operands() {
     assert_eq!(empty_first.candidate_carrier_pair_count(), 0);
     assert_eq!(empty_first.topology_fragment_count(), 0);
 
+    let empty_second = crate::support::under(&policy, || region.boolean_regions(&empty))
+        .unwrap()
+        .into_certified();
+    assert_eq!(empty_second.union(), &region);
+    assert!(empty_second.intersection().is_empty());
+    assert_eq!(empty_second.difference(), &region);
+    assert_eq!(empty_second.xor(), &region);
+    assert_eq!(empty_second.candidate_carrier_pair_count(), 0);
+    assert_eq!(empty_second.topology_fragment_count(), 0);
+
     let identical = crate::support::under(&policy, || region.boolean_regions(&region))
         .unwrap()
-        .into_value();
+        .into_certified();
     assert_eq!(identical.union(), &region);
     assert_eq!(identical.intersection(), &region);
     assert!(identical.difference().is_empty());
     assert!(identical.xor().is_empty());
     assert_eq!(identical.candidate_carrier_pair_count(), 0);
     assert_eq!(identical.topology_fragment_count(), 0);
+    for batch in [&empty_first, &empty_second, &identical] {
+        assert_eq!(batch.topology_point_classification_count(), 0);
+    }
 }
 
+/// For overlapping rectangles, replay cross-operand evidence, check sharing
+/// of split and classification work, and locate material in all four results.
 #[test]
 fn affine_line_batch_reuses_the_authoritative_arrangement_topology() {
     let first = square(0, 0, 4, 4);
@@ -890,6 +961,8 @@ fn affine_line_batch_reuses_the_authoritative_arrangement_topology() {
     assert_location(xor, point(5, 2), RegionPointLocation::Inside);
 }
 
+/// Accumulate three overlapping rectangular CurveRegion2 operands. The
+/// union must span x = 0 through 8 without retaining internal seams.
 #[test]
 fn curved_region_boolean_output_can_feed_another_boolean() {
     let first = square(0, 0, 4, 4);
@@ -900,12 +973,12 @@ fn curved_region_boolean_output_can_feed_another_boolean() {
     let first_union =
         crate::support::under(&policy, || first.boolean_region(&second, BooleanOp::Union))
             .unwrap()
-            .value;
+            .into_certified();
     let chained = crate::support::under(&policy, || {
         first_union.boolean_region(&third, BooleanOp::Union)
     })
     .unwrap()
-    .value;
+    .into_certified();
 
     for x in [1, 3, 5, 7] {
         assert_location(&chained, point(x, 2), RegionPointLocation::Inside);
@@ -913,6 +986,8 @@ fn curved_region_boolean_output_can_feed_another_boolean() {
     assert_location(&chained, point(9, 2), RegionPointLocation::Outside);
 }
 
+/// Intersect a square frame with an inset that contains the hole. Check
+/// both boundary loops and distinguish the ring, void and exterior.
 #[test]
 fn affine_line_batch_preserves_material_and_hole_roles() {
     let policy = PredicatePolicy::STRICT;
@@ -920,11 +995,11 @@ fn affine_line_batch_preserves_material_and_hole_roles() {
         square(0, 0, 10, 10).boolean_region(&square(3, 3, 7, 7), BooleanOp::Difference)
     })
     .unwrap()
-    .into_value();
+    .into_certified();
     let inset = square(1, 1, 9, 9);
     let results = crate::support::under(&policy, || frame.boolean_regions(&inset))
         .unwrap()
-        .into_value();
+        .into_certified();
     let intersection = results.intersection();
 
     assert_eq!(intersection.boundary_loops().len(), 2);
@@ -933,6 +1008,8 @@ fn affine_line_batch_preserves_material_and_hole_roles() {
     assert_location(intersection, point(0, 0), RegionPointLocation::Outside);
 }
 
+/// Point and edge contact both yield empty regularized intersection.
+/// Only the shared edge coalesces the two material loops in union and XOR.
 #[test]
 fn regularized_affine_contacts_discard_lower_dimensional_intersections() {
     let point_touching = (square(0, 0, 2, 2), square(2, 2, 4, 4));
@@ -956,7 +1033,7 @@ fn regularized_affine_contacts_discard_lower_dimensional_intersections() {
 
             let results = crate::support::under(&policy, || first.boolean_regions(second)).unwrap();
             assert_eq!(results.certainty, CurveCertainty::Certified, "{label}");
-            let results = results.into_value();
+            let results = results.into_certified();
             assert!(results.intersection().is_empty(), "{label}");
             assert_eq!(
                 results.union().boundary_loops().len(),
@@ -989,7 +1066,7 @@ fn regularized_affine_contacts_discard_lower_dimensional_intersections() {
                         crate::support::under(&policy, || result
                             .classify_point(&sample.clone().into()))
                         .unwrap()
-                        .into_value(),
+                        .into_certified(),
                         RegionPointLocation::Inside,
                         "{label} {operation} result at {sample:?}"
                     );
@@ -999,6 +1076,9 @@ fn regularized_affine_contacts_discard_lower_dimensional_intersections() {
     }
 }
 
+/// Compare external disk tangency with a smaller disk tangent from inside.
+/// The internal case keeps the small disk in the intersection and leaves
+/// a touching hole in the difference.
 #[test]
 fn regularized_conic_tangencies_preserve_regions_but_not_point_intersections() {
     let external = (integer_circle(0, 2), integer_circle(4, 2));
@@ -1014,7 +1094,7 @@ fn regularized_conic_tangencies_preserve_regions_but_not_point_intersections() {
         let external_results =
             crate::support::under(&policy, || external.0.boolean_regions(&external.1)).unwrap();
         assert_eq!(external_results.certainty, CurveCertainty::Certified);
-        let external_results = external_results.into_value();
+        let external_results = external_results.into_certified();
         assert!(external_results.intersection().is_empty());
         assert_eq!(external_results.union().boundary_loops().len(), 2);
         assert_eq!(external_results.difference().boundary_loops().len(), 1);
@@ -1033,7 +1113,7 @@ fn regularized_conic_tangencies_preserve_regions_but_not_point_intersections() {
         let internal_results =
             crate::support::under(&policy, || internal.0.boolean_regions(&internal.1)).unwrap();
         assert_eq!(internal_results.certainty, CurveCertainty::Certified);
-        let internal_results = internal_results.into_value();
+        let internal_results = internal_results.into_certified();
         assert_eq!(internal_results.union().boundary_loops().len(), 1);
         assert_eq!(internal_results.intersection().boundary_loops().len(), 1);
         assert_eq!(internal_results.difference().boundary_loops().len(), 2);
@@ -1055,6 +1135,8 @@ fn regularized_conic_tangencies_preserve_regions_but_not_point_intersections() {
     }
 }
 
+/// A partial shared edge can join adjacent material or bound an inset.
+/// Check the seam and notch membership under both policies.
 #[test]
 fn regularized_partial_shared_edges_resolve_exact_side_ownership() {
     let attached = (square(0, 0, 4, 4), square(4, 1, 6, 3));
@@ -1064,7 +1146,7 @@ fn regularized_partial_shared_edges_resolve_exact_side_ownership() {
         let attached_results =
             crate::support::under(&policy, || attached.0.boolean_regions(&attached.1)).unwrap();
         assert_eq!(attached_results.certainty, CurveCertainty::Certified);
-        let attached_results = attached_results.into_value();
+        let attached_results = attached_results.into_certified();
         assert!(attached_results.intersection().is_empty());
         assert_eq!(attached_results.union().boundary_loops().len(), 1);
         assert_eq!(attached_results.difference().boundary_loops().len(), 1);
@@ -1080,7 +1162,7 @@ fn regularized_partial_shared_edges_resolve_exact_side_ownership() {
         })
         .unwrap();
         assert_eq!(contained_results.certainty, CurveCertainty::Certified);
-        let contained_results = contained_results.into_value();
+        let contained_results = contained_results.into_certified();
         assert_eq!(contained_results.union().boundary_loops().len(), 1);
         assert_eq!(contained_results.intersection().boundary_loops().len(), 1);
         assert_eq!(contained_results.difference().boundary_loops().len(), 1);
@@ -1102,6 +1184,21 @@ fn regularized_partial_shared_edges_resolve_exact_side_ownership() {
     }
 }
 
+/// Classify a half-grid point against a radius-two disk swept along the
+/// horizontal segment centered at `center` and extending `half_length`
+/// each way. All arguments are doubled coordinates within ±15. A point
+/// centerline gives the ordinary disk. Squared distances fit in i16.
+fn capsule_location(x: i8, y: i8, center: i8, half_length: i8) -> RegionPointLocation {
+    let dx = ((i16::from(x) - i16::from(center)).abs() - i16::from(half_length)).max(0);
+    match (dx * dx + i16::from(y).pow(2)).cmp(&16) {
+        std::cmp::Ordering::Less => RegionPointLocation::Inside,
+        std::cmp::Ordering::Equal => RegionPointLocation::Boundary,
+        std::cmp::Ordering::Greater => RegionPointLocation::Outside,
+    }
+}
+
+/// Check a pair of radius-two disks one unit apart. Require topology reuse
+/// and compare batch and separate results with the disk equations on a half grid.
 #[test]
 fn circular_conic_batch_reuses_one_authoritative_topology() {
     let first = circle(Real::zero());
@@ -1109,7 +1206,7 @@ fn circular_conic_batch_reuses_one_authoritative_topology() {
     let policy = PredicatePolicy::STRICT;
     let batch = crate::support::under(&policy, || first.boolean_regions(&second)).unwrap();
     assert_eq!(batch.certainty, CurveCertainty::Certified);
-    let batch = batch.into_value();
+    let batch = batch.into_certified();
     assert_eq!(batch.authored_carrier_pair_count(), 16);
     assert!(batch.candidate_carrier_pair_count() > 0);
     assert!(batch.candidate_carrier_pair_count() < batch.authored_carrier_pair_count());
@@ -1131,31 +1228,44 @@ fn circular_conic_batch_reuses_one_authoritative_topology() {
     let independent = operations.map(|operation| {
         crate::support::under(&policy, || first.boolean_region(&second, operation))
             .unwrap()
-            .into_value()
+            .into_certified()
     });
-    for (shared, independent) in shared.into_iter().zip(&independent) {
+    for (index, (shared, independent)) in shared.into_iter().zip(&independent).enumerate() {
         for x_numerator in -5_i8..=7 {
             for y_numerator in -5_i8..=5 {
                 let sample = Point2::new(
                     (Real::from(x_numerator) / Real::from(2_i8)).unwrap(),
                     (Real::from(y_numerator) / Real::from(2_i8)).unwrap(),
                 );
+                let expected = expected_locations(
+                    capsule_location(x_numerator, y_numerator, 0, 0),
+                    capsule_location(x_numerator, y_numerator, 2, 0),
+                )
+                .expect("disk intersections at y = ±√15/2 miss the half grid");
+                let actual = crate::support::under(&policy, || {
+                    shared.classify_point(&sample.clone().into())
+                })
+                .unwrap()
+                .into_certified();
                 assert_eq!(
-                    crate::support::under(&policy, || shared
-                        .classify_point(&sample.clone().into()))
-                    .unwrap()
-                    .into_value(),
+                    actual, expected[index],
+                    "circle operation {index} at {sample:?}"
+                );
+                assert_eq!(
+                    actual,
                     crate::support::under(&policy, || independent
                         .classify_point(&sample.clone().into()))
                     .unwrap()
-                    .into_value(),
-                    "shared and native circle results differ at ({x_numerator}/2, {y_numerator}/2)",
+                    .into_certified(),
+                    "shared and separate circle results differ at ({x_numerator}/2, {y_numerator}/2)",
                 );
             }
         }
     }
 }
 
+/// Check horizontally displaced capsules. Compare batch and separate results
+/// with squared distance to each center segment, including the shared seams.
 #[test]
 fn mixed_line_circular_conic_batch_reuses_one_authoritative_topology() {
     let first = capsule(0);
@@ -1163,7 +1273,7 @@ fn mixed_line_circular_conic_batch_reuses_one_authoritative_topology() {
     let policy = PredicatePolicy::STRICT;
     let batch = crate::support::under(&policy, || first.boolean_regions(&second)).unwrap();
     assert_eq!(batch.certainty, CurveCertainty::Certified);
-    let batch = batch.into_value();
+    let batch = batch.into_certified();
     assert!(batch.authored_carrier_pair_count() > 16);
     assert!(batch.candidate_carrier_pair_count() > 0);
     assert!(batch.candidate_carrier_pair_count() < batch.authored_carrier_pair_count());
@@ -1179,9 +1289,9 @@ fn mixed_line_circular_conic_batch_reuses_one_authoritative_topology() {
     .map(|operation| {
         crate::support::under(&policy, || first.boolean_region(&second, operation))
             .unwrap()
-            .into_value()
+            .into_certified()
     });
-    for (shared, independent) in [
+    for (index, (shared, independent)) in [
         batch.union(),
         batch.intersection(),
         batch.difference(),
@@ -1189,6 +1299,7 @@ fn mixed_line_circular_conic_batch_reuses_one_authoritative_topology() {
     ]
     .into_iter()
     .zip(&independent)
+    .enumerate()
     {
         for x_numerator in -11_i8..=15 {
             for y_numerator in -7_i8..=7 {
@@ -1196,22 +1307,44 @@ fn mixed_line_circular_conic_batch_reuses_one_authoritative_topology() {
                     (Real::from(x_numerator) / Real::from(2_i8)).unwrap(),
                     (Real::from(y_numerator) / Real::from(2_i8)).unwrap(),
                 );
+                let expected = expected_locations(
+                    capsule_location(x_numerator, y_numerator, 0, 6),
+                    capsule_location(x_numerator, y_numerator, 4, 6),
+                )
+                .unwrap_or_else(|| {
+                    use RegionPointLocation::{Boundary, Outside};
+                    // At y = ±2 the two horizontal sides coincide for −1 ≤ x ≤ 3.
+                    // The left crescent ends at −1 and the right starts at 3.
+                    assert_eq!(y_numerator.abs(), 4);
+                    assert!((-2..=6).contains(&x_numerator));
+                    let left = if x_numerator == -2 { Boundary } else { Outside };
+                    let xor = if x_numerator == 6 { Boundary } else { left };
+                    [Boundary, Boundary, left, xor]
+                });
+                let actual = crate::support::under(&policy, || {
+                    shared.classify_point(&sample.clone().into())
+                })
+                .unwrap()
+                .into_certified();
                 assert_eq!(
-                    crate::support::under(&policy, || shared
-                        .classify_point(&sample.clone().into()))
-                    .unwrap()
-                    .into_value(),
+                    actual, expected[index],
+                    "capsule operation {index} at {sample:?}"
+                );
+                assert_eq!(
+                    actual,
                     crate::support::under(&policy, || independent
                         .classify_point(&sample.clone().into()))
                     .unwrap()
-                    .into_value(),
-                    "shared and native capsule results differ at ({x_numerator}/2, {y_numerator}/2)",
+                    .into_certified(),
+                    "shared and separate capsule results differ at ({x_numerator}/2, {y_numerator}/2)",
                 );
             }
         }
     }
 }
 
+/// Require arc-only native boundaries for overlapping disks and both lines
+/// and arcs for overlapping capsules under either predicate policy.
 #[test]
 fn circular_boolean_outputs_publish_native_boundaries_under_both_policies() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1219,7 +1352,7 @@ fn circular_boolean_outputs_publish_native_boundaries_under_both_policies() {
         let second = circle_with_policy(Real::one(), &policy);
         let batch = crate::support::under(&policy, || first.boolean_regions(&second))
             .expect("overlapping circles must complete under either policy")
-            .into_value();
+            .into_certified();
         for region in [
             batch.union(),
             batch.intersection(),
@@ -1235,7 +1368,7 @@ fn circular_boolean_outputs_publish_native_boundaries_under_both_policies() {
         let second = capsule(2);
         let batch = crate::support::under(&policy, || first.boolean_regions(&second))
             .expect("overlapping capsules must complete under either policy")
-            .into_value();
+            .into_certified();
         for region in [
             batch.union(),
             batch.intersection(),
@@ -1249,6 +1382,7 @@ fn circular_boolean_outputs_publish_native_boundaries_under_both_policies() {
     }
 }
 
+/// The parabolic cap survives self-union but has no exact native line and arc view.
 #[test]
 fn noncircular_conic_boolean_output_is_not_mislabeled_as_native_arc() {
     let region = symbolic_quadratic_cap(Real::from(-4_i8), &PredicatePolicy::STRICT);
@@ -1263,6 +1397,8 @@ fn noncircular_conic_boolean_output_is_not_mislabeled_as_native_arc() {
     );
 }
 
+/// Combine a native circle with an elevated rational circle. Every Boolean
+/// result must still admit an arc-only native boundary.
 #[test]
 fn elevated_circular_boolean_outputs_publish_native_boundaries() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1270,7 +1406,7 @@ fn elevated_circular_boolean_outputs_publish_native_boundaries() {
         let second = symbolic_elevated_circle(Real::one(), &policy);
         let batch = crate::support::under(&policy, || first.boolean_regions(&second))
             .expect("a native and degree-elevated circle must share exact circle topology")
-            .into_value();
+            .into_certified();
         for region in [
             batch.union(),
             batch.intersection(),
@@ -1284,6 +1420,9 @@ fn elevated_circular_boolean_outputs_publish_native_boundaries() {
     }
 }
 
+/// Compare all four batch and separate operations on displaced capsules
+/// and disks with crossing, touching, disjoint and contained rectangles.
+/// Touching and disjoint intersections have no filled-side entries.
 #[test]
 fn mixed_line_circular_conic_degeneracy_matrix_matches_native_results() {
     let cases = [
@@ -1297,7 +1436,7 @@ fn mixed_line_circular_conic_degeneracy_matrix_matches_native_results() {
     for (case_index, (first, second)) in cases.into_iter().enumerate() {
         let batch = crate::support::under(&policy, || first.boolean_regions(&second))
             .unwrap()
-            .into_value();
+            .into_certified();
         if matches!(case_index, 2 | 3) {
             assert!(batch.intersection().is_empty());
             assert!(matches!(
@@ -1305,7 +1444,7 @@ fn mixed_line_circular_conic_degeneracy_matrix_matches_native_results() {
                     .intersection()
                     .filled_side_is_left())
                     .unwrap()
-                    .into_value(),
+                    .into_certified(),
                 sides if sides.is_empty()
             ));
         }
@@ -1318,7 +1457,7 @@ fn mixed_line_circular_conic_degeneracy_matrix_matches_native_results() {
         .map(|operation| {
             crate::support::under(&policy, || first.boolean_region(&second, operation))
                 .unwrap()
-                .into_value()
+                .into_certified()
         });
         for (operation_index, (shared, independent)) in [
             batch.union(),
@@ -1337,11 +1476,11 @@ fn mixed_line_circular_conic_degeneracy_matrix_matches_native_results() {
                         crate::support::under(&policy, || shared
                             .classify_point(&sample.clone().into()))
                         .unwrap()
-                        .into_value(),
+                        .into_certified(),
                         crate::support::under(&policy, || independent
                             .classify_point(&sample.clone().into()))
                         .unwrap()
-                        .into_value(),
+                        .into_certified(),
                         "mixed case {case_index}, operation {operation_index} differs at ({x}, {y})",
                     );
                 }
@@ -1350,6 +1489,8 @@ fn mixed_line_circular_conic_degeneracy_matrix_matches_native_results() {
     }
 }
 
+/// Clip a disk whose center contains a symbolic zero. The strict batch
+/// blocks and the authorized batch must report terminal consumption.
 #[test]
 fn mixed_line_circular_conic_batch_obeys_the_approximate_512_terminal() {
     let undecidable_zero = support::terminally_unresolved_zero();
@@ -1397,16 +1538,12 @@ fn mixed_line_circular_conic_batch_obeys_the_approximate_512_terminal() {
         ),
         (batch.value.xor(), point(1, 0), RegionPointLocation::Outside),
     ] {
-        assert_eq!(
-            crate::support::under(&PredicatePolicy::APPROXIMATE_512, || region
-                .classify_point(&sample.clone().into()))
-            .unwrap()
-            .into_value(),
-            expected,
-        );
+        assert_qualified_location(region, sample, expected);
     }
 }
 
+/// Reconcile equal disk centers expressed differently. Check the qualified
+/// union and the empty difference and XOR after strict refusal.
 #[test]
 fn circular_conic_batch_obeys_the_approximate_512_terminal() {
     let (first_center, second_center) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -1431,6 +1568,8 @@ fn circular_conic_batch_obeys_the_approximate_512_terminal() {
     );
 }
 
+/// Test equal symbolic widths through both single and batched union.
+/// Every successful union and authorized readback must stay qualified.
 #[test]
 fn approximate_policy_reports_a_consumed_terminal_instead_of_relabeling_it_exact() {
     let (first_x, second_x) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -1469,6 +1608,9 @@ fn approximate_policy_reports_a_consumed_terminal_instead_of_relabeling_it_exact
     );
 }
 
+/// Prove an actual gap in the retained loop after terminal connectivity.
+/// Normalization and reflection must preserve the qualification and deny
+/// strict replay of that disconnected boundary.
 #[test]
 fn regularized_topology_does_not_upgrade_terminal_connectivity() {
     let delta = support::terminally_unresolved_zero() + Real::from(2_i8).powi_i64(-1024).unwrap();
@@ -1568,6 +1710,9 @@ fn regularized_topology_does_not_upgrade_terminal_connectivity() {
     );
 }
 
+/// A positive cap can collapse under a terminal decision. Repeated
+/// construction and replay must preserve the empty result's qualification
+/// even when later refinement proves the source height positive.
 #[test]
 fn empty_output_does_not_certify_an_approximate_normalization() {
     let height = support::terminally_unresolved_zero() + Real::from(2).powi_i64(-1024).unwrap();
@@ -1613,6 +1758,8 @@ fn empty_output_does_not_certify_an_approximate_normalization() {
     );
 }
 
+/// Strict replay and reflection remain available when normalization used
+/// only certified decisions under the approximate policy.
 #[test]
 fn regularized_topology_retains_only_the_policy_actually_consumed() {
     for authored in [
@@ -1655,6 +1802,8 @@ fn regularized_topology_retains_only_the_policy_actually_consumed() {
     }
 }
 
+/// Join two segments with differently expressed equal abscissas. Strict
+/// construction must block and terminal construction must record its decision.
 #[test]
 fn curve_path_construction_obeys_the_approximate_512_terminal() {
     let (first_end_x, second_start_x) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -1674,11 +1823,13 @@ fn curve_path_construction_obeys_the_approximate_512_terminal() {
     let path = crate::support::under(&PredicatePolicy::APPROXIMATE_512, || {
         CurvePath2::try_new(curves)
     })
-    .expect("the authorized terminal should certify symbolic path connectivity");
+    .expect("the authorized terminal should decide symbolic path connectivity");
     assert_eq!(path.certainty, CurveCertainty::Approximate512Consumed);
     assert_eq!(path.value.curves().len(), 2);
 }
 
+/// Batch two caps with equal symbolic control heights. Check qualified
+/// readback and cancellation of the common material.
 #[test]
 fn general_curve_batch_obeys_the_approximate_512_terminal() {
     let (first_height, second_height) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -1715,6 +1866,8 @@ fn general_curve_batch_obeys_the_approximate_512_terminal() {
     assert!(batch.value.xor().is_empty());
 }
 
+/// Compare the square with a rational cubic line image whose control height
+/// is a symbolic zero. The terminal identifies the same filled set.
 #[test]
 fn line_general_batch_obeys_the_approximate_512_terminal() {
     let first = square(0, 0, 4, 4);
@@ -1744,6 +1897,8 @@ fn line_general_batch_obeys_the_approximate_512_terminal() {
     assert!(batch.value.xor().is_empty());
 }
 
+/// Compare native and degree-elevated circle images at equal symbolic
+/// centers. Both nonempty results retain the terminal decision.
 #[test]
 fn conic_general_batch_obeys_the_approximate_512_terminal() {
     let (first_center, second_center) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -1773,6 +1928,8 @@ fn conic_general_batch_obeys_the_approximate_512_terminal() {
     assert!(batch.value.xor().is_empty());
 }
 
+/// Locate a symbolic right-edge point. The approximate boundary decision
+/// must carry its receipt after the strict predicate blocks.
 #[test]
 fn point_query_reports_when_approximate_policy_decides_a_symbolic_boundary() {
     let (boundary_x, query_x) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -1797,6 +1954,9 @@ fn point_query_reports_when_approximate_policy_decides_a_symbolic_boundary() {
     assert_eq!(approximate.value, RegionPointLocation::Boundary);
 }
 
+/// A symbolic zero offset needs the terminal to select the identity.
+/// The unchanged source still admits local strict location and area proofs.
+/// Those queries do not prove the earlier distance decision.
 #[test]
 fn approximate_offset_reports_a_consumed_terminal_for_symbolic_zero_distance() {
     let source = square(0, 0, 4, 4);
@@ -1818,11 +1978,13 @@ fn approximate_offset_reports_a_consumed_terminal_for_symbolic_zero_distance() {
     assert_eq!(
         crate::support::under(&PredicatePolicy::STRICT, || outcome.value.filled_area())
             .unwrap()
-            .value,
+            .into_certified(),
         Some(Real::from(16)),
     );
 }
 
+/// Place a material island in the hole of an even-odd square ring.
+/// Union restores the island and intersection has no material.
 #[test]
 fn curved_region_boolean_respects_nested_hole_roles() {
     let ring = CurveRegion2::try_from_boundary_paths(
@@ -1835,7 +1997,7 @@ fn curved_region_boolean_respects_nested_hole_roles() {
 
     let union = crate::support::under(&policy, || ring.boolean_region(&island, BooleanOp::Union))
         .unwrap()
-        .value;
+        .into_certified();
     assert_location(&union, point(1, 1), RegionPointLocation::Inside);
     assert_location(&union, point(3, 3), RegionPointLocation::Outside);
     assert_location(&union, point(5, 5), RegionPointLocation::Inside);
@@ -1844,10 +2006,12 @@ fn curved_region_boolean_respects_nested_hole_roles() {
         ring.boolean_region(&island, BooleanOp::Intersection)
     })
     .unwrap()
-    .value;
+    .into_certified();
     assert!(intersection.is_empty());
 }
 
+/// Trim the parabola y = x² at y = 2, then use the algebraic fragments
+/// in disjoint, crossing and self Booleans without losing the retained cuts.
 #[test]
 fn algebraic_curved_region_output_can_feed_another_boolean() {
     let curved = CurvePath2::try_new(vec![
@@ -1869,7 +2033,7 @@ fn algebraic_curved_region_output_can_feed_another_boolean() {
         algebraic.boolean_region(&disjoint, BooleanOp::Union)
     })
     .unwrap()
-    .value;
+    .into_certified();
     assert!(chained.has_algebraic_fragments());
     assert_location(&chained, point(0, 1), RegionPointLocation::Inside);
     assert_location(&chained, point(11, 1), RegionPointLocation::Inside);
@@ -1877,7 +2041,7 @@ fn algebraic_curved_region_output_can_feed_another_boolean() {
     let crossing = square(-2, -1, 2, 1);
     let results = crate::support::under(&policy, || algebraic.boolean_regions(&crossing))
         .unwrap()
-        .value;
+        .into_certified();
     let crossed = results.union();
     assert!(results.topology_fragment_count() > 0);
     assert!(
@@ -1892,18 +2056,20 @@ fn algebraic_curved_region_output_can_feed_another_boolean() {
         crate::support::under(&policy, || algebraic
             .boolean_region(&algebraic, BooleanOp::Union))
         .unwrap()
-        .value,
+        .into_certified(),
         algebraic
     );
     assert!(
         crate::support::under(&policy, || algebraic
             .boolean_region(&algebraic, BooleanOp::Xor))
         .unwrap()
-        .value
+        .into_certified()
         .is_empty()
     );
 }
 
+/// Clip the same parabolic source at heights two and three. The narrower
+/// cap must subtract away, leaving the band between the two tops in XOR.
 #[test]
 fn retained_regions_clip_shared_source_components_to_carrier_ranges() {
     let curved = CurvePath2::try_new(vec![
@@ -1932,7 +2098,7 @@ fn retained_regions_clip_shared_source_components_to_carrier_ranges() {
     assert!(wide.has_algebraic_fragments());
     let results = crate::support::under(&policy, || narrow.boolean_regions(&wide))
         .unwrap()
-        .value;
+        .into_certified();
     let union = results.union();
     assert_location(union, point(0, 1), RegionPointLocation::Inside);
     assert_location(union, point(0, 3), RegionPointLocation::Boundary);
@@ -1950,6 +2116,8 @@ fn retained_regions_clip_shared_source_components_to_carrier_ranges() {
     assert_location(xor, between_tops, RegionPointLocation::Inside);
 }
 
+/// Compare clipped quadratic and degree-elevated cubic images in both
+/// cubic traversals. The shared image ends at the narrower trim.
 #[test]
 fn retained_regions_clip_degree_equivalent_shared_images_to_carrier_ranges() {
     let quadratic_start = point(-2, 4);
@@ -2005,7 +2173,7 @@ fn retained_regions_clip_degree_equivalent_shared_images_to_carrier_ranges() {
 
         let results = crate::support::under(&policy, || narrow.boolean_regions(&wide))
             .unwrap()
-            .into_value();
+            .into_certified();
         assert_location(results.union(), point(0, 3), RegionPointLocation::Boundary);
         assert_location(
             results.intersection(),
@@ -2018,6 +2186,8 @@ fn retained_regions_clip_degree_equivalent_shared_images_to_carrier_ranges() {
     }
 }
 
+/// Scale homogeneous controls by powers of two and reverse traversal.
+/// Check that projectively related conic parameters preserve the nested caps.
 #[test]
 fn retained_regions_clip_mobius_reparameterized_conics_to_carrier_ranges() {
     let start = point(-2, 4);
@@ -2078,7 +2248,7 @@ fn retained_regions_clip_mobius_reparameterized_conics_to_carrier_ranges() {
 
             let results = crate::support::under(&policy, || narrow.boolean_regions(&wide))
                 .unwrap()
-                .into_value();
+                .into_certified();
             assert_location(results.union(), point(0, 3), RegionPointLocation::Boundary);
             assert_location(
                 results.intersection(),
@@ -2092,6 +2262,9 @@ fn retained_regions_clip_mobius_reparameterized_conics_to_carrier_ranges() {
     }
 }
 
+/// Use a cubic whose x and y both turn but whose sum is strictly increasing.
+/// Replay the shared image after a Möbius change of parameter and check
+/// the remaining contacts and clipped material.
 #[test]
 fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
     // In the affine frame u = (x + y) / 2 and v = (x - y) / 2, this cubic has
@@ -2144,7 +2317,7 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
             .intersect_curve(&Curve2::from(projective_rational.clone()))
     })
     .unwrap()
-    .value;
+    .into_certified();
     assert!(shared.is_complete() && shared.contacts().is_empty());
     assert_eq!(shared.overlaps().len(), 1);
 
@@ -2164,6 +2337,7 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
         assert!(narrow.has_algebraic_fragments());
 
         let evidence = crate::support::under(&policy, || narrow.intersect_region(&wide)).unwrap();
+        assert_eq!(evidence.certainty, CurveCertainty::Certified);
         assert!(evidence.value.is_complete());
         assert_eq!(evidence.value.contacts().len(), 2);
         assert_eq!(evidence.value.overlaps().len(), 1);
@@ -2171,7 +2345,7 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
 
         let results = crate::support::under(&policy, || narrow.boolean_regions(&wide))
             .unwrap()
-            .into_value();
+            .into_certified();
         assert!(results.difference().is_empty());
         for sample in [&narrow_sample, &wide_only_sample] {
             assert_eq!(
@@ -2179,7 +2353,7 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
                     .union()
                     .classify_point(&sample.clone().into()))
                 .unwrap()
-                .into_value(),
+                .into_certified(),
                 RegionPointLocation::Inside
             );
         }
@@ -2188,7 +2362,7 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
                 .intersection()
                 .classify_point(&narrow_sample.clone().into()))
             .unwrap()
-            .into_value(),
+            .into_certified(),
             RegionPointLocation::Inside
         );
         assert_eq!(
@@ -2196,7 +2370,7 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
                 .intersection()
                 .classify_point(&wide_only_sample.clone().into()))
             .unwrap()
-            .into_value(),
+            .into_certified(),
             RegionPointLocation::Outside
         );
         assert_eq!(
@@ -2204,7 +2378,7 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
                 .xor()
                 .classify_point(&narrow_sample.clone().into()))
             .unwrap()
-            .into_value(),
+            .into_certified(),
             RegionPointLocation::Outside
         );
         assert_eq!(
@@ -2212,12 +2386,15 @@ fn retained_regions_clip_non_axis_monotone_mobius_cubic_components() {
                 .xor()
                 .classify_point(&wide_only_sample.clone().into()))
             .unwrap()
-            .into_value(),
+            .into_certified(),
             RegionPointLocation::Inside
         );
     }
 }
 
+/// Split different nonlinear parametrizations of a straight edge at x = 2
+/// and x = 3. Verify endpoint identity, compact four-edge envelopes and
+/// subsequent Boolean membership in both traversals.
 #[test]
 fn independent_nonlinear_line_parameters_compact_to_reusable_regions() {
     let first = CurvePath2::try_new(vec![
@@ -2265,7 +2442,7 @@ fn independent_nonlinear_line_parameters_compact_to_reusable_regions() {
         let narrow_topology =
             crate::support::under(&policy, || first.intersection_topology(&narrow_clip))
                 .unwrap()
-                .into_value();
+                .into_certified();
         let pieces = narrow_topology.first()[0].curves();
         assert_eq!(pieces.len(), 2);
         assert_eq!(
@@ -2290,7 +2467,7 @@ fn independent_nonlinear_line_parameters_compact_to_reusable_regions() {
             let wide_topology =
                 crate::support::under(&policy, || wide_path.intersection_topology(&wide_clip))
                     .unwrap()
-                    .into_value();
+                    .into_certified();
             let pieces = wide_topology.first()[0].curves();
             assert_eq!(pieces.len(), 2);
             assert_eq!(
@@ -2306,7 +2483,7 @@ fn independent_nonlinear_line_parameters_compact_to_reusable_regions() {
 
             let results = crate::support::under(&policy, || narrow.boolean_regions(&wide))
                 .unwrap()
-                .into_value();
+                .into_certified();
             assert_eq!(
                 results
                     .union()
@@ -2347,7 +2524,7 @@ fn independent_nonlinear_line_parameters_compact_to_reusable_regions() {
     }
 }
 
-/// Fuzz regression: every boundary piece lies on one vertical support, so the
+/// Every boundary piece lies on one vertical support, so the
 /// retraced loop encloses no area and its regularized fill is empty.
 #[test]
 fn collinear_retraced_quadratic_loop_regularizes_to_empty() {
@@ -2390,14 +2567,14 @@ fn collinear_retraced_quadratic_loop_regularizes_to_empty() {
             ));
             let (head, tail) = crate::support::under(&policy, || curve.split_at(cut.into()))
                 .unwrap()
-                .into_value();
+                .into_certified();
             let closing = LineSeg2::try_new(end.clone(), start.clone()).unwrap();
             let path = CurvePath2::try_new(vec![head, tail, closing.into()]).unwrap();
             let region = crate::support::under(&policy, || {
                 CurveRegion2::try_from_boundary_paths(&[path], FillRule::EvenOdd)
             })
             .unwrap_or_else(|error| panic!("square={square}: {error:?}"))
-            .into_value();
+            .into_certified();
             assert!(region.is_empty(), "square={square}: {region:?}");
         }
     }
@@ -2405,7 +2582,7 @@ fn collinear_retraced_quadratic_loop_regularizes_to_empty() {
 
 /// Four overlapping pieces of one 45-degree PCB track (exact f64 inputs).
 /// Their shared collinear edges meet at vertices with co-directed straight
-/// rays; regularization must still union them into one exact loop.
+/// rays. Regularization must still union them into one exact loop.
 #[test]
 fn overlapping_diagonal_track_pieces_regularize_to_one_loop() {
     let policy = PredicatePolicy::STRICT;
@@ -2457,7 +2634,7 @@ fn overlapping_diagonal_track_pieces_regularize_to_one_loop() {
         CurveRegion2::try_from_boundary_paths(&paths, FillRule::NonZero)
     })
     .unwrap()
-    .into_value();
+    .into_certified();
     assert_eq!(region.boundary_loops().len(), 1);
     for (sample, expected) in [
         ([209.25, 66.51], RegionPointLocation::Inside),
@@ -2467,7 +2644,7 @@ fn overlapping_diagonal_track_pieces_regularize_to_one_loop() {
         assert_eq!(
             crate::support::under(&policy, || region.classify_point(&point(sample).into()))
                 .unwrap()
-                .value,
+                .into_certified(),
             expected,
             "{sample:?}"
         );
