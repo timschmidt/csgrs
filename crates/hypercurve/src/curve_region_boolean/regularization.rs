@@ -1,18 +1,35 @@
-//! Regularized fragment actions and side decisions.
+//! Select the material boundary from a split arrangement.
+//!
+//! Each oriented split has a left and a right face. The winding of each
+//! source loop changes by its signed multiplicity when crossing from right
+//! to left. A shared span contributes all its traversals but can supply
+//! at most one output edge. Applying the fill rule on both sides removes
+//! internal seams and orients the surviving boundary with material on the left.
+//!
+//! Pair replay supplies incidence and overlap correspondences. A side ray
+//! supplies absolute windings, which can propagate through certified local
+//! sectors. These decisions run under the context's active predicate policy.
+//! A blocked ray alone proves neither absence of material nor zero winding.
 
 use super::*;
+use crate::bezier_region::add_ray_winding;
 use hypersolve::BivariatePolynomial;
 
 impl<'a> CurveRegionBooleanContext<'a> {
-    /// Resolves result-side actions after complete pair replay.
+    /// Select each split of the first operand after complete unary pair replay.
     ///
-    /// A representative ray remains the cheapest seed for most fragments.
-    /// Some exact carriers deliberately live in a larger selected field than
-    /// any materialized `Real` point, however. At a degree-two authored
-    /// continuation no boundary is crossed and the same two faces continue on
-    /// either side of the vertex. Propagating a decided neighboring action is
-    /// therefore an exact topological certificate and avoids manufacturing a
-    /// second algebraic coordinate field solely for point classification.
+    /// A proved simple material loop has a single filled side throughout.
+    /// Otherwise pair coincident splits, choose their owner, and propagate
+    /// winding jumps from affine side rays, exterior probes and remaining
+    /// geometric seeds. Keep the narrower transverse equations separate so
+    /// a contradiction involving a tangency need not invalidate both graphs.
+    /// Rebuild inferred actions after disabling a contradictory component.
+    ///
+    /// A blocked split may inherit a neighbor's action at a degree-two
+    /// authored continuation where no boundary crosses. A discarded duplicate
+    /// cannot supply that proof. Unresolved splits block publication and
+    /// inconsistent orientations are topology errors. Successor IDs refer
+    /// to the flattened source splits, including slots for discarded edges.
     pub(super) fn regularized_fragment_actions(
         &self,
         topology: &CurveRegionSplitTopology,
@@ -635,7 +652,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         ),
                     ));
                 };
-                *component += if reversed { -1 } else { 1 };
+                *component = add_ray_winding(*component, if reversed { -1 } else { 1 })
+                    .map_err(|cause| self.invalid(carrier_index, cause))?;
             }
             let components = components
                 .into_iter()
@@ -697,9 +715,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         for (carrier_index, roots) in face_roots.iter().enumerate() {
             let loop_index = self.data.carriers[carrier_index].loop_index;
             for (split_index, &[left, right]) in roots.iter().enumerate() {
-                // Coincident carriers require the aggregate jump of their
-                // overlap group. Until that group is formed below, leaving
-                // this edge disconnected is exact and merely asks for a seed.
+                // Only the aggregate above can supply an overlap jump.
+                // Unpaired spans still need independent side evidence.
                 let edge = edge_index(carrier_index, split_index);
                 if edge_overlapped[carrier_index][split_index] {
                     continue;
@@ -1590,6 +1607,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Return whether the material lies to the left of the authored walk.
+    /// Require one decided material role, a decided side and a simple cyclic
+    /// walk. Missing evidence declines this shortcut and leaves both faces
+    /// for the general winding classifier.
     pub(super) fn certified_simple_single_loop_filled_side(
         &self,
         topology: &CurveRegionSplitTopology,
@@ -1616,7 +1637,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
             .then_some(*filled_side_is_left)
     }
 
-    /// Shared complete-pair topology proof; no area or orientation assumption.
+    /// Prove simplicity of the prepared carrier walk after complete pair replay.
+    /// This says nothing about orientation or spans removed during preparation.
+    /// Path orientation separately requires preservation of every authored span.
     pub(super) fn has_certified_simple_single_loop_topology(
         &self,
         topology: &CurveRegionSplitTopology,
@@ -1625,6 +1648,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
             && self.has_simple_single_loop_vertex_walk(topology)
     }
 
+    /// Require one nonempty first-operand loop of injective carriers, one
+    /// split list per carrier and no recorded overlap. Vertex identity and
+    /// the number of splits per list are checked separately.
     #[allow(
         clippy::needless_bool,
         reason = "Clippy 1.100 extended this lint; the early return is kept so generated code is unchanged"
@@ -1645,13 +1671,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
         true
     }
 
+    /// Check the nonempty carrier list in traversal order. Every unsplit
+    /// edge must join distinct known vertices and end at the next start,
+    /// including wraparound. Comparing each start to its predecessors
+    /// excludes pinches without materializing selected coordinates.
     fn has_simple_single_loop_vertex_walk(&self, topology: &CurveRegionSplitTopology) -> bool {
-        // Complete pair replay and splitting have already run. A simple
-        // authored loop therefore has one unsplit fragment per injective
-        // carrier, each end joined only to the next authored start. Requiring
-        // every authored start vertex to be distinct excludes nonadjacent
-        // endpoint aliases and pinched walks without allocating a side sample
-        // or materializing an algebraic carrier coordinate.
         for (index, splits) in topology.split_fragments.iter().enumerate() {
             let [split] = splits.as_slice() else {
                 return false;
@@ -1682,6 +1706,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
         true
     }
 
+    /// Obtain both face windings directly for one split in the source chart.
+    /// A strict pass precedes any authorized terminal retry. Only a blocker
+    /// permits that retry. Chords, cusp arcs and polynomial branches have
+    /// dedicated routes. Only a chord free of overlaps may use the unit jump
+    /// supplied by `has_single_boundary_jump`.
+    ///
+    /// Other carriers try a bounded number of regular representatives,
+    /// moving the upper parameter toward the start. A retained circular arc
+    /// may first use its authored endpoint beside a touching isolator.
+    /// After a boundary or unsupported result the last regular point can
+    /// seed an exterior probe. Failure to find a witness remains explicit.
     pub(super) fn regularized_fragment_geometric_decision(
         &self,
         carrier_index: usize,
@@ -1972,6 +2007,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Err(self.blocked(carrier_index, last_reason))
     }
 
+    /// Choose a strict interior semicircle parameter and orient its tangent
+    /// along the fragment. Prefer scalar side rays when both images resolve.
+    /// Otherwise try signs in the selected field, then probe the retained
+    /// point on a blocker. Unsupported point evaluation goes directly to
+    /// that probe. Other evaluation failures propagate.
     pub(super) fn regularized_algebraic_cusp_fragment_decision(
         &self,
         carrier_index: usize,
@@ -2058,9 +2098,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         ))
     }
 
-    /// Same-selected-field accelerator for unary cusp side classification.
-    /// Any incomplete sign or ray predicate falls through to the general
-    /// retained boundary probe instead of becoming an operation blocker.
+    /// Use component signs of the selected tangent to choose rays from the
+    /// algebraic point image. Reverse both signs for reverse traversal.
+    /// A blocked side lets the caller retry by retained boundary incidence.
     pub(super) fn regularized_algebraic_cusp_fragment_decision_in_selected_field(
         &self,
         carrier_index: usize,
@@ -2112,6 +2152,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         ))
     }
 
+    /// Read the first derivative in the point's joint field and decide its
+    /// two coordinate signs as rational forms. This keeps a correlated
+    /// circle point and derivative available to both oriented side rays.
     fn regularized_circle_point_side_decision(
         &self,
         carrier_index: usize,
@@ -2173,6 +2216,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
         ))
     }
 
+    /// Recover the two windings at an interior cusp-arc parameter. A joint
+    /// field permits direct side rays. Invalid evidence or exhaustion on
+    /// that route propagates immediately.
+    ///
+    /// Otherwise enclose all carriers with up to 512 refinement steps per
+    /// bounds request and try the four padded corners. A usable probe has
+    /// distinct transverse crossings before the target and one signed
+    /// contact with the source there. Sum those crossings from the exterior
+    /// and apply the target jump. Ambiguity on every probe leaves a blocker.
     pub(super) fn regularized_algebraic_cusp_fragment_decision_by_probe(
         &self,
         carrier_index: usize,
@@ -2401,11 +2453,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         ),
                     ));
                 };
-                *winding += if cross_is_positive { -1 } else { 1 };
+                *winding = add_ray_winding(*winding, if cross_is_positive { -1 } else { 1 })
+                    .map_err(|cause| self.invalid(boundary_index, cause))?;
             }
             let mut outgoing = incoming.clone();
-            outgoing[self.data.carriers[carrier_index].loop_index] +=
-                if target_cross { -1 } else { 1 };
+            let target = &mut outgoing[self.data.carriers[carrier_index].loop_index];
+            *target = add_ray_winding(*target, if target_cross { -1 } else { 1 })
+                .map_err(|cause| self.invalid(carrier_index, cause))?;
             let (left_windings, right_windings) = if target_cross {
                 (incoming, outgoing)
             } else {
@@ -2431,6 +2485,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Err(self.blocked(carrier_index, last_reason))
     }
 
+    /// Classify the chord's left side at an interior representative. For a
+    /// single boundary traversal subtract one from its loop winding to get
+    /// the right side. Overlaps require independent evidence for both sides.
+    /// Use a scalar tangent, retained component signs or an exterior probe
+    /// according to the available point and support certificates. A boundary
+    /// or unsupported ray can fall back to the probe.
     pub(super) fn regularized_algebraic_chord_fragment_decision(
         &self,
         carrier_index: usize,
@@ -2635,12 +2695,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Seeds both local faces when a representative lies on a coincident
     /// boundary stack or lives in more than one selected field.
     ///
-    /// A certified exterior rational point has zero winding in every source
-    /// loop. Complete carrier-pair replay orders the crossings of the retained
-    /// probe ending at the fragment representative. The transverse endpoint
-    /// contacts identify the incoming face, and their aggregate loop-winding
-    /// jump identifies the opposite face. No Cartesian coordinate or finite
-    /// side displacement is manufactured.
+    /// Start at zero winding outside the carrier bounds. Try an available
+    /// retained axis probe first, then up to `2N + 5` exterior candidates for
+    /// `N` carriers. Order transverse contacts along each probe. At an authored
+    /// join, equal crossing signs count once and opposite signs cancel.
+    /// Aggregate the endpoint group to cross from the incoming face to the
+    /// other side, using the source sign to identify left and right.
+    ///
+    /// A retained axis probe can supply its constructed interior endpoint
+    /// jump if replay misses that contact. Unordered or ambiguous evidence
+    /// causes a retry. Invalid references and winding overflow are errors.
     #[cold]
     pub(super) fn regularized_fragment_decision_by_boundary_probe(
         &self,
@@ -3094,6 +3158,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Err(self.blocked(carrier_index, last_reason))
     }
 
+    /// Keep the selected Bézier point image as the ray origin and pass the
+    /// oriented tangent signs to the retained-point winding classifier.
     pub(super) fn algebraic_fragment_side_classification(
         &self,
         carrier_index: usize,
@@ -3111,6 +3177,12 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )
     }
 
+    /// Return per-loop windings and fill on one side of a retained point.
+    /// A known nonzero normal component suffices for an axis ray. Unknown
+    /// components contribute no displacement. If both signs are decided
+    /// and a ray meets a boundary ambiguity, try up to `2N + 1` more slopes
+    /// in the open half-plane for `N` carriers. Avoiding endpoint directions
+    /// cannot guarantee that all other ray predicates decide.
     pub(super) fn retained_point_fragment_side_classification(
         &self,
         carrier_index: usize,
@@ -3234,6 +3306,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Err(self.blocked(carrier_index, last_reason))
     }
 
+    /// Classify one side of a scalar point with a nonzero tangent following
+    /// the source traversal. Keep the source parameter when known so the
+    /// ray can identify the incident crossing in its original chart.
     pub(super) fn fragment_side_classification(
         &self,
         carrier_index: usize,
@@ -3254,6 +3329,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
         )
     }
 
+    /// Interpret left and right relative to a shared nonzero tangent.
+    /// For an opposed coincident source, invert the expected crossing at
+    /// the ray origin while probing the same physical side. Try available
+    /// signed axes, the normal, then four tangent shifts. Return the first
+    /// decided winding vector and fill, or the last uncertainty if all fail.
     pub(super) fn fragment_side_classification_with_reference_tangent(
         &self,
         carrier_index: usize,

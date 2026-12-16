@@ -3042,9 +3042,9 @@ pub(super) fn spatial_ray_winding_delta(
     i32::from(!at_end && after_positive) - i32::from(!at_start && before_positive)
 }
 
-/// Add an oriented crossing to the region’s signed counter. Propagate overflow
+/// Add an oriented crossing or coincident traversal to a loop's signed counter. Propagate overflow
 /// as a topology error before any consumer applies a fill rule to the sum.
-pub(super) fn add_ray_winding(winding: i32, delta: i32) -> CurveResult<i32> {
+pub(crate) fn add_ray_winding(winding: i32, delta: i32) -> CurveResult<i32> {
     winding.checked_add(delta).ok_or_else(|| {
         CurveError::Topology("algebraic ray winding exceeds the region counter".into())
     })

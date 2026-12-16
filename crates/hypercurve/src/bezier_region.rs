@@ -38,7 +38,7 @@ use offset_joins::*;
 pub(crate) use offset_spans::*;
 use point_location::*;
 pub(crate) use point_location::{
-    classify_point_evidence_against_retained_loop, retained_fragment_query_bounds,
+    add_ray_winding, classify_point_evidence_against_retained_loop, retained_fragment_query_bounds,
 };
 
 use crate::CurvePointData2;

@@ -595,31 +595,44 @@ struct CurveRegionSplitTopology {
     reclassification_vertices: Vec<bool>,
 }
 
+/// Contribution of one oriented split to the filled-left result boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RegionFragmentAction {
+    /// No fill change across the split, or a different coincident copy owns it.
     Discard,
+    /// Material is on the left along the existing traversal.
     Keep,
+    /// Material is on the right, so exchange endpoints and reverse traversal.
     KeepReversed,
 }
 
+/// Direct classification of one split before any neighboring actions are inferred.
 #[derive(Clone, Debug)]
 struct RegularizedFragmentDecision {
+    /// Boundary orientation implied by the two fill states.
     action: RegionFragmentAction,
+    /// Source-loop windings on the left and right in original traversal order.
     side_windings: [Vec<i32>; 2],
 }
 
+/// No face-sector successor was established for this source edge.
 const NO_REGULARIZED_EDGE: usize = usize::MAX;
+/// Conflicting sector links require a separate traversal decision.
 const AMBIGUOUS_REGULARIZED_EDGE: usize = usize::MAX - 1;
 
+/// Unary boundary choices and local traversal evidence before discards are removed.
 #[derive(Debug)]
 struct RegularizedFragmentSelection {
+    /// One entry per carrier, then per split in traversal order.
     actions: Vec<Vec<RegionFragmentAction>>,
-    /// Unique retained successors proved by the same local face-sector links
-    /// that decided the actions, indexed by the flattened source edge.
+    /// Indexed by flattened source edge. Each slot names a unique successor,
+    /// or the missing or ambiguous sentinel if sector links cannot select one.
     successor_edge_ids: Vec<usize>,
 }
 
 impl RegularizedFragmentDecision {
+    /// Compare already classified open faces, retaining both winding vectors
+    /// as seeds even when their fill agrees and the shared edge disappears.
     fn from_classified_sides(
         left: (Vec<i32>, RegionPointLocation),
         right: (Vec<i32>, RegionPointLocation),
@@ -634,6 +647,8 @@ impl RegularizedFragmentDecision {
     }
 }
 
+/// Associate the two edge sides bounding each local sector with its vertex.
+/// These links can constrain traversal even when winding must be seeded separately.
 fn record_regularized_vertex_sectors(
     vertex_sector_links: &mut Vec<(usize, usize, usize)>,
     vertex: usize,
@@ -733,11 +748,11 @@ struct RegularizedVertexSectors {
 
 /// Orders the actual rays at an authored corner. A support's crossing or
 /// tangency certificate does not describe a different carrier joined to it.
-/// Co-directed curved rays need higher-order contact evidence and decline
-/// this path. Co-directed straight rays coincide near the vertex, so their
-/// sides are the same local faces: they are merged into one ray and their
-/// side equalities published as winding links only, leaving successor
-/// selection at such a vertex to the other exact routes.
+/// With just two rays and at least one curved edge the sectors follow from
+/// incidence alone. Otherwise resolve tied directions by signed curvature
+/// or decline if the order remains unknown. Co-directed straight rays
+/// coincide near the vertex. Merge their sides for winding and leave
+/// successor selection at such a vertex to the other exact routes.
 fn regularized_incident_ray_sectors(
     incident: &[(usize, usize, bool)],
     topology: &CurveRegionSplitTopology,
@@ -816,7 +831,7 @@ fn regularized_incident_ray_sectors(
                     }
                     Classification::Decided(Ordering::Equal) => {
                         // Co-directed but not both straight: order by exact
-                        // curvature (then third order) of the departing rays.
+                        // curvature of the departing rays. Ties decline.
                         if co_directed_ray_precedes(&ray, other_ray, policy)? {
                             position = index;
                             break;
@@ -844,18 +859,32 @@ fn regularized_incident_ray_sectors(
     })
 }
 
+/// One directed equation between local edge sides in the winding graph.
 #[derive(Clone, Copy, Debug)]
 struct RegularizedFaceAdjacency {
+    /// Destination side, indexed by twice the edge ID plus one for the right.
     face: usize,
+    /// Index of the shared winding change used in both directions.
     jump: usize,
+    /// Positive one from right to left, negative one in reverse, zero for a link within a face.
     direction: i8,
 }
 
+/// Per-loop winding change across a boundary in the right-to-left direction.
 #[derive(Clone, Debug)]
 enum RegularizedWindingJump {
+    /// Adjacent sectors agree or all coincident traversals cancel per loop.
     Zero,
-    Single(usize),
-    Aggregate(Box<[(usize, i32)]>),
+    /// Cross one non-overlapped split with a unit winding change.
+    Single(
+        /// Source loop that owns the split.
+        usize,
+    ),
+    /// Cross all coincident traversals together.
+    Aggregate(
+        /// Nonzero (loop index, signed multiplicity) pairs relative to the group's reference edge.
+        Box<[(usize, i32)]>,
+    ),
 }
 
 /// Per-loop winding numbers of one arrangement face, stored sparsely.
@@ -865,11 +894,14 @@ enum RegularizedWindingJump {
 /// Entries are nonzero and sorted by loop, so equality is structural.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LoopWindings {
+    /// Number of source loops, including those absent from the sparse data.
     loop_count: usize,
+    /// Strictly increasing loop indices paired with nonzero signed windings.
     entries: Vec<(usize, i32)>,
 }
 
 impl LoopWindings {
+    /// Preserve loop positions while omitting zero windings from a geometric seed.
     pub(crate) fn from_dense(windings: &[i32]) -> Self {
         Self {
             loop_count: windings.len(),
@@ -882,6 +914,7 @@ impl LoopWindings {
         }
     }
 
+    /// Restore zero entries so tests can compare against explicit face sums.
     #[cfg(test)]
     fn to_dense(&self) -> Vec<i32> {
         let mut dense = vec![0; self.loop_count];
@@ -891,6 +924,7 @@ impl LoopWindings {
         dense
     }
 
+    /// Return the source dimension for validation before applying a fill rule.
     pub(crate) const fn loop_count(&self) -> usize {
         self.loop_count
     }
@@ -900,36 +934,44 @@ impl LoopWindings {
         &self.entries
     }
 
-    fn add(&mut self, loop_index: usize, delta: i32) -> Result<(), CurveError> {
+    /// Cross a signed jump and retain only nonzero entries. Reversing
+    /// `i32::MIN` needs an extra bit, so narrow only the resulting winding.
+    /// A missing loop or unrepresentable sum leaves this vector unchanged.
+    fn apply_jump(
+        &mut self,
+        loop_index: usize,
+        delta: i32,
+        direction: i8,
+    ) -> Result<(), CurveError> {
         if loop_index >= self.loop_count {
             return Err(CurveError::Topology(
                 "regularized arrangement edge references a missing loop".into(),
             ));
         }
-        match self
+        let position = self
             .entries
-            .binary_search_by_key(&loop_index, |&(index, _)| index)
-        {
-            Ok(position) => {
-                let winding = self.entries[position].1.checked_add(delta).ok_or_else(|| {
-                    CurveError::Topology("regularized arrangement winding overflowed i32".into())
-                })?;
-                if winding == 0 {
-                    self.entries.remove(position);
-                } else {
-                    self.entries[position].1 = winding;
-                }
+            .binary_search_by_key(&loop_index, |&(index, _)| index);
+        let current = position.map_or(0, |index| self.entries[index].1);
+        let sum = i64::from(current) + i64::from(delta) * i64::from(direction);
+        let winding = i32::try_from(sum).map_err(|_| {
+            CurveError::Topology("regularized arrangement winding overflowed i32".into())
+        })?;
+        match (position, winding) {
+            (Ok(index), 0) => {
+                self.entries.remove(index);
             }
-            Err(position) => {
-                if delta != 0 {
-                    self.entries.insert(position, (loop_index, delta));
-                }
-            }
+            (Ok(index), _) => self.entries[index].1 = winding,
+            (Err(_), 0) => {}
+            (Err(index), _) => self.entries.insert(index, (loop_index, winding)),
         }
         Ok(())
     }
 }
 
+/// Propagate seeds through enabled face equations as one transaction.
+/// Return the first conflicting face without publishing any staged winding.
+/// Inconsistent storage, missing references and unrepresentable sums are
+/// topology errors. Success publishes newly reached faces and returns `None`.
 fn propagate_regularized_face_windings(
     face_windings: &mut [Option<LoopWindings>],
     equation_faces_valid: &[bool],
@@ -989,7 +1031,7 @@ fn propagate_regularized_face_windings(
                 CurveError::Topology("regularized arrangement references a missing jump".into())
             })?;
             let mut apply = |loop_index: usize, delta: i32| {
-                target.add(loop_index, delta.saturating_mul(i32::from(edge.direction)))
+                target.apply_jump(loop_index, delta, edge.direction)
             };
             match jump {
                 RegularizedWindingJump::Zero => {}
@@ -1019,6 +1061,10 @@ fn propagate_regularized_face_windings(
     Ok(None)
 }
 
+/// Retry dense geometric seeds after disabling each contradictory connected
+/// component and clearing its old windings. Return whether any component
+/// was disabled so callers can rebuild derived actions. Arithmetic and
+/// storage errors propagate instead of being treated as contradictions.
 fn seed_regularized_face_windings(
     face_windings: &mut [Option<LoopWindings>],
     equation_faces_valid: &mut [bool],
@@ -1074,6 +1120,7 @@ fn seed_regularized_face_windings(
     Ok(disabled_component)
 }
 
+/// Check signed jumps, atomic publication and recovery of independent faces.
 #[cfg(test)]
 mod regularized_face_winding_tests {
     use super::{
@@ -1081,6 +1128,7 @@ mod regularized_face_winding_tests {
         propagate_regularized_face_windings, seed_regularized_face_windings,
     };
 
+    /// Prepare faces while distinguishing an unknown face from an all-zero one.
     fn sparse(windings: Vec<Option<Vec<i32>>>) -> Vec<Option<LoopWindings>> {
         windings
             .into_iter()
@@ -1088,6 +1136,7 @@ mod regularized_face_winding_tests {
             .collect()
     }
 
+    /// Expand each known face for assertions in source-loop order.
     fn dense(windings: &[Option<LoopWindings>]) -> Vec<Option<Vec<i32>>> {
         windings
             .iter()
@@ -1095,6 +1144,8 @@ mod regularized_face_winding_tests {
             .collect()
     }
 
+    /// Connect face zero on the left to face one on the right with a unit
+    /// jump for loop zero. Both directions reference the same jump.
     fn one_boundary_adjacency() -> (
         Vec<Vec<RegularizedFaceAdjacency>>,
         Vec<RegularizedWindingJump>,
@@ -1116,6 +1167,7 @@ mod regularized_face_winding_tests {
         )
     }
 
+    /// A zero right winding determines a left winding of one and closes the cycle.
     #[test]
     fn winding_propagation_publishes_only_a_consistent_component() {
         let (adjacency, jumps) = one_boundary_adjacency();
@@ -1135,6 +1187,73 @@ mod regularized_face_winding_tests {
         assert_eq!(dense(&windings), vec![Some(vec![1]), Some(vec![0])]);
     }
 
+    /// Reversing a jump of −2³¹ needs one extra bit even when both face
+    /// windings fit. Either seed must recover the same two faces, including
+    /// cancellation to a sparse zero and a second loop of opposite sign.
+    #[test]
+    fn aggregate_winding_reverses_the_minimum_jump_exactly() {
+        let (adjacency, _) = one_boundary_adjacency();
+        let jumps = [RegularizedWindingJump::Aggregate(Box::new([
+            (0, i32::MIN),
+            (1, 1),
+        ]))];
+        for (left, right) in [(i32::MIN, 0), (-1, i32::MAX)] {
+            let expected = sparse(vec![Some(vec![left, 0]), Some(vec![right, -1])]);
+            for seed in 0..2 {
+                let mut faces = vec![None, None];
+                let mut valid = [true; 2];
+                assert!(
+                    !seed_regularized_face_windings(
+                        &mut faces,
+                        &mut valid,
+                        &adjacency,
+                        &jumps,
+                        [(seed, expected[seed].as_ref().unwrap().to_dense())],
+                    )
+                    .unwrap()
+                );
+                assert_eq!(faces, expected);
+                assert_eq!(valid, [true; 2]);
+            }
+        }
+    }
+
+    /// An unrepresentable neighboring face is an arithmetic error. Publishing
+    /// a clamped value or disabling the component would hide the failure.
+    #[test]
+    fn aggregate_winding_overflow_leaves_the_component_retryable() {
+        let (adjacency, _) = one_boundary_adjacency();
+        let jumps = [RegularizedWindingJump::Aggregate(Box::new([(0, i32::MIN)]))];
+        let mut faces = vec![None, None];
+        let mut valid = [true; 2];
+        for (seed, value) in [(0, 0), (1, -1)] {
+            assert!(matches!(
+                seed_regularized_face_windings(
+                    &mut faces,
+                    &mut valid,
+                    &adjacency,
+                    &jumps,
+                    [(seed, vec![value])],
+                ),
+                Err(super::CurveError::Topology(message)) if message.contains("overflow")
+            ));
+            assert_eq!(faces, [None, None]);
+            assert_eq!(valid, [true; 2]);
+        }
+        assert!(
+            !seed_regularized_face_windings(
+                &mut faces,
+                &mut valid,
+                &adjacency,
+                &jumps,
+                [(1, vec![0])],
+            )
+            .unwrap()
+        );
+        assert_eq!(dense(&faces), [Some(vec![i32::MIN]), Some(vec![0])]);
+    }
+
+    /// Two incompatible seeds in one pass must leave both faces unpublished.
     #[test]
     fn contradictory_winding_propagation_is_transactional() {
         let (adjacency, jumps) = one_boundary_adjacency();
@@ -1157,6 +1276,7 @@ mod regularized_face_winding_tests {
         assert_eq!(dense(&windings), vec![None, None]);
     }
 
+    /// A fresh seed contradicting a published face clears both connected faces.
     #[test]
     fn contradictory_winding_accelerator_is_disabled() {
         let (adjacency, jumps) = one_boundary_adjacency();
@@ -1176,6 +1296,7 @@ mod regularized_face_winding_tests {
         assert_eq!(dense(&windings), vec![None, None]);
     }
 
+    /// Reseeding must preserve the signed unit jump on an unrelated component.
     #[test]
     fn contradiction_preserves_independent_winding_components() {
         let (mut adjacency, jumps) = one_boundary_adjacency();
@@ -3676,6 +3797,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(region)
     }
 
+    /// Classify a sparse face using the region's loop semantics or an
+    /// explicit compound fill rule over the checked sum of signed windings.
+    /// Reject dimensions inconsistent with the region.
     fn location_from_loop_windings(
         &self,
         region: &CurveRegion2,
@@ -3710,6 +3834,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Apply the same loop or compound fill semantics directly to a dense
+    /// side-ray result. The vector must include every loop, even at zero.
     fn location_from_windings(
         &self,
         region: &CurveRegion2,

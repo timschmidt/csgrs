@@ -14,24 +14,24 @@ use crate::theme::Theme;
 
 /// Requested finite projection chord error in model units for the source and edited outlines.
 const DISPLAY_CHORD_ERROR: f64 = 0.02;
-/// Number of authored storage families exercised by each hole.
+/// Number of authored storage families exercised by each template.
 const FAMILY_COUNT: usize = 8;
-/// Number of distinct interior loop templates.
-const HOLE_COUNT: usize = 4;
-/// Local enlargement applied to hole coordinates before translating into the region frame.
-const HOLE_SCALE: i32 = 3;
-/// Common scale applied to source coordinates, including hole origins.
+/// Number of secondary paths combined with the main path by even-odd fill.
+const TEMPLATE_COUNT: usize = 4;
+/// Local enlargement applied to template coordinates before translating into the region frame.
+const TEMPLATE_SCALE: i32 = 3;
+/// Common scale applied to source coordinates, including template origins.
 const REGION_SCALE: i32 = 3;
 /// Expected number of spans when each fixture family occurs twice.
 #[cfg(test)]
 const OUTER_CURVE_COUNT: usize = FAMILY_COUNT * 2;
-/// One circular arc and seven affine-parameter spans in a hole.
-const HOLE_CURVE_COUNT: usize = FAMILY_COUNT;
-/// Twelve turns on the exterior and six on each of the four holes.
+/// One circular arc and seven affine-parameter spans in each template.
+const TEMPLATE_CURVE_COUNT: usize = FAMILY_COUNT;
+/// Twelve turns on the main path and six on each secondary path.
 const EDITED_CORNER_COUNT: usize = 36;
 /// Storage families whose occurrences the fixture tests count.
 #[cfg(test)]
-const ALL_FAMILIES: [CurveFamily2; 8] = [
+const FIXTURE_FAMILIES: [CurveFamily2; 8] = [
     CurveFamily2::Line,
     CurveFamily2::CircularArc,
     CurveFamily2::QuadraticBezier,
@@ -68,7 +68,7 @@ impl CornerOperation {
         }
     }
 
-    /// Return the finite slider range qualified by the fixture tests for this operation.
+    /// Return the slider interval. The fixture tests exercise its two endpoints.
     const fn amount_bounds(self) -> (f64, f64) {
         match self {
             Self::Fillet => (0.25, 18.0),
@@ -77,26 +77,26 @@ impl CornerOperation {
     }
 }
 
-/// Integer vertices, arc center and family order for one reusable hole outline.
+/// Integer vertices, arc center and family order for one reusable secondary outline.
 #[derive(Clone, Copy, Debug)]
-struct HoleTemplate {
-    /// Translation of the hole in the unscaled region frame.
+struct LoopTemplate {
+    /// Translation of the outline in the unscaled region frame.
     origin: (i32, i32),
     /// Cyclic local vertices. The first two delimit the circular arc.
-    points: [(i32, i32); HOLE_CURVE_COUNT],
+    points: [(i32, i32); TEMPLATE_CURVE_COUNT],
     /// Circle center in the same local coordinates as the vertices.
     arc_center: (i32, i32),
     /// Ordered affine-image storage families from the arc end back to the start.
     families_after_arc: [CurveFamily2; FAMILY_COUNT - 1],
 }
 
-/// Return four distinct hole outlines with tangent joins at the circular arcs and integer chord
+/// Return four distinct outlines with tangent joins at the circular arcs and integer chord
 /// directions.
-fn hole_templates() -> [HoleTemplate; HOLE_COUNT] {
+fn loop_templates() -> [LoopTemplate; TEMPLATE_COUNT] {
     // Affine chords use integer Pythagorean directions, while each arc meets
     // its neighbors tangentially. That keeps every corner decision exact.
     [
-        HoleTemplate {
+        LoopTemplate {
             origin: (-45, -20),
             points: [
                 (-13, -2),
@@ -119,7 +119,7 @@ fn hole_templates() -> [HoleTemplate; HOLE_COUNT] {
                 CurveFamily2::Nurbs,
             ],
         },
-        HoleTemplate {
+        LoopTemplate {
             origin: (45, -20),
             points: [
                 (-13, -4),
@@ -142,7 +142,7 @@ fn hole_templates() -> [HoleTemplate; HOLE_COUNT] {
                 CurveFamily2::RationalQuadraticBezier,
             ],
         },
-        HoleTemplate {
+        LoopTemplate {
             origin: (-15, 40),
             points: [
                 (-14, -1),
@@ -165,7 +165,7 @@ fn hole_templates() -> [HoleTemplate; HOLE_COUNT] {
                 CurveFamily2::RationalBezier,
             ],
         },
-        HoleTemplate {
+        LoopTemplate {
             origin: (55, 40),
             points: [
                 (-10, -6),
@@ -199,7 +199,7 @@ struct CornerRegionResult {
     display: Shape,
 }
 
-/// Slider-controlled construction on a fixed concave outer loop and four holes.
+/// Slider-controlled construction on a concave path and four other paths under even-odd fill.
 pub struct CornerScene {
     /// Fixed construction selected by this tab.
     operation: CornerOperation,
@@ -279,11 +279,11 @@ impl CornerScene {
                 );
                 ui.separator();
                 ui.label(format!(
-                    "CurveRegion2: {} boundaries · 1 irregular material + {HOLE_COUNT} unique eight-family holes",
+                    "Even-odd fill · {} source boundaries",
                     self.source_region.len(),
                 ));
                 ui.small(
-                    "Every curve family appears twice on the concave outer loop and once in each hole. Every non-smooth corner is edited.",
+                    "Three paths cross the main outline and one forms a hole. Each of the eight example families appears twice on the main path and once on each smaller path.",
                 );
                 self.refresh_result();
                 if let Some(result) = &self.result_region {
@@ -674,12 +674,12 @@ fn chord_vector(curve: &Curve2) -> Result<(Real, Real), String> {
     Ok(end.delta_from(start))
 }
 
-/// Build the material outline followed by the four hole paths in template order.
+/// Build the concave outline followed by the four secondary paths in template order.
 fn curve_region_paths() -> Result<Vec<CurvePath2>, String> {
-    let mut paths = Vec::with_capacity(HOLE_COUNT + 1);
+    let mut paths = Vec::with_capacity(TEMPLATE_COUNT + 1);
     paths.push(outer_boundary()?);
-    for template in hole_templates() {
-        paths.push(eight_family_hole(template)?);
+    for template in loop_templates() {
+        paths.push(eight_family_loop(template)?);
     }
     Ok(paths)
 }
@@ -740,11 +740,11 @@ fn outer_boundary() -> Result<CurvePath2, String> {
 
 /// Scale and translate the template and join its opening arc to seven affine spans in cyclic
 /// order.
-fn eight_family_hole(template: HoleTemplate) -> Result<CurvePath2, String> {
+fn eight_family_loop(template: LoopTemplate) -> Result<CurvePath2, String> {
     let points = template
         .points
         .map(|(x, y)| local_point(template.origin, x, y));
-    let mut curves = Vec::with_capacity(HOLE_CURVE_COUNT);
+    let mut curves = Vec::with_capacity(TEMPLATE_CURVE_COUNT);
     curves.push(circular_arc_curve(
         points[0].clone(),
         points[1].clone(),
@@ -838,8 +838,9 @@ fn linear_spline_knots() -> Vec<Real> {
     vec![Real::zero(), Real::zero(), Real::one(), Real::one()]
 }
 
-/// Project the nonempty fixture path list, marking all paths after the first as holes. Bind the
-/// resulting display to the region admitted from these same paths.
+/// Project the main path followed by the four templates. The plotter uses
+/// both display bins as one even-odd path. The hole bin groups secondary
+/// outlines for display only. The retained region owns the actual loop roles.
 fn display_region(region: &CurveRegion2, paths: &[CurvePath2]) -> Result<Shape, String> {
     let material = sample_path(&paths[0])?;
     let holes = paths[1..]
@@ -880,9 +881,9 @@ fn point(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(REGION_SCALE * x), Real::from(REGION_SCALE * y))
 }
 
-/// Scale the hole vertex about its local origin, translate it and apply the global fixture scale.
+/// Scale the template vertex about its local origin, translate it and apply the global fixture scale.
 fn local_point(origin: (i32, i32), x: i32, y: i32) -> Point2 {
-    point(origin.0 + HOLE_SCALE * x, origin.1 + HOLE_SCALE * y)
+    point(origin.0 + TEMPLATE_SCALE * x, origin.1 + TEMPLATE_SCALE * y)
 }
 
 /// Build an exact fixture ratio. All callers supply nonzero denominators.
@@ -905,20 +906,71 @@ mod tests {
     //! Geometric witnesses for the mixed-family corner fixtures and their display caches.
     use super::*;
 
-    /// Check boundary counts, distinct hole templates and family orders, and both turn directions
+    /// The first, second and fourth templates extend outside the main path.
+    /// Even-odd fill keeps those protrusions and removes the doubly covered
+    /// parts. Only the third template lies entirely inside the main outline.
+    #[test]
+    fn corner_fixture_fill_distinguishes_crossing_paths_from_holes() {
+        use hypercurve::{
+            CurveRegionLoopRole,
+            RegionPointLocation::{Inside, Outside},
+        };
+
+        let scene = CornerScene::new(CornerOperation::Fillet, 1.0);
+        let region = scene.source_region();
+        let roles = region.loop_roles().unwrap();
+        assert_eq!(
+            roles
+                .iter()
+                .filter(|&&role| role == CurveRegionLoopRole::Material)
+                .count(),
+            4
+        );
+        assert_eq!(
+            roles
+                .iter()
+                .filter(|&&role| role == CurveRegionLoopRole::Hole)
+                .count(),
+            1
+        );
+        // The first template reaches y = −41 below the horizontal edge
+        // at y = −40. The other two protrusions cross sloping edges.
+        let strip = Point2::new(
+            Real::from(-60 * REGION_SCALE),
+            rational(-81 * REGION_SCALE, 2),
+        );
+        for (probe, expected) in [
+            (strip, Inside),
+            (point(-60, -39), Outside),
+            (point(60, -20), Inside),
+            (point(30, -20), Outside),
+            (point(-15, 40), Outside),
+            (point(80, 20), Inside),
+            (point(55, 40), Outside),
+            (point(0, 0), Inside),
+        ] {
+            assert_eq!(
+                region.classify_point(&probe.clone().into()).unwrap(),
+                expected,
+                "{probe:?}"
+            );
+        }
+    }
+
+    /// Check boundary counts, distinct loop templates and family orders, and both turn directions
     /// on the outer loop.
     #[test]
-    fn corner_region_has_an_irregular_outer_loop_and_four_unique_holes() {
+    fn corner_region_has_a_concave_main_loop_and_four_distinct_templates() {
         let scene = CornerScene::new(CornerOperation::Fillet, 1.0);
 
-        assert_eq!(scene.source_region().len(), HOLE_COUNT + 1);
+        assert_eq!(scene.source_region().len(), TEMPLATE_COUNT + 1);
         assert_eq!(scene.source_display.materials.len(), 1);
-        assert_eq!(scene.source_display.holes.len(), HOLE_COUNT);
+        assert_eq!(scene.source_display.holes.len(), TEMPLATE_COUNT);
 
         let paths = curve_region_paths().unwrap();
         let outer = &paths[0];
         assert_eq!(outer.curves().len(), OUTER_CURVE_COUNT);
-        for family in ALL_FAMILIES {
+        for family in FIXTURE_FAMILIES {
             assert_eq!(
                 outer
                     .curves()
@@ -930,30 +982,33 @@ mod tests {
             );
         }
 
-        let hole_family_orders = paths[1..]
+        let template_family_orders = paths[1..]
             .iter()
             .map(|path| {
-                assert_eq!(path.curves().len(), HOLE_CURVE_COUNT);
-                for family in ALL_FAMILIES {
+                assert_eq!(path.curves().len(), TEMPLATE_CURVE_COUNT);
+                for family in FIXTURE_FAMILIES {
                     assert_eq!(
                         path.curves()
                             .iter()
                             .filter(|curve| curve.family() == family)
                             .count(),
                         1,
-                        "each hole should demonstrate {family:?} exactly once"
+                        "each secondary loop should demonstrate {family:?} exactly once"
                     );
                 }
                 path.curves().iter().map(Curve2::family).collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        for first in 0..hole_family_orders.len() {
-            for second in first + 1..hole_family_orders.len() {
-                assert_ne!(hole_family_orders[first], hole_family_orders[second]);
+        for first in 0..template_family_orders.len() {
+            for second in first + 1..template_family_orders.len() {
+                assert_ne!(
+                    template_family_orders[first],
+                    template_family_orders[second]
+                );
             }
         }
 
-        let templates = hole_templates();
+        let templates = loop_templates();
         for first in 0..templates.len() {
             for second in first + 1..templates.len() {
                 assert_ne!(templates[first].points, templates[second].points);
@@ -971,7 +1026,7 @@ mod tests {
         assert!(outer_turns.contains(&true), "outer loop should be concave");
     }
 
-    /// Require a filled result with all five boundaries and a matching hole display at each slider
+    /// Require a filled result with all five boundaries and a matching set of projected paths at each slider
     /// endpoint.
     #[test]
     fn both_corner_tabs_materialize_every_boundary_at_both_slider_extremes() {
@@ -986,10 +1041,13 @@ mod tests {
                     "{operation:?} at {amount} failed: {:?}",
                     scene.last_error
                 );
-                assert_eq!(scene.result_region.as_ref().unwrap().len(), HOLE_COUNT + 1);
+                assert_eq!(
+                    scene.result_region.as_ref().unwrap().len(),
+                    TEMPLATE_COUNT + 1
+                );
                 assert_eq!(
                     scene.result_display.as_ref().unwrap().holes.len(),
-                    HOLE_COUNT
+                    TEMPLATE_COUNT
                 );
             }
         }

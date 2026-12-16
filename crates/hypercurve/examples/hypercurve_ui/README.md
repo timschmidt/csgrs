@@ -7,7 +7,10 @@ exact curves and regions. The sampled offset views use Geo’s binary64 polygon 
 
 ## Views
 
-The Fillets and Chamfers tabs edit 36 corners on an outer loop and four holes.
+The Fillets and Chamfers tabs edit 36 corners across five closed paths.
+Three smaller paths cross the concave main outline. Even-odd fill retains
+the parts outside that outline and removes the parts covered twice. The
+fourth smaller path lies entirely inside and forms a hole.
 The fixtures use lines, circular arcs, quadratic and cubic Béziers, rational
 quadratics, general rational Béziers, polynomial B-splines and NURBS. Each edited
 join has incident spans with affine chord parameterizations. The circular arcs

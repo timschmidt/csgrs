@@ -34,7 +34,8 @@ type HReal = Real;
 type HSegment = Segment2;
 /// Closed kernel contour used by the native slicing tools.
 type HContour = Contour2;
-/// Componentwise threshold for display sampling and Geo ring cleanup.
+/// Componentwise threshold for preview sampling and Geo ring cleanup.
+/// Direct plotting preserves distinct samples at arbitrary zoom.
 const DISPLAY_COORD_EPS: f64 = 2e-5;
 /// Minimum absolute binary64 area retained when importing a Geo display ring.
 const MIN_DISPLAY_LOOP_AREA: f64 = 1e-6;
@@ -249,20 +250,22 @@ impl CurvePrimitive {
         Ok(())
     }
 
-    /// Append plotting coordinates for finite controls. Arcs use angular subdivision.
+    /// Append finite samples, using the caller's coordinate tolerance at
+    /// joins and between Bézier samples. Arcs use angular subdivision.
     /// Polynomial spans use fixed parameter steps. A rational span requires a finite unit chart.
     fn append_samples(
         &self,
         points: &mut Vec<[f64; 2]>,
         max_angle_step: f64,
+        tolerance: f64,
     ) -> Result<(), String> {
         match *self {
             Self::Line { start, end } => {
-                push_sample_point(points, [start.x, start.y])?;
-                push_sample_point(points, [end.x, end.y])?;
+                push_sample_point(points, [start.x, start.y], tolerance)?;
+                push_sample_point(points, [end.x, end.y], tolerance)?;
             }
             Self::CircularArc { start, end, bulge } => {
-                push_sample_point(points, [start.x, start.y])?;
+                push_sample_point(points, [start.x, start.y], tolerance)?;
                 append_segment_samples(
                     points,
                     Vertex::new(start.x, start.y, bulge),
@@ -281,7 +284,7 @@ impl CurvePrimitive {
                     point_from_vertex(end),
                 );
                 for vertex in sample_quadratic_vertices(&curve, 18) {
-                    push_sample_point(points, [vertex.x, vertex.y])?;
+                    push_sample_point(points, [vertex.x, vertex.y], tolerance)?;
                 }
             }
             Self::CubicBezier {
@@ -297,7 +300,7 @@ impl CurvePrimitive {
                     point_from_vertex(end),
                 );
                 for vertex in sample_cubic_vertices(&curve, 24) {
-                    push_sample_point(points, [vertex.x, vertex.y])?;
+                    push_sample_point(points, [vertex.x, vertex.y], tolerance)?;
                 }
             }
             Self::RationalQuadratic {
@@ -321,7 +324,7 @@ impl CurvePrimitive {
                     ));
                 }
                 for vertex in sample_rational_quadratic_vertices(&curve, 24)? {
-                    push_sample_point(points, [vertex.x, vertex.y])?;
+                    push_sample_point(points, [vertex.x, vertex.y], tolerance)?;
                 }
             }
         }
@@ -501,13 +504,17 @@ fn rational_quadratic_from_controls(
     .map_err(|error| error.to_string())
 }
 
-/// Append a plotting sample only if either coordinate differs sufficiently from the previous sample.
-fn push_sample_point(points: &mut Vec<[f64; 2]>, point: [f64; 2]) -> Result<(), String> {
+/// Append a finite sample if either coordinate differs by more than the
+/// chosen tolerance. Zero removes only repeated positions.
+fn push_sample_point(
+    points: &mut Vec<[f64; 2]>,
+    point: [f64; 2],
+    tolerance: f64,
+) -> Result<(), String> {
     validate_finite(point[0], "sample x")?;
     validate_finite(point[1], "sample y")?;
     if points.last().is_none_or(|last| {
-        (last[0] - point[0]).abs() > DISPLAY_COORD_EPS
-            || (last[1] - point[1]).abs() > DISPLAY_COORD_EPS
+        (last[0] - point[0]).abs() > tolerance || (last[1] - point[1]).abs() > tolerance
     }) {
         points.push(point);
     }
@@ -683,9 +690,25 @@ impl Polyline {
         segments
     }
 
+    /// Sample the preview wire with the coordinate tolerance used by the
+    /// Geo adapter on explicit primitives. Preserve legacy bulge samples.
+    pub fn sample_points(&self, max_angle_step: f64) -> Result<Vec<[f64; 2]>, String> {
+        self.sample_chords(max_angle_step, DISPLAY_COORD_EPS)
+    }
+
+    /// Sample for direct plotting without imposing a minimum feature size
+    /// in model coordinates. Keep every distinct adjacent binary64 sample.
+    pub(super) fn plot_samples(&self, max_angle_step: f64) -> Result<Vec<[f64; 2]>, String> {
+        let mut points = self.sample_chords(max_angle_step, 0.0)?;
+        if self.curve_data.is_empty() {
+            points.dedup();
+        }
+        Ok(points)
+    }
+
     /// Generate binary64 chords from finite editor controls. Reject a failed
     /// span or nonfinite sample before returning any part of the wire.
-    pub fn sample_points(&self, max_angle_step: f64) -> Result<Vec<[f64; 2]>, String> {
+    fn sample_chords(&self, max_angle_step: f64, tolerance: f64) -> Result<Vec<[f64; 2]>, String> {
         self.validate_finite()?;
         validate_finite(max_angle_step, "display angle step")?;
         let mut points = Vec::new();
@@ -699,11 +722,11 @@ impl Polyline {
         } else {
             for (index, primitive) in self.curve_data.iter().enumerate() {
                 primitive
-                    .append_samples(&mut points, max_angle_step)
+                    .append_samples(&mut points, max_angle_step, tolerance)
                     .map_err(|error| format!("curve primitive {index}: {error}"))?;
             }
             points.dedup_by(|a, b| {
-                (a[0] - b[0]).abs() <= DISPLAY_COORD_EPS && (a[1] - b[1]).abs() <= DISPLAY_COORD_EPS
+                (a[0] - b[0]).abs() <= tolerance && (a[1] - b[1]).abs() <= tolerance
             });
         }
         if !points.iter().flatten().all(|value| value.is_finite()) {

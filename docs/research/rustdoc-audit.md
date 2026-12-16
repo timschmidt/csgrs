@@ -49283,6 +49283,82 @@ Local evidence branch `rustdoc-boolean-erosion-20261216` at
 `d7bbc23631a586ff6c91383dca310037001d39dc` retains `docs/evidence/2026-12-16-boolean-erosion`
 (31 files, 256,149 bytes, digest `0ab921733197d052ff99939e73380b25b74870f990e671ac3114549d83ececc2`).
 
+## Signed winding propagation, corner fill and plot zoom (16 December 2026)
+
+Reviewed all of `crates/hypercurve/src/curve_region_boolean/regularization.rs`
+and the face equations, side selection and winding consumers in
+`crates/hypercurve/src/curve_region_boolean.rs`. Traced the simple-loop
+shortcut, overlap orientation and ownership, local sector links,
+conflict recovery, exterior seeds, retained point rays and the successor
+indices consumed after discards. The geometric fallback has finite
+candidate lists. Failure to select an admissible ray can still block.
+
+On `f1612f028`, multiplying a signed overlap jump of −2³¹ by −1 saturated
+before addition. Both new regressions failed in debug and release.
+The sum now uses a wider intermediate. A pair of representable faces
+must agree from either seed, including cancellation to sparse zero.
+An out-of-range result must report a topology error, publish no staged
+windings and leave the graph available for retry. These are equation
+tests at the counter limits. Overlap grouping and both cusp-probe
+increments now reuse the checked counter from
+`crates/hypercurve/src/bezier_region/point_location.rs` (P11, P13, P17).
+The tests do not construct billions of coincident carriers.
+
+Rechecked `crates/hypercurve/examples/hypercurve_ui/src/plotting.rs`
+and `crates/hypercurve/examples/hypercurve_ui/src/corner_scenes.rs`
+in full, with their sampler in
+`crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`.
+A hole of width 2⁻³⁰ projected to 128 screen points. Model-space
+deduplication filled all 65,536 square points of the view. Both wire
+formats now retain the five expected hole samples including closure
+and paint 49,152 square points. The separate Geo preview keeps its
+tolerance. The plot still samples curves and rounds screen positions
+to binary32 (P29).
+
+The corner demo had described its four secondary paths as four holes.
+Three cross the concave path. The unchanged even-odd source yields four
+material loops and one hole. The new test checks both role counts and
+eight exact probes including the strip between y = −41 and y = −40 in
+unscaled coordinates. Updated the scene and
+`crates/hypercurve/examples/hypercurve_ui/README.md`. The retained
+region supplies topology. The secondary display bin groups input
+paths for painting and does not count the result's holes.
+
+Private Rustdoc and JSON passed with default and all Hypercurve features
+and on the native and browser demo. The regularization module and all
+16 methods have prose. The parent Boolean file has 314/434 documented
+declarations in each configuration. The expanded library harness has
+1,117/2,244 documented default tests and 1,182/2,309 with all features,
+including all six winding tests. All 84 native editor tests have prose.
+Plotting has 42 documented declarations and 24 explicit trait members.
+The corner scene has 63 native and 64 browser declarations documented.
+Two plotting and six corner derived members lack separate prose.
+Across the all-feature library, the inventory found 2,729 undocumented
+declarations, including 824 in `crates/hypercurve/src/bezier_offset.rs`.
+The corresponding `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+has 551 registrations without attached prose. These counts are inventory only.
+
+Ten optimized all-feature integration targets passed 284 tests. Both
+analytic-parallel fillet extension cases completed. The generated Boolean
+target passed again with 128 requested cases. Focused library checks
+passed 44 all-feature debug and 11 release tests, with 10 default unit
+and 17 default integration passes. HyperDRC passed 41 tests, Hypercircuit
+13 and HyperBREP 12. The editor passed 83 tests after the plot repair,
+then 32 affected tests after adding the corner regression. Formatting,
+targeted Clippy, the browser build and 25 inventory tooling tests passed.
+Browser coverage is compiled only. Full workflows were waived.
+
+Both strict editing benchmark lanes completed ten regularizations
+and consumed 50 fragments each. A separate warm 32-face probe verified
+every signed winding in ten trials of 4,096 propagations per revision.
+Peak extra requested heap was 6,552 bytes with no net growth on both.
+The instrumented binary went from 4,551,520 to 4,551,416 bytes.
+These are local measurements of the extracted equations.
+
+Local evidence branch `rustdoc-regularization-plotting-20261216` at
+`b859decadd5bb2e73ca0e8c586b773b15644fb9f` retains `docs/evidence/2026-12-16-regularization-plotting`
+(69 files, 251,774 bytes, digest `776e67e3e959edacac36803611398db6b59774908e283a5df045162a6a2cc9cf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -1,4 +1,8 @@
 //! Sample editor geometry for screen rendering, handle picking and plot bounds.
+//!
+//! Keep distinct binary64 positions until the plot transform applies the
+//! current zoom. Screen positions can still coincide after conversion to
+//! binary32. The sampled mesh carries no exact membership guarantee.
 
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -113,11 +117,10 @@ struct DrawPolyline {
 }
 
 impl DrawPolyline {
-    /// Validate controls before sampling and reject binary64 overflow in the samples. Coalesce
-    /// adjacent display points within the plot tolerance.
+    /// Reject invalid controls or nonfinite samples. Preserve nearby
+    /// positions because they may be far apart on screen after zooming.
     fn from_polyline(polyline: &Polyline) -> Option<Self> {
-        let mut points = polyline.sample_points(SAMPLE_ANGLE_STEP).ok()?;
-        points.dedup_by(|a, b| points_equal(*a, *b));
+        let points = polyline.plot_samples(SAMPLE_ANGLE_STEP).ok()?;
         Some(Self {
             points,
             vertices: polyline.handles().into_iter().map(|v| [v.x, v.y]).collect(),
@@ -466,11 +469,6 @@ fn lyon_point(point: [f64; 2], transform: &PlotTransform) -> Option<lyon::math::
         .then(|| lyon::math::point(position.x, position.y))
 }
 
-/// Compare adjacent display points within 1e-9 on each plot axis for rendering deduplication.
-fn points_equal(first: [f64; 2], second: [f64; 2]) -> bool {
-    (first[0] - second[0]).abs() <= 1e-9 && (first[1] - second[1]).abs() <= 1e-9
-}
-
 /// Convert Lyon’s tessellated screen vertices into uniformly colored egui mesh vertices.
 struct VertexConstructor {
     /// Color copied to each output vertex of this mesh.
@@ -527,6 +525,65 @@ mod tests {
     //! Invalid authoring records and overflow at the plot-to-screen boundary.
     use super::*;
     use crate::geometry::{CurvePrimitive, Vertex};
+
+    /// A sub-nanounit hole spans 128 screen points at this zoom. Both
+    /// authoring formats must cut the same square out of the fill mesh.
+    #[test]
+    fn zoom_preserves_visible_holes_in_both_wire_formats() {
+        let unit = 2.0_f64.powi(-31);
+        let transform = PlotTransform::new(
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(256.0)),
+            PlotBounds::from_min_max([0.0; 2], [4.0 * unit; 2]),
+            [false, false],
+        );
+        let outer = Polyline::closed(&[
+            (0.0, 0.0, 0.0),
+            (4.0 * unit, 0.0, 0.0),
+            (4.0 * unit, 4.0 * unit, 0.0),
+            (0.0, 4.0 * unit, 0.0),
+        ]);
+        let legacy = Polyline::closed(&[
+            (unit, unit, 0.0),
+            (unit, 3.0 * unit, 0.0),
+            (3.0 * unit, 3.0 * unit, 0.0),
+            (3.0 * unit, unit, 0.0),
+        ]);
+        let explicit = Polyline::from_curve_data(
+            legacy
+                .legacy_segments()
+                .into_iter()
+                .map(|(start, end)| CurvePrimitive::Line { start, end })
+                .collect(),
+            true,
+        );
+        let expected = legacy
+            .legacy_segments()
+            .into_iter()
+            .map(|(start, _)| [start.x, start.y])
+            .chain([[unit, unit]])
+            .collect::<Vec<_>>();
+        for hole in [legacy, explicit] {
+            let shape = Shape::from_marked_loops(vec![outer.clone(), hole.marked_hole()]);
+            let item = ShapePlotItem::new("square frame", &shape).unwrap();
+            let path = polylines_path(&item.polylines, &transform).unwrap();
+            let mut meshes = Vec::new();
+            push_path_shapes(&path, Color32::TRANSPARENT, Color32::WHITE, &mut meshes);
+            let [EguiShape::Mesh(mesh)] = meshes.as_slice() else {
+                panic!("expected a single fill mesh");
+            };
+            let mut area = 0.0;
+            let (triangles, remainder) = mesh.indices.as_chunks::<3>();
+            assert!(remainder.is_empty());
+            for triangle in triangles {
+                let [a, b, c] = triangle.map(|i| mesh.vertices[i as usize].pos);
+                let ab = b - a;
+                let ac = c - a;
+                area += (ab.x * ac.y - ab.y * ac.x).abs() / 2.0;
+            }
+            assert_eq!(area, 256.0 * 256.0 - 128.0 * 128.0);
+            assert_eq!(item.polylines[1].points, expected);
+        }
+    }
 
     /// A malformed Bézier control in a hole must never reach exact scalar conversion during drawing.
     #[test]
