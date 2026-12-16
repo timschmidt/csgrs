@@ -14,6 +14,30 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP face charts (16 December 2026)
+
+Keep the [sphere partition fix](rustdoc-audit.md#hyperbrep-face-charts-16-december-2026).
+A full turn now requires matching certified latitude maps on the edited
+face. Keep the opposite incidences on the original graph. Revisit costs
+for many-sector partitions at phase close.
+
+| Test body, both operand orders | Median ms per warm run | Requests per three runs | Requested bytes per three runs |
+| --- | ---: | ---: | ---: |
+| Plane chart availability and materialization | 66.62 | 1,038,992 | 56,852,806 |
+| Mirrored partition, native validation and queries | 24.72 | 276,666 | 20,888,103 |
+
+Three x86-64 Linux processes pinned to CPU 8 ran each workflow once
+then three times. The 32,821,368-byte development client counts allocation
+and reallocation requests, including test checks. Peak memory and shipped
+size remain unmeasured. The parent could neither compile the availability
+call nor validate the mirrored archive.
+
+All 66 kernel benchmark checksums matched `aa2db30c2`. The existing
+sphere conic trim graph took 33.10 → 33.15 ms per iteration and the
+planar partition took 6.27 → 6.18 ms over 250 iterations each. Neither
+case exercises mirrored replay. Concurrent builds and one timed batch
+per revision preclude a speed claim.
+
 ### HyperBREP Boolean products (16 December 2026)
 
 Keep [disk product recognition and mixed trim evidence](rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026).

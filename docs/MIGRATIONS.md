@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP face charts (2026-12-16)
+
+`SurfaceIntersectionPcurve::is_available` is now public. Earlier guidance
+mentioned this check while it was still internal. Use it on each operand
+and continue to handle evaluation and materialization errors.
+
+When a sphere and a frustum use opposite longitude directions, rebuild
+affected sphere partitions from the original operands. Joining latitude
+arcs previously lost the direction and could leave a live result that
+failed native validation with `EdgeUseSupportMismatch`. The archive
+format is unchanged. See the [replay case](research/rustdoc-audit.md#hyperbrep-face-charts-16-december-2026).
+
 ## HyperBREP Boolean products (2026-12-16)
 
 Some [parallel cylinder operations](research/rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026)

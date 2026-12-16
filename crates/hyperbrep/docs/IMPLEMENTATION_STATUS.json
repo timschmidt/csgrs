@@ -6227,6 +6227,31 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026",
       "limits": "General unequal-profile steps remain unsupported. A fragment can lack one chart. Curve clipping need not enumerate isolated touches. A representable face count bounds neither work nor memory."
+    },
+    {
+      "id": "face-charts",
+      "source_base_revision": "aa2db30c2",
+      "properties": [
+        "P6",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Expose the presence of each operand chart. Reassemble spherical latitude cuts only from matching certified affine longitude maps on the edited face, including reversed and shifted charts.",
+      "source": "../src/boolean_kernel.rs",
+      "regressions": [
+        "joined_latitude_preserves_the_sphere_longitude",
+        "plane_only_chart_is_visible_to_callers",
+        "mirrored_latitude_partition_survives_replay"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-face-charts-16-december-2026",
+      "limits": "Mixed lifts do not supply a single affine longitude law. Original graph fragments retain per-face charts. Presence does not guarantee materialization or supported stitching."
     }
   ],
   "work_packages": [

@@ -4,9 +4,8 @@ use super::*;
 use hypercurve::{CircularArc2, Curve2, LineSeg2, Point2 as CurvePoint2};
 use hyperlattice::Vector3;
 
-// Assertions compare independently constructed exact representations. Keep
-// production predicates strict while allowing the test oracle to finish a
-// comparison when structural certification alone cannot normalize them.
+/// Compare independently constructed scalar expectations with the test oracle policy,
+/// ignoring the supplied policy. Production decisions remain strict.
 fn compare_reals(
     left: &Real,
     right: &Real,
@@ -15,6 +14,8 @@ fn compare_reals(
     hyperlimit::compare_reals(left, right, crate::TEST_ORACLE_PREDICATES)
 }
 
+/// Use the test oracle policy to compare an evaluated spatial point with an
+/// independently mapped face point. The supplied policy is ignored.
 fn point3_equal(
     left: &Point3,
     right: &Point3,
@@ -23,18 +24,23 @@ fn point3_equal(
     hyperlimit::point3_equal(left, right, crate::TEST_ORACLE_PREDICATES)
 }
 
+/// Lift a signed fixture integer exactly into scalar arithmetic.
 fn r(value: i32) -> Real {
     Real::from(value)
 }
 
+/// Place a fixture vertex or control point at integer model coordinates.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(r(x), r(y), r(z))
 }
 
+/// Build exact planar chart coordinates for a boundary endpoint or center.
 fn uv(x: i32, y: i32) -> CurvePoint2 {
     CurvePoint2::new(r(x), r(y))
 }
 
+/// Trace a zero divisor through construction and Boolean errors to the original typed
+/// arithmetic cause.
 #[test]
 fn construction_error_chain_retains_numeric_failure() {
     use hyperreal::Problem;
@@ -57,6 +63,8 @@ fn construction_error_chain_retains_numeric_failure() {
     );
 }
 
+/// Require an unrepresentable combined Bernstein degree to fail before coefficient
+/// evaluation.
 #[test]
 fn bernstein_degree_overflow_is_a_range_error() {
     assert_eq!(
@@ -67,6 +75,8 @@ fn bernstein_degree_overflow_is_a_range_error() {
     );
 }
 
+/// Stage a forward right triangle in the xy plane with legs 2 and 3. Return the face
+/// and its three directed edges for adjacency checks.
 fn add_planar_triangle(builder: &mut ArenaModelBuilder) -> (FaceId, [EdgeId; 3]) {
     let vertices = [
         builder.vertex((p(0, 0, 0)).into()).unwrap(),
@@ -120,6 +130,8 @@ fn add_planar_triangle(builder: &mut ArenaModelBuilder) -> (FaceId, [EdgeId; 3])
     (face, edges.try_into().unwrap())
 }
 
+/// Validate a radius-two planar disk as an open shell. Retain four quarter-circle
+/// uses in angular order so the test can replay their sweep correspondences.
 fn planar_circle_model() -> (ArenaModel, [EdgeUseId; 4]) {
     let mut builder = ArenaModelBuilder::new();
     let points = [p(2, 0, 0), p(0, 2, 0), p(-2, 0, 0), p(0, -2, 0)];
@@ -190,6 +202,8 @@ fn planar_circle_model() -> (ArenaModel, [EdgeUseId; 4]) {
     (builder.finish().unwrap(), use_ids)
 }
 
+/// Check the first quarter arc at pcurve parameter 1/2 through both images and
+/// recover the same edge parameter after native validation.
 #[test]
 fn angular_sweep_correspondence_certifies_a_complete_planar_circle() {
     let (model, uses) = planar_circle_model();
@@ -243,6 +257,8 @@ fn angular_sweep_correspondence_certifies_a_complete_planar_circle() {
     );
 }
 
+/// Validate a quarter-turn frustum patch with two meridians and two latitude arcs,
+/// including reversed uses with negative affine scales.
 #[test]
 fn revolution_patch_certifies_complete_meridian_and_latitude_images() {
     let profile = Curve3::line(p(2, 0, 0), p(3, 0, 1)).unwrap();
@@ -359,6 +375,8 @@ fn revolution_patch_certifies_complete_meridian_and_latitude_images() {
     builder.finish().unwrap();
 }
 
+/// Shear the chart while preserving both diameter endpoints. Require rejection
+/// because the semicircle interiors leave the spatial circle.
 #[test]
 fn analytic_image_certificate_rejects_a_sheared_arc_between_matching_endpoints() {
     let mut builder = ArenaModelBuilder::new();
@@ -431,6 +449,9 @@ fn analytic_image_certificate_rejects_a_sheared_arc_between_matching_endpoints()
     );
 }
 
+/// Close the supplied integer polygon in the xy plane, linking the last vertex back
+/// to the first. Pair each straight edge with a forward identity pcurve. The fixture
+/// supplies valid geometry and controls winding.
 fn add_planar_wire(builder: &mut ArenaModelBuilder, coordinates: &[(i32, i32)]) -> WireId {
     let vertices = coordinates
         .iter()
@@ -471,6 +492,8 @@ fn add_planar_wire(builder: &mut ArenaModelBuilder, coordinates: &[(i32, i32)]) 
     builder.wire(uses).unwrap()
 }
 
+/// Check all entity counts and both edge and vertex adjacency for an open triangular
+/// shell.
 #[test]
 fn builder_commits_private_typed_arenas_with_retained_adjacency() {
     let mut builder = ArenaModelBuilder::new();
@@ -504,6 +527,8 @@ fn builder_commits_private_typed_arenas_with_retained_adjacency() {
     );
 }
 
+/// Require the first broken junction to be identified when two forward edges end at
+/// the same vertex.
 #[test]
 fn builder_rejects_topologically_disconnected_wires() {
     let mut builder = ArenaModelBuilder::new();
@@ -547,6 +572,8 @@ fn builder_rejects_topologically_disconnected_wires() {
     );
 }
 
+/// Require the unused edge use to appear by identity in the validation report when no
+/// wire claims it.
 #[test]
 fn finish_reports_orphan_topology_instead_of_publishing_invalid_model() {
     let mut builder = ArenaModelBuilder::new();
@@ -576,6 +603,8 @@ fn finish_reports_orphan_topology_instead_of_publishing_invalid_model() {
     assert_eq!(report.errors(), &[BuildError::OrphanEdgeUse(edge_use)]);
 }
 
+/// Distinguish a monotone weighted quadratic from one whose collinear image doubles
+/// back.
 #[test]
 fn rational_line_image_certificate_rejects_collinear_backtracking() {
     let monotone = Curve3::rational_bezier(
@@ -593,6 +622,9 @@ fn rational_line_image_certificate_rejects_collinear_backtracking() {
     assert!(!certified_monotone_line_curve_image(&backtracking).unwrap());
 }
 
+/// Check exact areas and reloads for straight and monotone planar extrusions and the
+/// analytic area of a normal quarter-cylinder. Preserve unsupported measurement for
+/// the curved, backtracking, oblique and elliptical counterexamples.
 #[test]
 fn extrusion_area_certifies_constant_and_line_image_laws_and_rejects_variable_speed_profiles() {
     let profiles = [
@@ -759,8 +791,11 @@ fn extrusion_area_certifies_constant_and_line_image_laws_and_rejects_variable_sp
     );
 }
 
+/// Require the canonical curve, pcurve, surface and model handles to support thread
+/// transfer and shared access.
 #[test]
 fn canonical_model_and_geometry_are_send_and_sync() {
+    /// Impose both thread-safety bounds at compile time without constructing a value.
     fn assert_send_sync<T: Send + Sync>() {}
 
     assert_send_sync::<Curve3>();
@@ -769,6 +804,8 @@ fn canonical_model_and_geometry_are_send_and_sync() {
     assert_send_sync::<ArenaModel>();
 }
 
+/// Subtract a 4-by-4 hole from a 10-by-10 face. Reject same-winding and exterior hole
+/// loops with distinct diagnostics.
 #[test]
 fn planar_face_certifies_inner_wire_orientation_nesting_and_area() {
     let mut builder = ArenaModelBuilder::new();
@@ -818,6 +855,8 @@ fn planar_face_certifies_inner_wire_orientation_nesting_and_area() {
     );
 }
 
+/// Admit common factors ±π despite leading zero weights. Reject a completely zero
+/// control sequence on either side.
 #[cfg(test)]
 #[test]
 fn homogeneous_pcurve_validation_requires_a_nonzero_projective_scale() {

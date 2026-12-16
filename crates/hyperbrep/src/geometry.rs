@@ -3036,16 +3036,72 @@ impl SurfaceIntersectionCurve {
             return Err(GeometryError::UnsupportedIntersection);
         };
         let plane_pcurve = SurfaceIntersectionPcurve::plane_projection(curve.clone(), plane);
+        Ok(Self::on_one_operand(curve, plane_pcurve, operand))
+    }
+
+    /// Build a split trace with a certified chart on just the edited face.
+    /// Fragments can come from distinct opposite faces. Their original
+    /// charts and endpoint contacts remain on the graph.
+    fn on_one_operand(
+        curve: Curve3,
+        pcurve: SurfaceIntersectionPcurve,
+        operand: SurfaceIntersectionOperand,
+    ) -> Self {
         let unavailable = SurfaceIntersectionPcurve::unsupported(curve.domain().clone());
-        let mut intersection = match operand {
-            SurfaceIntersectionOperand::First => Self::new(curve, plane_pcurve, unavailable),
-            SurfaceIntersectionOperand::Second => Self::new(curve, unavailable, plane_pcurve),
+        let mut trace = Self::new(curve, pcurve, unavailable);
+        trace.image_certificates = [true, false];
+        match operand {
+            SurfaceIntersectionOperand::First => trace,
+            SurfaceIntersectionOperand::Second => trace.swapped(),
+        }
+    }
+
+    /// Transfer an affine longitude map onto a complete latitude assembled
+    /// in one spatial angle chart. The caller proves interval coverage.
+    /// Require the same certified (scale, offset, latitude) on every piece.
+    /// Return no join for incompatible definitions and propagate undecided
+    /// coefficient comparisons.
+    pub(crate) fn joined_latitude(
+        curve: Curve3,
+        fragments: &[Self],
+        operand: SurfaceIntersectionOperand,
+    ) -> GeometryResult<Option<Self>> {
+        let Some((first, rest)) = fragments.split_first() else {
+            return Ok(None);
         };
-        intersection.image_certificates = match operand {
-            SurfaceIntersectionOperand::First => [true, false],
-            SurfaceIntersectionOperand::Second => [false, true],
+        let reference = first.pcurve(operand);
+        let SurfaceIntersectionPcurveMapping::TensorIsoV { constant } = &reference.mapping else {
+            return Ok(None);
         };
-        Ok(intersection)
+        if !first.has_image_certificate(operand) {
+            return Ok(None);
+        }
+        for fragment in rest {
+            let chart = fragment.pcurve(operand);
+            let SurfaceIntersectionPcurveMapping::TensorIsoV { constant: latitude } =
+                &chart.mapping
+            else {
+                return Ok(None);
+            };
+            if !fragment.has_image_certificate(operand) {
+                return Ok(None);
+            }
+            for (a, b) in [
+                (constant, latitude),
+                (&reference.source_scale, &chart.source_scale),
+                (&reference.source_offset, &chart.source_offset),
+            ] {
+                if decided_order(compare_reals(a, b, crate::STRICT_PREDICATES))? != Ordering::Equal
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        let chart = SurfaceIntersectionPcurve {
+            domain: curve.domain().clone(),
+            ..reference.clone()
+        };
+        Ok(Some(Self::on_one_operand(curve, chart, operand)))
     }
 
     /// Build test charts from native domains without granting either image certificate.
@@ -3079,6 +3135,7 @@ impl SurfaceIntersectionCurve {
     }
 
     /// Record two certified constant-v traces with u equal to the spatial parameter.
+    #[cfg(test)]
     pub(crate) fn from_iso_v_pcurves(
         curve: Curve3,
         first_constant: Real,

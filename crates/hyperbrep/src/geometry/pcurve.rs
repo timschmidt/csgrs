@@ -148,8 +148,14 @@ impl SurfaceIntersectionPcurve {
         &self.domain
     }
 
-    /// Report whether this operand carries a mapping definition. Evaluation and materialization have further preconditions.
-    pub(crate) fn is_available(&self) -> bool {
+    /// Return whether this operand has a parameter mapping definition.
+    ///
+    /// A clipped spatial curve can carry only the plane chart, for example
+    /// when the opposite face is a sphere without a usable longitude map.
+    /// Check each operand independently. A present mapping still requires
+    /// an in-domain parameter for [evaluation](Self::point_at) and may lack
+    /// a single exact carrier for [materialization](Self::materialize).
+    pub fn is_available(&self) -> bool {
         !matches!(self.mapping, SurfaceIntersectionPcurveMapping::Unsupported)
     }
 

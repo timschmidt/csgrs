@@ -375,7 +375,7 @@ fn complete_planar_circle_trace_union_handles_reflected_and_redundant_charts() {
         )
         .unwrap(),
     );
-    let result = coalesce_circle_traces(&plane, traces).unwrap();
+    let result = coalesce_circle_traces(&plane, traces, SurfaceIntersectionOperand::First).unwrap();
     assert_eq!(result.len(), 1);
     assert_eq!(
         compare_reals(
@@ -406,6 +406,7 @@ fn mixed_planar_trace_union_joins_complete_semicircles_without_filling_gaps() {
             retain(second),
             retain(first.clone()),
         ],
+        SurfaceIntersectionOperand::First,
     )
     .unwrap();
     assert_eq!(result.len(), 2);
@@ -430,6 +431,7 @@ fn mixed_planar_trace_union_joins_complete_semicircles_without_filling_gaps() {
     let wrapped = coalesce_circle_traces(
         &plane,
         vec![retain(first.clone()), retain(line.clone()), retain(last)],
+        SurfaceIntersectionOperand::First,
     )
     .unwrap();
     assert_eq!(wrapped.len(), 2);
@@ -452,8 +454,12 @@ fn mixed_planar_trace_union_joins_complete_semicircles_without_filling_gaps() {
     );
     let delta = (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
     let gap = circle(Vector3::x(), Vector3::y(), &quarter + delta, Real::pi());
-    let result =
-        coalesce_circle_traces(&plane, vec![retain(first), retain(line), retain(gap)]).unwrap();
+    let result = coalesce_circle_traces(
+        &plane,
+        vec![retain(first), retain(line), retain(gap)],
+        SurfaceIntersectionOperand::First,
+    )
+    .unwrap();
     assert_eq!(result.len(), 3);
 }
 
@@ -464,8 +470,12 @@ fn native_circle_trace_union_requires_complete_coverage_in_actual_charts() {
     let retain = |curve| SurfaceIntersectionCurve::on_plane(curve, &plane).unwrap();
     let upper = circle(Vector3::x(), Vector3::y(), Real::zero(), Real::pi());
     let lower = circle(Vector3::x(), -Vector3::y(), Real::zero(), Real::pi());
-    let result =
-        coalesce_circle_traces(&plane, vec![retain(upper.clone()), retain(lower)]).unwrap();
+    let result = coalesce_circle_traces(
+        &plane,
+        vec![retain(upper.clone()), retain(lower)],
+        SurfaceIntersectionOperand::First,
+    )
+    .unwrap();
     assert_eq!(result.len(), 1);
     assert_eq!(
         compare_reals(
@@ -479,8 +489,12 @@ fn native_circle_trace_union_requires_complete_coverage_in_actual_charts() {
     );
     let quarter = (Real::pi() / Real::from(2)).unwrap();
     let lower_quarter = circle(Vector3::x(), -Vector3::y(), Real::zero(), quarter);
-    let result =
-        coalesce_circle_traces(&plane, vec![retain(upper.clone()), retain(lower_quarter)]).unwrap();
+    let result = coalesce_circle_traces(
+        &plane,
+        vec![retain(upper.clone()), retain(lower_quarter)],
+        SurfaceIntersectionOperand::First,
+    )
+    .unwrap();
     assert_eq!(result.len(), 2);
     // Adjacent numerical domains describe the SAME upper semicircle here.
     // Discarding the retained angle offset would invent the missing lower half.
@@ -490,8 +504,12 @@ fn native_circle_trace_union_requires_complete_coverage_in_actual_charts() {
     duplicate.domain_start = Real::pi();
     duplicate.domain_end = Real::tau();
     let duplicate = Curve3::from_exact_data(Curve3ExactData::EllipseArc(duplicate)).unwrap();
-    let result =
-        coalesce_circle_traces(&plane, vec![retain(upper.clone()), retain(duplicate)]).unwrap();
+    let result = coalesce_circle_traces(
+        &plane,
+        vec![retain(upper.clone()), retain(duplicate)],
+        SurfaceIntersectionOperand::First,
+    )
+    .unwrap();
     // Complete-map deduplication now retains one copy of the same upper half.
     // In particular it must not invent the missing lower semicircle.
     assert_eq!(result.len(), 1);

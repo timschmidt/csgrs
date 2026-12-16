@@ -624,6 +624,11 @@ impl From<QueryError> for BooleanError {
     }
 }
 
+/// Split planar faces of the chosen operand using available graph traces and coplanar
+/// straight supports from the other solid. Skip nonplanes and point-only or
+/// unresolved trims. Reject unavailable coincident cuts and unsupported region
+/// transfers. Edits run in face order on a clone. This partial diagnostic pass does
+/// not establish readiness for selection.
 fn partition_graph_planar_faces(
     model: &ArenaModel,
     graph: &ArenaSolidIntersectionGraph,
@@ -755,6 +760,11 @@ fn partition_graph_planar_faces(
     Ok((staged, partitions))
 }
 
+/// Partition the chosen operand before classifying material. Collect straight planar
+/// cuts and charted traces by face, converting cuts to charted intervals when both
+/// occur. Reject unresolved trims, unsupported carriers, missing target charts and
+/// failed edits. Isolated points and boundary-only evidence require no split. Return
+/// the staged revision and partitions in source face order.
 fn partition_graph_faces(
     model: &ArenaModel,
     graph: &ArenaSolidIntersectionGraph,
@@ -959,7 +969,7 @@ fn partition_graph_faces(
             surface.kind(),
             crate::SurfaceKind::Plane | crate::SurfaceKind::Sphere
         ) {
-            curves = coalesce_circle_traces(surface, curves)?;
+            curves = coalesce_circle_traces(surface, curves, operand)?;
         } else if surface.kind() == crate::SurfaceKind::Cylinder {
             curves = periodic::axial_support_traces(&staged, face, curves, operand)?;
             curves = periodic::disjoint_iso_traces(curves, operand)?;
@@ -1066,6 +1076,9 @@ fn covers_whole_domain(
     )
 }
 
+/// Prepare a planar support for splitting alongside charted traces. Clip in the
+/// selected operand and keep the incident boundary records at each retained interval
+/// end. Distinguish missing interval support from an unresolved classification.
 fn retain_planar_surface_trace_boundary_contacts(
     model: &ArenaModel,
     face: FaceId,
@@ -1105,6 +1118,9 @@ fn retain_planar_surface_trace_boundary_contacts(
         .collect()
 }
 
+/// Identify the containing plane and contained face from the original graph
+/// revisions. Request plane cuts from the projected boundary. Return `None` without
+/// the containment relation or an admitted transfer and propagate proof failures.
 fn surface_region_plane_traces(
     graph: &ArenaSolidIntersectionGraph,
     pair: &ArenaFacePairIntersection,
@@ -1136,6 +1152,9 @@ fn surface_region_plane_traces(
     )
 }
 
+/// Transfer the plane boundary into the chart of the partially covered face in the
+/// original operand order. Return `None` when containment or the inverse transfer is
+/// unavailable. Propagate geometric and topology errors.
 fn surface_region_contained_traces(
     graph: &ArenaSolidIntersectionGraph,
     pair: &ArenaFacePairIntersection,
@@ -1167,9 +1186,14 @@ fn surface_region_contained_traces(
     )
 }
 
+/// Prepare circular cuts for one plane or sphere. With at least two circles normalize
+/// traversal, group by common angular parameterization and join proved ranges. Planes
+/// also admit a separate image-based pass. Preserve noncircles and propagate failed
+/// comparisons and reversals. Group discovery can compare every pair.
 fn coalesce_circle_traces(
     surface: &Surface,
     curves: Vec<SurfaceIntersectionCurve>,
+    operand: SurfaceIntersectionOperand,
 ) -> Result<Vec<SurfaceIntersectionCurve>, BooleanError> {
     if curves
         .iter()
@@ -1212,7 +1236,7 @@ fn coalesce_circle_traces(
         }
     }
     for group in groups {
-        result.extend(coalesce_circle_group(surface, group)?);
+        result.extend(coalesce_circle_group(surface, group, operand)?);
     }
     if surface.kind() == crate::SurfaceKind::Plane {
         circle_traces::coalesce_planar_images(surface, result)
@@ -1221,6 +1245,9 @@ fn coalesce_circle_traces(
     }
 }
 
+/// Check two normalized circles for the same center, frame, radii, direction and
+/// angular phase relative to the spatial parameter. Other frames can trace the same
+/// image without passing this test. Propagate undecided equality.
 fn circle_supports_equal(first: &Curve3, second: &Curve3) -> Result<bool, GeometryError> {
     let (Curve3ExactData::EllipseArc(first), Curve3ExactData::EllipseArc(second)) =
         (first.exact_data(), second.exact_data())
@@ -1241,9 +1268,16 @@ fn circle_supports_equal(first: &Curve3, second: &Curve3) -> Result<bool, Geomet
         )? == Ordering::Equal)
 }
 
+/// Order positive arcs in one angular chart and discard exact parameterized repeats.
+/// Merge overlapping or touching intervals. Across a single-turn seam join only the
+/// two abutting planar ranges, preserving other gaps. A spherical split requires full
+/// coverage and a common certified target latitude map. Leave incompatible pieces
+/// separate. Original graph incidences remain available. Sorting and duplicate checks
+/// can take quadratic work.
 fn coalesce_circle_group(
     surface: &Surface,
     normalized: Vec<SurfaceIntersectionCurve>,
+    operand: SurfaceIntersectionOperand,
 ) -> Result<Vec<SurfaceIntersectionCurve>, BooleanError> {
     if normalized.len() < 2 {
         return Ok(normalized);
@@ -1345,65 +1379,17 @@ fn coalesce_circle_group(
     if surface.kind() == crate::SurfaceKind::Plane {
         return Ok(vec![SurfaceIntersectionCurve::on_plane(joined, surface)?]);
     }
-    let Some((first_constant, second_constant)) = iso_v_constants(&normalized)? else {
-        return Ok(normalized);
-    };
-    Ok(vec![SurfaceIntersectionCurve::from_iso_v_pcurves(
-        joined,
-        first_constant,
-        second_constant,
-    )])
-}
-
-fn iso_v_constants(
-    curves: &[SurfaceIntersectionCurve],
-) -> Result<Option<(Real, Real)>, GeometryError> {
-    let mut constants = None;
-    for curve in curves {
-        let start = curve.curve().domain().start();
-        let end = curve.curve().domain().end();
-        let first_start = curve
-            .first_pcurve()
-            .point_at(start)?
-            .coordinates()
-            .cloned()
-            .ok_or(GeometryError::UnrepresentablePoint)?;
-        let first_end = curve
-            .first_pcurve()
-            .point_at(end)?
-            .coordinates()
-            .cloned()
-            .ok_or(GeometryError::UnrepresentablePoint)?;
-        let second_start = curve
-            .second_pcurve()
-            .point_at(start)?
-            .coordinates()
-            .cloned()
-            .ok_or(GeometryError::UnrepresentablePoint)?;
-        let second_end = curve
-            .second_pcurve()
-            .point_at(end)?
-            .coordinates()
-            .cloned()
-            .ok_or(GeometryError::UnrepresentablePoint)?;
-        if exact_order(first_start.y(), first_end.y())? != Ordering::Equal
-            || exact_order(second_start.y(), second_end.y())? != Ordering::Equal
-        {
-            return Ok(None);
-        }
-        if let Some((first, second)) = &constants {
-            if exact_order(first_start.y(), first)? != Ordering::Equal
-                || exact_order(second_start.y(), second)? != Ordering::Equal
-            {
-                return Ok(None);
-            }
-        } else {
-            constants = Some((first_start.y().clone(), second_start.y().clone()));
-        }
+    match SurfaceIntersectionCurve::joined_latitude(joined, &normalized, operand)? {
+        Some(trace) => Ok(vec![trace]),
+        None => Ok(normalized),
     }
-    Ok(constants)
 }
 
+/// Collect opposite edges once and visit them in index order for every source plane.
+/// Extend a coplanar segment only if clipping proves an interior crossing. Skip
+/// unsupported classifications of this optional probe. Propagate other undecided
+/// tests, missing coordinates and construction errors. The supplementary cuts can
+/// partition beyond the original segment.
 fn add_opposite_planar_edge_supports(
     source_model: &ArenaModel,
     source_solid: SolidId,
@@ -1513,6 +1499,9 @@ fn add_opposite_planar_edge_supports(
     Ok(())
 }
 
+/// Test the represented midpoint of an already clipped planar interval. Require
+/// strict interior membership and propagate undecided location. The caller supplies a
+/// single cell between boundary events.
 fn planar_trace_crosses_face_interior(
     model: &ArenaModel,
     face: FaceId,
@@ -1537,6 +1526,9 @@ fn planar_trace_crosses_face_interior(
     }
 }
 
+/// Extend each straight cut to the chart bounds, clip its entire support to the face
+/// interior and combine repeated intervals. Pass nonlines through unchanged and
+/// preserve unresolved classifications or geometry errors.
 fn planar_line_support_split_traces(
     model: &ArenaModel,
     face: FaceId,
@@ -1570,6 +1562,11 @@ fn planar_line_support_split_traces(
     Ok(traces)
 }
 
+/// Skip certified duplicate parameterized traces. Union collinear closed line
+/// intervals that meet, restarting the scan after each extension. Keep strict gaps
+/// and other curve families separate. Propagate ordering or construction errors.
+/// Discard the staged vector on failure since earlier merges can have removed
+/// entries.
 fn push_unique_planar_trace(
     traces: &mut Vec<Curve3>,
     mut candidate: Curve3,
@@ -1626,6 +1623,11 @@ fn push_unique_planar_trace(
     Ok(())
 }
 
+/// Partition one operand, then classify interior witnesses against the opposite
+/// solid. Try direct coincident ownership for cylinders before spatial
+/// classification. Prefer a nonboundary witness when possible. Resolve remaining
+/// plane or cylinder boundaries or retain an explicit ownership blocker. Return the
+/// edited revision with one classification per face or fail on missing evidence.
 fn select_graph_faces(
     graph: &ArenaSolidIntersectionGraph,
     operation: BooleanOperation,
@@ -1718,6 +1720,11 @@ fn select_graph_faces(
     })
 }
 
+/// Compare material sides on matching plane or cylinder trims containing the witness.
+/// Use the exact cylinder chart transition when available. Conflicting sides are
+/// ambiguous, no match leaves ownership open and uncertain membership propagates. The
+/// first operand owns shared material for union or intersection and opposite-side
+/// contact for difference.
 fn resolve_coincident_boundary_action(
     graph: &ArenaSolidIntersectionGraph,
     operation: BooleanOperation,
@@ -1807,6 +1814,9 @@ fn resolve_coincident_boundary_action(
     })
 }
 
+/// For two known coincident planes apply the face orientations to the chart normals.
+/// A positive exact dot product means equal material sides. Propagate an undecidable
+/// sign.
 fn oriented_plane_normals_agree(
     first: &Surface,
     first_orientation: crate::Orientation,
@@ -1832,6 +1842,9 @@ fn oriented_plane_normals_agree(
     Ok(exact_order(&first_normal.dot(&second_normal), &Real::zero())? == Ordering::Greater)
 }
 
+/// Translate an opposite-solid classification to a regularized boundary action.
+/// Difference keeps the outer part of the first operand and reverses interior cuts
+/// supplied by the second. Boundary membership alone does not settle ownership.
 fn face_selection_action(
     operation: BooleanOperation,
     first: bool,
@@ -1853,6 +1866,8 @@ fn face_selection_action(
     }
 }
 
+/// Return the first available interior point for a planar containment probe,
+/// preserving the failure when the witness search cannot certify one.
 fn planar_face_interior_witness(model: &ArenaModel, face: FaceId) -> Result<Point3, BooleanError> {
     face_interior_witnesses(model, face)?
         .into_iter()
@@ -1860,6 +1875,8 @@ fn planar_face_interior_witness(model: &ArenaModel, face: FaceId) -> Result<Poin
         .ok_or(BooleanError::FaceInteriorWitnessUnavailable { face, reason: None })
 }
 
+/// Drop the chart parameters from the ordered face probes for consumers that only
+/// need spatial points. Propagate candidate or certification failures.
 fn face_interior_witnesses(model: &ArenaModel, face: FaceId) -> Result<Vec<Point3>, BooleanError> {
     Ok(face_interior_parameter_witnesses(model, face)?
         .into_iter()
@@ -1867,6 +1884,13 @@ fn face_interior_witnesses(model: &ArenaModel, face: FaceId) -> Result<Vec<Point
         .collect())
 }
 
+/// Propose spatial points with their source UV parameters. Use domain representatives
+/// for whole surfaces and four longitudes at an interior latitude for spherical caps
+/// or bands. For other trimmed faces classify vertex averages and grids of
+/// denominators 2, 4 and 8. Blocked outer bounds trigger extra boundary probes and
+/// finite chart bounds when available. Stop at eight successes. An empty search
+/// reports a missing witness with the last known blocker and does not prove an empty
+/// face.
 fn face_interior_parameter_witnesses(
     model: &ArenaModel,
     face: FaceId,
@@ -2027,6 +2051,10 @@ fn face_interior_parameter_witnesses(
     }
 }
 
+/// When outer bounds are blocked, propose averages using boundary vertices, values at
+/// parameter 1/2 and pairs of outer and hole probes. Work and storage can grow as the
+/// product of the boundary sizes. Missing coordinates and invalid evaluations
+/// propagate. Every proposal still requires an interior test.
 fn append_curved_boundary_witness_candidates(
     model: &ArenaModel,
     outer: &CurvePath2,
@@ -2113,6 +2141,9 @@ fn append_curved_boundary_witness_candidates(
     Ok(())
 }
 
+/// Choose zero on an unbounded axis, the represented midpoint on a closed interval, a
+/// half turn on a periodic axis or one unit past a lower bound. Propagate missing
+/// scalar bounds and failed division.
 fn surface_parameter_witness(
     domain: &crate::SurfaceParameterDomain,
 ) -> Result<Real, GeometryError> {
@@ -2129,6 +2160,8 @@ fn surface_parameter_witness(
     }
 }
 
+/// Return represented closed endpoints or one authored period for fallback witness
+/// grids. Unbounded axes and selected endpoints without scalar views give `None`.
 fn finite_surface_parameter_bounds(domain: &crate::SurfaceParameterDomain) -> Option<(Real, Real)> {
     match domain {
         crate::SurfaceParameterDomain::Closed(domain) => Some((
@@ -2143,6 +2176,8 @@ fn finite_surface_parameter_bounds(domain: &crate::SurfaceParameterDomain) -> Op
     }
 }
 
+/// Compute a coordinate mean for a candidate in the face chart. An empty list gives
+/// `None` and division failures propagate. The mean need not lie in material.
 fn average_planar_points(
     points: &[hypercurve::Point2],
 ) -> Result<Option<hypercurve::Point2>, GeometryError> {
@@ -2404,6 +2439,10 @@ fn stitch_graph_faces(
     })
 }
 
+/// Check that every retained face admits a canonical plane and has no boundary
+/// requiring the original chart. An empty selection qualifies. Propagate failed
+/// planarity decisions. Both operands must qualify before shell orientation uses
+/// planar signed volume.
 fn selection_can_use_plane_charts(selection: &ArenaFaceSelection) -> Result<bool, BooleanError> {
     for classified in &selection.faces {
         if matches!(
@@ -2432,6 +2471,9 @@ fn selection_can_use_plane_charts(selection: &ArenaFaceSelection) -> Result<bool
     Ok(true)
 }
 
+/// Keep an existing plane chart eligible. For other surfaces require the original
+/// chart when any trim lacks represented endpoints or a native line, rational Bézier
+/// or NURBS support. A separate test establishes planarity.
 fn face_requires_retained_surface_chart(model: &ArenaModel, face: FaceId) -> bool {
     let face = model.face(face).expect("validated selected face");
     if model
@@ -2470,6 +2512,9 @@ fn face_requires_retained_surface_chart(model: &ArenaModel, face: FaceId) -> boo
         })
 }
 
+/// Count every outer and inner wire use on kept faces, including reversed faces and
+/// repeated seam edges. Key by operand and source edge. Only a single retained use
+/// can acquire a partner across operands.
 fn selected_edge_use_counts(
     selection: &ArenaFaceSelection,
     is_first: bool,
@@ -2505,12 +2550,19 @@ fn selected_edge_use_counts(
     Ok(counts)
 }
 
+/// One exact endpoint of a retained edge, with the source parameter visits available
+/// to subdivide other edges during stitching.
 #[derive(Clone)]
 struct AtomicPoint {
+    /// Spatial location shared by the accumulated visits.
     point: crate::GeometricPoint3,
+    /// Source curves and exact trim parameters, including repeated visits.
     curve_parameters: Vec<(Curve3, crate::Parameter)>,
 }
 
+/// Gather both trim endpoints from each retained edge use in source curve order.
+/// Merge coincident points without discarding parameter visits. Propagate failed
+/// point comparisons.
 fn selected_edge_endpoints(
     selection: &ArenaFaceSelection,
 ) -> Result<Vec<AtomicPoint>, BooleanError> {
@@ -2570,6 +2622,8 @@ fn selected_edge_endpoints(
     Ok(points)
 }
 
+/// Append all source visits to the first proved coincident point. Keep distinct
+/// points separate. A failed comparison leaves the list unchanged.
 fn push_atomic_point(
     points: &mut Vec<AtomicPoint>,
     mut candidate: AtomicPoint,
@@ -2586,6 +2640,12 @@ fn push_atomic_point(
     Ok(())
 }
 
+/// Split retained edges at strict interior visits from either operand. Reuse
+/// parameters on matching charts, otherwise query the curve for preimages. Refuse
+/// component sets and ignore absent or whole-domain locations. Lift angular visits to
+/// every relevant turn. Apply cuts from high to low so the original edge keeps the
+/// remaining lower interval. Discard the staged selection if a later edit or decision
+/// fails.
 fn atomize_selected_edges(
     selection: &mut ArenaFaceSelection,
     points: &[AtomicPoint],
@@ -2696,6 +2756,9 @@ fn atomize_selected_edges(
     Ok(())
 }
 
+/// Insert a selected or scalar cut in descending order, preserving the existing
+/// representative on proved equality. Propagate undecided comparisons before mutating
+/// the sequence.
 fn insert_descending_parameter(
     values: &mut Vec<crate::Parameter>,
     candidate: crate::Parameter,
@@ -2714,6 +2777,11 @@ fn insert_descending_parameter(
     Ok(())
 }
 
+/// Transfer one retained face into the destination arena. Share surfaces by operand
+/// and source identity. Use a canonical plane only when the chart checks admit it.
+/// Reverse orientation and wire traversal together when requested. Return the unique
+/// incident edges and adjusted shell role, including the boundaryless case. Propagate
+/// certification or builder failures.
 #[allow(clippy::too_many_arguments)]
 fn copy_selected_face(
     model: &ArenaModel,
@@ -2824,6 +2892,8 @@ fn copy_selected_face(
     })
 }
 
+/// Find the validated owning shell and solid and compare the shell to the exterior.
+/// Reject a face without the required ownership chain.
 fn source_face_is_outer_boundary(model: &ArenaModel, face: FaceId) -> Result<bool, BooleanError> {
     let shell = model
         .shell_of_face(face)
@@ -2837,6 +2907,11 @@ fn source_face_is_outer_boundary(model: &ArenaModel, face: FaceId) -> Result<boo
     Ok(solid.outer() == shell)
 }
 
+/// Transfer oriented uses, reversing order for a reversed face and correcting
+/// direction for matched edges. Reproject eligible plane curves and derive angular or
+/// affine correspondence. Otherwise carry the source pcurve and compose its
+/// correspondence with the edge transfer. Preserve the validated wire simplicity
+/// claim. Discard staged output on error.
 #[allow(clippy::too_many_arguments)]
 fn copy_selected_wire(
     model: &ArenaModel,
@@ -2974,6 +3049,12 @@ fn copy_selected_wire(
     ))
 }
 
+/// Reuse prior transfers of the same source edge. Restrict scalar trims and retain
+/// selected domains on their original supports. In planar mode allow certified line
+/// images. For singly used edges search the other operand for a proved forward,
+/// reversed or affinely related trim. Return the composed parameter map or stage a
+/// new edge with exact endpoints. Failed constructions and required comparisons
+/// propagate.
 #[allow(clippy::too_many_arguments)]
 fn copy_or_match_selected_edge(
     model: &ArenaModel,
@@ -3175,6 +3256,9 @@ fn copy_or_match_selected_edge(
     Ok(mapped)
 }
 
+/// Require a common certified curve parameterization and equal lower and upper trim
+/// parameters. A comparison failure declines this shortcut and allows other matching
+/// proofs.
 fn curve_domains_certify_same_parameterization(
     first_curve: &Curve3,
     first_domain: &crate::ParameterRange,
@@ -3186,10 +3270,16 @@ fn curve_domains_certify_same_parameterization(
         && first_domain.end().compare(second_domain.end()) == Ok(Ordering::Equal)
 }
 
+/// Accept only a positive strict equality decision. A false return also covers
+/// undecided point comparisons and cannot prove separation.
 fn points_certifiably_equal(first: &Point3, second: &Point3) -> bool {
     point3_equal(first, second, crate::STRICT_PREDICATES).value() == Some(true)
 }
 
+/// Compare directed represented edge curves after optional reversal. Lines use both
+/// endpoints. For other curves prefer identical exact data, then allow equal-length
+/// circular charts with certified parameter translation. Unordered planar images
+/// remain separate. Propagate other comparison and reversal failures.
 fn exact_edge_curve_equal(
     candidate: &Curve3,
     existing: &Curve3,
@@ -3257,6 +3347,9 @@ fn exact_edge_curve_equal(
     })
 }
 
+/// Reuse the first staged vertex with proved point coincidence, including selected
+/// coordinates. Otherwise append the source point to the builder and lookup list.
+/// Propagate comparison or allocation-limit errors.
 fn copy_or_match_vertex(
     point: &crate::GeometricPoint3,
     builder: &mut ArenaModelBuilder,
@@ -9262,6 +9355,9 @@ mod tests {
         assert!(count >= 8);
     }
 
+    /// Compare each chart domain and materialized midpoint against the retained map.
+    /// Replay both surfaces at the spatial midpoint. These checks require represented
+    /// values and sample only the specified parameters.
     fn assert_surface_fragment_replays(
         fragment: &SurfaceIntersectionCurve,
         first_surface: &Surface,
@@ -9361,6 +9457,9 @@ mod tests {
         );
     }
 
+    /// Replace the unit box top with the same affine chart as a bilinear rational
+    /// Bézier or clamped NURBS surface. Return the committed model, solid and edited
+    /// face.
     fn unit_affine_tensor_cap(nurbs: bool) -> (ArenaModel, SolidId, FaceId) {
         let (source, solid) =
             crate::construction::cuboid(p(0, 0, 0), p(1, 1, 1)).expect("unit cuboid");
@@ -9623,6 +9722,8 @@ mod tests {
             .expect("graph partition result revalidates");
     }
 
+    /// Extrude a unit square with the supplied hole loops and replace the top plane
+    /// by its affine rational Bézier chart. Require the edited trims to validate.
     fn unit_affine_tensor_cap_with_holes(
         holes: &[Vec<crate::Point2>],
     ) -> (ArenaModel, SolidId, FaceId) {
@@ -9672,6 +9773,8 @@ mod tests {
         )
     }
 
+    /// Place a centered square hole of side 1/2 through the unit extrusion for
+    /// partial-coverage tests on a tensor face.
     fn unit_holed_affine_tensor_cap() -> (ArenaModel, SolidId, FaceId) {
         let quarter = (Real::one() / Real::from(4)).unwrap();
         let three_quarters = (Real::from(3) / Real::from(4)).unwrap();
@@ -10573,6 +10676,8 @@ mod tests {
         )
     }
 
+    /// Require at least one result solid and compare the sum of certified component
+    /// volumes with the integer expectation under the test oracle policy.
     fn assert_volume(result: ArenaBooleanResult, expected: i32) {
         let (model, solids) = match result {
             ArenaBooleanResult::Solid { model, solid } => (model, vec![solid]),
@@ -10633,6 +10738,97 @@ mod tests {
             graph.intersections()[0].trim(),
             FacePairTrim::PointContact(_)
         ));
+    }
+
+    /// Reassemble a latitude from two halves in the sphere chart. The
+    /// midpoint alone cannot distinguish t from τ − t. At π/2 their
+    /// images have opposite y coordinates. A planar projection also has
+    /// equal v at each half's endpoints without being a latitude line.
+    #[test]
+    fn joined_latitude_preserves_the_sphere_longitude() {
+        use crate::Vector3;
+        let sphere = Surface::sphere(
+            p(0, 0, 0),
+            Vector3::x(),
+            -Vector3::y(),
+            -Vector3::z(),
+            2.into(),
+        )
+        .unwrap();
+        let other = Surface::sphere(
+            p(0, 0, 2),
+            Vector3::x(),
+            Vector3::y(),
+            Vector3::z(),
+            2.into(),
+        )
+        .unwrap();
+        let plane = Surface::plane(p(0, 0, 1), Vector3::x(), Vector3::y()).unwrap();
+        for source in [&other, &plane] {
+            let SurfaceSurfaceIntersection::Curve(trace) =
+                source.intersect_surface(&sphere).unwrap()
+            else {
+                panic!("expected an axial latitude");
+            };
+            let operand = SurfaceIntersectionOperand::Second;
+            let shifted = trace
+                .translated_iso_pcurve(operand, &Real::tau(), &Real::zero())
+                .unwrap();
+            let mismatched = [
+                trace.subcurve(&Real::zero(), &Real::pi()).unwrap(),
+                shifted.subcurve(&Real::pi(), &Real::tau()).unwrap(),
+            ];
+            assert!(
+                SurfaceIntersectionCurve::joined_latitude(
+                    trace.curve().clone(),
+                    &mismatched,
+                    operand
+                )
+                .unwrap()
+                .is_none()
+            );
+            for trace in [trace.as_ref(), &shifted] {
+                let pieces = vec![
+                    trace.subcurve(&Real::pi(), &Real::tau()).unwrap(),
+                    trace
+                        .subcurve(&Real::zero(), &Real::pi())
+                        .unwrap()
+                        .reversed()
+                        .unwrap(),
+                ];
+                let joined =
+                    coalesce_circle_traces(&sphere, pieces, SurfaceIntersectionOperand::Second)
+                        .unwrap();
+                let [circle] = joined.as_slice() else {
+                    panic!("expected a full turn")
+                };
+                assert!(!circle.first_pcurve().is_available());
+                assert!(!circle.has_image_certificate(SurfaceIntersectionOperand::First));
+                assert!(circle.has_image_certificate(SurfaceIntersectionOperand::Second));
+                for t in [
+                    Real::zero(),
+                    (Real::pi() / Real::from(2)).unwrap(),
+                    Real::pi(),
+                    Real::tau(),
+                ] {
+                    let parameter = t.clone().into();
+                    let uv = circle.second_pcurve().point_at(&parameter).unwrap();
+                    assert_eq!(uv, trace.second_pcurve().point_at(&parameter).unwrap());
+                    let expected = trace.curve().evaluate_real(&t).unwrap();
+                    assert!(
+                        points_exactly_equal(&circle.curve().evaluate_real(&t).unwrap(), &expected)
+                            .unwrap()
+                    );
+                    let actual = sphere
+                        .evaluate_real(&crate::geometry::represented_test_surface_parameter(uv))
+                        .unwrap();
+                    assert_eq!(
+                        point3_equal(&actual, &expected, crate::STRICT_PREDICATES).value(),
+                        Some(true)
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -16860,6 +17056,8 @@ mod tests {
         );
     }
 
+    /// Require four quarter circles at each cap contact, checking center, radius,
+    /// sweep and materialization in both charts for the cylinder and cone fixture.
     fn assert_coaxial_cap_boundary_traces(
         graph: &ArenaSolidIntersectionGraph,
         cylinder: &ArenaModel,
@@ -17556,6 +17754,8 @@ mod tests {
         }
     }
 
+    /// Sum all certified component volumes for test comparisons, taking the empty
+    /// result to have zero volume.
     fn result_volume(result: ArenaBooleanResult) -> Real {
         match result {
             ArenaBooleanResult::Empty => Real::zero(),

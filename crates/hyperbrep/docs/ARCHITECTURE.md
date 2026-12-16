@@ -669,6 +669,18 @@ and outward planar-cap normal. Volume integrates the exact cross-section
 `pi*(r²-h²)` over the retained axial interval, and classification combines
 that interval with the radial sphere predicate.
 
+To partition a sphere with several sectors of one latitude, first
+establish complete angular coverage in a common spatial frame. The
+edited face must carry a certified chart `(u,v) = (a t + b, c)` on
+each piece with the same three coefficients. The new trace retains
+that map over the full turn. At `t = π` both `u = t` and `u = 2π − t`
+give the same point. At `t = π/2` the images lie on opposite sides
+of the axis. Equal endpoint latitudes alone also occur on a projected
+semicircle in a plane. They cannot certify a constant coordinate.
+Opposite faces can differ between sectors. Their original charts
+and contacts stay on the graph. The joined trace certifies only the
+edited operand.
+
 Line/arc revolution certificates project every authored meridian carrier into
 one exact positive-radius radial/axial contour. Circular meridians are checked
 as complete rotated parameterizations, not endpoint samples. Hypercurve owns

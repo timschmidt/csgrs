@@ -422,31 +422,44 @@ impl SolidIntersectionGraph {
                 data,
             })
     }
-    /// Partitions first-operand planar faces by retained curves.
+    /// Partition the first operand's planes using available straight cuts
+    /// and coplanar edge supports. This diagnostic pass skips nonplanes
+    /// and unresolved trims. Unusable coincident cuts or failed edits
+    /// can still return an error. Use [full partitioning](Self::partition_first_faces)
+    /// before relying on a complete set of face fragments.
     pub fn partition_first_planar_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_first_planar_faces()
             .map(|parts| PartitionedModel::from_parts(&self.first, parts))
     }
-    /// Partitions second-operand planar faces by retained curves.
+    /// Apply the [planar diagnostic pass](Self::partition_first_planar_faces)
+    /// to the second operand, with the same omissions and failure conditions.
     pub fn partition_second_planar_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_second_planar_faces()
             .map(|parts| PartitionedModel::from_parts(&self.second, parts))
     }
-    /// Partitions first-operand faces by all transferable retained curves.
+    /// Partition the first operand using straight cuts and retained surface
+    /// charts. Unresolved trims, unsupported carriers and missing required
+    /// charts block the operation. Joined spherical latitudes preserve
+    /// the edited face's longitude map. Original fragments and opposite
+    /// charts remain available through [the graph](Self::intersections).
     pub fn partition_first_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_first_faces()
             .map(|parts| PartitionedModel::from_parts(&self.first, parts))
     }
-    /// Partitions second-operand faces by all transferable retained curves.
+    /// Apply [full partitioning](Self::partition_first_faces) to the
+    /// second operand using its charts, with the same failure conditions.
     pub fn partition_second_faces(&self) -> Result<PartitionedModel, BooleanError> {
         self.inner
             .partition_second_faces()
             .map(|parts| PartitionedModel::from_parts(&self.second, parts))
     }
-    /// Partitions and classifies every first-operand fragment.
+    /// Partition and classify first-operand faces against the second solid.
+    /// A finite search for an interior witness can fail even for a valid
+    /// face. Inspect [boundary actions](FaceSelectionAction::BoundaryNeedsResolution)
+    /// before treating a selection as a resolved result.
     pub fn select_first_faces(
         &self,
         operation: BooleanOperation,
@@ -455,7 +468,8 @@ impl SolidIntersectionGraph {
             .select_first_faces(operation)
             .map(|data| FaceSelection::from_parts(&self.first, data))
     }
-    /// Partitions and classifies every second-operand fragment.
+    /// Classify the second operand as in [first-face selection](Self::select_first_faces).
+    /// For difference an inside fragment from this operand must be reversed.
     pub fn select_second_faces(
         &self,
         operation: BooleanOperation,
@@ -464,7 +478,10 @@ impl SolidIntersectionGraph {
             .select_second_faces(operation)
             .map(|data| FaceSelection::from_parts(&self.second, data))
     }
-    /// Stitches selected boundaries into validated volume bodies.
+    /// Select both operands, split shared edges at retained visits and
+    /// assemble validated solids, possibly empty. Unresolved ownership,
+    /// failed transfers or uncertified shell nesting block publication.
+    /// All edits use staged revisions and leave the graph intact.
     pub fn stitch_selected_faces(
         &self,
         operation: BooleanOperation,

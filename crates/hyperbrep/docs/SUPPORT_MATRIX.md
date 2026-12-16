@@ -847,7 +847,10 @@ or carrier disjointness; unsupported carrier pairs and supported relations with
 their trim evidence remain explicit. Each `FacePairTrim::SurfaceCurveFragments`
 entry retains a spatial `Curve3` with a shared parameter domain for its
 available pcurves. A spherical circle clipped on a plane can lack a
-sphere chart. Materialization then fails with `UnsupportedIntersection`. Exact
+sphere chart. Check `SurfaceIntersectionPcurve::is_available` separately
+for each operand. Materializing an absent chart fails with
+`UnsupportedIntersection`. A present chart can still lack a single
+native representation. Exact
 affine composition reconciles unit-domain rational Bézier fragments with
 native-domain NURBS fragments.
 Authored-axis transverse plane/revolution intersections instead solve the
@@ -883,10 +886,13 @@ native cylinder patches and exactly coalesces adjacent common-support
 fragments before partitioning the boundaryless sphere; both partitioned
 operands retain certified volume and byte-identical persistence.
 Coaxial sphere/cone intersections solve one exact quadratic in the cone's
-native nonnegative slant parameter. Matching authored frames retain
-constant-latitude sphere pcurves and constant-slant cone pcurves; a bounded
-frustum therefore clips one complete carrier into four exact quarter-circle
-fragments without inverse fitting. A sphere passing through the apex can
+native nonnegative slant parameter. Matching frames and frames that
+preserve the zero ray while reversing the other two axes retain sphere
+latitude and cone slant pcurves. A four-sector frustum can clip a circle
+to four quarters. Joining for sphere partition requires a full turn
+with one certified longitude law, including its sign and offset.
+[Native replay](../../../docs/research/rustdoc-audit.md#hyperbrep-face-charts-16-december-2026)
+checks the reversed frame in both operand orders. A sphere passing through the apex can
 produce both an isolated apex point and a positive-radius circle.
 `SurfaceSurfaceIntersection::Components` keeps the apex and either a
 circle with its two charts or a spatial circle without them, depending

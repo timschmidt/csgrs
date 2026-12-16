@@ -36,7 +36,12 @@ mod ids;
 mod measure;
 mod model;
 mod profile;
-pub(crate) use profile::{NativeLoopCheck, check_native_loop, positive_radius};
+/// Distinguish rejected loop contacts from an incomplete simplicity proof.
+pub(crate) use profile::NativeLoopCheck;
+/// Check supported profile fragments before admitting a closed loop.
+pub(crate) use profile::check_native_loop;
+/// Require a revolution profile to stay strictly clear of the axis.
+pub(crate) use profile::positive_radius;
 mod query;
 mod records;
 mod transfer;
@@ -44,13 +49,21 @@ mod transform;
 mod validation;
 mod wire_geometry;
 
-pub(crate) use crate::geometry::{certified_straight_sweep_image, certified_sweep_progress};
+/// Allow isolated stationary parameters on a proved straight sweep.
+pub(crate) use crate::geometry::certified_straight_sweep_image;
+/// Require strict transverse progress across the swept section planes.
+pub(crate) use crate::geometry::certified_sweep_progress;
+/// Use angular sweep for circular arcs whose pcurve parameter is nonlinear in the edge angle.
 pub use correspondence::ParameterCorrespondence;
 pub use edit::*;
 pub use error::*;
+/// Compare complete circle maps including their phase and direction.
+pub(crate) use helpers::circle_data_parameterizations_equal;
+/// Order supported trace definitions for deterministic editing.
+pub(crate) use helpers::compare_curve3_exact_data;
 use helpers::*;
-pub(crate) use helpers::{circle_data_parameterizations_equal, compare_curve3_exact_data};
 pub use ids::*;
+/// Keep construction keys bound to the builder that issued them.
 pub(crate) use model::ConstructionScope;
 use records::FaceBoundary;
 pub use records::*;

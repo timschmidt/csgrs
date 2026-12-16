@@ -46122,12 +46122,97 @@ Local evidence branch `rustdoc-hyperbrep-boolean-products-20261216` at
 `1c5665a4687cea8dfec6508cb55928943dbd1a21` retains 64 files (503,375 bytes).
 Verified digest `da9e0cf099abe7efd8b8534bbfd5755957ebf9f3fd6d0e315e33672a2caaa0ba`.
 
+## HyperBREP face charts (16 December 2026)
+
+Checked P6, P15, P17–P20, P30 and P35–P37 on `aa2db30c2`.
+Three [regressions](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
+cover caller access, exact longitude transport and native validation.
+See the [cost record](feature-tradeoffs.md#hyperbrep-face-charts-16-december-2026)
+for the completed cases and existing kernel receipts.
+
+### Partition and stitching
+
+Reviewed `crates/hyperbrep/src/boolean_kernel.rs` from planar and
+surface partition through vertex matching. This includes trace coverage,
+support extension, duplicate proofs, witness proposals and classification,
+coincident ownership, selected-edge subdivision, parameter transport,
+oriented wire reconstruction and cavity assignment. Checked the related
+public wrappers in `crates/hyperbrep/src/ownership/boolean.rs`. A planar
+diagnostic pass can skip unresolved trims. Full selection needs a usable
+partition and can still fail to find an interior witness. Its finite grid
+does not establish emptiness. Endpoint or midpoint agreement cannot
+justify a complete chart transfer.
+
+Reviewed the affected circle calls in `crates/hyperbrep/src/boolean_kernel/seam_tests.rs`.
+Preserved all gap, coverage and complementary arc expectations. The first
+build exposed seven calls missing the operand selector. Reviewed pcurve
+construction, reversal, affine restriction and certification in
+`crates/hyperbrep/src/geometry.rs` and `crates/hyperbrep/src/geometry/pcurve.rs`.
+The old join compared endpoint latitudes then set both longitudes to
+the spatial angle. On two mirrored spheres it replaced 2π by zero at
+the seam. At π/2 the wrong sign also changes the spatial point. Require
+one certified affine map across the edited face. Test the quarter turn,
+a reversed piece, a whole-turn translation, incompatible lifts and a
+plane whose arc endpoints share a coordinate. A joined split does not
+claim an opposite chart across several source faces.
+
+The public client in `crates/hyperbrep/tests/face_charts.rs` failed to
+compile because the recommended `is_available` method was private.
+Expose that query and check a clipped box/sphere relation in both orders.
+The other case compiled separately against the parent. The sphere of
+radius 3 centered at height 4 meets a frustum of radius `4 − z` on
+`0 ≤ z ≤ 2`. Its latitude is at `z = 4 − 3/√2`. The live partition
+succeeded but native validation returned `EdgeUseSupportMismatch`.
+Both orders now validate with two faces, volume 36π, correct axial
+locations and byte-identical reserialization. No archive schema change.
+
+### Documentation inventory
+
+Reviewed the topology tests and fixtures in `crates/hyperbrep/src/topology/tests.rs`.
+They exercise error chains, exact and invalid edge images, validation,
+measurements and replay. Checked the exports in `crates/hyperbrep/src/lib.rs`
+and `crates/hyperbrep/src/topology/mod.rs` against their definitions
+and consumers. Splitting grouped bindings exposed a duplicate rendered
+introduction on `ParameterCorrespondence`. Corrected it and repeated
+both HTML checks.
+
+All-feature private and hidden Rustdoc JSON had 4,970 documented named
+items of 4,970, up from 4,928, and 5,122 of 5,122 under test configuration,
+up from 5,064 of 5,121. These counts exclude imports, impl records,
+associated types and generated derives. Separate role checks found no
+remaining gaps among the 59 previously undocumented named re-exports.
+The role inventory still flags 841 derived trait members. Native and
+WASI expansions agreed on 343 documented test functions of 425, up
+from 329 of 424 on the native parent. The scanner accounts for the
+multiline panic attribute on the model receiver test. The new integration
+target passed private HTML, JSON and both expanded function checks on
+each platform. These inventories do not count as complete source review.
+
+### Verification
+
+All-feature release checks passed 425 unit tests and 90 integration
+tests across eleven targets, 28 I/O tests, ten doctests and all 66
+kernel benchmark checksum comparisons. Passed 27 tests without defaults.
+WASI passed 37 unit and 28 integration tests under Node. Repeated the
+native library, chart tests, doctests, warning-denied public and private
+docs, HTML checks, workspace formatting, Clippy on library, tests and
+kernel and coplanar benches, and WASI test compilation with the export
+updates. The WASI client also passed before the final introduction edit.
+Verbose builds reported dependency warnings. Full workflow verification
+was waived.
+
+Local evidence branch `rustdoc-hyperbrep-face-charts-20261216` at
+`20f56c806fc5bf09d94a74fcfa7fc57a76ab290b` retains 76 files (660,176 bytes).
+Verified digest `b445ac6207cba8f788318080fb6c47da2ee2cafb990c855799a4e66adb396883`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
-The named library inventory has 42 gaps in `boolean_kernel.rs` from
-face partition through selection and stitching. With tests there are
-49 there and eight in `topology/tests.rs`. Check collapsed angular
+Review the 82 undocumented expanded tests in `boolean_kernel.rs`,
+starting with the selected tensor trims. Check private and generated
+bindings separately from the named item inventory. Exercise interior
+witness search on thin annular faces and verify boundary proposals
+on curves with nonunit parameter intervals. Check collapsed angular
 fibers at poles and apices against trims excluding the canonical seam.
 Review incidence proofs for nearest represented parameters and
 extrusion generator inversion away from the profile plane.
