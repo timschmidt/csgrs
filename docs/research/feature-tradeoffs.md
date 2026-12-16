@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC stackup and via checks (16 December 2026)
+
+Keep the [readiness corrections](rustdoc-audit.md#hyperdrc-stackup-and-via-checks-16-december-2026).
+Required capability comparisons now pass through the fallible scalar
+gateway. Class selection retains definite matches and tracks incomplete
+groups so other checks can still report findings. The extra membership
+state depends on the number of affected class and net combinations.
+
+A Linux development probe compared `cf8890bcb` with the retained patch on
+a Xeon E5-2680 v2. Each call checked four copper and three dielectric
+layers against `prototype-fab` without board input. Both versions returned
+the same six ordered warnings. The timed loop checked and dropped them.
+
+| Measurement | Parent | Retained |
+| --- | ---: | ---: |
+| Median ms per 100 reports | 39.477 | 43.192 |
+| New allocations / reallocations per report | 240 / 7 | 240 / 14 |
+| Requested bytes including growth | 12,112 | 12,090 |
+| Peak / held / after drop, bytes above baseline | 6,366 / 4,542 / 1,440 | 6,366 / 4,542 / 1,440 |
+| Maximum process RSS, KiB | 12,584 | 12,584 |
+| Development probe executable, bytes | 10,837,792 | 10,887,800 |
+
+The median rose 9.4% over seven alternating pairs after one warmup
+pair. The heap sample used a separate single call. RSS may include
+launcher costs. This probe excludes board grouping, via geometry and
+release binaries. Revisit diagnostic formatting and repeated limit checks
+when profiling larger stacks. Preserve the denial and retry cases.
+
 ### HyperDRC net rules and impedance (16 December 2026)
 
 Keep iterative net-class expansion and the

@@ -16,17 +16,26 @@ pub(super) fn matching_class_indexes_for_feature(
     net_classes: &[NetClassConfig],
     feature: &CopperFeature,
 ) -> Result<Vec<usize>, crate::PcbGeometryUncertainty> {
-    let Some(net) = feature.net.as_deref() else {
-        return Ok(Vec::new());
-    };
+    class_memberships(net_classes, feature)
+        .filter_map(|(index, selection)| selection.map(|hit| hit.then_some(index)).transpose())
+        .collect()
+}
 
-    let mut indexes = Vec::new();
-    for (index, class) in net_classes.iter().enumerate() {
-        if class_matches_net(class, net) && class_matches_feature_region(class, feature)? {
-            indexes.push(index);
-        }
-    }
-    Ok(indexes)
+/// Evaluate the windows of each name-matched class in declaration order.
+/// Keep the class index on refusal so independent classes can still be
+/// checked. A consumer aggregating across matches must invalidate every
+/// result that depends on an undecided membership.
+pub(super) fn class_memberships<'a>(
+    net_classes: &'a [NetClassConfig],
+    feature: &'a CopperFeature,
+) -> impl Iterator<Item = (usize, Result<bool, crate::PcbGeometryUncertainty>)> + 'a {
+    feature.net.as_deref().into_iter().flat_map(move |net| {
+        net_classes
+            .iter()
+            .enumerate()
+            .filter(move |(_, class)| class_matches_net(class, net))
+            .map(move |(index, class)| (index, class_matches_feature_region(class, feature)))
+    })
 }
 
 /// Visit all windows, including those without matching features. Missing or
@@ -76,7 +85,7 @@ pub(super) fn net_class_region_diagnostics(net_classes: &[NetClassConfig]) -> Ve
 }
 
 /// Match any literal or pattern selector case-sensitively. Empty lists select no net.
-fn class_matches_net(class: &NetClassConfig, net: &str) -> bool {
+pub(super) fn class_matches_net(class: &NetClassConfig, net: &str) -> bool {
     class.nets.iter().any(|candidate| candidate == net)
         || class
             .net_patterns

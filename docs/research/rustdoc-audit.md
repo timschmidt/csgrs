@@ -47317,6 +47317,62 @@ Local evidence branch `rustdoc-net-impedance-20261216` at
 274,636 bytes, manifest digest
 `cec89b09eafdc979e69da1ef0b3257058e5f719ca281a708cdf0297858fe65e8`. See the [inheritance measurements](feature-tradeoffs.md#hyperdrc-net-rules-and-impedance-16-december-2026).
 
+## HyperDRC stackup and via checks (16 December 2026)
+
+Reviewed the following files through the changes based on `cf8890bcb`,
+including private helpers, the threshold macro and embedded tests.
+
+- `crates/hyperdrc/src/checks/constraints.rs`
+- `crates/hyperdrc/src/checks/constraints/stackup.rs`
+- `crates/hyperdrc/src/checks/net_scope.rs`
+
+Partial review of crates/hyperdrc/src/checks/README.md covered the file
+map, stackup and net constraints, including impedance model boundaries.
+P6, P8, P9, P19 and P30 apply to scalar decisions, feature selection
+and the reporting boundary. P35–P37 govern regression and cost evidence.
+
+The parent passed 56 focused tests. Its Boolean gateway audit rejected
+a set union used for reporting pair layers. All callers now share the
+existing reviewed layer expression. The audit rule is unchanged. Eight
+new failures covered controlled Dk and Df signs, hard and conditional
+thresholds, budget denial and retry, center identity, independent via
+measurements and clearance anchors. Three further failures covered
+overlapping classes, incomplete pairs and failed marker projection.
+A twelfth test preserves the case where no via diameter policy applies.
+
+Stackup checks now reuse the configured capability type and identify
+undecided comparisons by field and, where applicable, layer. Matching
+requires both coordinates to agree. One unequal coordinate rules out
+a candidate even if the other is unknown. A refused land measurement
+cannot erase a matched drill warning. An uncertain class selection
+blocks dependent totals and pair comparisons. Definite memberships
+remain usable for independent checks. Choosing the strongest clearance
+still requires complete selection. A failed marker blocks its own
+finding without losing unrelated results.
+
+On the parent, `constraints.rs` had documentation on 62/99 library
+declarations, 64/108 in test mode and 12/42 expanded tests. The final
+all-feature inventories for the files above, in order, found 72/72,
+26/26 and 16/16 library declarations, 82/82, 26/26 and 18/18 in test
+mode, and 60/60 expanded tests across the three. Each mode counted
+14 derived members separately. The whole HyperDRC inventory still has
+gaps, including 1,508/2,074 documented expanded tests.
+
+Formatting, HyperDRC all-feature library and test Clippy, public and
+private Rustdoc with warnings denied, rendered page checks and three
+doctests passed. So did 79 focused tests, 99 related library tests,
+95 integration tests and the Hypercircuit controlled impedance workflow.
+The CLI preserved ordered JSON violations across 14 fabrication profile
+inputs, two via policies and two differential spacing cases. These are
+focused checks under the session waiver. See the
+[measured costs](feature-tradeoffs.md#hyperdrc-stackup-and-via-checks-16-december-2026).
+
+Local evidence branch `rustdoc-stackup-vias-20261216` at
+`eb54ca39b6f6cd5b321cd316af765738d66061f3` retains `docs/evidence/2026-12-16-stackup-vias`
+(41 files, 414,541 bytes, digest
+`4e3c947a3cef841d8f6f63968057acecbb8cf0005d50e2198a888ead9a7438d5`). The record includes independent parent patches,
+the retained code patch, commands, probes and logs.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47374,10 +47430,8 @@ Check malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
-unrecognized artwork. Trace via
-geometry, stackup process and fabrication limit comparisons and the separate board
-pair suffix parser. Check retention of independent findings on via refusal,
-clearance anchor denial and unresolved class selection. Review duplicate
+unrecognized artwork. Check the separate board pair suffix parser.
+Review duplicate
 and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

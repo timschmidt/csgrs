@@ -49,9 +49,9 @@ signoff. They should be deterministic, explainable, and conservative:
   power-converter EMC geometry checks.
 - [`thermal.rs`](thermal.rs) contains thermal relief, thermal via, thermal pad,
   hot copper spacing, and mechanical thermal keepout checks.
-- [`constraints.rs`](constraints.rs) contains config-driven stackup and
-  net-class checks that compare parsed KiCad copper against explicit project
-  constraints.
+- [`constraints.rs`](constraints.rs) checks selected KiCad copper against
+  net classes. [`constraints/stackup.rs`](constraints/stackup.rs) checks
+  layer declarations, process metadata and fabrication limits.
 - [`impedance.rs`](impedance.rs) contains first-pass single-ended and equal-width
   edge-coupled outer-layer microstrip and centered stripline estimates used by
   config-driven impedance-readiness checks.
@@ -690,10 +690,8 @@ or general exact outline-distance classifier and the same drill broad phase.
 
 ## Constraint Checks
 
-[`constraints.rs`](constraints.rs) owns config-driven checks:
-
-- `stackup-readiness`
-- `net-constraint-readiness`
+The configuration supplies two independent checks, `stackup-readiness`
+and `net-constraint-readiness`.
 
 `stackup-readiness` compares the optional JSON `stackup` section against parsed
 KiCad copper layers. It reports declared layer-count mismatches, listed copper
@@ -709,6 +707,11 @@ thickness, copper layer count, copper weight, and dielectric thickness against
 hard limits, preferred service limits, and cost-escalation review thresholds.
 Controlled-impedance stackups also require laminate dielectric constant and loss
 tangent metadata, and custom capability ranges can validate Dk, Df, and Tg.
+A controlled stack requires positive Dk and nonnegative Df. A service
+limit allows equality. A preference or cost warning requires a strict
+excursion and evidence that the service bound on that side permits it.
+An undecided scalar comparison produces `geometry-uncertainty`, identifying
+the affected field and layer when applicable.
 
 `differential-pair-width-readiness` reports inferred differential segments below
 the width review threshold and compares the two side minima. Width means
@@ -812,24 +815,41 @@ pair layer agreement, pair spacing bounds, approximate parsed copper length,
 approximate pair skew, reference-plane intent, and impedance-control handoff
 metadata. Missing parents, duplicate class names, inheritance cycles, and
 conflicting inherited parent defaults are reported as non-fatal readiness
-warnings. Configured clearance and voltage-clearance rules sweep native
+warnings. A parent link within a cycle supplies no defaults. A member
+can still import defaults from a parent outside the cycle.
+
+An unresolved anchor window blocks the dependent class and net totals
+or pair comparison. Other classes remain eligible. The first selected
+same-net via at a plated drill's exact center supplies the land. An
+undecided earlier match blocks association. A refused land measurement
+leaves the matched drill diameter independently checkable. Failed marker
+projection blocks that finding and leaves other findings in the report.
+
+Configured clearance and voltage-clearance rules sweep native
 bounds before measuring same-layer boundary distances. Differential-pair
 spacing indexes the opposite side and uses the nearest same-layer gap for
 the upper limit. A conservative search radius can exceed the governing
 limit. A required comparison that remains undecided produces uncertainty.
-The impedance
-check is deliberately a readiness gate: it verifies stackup/reference metadata
-exists when a class asks for impedance control, reports missing or invalid
-`target_impedance_ohms` and `impedance_tolerance_ohms`, and estimates
-single-ended outer-layer microstrip impedance when the stackup has a positive
-laminate Dk plus an adjacent copper reference separated by configured
-dielectric/core/prepreg thickness. It also estimates centered single-ended
-stripline when the trace layer has adjacent copper references above and below
-with symmetric dielectric spacing. Declared differential classes use exact
-parsed edge gap plus equal member width with the Lattice HB1011/TI SLLA311
-edge-coupling screens for those same two stackup forms. Unequal-width,
-asymmetric, coplanar, mask/thickness/roughness/frequency-dependent, or
-underdefined geometries are reported as unsupported rather than guessed.
+
+For controlled nets, supply positive `target_impedance_ohms` and
+`impedance_tolerance_ohms` values. The latter is an absolute tolerance.
+The estimate requires `impedance_controlled=true`, a unique signal copper
+name after trimming, a positive laminate Dk and intervening dielectric
+thicknesses. The outer microstrip model assumes the adjacent copper entry
+is the reference. For a centered stripline the two trace-to-plane heights
+must differ by at most 10% of their mean.
+
+The coupled screen uses the nearest negative segment on the positive
+segment's layer. It uses the mean of the two shorter envelope spans if
+their difference is at most `0.000001 × larger span + 0.000000001` mm.
+A diagonal trace can have a larger envelope span than its physical width.
+The Lattice HB1011 and TI SLLA311 coupling screens use width and gap
+ratios from 0.1 through 10 relative to trace-to-plane height, with Dk
+from 1 through 18. Outside these ranges the check warns that the model
+does not apply. The models assume zero conductor thickness and omit mask, roughness and
+frequency effects. Passing the screen does not certify plane coverage or
+electrical performance.
+
 Length and skew checks sum the longest exterior endpoint chord per segment,
 using the longer axis-aligned span if no line or arc view is available.
 This can differ from routed length. A skew limit on either role includes

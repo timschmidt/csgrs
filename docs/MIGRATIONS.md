@@ -5,6 +5,24 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC stackup and via checks (2026-12-16)
+
+The check names and configuration keys are unchanged. Review saved
+reports and waivers for these changes when a decision is unavailable.
+
+- Treat `geometry-uncertainty` as a blocker. Check the named fabrication
+  field and layer, or the affected net and feature. Retry with sufficient
+  resources after a budget denial. A preferred or cost warning requires
+  evidence that the hard limit on that side permits the value.
+- Check both land and drill findings. The first selected same-net via
+  at the exact drill center supplies the land. An earlier candidate with
+  unresolved center equality can prevent association. After association,
+  a failed land measurement leaves the drill policy in force.
+- Resolve ambiguous class windows before relying on counts, lengths or
+  pair checks. Reports can now include findings for other classes and
+  features alongside an uncertainty. A failed marker projection can
+  suppress the affected finding while independent findings remain visible.
+
 ## HyperDRC net rules and impedance (2026-12-16)
 
 Check stored baselines and message-based waivers for cycles and target
