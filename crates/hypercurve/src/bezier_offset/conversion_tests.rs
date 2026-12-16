@@ -61627,4 +61627,7 @@ fn coincident_diameter_fallback_keeps_resource_refusals() {
     }
 }
 
+/// Selected circle contact and frame regressions.
+mod cusp_contact;
+
 mod lazy_endpoint;

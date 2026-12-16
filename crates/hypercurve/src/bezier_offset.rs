@@ -8652,6 +8652,18 @@ impl BezierAlgebraicChordParameter2 {
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
         use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
         decided!(decided_after_work(()), Ok);
+        // A certified interior tag describes a position on this finite
+        // chart. It still depends on the selected point and its construction.
+        for cut in [self, other] {
+            decided!(policy.consume_retained_policy(cut.chord().policy()), Ok);
+            if matches!(
+                cut.point().0,
+                CurvePointData2::AlgebraicCuspChord(_)
+                    | CurvePointData2::AlgebraicCuspChordDerived(_)
+            ) {
+                decided!(cut.point().validate_image(policy)?, Ok);
+            }
+        }
         if let (
             BezierAlgebraicChordParameterStorage2::Endpoint {
                 chord: first,
@@ -11956,6 +11968,8 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
         &endpoint.0,
         CurvePointData2::AlgebraicChordPair(_)
             | CurvePointData2::AlgebraicChordParallel(_)
+            | CurvePointData2::AlgebraicCuspChord(_)
+            | CurvePointData2::AlgebraicCuspChordDerived(_)
             | CurvePointData2::Endpoint(_)
     ) {
         match endpoint.validate_image(policy) {

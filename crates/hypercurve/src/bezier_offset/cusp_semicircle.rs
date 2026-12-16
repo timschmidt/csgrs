@@ -151,6 +151,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Self>>> {
         anchor.validate_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(policy.consume_retained_policy(anchor.policy()), Ok);
+        decided!(center.validate_image(policy)?, Ok);
         match real_sign(&radial_distance, policy) {
             Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
             Some(RealSign::Positive | RealSign::Negative) => {}

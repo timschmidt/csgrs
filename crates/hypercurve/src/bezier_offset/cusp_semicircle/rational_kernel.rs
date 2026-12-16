@@ -1018,7 +1018,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "a recursive rational-circle component retained analytic target speed".into(),
             ));
         }
-        if let Some(frame) = self.exact_point_component_frame(policy)? {
+        if let Some(frame) = decided!(self.exact_point_component_frame(policy)?, Ok) {
             #[cfg(feature = "dispatch-trace")]
             {
                 hyperreal::dispatch_trace::record(
@@ -1603,7 +1603,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 // Its exact frame removes the squared source-speed equation,
                 // including a possibly vanishing conjugate factor, and reuses
                 // the common finite-contact/overlap replay authority.
-                let Some(frame) = self.exact_point_component_frame(policy)? else {
+                let Some(frame) = decided!(self.exact_point_component_frame(policy)?, Ok) else {
                     return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
                 };
                 return self.represented_rational_intersections_internal(
@@ -3868,7 +3868,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                     {
                         Classification::Decided(system) => system,
                         Classification::Uncertain(UncertaintyReason::Unsupported) => {
-                            if let Some(frame) = self.exact_point_component_frame(policy)? {
+                            if let Some(frame) =
+                                decided!(self.exact_point_component_frame(policy)?, Ok)
+                            {
                                 return self.represented_rational_intersections_internal(
                                     other,
                                     range,

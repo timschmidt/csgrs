@@ -59,6 +59,12 @@ impl CurvePoint2 {
                 CurvePointData2::Endpoint(endpoint) => {
                     return endpoint.fragment.validate_endpoint(endpoint.start, policy);
                 }
+                CurvePointData2::AlgebraicCuspChord(contact) => {
+                    return Ok(contact.consume_policy(policy));
+                }
+                CurvePointData2::AlgebraicCuspChordDerived(image) => {
+                    return Ok(image.consume_policy(policy));
+                }
                 CurvePointData2::AlgebraicChordPair(pair) => return Ok(pair.consume_policy(policy)),
                 CurvePointData2::AlgebraicChordParallel(displaced) => {
                     decided!(displaced.consume_policy(policy), Ok);
@@ -206,15 +212,14 @@ pub(crate) enum CurvePointData2 {
         /// Nonparallel supports and the retained crossing evidence.
         crate::BezierAlgebraicChordPairPoint2,
     ),
-    /// A selected algebraic-circle contact with a certified axis-aligned
-    /// retained chord.  Both selected fields and the square-root branch remain
-    /// exact until a terminal predicate policy permits approximation.
+    /// A selected circle contact retaining its chord, chart and branch.
+    /// Even identity queries must account for the construction receipt.
     AlgebraicCuspChord(
         /// Shared selected-circle parameter and chord contact evidence.
         crate::BezierAlgebraicCuspChordPoint2,
     ),
-    /// An exact affine derivative of a retained selected-circle/axis-chord
-    /// contact, such as one endpoint of an axis-aligned parallel.
+    /// A radial, rotated or translated image of a retained circle contact.
+    /// Its source selection remains a dependency of the image.
     AlgebraicCuspChordDerived(
         /// Retained construction based on the selected contact.
         crate::BezierAlgebraicCuspChordDerivedPoint2,

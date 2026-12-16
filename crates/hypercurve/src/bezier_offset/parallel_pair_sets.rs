@@ -708,7 +708,7 @@ impl BezierParallelIntersectionSet2 {
 /// Combines equality on two axes in source order. A mismatch rules out the
 /// pair even if ordinary equality on the other axis is undecided. A denied
 /// comparison stops the scan, including when a scalar fallback lost its reason.
-fn parameter_pair_equality(
+pub(super) fn parameter_pair_equality(
     first: Classification<bool>,
     second: impl FnOnce() -> CurveResult<Classification<bool>>,
 ) -> CurveResult<Classification<bool>> {

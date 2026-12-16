@@ -1290,6 +1290,15 @@ pub(crate) fn classify_with_work<T>(
     classification_after_work(classify())
 }
 
+/// Check shared work on entry and publication for a fallible predicate.
+/// Keep invalid-input errors distinct from a blocked classification.
+pub(crate) fn classify_result_with_work<T, E>(
+    classify: impl FnOnce() -> Result<Classification<T>, E>,
+) -> Result<Classification<T>, E> {
+    decided!(decided_after_work(()), Ok);
+    classify().map(classification_after_work)
+}
+
 /// Publish a value from a non-classifying proof only while its shared work scope
 /// permits completion. This also applies to an optional proof that found no witness.
 pub(crate) fn decided_after_work<T>(value: T) -> Classification<T> {

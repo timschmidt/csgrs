@@ -1,6 +1,10 @@
-//! Represented and recursive circle-frame authorities.
+//! Two exact views of a selected circle. Scalar witnesses support independent
+//! coordinate queries. The recursive view keeps the center and radial anchor
+//! correlated in one projective field. Both views retain the source selection
+//! and distinguish a missing specialization from denied work.
 
 use super::*;
+use crate::policy::{classify_result_with_work, optional_predicate};
 
 impl BezierAlgebraicCuspSemicircle2 {
     /// Materializes an arbitrary retained chord-normal frame without adjoining
@@ -10,7 +14,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// components divide by that same represented root, preserving the
     /// authored left-normal sheet independently of the enclosing operation's
     /// terminal equality policy.
-    pub(in crate::bezier_offset) fn represented_chord_normal_frame(
+    fn represented_chord_normal_frame(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierRepresentedSelectedRadialCircleFrame2>> {
@@ -94,10 +98,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
-    /// Materializes the rank-independent frame used only when the compact
-    /// two-root source-pair frame cannot represent a recursive construction.
-    /// The authored center and parameter-zero radial are each selected under
-    /// STRICT before any enclosing operation may use APPROXIMATE_512.
+    /// Use a retained pair contact to represent the center and radial.
+    /// A similarity transforms the unscaled vector before normalization.
+    /// Only an unsupported pair source falls back to the recursive chart.
     pub(in crate::bezier_offset) fn represented_selected_radial_frame(
         &self,
         policy: &CurveContext,
@@ -180,7 +183,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// support coordinates as independently selected algebraic numbers until
     /// this cold affine composition avoids imposing a primitive-element
     /// requirement on every recursively authored circle.
-    pub(in crate::bezier_offset) fn represented_recursive_selected_radial_frame(
+    fn represented_recursive_selected_radial_frame(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierRepresentedSelectedRadialCircleFrame2>> {
@@ -256,155 +259,164 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Materialize the center, unit radial at parameter zero and signed
+    /// radius. Try the native radial or chord map, then constant or compact
+    /// rational data. Other admissible frames use the start minus the center
+    /// divided by the signed radius. Preserve unresolved coordinate proofs.
     pub(in crate::bezier_offset) fn represented_circle_frame(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierRepresentedSelectedRadialCircleFrame2>> {
-        if self.uses_selected_radial_frame() {
-            return self.represented_selected_radial_frame(policy);
-        }
-        if self.uses_selected_chord_normal_frame() {
-            return self.represented_chord_normal_frame(policy);
-        }
-        if let Some(frame) = self.data.frame.rational() {
-            let (center_x, center_y) = self
-                .data
-                .frame
-                .point_numerators_at_parallel_distance(&self.center_parallel_distance())?;
-            if let ([center_x], [center_y], [unit_x], [unit_y], [denominator]) = (
-                center_x.as_slice(),
-                center_y.as_slice(),
-                frame.data.normal_x_numerator.as_slice(),
-                frame.data.normal_y_numerator.as_slice(),
-                frame.data.denominator.as_slice(),
-            ) {
-                let center_x = (center_x / denominator)?;
-                let center_y = (center_y / denominator)?;
-                let unit_x = (unit_x / denominator)?;
-                let unit_y = (unit_y / denominator)?;
-                return Ok(Classification::Decided(
-                    BezierRepresentedSelectedRadialCircleFrame2 {
-                        center: [
-                            AlgebraicRootRepresentation::from_exact_value(&center_x),
-                            AlgebraicRootRepresentation::from_exact_value(&center_y),
-                        ],
-                        unit_radial: [
-                            AlgebraicRootRepresentation::from_exact_value(&unit_x),
-                            AlgebraicRootRepresentation::from_exact_value(&unit_y),
-                        ],
-                        signed_radius: self.radial_distance().clone(),
-                    },
-                ));
+        classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            if self.uses_selected_radial_frame() {
+                return self.represented_selected_radial_frame(policy);
             }
-            let representation = parameter_representation(self.cusp_parameter(), policy);
-            if let Some(parameter) =
-                hypersolve::compact_algebraic_root_low_degree_witness(&representation)
-                    .and_then(|root| root.exact_point_witness().cloned())
-            {
-                let denominator = Real::eval_poly(&frame.data.denominator, &parameter);
-                match real_sign(&denominator, &CurveContext::STRICT) {
-                    Some(RealSign::Positive | RealSign::Negative) => {}
-                    Some(RealSign::Zero) => {
-                        return Err(CurveError::Topology(
-                            "a compact selected-circle frame had zero homogeneous weight".into(),
-                        ));
-                    }
-                    None => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                    }
-                }
-                let represented = |coefficients: &[Real]| {
-                    Real::eval_poly(coefficients, &parameter) / &denominator
-                };
-                let center_x = represented(&center_x)?;
-                let center_y = represented(&center_y)?;
-                let unit_x = represented(&frame.data.normal_x_numerator)?;
-                let unit_y = represented(&frame.data.normal_y_numerator)?;
-                match real_sign(
-                    &(Real::dot2_refs([&unit_x, &unit_y], [&unit_x, &unit_y]) - Real::one()),
-                    &CurveContext::STRICT,
+            if self.uses_selected_chord_normal_frame() {
+                return self.represented_chord_normal_frame(policy);
+            }
+            if let Some(frame) = self.data.frame.rational() {
+                let (center_x, center_y) = self
+                    .data
+                    .frame
+                    .point_numerators_at_parallel_distance(&self.center_parallel_distance())?;
+                if let ([center_x], [center_y], [unit_x], [unit_y], [denominator]) = (
+                    center_x.as_slice(),
+                    center_y.as_slice(),
+                    frame.data.normal_x_numerator.as_slice(),
+                    frame.data.normal_y_numerator.as_slice(),
+                    frame.data.denominator.as_slice(),
                 ) {
-                    Some(RealSign::Zero) => {}
-                    Some(RealSign::Positive | RealSign::Negative) => {
-                        return Err(CurveError::Topology(
-                            "a compact selected-circle frame lost its unit radial".into(),
-                        ));
-                    }
-                    None => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                    }
+                    let center_x = (center_x / denominator)?;
+                    let center_y = (center_y / denominator)?;
+                    let unit_x = (unit_x / denominator)?;
+                    let unit_y = (unit_y / denominator)?;
+                    return Ok(Classification::Decided(
+                        BezierRepresentedSelectedRadialCircleFrame2 {
+                            center: [
+                                AlgebraicRootRepresentation::from_exact_value(&center_x),
+                                AlgebraicRootRepresentation::from_exact_value(&center_y),
+                            ],
+                            unit_radial: [
+                                AlgebraicRootRepresentation::from_exact_value(&unit_x),
+                                AlgebraicRootRepresentation::from_exact_value(&unit_y),
+                            ],
+                            signed_radius: self.radial_distance().clone(),
+                        },
+                    ));
                 }
-                #[cfg(feature = "dispatch-trace")]
-                hyperreal::dispatch_trace::record(
-                    "hypercurve",
-                    "selected-circle-represented-frame",
-                    "compact-low-degree-cusp",
-                );
-                return Ok(Classification::Decided(
-                    BezierRepresentedSelectedRadialCircleFrame2 {
-                        center: [
-                            AlgebraicRootRepresentation::from_exact_value(&center_x),
-                            AlgebraicRootRepresentation::from_exact_value(&center_y),
-                        ],
-                        unit_radial: [
-                            AlgebraicRootRepresentation::from_exact_value(&unit_x),
-                            AlgebraicRootRepresentation::from_exact_value(&unit_y),
-                        ],
-                        signed_radius: self.radial_distance().clone(),
-                    },
-                ));
+                let representation = parameter_representation(self.cusp_parameter(), policy);
+                if let Some(parameter) =
+                    hypersolve::compact_algebraic_root_low_degree_witness(&representation)
+                        .and_then(|root| root.exact_point_witness().cloned())
+                {
+                    let denominator = Real::eval_poly(&frame.data.denominator, &parameter);
+                    match real_sign(&denominator, &CurveContext::STRICT) {
+                        Some(RealSign::Positive | RealSign::Negative) => {}
+                        Some(RealSign::Zero) => {
+                            return Err(CurveError::Topology(
+                                "a compact selected-circle frame had zero homogeneous weight"
+                                    .into(),
+                            ));
+                        }
+                        None => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+                        }
+                    }
+                    let represented = |coefficients: &[Real]| {
+                        Real::eval_poly(coefficients, &parameter) / &denominator
+                    };
+                    let center_x = represented(&center_x)?;
+                    let center_y = represented(&center_y)?;
+                    let unit_x = represented(&frame.data.normal_x_numerator)?;
+                    let unit_y = represented(&frame.data.normal_y_numerator)?;
+                    match real_sign(
+                        &(Real::dot2_refs([&unit_x, &unit_y], [&unit_x, &unit_y]) - Real::one()),
+                        &CurveContext::STRICT,
+                    ) {
+                        Some(RealSign::Zero) => {}
+                        Some(RealSign::Positive | RealSign::Negative) => {
+                            return Err(CurveError::Topology(
+                                "a compact selected-circle frame lost its unit radial".into(),
+                            ));
+                        }
+                        None => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+                        }
+                    }
+                    #[cfg(feature = "dispatch-trace")]
+                    hyperreal::dispatch_trace::record(
+                        "hypercurve",
+                        "selected-circle-represented-frame",
+                        "compact-low-degree-cusp",
+                    );
+                    return Ok(Classification::Decided(
+                        BezierRepresentedSelectedRadialCircleFrame2 {
+                            center: [
+                                AlgebraicRootRepresentation::from_exact_value(&center_x),
+                                AlgebraicRootRepresentation::from_exact_value(&center_y),
+                            ],
+                            unit_radial: [
+                                AlgebraicRootRepresentation::from_exact_value(&unit_x),
+                                AlgebraicRootRepresentation::from_exact_value(&unit_y),
+                            ],
+                            signed_radius: self.radial_distance().clone(),
+                        },
+                    ));
+                }
             }
-        }
-        let center = decided!(self.center_point_evidence(policy)?, Ok);
-        let start = decided!(self.point_evidence_at(&Real::zero(), policy)?, Ok);
-        let center = decided!(represented_point_evidence_coordinates(&center, policy)?, Ok);
-        let start = decided!(represented_point_evidence_coordinates(&start, policy)?, Ok);
-        let compact = |coordinate| {
-            hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
-        };
-        let center = center.map(compact);
-        let start = start.map(compact);
-        let radial = [
-            decided!(
-                represented_affine_coordinate(
-                    &[(&start[0], &Real::one()), (&center[0], &Real::from(-1_i8))],
-                    &Real::zero(),
+            let center = decided!(self.center_point_evidence(policy)?, Ok);
+            let start = decided!(self.point_evidence_at(&Real::zero(), policy)?, Ok);
+            let center = decided!(represented_point_evidence_coordinates(&center, policy)?, Ok);
+            let start = decided!(represented_point_evidence_coordinates(&start, policy)?, Ok);
+            let compact = |coordinate| {
+                hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
+                    .unwrap_or(coordinate)
+            };
+            let center = center.map(compact);
+            let start = start.map(compact);
+            let radial = [
+                decided!(
+                    represented_affine_coordinate(
+                        &[(&start[0], &Real::one()), (&center[0], &Real::from(-1_i8))],
+                        &Real::zero(),
+                    ),
+                    Ok
                 ),
-                Ok
-            ),
-            decided!(
-                represented_affine_coordinate(
-                    &[(&start[1], &Real::one()), (&center[1], &Real::from(-1_i8))],
-                    &Real::zero(),
+                decided!(
+                    represented_affine_coordinate(
+                        &[(&start[1], &Real::one()), (&center[1], &Real::from(-1_i8))],
+                        &Real::zero(),
+                    ),
+                    Ok
                 ),
-                Ok
-            ),
-        ];
-        let inverse_radius = (Real::one() / self.radial_distance())?;
-        let unit_radial = radial.map(|radial| {
-            represented_affine_coordinate(&[(&radial, &inverse_radius)], &Real::zero())
-        });
-        let [
-            Classification::Decided(unit_x),
-            Classification::Decided(unit_y),
-        ] = unit_radial
-        else {
-            let reason = unit_radial
-                .into_iter()
-                .find_map(|coordinate| match coordinate {
-                    Classification::Decided(_) => None,
-                    Classification::Uncertain(reason) => Some(reason),
-                })
-                .unwrap_or(UncertaintyReason::Predicate);
-            return Ok(Classification::Uncertain(reason));
-        };
-        Ok(Classification::Decided(
-            BezierRepresentedSelectedRadialCircleFrame2 {
-                center,
-                unit_radial: [unit_x, unit_y],
-                signed_radius: self.radial_distance().clone(),
-            },
-        ))
+            ];
+            let inverse_radius = (Real::one() / self.radial_distance())?;
+            let unit_radial = radial.map(|radial| {
+                represented_affine_coordinate(&[(&radial, &inverse_radius)], &Real::zero())
+            });
+            let [
+                Classification::Decided(unit_x),
+                Classification::Decided(unit_y),
+            ] = unit_radial
+            else {
+                let reason = unit_radial
+                    .into_iter()
+                    .find_map(|coordinate| match coordinate {
+                        Classification::Decided(_) => None,
+                        Classification::Uncertain(reason) => Some(reason),
+                    })
+                    .unwrap_or(UncertaintyReason::Predicate);
+                return Ok(Classification::Uncertain(reason));
+            };
+            Ok(Classification::Decided(
+                BezierRepresentedSelectedRadialCircleFrame2 {
+                    center,
+                    unit_radial: [unit_x, unit_y],
+                    signed_radius: self.radial_distance().clone(),
+                },
+            ))
+        })
     }
 
     /// Reports whether the rational selected-circle frame has a compact
@@ -441,82 +453,105 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
-    /// Collapses a recursively retained frame only when both its center and
-    /// parameter-zero unit radial have exact point witnesses. A coincident
-    /// rational carrier can then partition its sole parameter axis without
-    /// projecting constant exact-`Real` coefficients. The general recursive
-    /// tower remains authoritative when either coordinate has no materialized
-    /// exact point.
+    /// Supply scalar center and radial witnesses for rational component
+    /// partitioning. `None` permits recursive replay when a witness is missing.
+    /// Work and storage refusals must stop either route.
     pub(in crate::bezier_offset) fn exact_point_component_frame(
         &self,
         policy: &CurveContext,
-    ) -> CurveResult<Option<BezierRepresentedSelectedRadialCircleFrame2>> {
-        let Some(center) = self.exact_center(policy)? else {
-            return Ok(None);
-        };
-        let frame = match self.represented_circle_frame(policy)? {
-            Classification::Decided(frame) => frame,
-            Classification::Uncertain(_) => return Ok(None),
-        };
-        let [Some(unit_x), Some(unit_y)] = [
-            frame.unit_radial[0].exact_point_witness(),
-            frame.unit_radial[1].exact_point_witness(),
-        ] else {
-            return Ok(None);
-        };
-        Ok(Some(BezierRepresentedSelectedRadialCircleFrame2 {
-            center: [
-                AlgebraicRootRepresentation::from_exact_value(center.x()),
-                AlgebraicRootRepresentation::from_exact_value(center.y()),
-            ],
-            unit_radial: [
-                AlgebraicRootRepresentation::from_exact_value(unit_x),
-                AlgebraicRootRepresentation::from_exact_value(unit_y),
-            ],
-            signed_radius: frame.signed_radius,
-        }))
+    ) -> CurveResult<Classification<Option<BezierRepresentedSelectedRadialCircleFrame2>>> {
+        classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            let Some(center) = self.exact_center(policy)? else {
+                return Ok(Classification::Decided(None));
+            };
+            let Some(frame) = decided!(
+                optional_predicate(self.represented_circle_frame(policy)?),
+                Ok
+            ) else {
+                return Ok(Classification::Decided(None));
+            };
+            let [Some(unit_x), Some(unit_y)] = frame
+                .unit_radial
+                .each_ref()
+                .map(AlgebraicRootRepresentation::exact_point_witness)
+            else {
+                return Ok(Classification::Decided(None));
+            };
+            Ok(Classification::Decided(Some(
+                BezierRepresentedSelectedRadialCircleFrame2 {
+                    center: [
+                        AlgebraicRootRepresentation::from_exact_value(center.x()),
+                        AlgebraicRootRepresentation::from_exact_value(center.y()),
+                    ],
+                    unit_radial: [
+                        AlgebraicRootRepresentation::from_exact_value(unit_x),
+                        AlgebraicRootRepresentation::from_exact_value(unit_y),
+                    ],
+                    signed_radius: frame.signed_radius,
+                },
+            )))
+        })
     }
 
+    /// Admit the construction receipt even when a constant or already
+    /// selected frame needs no new predicates. A strict pass inside a
+    /// compatible provisional context can still decline a qualified frame.
+    fn consume_frame_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        let Some(retained) = self.data.frame.evidence_policy() else {
+            return Ok(Classification::Decided(()));
+        };
+        policy.validate_retained_policy(retained)?;
+        Ok(policy.consume_retained_policy(retained))
+    }
+
+    /// Recover a common projective field for the center and a second point
+    /// fixing its radial. For selected radial input try the pair, then the
+    /// retained parameter and finally its point evidence. Only `None` permits
+    /// another representation. An uncertain sign or refused work stops replay.
     pub(in crate::bezier_offset) fn recursive_circle_frame_authority(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveCircleFrame2>>> {
-        match &self.data.frame {
-            BezierSelectedCircleFrame2::Rational(_) => {
-                return self.recursive_rational_circle_frame_authority(policy);
-            }
-            BezierSelectedCircleFrame2::ParallelNormal(_) => {
-                return self.recursive_parallel_normal_frame_authority(policy);
-            }
-            BezierSelectedCircleFrame2::ChordNormal(_) => {
-                return self.recursive_chord_normal_frame_authority(policy);
-            }
-            BezierSelectedCircleFrame2::SelectedRadial(_) => {}
-        }
-        match self.recursive_selected_pair_frame_authority(policy)? {
-            Classification::Decided(Some(authority)) => {
-                Ok(Classification::Decided(Some(authority)))
-            }
-            Classification::Decided(None) => {
-                match self.recursive_selected_radial_frame_authority(policy)? {
-                    Classification::Decided(Some(authority)) => {
-                        Ok(Classification::Decided(Some(authority)))
-                    }
-                    Classification::Decided(None) => {
-                        self.recursive_selected_radial_evidence_frame_authority(policy)
-                    }
-                    Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
+        classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            match &self.data.frame {
+                BezierSelectedCircleFrame2::Rational(_) => {
+                    return self.recursive_rational_circle_frame_authority(policy);
                 }
+                BezierSelectedCircleFrame2::ParallelNormal(_) => {
+                    return self.recursive_parallel_normal_frame_authority(policy);
+                }
+                BezierSelectedCircleFrame2::ChordNormal(_) => {
+                    return self.recursive_chord_normal_frame_authority(policy);
+                }
+                BezierSelectedCircleFrame2::SelectedRadial(_) => {}
             }
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-        }
+            match self.recursive_selected_pair_frame_authority(policy)? {
+                Classification::Decided(Some(authority)) => {
+                    Ok(Classification::Decided(Some(authority)))
+                }
+                Classification::Decided(None) => {
+                    match self.recursive_selected_radial_frame_authority(policy)? {
+                        Classification::Decided(Some(authority)) => {
+                            Ok(Classification::Decided(Some(authority)))
+                        }
+                        Classification::Decided(None) => {
+                            self.recursive_selected_radial_evidence_frame_authority(policy)
+                        }
+                        Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
+                    }
+                }
+                Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
+            }
+        })
     }
 
     /// Imports the original parameter and positive source-speed radical,
     /// keeping the center and unit normal in one field. Reconstructing their
     /// Cartesian coordinates separately loses this correlation and can turn
     /// a tangent contact into a large independent-root elimination.
-    pub(in crate::bezier_offset) fn recursive_parallel_normal_frame_authority(
+    fn recursive_parallel_normal_frame_authority(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveCircleFrame2>>> {
@@ -604,7 +639,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Reuses the chord's normalized displacement authority for C-N. The
     /// center and direction keep their selected fields and positive speed;
     /// no Cartesian projection or second normalization kernel is needed.
-    pub(in crate::bezier_offset) fn recursive_chord_normal_frame_authority(
+    fn recursive_chord_normal_frame_authority(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveCircleFrame2>>> {
@@ -642,7 +677,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// center point evidences.  This is the similarity-covariant fallback for
     /// a transformed recursive center whose original chord-map specialization
     /// no longer appears directly at the outer parameter node.
-    pub(in crate::bezier_offset) fn recursive_selected_radial_evidence_frame_authority(
+    fn recursive_selected_radial_evidence_frame_authority(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveCircleFrame2>>> {
@@ -673,7 +708,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
-    pub(in crate::bezier_offset) fn recursive_rational_circle_frame_authority_with_values(
+    /// Import the weight, center and normal numerators in that order through
+    /// a common field embedding. Form the auxiliary point `C-N` before
+    /// certifying both projective denominators positive. A missing embedding
+    /// can decline, but an undecided denominator sign blocks the result.
+    fn recursive_rational_circle_frame_authority_with_values(
         &self,
         field: RecursiveQuadraticField,
         mut value: impl FnMut(Vec<Real>) -> Option<RecursiveQuadraticValue>,
@@ -767,7 +806,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// denominator one. This avoids adding a separate rational/recursive
     /// circle-pair engine; the represented pair remains the fast path whenever
     /// it decides.
-    pub(in crate::bezier_offset) fn recursive_rational_circle_frame_authority(
+    fn recursive_rational_circle_frame_authority(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveCircleFrame2>>> {
@@ -814,74 +853,76 @@ impl BezierAlgebraicCuspSemicircle2 {
         field: &RecursiveQuadraticField,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveCircleFrame2>>> {
-        let Some(frame) = self.data.frame.rational() else {
-            return Ok(Classification::Decided(None));
-        };
-        let source = parameter_representation(&frame.data.parameter, policy);
-        let (base, _) = field.base_and_extension_path();
-        let exact = source.exact_point_witness().cloned();
-        let relation = if exact.is_none() {
-            base.sources
-                .iter()
-                .enumerate()
-                .find_map(|(axis, candidate)| {
-                    let relation = if candidate == &source {
-                        hypersolve::AlgebraicRootAffineRelation {
-                            scale: Real::one(),
-                            offset: Real::zero(),
-                        }
-                    } else if let Some(relation) =
-                        algebraic_root_affine_relation(candidate, &source)
-                    {
-                        relation
-                    } else if represented_roots_strictly_equal(candidate, &source) {
-                        hypersolve::AlgebraicRootAffineRelation {
-                            scale: Real::one(),
-                            offset: Real::zero(),
-                        }
-                    } else {
-                        return None;
-                    };
-                    Some((axis, relation.scale, relation.offset))
-                })
-        } else {
-            None
-        };
-        if exact.is_none() && relation.is_none() {
-            return Ok(Classification::Decided(None));
-        }
-        let target = field.clone();
-        let target_value = target.clone();
-        let result = self.recursive_rational_circle_frame_authority_with_values(
-            target,
-            move |coefficients| {
-                if let Some(parameter) = exact.as_ref() {
-                    return target_value.constant(Real::eval_poly(&coefficients, parameter));
-                }
-                let (axis, scale, offset) = relation.as_ref()?;
-                let linear = [offset.clone(), scale.clone()];
-                let mut composed = vec![Real::zero()];
-                for coefficient in coefficients.iter().rev() {
-                    composed = polynomial_multiply(&composed, &linear);
-                    composed[0] += coefficient;
-                }
-                let polynomial = DenseTensorPolynomial::from_axis_polynomial(
-                    base.sources.len(),
-                    *axis,
-                    &polynomial_trim_structural_zeros(composed),
-                )?;
-                let value = recursive_quadratic_rational_value(&base, polynomial)?;
-                target_value.lift(&value)
-            },
-        )?;
-        if matches!(result, Classification::Decided(Some(_))) {
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "recursive-circle-pair-frame-join",
-                "rational-to-companion-field",
-            );
-        }
-        Ok(result)
+        classify_result_with_work(|| {
+            let Some(frame) = self.data.frame.rational() else {
+                return Ok(Classification::Decided(None));
+            };
+            let source = parameter_representation(&frame.data.parameter, policy);
+            let (base, _) = field.base_and_extension_path();
+            let exact = source.exact_point_witness().cloned();
+            let relation = if exact.is_none() {
+                base.sources
+                    .iter()
+                    .enumerate()
+                    .find_map(|(axis, candidate)| {
+                        let relation = if candidate == &source {
+                            hypersolve::AlgebraicRootAffineRelation {
+                                scale: Real::one(),
+                                offset: Real::zero(),
+                            }
+                        } else if let Some(relation) =
+                            algebraic_root_affine_relation(candidate, &source)
+                        {
+                            relation
+                        } else if represented_roots_strictly_equal(candidate, &source) {
+                            hypersolve::AlgebraicRootAffineRelation {
+                                scale: Real::one(),
+                                offset: Real::zero(),
+                            }
+                        } else {
+                            return None;
+                        };
+                        Some((axis, relation.scale, relation.offset))
+                    })
+            } else {
+                None
+            };
+            if exact.is_none() && relation.is_none() {
+                return Ok(Classification::Decided(None));
+            }
+            let target = field.clone();
+            let target_value = target.clone();
+            let result = self.recursive_rational_circle_frame_authority_with_values(
+                target,
+                move |coefficients| {
+                    if let Some(parameter) = exact.as_ref() {
+                        return target_value.constant(Real::eval_poly(&coefficients, parameter));
+                    }
+                    let (axis, scale, offset) = relation.as_ref()?;
+                    let linear = [offset.clone(), scale.clone()];
+                    let mut composed = vec![Real::zero()];
+                    for coefficient in coefficients.iter().rev() {
+                        composed = polynomial_multiply(&composed, &linear);
+                        composed[0] += coefficient;
+                    }
+                    let polynomial = DenseTensorPolynomial::from_axis_polynomial(
+                        base.sources.len(),
+                        *axis,
+                        &polynomial_trim_structural_zeros(composed),
+                    )?;
+                    let value = recursive_quadratic_rational_value(&base, polynomial)?;
+                    target_value.lift(&value)
+                },
+            )?;
+            if matches!(result, Classification::Decided(Some(_))) {
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::record(
+                    "hypercurve",
+                    "recursive-circle-pair-frame-join",
+                    "rational-to-companion-field",
+                );
+            }
+            Ok(result)
+        })
     }
 }

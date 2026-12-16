@@ -48562,6 +48562,95 @@ Local evidence branch `rustdoc-bezier-topology-20261216` at
 It includes the patches, test and inventory results, cost
 samples, traces and reproduction instructions.
 
+## Hypercurve selected circle frames and finite chord cuts (16 December 2026)
+
+Reviewed `crates/hypercurve/src/bezier_offset/cusp_semicircle/frames.rs`
+and `crates/hypercurve/src/bezier_offset/cusp_semicircle/points.rs`
+line by line from `d56f559aa55852578d181a6f6b7f124936ddaec3`.
+The relevant P4, P6, P8–P10, P14–P16 and P19 obligations cover
+policy replay, explicit refusal and exact ordering on a retained support.
+A contact stores its branch, its chord and whether the solve clipped to
+that closed segment. The map combines dependencies of both operands.
+An interior witness on one segment need not be interior after a trim.
+
+On the parent, the seven new cases in
+`crates/hypercurve/src/bezier_offset/conversion_tests/cusp_contact.rs`
+all failed. The tangent at (1,0) on x = 1 with y in [-2,2] compared
+above the start of [1,2]. The upper unit semicircle contact at (0,1)
+compared below its own upper endpoint. The fix reuses the stored location only
+on the original finite chart, including equality at either endpoint.
+Other charts use the requested traversal. Both policies now check
+five descendant intervals, their reversals and both argument orders.
+Shared storage alone cannot establish endpoint location on a descendant.
+
+The other five cases exposed lost contact or anchor qualification
+and completed answers after refusal. An eighth regression still lost the
+receipt after the first fix when the caller supplied a certified interior
+cut. The comparator now admits the chord and selected cut evidence
+before using that certificate. The tests cover direct and derived point identity,
+bounds, coordinate comparison and normal-frame replay across fresh
+observations, strict calls and forced strict passes. They check work denial
+inside the refused scope and retry the original evidence. A ninth test
+in the point module checks that a separating coordinate cannot mask a
+work or storage failure on the other axis.
+
+Adjacent review covered the following specific paths.
+
+- `crates/hypercurve/src/bezier_offset.rs` handles cut ordering and
+  endpoint bounds. `crates/hypercurve/src/curve_point.rs` checks the
+  selected contact or its affine source before image shortcuts.
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs` admits
+  the center and chord before recording a normal frame.
+  `crates/hypercurve/src/policy.rs` checks shared work before and
+  after a fallible classification.
+- `crates/hypercurve/src/bezier_offset/parallel_pair_sets.rs` shares
+  the two-axis equality rule. In
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`
+  only the three component-frame call sites were reviewed here.
+  All-feature JSON still shows 16 of 35 declarations documented.
+  All three callers now propagate a classified refusal before fallback.
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs` registers
+  the new module and supplies the unit circle and tangent fixtures.
+
+Review remains open for uncertainty mapped to absence inside
+`exact_center`, for the optional frame probes in the parallel kernel
+and for equality refinement when the final requested bounds were
+unavailable. A checked outer work scope alone cannot establish that
+every inner resource reason survives.
+
+Private test-configured JSON covered all 15 frame, 35 point and two
+fixture declarations in both builds. Checked the 46 method blocks in
+all-feature private HTML and all nine new expanded test descriptions
+in each configuration. Across Hypercurve's library tests, the inventory
+found 1,006/2,181 default and 1,071/2,246 all-feature descriptions.
+The remaining 1,175 in each configuration still need review.
+
+The parent passed 37 selected unit tests. On the corrected tree, 65
+release all-feature and 28 default-feature unit tests passed. Another
+203 release integration tests across 14 targets covered
+intersections, region admission, stationary fillets, chord displacements,
+selected images, SVG replay, fidelity and work budgets. Hypercurve
+formatting, all-feature library and test Clippy, and all-feature private
+Rustdoc passed with warnings denied for Clippy and Rustdoc. Full workflow
+checks were waived for this session.
+
+An optimized control probe checked a tangent contact, shared point and
+unit frame under both policies. The exact witnesses and certified
+receipts matched. Each trace retained 58 entries and 4,933 dispatches.
+Each sample of 100 repetitions requested 23,308,000 bytes in 523,300
+allocations or resizes on both revisions. Across seven alternating
+pairs, strict medians went from 60.384 to 60.636 ms and provisional
+medians from 60.581 to 61.060 ms. Sample ranges overlapped. The
+instrumented test executables measured 51,552,872 and 51,505,440 bytes
+respectively. These controls do not establish a speedup, peak memory
+bound or change in shipped size.
+
+Local evidence branch `rustdoc-cusp-points-20261216` at
+`6a4204c42cee36bd0e207e3cd6e08732e5f0a0e6` retains `docs/evidence/2026-12-16-cusp-points`
+(24 files, 354,751 bytes, digest `d15c66c8b410841096272a80a23510ab6b1dec11296f8ef8565a4fd8495c2764`).
+It includes the patches, test and inventory results, cost
+samples, traces and reproduction instructions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
