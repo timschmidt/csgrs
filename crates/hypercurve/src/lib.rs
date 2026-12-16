@@ -188,7 +188,7 @@ pub(crate) use bezier_tangent_order::{
 pub use bezier_topology::Axis2;
 pub(crate) use bezier_topology::{
     BezierLineContact, BezierLineContactKind, BezierLineContactRelation,
-    BezierLineCrossingDirection, BezierMonotoneSpan,
+    BezierLineCrossingDirection,
 };
 pub use boolean_op::BooleanOp;
 pub use bulge::BulgeVertex2;

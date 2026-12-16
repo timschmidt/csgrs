@@ -2,10 +2,10 @@
 //! and contact-order evidence. The assertions inspect the ordered graph indices.
 use crate::{
     BezierAlgebraicEndpointImage2, BezierAlgebraicParameter2, BezierArrangementGraph2,
-    BezierLineContact, BezierLineContactKind, BezierMonotoneSpan, BezierParameter2,
-    BezierParameterInterval, BezierParameterPolynomial, BezierSplitFragment2, BezierSubcurve2,
-    Classification, CubicBezier2, CurveContext, CurveError, Point2, QuadraticBezier2,
-    RationalBezier2, RationalQuadraticBezier2, Real, UncertaintyReason,
+    BezierLineContact, BezierLineContactKind, BezierParameter2, BezierParameterInterval,
+    BezierParameterPolynomial, BezierSplitFragment2, BezierSubcurve2, Classification, CubicBezier2,
+    CurveContext, CurveError, Point2, QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2,
+    Real, UncertaintyReason,
 };
 use proptest::prelude::*;
 
@@ -31,20 +31,19 @@ fn policy() -> CurveContext {
 
 use crate::test_support::{decided, decided_ok};
 
-/// Require the topology error variant when a fixture violates its ordering contract.
-fn assert_topology_error<T>(result: Result<T, CurveError>) {
-    assert!(matches!(result, Err(CurveError::Topology(_))));
-}
-
 /// Keep the supplied fragment order when constructing a graph for traversal.
 fn graph(fragments: Vec<crate::BezierArrangementFragment2>) -> BezierArrangementGraph2 {
     BezierArrangementGraph2::from_certified_fragments(fragments)
 }
 
-/// Descending endpoints cannot certify an increasing monotone interval.
+/// The shared parameter interval rejects a reversed pair as an invalid
+/// range before it can be used as ordered traversal evidence.
 #[test]
 fn monotone_span_rejects_reversed_parameter_evidence() {
-    assert_topology_error(BezierMonotoneSpan::new(r(1), r(0)));
+    assert_eq!(
+        BezierParameterInterval::try_new_with_policy(r(1), r(0), &policy()),
+        Err(CurveError::InvalidBezierRange)
+    );
 }
 
 /// Store negative and greater-than-one cut values unchanged on tangent contact records.

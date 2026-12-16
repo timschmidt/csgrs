@@ -16,7 +16,7 @@ use std::cmp::Ordering;
 
 use crate::classify::{compare_reals, in_closed_unit_interval, is_zero};
 use crate::{
-    BezierMonotoneSpan, Classification, CubicBezier2, CurveContext, CurveError, CurveFamily2,
+    BezierParameterInterval, Classification, CubicBezier2, CurveContext, CurveError, CurveFamily2,
     CurveOperation2, CurveResult, ExactCurveError, ExactCurveResult, Point2, QuadraticBezier2,
     UncertaintyReason,
 };
@@ -45,7 +45,7 @@ pub struct BezierArcLengthParameterRegion2 {
     /// Requested distance along the original traversal from parameter zero.
     target_length: Real,
     /// Ordered parameter endpoints. Only accumulated length must be monotone.
-    parameter_span: BezierMonotoneSpan,
+    parameter_span: BezierParameterInterval,
     /// Enclosure at the right endpoint that establishes sufficient length.
     prefix_bounds_at_span_end: BezierLengthBounds2,
 }
@@ -54,7 +54,7 @@ impl BezierArcLengthParameterRegion2 {
     /// Store a bracket after the caller has established both inequalities.
     const fn new(
         target_length: Real,
-        parameter_span: BezierMonotoneSpan,
+        parameter_span: BezierParameterInterval,
         prefix_bounds_at_span_end: BezierLengthBounds2,
     ) -> Self {
         Self {
@@ -510,8 +510,12 @@ fn exact_linear_parameter_inverse_length_region(
 
 /// Require strict evidence of nondecreasing endpoints even in a
 /// provisional query. The span constructor also permits singletons.
-fn arc_length_span(start: Real, end: Real) -> Result<BezierMonotoneSpan, UncertaintyReason> {
-    BezierMonotoneSpan::new(start, end).map_err(|_| UncertaintyReason::Ordering)
+fn arc_length_span(start: Real, end: Real) -> Result<BezierParameterInterval, UncertaintyReason> {
+    match BezierParameterInterval::try_new_with_policy(start, end, &CurveContext::STRICT) {
+        Ok(Classification::Decided(span)) => Ok(span),
+        Ok(Classification::Uncertain(reason)) => Err(reason),
+        Err(_) => Err(UncertaintyReason::Ordering),
+    }
 }
 
 /// Compare each interior control with the matching affine fraction of
@@ -700,6 +704,24 @@ mod tests {
         assert_eq!(region.parameter_span().1, &half);
         assert_eq!(region.prefix_bounds_at_span_end().lower(), &Real::one());
         assert_eq!(region.prefix_bounds_at_span_end().upper(), &Real::one());
+    }
+
+    /// Prefix-length inversion accepts a singleton but requires strict
+    /// ordering even inside a provisional callback.
+    #[test]
+    fn inverse_bracket_requires_ordered_endpoints() {
+        let single = arc_length_span(r!(1), r!(1)).unwrap();
+        assert_eq!((single.start(), single.end()), (&r!(1), &r!(1)));
+        assert_eq!(
+            arc_length_span(r!(1), r!(0)),
+            Err(UncertaintyReason::Ordering)
+        );
+        let zero = crate::test_support::terminally_unresolved_zero();
+        let attempted = crate::provisional(|| arc_length_span(r!(0), zero));
+        assert_eq!(
+            attempted.into_unverified(),
+            Err(UncertaintyReason::Ordering)
+        );
     }
 
     /// Both triangle constructors reject an absent source.

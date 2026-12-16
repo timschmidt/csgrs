@@ -1,9 +1,8 @@
-//! Exactness-aware topology helpers for polynomial Bezier segments.
+//! Coordinate extrema, point witnesses and oriented supporting-line contacts.
 //!
-//! This module keeps Bezier topology predicates separate from the object
-//! carriers in `bezier.rs`. The split follows the exactness model's exact geometric
-//! computation model: preserve exact curve structure, then expose certified
-//! predicates and explicit uncertainty at the branch boundary.
+//! A constant equation has no isolated roots. For incidence its residual
+//! still matters, since a vanishing residual selects the whole domain.
+//! Policy-aware callers must retain their surrounding certainty receipt.
 
 use std::cmp::Ordering;
 
@@ -14,18 +13,14 @@ use crate::classify::{
     classify_oriented_line, compare_reals, in_closed_unit_interval, is_zero, orient2_real_expr,
     real_sign,
 };
+use crate::policy::{classify_with_work, optional_predicate};
 use crate::{
     Aabb2, BezierParameter2, BezierParameterPolynomial, Classification, CubicBezier2, CurveContext,
     CurveError, CurveResult, LineSeg2, LineSide, Point2, QuadraticBezier2, UncertaintyReason,
 };
-use hypersolve::exact_factor::divide_by_linear_root;
+use hypersolve::exact_factor::{divide_by_linear_root, quadratic_bernstein_to_power};
 
-/// Current finite dyadic frontier for exact same-parameter Bezier candidates.
-///
-/// This is deliberately a named implementation boundary rather than a hidden
-/// tolerance. It marks the bisection parameters that the polynomial
-/// curve/curve shortcuts prove exactly before handing remaining cases to
-/// conservative subdivision.
+/// Nine bisections give the cubic probe 511 distinct interior candidates.
 const DYADIC_CANDIDATE_DENOMINATOR: i32 = 512;
 
 /// Coordinate axis used by Bezier monotonicity and bounds predicates.
@@ -35,35 +30,6 @@ pub enum Axis2 {
     X,
     /// The y coordinate.
     Y,
-}
-
-/// Closed parameter span on which a Bezier has no certified interior extremum.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct BezierMonotoneSpan {
-    start: Real,
-    end: Real,
-}
-
-impl BezierMonotoneSpan {
-    /// Constructs a closed monotone parameter span.
-    pub fn new(start: Real, end: Real) -> CurveResult<Self> {
-        match compare_reals(&start, &end, &CurveContext::STRICT) {
-            Some(Ordering::Less | Ordering::Equal) => Ok(Self { start, end }),
-            Some(Ordering::Greater) | None => Err(CurveError::Topology(
-                "Bezier monotone span endpoints must be certified in nondecreasing order".into(),
-            )),
-        }
-    }
-
-    /// Returns the start parameter.
-    pub const fn start(&self) -> &Real {
-        &self.start
-    }
-
-    /// Returns the end parameter.
-    pub const fn end(&self) -> &Real {
-        &self.end
-    }
 }
 
 /// Certified contact kind for an exact Bezier/supporting-line root.
@@ -86,22 +52,20 @@ pub(crate) enum BezierLineCrossingDirection {
     PositiveToNegative,
 }
 
-/// Certified exact root of a Bezier/supporting-line predicate.
-///
-/// The parameter remains represented or algebraically isolated. Contact kind
-/// is decided from exact root-multiplicity parity, which correctly handles
-/// higher-order crossings as well as ordinary tangencies. This keeps
-/// contact classification in the algebraic predicate layer, following
-/// the exactness model's exact geometric computation boundary. The
-/// signed-distance Bernstein polynomial identities are the standard Bezier
-/// formulas in the Bernstein and de Casteljau curve model, while
-/// Sturm isolators retain irrational roots without sampling.
+/// One selected root of the oriented line equation, represented directly or
+/// by an algebraic isolator. The caller owns the source domain, orientation
+/// and certainty of any attached evidence.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierLineContact {
+    /// Location in the source curve chart, which can extend outside the unit interval.
     parameter: BezierParameter2,
+    /// Parity of the root multiplicity in the signed equation.
     kind: BezierLineContactKind,
+    /// Sign transition in increasing parameter order when established.
     crossing_direction: Option<BezierLineCrossingDirection>,
+    /// Common neighboring side for a tangency when the solver proves it.
     tangent_side: Option<LineSide>,
+    /// Optional affine position on the infinite query line, before segment clipping.
     supporting_line_parameter: Option<Real>,
 }
 
@@ -113,7 +77,7 @@ pub(crate) enum BezierLineContactRelation {
         /// The side containing the control hull.
         side: LineSide,
     },
-    /// Every Bezier control point is certified on the supporting line.
+    /// The signed equation vanishes on the whole curve domain.
     OnSupportingLine,
     /// The finite curve does not meet the supporting line.
     NoContact,
@@ -156,15 +120,19 @@ impl BezierLineContact {
         self.crossing_direction
     }
 
-    /// Returns the strict oriented-line side occupied on both sides of a tangency.
+    /// Return the common neighboring side if retained for this tangency.
     pub const fn tangent_side(&self) -> Option<LineSide> {
         self.tangent_side
     }
 
+    /// Return the retained line coordinate, if available. Values outside
+    /// `[0, 1]` describe the continuation of the query segment.
     pub(crate) const fn supporting_line_parameter(&self) -> Option<&Real> {
         self.supporting_line_parameter.as_ref()
     }
 
+    /// Require a transition exactly for crossings. An inconsistent pair is
+    /// a topology error. The producer proves the supplied orientation.
     pub(crate) fn with_crossing_direction(
         parameter: BezierParameter2,
         kind: BezierLineContactKind,
@@ -180,6 +148,8 @@ impl BezierLineContact {
         Ok(contact)
     }
 
+    /// Attach a proved neighboring side to a tangency. `On` cannot describe
+    /// a strict side and produces a topology error.
     pub(crate) fn with_tangent_side(
         parameter: BezierParameter2,
         side: LineSide,
@@ -194,6 +164,8 @@ impl BezierLineContact {
         Ok(contact)
     }
 
+    /// Check direction against kind and retain the independently computed
+    /// line coordinate without clipping either chart.
     pub(crate) fn with_crossing_direction_and_line_parameter(
         parameter: BezierParameter2,
         kind: BezierLineContactKind,
@@ -207,13 +179,10 @@ impl BezierLineContact {
 }
 
 impl QuadraticBezier2 {
-    /// Returns derivative-root parameters that split this curve into spans
-    /// monotone along `axis`.
-    ///
-    /// For a degree-`n` Bezier, coordinate extrema can occur only where the
-    /// corresponding derivative Bezier has a zero. This is the standard
-    /// derivative-control-polygon fact used for Bezier bounds; see the Bernstein and de Casteljau curve model. Roots are retained as exact [`Real`] parameters and filtered by
-    /// certified closed-unit-interval comparisons.
+    /// Return isolated zeros of the chosen coordinate derivative on `[0, 1]`.
+    /// The linear derivative can contribute one root, including an endpoint.
+    /// A constant coordinate needs no cuts and returns an empty list.
+    /// An undecided degree, root order or denied work blocks the query.
     pub fn axis_monotone_parameters(&self, axis: Axis2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -228,11 +197,15 @@ impl QuadraticBezier2 {
         axis: Axis2,
         policy: &CurveContext,
     ) -> Classification<Vec<Real>> {
-        derivative_roots_quadratic(axis_values3(self.control_points(), axis), policy)
+        classify_with_work(|| {
+            derivative_roots_quadratic(axis_values3(self.control_points(), axis), policy)
+        })
     }
 
-    /// Returns a certified Bezier bounding box from endpoints and coordinate extrema.
-    /// Extrema are certified independently on each axis, without topology policy.
+    /// Bound the whole segment using both endpoints and every isolated
+    /// stationary parameter on either axis. Strict predicates apply even in
+    /// a provisional query. An unresolved extremum, comparison or exhausted
+    /// work scope returns uncertainty without publishing a partial box.
     pub fn certified_bounds(&self) -> Classification<Aabb2> {
         bounds_from_axis_extrema(
             [self.start(), self.end()],
@@ -244,101 +217,105 @@ impl QuadraticBezier2 {
         )
     }
 
-    /// Classifies represented supporting-line roots as crossings or tangencies.
-    ///
-    /// It preserves bracket-only roots as isolating spans and labels only
-    /// roots whose exact parameter is represented by the current scalar API.
+    /// Intersect the finite quadratic with the infinite oriented line.
+    /// A retained affine image also supplies the line coordinate of a crossing.
+    /// Otherwise use hull separation or solve the signed Bernstein equation.
+    /// Keep coincidence, tangency, crossing and unresolved predicates distinct.
     pub(crate) fn relation_to_line_with_contacts(
         &self,
         line: &LineSeg2,
         policy: &CurveContext,
     ) -> Classification<BezierLineContactRelation> {
-        if let Some(image) = self.retained_exact_line_image() {
-            let (image_dx, image_dy) = image.delta();
-            let (line_dx, line_dy) = line.delta();
-            let denominator = Real::signed_product_sum(
-                [true, false],
-                [[&image_dx, &line_dy], [&image_dy, &line_dx]],
-            );
-            match real_sign(&denominator, policy) {
-                Some(RealSign::Zero) => {
-                    return match classify_oriented_line(
-                        line.start(),
-                        line.end(),
-                        image.start(),
-                        policy,
-                    ) {
-                        Classification::Decided(LineSide::On) => {
-                            Classification::Decided(BezierLineContactRelation::OnSupportingLine)
-                        }
-                        Classification::Decided(side) => Classification::Decided(
-                            BezierLineContactRelation::ControlHullDisjoint { side },
-                        ),
-                        Classification::Uncertain(reason) => Classification::Uncertain(reason),
-                    };
-                }
-                Some(RealSign::Positive | RealSign::Negative) => {}
-                None => return Classification::Uncertain(UncertaintyReason::RealSign),
-            }
-            let Ok(denominator_reciprocal) = denominator.inverse_ref_assuming_nonzero() else {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
-            };
-            let (from_image_x, from_image_y) = line.start().delta_from(image.start());
-            let source_numerator = Real::signed_product_sum(
-                [true, false],
-                [[&from_image_x, &line_dy], [&from_image_y, &line_dx]],
-            );
-            let source_parameter = source_numerator * &denominator_reciprocal;
-            match in_closed_unit_interval(&source_parameter, policy) {
-                Some(false) => {
-                    return Classification::Decided(BezierLineContactRelation::NoContact);
-                }
-                Some(true) => {}
-                None => return Classification::Uncertain(UncertaintyReason::Ordering),
-            }
-            let line_numerator = Real::signed_product_sum(
-                [true, false],
-                [[&from_image_x, &image_dy], [&from_image_y, &image_dx]],
-            );
-            let line_parameter = line_numerator * denominator_reciprocal;
-            let crossing_direction = match real_sign(
-                &Real::signed_product_sum(
+        classify_with_work(|| {
+            if let Some(image) = self.retained_exact_line_image() {
+                let (image_dx, image_dy) = image.delta();
+                let (line_dx, line_dy) = line.delta();
+                let denominator = Real::signed_product_sum(
                     [true, false],
-                    [[&line_dx, &image_dy], [&line_dy, &image_dx]],
-                ),
-                policy,
-            ) {
-                Some(RealSign::Positive) => Some(BezierLineCrossingDirection::NegativeToPositive),
-                Some(RealSign::Negative) => Some(BezierLineCrossingDirection::PositiveToNegative),
-                Some(RealSign::Zero) | None => {
-                    return Classification::Uncertain(UncertaintyReason::RealSign);
+                    [[&image_dx, &line_dy], [&image_dy, &line_dx]],
+                );
+                match real_sign(&denominator, policy) {
+                    Some(RealSign::Zero) => {
+                        return match classify_oriented_line(
+                            line.start(),
+                            line.end(),
+                            image.start(),
+                            policy,
+                        ) {
+                            Classification::Decided(LineSide::On) => {
+                                Classification::Decided(BezierLineContactRelation::OnSupportingLine)
+                            }
+                            Classification::Decided(side) => Classification::Decided(
+                                BezierLineContactRelation::ControlHullDisjoint { side },
+                            ),
+                            Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                        };
+                    }
+                    Some(RealSign::Positive | RealSign::Negative) => {}
+                    None => return Classification::Uncertain(UncertaintyReason::RealSign),
                 }
-            };
-            let contact = match BezierLineContact::with_crossing_direction_and_line_parameter(
-                BezierParameter2::Exact(source_parameter),
-                BezierLineContactKind::Crossing,
-                crossing_direction,
-                line_parameter,
-            ) {
-                Ok(contact) => contact,
-                Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
-            };
-            return Classification::Decided(BezierLineContactRelation::Contacts {
-                contacts: vec![contact],
-            });
-        }
-        relation_to_line_with_contacts(self.control_points().as_slice(), line, policy)
+                let Ok(denominator_reciprocal) = denominator.inverse_ref_assuming_nonzero() else {
+                    return Classification::Uncertain(UncertaintyReason::Unsupported);
+                };
+                let (from_image_x, from_image_y) = line.start().delta_from(image.start());
+                let source_numerator = Real::signed_product_sum(
+                    [true, false],
+                    [[&from_image_x, &line_dy], [&from_image_y, &line_dx]],
+                );
+                let source_parameter = source_numerator * &denominator_reciprocal;
+                match in_closed_unit_interval(&source_parameter, policy) {
+                    Some(false) => {
+                        return Classification::Decided(BezierLineContactRelation::NoContact);
+                    }
+                    Some(true) => {}
+                    None => return Classification::Uncertain(UncertaintyReason::Ordering),
+                }
+                let line_numerator = Real::signed_product_sum(
+                    [true, false],
+                    [[&from_image_x, &image_dy], [&from_image_y, &image_dx]],
+                );
+                let line_parameter = line_numerator * denominator_reciprocal;
+                let crossing_direction = match real_sign(
+                    &Real::signed_product_sum(
+                        [true, false],
+                        [[&line_dx, &image_dy], [&line_dy, &image_dx]],
+                    ),
+                    policy,
+                ) {
+                    Some(RealSign::Positive) => {
+                        Some(BezierLineCrossingDirection::NegativeToPositive)
+                    }
+                    Some(RealSign::Negative) => {
+                        Some(BezierLineCrossingDirection::PositiveToNegative)
+                    }
+                    Some(RealSign::Zero) | None => {
+                        return Classification::Uncertain(UncertaintyReason::RealSign);
+                    }
+                };
+                let contact = match BezierLineContact::with_crossing_direction_and_line_parameter(
+                    BezierParameter2::Exact(source_parameter),
+                    BezierLineContactKind::Crossing,
+                    crossing_direction,
+                    line_parameter,
+                ) {
+                    Ok(contact) => contact,
+                    Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
+                };
+                return Classification::Decided(BezierLineContactRelation::Contacts {
+                    contacts: vec![contact],
+                });
+            }
+            relation_to_line_with_contacts(self.control_points().as_slice(), line, policy)
+        })
     }
 
-    /// Returns all certified parameters where `point` lies on this quadratic.
+    /// Return the distinct parameters in `[0, 1]` that map to `point`, in
+    /// increasing order. When the entire curve equals `point`, every parameter
+    /// works and the list contains just the representative `0`.
     ///
-    /// This is the existential point-on-curve solver for polynomial
-    /// quadratics. It solves the x/y Bernstein coordinate equations as exact
-    /// low-degree scalar polynomials, then re-evaluates candidate parameters
-    /// before exposing them. Keeping algebraic candidates exact until a
-    /// certified predicate accepts them follows exact-computation discipline. The
-    /// Bernstein-to-power conversion is the standard Bezier identity described
-    /// by the Bernstein and de Casteljau curve model.
+    /// Solve both coordinate equations and check candidate points on the
+    /// curve. An empty list establishes absence under the active policy.
+    /// Unresolved incidence, ordering or denied work yields a blocker.
     pub fn parameters_for_point(&self, point: &Point2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -353,7 +330,7 @@ impl QuadraticBezier2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<Vec<Real>> {
-        quadratic_parameters_for_point(self.control_points(), point, policy)
+        classify_with_work(|| quadratic_parameters_for_point(self.control_points(), point, policy))
     }
 
     /// Classifies whether `point` lies anywhere on this quadratic segment.
@@ -381,8 +358,11 @@ impl QuadraticBezier2 {
 }
 
 impl CubicBezier2 {
-    /// Returns derivative-root parameters that split this curve into spans
-    /// monotone along `axis`.
+    /// Return the distinct, ordered zeros of the quadratic coordinate
+    /// derivative in `[0, 1]`. Include stationary endpoints and double roots
+    /// even when the coordinate keeps increasing or decreasing through them.
+    /// A constant coordinate contributes no cuts. Unresolved signs, root
+    /// construction, ordering or denied work block the query.
     pub fn axis_monotone_parameters(&self, axis: Axis2) -> crate::ExactCurveResult<Vec<Real>> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Classification,
@@ -397,11 +377,15 @@ impl CubicBezier2 {
         axis: Axis2,
         policy: &CurveContext,
     ) -> Classification<Vec<Real>> {
-        derivative_roots_cubic(axis_values4(self.control_points(), axis), policy)
+        classify_with_work(|| {
+            derivative_roots_cubic(axis_values4(self.control_points(), axis), policy)
+        })
     }
 
-    /// Returns a certified Bezier bounding box from endpoints and coordinate extrema.
-    /// Extrema are certified independently on each axis, without topology policy.
+    /// Bound the whole segment using both endpoints and every isolated
+    /// stationary parameter on either axis. Strict predicates apply even in
+    /// a provisional query. An unresolved extremum, comparison or exhausted
+    /// work scope returns uncertainty without publishing a partial box.
     pub fn certified_bounds(&self) -> Classification<Aabb2> {
         bounds_from_axis_extrema(
             [self.start(), self.end()],
@@ -413,30 +397,25 @@ impl CubicBezier2 {
         )
     }
 
-    /// Classifies represented supporting-line roots as crossings or tangencies.
-    ///
-    /// See [`QuadraticBezier2::relation_to_line_with_contacts`] for the
-    /// exactness contract.
+    /// Classify the cubic against the infinite oriented line. The general
+    /// solver can retain an isolated algebraic root and uses multiplicity
+    /// parity to distinguish a flat crossing from an even contact.
     pub(crate) fn relation_to_line_with_contacts(
         &self,
         line: &LineSeg2,
         policy: &CurveContext,
     ) -> Classification<BezierLineContactRelation> {
-        relation_to_line_with_contacts(self.control_points().as_slice(), line, policy)
+        classify_with_work(|| {
+            relation_to_line_with_contacts(self.control_points().as_slice(), line, policy)
+        })
     }
 
-    /// Returns certified dyadic subdivision parameters where `point` lies on this cubic.
+    /// Test `point` at exactly the 511 interior parameters `k / 512` for
+    /// `1 <= k < 512`. Return all matching grid parameters in increasing order.
     ///
-    /// This is intentionally a finite candidate probe, not the complete
-    /// existential point-on-cubic solver. It tests the dyadic parameters that
-    /// the subdivision relation already materializes exactly and re-evaluates
-    /// the cubic before returning a parameter. The current candidate set is
-    /// the non-endpoint dyadic bisection parameters through
-    /// five-hundred-twelfths, so it remains a certified finite shortcut
-    /// rather than a premature cubic resultant solver. That
-    /// keeps the branch boundary in the exact-geometric-computation sense;
-    /// The exact de Casteljau evaluation and dyadic
-    /// subdivision identities follow the Bernstein and de Casteljau curve model.
+    /// An empty list leaves endpoints and off-grid hits such as `1/3` open.
+    /// A constant cubic equal to the query returns the entire interior grid.
+    /// An unresolved match or denied work blocks the whole probe.
     pub fn dyadic_parameters_for_point(
         &self,
         point: &Point2,
@@ -457,10 +436,12 @@ impl CubicBezier2 {
         point: &Point2,
         policy: &CurveContext,
     ) -> Classification<Vec<Real>> {
-        cubic_dyadic_parameters_for_point(self, point, policy)
+        classify_with_work(|| cubic_dyadic_parameters_for_point(self, point, policy))
     }
 }
 
+/// Evaluate both independent root lists without comparing roots across
+/// axes. Propagate a failed list before constructing the strict box.
 fn bounds_from_axis_extrema(
     endpoints: [&Point2; 2],
     axis_roots: [Classification<Vec<Real>>; 2],
@@ -479,17 +460,20 @@ fn bounds_from_axis_extrema(
     Aabb2::from_points(samples.iter())
 }
 
+/// Generate each interior dyadic on demand in ascending order. Stop on a
+/// refused scope or an undecidable match without exposing earlier hits.
 fn cubic_dyadic_parameters_for_point(
     curve: &CubicBezier2,
     point: &Point2,
     policy: &CurveContext,
 ) -> Classification<Vec<Real>> {
     let mut parameters = Vec::new();
-    let candidates = match dyadic_subdivision_candidate_parameters() {
-        Ok(candidates) => candidates,
-        Err(reason) => return Classification::Uncertain(reason),
-    };
-    for parameter in candidates {
+    for numerator in 1..DYADIC_CANDIDATE_DENOMINATOR {
+        decided!(crate::policy::decided_after_work(()));
+        let Ok(step) = Real::one() / Real::from(DYADIC_CANDIDATE_DENOMINATOR) else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        let parameter = &step * &Real::from(numerator);
         match point_coordinates_equal(&curve.point_at(parameter.clone()), point, policy) {
             Some(true) => {
                 if let Err(reason) = push_unique_sorted(&mut parameters, parameter, policy) {
@@ -503,17 +487,8 @@ fn cubic_dyadic_parameters_for_point(
     Classification::Decided(parameters)
 }
 
-fn dyadic_subdivision_candidate_parameters() -> Result<Vec<Real>, UncertaintyReason> {
-    (1_i32..DYADIC_CANDIDATE_DENOMINATOR)
-        .map(dyadic_subdivision_candidate_parameter)
-        .collect()
-}
-
-fn dyadic_subdivision_candidate_parameter(numerator: i32) -> Result<Real, UncertaintyReason> {
-    let frontier_unit = divide_by_positive_integer(Real::one(), DYADIC_CANDIDATE_DENOMINATOR)?;
-    Ok(&frontier_unit * &Real::from(numerator))
-}
-
+/// Classify up to four controls in order. Only the returned prefix is
+/// initialized with evidence. A longer polygon is unsupported here.
 fn control_sides_against_line(
     controls: &[&Point2],
     line: &LineSeg2,
@@ -532,6 +507,9 @@ fn control_sides_against_line(
     Classification::Decided((sides, controls.len()))
 }
 
+/// For a quadratic or cubic, use convex-hull separation and coincidence
+/// before solving for contacts. A single undecided control side blocks
+/// this route, leaving the direction-based route to the region caller.
 fn relation_to_line_with_contacts(
     controls: &[&Point2],
     line: &LineSeg2,
@@ -567,30 +545,38 @@ fn relation_to_line_with_contacts(
     exact_line_contact_relation_from_bernstein_distances(distances, policy)
 }
 
+/// Solve the signed Bernstein equation on the unit interval. Rational
+/// callers supply numerator controls adjusted for denominator sign.
+/// A nonrational quadratic may use direct roots before general isolation.
+/// Only an ordinary predicate decline permits fallback.
 pub(crate) fn exact_line_contact_relation_from_bernstein_distances(
     distances: Vec<Real>,
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
-    if distances
-        .iter()
-        .any(|distance| distance.exact_rational_ref().is_none())
-        && let [d0, d1, d2] = distances.as_slice()
-        && let Classification::Decided(relation) =
-            exact_quadratic_line_contact_relation([d0, d1, d2], policy)
-    {
-        return Classification::Decided(relation);
-    }
-    let polynomial =
-        match BezierParameterPolynomial::try_new_bernstein_basis_with_policy(distances, policy) {
-            Ok(Classification::Decided(polynomial)) => polynomial,
-            Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+    classify_with_work(|| {
+        if distances
+            .iter()
+            .any(|distance| distance.exact_rational_ref().is_none())
+            && let [d0, d1, d2] = distances.as_slice()
+            && let Some(relation) = decided!(optional_predicate(low_degree_line_contacts(
+                quadratic_bernstein_to_power([d0, d1, d2]),
+                policy,
+            )))
+        {
+            return Classification::Decided(relation);
+        }
+        let Ok(coefficients) = bernstein_to_power_coefficients(distances) else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
-    exact_line_contact_relation_from_polynomial(
-        polynomial,
-        &crate::CurveParameterRange2::unit(),
-        policy,
-    )
+        let Some(polynomial) = decided!(line_polynomial(coefficients, policy)) else {
+            return Classification::Decided(BezierLineContactRelation::OnSupportingLine);
+        };
+        exact_line_contact_relation_from_polynomial(
+            polynomial,
+            &crate::CurveParameterRange2::unit(),
+            policy,
+        )
+    })
 }
 
 /// Solves a quadratic line-incidence polynomial after removing one
@@ -598,96 +584,105 @@ pub(crate) fn exact_line_contact_relation_from_bernstein_distances(
 ///
 /// A quadratic has at most one remaining root. Its crossing direction is the
 /// opposite of the certified root because the derivatives at two distinct
-/// simple roots of the same quadratic have opposite signs. The certificate
-/// therefore avoids inverse point-to-parameter replay and root sorting without
-/// weakening completeness.
+/// simple roots of the same quadratic have opposite signs. The caller
+/// guarantees the root, direction and unit-domain membership. Order any
+/// second in-domain root against it and block on equality or unresolved order.
 pub(crate) fn exact_quadratic_line_contact_relation_with_certified_crossing(
     distances: [Real; 3],
     parameter: &Real,
     crossing_direction: BezierLineCrossingDirection,
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
-    let coefficients = match bernstein_to_power_coefficients(distances.to_vec()) {
-        Ok(coefficients) => coefficients,
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
-    let quotient = divide_by_linear_root(&coefficients, parameter);
-    let known = match BezierLineContact::with_crossing_direction(
-        BezierParameter2::Exact(parameter.clone()),
-        BezierLineContactKind::Crossing,
-        Some(crossing_direction),
-    ) {
-        Ok(contact) => contact,
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
-    };
-    let Some(linear) = quotient.get(1) else {
-        return Classification::Decided(BezierLineContactRelation::Contacts {
-            contacts: vec![known],
-        });
-    };
-    let Some(linear_sign) = real_sign(linear, policy) else {
-        return Classification::Uncertain(UncertaintyReason::RealSign);
-    };
-    if linear_sign == RealSign::Zero {
-        return match quotient
-            .first()
-            .and_then(|constant| real_sign(constant, policy))
-        {
-            Some(RealSign::Positive | RealSign::Negative) => {
-                Classification::Decided(BezierLineContactRelation::Contacts {
-                    contacts: vec![known],
-                })
-            }
-            Some(RealSign::Zero) => Classification::Uncertain(UncertaintyReason::Boundary),
-            None => Classification::Uncertain(UncertaintyReason::RealSign),
+    classify_with_work(|| {
+        let coefficients = match bernstein_to_power_coefficients(distances.to_vec()) {
+            Ok(coefficients) => coefficients,
+            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
         };
-    }
-    let Some(constant) = quotient.first() else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    let Ok(other_parameter) = (-constant.clone()) / linear else {
-        return Classification::Uncertain(UncertaintyReason::Unsupported);
-    };
-    match in_closed_unit_interval(&other_parameter, policy) {
-        Some(false) => Classification::Decided(BezierLineContactRelation::Contacts {
-            contacts: vec![known],
-        }),
-        None => Classification::Uncertain(UncertaintyReason::Ordering),
-        Some(true) => {
-            let other_direction = match crossing_direction {
-                BezierLineCrossingDirection::NegativeToPositive => {
-                    BezierLineCrossingDirection::PositiveToNegative
-                }
-                BezierLineCrossingDirection::PositiveToNegative => {
-                    BezierLineCrossingDirection::NegativeToPositive
-                }
-            };
-            let other = match BezierLineContact::with_crossing_direction(
-                BezierParameter2::Exact(other_parameter),
-                BezierLineContactKind::Crossing,
-                Some(other_direction),
-            ) {
-                Ok(contact) => contact,
-                Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
-            };
-            let contacts = match other
-                .parameter()
-                .cmp_by_interval_with_policy(known.parameter(), policy)
+        let quotient = divide_by_linear_root(&coefficients, parameter);
+        let known = match BezierLineContact::with_crossing_direction(
+            BezierParameter2::Exact(parameter.clone()),
+            BezierLineContactKind::Crossing,
+            Some(crossing_direction),
+        ) {
+            Ok(contact) => contact,
+            Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
+        };
+        let Some(linear) = quotient.get(1) else {
+            return Classification::Decided(BezierLineContactRelation::Contacts {
+                contacts: vec![known],
+            });
+        };
+        let Some(linear_sign) = real_sign(linear, policy) else {
+            return Classification::Uncertain(UncertaintyReason::RealSign);
+        };
+        if linear_sign == RealSign::Zero {
+            return match quotient
+                .first()
+                .and_then(|constant| real_sign(constant, policy))
             {
-                Ok(Classification::Decided(Ordering::Less)) => vec![other, known],
-                Ok(Classification::Decided(Ordering::Greater)) => vec![known, other],
-                Ok(Classification::Decided(Ordering::Equal)) => {
-                    return Classification::Uncertain(UncertaintyReason::Boundary);
+                Some(RealSign::Positive | RealSign::Negative) => {
+                    Classification::Decided(BezierLineContactRelation::Contacts {
+                        contacts: vec![known],
+                    })
                 }
-                Ok(Classification::Uncertain(_)) | Err(_) => {
-                    return Classification::Uncertain(UncertaintyReason::Ordering);
-                }
+                Some(RealSign::Zero) => Classification::Uncertain(UncertaintyReason::Boundary),
+                None => Classification::Uncertain(UncertaintyReason::RealSign),
             };
-            Classification::Decided(BezierLineContactRelation::Contacts { contacts })
         }
-    }
+        let Some(constant) = quotient.first() else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        let Ok(other_parameter) = (-constant.clone()) / linear else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        match in_closed_unit_interval(&other_parameter, policy) {
+            Some(false) => Classification::Decided(BezierLineContactRelation::Contacts {
+                contacts: vec![known],
+            }),
+            None => Classification::Uncertain(UncertaintyReason::Ordering),
+            Some(true) => {
+                let other_direction = match crossing_direction {
+                    BezierLineCrossingDirection::NegativeToPositive => {
+                        BezierLineCrossingDirection::PositiveToNegative
+                    }
+                    BezierLineCrossingDirection::PositiveToNegative => {
+                        BezierLineCrossingDirection::NegativeToPositive
+                    }
+                };
+                let other = match BezierLineContact::with_crossing_direction(
+                    BezierParameter2::Exact(other_parameter),
+                    BezierLineContactKind::Crossing,
+                    Some(other_direction),
+                ) {
+                    Ok(contact) => contact,
+                    Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
+                };
+                let contacts = match other
+                    .parameter()
+                    .cmp_by_interval_with_policy(known.parameter(), policy)
+                {
+                    Ok(Classification::Decided(Ordering::Less)) => vec![other, known],
+                    Ok(Classification::Decided(Ordering::Greater)) => vec![known, other],
+                    Ok(Classification::Decided(Ordering::Equal)) => {
+                        return Classification::Uncertain(UncertaintyReason::Boundary);
+                    }
+                    Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
+                    Ok(Classification::Uncertain(_)) | Err(_) => {
+                        return Classification::Uncertain(UncertaintyReason::Ordering);
+                    }
+                };
+                Classification::Decided(BezierLineContactRelation::Contacts { contacts })
+            }
+        }
+    })
 }
 
+/// Retry a polynomial span with a separately supplied nonzero line
+/// direction. Subtract the origin projection only from the power constant
+/// after trying direct quadratic distances. Preserve a zero equation as
+/// coincidence and an empty control sequence as unsupported.
 pub(crate) fn exact_polynomial_line_contact_relation_from_direction(
     controls: &[&Point2],
     origin: &Point2,
@@ -695,51 +690,65 @@ pub(crate) fn exact_polynomial_line_contact_relation_from_direction(
     direction_y: &Real,
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
-    let origin_projection = oriented_projection(direction_x, direction_y, origin);
-    let projections = controls
-        .iter()
-        .map(|point| oriented_projection(direction_x, direction_y, point))
-        .collect::<Vec<_>>();
-    if let [p0, p1, p2] = projections.as_slice() {
-        let distances = [
-            p0 - &origin_projection,
-            p1 - &origin_projection,
-            p2 - &origin_projection,
-        ];
-        if let Classification::Decided(relation) = exact_quadratic_line_contact_relation(
-            [&distances[0], &distances[1], &distances[2]],
-            policy,
-        ) {
-            return Classification::Decided(relation);
+    classify_with_work(|| {
+        let origin_projection = oriented_projection(direction_x, direction_y, origin);
+        let projections = controls
+            .iter()
+            .map(|point| oriented_projection(direction_x, direction_y, point))
+            .collect::<Vec<_>>();
+        if let [p0, p1, p2] = projections.as_slice() {
+            let distances = [
+                p0 - &origin_projection,
+                p1 - &origin_projection,
+                p2 - &origin_projection,
+            ];
+            if let Some(relation) = decided!(optional_predicate(low_degree_line_contacts(
+                quadratic_bernstein_to_power(distances.each_ref()),
+                policy,
+            ))) {
+                return Classification::Decided(relation);
+            }
         }
-    }
-    let mut coefficients = match bernstein_to_power_coefficients(projections) {
-        Ok(coefficients) => coefficients,
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
-    coefficients[0] = &coefficients[0] - &origin_projection;
-    exact_line_contact_relation_from_power_coefficients(coefficients, policy)
+        let mut coefficients = match bernstein_to_power_coefficients(projections) {
+            Ok(coefficients) => coefficients,
+            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+        };
+        coefficients[0] = &coefficients[0] - &origin_projection;
+        exact_line_contact_relation_from_power_coefficients(coefficients, policy)
+    })
 }
 
+/// Compute the oriented area `dx * y - dy * x` relative to the coordinate origin.
 fn oriented_projection(direction_x: &Real, direction_y: &Real, point: &Point2) -> Real {
     let negative_x = -point.x().clone();
     Real::dot2_refs([direction_x, direction_y], [point.y(), &negative_x])
 }
 
+/// Preserve the distinction between an identically zero incidence equation
+/// and a malformed coefficient list during degree normalization.
+fn line_polynomial(
+    coefficients: Vec<Real>,
+    policy: &CurveContext,
+) -> Classification<Option<BezierParameterPolynomial>> {
+    BezierParameterPolynomial::power_basis_or_zero(coefficients, policy)
+        .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported))
+}
+
+/// Classify a direction-based equation by its normalized degree, using
+/// direct scalar roots through degree two and isolation above it.
 fn exact_line_contact_relation_from_power_coefficients(
     coefficients: Vec<Real>,
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
-    let polynomial =
-        match BezierParameterPolynomial::try_new_power_basis_with_policy(coefficients, policy) {
-            Ok(Classification::Decided(polynomial)) => polynomial,
-            Ok(Classification::Uncertain(reason)) => {
-                return Classification::Uncertain(reason);
-            }
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-        };
-    if polynomial.degree() <= 2 {
-        return exact_low_degree_power_line_contact_relation(polynomial.coefficients(), policy);
+    let Some(polynomial) = decided!(line_polynomial(coefficients, policy)) else {
+        return Classification::Decided(BezierLineContactRelation::OnSupportingLine);
+    };
+    let coefficients = polynomial.coefficients();
+    match coefficients {
+        [_] => return Classification::Decided(BezierLineContactRelation::NoContact),
+        [a, b] => return low_degree_line_contacts([a.clone(), b.clone(), Real::zero()], policy),
+        [a, b, c] => return low_degree_line_contacts([a.clone(), b.clone(), c.clone()], policy),
+        _ => {}
     }
     exact_line_contact_relation_from_polynomial(
         polynomial,
@@ -748,71 +757,79 @@ fn exact_line_contact_relation_from_power_coefficients(
     )
 }
 
+/// Restrict a nonzero signed polynomial to the supplied range and retain
+/// its ordered roots. An odd root gets its direction from the sign just
+/// after the crossing. Failed isolation or sign proofs block the list.
 pub(crate) fn exact_line_contact_relation_from_polynomial(
     polynomial: BezierParameterPolynomial,
     range: &crate::CurveParameterRange2,
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
-    let parameters = match crate::bezier_split::CurveParameterDomain2::new(range, None)
-        .finite_roots(&polynomial, policy)
-    {
-        Ok(Classification::Decided(parameters)) => parameters,
-        Ok(Classification::Uncertain(reason)) => {
-            return Classification::Uncertain(reason);
-        }
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
-    if parameters.is_empty() {
-        return Classification::Decided(BezierLineContactRelation::NoContact);
-    }
-    let mut contacts = Vec::with_capacity(parameters.len());
-    for parameter in parameters {
-        let sign_after = match polynomial.sign_after_crossing_root(&parameter, policy) {
-            Ok(Classification::Decided(sign_after)) => sign_after,
+    classify_with_work(|| {
+        let parameters = match crate::bezier_split::CurveParameterDomain2::new(range, None)
+            .finite_roots(&polynomial, policy)
+        {
+            Ok(Classification::Decided(parameters)) => parameters,
             Ok(Classification::Uncertain(reason)) => {
                 return Classification::Uncertain(reason);
             }
             Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
         };
-        let kind = if sign_after.is_some() {
-            BezierLineContactKind::Crossing
-        } else {
-            BezierLineContactKind::Tangent
-        };
-        let crossing_direction = sign_after.map(|sign| match sign {
-            RealSign::Positive => BezierLineCrossingDirection::NegativeToPositive,
-            RealSign::Negative => BezierLineCrossingDirection::PositiveToNegative,
-            RealSign::Zero => unreachable!("crossing residual sign is nonzero"),
-        });
-        let contact =
-            match BezierLineContact::with_crossing_direction(parameter, kind, crossing_direction) {
+        if parameters.is_empty() {
+            return Classification::Decided(BezierLineContactRelation::NoContact);
+        }
+        let mut contacts = Vec::with_capacity(parameters.len());
+        for parameter in parameters {
+            let sign_after = match polynomial.sign_after_crossing_root(&parameter, policy) {
+                Ok(Classification::Decided(sign_after)) => sign_after,
+                Ok(Classification::Uncertain(reason)) => {
+                    return Classification::Uncertain(reason);
+                }
+                Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+            };
+            let kind = if sign_after.is_some() {
+                BezierLineContactKind::Crossing
+            } else {
+                BezierLineContactKind::Tangent
+            };
+            let crossing_direction = sign_after.map(|sign| match sign {
+                RealSign::Positive => BezierLineCrossingDirection::NegativeToPositive,
+                RealSign::Negative => BezierLineCrossingDirection::PositiveToNegative,
+                RealSign::Zero => unreachable!("crossing residual sign is nonzero"),
+            });
+            let contact = match BezierLineContact::with_crossing_direction(
+                parameter,
+                kind,
+                crossing_direction,
+            ) {
                 Ok(contact) => contact,
                 Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
             };
-        contacts.push(contact);
-    }
-    Classification::Decided(BezierLineContactRelation::Contacts { contacts })
+            contacts.push(contact);
+        }
+        Classification::Decided(BezierLineContactRelation::Contacts { contacts })
+    })
 }
 
-fn exact_low_degree_power_line_contact_relation(
-    coefficients: &[Real],
+/// Classify the entire quadratic incidence set before labeling isolated
+/// contacts by the sign of the derivative in increasing parameter order.
+fn low_degree_line_contacts(
+    [c0, c1, c2]: [Real; 3],
     policy: &CurveContext,
 ) -> Classification<BezierLineContactRelation> {
-    if coefficients.len() == 1 {
-        return Classification::Decided(BezierLineContactRelation::NoContact);
-    }
-    let c0 = coefficients[0].clone();
-    let c1 = coefficients[1].clone();
-    let c2 = coefficients.get(2).cloned().unwrap_or_else(Real::zero);
-    let parameters = decided!(polynomial_roots_in_unit_interval(
-        c0,
-        c1.clone(),
-        c2.clone(),
-        policy
-    ));
-    if parameters.is_empty() {
-        return Classification::Decided(BezierLineContactRelation::NoContact);
-    }
+    let parameters = match decided!(unit_roots(&c0, &c1, &c2, policy)) {
+        None => {
+            return match is_zero(&c0, policy) {
+                Some(true) => Classification::Decided(BezierLineContactRelation::OnSupportingLine),
+                Some(false) => Classification::Decided(BezierLineContactRelation::NoContact),
+                None => Classification::Uncertain(UncertaintyReason::RealSign),
+            };
+        }
+        Some(parameters) if parameters.is_empty() => {
+            return Classification::Decided(BezierLineContactRelation::NoContact);
+        }
+        Some(parameters) => parameters,
+    };
     let two = Real::from(2_i8);
     let mut contacts = Vec::with_capacity(parameters.len());
     for parameter in parameters {
@@ -842,63 +859,13 @@ fn exact_low_degree_power_line_contact_relation(
     Classification::Decided(BezierLineContactRelation::Contacts { contacts })
 }
 
-fn exact_quadratic_line_contact_relation(
-    distances: [&Real; 3],
-    policy: &CurveContext,
-) -> Classification<BezierLineContactRelation> {
-    let two = Real::from(2_i8);
-    let c0 = distances[0].clone();
-    let c1 = &two * &(distances[1] - distances[0]);
-    let c2 = distances[0] - &(&two * distances[1]) + distances[2];
-    let parameters = decided!(polynomial_roots_in_unit_interval(
-        c0,
-        c1.clone(),
-        c2.clone(),
-        policy
-    ));
-    if parameters.is_empty() {
-        return Classification::Decided(BezierLineContactRelation::NoContact);
-    }
-
-    let mut contacts = Vec::with_capacity(parameters.len());
-    for parameter in parameters {
-        let derivative = &c1 + &two * &c2 * &parameter;
-        let (kind, crossing_direction) = match real_sign(&derivative, policy) {
-            Some(RealSign::Negative) => (
-                BezierLineContactKind::Crossing,
-                Some(BezierLineCrossingDirection::PositiveToNegative),
-            ),
-            Some(RealSign::Positive) => (
-                BezierLineContactKind::Crossing,
-                Some(BezierLineCrossingDirection::NegativeToPositive),
-            ),
-            Some(RealSign::Zero) => (BezierLineContactKind::Tangent, None),
-            None => return Classification::Uncertain(UncertaintyReason::RealSign),
-        };
-        let contact = match BezierLineContact::with_crossing_direction(
-            BezierParameter2::Exact(parameter),
-            kind,
-            crossing_direction,
-        ) {
-            Ok(contact) => contact,
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
-        };
-        contacts.push(contact);
-    }
-    Classification::Decided(BezierLineContactRelation::Contacts { contacts })
-}
-
+/// Translate both Bernstein coordinates by the query point and solve in
+/// the same unit chart before checking candidates on the original curve.
 fn quadratic_parameters_for_point(
     controls: [&Point2; 3],
     point: &Point2,
     policy: &CurveContext,
 ) -> Classification<Vec<Real>> {
-    // A point lies on a polynomial quadratic Bezier exactly when the x and y
-    // coordinate Bernstein equations share a parameter in `[0, 1]`. Solving
-    // those low-degree equations as exact `Real` roots and intersecting the
-    // parameter sets follows the exactness model's EGC requirement to keep algebraic candidates
-    // explicit until certified. The coordinate polynomial identities are the
-    // standard Bernstein-to-power conversion described by the Bernstein and de Casteljau curve model.
     let x_roots = decided!(quadratic_axis_point_root_set(
         [
             controls[0].x() - point.x(),
@@ -918,24 +885,34 @@ fn quadratic_parameters_for_point(
     quadratic_point_parameters_from_root_sets(controls, point, x_roots, y_roots, policy)
 }
 
+/// Recognize a vanishing Bernstein polygon first. If power conversion
+/// leaves only a constant, preserve the original residual decision.
 fn quadratic_axis_point_root_set(
     values: [Real; 3],
     policy: &CurveContext,
 ) -> Classification<RootSet> {
     let [p0, p1, p2] = values;
-    if is_zero(&p0, policy) == Some(true)
+    let start_zero = is_zero(&p0, policy);
+    if start_zero == Some(true)
         && is_zero(&p1, policy) == Some(true)
         && is_zero(&p2, policy) == Some(true)
     {
         return Classification::Decided(RootSet::All);
     }
-    let two = Real::from(2_i8);
-    let c0 = p0.clone();
-    let c1 = &two * &(&p1 - &p0);
-    let c2 = &p0 - &(&two * &p1) + &p2;
-    polynomial_roots_in_unit_interval(c0, c1, c2, policy).map(RootSet::Roots)
+    let [c0, c1, c2] = quadratic_bernstein_to_power([&p0, &p1, &p2]);
+    unit_roots(&c0, &c1, &c2, policy).map(|roots| match roots {
+        Some(roots) => RootSet::Roots(roots),
+        None => match start_zero {
+            Some(true) => RootSet::All,
+            Some(false) => RootSet::Roots(Vec::new()),
+            None => RootSet::UnresolvedConstant,
+        },
+    })
 }
 
+/// Recheck the union of finite lists against both coordinates. One finite
+/// list suffices when the other equation is constant. Two identically
+/// zero equations need only a single witness at the start.
 fn quadratic_point_parameters_from_root_sets(
     controls: [&Point2; 3],
     point: &Point2,
@@ -943,15 +920,15 @@ fn quadratic_point_parameters_from_root_sets(
     y_roots: RootSet,
     policy: &CurveContext,
 ) -> Classification<Vec<Real>> {
-    let candidates = match (&x_roots, &y_roots) {
-        (RootSet::All, RootSet::All) => vec![Real::zero()],
-        (RootSet::All, RootSet::Roots(roots)) | (RootSet::Roots(roots), RootSet::All) => {
-            roots.clone()
+    let candidates = match (x_roots, y_roots) {
+        (RootSet::Roots(mut left), RootSet::Roots(right)) => {
+            left.extend(right);
+            left
         }
-        (RootSet::Roots(left), RootSet::Roots(right)) => {
-            let mut candidates = left.clone();
-            candidates.extend(right.iter().cloned());
-            candidates
+        (RootSet::Roots(roots), _) | (_, RootSet::Roots(roots)) => roots,
+        (RootSet::All, RootSet::All) => vec![Real::zero()],
+        (RootSet::UnresolvedConstant, _) | (_, RootSet::UnresolvedConstant) => {
+            return Classification::Uncertain(UncertaintyReason::RealSign);
         }
     };
 
@@ -971,19 +948,15 @@ fn quadratic_point_parameters_from_root_sets(
     Classification::Decided(parameters)
 }
 
+/// Evaluate a candidate by two de Casteljau levels in the original chart.
 fn quadratic_point_at_controls(controls: [&Point2; 3], t: Real) -> Point2 {
     let left = controls[0].lerp(controls[1], t.clone());
     let right = controls[1].lerp(controls[2], t.clone());
     left.lerp(&right, t)
 }
 
-fn divide_by_positive_integer(
-    numerator: Real,
-    denominator: i32,
-) -> Result<Real, UncertaintyReason> {
-    (numerator / Real::from(denominator)).map_err(|_| UncertaintyReason::Unsupported)
-}
-
+/// Solve the linear coordinate derivative after dropping its positive
+/// factor of two. A constant derivative needs no isolated cuts.
 fn derivative_roots_quadratic(
     values: [Real; 3],
     policy: &CurveContext,
@@ -991,9 +964,11 @@ fn derivative_roots_quadratic(
     let [p0, p1, p2] = values;
     let a = &p1 - &p0;
     let b = &p2 - &(Real::from(2_i8) * &p1) + &p0;
-    linear_roots_in_unit_interval(a, b, policy)
+    linear_roots_in_unit_interval(&a, &b, policy).map(Option::unwrap_or_default)
 }
 
+/// Use successive control differences as the quadratic Bernstein controls
+/// of one third of the coordinate derivative.
 fn derivative_roots_cubic(values: [Real; 4], policy: &CurveContext) -> Classification<Vec<Real>> {
     let [p0, p1, p2, p3] = values;
     let a = &p1 - &p0;
@@ -1006,31 +981,55 @@ fn derivative_roots_cubic(values: [Real; 4], policy: &CurveContext) -> Classific
     polynomial_roots_in_unit_interval(c0, c1, c2, policy)
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// Constraints one coordinate equation supplies for quadratic membership.
 enum RootSet {
+    /// The coordinate agrees throughout the domain.
     All,
-    Roots(Vec<Real>),
+    /// Both nonconstant coefficients vanish but the residual has unknown sign.
+    UnresolvedConstant,
+    /// Finite candidates, empty when this coordinate excludes the point.
+    Roots(
+        /// Distinct roots in increasing traversal parameter.
+        Vec<Real>,
+    ),
 }
 
+/// Return only isolated roots of `c0 + c1*t + c2*t²` on `[0, 1]`.
+/// Every constant gives an empty list. Incidence must distinguish a
+/// zero equation first or use [`unit_roots`] to retain that distinction.
 pub(crate) fn polynomial_roots_in_unit_interval(
     c0: Real,
     c1: Real,
     c2: Real,
     policy: &CurveContext,
 ) -> Classification<Vec<Real>> {
+    classify_with_work(|| unit_roots(&c0, &c1, &c2, policy).map(Option::unwrap_or_default))
+}
+
+/// Return isolated roots in ascending order, reserving `None` for a constant
+/// equation. Incidence callers must then decide the residual separately.
+/// Derivative callers need only isolated roots and can skip that decision.
+fn unit_roots(
+    c0: &Real,
+    c1: &Real,
+    c2: &Real,
+    policy: &CurveContext,
+) -> Classification<Option<Vec<Real>>> {
     let start_is_root = c0.definitely_zero();
-    let end_value = &(&c0 + &c1) + &c2;
-    let end_is_root = end_value.definitely_zero();
+    let end_value = &(c0 + c1) + c2;
     polynomial_roots_in_unit_interval_with_endpoint_flags(
         c0,
         c1,
         c2,
         start_is_root,
-        end_is_root,
+        end_value.definitely_zero(),
         policy,
     )
 }
 
+/// Use equivalent endpoint expressions supplied by the caller as
+/// structural zero witnesses. Preserve the isolated-root convention of
+/// [`polynomial_roots_in_unit_interval`] even for a vanishing polynomial.
 pub(crate) fn polynomial_roots_in_unit_interval_with_endpoints(
     c0: Real,
     c1: Real,
@@ -1039,30 +1038,49 @@ pub(crate) fn polynomial_roots_in_unit_interval_with_endpoints(
     end_value: &Real,
     policy: &CurveContext,
 ) -> Classification<Vec<Real>> {
-    polynomial_roots_in_unit_interval_with_endpoint_flags(
-        c0,
-        c1,
-        c2,
-        start_value.definitely_zero(),
-        end_value.definitely_zero(),
-        policy,
-    )
+    classify_with_work(|| {
+        polynomial_roots_in_unit_interval_with_endpoint_flags(
+            &c0,
+            &c1,
+            &c2,
+            start_value.definitely_zero(),
+            end_value.definitely_zero(),
+            policy,
+        )
+        .map(Option::unwrap_or_default)
+    })
 }
 
+/// Decide degree before using endpoint evidence. A zero slope and zero
+/// quadratic term leave a constant even when both endpoints vanish.
 fn polynomial_roots_in_unit_interval_with_endpoint_flags(
-    c0: Real,
-    c1: Real,
-    c2: Real,
+    c0: &Real,
+    c1: &Real,
+    c2: &Real,
+    start_is_root: bool,
+    end_is_root: bool,
+    policy: &CurveContext,
+) -> Classification<Option<Vec<Real>>> {
+    match is_zero(c2, policy) {
+        Some(true) => linear_roots_in_unit_interval(c0, c1, policy),
+        Some(false) => {
+            quadratic_roots_in_unit_interval(c0, c1, c2, start_is_root, end_is_root, policy)
+                .map(Some)
+        }
+        None => Classification::Uncertain(UncertaintyReason::RealSign),
+    }
+}
+
+/// Solve with nonzero leading coefficient. Use known endpoint factors
+/// before the discriminant to keep exact endpoint expressions small.
+fn quadratic_roots_in_unit_interval(
+    c0: &Real,
+    c1: &Real,
+    c2: &Real,
     start_is_root: bool,
     end_is_root: bool,
     policy: &CurveContext,
 ) -> Classification<Vec<Real>> {
-    match is_zero(&c2, policy) {
-        Some(true) => return linear_roots_in_unit_interval(c0, c1, policy),
-        Some(false) => {}
-        None => return Classification::Uncertain(UncertaintyReason::RealSign),
-    }
-
     // Extract exact endpoint roots before the quadratic formula. A root at
     // either boundary is represented directly by zero or one; constructing it
     // as `(-c1 +/- sqrt(discriminant)) / (2*c2)` can instead create a deeply
@@ -1073,13 +1091,13 @@ fn polynomial_roots_in_unit_interval_with_endpoint_flags(
             return Classification::Decided(vec![Real::zero(), Real::one()]);
         }
         (true, false) => {
-            let Ok(other_root) = (Real::zero() - &c1) / &c2 else {
+            let Ok(other_root) = (Real::zero() - c1) / c2 else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
             return retain_unit_roots(vec![Real::zero(), other_root], policy);
         }
         (false, true) => {
-            let Ok(other_root) = &c0 / &c2 else {
+            let Ok(other_root) = c0 / c2 else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
             return retain_unit_roots(vec![Real::one(), other_root], policy);
@@ -1089,12 +1107,12 @@ fn polynomial_roots_in_unit_interval_with_endpoint_flags(
 
     let four = Real::from(4_i8);
     let two = Real::from(2_i8);
-    let discriminant = (&c1 * &c1) - (&four * &c2 * &c0);
+    let discriminant = (c1 * c1) - (&four * c2 * c0);
     match real_sign(&discriminant, policy) {
         Some(RealSign::Negative) => Classification::Decided(Vec::new()),
         Some(RealSign::Zero) => {
-            let denominator = &two * &c2;
-            match (Real::zero() - &c1) / denominator {
+            let denominator = &two * c2;
+            match (Real::zero() - c1) / denominator {
                 Ok(root) => retain_unit_roots(vec![root], policy),
                 Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
             }
@@ -1103,11 +1121,11 @@ fn polynomial_roots_in_unit_interval_with_endpoint_flags(
             let Ok(sqrt_discriminant) = discriminant.sqrt() else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
-            let denominator = &two * &c2;
-            let Ok(root0) = (Real::zero() - &c1 - &sqrt_discriminant) / &denominator else {
+            let denominator = &two * c2;
+            let Ok(root0) = (Real::zero() - c1 - &sqrt_discriminant) / &denominator else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
-            let Ok(root1) = (Real::zero() - &c1 + sqrt_discriminant) / denominator else {
+            let Ok(root1) = (Real::zero() - c1 + sqrt_discriminant) / denominator else {
                 return Classification::Uncertain(UncertaintyReason::Unsupported);
             };
             retain_unit_roots(vec![root0, root1], policy)
@@ -1116,21 +1134,25 @@ fn polynomial_roots_in_unit_interval_with_endpoint_flags(
     }
 }
 
+/// Return `None` for a constant and otherwise filter `-c0/c1` to the unit
+/// interval. Unknown slope or unavailable division blocks the solve.
 fn linear_roots_in_unit_interval(
-    c0: Real,
-    c1: Real,
+    c0: &Real,
+    c1: &Real,
     policy: &CurveContext,
-) -> Classification<Vec<Real>> {
-    match is_zero(&c1, policy) {
-        Some(true) => Classification::Decided(Vec::new()),
-        Some(false) => match (Real::zero() - &c0) / c1 {
-            Ok(root) => retain_unit_roots(vec![root], policy),
+) -> Classification<Option<Vec<Real>>> {
+    match is_zero(c1, policy) {
+        Some(true) => Classification::Decided(None),
+        Some(false) => match (Real::zero() - c0) / c1 {
+            Ok(root) => retain_unit_roots(vec![root], policy).map(Some),
             Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
         },
         None => Classification::Uncertain(UncertaintyReason::RealSign),
     }
 }
 
+/// Discard only proven exterior roots. An undecided domain or ordering
+/// comparison blocks the sorted, duplicate-free result.
 fn retain_unit_roots(roots: Vec<Real>, policy: &CurveContext) -> Classification<Vec<Real>> {
     let mut retained = Vec::new();
     for root in roots {
@@ -1155,8 +1177,15 @@ pub(crate) fn push_unique_sorted(
     policy: &CurveContext,
 ) -> Result<(), UncertaintyReason> {
     let mut insert_at = values.len();
+    if hypersolve::work_budget::exhaustion().is_some() {
+        return Err(UncertaintyReason::BudgetExhausted);
+    }
     for (index, existing) in values.iter().enumerate() {
-        match compare_reals(existing, &value, policy) {
+        let order = compare_reals(existing, &value, policy);
+        if hypersolve::work_budget::exhaustion().is_some() {
+            return Err(UncertaintyReason::BudgetExhausted);
+        }
+        match order {
             Some(Ordering::Equal) => return Ok(()),
             Some(Ordering::Greater) => {
                 insert_at = index;
@@ -1170,6 +1199,7 @@ pub(crate) fn push_unique_sorted(
     Ok(())
 }
 
+/// Read the chosen quadratic coordinate in Bernstein control order.
 fn axis_values3(points: [&Point2; 3], axis: Axis2) -> [Real; 3] {
     [
         coordinate(points[0], axis).clone(),
@@ -1178,6 +1208,7 @@ fn axis_values3(points: [&Point2; 3], axis: Axis2) -> [Real; 3] {
     ]
 }
 
+/// Read the chosen cubic coordinate in Bernstein control order.
 fn axis_values4(points: [&Point2; 4], axis: Axis2) -> [Real; 4] {
     [
         coordinate(points[0], axis).clone(),
@@ -1187,6 +1218,7 @@ fn axis_values4(points: [&Point2; 4], axis: Axis2) -> [Real; 4] {
     ]
 }
 
+/// Borrow the selected component without evaluating its scalar expression.
 fn coordinate(point: &Point2, axis: Axis2) -> &Real {
     match axis {
         Axis2::X => point.x(),
@@ -1194,10 +1226,13 @@ fn coordinate(point: &Point2, axis: Axis2) -> &Real {
     }
 }
 
+/// Test squared separation at a quadratic candidate using one zero predicate.
 fn point_equal(a: &Point2, b: &Point2, policy: &CurveContext) -> Option<bool> {
     is_zero(&a.distance_squared(b), policy)
 }
 
+/// Decide grid membership coordinate by coordinate. A single unequal
+/// coordinate rules out the hit even when the other remains unresolved.
 fn point_coordinates_equal(a: &Point2, b: &Point2, policy: &CurveContext) -> Option<bool> {
     match (
         is_zero(&(a.x() - b.x()), policy),
@@ -1209,10 +1244,225 @@ fn point_coordinates_equal(a: &Point2, b: &Point2, policy: &CurveContext) -> Opt
     }
 }
 
+/// Exercise contact multiplicity, parameter evidence, work limits and strict bounds.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A translated line with nonzero projection contains the whole retraced
+    /// quadratic and cubic. Moving it one unit leaves no isolated contact.
+    #[test]
+    fn projected_line_distinguishes_coincidence_from_constant_separation() {
+        let points = [pt!(1, 3), pt!(3, 7), pt!(0, 1), pt!(2, 5)];
+        let controls = points.each_ref();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for count in [3, 4] {
+                let relation = |origin| {
+                    exact_polynomial_line_contact_relation_from_direction(
+                        &controls[..count],
+                        &origin,
+                        &r!(1),
+                        &r!(2),
+                        &policy,
+                    )
+                };
+                assert_eq!(
+                    relation(pt!(0, 0)),
+                    Classification::Decided(BezierLineContactRelation::NoContact)
+                );
+                assert_eq!(
+                    relation(pt!(0, 1)),
+                    Classification::Decided(BezierLineContactRelation::OnSupportingLine)
+                );
+            }
+        }
+    }
+
+    /// Zero weighted distances describe coincidence at every parameter. An
+    /// empty control list supplies no polynomial and proves nothing.
+    #[test]
+    fn bernstein_line_distinguishes_zero_from_absent_polynomial() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for count in [3, 4] {
+                assert_eq!(
+                    exact_line_contact_relation_from_bernstein_distances(
+                        vec![r!(0); count],
+                        &policy
+                    ),
+                    Classification::Decided(BezierLineContactRelation::OnSupportingLine)
+                );
+            }
+            assert_eq!(
+                exact_line_contact_relation_from_bernstein_distances(vec![], &policy),
+                Classification::Uncertain(UncertaintyReason::Unsupported)
+            );
+        }
+    }
+
+    /// A constant curve has no isolated roots. The exact public query must
+    /// retain an unresolved identity across a provisional hit and strict retry.
+    #[test]
+    fn constant_quadratic_does_not_discard_unresolved_incidence() {
+        use crate::{CurveCertainty, ExactCurveError, PredicatePolicy, evaluate_under};
+        let curve = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(0, 0));
+        assert_eq!(curve.parameters_for_point(&pt!(0, 0)).unwrap(), vec![r!(0)]);
+        assert!(!curve.contains_point(&pt!(1, 0)).unwrap());
+        let zero = crate::test_support::terminally_unresolved_zero();
+        for point in [
+            Point2::new(zero.clone(), r!(0)),
+            Point2::new(r!(0), zero.clone()),
+            Point2::new(zero.clone(), zero.clone()),
+        ] {
+            let strict = || {
+                assert!(
+                    matches!(curve.contains_point(&point),Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::RealSign)
+                );
+            };
+            strict();
+            let hit = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+                curve.parameters_for_point(&point)
+            });
+            assert_eq!(hit.certainty(), CurveCertainty::Approximate512Consumed);
+            assert_eq!(hit.into_unverified().unwrap(), vec![r!(0)]);
+            strict();
+        }
+        // A disjoint coordinate suffices even when the other is unresolved.
+        assert!(!curve.contains_point(&Point2::new(zero, r!(1))).unwrap());
+    }
+
+    /// A constant coordinate has no isolated derivative roots. Stationary
+    /// endpoints and a double root without a change of monotonicity still count.
+    #[test]
+    fn isolated_stationary_parameters_include_endpoints_and_flat_inflections() {
+        let q = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0));
+        let c = CubicBezier2::new(pt!(-1, 0), pt!(1, 0), pt!(-1, 0), pt!(1, 0));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for axis in [Axis2::X, Axis2::Y] {
+                let varying = axis == Axis2::X;
+                assert_eq!(
+                    q.axis_monotone_parameters_with_policy(axis, &policy),
+                    Classification::Decided(if varying { vec![r!(0)] } else { vec![] })
+                );
+                assert_eq!(
+                    c.axis_monotone_parameters_with_policy(axis, &policy),
+                    Classification::Decided(if varying { vec![r!(1 / 2)] } else { vec![] })
+                );
+            }
+        }
+    }
+
+    /// The affine cubic hits x = 1 only at 1/3. A complete grid miss
+    /// preserves the original scalar division path at every candidate.
+    #[cfg(feature = "dispatch-trace")]
+    #[test]
+    fn dyadic_miss_preserves_grid_dispatch() {
+        use hyperreal::dispatch_trace;
+        let c = CubicBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0), pt!(3, 0));
+        let point = pt!(1, 0);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            dispatch_trace::reset();
+            let hits = dispatch_trace::with_recording(|| {
+                c.dyadic_parameters_for_point_with_policy(&point, &policy)
+            });
+            let trace = dispatch_trace::take_trace();
+            assert_eq!(hits, Classification::Decided(Vec::new()));
+            assert_eq!(trace.path_count("real", "div", "same-class"), 511);
+        }
+    }
+
+    /// Warm exact results cannot escape a previously refused work scope.
+    /// Explicit policy queries and the public error must recover on retry.
+    #[test]
+    fn topology_preserves_work_refusal_and_retries() {
+        use UncertaintyReason::BudgetExhausted;
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        let q = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(0, 0));
+        let c = CubicBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0), pt!(3, 0));
+        let point = pt!(0, 0);
+        let check = || {
+            assert_eq!(
+                q.axis_monotone_parameters(Axis2::X).unwrap(),
+                vec![r!(1 / 2)]
+            );
+            assert_eq!(q.parameters_for_point(&point).unwrap(), vec![r!(0), r!(1)]);
+            assert!(q.contains_point(&point).unwrap());
+            assert!(c.axis_monotone_parameters(Axis2::X).unwrap().is_empty());
+            for miss in [point.clone(), pt!(1, 0), pt!(3, 0)] {
+                assert!(c.dyadic_parameters_for_point(&miss).unwrap().is_empty());
+            }
+            assert_eq!(
+                c.dyadic_parameters_for_point(&Point2::new(r!(3 / 512), r!(0)))
+                    .unwrap(),
+                vec![r!(1 / 512)]
+            );
+        };
+        check();
+        let denied = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            for result in [
+                q.axis_monotone_parameters(Axis2::X),
+                q.parameters_for_point(&point),
+                c.axis_monotone_parameters(Axis2::X),
+                c.dyadic_parameters_for_point(&point),
+            ] {
+                assert!(
+                    matches!(result, Err(crate::ExactCurveError::Blocked(b)) if b.reason() == BudgetExhausted),
+                    "{result:?}"
+                );
+            }
+            assert!(
+                matches!(q.contains_point(&point), Err(crate::ExactCurveError::Blocked(b)) if b.reason() == BudgetExhausted)
+            );
+            for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+                assert_eq!(
+                    q.contains_point_with_policy(&point, &policy),
+                    Classification::Uncertain(BudgetExhausted)
+                );
+                assert_eq!(
+                    c.dyadic_parameters_for_point_with_policy(&point, &policy),
+                    Classification::Uncertain(BudgetExhausted)
+                );
+                assert_eq!(
+                    exact_polynomial_line_contact_relation_from_direction(
+                        &q.control_points(),
+                        &point,
+                        &r!(1),
+                        &r!(0),
+                        &policy
+                    ),
+                    Classification::Uncertain(BudgetExhausted)
+                );
+                assert_eq!(
+                    exact_line_contact_relation_from_bernstein_distances(vec![r!(0); 3], &policy),
+                    Classification::Uncertain(BudgetExhausted)
+                );
+                assert_eq!(
+                    polynomial_roots_in_unit_interval(r!(0), r!(1), r!(0), &policy),
+                    Classification::Uncertain(BudgetExhausted)
+                );
+                assert_eq!(
+                    q.certified_bounds(),
+                    Classification::Uncertain(BudgetExhausted)
+                );
+                assert_eq!(
+                    c.certified_bounds(),
+                    Classification::Uncertain(BudgetExhausted)
+                );
+                let mut ordered = vec![];
+                assert_eq!(
+                    push_unique_sorted(&mut ordered, r!(0), &policy),
+                    Err(BudgetExhausted)
+                );
+                assert!(ordered.is_empty());
+            }
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        check();
+    }
+
+    /// Check extrema near both endpoints across axes, traversal and sign.
+    /// Require rational completion and check every decided symbolic box
+    /// against the original endpoints and the independently known extremum.
     fn bounds_keep_close_extrema(family: usize) {
         use crate::{CurveCertainty, RationalBezier2, RationalQuadraticBezier2};
 
@@ -1338,26 +1588,31 @@ mod tests {
         }
     }
 
+    /// Check close extrema with quadratic controls.
     #[test]
     fn quadratic_bounds_keep_close_extrema() {
         bounds_keep_close_extrema(0);
     }
 
+    /// Check close extrema with the degree-elevated cubic.
     #[test]
     fn cubic_bounds_keep_close_extrema() {
         bounds_keep_close_extrema(1);
     }
 
+    /// Check close extrema with equal signed conic weights.
     #[test]
     fn conic_bounds_keep_close_extrema() {
         bounds_keep_close_extrema(2);
     }
 
+    /// Check close extrema with the promoted rational span.
     #[test]
     fn homogeneous_bounds_keep_close_extrema() {
         bounds_keep_close_extrema(3);
     }
 
+    /// Deflating the known root at 3/4 must recover 1/4 first with the opposite direction.
     #[test]
     fn certified_quadratic_crossing_deflation_retains_sorted_opposite_crossings() {
         let sixteenth = r!(1 / 16);

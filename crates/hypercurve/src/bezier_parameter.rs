@@ -52,12 +52,13 @@ pub(crate) use represented_roots::selected_quadratic_scalar;
 /// Power-basis polynomial used to define an algebraic Bezier parameter.
 ///
 /// Coefficients are stored from low to high degree, so `coefficients()[0]` is
-/// the constant term. Constructors trim certified trailing zero coefficients
-/// and reject the structurally zero polynomial. Unknown leading-zero status is
-/// reported as [`Classification::Uncertain`] so a topology caller cannot
-/// silently choose the wrong degree.
+/// the constant term. Public constructors remove trailing coefficients
+/// proved zero under the active policy. Empty input and an identically
+/// zero polynomial are invalid. An unresolved leading coefficient blocks
+/// construction because the degree would be ambiguous.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParameterPolynomial {
+    /// Normalized ascending powers ending with a nonzero coefficient.
     coefficients: Vec<Real>,
 }
 
@@ -67,17 +68,24 @@ pub struct BezierParameterPolynomial {
 /// primitive-float observation boundary.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BezierRootIsolationTrace2 {
+    /// Sturm chains built during this isolation query.
     sturm_sequence_builds: usize,
+    /// Certified root-count queries over subintervals.
     interval_root_counts: usize,
+    /// Interval splits made by the isolator.
     bisections: usize,
+    /// Refinements spent checking whether a root has a rational representative.
     rational_reconstruction_refinements: usize,
+    /// Deepest unit-interval subdivision visited by the isolator.
     maximum_depth: usize,
 }
 
 /// Certified unit-interval roots together with their isolation trace.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierRootIsolationResult2 {
+    /// Distinct roots in increasing order, including admitted endpoints.
     roots: Vec<BezierParameter2>,
+    /// Work counters for this isolation, independent of wall-clock timing.
     trace: BezierRootIsolationTrace2,
 }
 
@@ -90,7 +98,9 @@ pub struct BezierRootIsolationResult2 {
 /// exactly one distinct root in this interval under Sturm validation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParameterInterval {
+    /// Inclusive lower bound in the owning parameter chart.
     start: Real,
+    /// Inclusive upper bound, equal to the lower bound for a singleton.
     end: Real,
 }
 
@@ -212,7 +222,9 @@ pub(crate) struct BezierParameterRefinement2<'a> {
 /// to demote algebraic split boundaries merely to express orientation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParameterRange2 {
+    /// First parameter in traversal order, possibly the larger endpoint.
     start: BezierParameter2,
+    /// Last parameter in traversal order, distinct from the start.
     end: BezierParameter2,
 }
 
@@ -279,13 +291,25 @@ impl BezierParameterPolynomial {
         coefficients: Vec<Real>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        match normalize_coefficients(coefficients, policy)? {
-            Classification::Decided(Some(coefficients)) => {
-                Ok(Classification::Decided(Self { coefficients }))
-            }
+        match Self::power_basis_or_zero(coefficients, policy)? {
+            Classification::Decided(Some(polynomial)) => Ok(Classification::Decided(polynomial)),
             Classification::Decided(None) => Err(CurveError::InvalidBezierPolynomial),
             Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
         }
+    }
+
+    /// Normalize a nonempty power sequence for incidence. A decided `None`
+    /// means every coefficient vanishes under `policy`. Missing input remains
+    /// invalid and an undecided leading coefficient keeps its blocker.
+    pub(crate) fn power_basis_or_zero(
+        coefficients: Vec<Real>,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<Self>>> {
+        if coefficients.is_empty() {
+            return Err(CurveError::InvalidBezierPolynomial);
+        }
+        Ok(normalize_coefficients(coefficients, policy)?
+            .map(|normalized| normalized.map(|coefficients| Self { coefficients })))
     }
 
     /// Constructs a nonzero polynomial from Bernstein-basis coefficients.

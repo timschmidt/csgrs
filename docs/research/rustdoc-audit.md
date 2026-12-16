@@ -48484,6 +48484,84 @@ Local evidence branch `rustdoc-region-bench-pcb-20261216` at
 It includes the patches, mutations, test and inventory results, cost
 samples, traces and reproduction instructions.
 
+## Hypercurve polynomial Bézier topology and constant equations (16 December 2026)
+
+Read `crates/hypercurve/src/bezier_topology.rs` end to end from
+`82ea30e2045258ebf4829d347d93df5655197ca9`, including control-hull filtering, retained affine
+images, weighted equations, deflation, derivative roots, point queries and
+test fixtures. Traced the point-location retry, rational consumers and
+inverse-length bracket. Reviewed the changed sections of
+`crates/hypercurve/src/bezier_parameter.rs`,
+`crates/hypercurve/src/bezier_metric.rs`,
+`crates/hypercurve/src/arrangement_tests.rs` and
+`crates/hypercurve/src/lib.rs`. This extends P4, P6, P8–P10, P14–P16,
+P19 and P35–P37 evidence for these queries.
+
+Four new tests failed on the parent. A translated quadratic on its line
+returned `NoContact`. Zero Bernstein distances returned `Unsupported`.
+Strict membership of the origin on a constant quadratic returned false
+when one query coordinate was an unresolved angle-addition identity.
+A warmed derivative query published 1/2 after an enclosing refusal.
+The 46 selected library and 69 integration tests already present passed
+on the parent.
+
+- Kept the distinction between a constant equation and a finite root list.
+  Incidence uses the constant residual. Derivatives need only isolated
+  zeros. Empty coefficient input stays invalid. The direction route and
+  weighted Bernstein route retain coincidence, and the low-degree routes
+  share derivative classification. A disjoint coordinate still suffices
+  for exclusion. The strict, provisional and strict sequence preserves
+  the blocker around a qualified hit.
+- Kept work checks across queries, sorted insertion and optional fallback.
+  Test the refused inner result, untouched vector and successful retry.
+  Reused the shared interval for inverse length with strict ordering,
+  singleton acceptance and a typed range error on descending endpoints.
+  The retired private type established no coordinate monotonicity.
+- Kept on-demand cubic candidates and explicit documentation of the 511
+  interior tests. Rejected hoisting the step division despite lower
+  allocation traffic. A grid miss dropped from 511 same-class divisions
+  to one. The retained test pins 511 and the point at parameter 1/3
+  remains outside the probe.
+
+The final default and all-feature library selections passed 89 and 90
+tests. Ten all-feature integration targets passed 90 tests and eight
+optimized targets passed 131, including intersection and PCB Boolean
+consumers. These selections overlap. Hypercurve formatting, all-feature
+Clippy for the library and tests, and all-feature private Rustdoc without
+dependencies passed with warnings denied where applicable.
+
+Private test JSON covered 85/85 topology, 46/46 metric and 14/14
+arrangement-test declarations in both configurations. The inventories
+separately flag 21 derived trait methods without local prose. Verified
+the generated Clone, Debug and PartialEq implementations for seven types,
+seven parameter declarations and 25 rendered method blocks. Expanded
+test descriptions cover the selected 48 default and 49 all-feature
+harness entries. The whole library still has 1,175 harness entries
+without attached prose in either configuration. These counts do not
+establish repository-wide review.
+
+The retained probes matched all 29 public point and grid dispatch entries
+and all 44 inverse-length and root replay entries under each policy with
+certified answers. In seven alternating debug pairs the median for three
+grid workloads rose from 105.18 to 112.67 ms strict and 104.99 to 112.54 ms
+provisional. Requested bytes fell from 7,796,568 to 7,502,376 per sample.
+For 200 inverse and root workloads the medians moved from 133.02 to
+131.56 ms and 133.08 to 131.69 ms. The debug development executables
+grew by 232 and 1,928 bytes respectively.
+With matched optimized compiler arguments, the 60-repetition grid
+medians moved from 222.21 to 222.07 ms strict and 222.28 to 222.30 ms
+provisional. Both policies requested 150,047,520 bytes per sample
+against 155,931,360 on the parent. The instrumented development executable
+grew from 5,069,752 to 5,112,776 bytes.
+The shared-host probes do not establish a speedup or peak storage bound.
+Full workflow checks were waived for this session.
+
+Local evidence branch `rustdoc-bezier-topology-20261216` at
+`c6952e36b65e2ad956234589cd2099469e1bc184` retains `docs/evidence/2026-12-16-bezier-topology`
+(34 files, 396,793 bytes, digest `08b3e2b272deb0455bb8cfd6aabcb10a6bf4e5fcb47feb4a8d482fbe66092d9c`).
+It includes the patches, test and inventory results, cost
+samples, traces and reproduction instructions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
