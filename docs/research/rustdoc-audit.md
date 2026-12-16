@@ -47694,6 +47694,76 @@ Local evidence branch `rustdoc-copper-angles-20261216` at
 The manifest digest is
 `40aa709779206e43e634fc1b59273736646145d4d164cac718cffba6a9e5b279`.
 
+## HyperDRC board neighbors and edges (16 December 2026)
+
+Reviewed `crates/hyperdrc/src/checks/board/points.rs`,
+`crates/hyperdrc/src/checks/board/edge.rs` and
+`crates/hyperdrc/src/checks/authored_center_regressions.rs`, including
+the shared macro and its six invocations. Checked the corresponding
+cases in `crates/hyperdrc/src/checks/point_consumer_regressions.rs`.
+Partial review of crates/hyperdrc/src/checks/board.rs covers the
+moved edge checks, selection, component filters and associated tests.
+Traced voltage selection in `crates/hyperdrc/src/checks/safety.rs`,
+junction drawing in `crates/hyperdrc/src/checks/board/traces.rs`,
+the review scope in `crates/hyperdrc/src/checks/mod.rs` and CLI
+thresholds in `crates/hyperdrc/src/app.rs`. Updated the corresponding
+sections of `crates/hyperdrc/src/checks/README.md`.
+
+### Evidence and decisions
+
+At `8f2c331c7` all 49 selected existing tests passed. Nine added
+regressions failed. P6, P8, P9, P19, P30 and P35–P37 apply to native
+decisions, partial evidence and reports.
+
+- A failed marker could erase independent findings. In two KiCad
+  boards with pad centers at 2, `1e400` and 6, the CLI returned only
+  uncertainty for the power or shield screen. Both now retain the
+  two finite locations in order around that blocker. The shared
+  board scope still discards local results on exhaustion.
+- Connector and power return searches accept ground copper on the
+  subject layer. Chassis, transition and edge stitches require a via
+  anywhere in the selected stack. One proved witness suffices. The
+  connector still requires a valid boundary gap before matching.
+  Layers, name hints and distance alone cannot prove electrical intent.
+- Power arrays require distinct centers at closed pitch. Coincident
+  copies retain their occurrences. A failed marker or undecided pair
+  leaves other proved isolated markers on the same net. The first
+  blocker per net keeps the board source and identifies the net.
+- The five edge checks now separate native component selection from
+  finite drawing. A four-square-unit exterior component at `1e400`
+  clears the strict area cutoff of four. Exposure at three still
+  requires a report and blocks. A proved stitch can also avoid
+  projection. A failed subtraction stays local. At exact inset
+  contact only pullback and stitching have the additional closed
+  gap test. Trace junctions use the same component filter and drawing
+  routines with their angle test between them.
+- Four further cases cover inset contact, ground scope, coincident
+  via copies and shared denial after warm calls. All ten checks
+  reproduce their ordered serialized results after leaving denial.
+
+All-feature Rustdoc JSON counted 156/156 library items and 240/240
+test-configuration items across the selected sources, excluding derived
+members. Expanded test documentation moved from 228/419 to 332/432
+there and from 1,651/2,129 to 1,755/2,142 across HyperDRC. The 100
+remaining selected gaps are in `board.rs`. Presence counts do not
+establish line-by-line coverage.
+
+Passed workspace formatting, warning-denied HyperDRC Clippy on library
+and tests, public and private all-feature Rustdoc with warnings denied,
+15 public and 22 private page checks, three doctests, 62 focused tests,
+600 downstream tests with overlap and 154 integration tests on
+18 targets. The original test bodies were preserved. Fifteen ordinary
+CLI report arrays matched after six explicit message changes, including
+unchanged IDs and geometry. See the
+[migration](../MIGRATIONS.md#hyperdrc-board-neighbors-and-edges-2026-12-16)
+and [completed probe](feature-tradeoffs.md#hyperdrc-board-neighbors-and-edges-16-december-2026).
+The owner waived the full workflow suite.
+
+Local evidence branch `rustdoc-board-neighbors-20261216` at
+`23759e02b3894924b5878061b061337e179dadab` retains `docs/evidence/2026-12-16-board-neighbors` with
+39 files and 272,120 bytes. The manifest digest is
+`af055b685319f4afaec61d80019f28b2e15642b74ce028678d99837d226b273e`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47752,11 +47822,10 @@ under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
 unrecognized artwork. Continue the embedded board test review.
-Review the board point checks and distance references. Check the
-scope of same-layer ground queries and the effect of a failed neighbor
-on an otherwise decided search. Verify distinct centers and retry on
-power-via and edge-stitching fields. Follow assembly defaults from
-the three resolved base thresholds through explicit replacements.
+Review the distance references in the test-only `finite_legacy` module
+and their relationship to the native distance decisions. Continue the
+remaining board tests. Follow assembly defaults from the three resolved
+base thresholds through explicit replacements.
 Review duplicate and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

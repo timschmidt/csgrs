@@ -15,99 +15,14 @@ use super::board::{
 use super::copper_pairs::PairRule;
 use super::distance::region_boundary_distance;
 use super::measurements::{any_match, points_within_radius};
-use super::outline::{axis_aligned_outline_rect, feature_bounds_inside_rect_margin};
-use super::spatial::{NativePointSpatialIndex, native_radius_upper};
-use super::{difference_for_check, offset_for_check, record_result, review_board, review_finding};
-use crate::geometry::multipolygon_to_shapes_scalar;
+use super::spatial::NativePointSpatialIndex;
+use super::{review_board, review_finding};
+use crate::Scalar;
 use crate::kicad::BoardModel;
 use crate::report::{Severity, Violation};
-use crate::{PcbRegionExt, Scalar};
 
-/// Report high-voltage copper outside the outline inset by `edge_clearance`.
-/// Empty selection includes every layer. Missing outline skips review. For
-/// rectangular outlines a certified interior box skips subtraction. Otherwise
-/// report only components strictly above `min_area`, with a finite marker.
-/// Failed inset or shared denial blocks the review. A failed subtraction or
-/// report affects its own feature. This measures planar intrusion, not creepage.
-pub fn high_voltage_edge_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    const CHECK: &str = "high-voltage-edge-readiness";
-    review_board(board, CHECK, |findings| {
-        let Some(outline) = &board.board_outline else {
-            return Ok(());
-        };
-        let rect = axis_aligned_outline_rect(outline);
-        let margin = native_radius_upper(edge_clearance);
-        let Some(allowed) = record_result(
-            findings,
-            offset_for_check(
-                outline,
-                -edge_clearance.clone(),
-                CHECK,
-                vec!["KiCad Edge.Cuts".into()],
-            ),
-        ) else {
-            return Ok(());
-        };
-        let mut differences = 0;
-        for feature in selected_copper_features(board, selected_layers) {
-            if hypersolve::work_budget::exhaustion().is_some() {
-                break;
-            }
-            let Some(net) = feature
-                .net
-                .as_deref()
-                .filter(|net| looks_high_voltage_net(net))
-            else {
-                continue;
-            };
-            if rect
-                .as_ref()
-                .is_some_and(|rect| feature_bounds_inside_rect_margin(feature, rect, margin))
-            {
-                continue;
-            }
-            differences += 1;
-            let layers = vec![feature.layer.clone(), "KiCad Edge.Cuts".into()];
-            let Some(intrusion) = record_result(
-                findings,
-                difference_for_check(&feature.region, &allowed, CHECK, layers.clone()),
-            ) else {
-                continue;
-            };
-            review_finding(board, CHECK, findings, || {
-                let shapes =
-                    multipolygon_to_shapes_scalar(&intrusion.try_to_multipolygon()?, min_area)?;
-                if shapes.is_empty() {
-                    return Ok(None);
-                }
-                Ok(Some(Violation::new(
-                    CHECK,
-                    Severity::Warning,
-                    layers,
-                    None,
-                    shapes,
-                    vec![feature.try_location_f64()?],
-                    Some(format!(
-                        "likely high-voltage net {net} is within {:.6} of the board edge; review edge creepage, clearance, and routed-slot barrier intent",
-                        edge_clearance
-                    )),
-                )))
-            });
-        }
-        log::trace!(
-            "{CHECK}: source={} differences={differences} edge_clearance={:#.6} violations={}",
-            board.source,
-            edge_clearance.diagnostic_decimal(-256),
-            findings.len()
-        );
-        Ok(())
-    })
-}
+/// Screen inferred high-voltage copper against the native board inset.
+pub use super::board::edge::high_voltage_edge_readiness;
 
 /// High-voltage copper against other nets, once per high-voltage pair.
 /// Empty selection includes every layer. Name hints select same-layer pairs

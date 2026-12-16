@@ -10,9 +10,7 @@ use crate::checks::spatial::NativeRegionSpatialIndex;
 use crate::checks::{
     geometry_result_for_check, intersection_for_check, record_result, review_board,
 };
-use crate::geometry::finite_shape;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
-use crate::projection::NativeProfile;
 use crate::report::{Severity, Violation};
 use crate::scalar::try_compare;
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
@@ -100,13 +98,7 @@ fn junction_warning(
     min_area: &Scalar,
 ) -> Result<Option<Violation>, PcbGeometryUncertainty> {
     let layer = left.layer.as_str();
-    let mut parts = Vec::new();
-    for component in overlap.exact_component_regions()? {
-        let profile = NativeProfile::Component(component);
-        if try_compare(&profile.area(layer)?, min_area)?.is_gt() {
-            parts.push(profile);
-        }
-    }
+    let parts = super::components_above(overlap, layer, min_area)?;
     if parts.is_empty() {
         return Ok(None);
     }
@@ -120,12 +112,7 @@ fn junction_warning(
         return Ok(None);
     }
 
-    let mut shapes = Vec::new();
-    for part in parts {
-        for polygon in &part.report(layer)?.0 {
-            shapes.push(finite_shape(polygon)?);
-        }
-    }
+    let shapes = super::report_components(parts, layer)?;
     let net = left
         .net
         .as_deref()

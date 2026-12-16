@@ -1,301 +1,128 @@
-//! Native authored-center matching for board return paths, stitching, and power.
+//! Board checks over authored feature centers under STRICT.
+//!
+//! An empty layer selection includes every parsed layer. A center can
+//! differ from the center of its copper bounds. Only connector selection
+//! needs the copper shape here. Name hints and proximity do not establish
+//! electrical connectivity. All distances are in millimeters.
+//!
+//! A proved neighbor suffices even after an undecided alternative.
+//! Otherwise a required comparison or marker failure produces blocking
+//! uncertainty alongside independent findings. Shared work exhaustion
+//! rejects the complete board review.
 
 use super::{
     looks_chassis_net, looks_connector_edge_rate_net, looks_ground_net, looks_high_current_net,
-    looks_high_speed_net, looks_rf_or_antenna_net, selected_copper_features,
+    looks_high_speed_net, selected_copper_features,
 };
-use crate::checks::outline::{
-    axis_aligned_outline_rect_with_grid, feature_bounds_inside_rect_margin_with_grid,
-};
-use crate::checks::spatial::{NativePointSpatialIndex, native_radius_upper};
-use crate::checks::{difference_for_check, measurements, offset_for_check};
-use crate::geometry::{SourceGridFacts, multipolygon_to_shapes_scalar};
+use crate::checks::distance::region_boundary_distance;
+use crate::checks::spatial::NativePointSpatialIndex;
+use crate::checks::{geometry_uncertainty_violation, measurements, review_board, review_finding};
+use crate::geometry::SourceGridFacts;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::report::{Severity, Violation};
-use crate::{PcbGeometryUncertainty, PcbRegionExt, Scalar};
+use crate::{PcbGeometryUncertainty, Scalar};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn has_ground(
-    index: &NativePointSpatialIndex,
-    ground: &[&CopperFeature],
-    center: &[Scalar; 2],
-    radius: &Scalar,
-) -> Result<bool, PcbGeometryUncertainty> {
-    measurements::any_match(index.candidates_near(center), |candidate| {
-        measurements::points_within_radius(center, &ground[candidate].location, radius)
-    })
+/// Select ground evidence independently of the subject's name hints.
+#[derive(Clone, Copy)]
+pub(super) enum GroundScope {
+    /// Any kind of ground copper on the subject layer.
+    SameLayer,
+    /// A ground via on any selected layer.
+    Vias,
 }
 
-fn has_same_layer_ground(
-    index: &NativePointSpatialIndex,
-    ground: &[&CopperFeature],
-    feature: &CopperFeature,
-    radius: &Scalar,
-) -> Result<bool, PcbGeometryUncertainty> {
-    measurements::any_match(index.candidates_near(&feature.location), |candidate| {
-        let ground = ground[candidate];
-        if ground.layer != feature.layer {
-            return Ok(false);
+/// Bind original features to the indices in a conservative point search.
+pub(super) struct GroundSearch<'a> {
+    /// Selected ground features in board order.
+    ground: Vec<&'a CopperFeature>,
+    /// Outward enclosures schedule candidates even outside finite report range.
+    index: NativePointSpatialIndex,
+    /// The native limit used to build and verify this search.
+    radius: &'a Scalar,
+    /// The required feature kind or layer relationship.
+    scope: GroundScope,
+}
+
+impl<'a> GroundSearch<'a> {
+    /// Filter by ground name and kind before enclosing coordinates.
+    pub(super) fn new(
+        features: &[&'a CopperFeature],
+        radius: &'a Scalar,
+        scope: GroundScope,
+    ) -> Self {
+        let ground = features
+            .iter()
+            .copied()
+            .filter(|f| {
+                (matches!(scope, GroundScope::SameLayer) || f.kind == CopperKind::Via)
+                    && f.net.as_deref().is_some_and(looks_ground_net)
+            })
+            .collect::<Vec<_>>();
+        let index = NativePointSpatialIndex::new(ground.iter().map(|f| &f.location), radius);
+        Self {
+            ground,
+            index,
+            radius,
+            scope,
         }
-        measurements::points_within_radius(&feature.location, &ground.location, radius)
-    })
+    }
+
+    /// Require a closed native distance match after any layer filter.
+    /// A negative radius matches nothing. An unresolved candidate can
+    /// block absence but cannot invalidate a separate proved match.
+    pub(super) fn covers(&self, feature: &CopperFeature) -> Result<bool, PcbGeometryUncertainty> {
+        measurements::any_match(self.index.candidates_near(&feature.location), |i| {
+            let ground = self.ground[i];
+            if matches!(self.scope, GroundScope::SameLayer) && ground.layer != feature.layer {
+                return Ok(false);
+            }
+            measurements::points_within_radius(&feature.location, &ground.location, self.radius)
+        })
+    }
 }
 
-/// Review authored connector centers for same-layer ground-return proximity.
-/// Native edge distance selects relevant features, and checked center matching
-/// retains uncertainty unless a certified ground alternative proves the match.
+/// Warn for connector, fast signal or RF copper whose native boundary
+/// gap to the outline is at most `edge_distance` and whose anchor lacks
+/// a same-layer ground anchor within `ground_search_radius`. Any copper
+/// kind can qualify. Missing outlines and empty boundaries supply no
+/// edge candidates. A failed edge test blocks that feature even when
+/// ground is nearby. Shared work denial blocks all selected layers.
+///
+/// An empty layer list selects all layers. Distances are in millimeters.
+/// A negative search limit admits no neighbor.
 pub fn connector_return_path_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     edge_distance: &Scalar,
     ground_search_radius: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("connector-return-path-readiness", &[&board.source], || {
-        crate::operations::evaluate(
-            "connector-return-path-readiness",
-            Some(&board.source),
-            || {
-                let Some(outline) = &board.board_outline else {
-                    return Ok(Vec::new());
-                };
-                let features = selected_copper_features(board, selected_layers);
-                let ground = features
-                    .iter()
-                    .copied()
-                    .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
-                    .collect::<Vec<_>>();
-                let index = NativePointSpatialIndex::new(
-                    ground.iter().map(|feature| &feature.location),
-                    ground_search_radius,
-                );
-                let mut violations = Vec::new();
-                let mut candidate_features = 0;
-                let mut matched_features = 0;
-                for feature in features {
-                    let Some(net) = feature
-                        .net
-                        .as_deref()
-                        .filter(|net| looks_connector_edge_rate_net(net))
-                    else {
-                        continue;
-                    };
-                    candidate_features += 1;
-                    let Some(edge_gap) = crate::checks::distance::region_boundary_distance(
-                        &feature.region,
-                        outline,
-                    )?
-                    else {
-                        continue;
-                    };
-                    if crate::scalar::try_compare(&edge_gap, edge_distance)?.is_gt() {
-                        continue;
-                    }
-                    if has_same_layer_ground(&index, &ground, feature, ground_search_radius)? {
-                        matched_features += 1;
-                        continue;
-                    }
-                    let message = format!(
-                        "likely connector edge-rate net {net:?} is {:.6} from board edge without parsed same-layer ground return copper within {:.6}",
-                        edge_gap.fixed_decimal(),
-                        ground_search_radius.fixed_decimal(),
-                    );
-                    violations.push(Violation::new(
-                        "connector-return-path-readiness",
-                        Severity::Warning,
-                        vec![feature.layer.clone()],
-                        None,
-                        Vec::new(),
-                        vec![measurements::report_point(&feature.location)?],
-                        Some(message),
-                    ));
-                }
-                log::trace!(
-                    "connector return-path readiness: source={} candidate_features={} ground_features={} ground_buckets={} matched_features={} edge_distance={:.6} ground_search_radius={:.6} violations={}",
-                    board.source,
-                    candidate_features,
-                    ground.len(),
-                    index.bucket_count(),
-                    matched_features,
-                    edge_distance.fixed_decimal(),
-                    ground_search_radius.fixed_decimal(),
-                    violations.len(),
-                );
-                Ok(violations)
-            },
-        )
-    })
+    GroundRule::Connector(edge_distance).review(board, selected_layers, ground_search_radius)
 }
 
-/// Review power pad/via authored centers for nearby same-layer ground copper.
-/// This is a native center-proximity proxy for decoupling-loop review; it does
-/// not infer capacitor intent or replace electrical analysis.
+/// Warn for an inferred high-current pad or via without same-layer
+/// ground copper centered within `ground_search_radius`. The closed
+/// radius compares anchors only. A refused search or marker blocks its
+/// subject, while shared denial blocks the board. Inspect capacitor
+/// placement and loop area separately.
+///
+/// An empty layer list selects all layers. Distances are in millimeters.
+/// A negative search limit admits no neighbor.
 pub fn decoupling_proximity_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     ground_search_radius: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("decoupling-proximity-readiness", &[&board.source], || {
-        crate::operations::evaluate(
-            "decoupling-proximity-readiness",
-            Some(&board.source),
-            || {
-                let features = selected_copper_features(board, selected_layers);
-                let ground = features
-                    .iter()
-                    .copied()
-                    .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
-                    .collect::<Vec<_>>();
-                let index = NativePointSpatialIndex::new(
-                    ground.iter().map(|feature| &feature.location),
-                    ground_search_radius,
-                );
-                let mut violations = Vec::new();
-                let mut candidate_features = 0;
-                let mut matched_features = 0;
-                for feature in features {
-                    if !matches!(feature.kind, CopperKind::Pad | CopperKind::Via) {
-                        continue;
-                    }
-                    let Some(net) = feature
-                        .net
-                        .as_deref()
-                        .filter(|net| looks_high_current_net(net))
-                    else {
-                        continue;
-                    };
-                    candidate_features += 1;
-                    if has_same_layer_ground(&index, &ground, feature, ground_search_radius)? {
-                        matched_features += 1;
-                        continue;
-                    }
-                    let message = format!(
-                        "likely power feature on net {net:?} has no parsed same-layer ground copper within {:.6}; review decoupling capacitor loop area and return proximity",
-                        ground_search_radius.fixed_decimal(),
-                    );
-                    violations.push(Violation::new(
-                        "decoupling-proximity-readiness",
-                        Severity::Warning,
-                        vec![feature.layer.clone()],
-                        None,
-                        Vec::new(),
-                        vec![measurements::report_point(&feature.location)?],
-                        Some(message),
-                    ));
-                }
-                log::trace!(
-                    "decoupling proximity readiness: source={} candidate_features={} ground_features={} ground_buckets={} matched_features={} ground_search_radius={:.6} violations={}",
-                    board.source,
-                    candidate_features,
-                    ground.len(),
-                    index.bucket_count(),
-                    matched_features,
-                    ground_search_radius.fixed_decimal(),
-                    violations.len(),
-                );
-                Ok(violations)
-            },
-        )
-    })
+    GroundRule::Power.review(board, selected_layers, ground_search_radius)
 }
 
-/// Warn about high-current via centers without a distinct same-net neighbor.
-/// Native enclosures schedule candidates, and checked squared distances decide
-/// the closed pitch boundary. Coincident copies on other layers are not neighbors.
-pub fn power_via_array_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    maximum_isolated_pitch: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("power-via-array-readiness", &[&board.source], || {
-        crate::operations::evaluate("power-via-array-readiness", Some(&board.source), || {
-            let mut nets: BTreeMap<String, ViaArrayUse<'_>> = BTreeMap::new();
-            for feature in selected_copper_features(board, selected_layers) {
-                let Some(net) = &feature.net else {
-                    continue;
-                };
-                if feature.kind != CopperKind::Via || !looks_high_current_net(net) {
-                    continue;
-                }
-                let usage = nets.entry(net.clone()).or_default();
-                usage.layers.insert(feature.layer.clone());
-                usage.locations.push(&feature.location);
-            }
-            let mut violations = Vec::new();
-            let mut indexed_nets = 0;
-            let mut spatial_buckets = 0;
-            let mut candidate_count = 0;
-            for (net, usage) in nets {
-                if usage.locations.len() < 2 {
-                    continue;
-                }
-                let index = NativePointSpatialIndex::new(
-                    usage.locations.iter().copied(),
-                    maximum_isolated_pitch,
-                );
-                indexed_nets += 1;
-                spatial_buckets += index.bucket_count();
-                let mut isolated = Vec::new();
-                for (own_index, location) in usage.locations.iter().enumerate() {
-                    let candidates = index.candidates_near(location);
-                    candidate_count += candidates.len();
-                    let has_neighbor = measurements::any_match(candidates, |other| {
-                        if other == own_index
-                            || !measurements::points_within_radius(
-                                location,
-                                usage.locations[other],
-                                maximum_isolated_pitch,
-                            )?
-                        {
-                            return Ok(false);
-                        }
-                        Ok(!measurements::points_within_radius(
-                            location,
-                            usage.locations[other],
-                            &Scalar::zero(),
-                        )?)
-                    })?;
-                    if !has_neighbor {
-                        isolated.push(measurements::report_point(location)?);
-                    }
-                }
-                if isolated.is_empty() {
-                    continue;
-                }
-                let message = format!(
-                    "likely high-current net {net} has isolated vias farther than {maximum_isolated_pitch:.6} from the rest of the same-net via array"
-                );
-                violations.push(Violation::new(
-                    "power-via-array-readiness",
-                    Severity::Warning,
-                    usage.layers.into_iter().collect(),
-                    None,
-                    Vec::new(),
-                    isolated,
-                    Some(message),
-                ));
-            }
-            log::trace!(
-                "power-via array readiness: source={} indexed_nets={} spatial_buckets={} candidate_count={} maximum_isolated_pitch={maximum_isolated_pitch:.6} violations={}",
-                board.source,
-                indexed_nets,
-                spatial_buckets,
-                candidate_count,
-                violations.len()
-            );
-            Ok(violations)
-        })
-    })
-}
-
-#[derive(Default)]
-struct ViaArrayUse<'a> {
-    layers: BTreeSet<String>,
-    locations: Vec<&'a [Scalar; 2]>,
-}
-
-/// Warn when chassis/shield copper lacks a certified nearby ground via.
-/// This native center-distance proxy retains unresolved candidates and remains
-/// subject to review against chassis, enclosure and bonding intent.
+/// Warn for each inferred chassis or shield feature without a ground via
+/// centered within `stitching_distance` on any selected layer. Equality
+/// counts. Failed comparisons and markers leave uncertainty alongside
+/// independent warnings. Shared denial blocks the complete review.
+///
+/// An empty layer list selects all layers. Distances are in millimeters.
+/// A negative search limit admits no neighbor.
 pub fn chassis_stitching_readiness(
     board: &BoardModel,
     selected_layers: &[String],
@@ -309,283 +136,293 @@ pub fn chassis_stitching_readiness(
     )
 }
 
-/// Run chassis stitching over authoritative native center coordinates.
-/// The source-grid argument is retained for API compatibility; the centers
-/// already carry their native source values and need no finite lifting step.
+/// Apply [chassis stitching](chassis_stitching_readiness) to the
+/// retained centers. Source-grid metadata is accepted for compatibility.
+/// No coordinate lifting or rounding precedes the comparison.
 pub fn chassis_stitching_readiness_with_grid(
     board: &BoardModel,
     selected_layers: &[String],
     stitching_distance: &Scalar,
     _grid: SourceGridFacts,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("chassis-stitching-readiness", &[&board.source], || {
-        crate::operations::evaluate("chassis-stitching-readiness", Some(&board.source), || {
-            let features = selected_copper_features(board, selected_layers);
-            let ground = features
-                .iter()
-                .copied()
-                .filter(|feature| {
-                    feature.kind == CopperKind::Via
-                        && feature.net.as_deref().is_some_and(looks_ground_net)
-                })
-                .collect::<Vec<_>>();
-            let index = NativePointSpatialIndex::new(
-                ground.iter().map(|feature| &feature.location),
-                stitching_distance,
-            );
-            let mut violations = Vec::new();
-            let mut candidate_features = 0;
-            let mut stitched_features = 0;
-            for feature in features {
-                let Some(net) = feature.net.as_deref().filter(|net| looks_chassis_net(net)) else {
-                    continue;
-                };
-                candidate_features += 1;
-                if has_ground(&index, &ground, &feature.location, stitching_distance)? {
-                    stitched_features += 1;
-                    continue;
-                }
-                let message = format!(
-                    "likely chassis or shield net {net} has no parsed ground stitching via within {stitching_distance:.6}; review shield bonding and EMC stitching intent"
-                );
-                violations.push(Violation::new(
-                    "chassis-stitching-readiness",
-                    Severity::Warning,
-                    vec![feature.layer.clone()],
-                    None,
-                    Vec::new(),
-                    vec![measurements::report_point(&feature.location)?],
-                    Some(message),
-                ));
-            }
-            log::trace!(
-                "chassis stitching readiness: source={} candidate_features={} ground_vias={} ground_buckets={} stitched_features={} stitching_distance={stitching_distance:.6} violations={}",
-                board.source,
-                candidate_features,
-                ground.len(),
-                index.bucket_count(),
-                stitched_features,
-                violations.len()
-            );
-            Ok(violations)
-        })
-    })
+    GroundRule::Chassis.review(board, selected_layers, stitching_distance)
 }
 
-/// Warn when high-speed via transitions lack a certified nearby ground via.
-/// Native enclosures preserve candidates; unresolved matching remains a typed
-/// uncertainty unless another candidate proves the required return-path proxy.
+/// Warn for each inferred high-speed via without a ground via centered
+/// within `stitching_distance` on any selected layer. Equality counts.
+/// Treat each selected via occurrence as a possible transition. A failed
+/// marker or unresolved search blocks that occurrence. Shared denial
+/// blocks the board.
+///
+/// An empty layer list selects all layers. Distances are in millimeters.
+/// A negative search limit admits no neighbor.
 pub fn return_path_readiness(
     board: &BoardModel,
     stitching_distance: &Scalar,
     selected_layers: &[String],
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("return-path-readiness", &[&board.source], || {
-        crate::operations::evaluate("return-path-readiness", Some(&board.source), || {
-            let features = selected_copper_features(board, selected_layers);
-            let ground = features
-                .iter()
-                .copied()
-                .filter(|feature| {
-                    feature.kind == CopperKind::Via
-                        && feature.net.as_deref().is_some_and(looks_ground_net)
-                })
-                .collect::<Vec<_>>();
+    GroundRule::Transition.review(board, selected_layers, stitching_distance)
+}
+
+/// Subject selection and report wording for each missing-ground check.
+#[derive(Clone, Copy)]
+enum GroundRule<'a> {
+    /// Screen exposed connector and signal features.
+    Connector(
+        /// Inclusive upper bound on the native boundary gap to the outline.
+        &'a Scalar,
+    ),
+    /// Power pads and vias use any nearby ground on the same layer.
+    Power,
+    /// Shield and chassis nets require ground vias.
+    Chassis,
+    /// Inferred high-speed via transitions require ground vias.
+    Transition,
+}
+
+impl GroundRule<'_> {
+    /// Select by kind and net before requesting geometry or report coordinates.
+    fn selects(self, kind: CopperKind, net: &str) -> bool {
+        match self {
+            Self::Connector(_) => looks_connector_edge_rate_net(net),
+            Self::Power => {
+                matches!(kind, CopperKind::Via | CopperKind::Pad) && looks_high_current_net(net)
+            }
+            Self::Chassis => looks_chassis_net(net),
+            Self::Transition => kind == CopperKind::Via && looks_high_speed_net(net),
+        }
+    }
+
+    /// Share a point index across subjects. Preserve source order and
+    /// board attribution for each failed predicate or required projection.
+    fn review(self, board: &BoardModel, layers: &[String], radius: &Scalar) -> Vec<Violation> {
+        let (check, scope) = match self {
+            Self::Connector(_) => ("connector-return-path-readiness", GroundScope::SameLayer),
+            Self::Power => ("decoupling-proximity-readiness", GroundScope::SameLayer),
+            Self::Chassis => ("chassis-stitching-readiness", GroundScope::Vias),
+            Self::Transition => ("return-path-readiness", GroundScope::Vias),
+        };
+        review_board(board, check, |findings| {
+            if matches!(self, Self::Connector(_)) && board.board_outline.is_none() {
+                return Ok(());
+            }
+            let features = selected_copper_features(board, layers);
+            let search = GroundSearch::new(&features, radius, scope);
+            let mut candidates = 0;
+            let mut matched = 0;
+            for feature in features {
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    break;
+                }
+                let Some(net) = feature
+                    .net
+                    .as_deref()
+                    .filter(|net| self.selects(feature.kind, net))
+                else {
+                    continue;
+                };
+                candidates += 1;
+                review_finding(board, check, findings, || {
+                    let gap = if let Self::Connector(limit) = self {
+                        let outline = board
+                            .board_outline
+                            .as_ref()
+                            .expect("connector review requires an outline");
+                        let Some(gap) = region_boundary_distance(&feature.region, outline)? else {
+                            return Ok(None);
+                        };
+                        if crate::scalar::try_compare(&gap, limit)?.is_gt() {
+                            return Ok(None);
+                        }
+                        Some(gap)
+                    } else {
+                        None
+                    };
+                    if search.covers(feature)? {
+                        matched += 1;
+                        return Ok(None);
+                    }
+                    let message = match self {
+                        Self::Connector(_) => format!(
+                            "likely connector edge-rate net {net:?} is {:.6} from board edge without parsed same-layer ground return copper within {:.6}",
+                            gap.expect("connector passed the boundary test")
+                                .fixed_decimal(),
+                            radius.fixed_decimal(),
+                        ),
+                        Self::Power => format!(
+                            "likely power feature on net {net:?} has no parsed same-layer ground copper within {:.6}; review decoupling capacitor loop area and return proximity",
+                            radius.fixed_decimal(),
+                        ),
+                        Self::Chassis => format!(
+                            "likely chassis or shield net {net} has no parsed ground stitching via within {radius:.6}; review shield bonding and EMC stitching intent"
+                        ),
+                        Self::Transition => format!(
+                            "via on likely high-speed net {net:?} has no parsed ground stitching via within {radius:.6}"
+                        ),
+                    };
+                    Ok(Some(Violation::new(
+                        check,
+                        Severity::Warning,
+                        vec![feature.layer.clone()],
+                        None,
+                        Vec::new(),
+                        vec![measurements::report_point(&feature.location)?],
+                        Some(message),
+                    )))
+                });
+            }
+            log::trace!(
+                "{check}: source={} candidates={candidates} ground_features={} ground_buckets={} matched={matched} radius={:.6} violations={}",
+                board.source,
+                search.ground.len(),
+                search.index.bucket_count(),
+                radius.fixed_decimal(),
+                findings.len()
+            );
+            Ok(())
+        })
+    }
+}
+
+/// Review inferred high-current nets with at least two selected via
+/// occurrences. Require a distinct same-net center on any selected layer
+/// within `maximum_isolated_pitch`. Coincident layer copies cannot
+/// satisfy each other but retain separate markers when isolated.
+///
+/// Report nets and their layer names in lexical order, with markers in
+/// board order. Report the first local failure per net alongside any
+/// proved isolated centers. Shared exhaustion rejects the whole review.
+///
+/// An empty layer list selects all layers. Distances are in millimeters.
+/// A negative search limit admits no neighbor.
+pub fn power_via_array_readiness(
+    board: &BoardModel,
+    selected_layers: &[String],
+    maximum_isolated_pitch: &Scalar,
+) -> Vec<Violation> {
+    /// Identify both isolation warnings and failed searches.
+    const CHECK: &str = "power-via-array-readiness";
+    review_board(board, CHECK, |findings| {
+        let mut nets: BTreeMap<&str, ViaArrayUse<'_>> = BTreeMap::new();
+        for feature in selected_copper_features(board, selected_layers) {
+            let Some(net) = feature.net.as_deref() else {
+                continue;
+            };
+            if feature.kind != CopperKind::Via || !looks_high_current_net(net) {
+                continue;
+            }
+            let usage = nets.entry(net).or_default();
+            usage.layers.insert(&feature.layer);
+            usage.locations.push(&feature.location);
+        }
+        let mut indexed_nets = 0;
+        let mut spatial_buckets = 0;
+        let mut candidate_count = 0;
+        for (net, usage) in nets {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
+            if usage.locations.len() < 2 {
+                continue;
+            }
             let index = NativePointSpatialIndex::new(
-                ground.iter().map(|feature| &feature.location),
-                stitching_distance,
+                usage.locations.iter().copied(),
+                maximum_isolated_pitch,
             );
-            let mut violations = Vec::new();
-            let mut signal_vias = 0;
-            let mut stitched_vias = 0;
-            for via in features.into_iter().filter(|feature| {
-                feature.kind == CopperKind::Via
-                    && feature.net.as_deref().is_some_and(looks_high_speed_net)
-            }) {
-                signal_vias += 1;
-                if has_ground(&index, &ground, &via.location, stitching_distance)? {
-                    stitched_vias += 1;
-                    continue;
+            indexed_nets += 1;
+            spatial_buckets += index.bucket_count();
+            let mut isolated = Vec::new();
+            let mut failed = false;
+            for (i, location) in usage.locations.iter().enumerate() {
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    break;
                 }
-                let message = format!(
-                    "likely high-speed net {:?} changes layers without a parsed ground stitching via within {stitching_distance:.6}",
-                    via.net
-                );
-                violations.push(Violation::new(
-                    "return-path-readiness",
-                    Severity::Warning,
-                    vec![via.layer.clone()],
-                    None,
-                    Vec::new(),
-                    vec![measurements::report_point(&via.location)?],
-                    Some(message),
-                ));
+                let candidates = index.candidates_near(location);
+                candidate_count += candidates.len();
+                match usage.isolated_marker(i, candidates, maximum_isolated_pitch) {
+                    Ok(Some(point)) => isolated.push(point),
+                    Ok(None) => {}
+                    Err(error) if !failed => {
+                        failed = true;
+                        findings.push(
+                            geometry_uncertainty_violation(
+                                CHECK,
+                                vec![board.source.clone()],
+                                error,
+                            )
+                            .with_subjects(vec![
+                                crate::FindingSubject {
+                                    kind: "net".into(),
+                                    id: net.into(),
+                                    source: None,
+                                },
+                            ]),
+                        );
+                    }
+                    Err(_) => {}
+                }
             }
-            log::trace!(
-                "return-path readiness: source={} signal_vias={} ground_vias={} ground_buckets={} stitched_vias={} stitching_distance={stitching_distance:.6} violations={}",
-                board.source,
-                signal_vias,
-                ground.len(),
-                index.bucket_count(),
-                stitched_vias,
-                violations.len()
+            if isolated.is_empty() {
+                continue;
+            }
+            let message = format!(
+                "likely high-current net {net} has isolated vias without a distinct same-net via center within {maximum_isolated_pitch:.6}"
             );
-            Ok(violations)
-        })
+            findings.push(Violation::new(
+                CHECK,
+                Severity::Warning,
+                usage.layers.into_iter().map(str::to_owned).collect(),
+                None,
+                Vec::new(),
+                isolated,
+                Some(message),
+            ));
+        }
+        log::trace!(
+            "power-via array readiness: source={} indexed_nets={} spatial_buckets={} candidate_count={} maximum_isolated_pitch={maximum_isolated_pitch:.6} violations={}",
+            board.source,
+            indexed_nets,
+            spatial_buckets,
+            candidate_count,
+            findings.len()
+        );
+        Ok(())
     })
 }
 
-/// Warn when high-speed or RF/antenna nets near the edge have no nearby ground
-/// stitching via for intended return-path reinforcement.
-///
-/// Ground-stitch centers use a point-grid broad phase before the exact center-
-/// radius predicate. The result remains a readiness proxy: board-edge return-current
-/// quality still needs stackup, chassis, and enclosure review.
-pub fn edge_stitching_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_clearance: &Scalar,
-    stitching_distance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    edge_stitching_readiness_with_grid(
-        board,
-        selected_layers,
-        edge_clearance,
-        stitching_distance,
-        min_area,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
+/// Selected via occurrences of one high-current net.
+#[derive(Default)]
+struct ViaArrayUse<'a> {
+    /// Unique selected layer labels for the grouped warning.
+    layers: BTreeSet<&'a str>,
+    /// Original centers in board order, including repeated coordinates.
+    locations: Vec<&'a [Scalar; 2]>,
 }
 
-/// Run edge-stitching readiness with retained source-grid facts.
-///
-/// The edge-band fast path and boundary-distance fallback use exact lifted
-/// predicates before allowing any candidate to skip slower geometry. Authored
-/// center coordinates remain native through candidate selection and comparison.
-pub fn edge_stitching_readiness_with_grid(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_clearance: &Scalar,
-    stitching_distance: &Scalar,
-    min_area: &Scalar,
-    grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("edge-stitching-readiness", &[&board.source], || {
-        crate::operations::evaluate("edge-stitching-readiness", Some(&board.source), || {
-            let Some(outline) = &board.board_outline else {
-                return Ok(Vec::new());
-            };
-            let outline_rect = axis_aligned_outline_rect_with_grid(outline, grid);
-            let broad_phase_edge_clearance = native_radius_upper(edge_clearance);
-            let allowed = match offset_for_check(
-                outline,
-                -edge_clearance.clone(),
-                "edge-stitching-readiness",
-                vec!["KiCad Edge.Cuts".into()],
-            ) {
-                Ok(allowed) => allowed,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let features = selected_copper_features(board, selected_layers);
-            let ground_vias = features
-                .iter()
-                .copied()
-                .filter(|feature| feature.kind == CopperKind::Via)
-                .filter(|feature| feature.net.as_deref().is_some_and(looks_ground_net))
-                .collect::<Vec<_>>();
-            let ground_index = NativePointSpatialIndex::new(
-                ground_vias.iter().map(|feature| &feature.location),
-                stitching_distance,
-            );
-
-            let mut violations = Vec::new();
-            let mut candidate_features = 0usize;
-            let mut skipped_rect_inside = 0usize;
-            let mut stitched_features = 0usize;
-            for feature in &features {
-                let feature = *feature;
-                let Some(net) = &feature.net else {
-                    continue;
-                };
-                if !looks_high_speed_net(net) && !looks_rf_or_antenna_net(net) {
-                    continue;
-                }
-                candidate_features += 1;
-                if outline_rect.as_ref().is_some_and(|rect| {
-                    feature_bounds_inside_rect_margin_with_grid(
-                        feature,
-                        rect,
-                        broad_phase_edge_clearance,
-                        grid,
-                    )
-                }) {
-                    skipped_rect_inside += 1;
-                    continue;
-                }
-
-                let intrusion = match difference_for_check(
-                    &feature.region,
-                    &allowed,
-                    "edge-stitching-readiness",
-                    vec![feature.layer.clone(), "KiCad Edge.Cuts".into()],
-                ) {
-                    Ok(intrusion) => intrusion,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&intrusion.try_to_multipolygon()?, min_area)?;
-                let has_edge_intrusion = !shapes.is_empty()
-                    || (crate::checks::boundaries_within_for_check(
-                        &feature.region,
-                        outline,
-                        edge_clearance,
-                        "edge-stitching-readiness",
-                        &[&feature.layer],
-                        &mut violations,
-                    ) == Some(true));
-                if !has_edge_intrusion {
-                    continue;
-                }
-
-                let has_stitch = has_ground(
-                    &ground_index,
-                    &ground_vias,
-                    &feature.location,
-                    stitching_distance,
-                )?;
-                stitched_features += usize::from(has_stitch);
-                if has_stitch {
-                    continue;
-                }
-
-                let message = format!(
-                    "likely high-speed or RF net {net} is near board edge without nearby ground stitch vias within {stitching_distance:.6}"
-                );
-                violations.push(Violation::new(
-                    "edge-stitching-readiness",
-                    Severity::Warning,
-                    vec![feature.layer.clone(), "KiCad Edge.Cuts".to_string()],
-                    None,
-                    shapes,
-                    vec![measurements::report_point(&feature.location)?],
-                    Some(message),
-                ));
+impl ViaArrayUse<'_> {
+    /// Prove a positive gap no greater than the pitch to any candidate
+    /// before clearing the via. Only proved isolation needs a marker.
+    fn isolated_marker(
+        &self,
+        i: usize,
+        candidates: Vec<usize>,
+        pitch: &Scalar,
+    ) -> Result<Option<[f64; 2]>, PcbGeometryUncertainty> {
+        let center = self.locations[i];
+        let matched = measurements::any_match(candidates, |j| {
+            if i == j || !measurements::points_within_radius(center, self.locations[j], pitch)? {
+                return Ok(false);
             }
-
-            log::trace!(
-                "edge stitching readiness: source={} candidate_features={} ground_vias={} ground_buckets={} stitched_features={} outline_fast_path={} skipped_rect_inside={} edge_clearance={edge_clearance:.6} stitching_distance={stitching_distance:.6} violations={}",
-                board.source,
-                candidate_features,
-                ground_vias.len(),
-                ground_index.bucket_count(),
-                stitched_features,
-                outline_rect.is_some(),
-                skipped_rect_inside,
-                violations.len()
-            );
-
-            Ok(violations)
-        })
-    })
+            Ok(!measurements::points_within_radius(
+                center,
+                self.locations[j],
+                &Scalar::zero(),
+            )?)
+        })?;
+        if matched {
+            Ok(None)
+        } else {
+            measurements::report_point(center).map(Some)
+        }
+    }
 }

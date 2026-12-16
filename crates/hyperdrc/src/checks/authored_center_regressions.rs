@@ -1,18 +1,28 @@
+//! Exercise exact center searches independently of copper outlines and report coordinates.
+
 use super::*;
 use crate::geometry::{polygons_to_profile, rect_polygon};
 use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::scalar::scalar;
 
+/// Choose the subject, admissible witness and search radius for one consumer.
 #[derive(Clone, Copy, Debug)]
 enum Rule {
+    /// An edge pad needs a ground return on its layer.
     Connector,
+    /// A power pad needs nearby ground copper on its layer.
     Decoupling,
+    /// An RF segment needs a ground via on its layer.
     RfFence,
+    /// Check pad evidence for a plated drill or copper intrusion for an unplated one.
     Plating,
+    /// Look for ground near a mounting hole, allowing for the hole radius.
     MountGround,
+    /// Check bonding evidence for a plated mounting hole.
     MountPlating,
 }
 
+/// Run common boundary and failure cases through all six consumers.
 const RULES: [Rule; 6] = [
     Rule::Connector,
     Rule::Decoupling,
@@ -22,6 +32,7 @@ const RULES: [Rule; 6] = [
     Rule::MountPlating,
 ];
 
+/// Vary the front-layer anchor while keeping a finite rectangle touching the right edge.
 fn copper(net: &str, x: Scalar, kind: CopperKind) -> CopperFeature {
     CopperFeature {
         layer: "F.Cu".into(),
@@ -35,6 +46,7 @@ fn copper(net: &str, x: Scalar, kind: CopperKind) -> CopperFeature {
 }
 
 impl Rule {
+    /// Pair a pad, segment or two-millimeter drill with one candidate on a square board.
     fn board(self, center: Scalar, neighbor: Scalar) -> BoardModel {
         let mut features = vec![self.neighbor(neighbor)];
         let mut drills = Vec::new();
@@ -61,6 +73,7 @@ impl Rule {
         }
     }
 
+    /// Place a matching pad or fence via at the requested x coordinate.
     fn neighbor(self, x: Scalar) -> CopperFeature {
         copper(
             if matches!(self, Self::Plating) {
@@ -77,6 +90,7 @@ impl Rule {
         )
     }
 
+    /// Return the last admitted separation for unit clearance and the default drill.
     fn boundary(self) -> Scalar {
         if matches!(self, Self::MountGround | Self::MountPlating) {
             2.into()
@@ -85,6 +99,7 @@ impl Rule {
         }
     }
 
+    /// Identify the ordinary warning to distinguish it from a blocked decision.
     fn check(self) -> &'static str {
         match self {
             Self::Connector => "connector-return-path-readiness",
@@ -96,10 +111,12 @@ impl Rule {
         }
     }
 
+    /// Run with every copper layer eligible.
     fn run(self, board: &BoardModel, radius: &Scalar) -> Vec<Violation> {
         self.run_selected(board, radius, &[])
     }
 
+    /// Pass the requested layers and radius through, fixing connector edge selection at 0.1 mm.
     fn run_selected(
         self,
         board: &BoardModel,
@@ -119,27 +136,33 @@ impl Rule {
     }
 }
 
+/// Keep a trigonometric identity unresolved at the predicate limit.
 fn unknown_zero() -> Scalar {
     let sine = Scalar::e().sin();
     let cosine = Scalar::e().cos();
     crate::test_support::terminal_zero(&sine * &sine + &cosine * &cosine - Scalar::one())
 }
 
+/// Require exactly one geometry blocker in place of a definitive claim.
 fn uncertain(findings: &[Violation]) {
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].check, "geometry-uncertainty", "{findings:?}");
 }
 
+/// Apply the same four projection and certainty cases to each rule.
 macro_rules! consumer {
     ($name:ident, $rule:ident) => {
+        /// Check the selected rule at extreme scale and at an undecided threshold.
         mod $name {
             use super::*;
+            /// A match near 10^400 needs no finite marker.
             #[test]
             fn huge_native_centers_need_no_report_projection_for_a_match() {
                 let x = scalar("1e400");
                 let board = Rule::$rule.board(x.clone(), x + Scalar::one());
                 assert!(Rule::$rule.run(&board, &Scalar::one()).is_empty());
             }
+            /// A huge native radius must keep the matching candidate eligible.
             #[test]
             fn huge_native_radius_preserves_matches() {
                 let mut board = Rule::$rule.board(0.into(), 1.into());
@@ -148,11 +171,13 @@ macro_rules! consumer {
                 }
                 assert!(Rule::$rule.run(&board, &scalar("1e400")).is_empty());
             }
+            /// An unresolved radius at equality cannot establish absence.
             #[test]
             fn unresolved_radius_is_not_certified_absence() {
                 let board = Rule::$rule.board(0.into(), Rule::$rule.boundary());
                 uncertain(&Rule::$rule.run(&board, &(Scalar::one() + unknown_zero())));
             }
+            /// An isolated subject beyond finite marker range must block review.
             #[test]
             fn required_nonfinite_marker_fails_typed() {
                 let x = scalar("1e400");
@@ -170,6 +195,7 @@ consumer!(plating, Plating);
 consumer!(mount_ground, MountGround);
 consumer!(mount_plating, MountPlating);
 
+/// Distinguish closed contact from a gap one millionth larger.
 #[test]
 fn closed_boundary_and_strict_outside_keep_finite_findings() {
     for rule in RULES {
@@ -182,6 +208,7 @@ fn closed_boundary_and_strict_outside_keep_finite_findings() {
     }
 }
 
+/// A second, certified match settles an unresolved first candidate.
 #[test]
 fn certified_alternative_wins_after_unknown_candidate() {
     for rule in RULES {
@@ -191,6 +218,7 @@ fn certified_alternative_wins_after_unknown_candidate() {
     }
 }
 
+/// Back-layer ground cannot cover a front-layer subject in same-layer checks.
 #[test]
 fn layer_specific_matching_does_not_borrow_another_layer() {
     for rule in [Rule::Connector, Rule::Decoupling, Rule::RfFence] {
@@ -202,6 +230,7 @@ fn layer_specific_matching_does_not_borrow_another_layer() {
     }
 }
 
+/// A plated chassis connection suffices even beyond finite marker range.
 #[test]
 fn plated_mount_ground_net_is_sufficient_without_a_report_center() {
     let mut board = Rule::MountPlating.board(scalar("1e400"), 0.into());
@@ -209,6 +238,7 @@ fn plated_mount_ground_net_is_sufficient_without_a_report_center() {
     assert!(Rule::MountPlating.run(&board, &Scalar::one()).is_empty());
 }
 
+/// Uncertain hole expansion at contact leaves unplated intrusion undecided.
 #[test]
 fn unknown_npth_diameter_does_not_erase_plating_evidence() {
     let mut board = Rule::Plating.board(0.into(), 2.into());
@@ -217,6 +247,7 @@ fn unknown_npth_diameter_does_not_erase_plating_evidence() {
     uncertain(&Rule::Plating.run(&board, &Scalar::one()));
 }
 
+/// Reject a negative unplated diameter even with remote copper.
 #[test]
 fn negative_npth_diameter_is_a_typed_domain_failure() {
     let mut board = Rule::Plating.board(0.into(), 10.into());
@@ -225,6 +256,7 @@ fn negative_npth_diameter_is_a_typed_domain_failure() {
     uncertain(&Rule::Plating.run(&board, &Scalar::one()));
 }
 
+/// Keep ambiguous mounting eligibility visible in both bonding checks.
 #[test]
 fn unresolved_mounting_diameter_is_not_an_ineligible_hole() {
     for rule in [Rule::MountGround, Rule::MountPlating] {
@@ -234,6 +266,7 @@ fn unresolved_mounting_diameter_is_not_an_ineligible_hole() {
     }
 }
 
+/// Propagate the undecided mounting threshold through copper keepout.
 #[test]
 fn shared_mounting_selector_keeps_uncertainty_in_copper_keepout() {
     let mut board = Rule::MountGround.board(0.into(), 10.into());
@@ -246,6 +279,7 @@ fn shared_mounting_selector_keeps_uncertainty_in_copper_keepout() {
     ));
 }
 
+/// Propagate the undecided mounting threshold through edge clearance.
 #[test]
 fn shared_mounting_selector_keeps_uncertainty_in_edge_clearance() {
     let mut board = Rule::MountGround.board(0.into(), 10.into());
@@ -257,6 +291,7 @@ fn shared_mounting_selector_keeps_uncertainty_in_edge_clearance() {
     ));
 }
 
+/// Reject cached matches under denial and recover after leaving its scope.
 #[test]
 fn exhausted_checks_reject_warm_results_and_retry_after_scope() {
     let boards = RULES.map(|rule| rule.board(0.into(), 1.into()));
@@ -279,6 +314,7 @@ fn exhausted_checks_reject_warm_results_and_retry_after_scope() {
     }
 }
 
+/// Shared work denial blocks even checks with no candidate work.
 #[test]
 fn exhausted_empty_fast_paths_retain_failure() {
     let mut board = Rule::Connector.board(0.into(), 1.into());
@@ -298,6 +334,7 @@ fn exhausted_empty_fast_paths_retain_failure() {
     assert!(denied.result.is_err());
 }
 
+/// Keep the native radius tie unresolved in an enclosing preview policy.
 #[test]
 fn enclosing_preview_cannot_decide_unresolved_native_radius() {
     for rule in RULES {
@@ -316,6 +353,7 @@ fn enclosing_preview_cannot_decide_unresolved_native_radius() {
     }
 }
 
+/// Require one blocking receipt attributed to the original board for each rule.
 #[test]
 fn every_consumer_retains_a_blocking_uncertainty_receipt() {
     use crate::Check;
@@ -346,6 +384,7 @@ fn every_consumer_retains_a_blocking_uncertainty_receipt() {
     }
 }
 
+/// Skip unresolved centers on irrelevant layers before comparing distances.
 #[test]
 fn unrelated_layer_centers_need_no_matching_certificate() {
     for rule in [Rule::Connector, Rule::Decoupling, Rule::RfFence] {
@@ -361,6 +400,7 @@ fn unrelated_layer_centers_need_no_matching_certificate() {
     }
 }
 
+/// Discard wrong kinds and nets before comparing plated-drill centers.
 #[test]
 fn plated_matching_filters_net_and_kind_before_coordinates() {
     for (kind, net) in [(CopperKind::Segment, "SIG"), (CopperKind::Pad, "OTHER")] {
@@ -378,6 +418,7 @@ fn plated_matching_filters_net_and_kind_before_coordinates() {
     assert!(Rule::Plating.run(&board, &Scalar::one()).is_empty());
 }
 
+/// An unrelated segment at clearance plus hole radius counts only on selected layers.
 #[test]
 fn npth_matching_uses_expanded_radius_for_all_copper_kinds() {
     let mut board = Rule::Plating.board(0.into(), 2.into());
@@ -397,6 +438,7 @@ fn npth_matching_uses_expanded_radius_for_all_copper_kinds() {
     );
 }
 
+/// Grounded plating bypasses unused diameter, radius and center decisions.
 #[test]
 fn grounded_plated_metadata_does_not_need_eligibility_or_radius() {
     let mut board = Rule::MountPlating.board(scalar("1e400"), scalar("-1e400"));
@@ -405,6 +447,7 @@ fn grounded_plated_metadata_does_not_need_eligibility_or_radius() {
     assert!(Rule::MountPlating.run(&board, &unknown_zero()).is_empty());
 }
 
+/// Prove both mounting bounds independently when their relative order is unknown.
 #[test]
 fn mounting_eligibility_needs_no_order_between_thresholds() {
     for rule in [Rule::MountGround, Rule::MountPlating] {
@@ -416,6 +459,7 @@ fn mounting_eligibility_needs_no_order_between_thresholds() {
     }
 }
 
+/// A failed necessary mounting bound excludes a hole despite another unresolved tie.
 #[test]
 fn certified_mounting_ineligibility_wins_after_unknown_bound() {
     for rule in [Rule::MountGround, Rule::MountPlating] {
@@ -425,6 +469,7 @@ fn certified_mounting_ineligibility_wins_after_unknown_bound() {
     }
 }
 
+/// A negative search limit excludes even coincident centers.
 #[test]
 fn negative_radius_does_not_become_a_positive_squared_match() {
     for rule in RULES {
@@ -435,6 +480,7 @@ fn negative_radius_does_not_become_a_positive_squared_match() {
     }
 }
 
+/// Resolve a 0.001 excess near 10^20 before projecting the marker.
 #[test]
 fn sub_ulp_center_separations_remain_outside() {
     for rule in RULES {
@@ -446,6 +492,7 @@ fn sub_ulp_center_separations_remain_outside() {
     }
 }
 
+/// Require native connector edge evidence even when a ground match exists.
 #[test]
 fn connector_retains_required_edge_uncertainty_and_source_failure() {
     let mut board = Rule::Connector.board(0.into(), 0.into());
@@ -465,6 +512,7 @@ fn connector_retains_required_edge_uncertainty_and_source_failure() {
     assert!(Rule::Connector.run(&board, &Scalar::one()).is_empty());
 }
 
+/// Ignore failed copper shapes where only the stored center is consumed.
 #[test]
 fn unused_copper_shape_failure_does_not_override_center_evidence() {
     for rule in RULES {
@@ -482,6 +530,7 @@ fn unused_copper_shape_failure_does_not_override_center_evidence() {
     }
 }
 
+/// Preserve source indices and conservative candidates for unbounded queries.
 #[test]
 fn variable_point_query_keeps_original_indices_and_unbounded_fallbacks() {
     let points = [
@@ -507,6 +556,7 @@ fn variable_point_query_keeps_original_indices_and_unbounded_fallbacks() {
     assert!(near_boundary.windows(2).all(|pair| pair[0] < pair[1]));
 }
 
+/// Render zero to six decimal places when absence needs no radius comparison.
 #[test]
 fn unresolved_zero_diagnostic_uses_absolute_precision() {
     let mut board = Rule::Decoupling.board(0.into(), 10.into());

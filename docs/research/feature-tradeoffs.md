@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC board neighbors and edges (16 December 2026)
+
+Keep the [board review changes](rustdoc-audit.md#hyperdrc-board-neighbors-and-edges-16-december-2026).
+A failed marker no longer erases independent warnings. Proved stitches
+and rejected components need no finite drawing. The point checks share
+ground selection and the edge checks share a native component filter
+with the trace junction check.
+
+The Linux development probe compared `8f2c331c7` with the revised code.
+Eight square via features straddled a 32 by 8 mm board at four-millimeter
+pitch. Alternating positions had a ground via at the 0.5 mm search
+limit. Copies without ground supplied ordinary and high-voltage nets.
+Each sequence checked all ten rule outputs, including layers, ordered
+locations, polygon counts, holes and areas for 53 findings in total.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Median ms per five sequences | 585.528 | 549.242 |
+| Allocations / reallocations | 69,381 / 763 | 69,118 / 759 |
+| Requested bytes with growth | 8,362,446 | 8,338,164 |
+| Peak live bytes | 194,932 | 194,174 |
+| Held / after drop, bytes | 83,536 / 38,600 | 82,026 / 38,600 |
+| Maximum process RSS, KiB | 21,232 | 21,196 |
+| Probe executable, bytes | 52,631,432 | 52,339,312 |
+
+The Xeon E5-2680 v2 ran a warmup pair and seven alternating pairs
+of fresh processes. Timing includes report checks and drop with boards
+already built. A separate heap sample covers one sequence through drop.
+RSS includes process startup. The first wording increased live report
+storage by 162 bytes. Shorter diagnostics were measured again above.
+The paired sample does not establish a general speed change.
+This sample excludes release builds, failed predicates, large fields
+and the extra results retained on partially blocked boards.
+
 ### HyperDRC copper boundary angles (16 December 2026)
 
 Keep the [native angle review](rustdoc-audit.md#hyperdrc-copper-boundary-angles-16-december-2026).

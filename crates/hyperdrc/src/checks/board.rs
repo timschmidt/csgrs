@@ -8,12 +8,15 @@
 
 use super::drill::keepout::DiskReview;
 use super::minimum_bounding_dimension;
-use super::spatial::native_radius_upper;
 use std::collections::{BTreeSet, HashMap};
 
-use super::outline::{
-    axis_aligned_outline_rect_with_grid, feature_bounds_inside_rect_margin_with_grid,
-    feature_bounds_inside_rect_with_grid,
+pub(super) mod edge;
+/// Review outside copper, inset bands and edge stitching on selected layers.
+pub use edge::{
+    board_edge_exposure, board_edge_exposure_with_grid, edge_copper_pullback_readiness,
+    edge_copper_pullback_readiness_with_grid, edge_stitching_readiness,
+    edge_stitching_readiness_with_grid, high_speed_edge_readiness,
+    high_speed_edge_readiness_with_grid,
 };
 mod traces;
 /// Review angles between segment anchors at native overlap centers.
@@ -75,10 +78,6 @@ pub use points::chassis_stitching_readiness_with_grid;
 pub use points::connector_return_path_readiness;
 /// Check likely power pad and via centers for local same-layer ground.
 pub use points::decoupling_proximity_readiness;
-/// Review high-speed and RF features near the edge for ground stitching.
-pub use points::edge_stitching_readiness;
-/// Accept source-grid facts for the edge-band review.
-pub use points::edge_stitching_readiness_with_grid;
 /// Look for another distinct via center on the same power net.
 pub use points::power_via_array_readiness;
 /// Review high-speed transition vias for nearby ground stitching.
@@ -91,11 +90,11 @@ pub use ipc::ipc356_coverage;
 /// Compare supplied IPC diameters against nearby board drills.
 pub use ipc::ipc356_drill_diameter;
 
-use super::{difference_for_check, intersection_for_check, offset_for_check};
-use crate::geometry::{SourceGridFacts, multipolygon_to_shapes_scalar};
+use super::intersection_for_check;
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
+use crate::projection::NativeProfile;
 use crate::report::{Severity, Violation};
-use crate::{PcbRegion, PcbRegionExt, Scalar};
+use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 
 /// Count a positive native envelope once and keep only certified shortfalls.
 /// Empty and nonpositive envelopes supply no width. A refused measurement
@@ -245,320 +244,6 @@ pub fn plane_clearance_readiness(
         .filter(|feature| feature.kind == CopperKind::Zone)
         .collect::<Vec<_>>();
     DiskReview::Plane.review(board, &drills, &zones, &Scalar::zero(), min_area)
-}
-
-/// Run the `board_edge_exposure` design-readiness check or report helper.
-pub fn board_edge_exposure(
-    board: &BoardModel,
-    selected_layers: &[String],
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    board_edge_exposure_with_grid(
-        board,
-        selected_layers,
-        min_area,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Run board-edge exposure with retained source-grid facts.
-///
-/// The rectangular fast path is a certified broad-phase decision using exact
-/// lifted comparisons. Source representation facts remain available until the
-/// predicate chooses arithmetic.
-pub fn board_edge_exposure_with_grid(
-    board: &BoardModel,
-    selected_layers: &[String],
-    min_area: &Scalar,
-    grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("board-edge-exposure", &[&board.source], || {
-        let Some(outline) = &board.board_outline else {
-            return Ok(Vec::new());
-        };
-        let outline_rect = axis_aligned_outline_rect_with_grid(outline, grid);
-        let mut violations = Vec::new();
-        let mut skipped_rect_inside = 0_usize;
-        let mut exact_difference_count = 0_usize;
-
-        for feature in selected_copper_features(board, selected_layers) {
-            if outline_rect
-                .as_ref()
-                .is_some_and(|rect| feature_bounds_inside_rect_with_grid(feature, rect, grid))
-            {
-                skipped_rect_inside += 1;
-                continue;
-            }
-
-            exact_difference_count += 1;
-            let outside_outline = match difference_for_check(
-                &feature.region,
-                outline,
-                "board-edge-exposure",
-                vec![feature.layer.clone(), "KiCad Edge.Cuts".into()],
-            ) {
-                Ok(outside) => outside,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let shapes =
-                multipolygon_to_shapes_scalar(&outside_outline.try_to_multipolygon()?, min_area)?;
-            if shapes.is_empty() {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "board-edge-exposure",
-            Severity::Warning,
-            vec![feature.layer.clone(), "KiCad Edge.Cuts".to_string()],
-            None,
-            shapes,
-            vec![feature.try_location_f64()?],
-            Some(format!(
-                "parsed {:?} copper extends outside the board outline; confirm edge plating, castellations, or copper pullback intent",
-                feature.kind
-            )),
-        ));
-        }
-
-        log::trace!(
-            "board-edge exposure: source={} selected_layers={} outline_fast_path={} skipped_rect_inside={} exact_difference_checks={} violations={}",
-            board.source,
-            selected_layers.len(),
-            outline_rect.is_some(),
-            skipped_rect_inside,
-            exact_difference_count,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Run the `high_speed_edge_readiness` design-readiness check or report helper.
-pub fn high_speed_edge_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    high_speed_edge_readiness_with_grid(
-        board,
-        selected_layers,
-        edge_clearance,
-        min_area,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Run high-speed edge readiness with retained source-grid facts.
-///
-/// The rectangular edge-band predicate uses exact lifted comparisons with
-/// source-unit provenance before allowing an interior feature to skip CSG.
-pub fn high_speed_edge_readiness_with_grid(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_clearance: &Scalar,
-    min_area: &Scalar,
-    grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("high-speed-edge-readiness", &[&board.source], || {
-        let Some(outline) = &board.board_outline else {
-            return Ok(Vec::new());
-        };
-        let outline_rect = axis_aligned_outline_rect_with_grid(outline, grid);
-        let broad_phase_clearance = native_radius_upper(edge_clearance);
-        let allowed = match offset_for_check(
-            outline,
-            -edge_clearance.clone(),
-            "high-speed-edge-readiness",
-            vec!["KiCad Edge.Cuts".into()],
-        ) {
-            Ok(allowed) => allowed,
-            Err(uncertainty) => return Ok(vec![*uncertainty]),
-        };
-        let mut violations = Vec::new();
-        let mut skipped_rect_inside = 0_usize;
-        let mut exact_difference_count = 0_usize;
-
-        for feature in selected_copper_features(board, selected_layers) {
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            if !looks_high_speed_net(net) {
-                continue;
-            }
-            if outline_rect.as_ref().is_some_and(|rect| {
-                feature_bounds_inside_rect_margin_with_grid(
-                    feature,
-                    rect,
-                    broad_phase_clearance,
-                    grid,
-                )
-            }) {
-                skipped_rect_inside += 1;
-                continue;
-            }
-
-            exact_difference_count += 1;
-            let intrusion = match difference_for_check(
-                &feature.region,
-                &allowed,
-                "high-speed-edge-readiness",
-                vec![feature.layer.clone(), "KiCad Edge.Cuts".into()],
-            ) {
-                Ok(intrusion) => intrusion,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let shapes =
-                multipolygon_to_shapes_scalar(&intrusion.try_to_multipolygon()?, min_area)?;
-            if shapes.is_empty() {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "high-speed-edge-readiness",
-            Severity::Warning,
-            vec![feature.layer.clone(), "KiCad Edge.Cuts".to_string()],
-            None,
-            shapes,
-            vec![feature.try_location_f64()?],
-            Some(format!(
-                "likely high-speed net {net} is within {edge_clearance:.6} of the board edge; review EMC, return-current, and connector-edge intent"
-            )),
-        ));
-        }
-
-        log::trace!(
-            "high-speed edge readiness: source={} selected_layers={} outline_fast_path={} skipped_rect_inside={} exact_difference_checks={} edge_clearance={edge_clearance:.6} violations={}",
-            board.source,
-            selected_layers.len(),
-            outline_rect.is_some(),
-            skipped_rect_inside,
-            exact_difference_count,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Warn when non-edge intent copper appears inside the board-edge pullback band.
-pub fn edge_copper_pullback_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    edge_copper_pullback_readiness_with_grid(
-        board,
-        selected_layers,
-        edge_clearance,
-        min_area,
-        SourceGridFacts::PRIMITIVE_FLOAT_EDGE,
-    )
-}
-
-/// Run edge-copper pullback readiness with retained source-grid facts.
-///
-/// Both the rectangular edge-band fast path and the boundary-distance fallback
-/// consume exact lifted predicates with rule/source provenance. Final CSG
-/// shapes remain report geometry at HyperDRC's current compatibility boundary.
-pub fn edge_copper_pullback_readiness_with_grid(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_clearance: &Scalar,
-    min_area: &Scalar,
-    grid: SourceGridFacts,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("edge-copper-pullback-readiness", &[&board.source], || {
-        let Some(outline) = &board.board_outline else {
-            return Ok(Vec::new());
-        };
-        let outline_rect = axis_aligned_outline_rect_with_grid(outline, grid);
-        let broad_phase_clearance = native_radius_upper(edge_clearance);
-        let allowed = match offset_for_check(
-            outline,
-            -edge_clearance.clone(),
-            "edge-copper-pullback-readiness",
-            vec!["KiCad Edge.Cuts".into()],
-        ) {
-            Ok(allowed) => allowed,
-            Err(uncertainty) => return Ok(vec![*uncertainty]),
-        };
-        let mut violations = Vec::new();
-        let mut skipped_rect_inside = 0_usize;
-        let mut exact_difference_count = 0_usize;
-
-        for feature in selected_copper_features(board, selected_layers) {
-            if let Some(net) = &feature.net
-                && (looks_high_speed_net(net)
-                    || looks_high_voltage_net(net)
-                    || looks_edge_intent_net(net))
-            {
-                continue;
-            }
-            if outline_rect.as_ref().is_some_and(|rect| {
-                feature_bounds_inside_rect_margin_with_grid(
-                    feature,
-                    rect,
-                    broad_phase_clearance,
-                    grid,
-                )
-            }) {
-                skipped_rect_inside += 1;
-                continue;
-            }
-
-            exact_difference_count += 1;
-            let intrusion = match difference_for_check(
-                &feature.region,
-                &allowed,
-                "edge-copper-pullback-readiness",
-                vec![feature.layer.clone(), "KiCad Edge.Cuts".into()],
-            ) {
-                Ok(intrusion) => intrusion,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            };
-            let shapes =
-                multipolygon_to_shapes_scalar(&intrusion.try_to_multipolygon()?, min_area)?;
-            let has_edge_intrusion = !shapes.is_empty()
-                || (crate::checks::boundaries_within_for_check(
-                    &feature.region,
-                    outline,
-                    edge_clearance,
-                    "edge-copper-pullback-readiness",
-                    &[&feature.layer],
-                    &mut violations,
-                ) == Some(true));
-            if !has_edge_intrusion {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "edge-copper-pullback-readiness",
-            Severity::Warning,
-            vec![feature.layer.clone(), "KiCad Edge.Cuts".to_string()],
-            None,
-            shapes,
-            vec![feature.try_location_f64()?],
-            Some(format!(
-                "non-edge-intent copper appears within {edge_clearance:.6} board-edge clearance band; review edge pullback and copper-to-edge intent"
-            )),
-        ));
-        }
-
-        log::trace!(
-            "edge copper-pullback readiness: source={} selected_layers={} outline_fast_path={} skipped_rect_inside={} exact_difference_checks={} edge_clearance={edge_clearance:.6} violations={}",
-            board.source,
-            selected_layers.len(),
-            outline_rect.is_some(),
-            skipped_rect_inside,
-            exact_difference_count,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
 }
 
 /// Validate an inferred net or pair before accepting it. For a warning,
@@ -766,6 +451,39 @@ pub(super) fn looks_connector_edge_rate_net(net: &str) -> bool {
 /// Exempt names suggesting either plated edge contacts or chassis bonding from pullback review.
 fn looks_edge_intent_net(net: &str) -> bool {
     looks_gold_finger_net(net) || looks_chassis_net(net)
+}
+
+/// Select connected material strictly above the native area threshold.
+/// Retain the validated components while a second decision determines
+/// whether a finite report will be needed.
+fn components_above<'a>(
+    region: &'a PcbRegion,
+    layer: &str,
+    minimum: &Scalar,
+) -> Result<Vec<NativeProfile<'a>>, PcbGeometryUncertainty> {
+    let mut parts = Vec::new();
+    for component in region.exact_component_regions()? {
+        let profile = NativeProfile::Component(component);
+        if crate::scalar::try_compare(&profile.area(layer)?, minimum)?.is_gt() {
+            parts.push(profile);
+        }
+    }
+    Ok(parts)
+}
+
+/// Draw selected components in order without measuring them again.
+/// A failed ring prevents publication of an incomplete shape list.
+fn report_components(
+    parts: Vec<NativeProfile<'_>>,
+    layer: &str,
+) -> Result<Vec<crate::report::ViolationPolygon>, PcbGeometryUncertainty> {
+    let mut shapes = Vec::new();
+    for part in parts {
+        for polygon in &part.report(layer)?.0 {
+            shapes.push(crate::geometry::finite_shape(polygon)?);
+        }
+    }
+    Ok(shapes)
 }
 
 /// Collect all qualifying components of one regularized board intersection.
@@ -2839,6 +2557,390 @@ mod tests {
         );
     }
 
+    /// Three disjoint copper boxes cross the lower edge. Vary anchors
+    /// independently so both finite warnings bracket the local failure.
+    fn neighbor_field(net: &str) -> BoardModel {
+        let mut board = board_with_outline(square(0., 0., 16., 8.));
+        board.copper = [4., 8., 12.]
+            .into_iter()
+            .map(|x| copper_rect(net, CopperKind::Via, "F.Cu", x - 0.5, -0.5, x + 0.5, 0.5))
+            .collect();
+        board
+    }
+
+    /// Keep both independent warnings, including their source order.
+    fn neighbor_warnings(rows: &[crate::Violation], rule: &str) {
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[0].check, rule);
+        assert_eq!(rows[0].locations, [[4., 0.]]);
+        assert_eq!(rows[1].check, "geometry-uncertainty");
+        assert!(rows[1].locations.is_empty());
+        assert_eq!(rows[2].check, rule);
+        assert_eq!(rows[2].locations, [[12., 0.]]);
+    }
+
+    /// A failed marker cannot suppress connector and power warnings.
+    #[test]
+    fn board_neighbors_same_layer_markers() {
+        let mut b = neighbor_field("USB_VCC_SHIELD");
+        b.copper[1].location[0] = crate::scalar::scalar("1e400");
+        neighbor_warnings(
+            &connector_return_path_readiness(&b, &[], &1.into(), &1.into()),
+            "connector-return-path-readiness",
+        );
+        neighbor_warnings(
+            &decoupling_proximity_readiness(&b, &[], &1.into()),
+            "decoupling-proximity-readiness",
+        );
+    }
+
+    /// Only the center at eight has a ground via at the unresolved limit.
+    #[test]
+    fn board_neighbors_unknown_stitch() {
+        let mut b = neighbor_field("USB_VCC_SHIELD");
+        b.copper.push(copper_rect(
+            "GND",
+            CopperKind::Via,
+            "B.Cu",
+            8.5,
+            -0.5,
+            9.5,
+            0.5,
+        ));
+        let radius =
+            crate::Scalar::one() + crate::test_support::terminal_zero(crate::Scalar::zero());
+        neighbor_warnings(
+            &chassis_stitching_readiness(&b, &[], &radius),
+            "chassis-stitching-readiness",
+        );
+        neighbor_warnings(
+            &return_path_readiness(&b, &radius, &[]),
+            "return-path-readiness",
+        );
+        neighbor_warnings(
+            &edge_stitching_readiness(&b, &[], &1.into(), &radius, &0.into()),
+            "edge-stitching-readiness",
+        );
+    }
+
+    /// A failed same-net marker leaves the two reportable isolated
+    /// locations and the separate warnings on both neighboring nets.
+    #[test]
+    fn board_neighbors_power_marker() {
+        let mut b = neighbor_field("VCC_B");
+        b.copper[1].location[0] = crate::scalar::scalar("1e400");
+        b.copper.extend(neighbor_field("VCC_C").copper);
+        b.copper.extend(neighbor_field("VCC_A").copper);
+        let rows = power_via_array_readiness(&b, &[], &1.into());
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        assert_eq!(rows[1].check, "geometry-uncertainty");
+        assert_eq!(rows[1].subjects.len(), 1);
+        assert_eq!(rows[1].subjects[0].kind, "net");
+        assert_eq!(rows[1].subjects[0].id, "VCC_B");
+        for (i, net) in [(0, "VCC_A"), (2, "VCC_B"), (3, "VCC_C")] {
+            assert_eq!(rows[i].check, "power-via-array-readiness");
+            assert!(rows[i].message.as_ref().unwrap().contains(net));
+        }
+        assert_eq!(rows[0].locations, [[4., 0.], [8., 0.], [12., 0.]]);
+        assert_eq!(rows[2].locations, [[4., 0.], [12., 0.]]);
+        assert_eq!(rows[3].locations, rows[0].locations);
+    }
+
+    /// Two uncertain pitch ties cannot erase the third via's isolation.
+    #[test]
+    fn board_neighbors_power_uncertain_pair() {
+        let mut b = neighbor_field("VCC");
+        b.copper[1].location[0] = 5.into();
+        let radius =
+            crate::Scalar::one() + crate::test_support::terminal_zero(crate::Scalar::zero());
+        let rows = power_via_array_readiness(&b, &[], &radius);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[1].check, "power-via-array-readiness");
+        assert_eq!(rows[1].locations, [[12., 0.]]);
+    }
+
+    /// A failed difference is local to the copper feature being tested.
+    #[test]
+    fn board_neighbors_edge_difference() {
+        let mut b = neighbor_field("USB");
+        b.copper[1].region = b.copper[1]
+            .region
+            .clone()
+            .with_exact_construction_error("missing copper");
+        neighbor_warnings(
+            &board_edge_exposure(&b, &[], &0.into()),
+            "board-edge-exposure",
+        );
+        neighbor_warnings(
+            &high_speed_edge_readiness(&b, &[], &1.into(), &0.into()),
+            "high-speed-edge-readiness",
+        );
+        neighbor_warnings(
+            &edge_stitching_readiness(&b, &[], &1.into(), &1.into(), &0.into()),
+            "edge-stitching-readiness",
+        );
+        for f in &mut b.copper {
+            f.net = Some("SIG".into());
+        }
+        neighbor_warnings(
+            &edge_copper_pullback_readiness(&b, &[], &1.into(), &0.into()),
+            "edge-copper-pullback-readiness",
+        );
+    }
+
+    /// A four-square-millimeter feature outside finite drawing range
+    /// needs no drawing at the exact area cutoff, even for a named net.
+    #[test]
+    fn board_neighbors_remote_area() {
+        let mut b = trace_square_pair(crate::scalar::scalar("1e400"));
+        b.board_outline = neighbor_field("SIG").board_outline;
+        b.copper.truncate(1);
+        assert!(board_edge_exposure(&b, &[], &4.into()).is_empty());
+        assert!(edge_copper_pullback_readiness(&b, &[], &1.into(), &4.into()).is_empty());
+        b.copper[0].net = Some("USB".into());
+        assert!(high_speed_edge_readiness(&b, &[], &1.into(), &4.into()).is_empty());
+        assert!(edge_stitching_readiness(&b, &[], &1.into(), &1.into(), &4.into()).is_empty());
+        let rows = board_edge_exposure(&b, &[], &3.into());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+    }
+
+    /// The voltage screen has the same strict native area requirement.
+    #[test]
+    fn board_neighbors_voltage_area() {
+        let mut b = trace_square_pair(crate::scalar::scalar("1e400"));
+        b.board_outline = neighbor_field("SIG").board_outline;
+        b.copper.truncate(1);
+        b.copper[0].net = Some("HV".into());
+        assert!(high_voltage_edge_readiness(&b, &[], &1.into(), &4.into()).is_empty());
+    }
+
+    /// A certified stitch on another selected layer clears even a
+    /// qualifying intrusion whose anchor and rings cannot be reported.
+    #[test]
+    fn board_neighbors_stitched_remote() {
+        let mut b = trace_square_pair(crate::scalar::scalar("1e400"));
+        b.board_outline = neighbor_field("SIG").board_outline;
+        b.copper[0].net = Some("USB".into());
+        b.copper[1].net = Some("GND".into());
+        b.copper[1].kind = CopperKind::Via;
+        b.copper[1].layer = "B.Cu".into();
+        let run = |layers: &[String]| {
+            edge_stitching_readiness(&b, layers, &1.into(), &1.into(), &0.into())
+        };
+        let rows = run(&[]);
+        assert!(rows.is_empty(), "{rows:?}");
+        let rows = run(&["F.Cu".into()]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+    }
+
+    /// The inset boundary has no excess area. Its exact one-unit gap
+    /// still triggers each inclusive gap test, even for unassigned copper.
+    #[test]
+    fn board_neighbors_inset_contact() {
+        let mut b = neighbor_field("USB");
+        b.copper = vec![copper_rect("USB", CopperKind::Pad, "F.Cu", 4., 1., 5., 2.)];
+        let one = crate::Scalar::one();
+        let zero = crate::Scalar::zero();
+        let marker = |rows: Vec<crate::Violation>, check: &str| {
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].check, check);
+            assert_eq!(rows[0].locations, [[4.5, 1.5]]);
+            assert!(rows[0].polygons.is_empty());
+        };
+        assert!(board_edge_exposure(&b, &[], &zero).is_empty());
+        assert!(high_speed_edge_readiness(&b, &[], &one, &zero).is_empty());
+        marker(
+            edge_stitching_readiness(&b, &[], &one, &one, &zero),
+            "edge-stitching-readiness",
+        );
+        marker(
+            connector_return_path_readiness(&b, &[], &one, &one),
+            "connector-return-path-readiness",
+        );
+        b.copper[0].net = Some("HV".into());
+        assert!(high_voltage_edge_readiness(&b, &[], &one, &zero).is_empty());
+        b.copper[0].net = None;
+        marker(
+            edge_copper_pullback_readiness(&b, &[], &one, &zero),
+            "edge-copper-pullback-readiness",
+        );
+    }
+
+    /// A back-layer via can stitch a front-layer signal across the
+    /// selected stack. A front-layer pad serves only same-layer searches.
+    #[test]
+    fn board_neighbors_ground_scope() {
+        let mut b = neighbor_field("USB_VCC_SHIELD");
+        b.copper.truncate(1);
+        b.copper.push(copper_rect(
+            "GND",
+            CopperKind::Via,
+            "B.Cu",
+            4.5,
+            -0.5,
+            5.5,
+            0.5,
+        ));
+        let one = crate::Scalar::one();
+        let check = |board: &BoardModel, layers: &[String], same_layer: bool, stitch: bool| {
+            for (rows, name, covered) in [
+                (
+                    connector_return_path_readiness(board, layers, &one, &one),
+                    "connector-return-path-readiness",
+                    same_layer,
+                ),
+                (
+                    decoupling_proximity_readiness(board, layers, &one),
+                    "decoupling-proximity-readiness",
+                    same_layer,
+                ),
+                (
+                    chassis_stitching_readiness(board, layers, &one),
+                    "chassis-stitching-readiness",
+                    stitch,
+                ),
+                (
+                    return_path_readiness(board, &one, layers),
+                    "return-path-readiness",
+                    stitch,
+                ),
+                (
+                    edge_stitching_readiness(board, layers, &one, &one, &0.into()),
+                    "edge-stitching-readiness",
+                    stitch,
+                ),
+            ] {
+                assert_eq!(rows.len(), usize::from(!covered), "{name} {rows:?}");
+                if !covered {
+                    assert_eq!(rows[0].check, name);
+                    assert_eq!(rows[0].locations, [[4., 0.]]);
+                }
+            }
+        };
+        check(&b, &[], false, true);
+        check(&b, &["F.Cu".into(), "F.Cu".into()], false, false);
+        b.copper[1].kind = CopperKind::Pad;
+        check(&b, &[], false, false);
+        b.copper[1].layer = "F.Cu".into();
+        check(&b, &[], true, false);
+    }
+
+    /// Copies at the same center lack a distinct neighbor. A second
+    /// center exactly one unit away covers both copies across layers.
+    #[test]
+    fn board_neighbors_coincident_power() {
+        let mut b = neighbor_field("VCC");
+        b.copper.truncate(1);
+        let mut copy = b.copper[0].clone();
+        copy.layer = "B.Cu".into();
+        b.copper.push(copy);
+        let rows = power_via_array_readiness(&b, &[], &1.into());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "power-via-array-readiness");
+        assert_eq!(rows[0].layers, ["B.Cu", "F.Cu"]);
+        assert_eq!(rows[0].locations, [[4., 0.], [4., 0.]]);
+        assert!(rows[0].message.as_deref().unwrap().contains("distinct"));
+        b.copper.push(copper_rect(
+            "VCC",
+            CopperKind::Via,
+            "B.Cu",
+            4.5,
+            -0.5,
+            5.5,
+            0.5,
+        ));
+        assert!(power_via_array_readiness(&b, &[], &1.into()).is_empty());
+    }
+
+    /// A shared denial replaces warm output across every board review.
+    /// Leaving the exhausted scope restores the same ordered reports.
+    #[test]
+    fn board_neighbors_retry() {
+        let b = neighbor_field("USB_VCC_HV_SHIELD");
+        let mut plain = neighbor_field("SIG");
+        plain.copper.truncate(1);
+        let run = || {
+            [
+                connector_return_path_readiness(&b, &[], &1.into(), &1.into()),
+                decoupling_proximity_readiness(&b, &[], &1.into()),
+                chassis_stitching_readiness(&b, &[], &1.into()),
+                return_path_readiness(&b, &1.into(), &[]),
+                power_via_array_readiness(&b, &[], &1.into()),
+                board_edge_exposure(&b, &[], &0.into()),
+                high_speed_edge_readiness(&b, &[], &1.into(), &0.into()),
+                high_voltage_edge_readiness(&b, &[], &1.into(), &0.into()),
+                edge_copper_pullback_readiness(&plain, &[], &1.into(), &0.into()),
+                edge_stitching_readiness(&b, &[], &1.into(), &1.into(), &0.into()),
+            ]
+        };
+        let warm = run();
+        for (rows, check) in warm.iter().zip([
+            "connector-return-path-readiness",
+            "decoupling-proximity-readiness",
+            "chassis-stitching-readiness",
+            "return-path-readiness",
+            "power-via-array-readiness",
+            "board-edge-exposure",
+            "high-speed-edge-readiness",
+            "high-voltage-edge-readiness",
+            "edge-copper-pullback-readiness",
+            "edge-stitching-readiness",
+        ]) {
+            assert!(
+                !rows.is_empty() && rows.iter().all(|r| r.check == check),
+                "{check} {rows:?}"
+            );
+        }
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                for rows in run() {
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0].check, "geometry-uncertainty");
+                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                }
+            },
+        );
+        assert!(denied.result.is_err());
+        assert_eq!(
+            serde_json::to_value(run()).unwrap(),
+            serde_json::to_value(warm).unwrap()
+        );
+    }
+
+    /// A denied outer scope invalidates the missing-outline shortcut.
+    #[test]
+    fn board_neighbors_denied_empty() {
+        let b = board_with_copper(Vec::new());
+        let run = || {
+            [
+                board_edge_exposure(&b, &[], &0.into()),
+                high_speed_edge_readiness(&b, &[], &1.into(), &0.into()),
+                edge_copper_pullback_readiness(&b, &[], &1.into(), &0.into()),
+            ]
+        };
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                for rows in run() {
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0].check, "geometry-uncertainty");
+                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                }
+            },
+        );
+        assert!(denied.result.is_err());
+        assert!(run().iter().all(Vec::is_empty));
+    }
+
+    /// Keep the pad anchor when only part of its disk crosses the board edge.
     #[test]
     fn board_edge_exposure_reports_copper_outside_outline() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -2851,6 +2953,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.1, 5.0]]);
     }
 
+    /// Use retained grid bounds to accept a pad inside the rectangle.
     #[test]
     fn board_edge_exposure_accepts_retained_kicad_grid_for_rect_fast_path() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -2863,6 +2966,7 @@ mod tests {
         );
     }
 
+    /// An inset pad passes and a missing outline leaves no exposure comparison.
     #[test]
     fn board_edge_exposure_allows_inset_copper_or_missing_outline() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -2879,6 +2983,7 @@ mod tests {
         );
     }
 
+    /// Limit exposure reports to copper on requested layers.
     #[test]
     fn board_edge_exposure_respects_selected_layers() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -2909,6 +3014,7 @@ mod tests {
         );
     }
 
+    /// Screen two thousand interior features within the rectangular-board time bound.
     #[test]
     fn board_edge_exposure_culls_rectangular_interior_copper_fields() {
         let mut board = board_with_outline(square(0.0, 0.0, 100.0, 100.0));
@@ -2942,6 +3048,7 @@ mod tests {
         );
     }
 
+    /// Flag a fast signal segment intruding into the requested edge band.
     #[test]
     fn high_speed_edge_readiness_reports_edge_rate_copper_near_outline() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -2964,6 +3071,7 @@ mod tests {
         assert_eq!(violations[0].check, "high-speed-edge-readiness");
     }
 
+    /// Accept inset fast copper using the source rectangle and retained grid.
     #[test]
     fn high_speed_edge_readiness_accepts_retained_kicad_grid_for_edge_band() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -2988,6 +3096,7 @@ mod tests {
         );
     }
 
+    /// Skip ordinary signals at the edge and fast signals safely inside.
     #[test]
     fn high_speed_edge_readiness_allows_inset_or_low_speed_copper() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3007,6 +3116,7 @@ mod tests {
         );
     }
 
+    /// Review the back-layer PCIe feature only when its layer is selected.
     #[test]
     fn high_speed_edge_readiness_respects_selected_layers() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3040,6 +3150,7 @@ mod tests {
         );
     }
 
+    /// Bound review time for two thousand fast signals inside a rectangular inset.
     #[test]
     fn high_speed_edge_readiness_culls_rectangular_interior_copper_fields() {
         let mut board = board_with_outline(square(0.0, 0.0, 100.0, 100.0));
@@ -3083,6 +3194,7 @@ mod tests {
         );
     }
 
+    /// Report high-voltage copper crossing the 0.8 mm inset.
     #[test]
     fn high_voltage_edge_readiness_reports_hv_copper_near_outline() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3105,6 +3217,7 @@ mod tests {
         assert_eq!(violations[0].check, "high-voltage-edge-readiness");
     }
 
+    /// Exclude low-voltage edge copper and high-voltage copper with ample margin.
     #[test]
     fn high_voltage_edge_readiness_allows_inset_or_low_voltage_copper() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3124,6 +3237,7 @@ mod tests {
         );
     }
 
+    /// Keep the back-layer mains report tied to layer selection.
     #[test]
     fn high_voltage_edge_readiness_respects_selected_layers() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3157,6 +3271,7 @@ mod tests {
         );
     }
 
+    /// Require pullback for an ordinary signal close to the outline.
     #[test]
     fn edge_copper_pullback_readiness_flags_non_edge_nets_near_outline() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3179,6 +3294,7 @@ mod tests {
         assert_eq!(violations[0].check, "edge-copper-pullback-readiness");
     }
 
+    /// Use the retained grid when checking the gap to ordinary copper.
     #[test]
     fn edge_copper_pullback_readiness_accepts_retained_kicad_grid_for_boundary_distance() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3203,6 +3319,7 @@ mod tests {
         assert_eq!(violations[0].check, "edge-copper-pullback-readiness");
     }
 
+    /// Leave fast signals, edge fingers and chassis copper to their own checks.
     #[test]
     fn edge_copper_pullback_readiness_skips_edge_intent_nets() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3241,6 +3358,7 @@ mod tests {
         );
     }
 
+    /// Exclude pullback subjects outside the layer selection.
     #[test]
     fn edge_copper_pullback_readiness_respects_selected_layers() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3284,6 +3402,7 @@ mod tests {
         );
     }
 
+    /// A nearby power via supplies no ground stitch for edge USB copper.
     #[test]
     fn edge_stitching_readiness_flags_high_speed_nets_near_edge_without_stitch() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3310,6 +3429,7 @@ mod tests {
         assert_eq!(violations[0].check, "edge-stitching-readiness");
     }
 
+    /// Exercise the retained grid with a PCIe edge subject.
     #[test]
     fn edge_stitching_readiness_accepts_retained_kicad_grid_for_edge_checks() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3338,6 +3458,7 @@ mod tests {
         assert_eq!(violations[0].check, "edge-stitching-readiness");
     }
 
+    /// Ignore ordinary signals lacking a speed or RF hint.
     #[test]
     fn edge_stitching_readiness_skips_non_high_speed_or_rf_nets() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3358,6 +3479,7 @@ mod tests {
         );
     }
 
+    /// Restrict both edge subjects and potential stitches to selected layers.
     #[test]
     fn edge_stitching_readiness_respects_selected_layers() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3396,6 +3518,7 @@ mod tests {
         );
     }
 
+    /// A nearby ground via covers the antenna feature.
     #[test]
     fn edge_stitching_readiness_allows_nearby_ground_stitching_via() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -3423,6 +3546,7 @@ mod tests {
         );
     }
 
+    /// Preserve a missing stitch among two thousand distant ground vias.
     #[test]
     fn edge_stitching_readiness_culls_sparse_ground_vias() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -5119,6 +5243,7 @@ mod tests {
         );
     }
 
+    /// Group separated bus via markers under a single pitch warning.
     #[test]
     fn power_via_array_readiness_reports_isolated_power_vias() {
         let board = board_with_copper(vec![
@@ -5133,6 +5258,7 @@ mod tests {
         assert_eq!(violations[0].locations.len(), 2);
     }
 
+    /// Accept a close power cluster and skip unrelated signal vias.
     #[test]
     fn power_via_array_readiness_allows_clustered_or_low_current_vias() {
         let board = board_with_copper(vec![
@@ -5145,6 +5271,7 @@ mod tests {
         assert!(power_via_array_readiness(&board, &[], &crate::scalar::scalar("0.50")).is_empty());
     }
 
+    /// Limit the 12 V via group to the requested layers.
     #[test]
     fn power_via_array_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -5171,6 +5298,7 @@ mod tests {
         );
     }
 
+    /// Retain all two thousand isolated markers in one bounded-time review.
     #[test]
     fn power_via_array_readiness_culls_sparse_via_fields() {
         let mut copper = Vec::new();
@@ -5776,6 +5904,7 @@ mod tests {
         );
     }
 
+    /// Require a ground via near a shield segment.
     #[test]
     fn chassis_stitching_readiness_reports_shield_without_ground_via() {
         let board = board_with_copper(vec![copper_line(
@@ -5792,6 +5921,7 @@ mod tests {
         assert_eq!(violations[0].check, "chassis-stitching-readiness");
     }
 
+    /// Accept nearby grounding and skip ordinary signal copper.
     #[test]
     fn chassis_stitching_readiness_allows_nearby_ground_via_or_signal_net() {
         let board = board_with_copper(vec![
@@ -5811,6 +5941,7 @@ mod tests {
         );
     }
 
+    /// Distinguish a closed half-unit radius from one a millionth smaller.
     #[test]
     fn chassis_stitching_readiness_accepts_retained_kicad_grid_for_point_radius() {
         let board = board_with_copper(vec![
@@ -5841,6 +5972,7 @@ mod tests {
         );
     }
 
+    /// Report back-layer chassis copper only under a matching selection.
     #[test]
     fn chassis_stitching_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
@@ -5871,6 +6003,7 @@ mod tests {
         );
     }
 
+    /// Keep the missing chassis stitch among two thousand distant vias.
     #[test]
     fn chassis_stitching_readiness_culls_sparse_ground_vias() {
         let board = board_with_copper(
@@ -6560,6 +6693,7 @@ mod tests {
         );
     }
 
+    /// Flag an exposed USB feature without a same-layer return.
     #[test]
     fn connector_return_path_readiness_reports_edge_rate_connector_without_ground_return() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6590,6 +6724,7 @@ mod tests {
         );
     }
 
+    /// Accept a nearby return and skip connectors beyond the edge search.
     #[test]
     fn connector_return_path_readiness_accepts_nearby_ground_or_inset_connector() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6610,6 +6745,7 @@ mod tests {
         );
     }
 
+    /// Retain the connector warning among two thousand distant ground anchors.
     #[test]
     fn connector_return_path_readiness_culls_sparse_ground_fields() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6646,6 +6782,7 @@ mod tests {
         );
     }
 
+    /// Report a supply feature with ground five units away under a unit radius.
     #[test]
     fn decoupling_proximity_readiness_reports_power_feature_without_ground_return() {
         let board = board_with_copper(vec![
@@ -6665,6 +6802,7 @@ mod tests {
         );
     }
 
+    /// Respect same-layer proximity and selection when reviewing supply copper.
     #[test]
     fn decoupling_proximity_readiness_allows_nearby_ground_or_selected_out_layers() {
         let board = board_with_copper(vec![
@@ -6687,6 +6825,7 @@ mod tests {
         );
     }
 
+    /// Retain the power warning among two thousand distant ground anchors.
     #[test]
     fn decoupling_proximity_readiness_culls_sparse_ground_fields() {
         let mut copper = vec![copper_disc("VDD_3V3", CopperKind::Pad, [0.0, 0.0], 0.3)];
@@ -7795,6 +7934,7 @@ mod tests {
         );
     }
 
+    /// Require a nearby ground stitch for an isolated USB via.
     #[test]
     fn return_path_readiness_reports_high_speed_via_without_ground_stitch() {
         let board = board_with_copper(vec![copper_disc(
@@ -7810,6 +7950,7 @@ mod tests {
         assert_eq!(violations[0].check, "return-path-readiness");
     }
 
+    /// Accept a grounded transition and skip ordinary signal vias.
     #[test]
     fn return_path_readiness_allows_nearby_ground_stitch_or_low_speed_vias() {
         let board = board_with_copper(vec![
@@ -7821,6 +7962,7 @@ mod tests {
         assert!(return_path_readiness(&board, &crate::scalar::scalar("0.50"), &[]).is_empty());
     }
 
+    /// Restrict the PCIe via warning to its selected layer.
     #[test]
     fn return_path_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_disc_on_layer(
@@ -7850,6 +7992,7 @@ mod tests {
         );
     }
 
+    /// Retain the missing return among two thousand distant ground vias.
     #[test]
     fn return_path_readiness_culls_sparse_ground_vias() {
         let board = board_with_copper(

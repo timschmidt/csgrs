@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC board neighbors and edges (2026-12-16)
+
+The ten board edge and neighbor checks retain their public paths,
+signatures and check names. Reports can now include independent warnings
+alongside `geometry-uncertainty`. Continue to treat uncertainty as blocking.
+Shared work exhaustion still invalidates the board review.
+
+Power via isolation can retain proved markers from a net with an
+unresolved pair or marker. The first local blocker per net now carries
+a `net` subject. Its identity can change. Reconcile stored baselines and
+waivers against the subject and the reviewed board. Coincident layer
+copies still count as occurrences and need a distinct neighbor.
+
+The five edge checks compare native component area before drawing.
+Equality with `min_area` excludes the component. Pullback and stitching
+can still warn on a closed boundary gap. A confirmed ground stitch can
+clear an otherwise unreportable intrusion. A required drawing that
+cannot be represented still blocks the feature.
+
+Use check names and structured report fields when matching results.
+Warning text now describes the via, distinct-center criterion and edge
+screens without asserting a layer change or a particular edge distance
+for copper outside the board.
+
 ## HyperDRC copper boundary angles (2026-12-16)
 
 The CLI selector `acid-trap`, finding name `acid-trap-candidate` and

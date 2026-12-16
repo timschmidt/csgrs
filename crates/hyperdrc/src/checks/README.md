@@ -495,12 +495,35 @@ RF keepout, antenna copper-free-region, and via-fence checks use the shared
 layer-aware copper spatial index as a broad phase before exact geometry or
 center-distance review, keeping sparse RF layouts bounded during full suite
 runs.
-Board-edge exposure, high-speed edge, copper-pullback, and edge-stitching
-checks use shared rectangular-outline predicates to skip interior copper before
-exact feature/outline CSG on common rectangular boards. Board-edge and chassis
-stitching checks also use a point spatial index for parsed ground-stitch via
-centers before exact center-distance review, avoiding sparse ground-via scans
-during EMC readiness sweeps.
+
+The five outline checks in `board/edge.rs` review selected copper in
+board order. Missing outlines skip review. A rectangular outline can
+exclude proven interior features before native subtraction. Other
+features are compared with the permitted region, including its cutouts.
+Positive clearances shrink the region and negative ones expand it.
+A component must strictly exceed `min_area` in square millimeters to
+appear in the drawing. Each row below uses the CLI rules in millimeters.
+
+| Check | Permitted region | Additional marker condition when no component qualifies |
+| --- | --- | --- |
+| Board-edge exposure | Original outline | None |
+| High-speed edge | Inset by twice `net_clearance` | None |
+| High-voltage edge | Inset by four times `net_clearance` | None |
+| Copper pullback | Inset by `net_clearance` | Original boundary gap at most `net_clearance` |
+| Edge stitching | Inset by `net_clearance` | Original boundary gap at most `net_clearance` |
+
+Pullback includes unassigned copper and skips inferred fast signals,
+high voltage, edge contacts and chassis nets. Stitching reviews fast
+signals and RF copper. Either edge condition still requires a missing
+ground via within six times `net_clearance` on the selected layers.
+An exterior feature can qualify even when far from the edge. These
+screens cannot certify creepage, return paths or shielding.
+
+Only a warning needs finite report coordinates. A failed difference,
+boundary query, required search or drawing blocks its feature and keeps
+independent findings. A failed common offset or shared work exhaustion
+blocks the board review.
+
 `gold-finger-readiness` emits selected feature, inferred finger feature, and
 finger-via counts so fixture runs can distinguish naming coverage from actual
 via-intent findings.
@@ -525,9 +548,26 @@ in large package runs.
 Switch-node and inductor keepout checks use the shared layer-aware copper
 spatial index before exact CSG intersection, avoiding all-copper scans on sparse
 power-converter layouts.
-Connector return-path and decoupling proximity checks use the same copper index
-before exact same-layer center-distance review, keeping sparse ground fields
-bounded while preserving the documented loop-area and return-path heuristics.
+
+The checks in `board/points.rs` compare authored centers at inclusive
+Euclidean limits. The point index schedules candidates conservatively.
+Missing finite bounds can require a full scan. A certified match settles
+a search even after an undecided candidate. Otherwise a required search
+or marker failure yields uncertainty alongside independent warnings.
+Shared exhaustion blocks the board. An empty layer list selects all
+layers. Net hints can overlap.
+
+- Connector return requires a native gap to the outline of at most
+  twice `clearance` for connector, fast or RF copper of any kind.
+  A missing outline skips review. A failed gap blocks the feature even
+  when ground is nearby.
+- Decoupling reviews likely high-current pads and vias. Both decoupling
+  and connector return accept any same-layer ground copper within six
+  times `net_clearance`. Neither measures capacitor loop area.
+- Chassis stitching accepts a ground via on any selected layer within
+  four times `net_clearance` of each inferred chassis or shield feature.
+
+
 - `thermal-pad-via-readiness`
 - `thermal-copper-area-readiness`
 - `hot-component-spacing-readiness`
@@ -826,8 +866,12 @@ project markers only for warnings. A failed marker blocks that finding
 and preserves independent results. Shared work exhaustion blocks the
 whole check for the board.
 
-`power-via-array-readiness` reports isolated likely high-current vias; same-net
-via centers use a point spatial index before exact pitch review.
+`power-via-array-readiness` groups likely high-current nets with at
+least two selected via occurrences. A neighbor needs a distinct same-net
+center within four times `net_clearance` on any selected layer. Coincident
+copies retain separate markers when isolated. Nets and layers appear in
+lexical order, markers in board order. The first local uncertainty per net
+identifies the net and precedes any proved isolation on that net.
 `power-via-return-readiness` reports likely high-current vias whose same-layer
 parsed copper lacks a nearby ground return feature, making large loop-area
 review visible alongside the via-array capacity check. `power-pad-entry-readiness`
@@ -853,9 +897,10 @@ threshold. Separation alone cannot establish disconnected ground islands.
 within the closed distance of fast non-via copper. Containment alone provides
 no such witness. The grid may exclude remote conductors, so the report makes
 no global nearest-distance claim.
-`return-path-readiness` uses a point spatial index for parsed ground stitching
-via centers before exact center-distance review, keeping sparse via fields
-bounded.
+`return-path-readiness` reviews each selected high-speed via occurrence
+as a possible transition. A ground via on any selected layer within
+`net_clearance` of the authored center suffices. The check cannot infer
+actual current flow or establish a change of layer.
 RF keepout, antenna copper keepout, RF via fence, sensitive-net spacing,
 sensitive return, mixed-signal partition, voltage clearance, protective-earth
 spacing, surge keepout, ESD protection, and ESD return traces distinguish
