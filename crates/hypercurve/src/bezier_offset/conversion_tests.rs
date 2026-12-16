@@ -4916,6 +4916,9 @@ fn algebraic_parameter(coefficients: Vec<Real>) -> BezierParameter2 {
     parameter.clone()
 }
 
+/// Force the radius-two quarter through the analytic parallel path.
+/// Its inward unit offset coincides with the first quadrant of the
+/// selected unit semicircle, with no isolated intersections.
 fn general_analytic_circle_overlap(
     policy: &CurveContext,
 ) -> (
@@ -4953,6 +4956,9 @@ fn general_analytic_circle_overlap(
     (semicircle, parallel, overlap.clone())
 }
 
+/// Retain two different roots over the same selected base. Reuse
+/// the original live cuts and recover the same scalar values after
+/// dropping the last strong references to those cuts.
 #[test]
 fn mapped_overlap_retains_distinct_selected_inverse_keys_and_rebuilds_expired_values() {
     let BezierParameter2::Algebraic(retained_parameter) =
@@ -6535,6 +6541,9 @@ fn mapped_parallel_bracket_cache_does_not_launder_a_terminal() {
     }
 }
 
+/// A qualified inverse cannot enter a strict query. Certified evidence
+/// upgrades either key and survives a later approximate insertion.
+/// After the source expires only its correspondence remains.
 #[test]
 fn mapped_circle_inverse_cache_retains_policy_without_strong_source_ownership() {
     let (_, _, overlap) = general_analytic_circle_overlap(&CurveContext::STRICT);
@@ -6636,6 +6645,8 @@ fn mapped_circle_inverse_cache_retains_policy_without_strong_source_ownership() 
     }
 }
 
+/// A scalar cached after a terminal decision requires permission on
+/// reuse. A certified entry can subsequently answer both policies.
 #[test]
 fn mapped_circle_rational_cache_preserves_consumed_policy() {
     let (_, _, overlap) = general_analytic_circle_overlap(&CurveContext::STRICT);
@@ -6693,6 +6704,9 @@ fn mapped_circle_rational_cache_preserves_consumed_policy() {
     }
 }
 
+/// Compare the selected unit radial at a rational quarter-circle cut.
+/// A forced exact replay can replace the qualified diameter proof
+/// without inheriting a previous operation's terminal decision.
 #[test]
 fn mapped_circle_diameter_cache_preserves_consumed_policy() {
     let zero = AlgebraicRootRepresentation::from_exact_value(&Real::zero());
@@ -17806,6 +17820,8 @@ fn nonrepresented_center_nonrational_chamfer_inverts_with_retained_authority() {
     }
 }
 
+/// Separate cancellation on the positive speed sheets from a zero of
+/// the squared norm that requires the wrong sign for one radical.
 #[test]
 fn independent_two_radical_zero_rejects_squared_conjugate() {
     let constant = |numerator: i8, denominator: i8| {
@@ -61713,3 +61729,5 @@ mod cusp_center;
 mod cusp_contact;
 
 mod lazy_endpoint;
+
+mod overlap_replay;

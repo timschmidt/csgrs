@@ -16037,6 +16037,10 @@ const fn real_signs_are_opposite(first: RealSign, second: RealSign) -> bool {
     )
 }
 
+/// Sign the oriented line between an isolated root and the next root
+/// or ordered trim boundary on the requested side. Use the retained
+/// scalar chart even when the boundary has no Bézier representation.
+/// Only an untrimmed unit endpoint permits an exterior germ probe.
 fn parallel_line_neighbor_sign(
     parallel: &BezierParallel2,
     line: &LineSeg2,
@@ -16045,30 +16049,20 @@ fn parallel_line_neighbor_sign(
     root_index: usize,
     after: bool,
     tangent_field: Option<&BezierAnalyticParallelTangentField2>,
-    retained_range: Option<&CurveParameterRange2>,
+    boundaries: Option<[&CurveParameter2; 2]>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
     let root = &roots[root_index];
-    let default_boundary;
-    let domain_boundary = match retained_range.and_then(CurveParameterRange2::as_bezier_parameters)
-    {
-        Some((start, end)) => {
-            if after {
-                end
-            } else {
-                start
-            }
-        }
+    let unit;
+    let boundary = match boundaries {
+        Some(pair) => pair[usize::from(after)],
         None => {
-            default_boundary =
-                BezierParameter2::Exact(if after { Real::one() } else { Real::zero() });
-            &default_boundary
+            unit = CurveParameter2::from(if after { Real::one() } else { Real::zero() });
+            &unit
         }
     };
-    let boundary_order = decided!(
-        root.cmp_by_refinement_with_policy(domain_boundary, policy)?,
-        Ok
-    );
+    let root_parameter = CurveParameter2::from(root.clone());
+    let boundary_order = decided!(root_parameter.cmp_by_refinement(boundary, policy)?, Ok);
     let has_interior_side = if after {
         boundary_order == std::cmp::Ordering::Less
     } else {
@@ -16076,19 +16070,23 @@ fn parallel_line_neighbor_sign(
     };
     let sample = if has_interior_side {
         let neighbor = if after {
-            roots.get(root_index + 1).unwrap_or(domain_boundary)
-        } else if root_index == 0 {
-            domain_boundary
+            roots.get(root_index + 1)
         } else {
-            &roots[root_index - 1]
+            root_index.checked_sub(1).map(|index| &roots[index])
         };
-        let sample = if after {
-            root.strict_scalar_between_ordered(neighbor, policy)?
+        let sample = if let Some(neighbor) = neighbor.or_else(|| boundary.as_bezier_parameter()) {
+            if after {
+                root.strict_scalar_between_ordered(neighbor, policy)?
+            } else {
+                neighbor.strict_scalar_between_ordered(root, policy)?
+            }
+        } else if after {
+            root_parameter.strict_scalar_between_ordered(boundary, policy)?
         } else {
-            neighbor.strict_scalar_between_ordered(root, policy)?
+            boundary.strict_scalar_between_ordered(&root_parameter, policy)?
         };
         decided!(sample, Ok)
-    } else if boundary_order == std::cmp::Ordering::Equal && retained_range.is_none() {
+    } else if boundary_order == std::cmp::Ordering::Equal && boundaries.is_none() {
         let mut step = (Real::one() / Real::from(2_u8))?;
         loop {
             let sample = if after {
@@ -16111,9 +16109,11 @@ fn parallel_line_neighbor_sign(
                 decided => return Ok(decided),
             }
         }
+    } else if boundary_order.is_eq() {
+        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
     } else {
         return Err(CurveError::Topology(
-            "parallel supporting-line root lies outside the unit domain".into(),
+            "parallel supporting-line root lies outside the queried range".into(),
         ));
     };
 

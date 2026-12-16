@@ -4984,6 +4984,12 @@ impl BezierParallel2 {
                                     None => false,
                                 };
                                 if odd_root {
+                                    let boundaries = match retained_range {
+                                        Some(range) => {
+                                            Some(decided!(range.ordered_endpoints(policy)?, Ok))
+                                        }
+                                        None => None,
+                                    };
                                     let before = decided!(
                                         parallel_line_neighbor_sign(
                                             self,
@@ -4993,7 +4999,7 @@ impl BezierParallel2 {
                                             candidate_index,
                                             false,
                                             tangent_field,
-                                            retained_range,
+                                            boundaries,
                                             policy,
                                         )?,
                                         Ok
@@ -5007,7 +5013,7 @@ impl BezierParallel2 {
                                             candidate_index,
                                             true,
                                             tangent_field,
-                                            retained_range,
+                                            boundaries,
                                             policy,
                                         )?,
                                         Ok
@@ -5089,16 +5095,15 @@ impl BezierParallel2 {
                     )
                 {
                     let candidate = BezierParameter2::Exact(parameter.clone());
-                    if let Some(range) = retained_range {
-                        match bezier_parameter_is_in_curve_region_range(
-                            &candidate, range, true, policy,
-                        )? {
-                            Classification::Decided(true) => {}
-                            Classification::Decided(false) => continue,
-                            Classification::Uncertain(reason) => {
-                                return Ok(Classification::Uncertain(reason));
-                            }
-                        }
+                    // Deflation removed the certified factor before isolation.
+                    // Reinsert it using the same oriented domain as the residual.
+                    if retained_range.is_some()
+                        && !decided!(
+                            domain.contains_finite_parameter(&candidate.clone().into(), policy)?,
+                            Ok
+                        )
+                    {
+                        continue;
                     }
                     let mut insert_at = retained.len();
                     for (index, existing) in retained.iter_mut().enumerate() {
@@ -5171,6 +5176,9 @@ impl BezierParallel2 {
         )
     }
 
+    /// Classify line contacts of a regular trim. An optional known
+    /// crossing gives its direction in increasing source parameter,
+    /// independently of traversal. No tangencies are supplied here.
     pub(crate) fn relation_to_supporting_line_on_regular_range(
         &self,
         line: &LineSeg2,
@@ -5188,6 +5196,10 @@ impl BezierParallel2 {
         )
     }
 
+    /// Use the retained regular sheet to classify isolated line contacts,
+    /// including certified simple and double factors. A stationary interior
+    /// scale or unresolved tangent can block classification. An endpoint
+    /// tangency uses only the side inside the trim.
     pub(crate) fn relation_to_supporting_line_on_regular_range_with_certified_contacts(
         &self,
         line: &LineSeg2,
@@ -5233,6 +5245,10 @@ impl BezierParallel2 {
         )
     }
 
+    /// Classify the sorted line roots by certified direction, derivative
+    /// signs or adjacent open intervals. Supplied contact factors must be
+    /// genuine roots of the stated multiplicity. A transverse derivative
+    /// contradicting a certified tangent is a topology error.
     pub(super) fn relation_to_supporting_line_with_certified_contacts(
         &self,
         line: &LineSeg2,
@@ -5387,23 +5403,27 @@ impl BezierParallel2 {
                     }
                     true
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => false,
             };
-            let retained_endpoint_interior_after = if tangent_is_parallel
-                && let Some((start, end)) =
-                    retained_range.and_then(CurveParameterRange2::as_bezier_parameters)
-            {
-                let at_start =
-                    decided!(parameter.cmp_by_refinement_with_policy(start, policy)?, Ok);
-                let at_end = decided!(parameter.cmp_by_refinement_with_policy(end, policy)?, Ok);
-                match (at_start, at_end) {
-                    (std::cmp::Ordering::Equal, _) => Some(true),
-                    (_, std::cmp::Ordering::Equal) => Some(false),
-                    _ => None,
-                }
-            } else {
-                None
+            // Roots are sorted by increasing source parameter. The only
+            // incident side at a lower endpoint is after it, even if the
+            // trim traverses it last. Preserve selected boundary evidence.
+            let boundaries = match retained_range {
+                Some(range) => Some(decided!(range.ordered_endpoints(policy)?, Ok)),
+                None => None,
             };
+            let retained_endpoint_interior_after =
+                if tangent_is_parallel && let Some([lower, upper]) = boundaries {
+                    let root = CurveParameter2::from(parameter.clone());
+                    let at_lower = decided!(root.same_value(lower, policy)?, Ok);
+                    let at_upper = decided!(root.same_value(upper, policy)?, Ok);
+                    (at_lower || at_upper).then_some(at_lower)
+                } else {
+                    None
+                };
             if let Some(after) = retained_endpoint_interior_after {
                 let side = match parallel_line_neighbor_sign(
                     self,
@@ -5413,7 +5433,7 @@ impl BezierParallel2 {
                     index,
                     after,
                     tangent_field,
-                    retained_range,
+                    boundaries,
                     policy,
                 )? {
                     Classification::Decided(RealSign::Positive) => crate::classify::LineSide::Left,
@@ -5440,7 +5460,7 @@ impl BezierParallel2 {
                     index,
                     false,
                     tangent_field,
-                    retained_range,
+                    boundaries,
                     policy,
                 )?,
                 Ok
@@ -5454,7 +5474,7 @@ impl BezierParallel2 {
                     index,
                     true,
                     tangent_field,
-                    retained_range,
+                    boundaries,
                     policy,
                 )?,
                 Ok

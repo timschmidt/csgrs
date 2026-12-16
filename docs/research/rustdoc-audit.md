@@ -48819,6 +48819,95 @@ Local evidence branch `rustdoc-point-equality-20261216` at
 (19 files, 99,260 bytes, digest `c8caf27e209a00b0199bfa64b7703af355a34ad027aa2ed4bf98409512bf093b`).
 It includes the patches, test logs, inventories and replay steps.
 
+## Hypercurve cusp overlaps and trimmed line contacts (16 December 2026)
+
+Reviewed `crates/hypercurve/src/bezier_offset/cusp_overlap.rs` and
+`crates/hypercurve/src/bezier_offset/conversion_tests/overlap_replay.rs`
+throughout. The first file projects cuts between selected semicircles and
+rational or parallel carriers. It checks branch signs after elimination,
+tests complementary diameters and retains unique visits on the selected
+cell. The second exercises both directions of the correspondence, policy
+and work limits, and supporting-line contact after trimming. This work
+covers P4, P6, P8–P10, P14–P16, P19–P20 and P35–P37.
+
+The 13 original regressions failed against `a70b6fab53fbd0f6b563cf57d09028c0bd7d232c`.
+The related reviews below cover the named paths only.
+
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs` now keys the
+  weak inverse by the native map coordinate. Previously a live hit for
+  `1/3` could return the wrong point on reversal, where the same external
+  coordinate means `2/3`. Both directions reject cuts outside the closed
+  cell, including cached cuts. A first bounds check broke replay of a
+  nonlinear rational carrier across reversed coincident semicircles.
+  The existing selected-component test caught it. A fourteenth regression
+  isolates the two endpoints, interior and exterior of a middle-third
+  trim. The inverse consumes the original receipt and recovers the retained
+  coordinate in the matching chart before testing membership.
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`
+  checks work and consumes retained policy before projection, brackets
+  and order, including shared evidence. Qualified endpoints, scalar
+  `1/4` at `t=1/3` and shared angular order previously escaped as certified.
+  Resource failures survive optional contact and diameter proofs. A denied
+  unsquared replay cannot justify a missing or unique candidate. Warm
+  evidence remains usable on retry.
+- `crates/hypercurve/src/bezier_offset/parallel.rs` and
+  `crates/hypercurve/src/bezier_offset.rs` use the finite domain when
+  reinserting deflated roots and ordered native endpoints when probing
+  neighboring signs. Reversing a trim used to lose the crossing of
+  `(2t,1)` with `y=x` and the tangent of a quarter-unit parabola offset.
+  Fixing reinsertion alone still probed outside the reversed range.
+  A selected endpoint of `(3t,(2t−1)³)` at `t=1/2` now uses the side
+  inside the trim. Probing both sides had produced a crossing.
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs` registers
+  the module and documents the common analytic fixture and five existing
+  tests for cache lifetime, distinct inverse keys, retained policy and
+  rejection of a squared conjugate.
+
+Default and all-feature test builds each cover 25/25 declarations
+in the overlap module, 4/4 in the regression module and 19/19 reviewed
+test descriptions. Both inventories check 16 adjacent changed functions.
+Private all-feature HTML contains 54 checked function and method descriptions.
+Hypercurve library declarations with docs total 9,285/12,145 by default
+and 9,910/12,771 with all features. With test configuration those counts
+are 9,804/12,982 and 10,474/13,653. The latter inventory includes all
+260 tracked library sources and still finds gaps in 43. Expanded test
+descriptions cover 1,042/2,207 and 1,107/2,272 respectively. Named
+re-export prose is separate at 22/266 and 22/315. Eleven of the
+repository's 3,346 Rust paths still lack an exact ledger reference.
+These inventories do not establish repository-wide review.
+
+The final focused library selections passed 37 default and
+64 all-feature cases. The optimized all-feature selection
+passed 166 cases. The three ignored offset drivers ran
+separately for 33 iterations on each revision with completion reported
+and matching checksums of 4, 4 and 6 for the nested chord cap, rational
+cap and pair lens respectively. The 27 release integration targets passed
+403 cases including Boolean, fillet, exact replay and budget consumers.
+Selections overlap.
+Package formatting, all-feature library and test Clippy, and private
+Rustdoc passed. Full workflow checks were waived.
+
+Each warmed probe checked the forward map, scalar, order, inverse and
+endpoint. Dispatch traces matched the parent at 3,440 strict and 3,411
+approximate-policy events per probe. Across 100 repetitions the allocator
+totals matched at 248,524 calls and
+11,970,864 requested bytes under strict policy and 248,500 calls and
+11,968,800 bytes under approximate policy. Seven alternating pairs gave
+strict medians of 53.83 and 59.17 ms
+and approximate-policy medians of 53.84 and
+59.72 ms, parent then final. Both policies certified
+this probe. Instrumented test executables measured 51,699,696
+and 51,842,784 bytes. After the concurrent suites finished,
+seven more pairs gave 36.45 and 37.19 ms
+under strict policy and 36.71 and 37.46 ms
+under approximate policy. This one workload does not establish general
+performance or shipped binary size.
+
+Local evidence branch `rustdoc-cusp-overlap-20261216` at
+`a4fd2ef9b22334fc59b296169dd08f7bb3d28f0e` retains `docs/evidence/2026-12-16-cusp-overlap`
+(40 files, 544,491 bytes, digest `ebee21742daaa4d12759cb4de7868286aa0eeb72c1af82a057c13601f1b6e163`).
+It includes the patches, test logs, inventories and replay steps.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

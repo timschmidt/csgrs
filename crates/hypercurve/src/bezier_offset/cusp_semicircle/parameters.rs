@@ -4940,6 +4940,9 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 match first_parameter.same_value(&second_parameter, policy)? {
                     Classification::Decided(true) => {}
                     Classification::Decided(false) => continue,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(reason) => {
                         uncertainty.get_or_insert(reason);
                         continue;
@@ -4992,6 +4995,9 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 match complementary {
                     Classification::Decided(true) => return Ok(Classification::Decided(true)),
                     Classification::Decided(false) => {}
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(reason) => {
                         uncertainty.get_or_insert(reason);
                     }
@@ -5287,6 +5293,20 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         None
     }
 
+    /// Admit a cut before using its scalar, bracket or order. An exact
+    /// parameter has no retained map. For a mapped cut, replaying a
+    /// qualified construction requires permission even on a cache hit.
+    pub(super) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        self.validate_policy(policy)?;
+        Ok(match self.evidence_policy() {
+            Some(retained) => policy.consume_retained_policy(retained),
+            None => Classification::Decided(()),
+        })
+    }
+
+    /// Validate map and transported source compatibility without charging
+    /// the caller for a geometric decision.
     pub(in crate::bezier_offset) fn validate_policy(
         &self,
         policy: &CurveContext,
@@ -5328,7 +5348,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(Real, Real, Real)>> {
-        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy)?, Ok);
         if let Self::Exact(parameter) = self {
             return Ok(Classification::Decided((
                 parameter.clone(),
@@ -5368,7 +5388,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
-        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy)?, Ok);
         match self {
             Self::Exact(parameter) => Ok(Classification::Decided(Some(parameter.clone()))),
             Self::Mapped(data) => match data.as_ref() {
@@ -6354,12 +6374,15 @@ other => return match other {
         first.parallel_complementary_to(second, policy)
     }
 
+    /// Compare the selected angular cut to a scalar in the semicircle
+    /// chart. Preserve the native contact and branch when no scalar
+    /// witness for the cut exists.
     pub(crate) fn order_to_real(
         &self,
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy)?, Ok);
         match self {
             Self::Exact(exact) => Ok(compare_reals(exact, parameter, policy)
                 .map(Classification::Decided)
@@ -6434,12 +6457,15 @@ other => return match other {
         }
     }
 
+    /// Return an exact endpoint or enclose a mapped cut using at most
+    /// the requested bisection depth. A retained map may already own a
+    /// tighter bracket admissible under the requested policy.
     pub(crate) fn parameter_bracket(
         &self,
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParameterBracket2>> {
-        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy)?, Ok);
         let data = match self {
             Self::Exact(parameter) => {
                 return Ok(Classification::Decided(
@@ -6779,13 +6805,17 @@ other => return match other {
         )
     }
 
+    /// Order cuts in the same semicircle chart. Try shared evidence,
+    /// source order and exact angular relations before comparing
+    /// refined brackets. A bounded exact pass may decline. A terminal
+    /// tie requires permission and qualifies the enclosing operation.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        self.validate_policy(policy)?;
-        other.validate_policy(policy)?;
+        decided!(self.consume_policy(policy)?, Ok);
+        decided!(other.consume_policy(policy)?, Ok);
         if self.shares_exact_evidence(other) {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
@@ -6802,15 +6832,16 @@ other => return match other {
             policy.strict_predicate_pass(|| self.incident_points_order(other, policy))?
         {
             match order {
-                Classification::Decided(_)
-                | Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
+                Classification::Decided(_) => return Ok(order),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
                     return Ok(order);
                 }
                 Classification::Uncertain(_) => {}
             }
         }
-        if let Some(Classification::Decided(order)) =
+        if let Some(result) =
             policy.strict_predicate_pass(|| self.translated_pair_contact_order(other, policy))
+            && let Some(order) = decided!(crate::policy::optional_predicate(result), Ok)
         {
             return Ok(Classification::Decided(order));
         }
@@ -6944,18 +6975,18 @@ other => return match other {
                     }
                 }));
         }
-        if let Some(Classification::Decided(true)) =
-            self.correlated_chord_same_value(other, policy)?
+        if let Some(result) = self.correlated_chord_same_value(other, policy)?
+            && decided!(crate::policy::optional_predicate(result), Ok) == Some(true)
         {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
-        if let Some(Classification::Decided(true)) =
-            self.correlated_chord_rational_same_value(other, policy)?
+        if let Some(result) = self.correlated_chord_rational_same_value(other, policy)?
+            && decided!(crate::policy::optional_predicate(result), Ok) == Some(true)
         {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
-        if let Some(Classification::Decided(true)) =
-            self.parallel_complementary_to(other, policy)?
+        if let Some(result) = self.parallel_complementary_to(other, policy)?
+            && decided!(crate::policy::optional_predicate(result), Ok) == Some(true)
         {
             // For v=1-u, ordering u against v is exactly ordering u against
             // 1/2. This keeps independently parameterized coincident
@@ -6991,11 +7022,12 @@ other => return match other {
                 .cmp_by_refinement(&second, policy)?
                 .map(std::cmp::Ordering::reverse))
         })?;
-        if let Classification::Decided(order) = cosine_order {
+        if let Some(order) = decided!(crate::policy::optional_predicate(cosine_order), Ok) {
             return Ok(Classification::Decided(order));
         }
-        if let Some(Classification::Decided(order)) = policy
+        if let Some(result) = policy
             .bounded_exact_predicate_pass(|| self.recursive_projective_order(other, policy))?
+            && let Some(order) = decided!(crate::policy::optional_predicate(result), Ok)
         {
             return Ok(Classification::Decided(order));
         }
@@ -7045,6 +7077,7 @@ other => return match other {
                     .min(maximum_refinement_steps)
             };
         }
+        decided!(crate::policy::decided_after_work(()), Ok);
         if policy.permits_approximate_512() {
             policy.observe_approximate_512();
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));

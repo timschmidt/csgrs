@@ -5,7 +5,14 @@
 //! relations decide which mapped parameter a shared overlap retains.
 
 use super::*;
+use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
 
+/// Invert a scalar cut `u` on a one-field circle against an analytic
+/// parallel. Match the normalized diameter to `(1−2u)/((1−u)²+u²)`.
+/// Project the squared equation in the original map chart and replay the
+/// unsquared predicate at the selected cusp root. The returned parameter
+/// uses the published chart. A degenerate projection may require the
+/// general fiber solver. A refused projection stops the inverse.
 pub(super) fn parallel_overlap_parameter_for_exact_cusp(
     map: &BezierAlgebraicCuspSemicircleParallelParameterMap2,
     parameter: &Real,
@@ -85,7 +92,10 @@ pub(super) fn parallel_overlap_parameter_for_exact_cusp(
     // the opposite radical branch in one exact predicate. Running the
     // general selected-fiber membership pass first would duplicate that
     // proof and can dominate reversal-heavy clipping.
-    let candidates = match quotient {
+    let candidates = match classification_after_work(quotient) {
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Ok(Classification::Uncertain(reason));
+        }
         Classification::Decided(ResultantParameterProjection::Empty) => Vec::new(),
         Classification::Decided(
             ResultantParameterProjection::Parameters(candidates)
@@ -134,10 +144,14 @@ pub(super) fn parallel_overlap_parameter_for_exact_cusp(
     )
 }
 
+/// Borrow the authority of an ordinary Bézier parameter by cloning it.
+/// For a different chart require a strict scalar projection. Failure to
+/// project leaves the original selected parameter intact.
 pub(super) fn promote_curve_region_bezier_parameter(
     parameter: &CurveParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierParameter2>> {
+    decided!(decided_after_work(()), Ok);
     if let Some(parameter) = parameter.as_bezier_parameter() {
         return Ok(Classification::Decided(parameter.clone()));
     }
@@ -155,12 +169,16 @@ pub(super) fn bivariate_sign_at_cusp_and_region_parameter(
     incidence: Option<&BivariatePolynomial>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
+    decided!(decided_after_work(()), Ok);
     if let BezierParameter2::Algebraic(cusp) = cusp_parameter
         && let Some(fiber) = other.as_selected_fiber()
         && fiber.retains_parameter(cusp)
-        && let decided @ Classification::Decided(_) = fiber.predicate_sign(predicate, policy)?
+        && let Some(sign) = decided!(
+            optional_predicate(fiber.predicate_sign(predicate, policy)?),
+            Ok
+        )
     {
-        return Ok(decided);
+        return Ok(Classification::Decided(sign));
     }
     let other = decided!(promote_curve_region_bezier_parameter(other, policy)?, Ok);
     match incidence {
@@ -175,6 +193,11 @@ pub(super) fn bivariate_sign_at_cusp_and_region_parameter(
     }
 }
 
+/// Seek a scalar semicircle parameter for a rational-carrier contact.
+/// Only a one-field system and a scalar value of the other parameter
+/// permit this projection. Specialize the diameter at that value, clear
+/// any speed radical and check the resulting roots against the original
+/// map. Cache a completed answer, including absence, under its policy.
 pub(super) fn rational_mapped_cusp_scalar_value(
     map: &BezierAlgebraicCuspSemicircleRationalParameterMap2,
     contact: &BezierAlgebraicCuspSemicircleRationalMapContact2,
@@ -266,6 +289,7 @@ pub(super) fn rational_mapped_cusp_scalar_value(
         mapped_cusp_scalar_value_from_incidence(incidence, cusp_parameter, policy, |parameter| {
             map.mapped_contact_order_to_real(contact, parameter, policy)
         })?;
+    let result = classification_after_work(result);
     if let Classification::Decided(value) = &result {
         map.data
             .parameter_cache
@@ -274,6 +298,11 @@ pub(super) fn rational_mapped_cusp_scalar_value(
     Ok(result)
 }
 
+/// Recover the angular parameter of a parallel contact when its native
+/// parameter has a scalar witness. Keep the positive speed sheet by
+/// checking projected candidates against the unsquared order predicate.
+/// Other frame systems keep their mapped cuts. A cached terminal result
+/// still requires permission in the current operation.
 pub(super) fn parallel_mapped_cusp_scalar_value(
     map: &BezierAlgebraicCuspSemicircleParallelParameterMap2,
     contact: &BezierAlgebraicCuspSemicircleParallelContact2,
@@ -333,6 +362,7 @@ pub(super) fn parallel_mapped_cusp_scalar_value(
         mapped_cusp_scalar_value_from_incidence(incidence, cusp_parameter, policy, |parameter| {
             map.contact_order_to_real(contact, parameter, policy)
         })?;
+    let result = classification_after_work(result);
     if let Classification::Decided(value) = &result {
         map.data.parameter_cache.retain_scalar_value(
             contact.parallel_parameter.clone(),
@@ -343,6 +373,10 @@ pub(super) fn parallel_mapped_cusp_scalar_value(
     Ok(result)
 }
 
+/// Reduce the angular equation at the selected cusp root and search
+/// the unit chart for a scalar witness accepted by `order_to_real`.
+/// An absent witness or an identically zero equation leaves the cut
+/// mapped. Two accepted witnesses contradict a single-valued cut.
 pub(super) fn mapped_cusp_scalar_value_from_incidence(
     incidence: BivariatePolynomial,
     cusp_parameter: &BezierParameter2,
@@ -452,12 +486,20 @@ pub(super) fn rational_parallel_parameter_orientation_at_cut(
                 return Ok(Classification::Decided(Some(orientation)));
             }
             Classification::Decided(false) => {}
-            Classification::Uncertain(reason) => uncertain = Some(reason),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
+            Classification::Uncertain(reason) => {
+                uncertain.get_or_insert(reason);
+            }
         }
     }
     Ok(uncertain.map_or(Classification::Decided(None), Classification::Uncertain))
 }
 
+/// Check equality of the two normalized diameter coordinates at one
+/// rational carrier parameter. `orientation` chooses whether the parallel
+/// parameter is that value or its unit complement.
 pub(super) fn rational_parallel_parameters_match_at_cut(
     rational: &BezierAlgebraicCuspSemicircleRationalParameterMap2,
     parallel: &BezierAlgebraicCuspSemicircleParallelParameterMap2,
@@ -475,6 +517,10 @@ pub(super) fn rational_parallel_parameters_match_at_cut(
     )
 }
 
+/// Test `A + B/√S + C/√T = 0` at a fixed pair of parameters under
+/// strict predicates. Both radicands must be positive. Sign tests
+/// precede the squared norm check so a conjugate alone cannot certify
+/// cancellation. This predicate requires no shared radical field.
 pub(super) fn algebraic_cusp_independent_two_radical_sum_is_zero(
     rational: &BivariatePolynomial,
     first_radical: &BivariatePolynomial,
@@ -484,6 +530,7 @@ pub(super) fn algebraic_cusp_independent_two_radical_sum_is_zero(
     cusp_parameter: &BezierParameter2,
     other_parameter: &BezierParameter2,
 ) -> CurveResult<Classification<bool>> {
+    decided!(decided_after_work(()), Ok);
     let exact = &CurveContext::STRICT;
     let sign = |polynomial: &BivariatePolynomial| {
         signed_bivariate_at_parameter_pair(polynomial, cusp_parameter, other_parameter, exact)
@@ -615,6 +662,10 @@ pub(super) fn algebraic_cusp_independent_two_radical_sum_is_zero(
     })
 }
 
+/// Certify that two parallel contacts have opposite diameter coordinates
+/// at a shared source cut. Only matching one-field cusp roots qualify
+/// for this shortcut. After validating the map policies, use strict
+/// signs because the result may become reusable axis evidence.
 pub(super) fn parallel_parameters_are_complementary_at_cut(
     first: &BezierAlgebraicCuspSemicircleParallelParameterMap2,
     second: &BezierAlgebraicCuspSemicircleParallelParameterMap2,
@@ -700,15 +751,15 @@ pub(super) fn parallel_parameters_are_complementary_at_cut(
     };
     let speeds_equal = first_speed == second_speed_squared.as_ref() || {
         let speed_difference = bivariate_subtract(first_speed, second_speed_squared.as_ref());
-        matches!(
-            signed_bivariate_at_parameter_pair(
+        decided!(
+            optional_predicate(signed_bivariate_at_parameter_pair(
                 &speed_difference,
                 first_cusp,
                 shared_parameter,
                 exact,
-            )?,
-            Classification::Decided(RealSign::Zero)
-        )
+            )?),
+            Ok
+        ) == Some(RealSign::Zero)
     };
     if speeds_equal {
         let expression = BezierAlgebraicCuspTwoTermExpression2 {
@@ -742,6 +793,10 @@ pub(super) fn parallel_parameters_are_complementary_at_cut(
     )
 }
 
+/// Put the second variable of a diameter numerator in the requested
+/// chart, then scale both terms and optionally negate them. A normal
+/// frame keeps the radical coefficient and oriented squared speed
+/// separate. The multiplier never changes the radicand.
 pub(super) fn scaled_oriented_rational_diameter(
     diameter: &BezierAlgebraicCuspSemicircleRationalDiameter2,
     scale: &BivariatePolynomial,
@@ -782,6 +837,10 @@ pub(super) fn scaled_oriented_rational_diameter(
     }
 }
 
+/// Sign the cleared sum of two diameter coordinates at independent
+/// parameters. Use the requested policy for a polynomial or one speed
+/// root. With two speed roots, prove a shared speed strictly or test
+/// the independent radicals strictly. Resource denial ends both paths.
 pub(super) fn independent_diameter_sum_is_zero(
     rational: BivariatePolynomial,
     first_radical: Option<(BivariatePolynomial, BivariatePolynomial)>,
@@ -790,6 +849,7 @@ pub(super) fn independent_diameter_sum_is_zero(
     other_parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
+    decided!(decided_after_work(()), Ok);
     let zero = |sign| match sign {
         Classification::Decided(RealSign::Zero) => Classification::Decided(true),
         Classification::Decided(RealSign::Positive | RealSign::Negative) => {
@@ -819,15 +879,15 @@ pub(super) fn independent_diameter_sum_is_zero(
         ) => {
             let speeds_equal = first_speed_squared == second_speed_squared || {
                 let difference = bivariate_subtract(&first_speed_squared, &second_speed_squared);
-                matches!(
-                    signed_bivariate_at_parameter_pair(
+                decided!(
+                    optional_predicate(signed_bivariate_at_parameter_pair(
                         &difference,
                         cusp_parameter,
                         other_parameter,
                         &CurveContext::STRICT,
-                    )?,
-                    Classification::Decided(RealSign::Zero)
-                )
+                    )?),
+                    Ok
+                ) == Some(RealSign::Zero)
             };
             if speeds_equal {
                 return Ok(zero(algebraic_cusp_independent_radical_sum_sign(
@@ -854,6 +914,10 @@ pub(super) fn independent_diameter_sum_is_zero(
     }
 }
 
+/// Check whether the two rational maps give opposite diameter values
+/// at the oriented cut. Cross-multiply the radius denominators in the
+/// shared cusp field. A negative shortcut result includes maps without
+/// a common one-field representation.
 pub(super) fn rational_parameters_are_complementary_at_cut(
     first: &BezierAlgebraicCuspSemicircleRationalParameterMap2,
     second: &BezierAlgebraicCuspSemicircleRationalParameterMap2,
@@ -904,6 +968,10 @@ pub(super) fn rational_parameters_are_complementary_at_cut(
     )
 }
 
+/// Compare a rational map with an oriented parallel at one native
+/// rational parameter. With `opposite` compare their sum to zero,
+/// otherwise their difference. Requires a common one-field cusp root.
+/// The caller owns the semicircle and overlap restrictions.
 pub(super) fn rational_parallel_diameter_relation_at_cut(
     rational: &BezierAlgebraicCuspSemicircleRationalParameterMap2,
     parallel: &BezierAlgebraicCuspSemicircleParallelParameterMap2,
@@ -960,6 +1028,8 @@ pub(super) fn rational_parallel_diameter_relation_at_cut(
     )
 }
 
+/// Keep the cusp variable fixed and substitute `1−t` for the second
+/// variable only when the two source traversals disagree.
 pub(super) fn bivariate_orient_second_parameter<'a>(
     polynomial: &'a BivariatePolynomial,
     orientation: CurveOverlapOrientation2,
@@ -971,6 +1041,11 @@ pub(super) fn bivariate_orient_second_parameter<'a>(
     }
 }
 
+/// Replay each candidate in the original map chart before reversing
+/// or clipping it. The caller supplies the branch predicate. Only its
+/// zeros in the requested cell count, optionally excluding both ends.
+/// A published regular cell must give exactly one match. A refused
+/// predicate cannot justify either a missing or a unique match.
 pub(super) fn retain_unique_overlap_parameter<F>(
     candidates: Vec<CurveParameter2>,
     range: &CurveParameterRange2,
@@ -982,9 +1057,13 @@ pub(super) fn retain_unique_overlap_parameter<F>(
 where
     F: FnMut(&CurveParameter2) -> CurveResult<Classification<RealSign>>,
 {
+    decided!(decided_after_work(()), Ok);
     let mut retained = None;
     for map_parameter in candidates {
-        let sign = decided!(predicate_sign(&map_parameter)?, Ok);
+        let sign = decided!(
+            classification_after_work(predicate_sign(&map_parameter)?),
+            Ok
+        );
         if sign != RealSign::Zero {
             continue;
         }
@@ -1019,6 +1098,7 @@ where
             ));
         }
     }
+    decided!(decided_after_work(()), Ok);
     match retained {
         Some(parameter) => Ok(Classification::Decided(parameter)),
         None => Err(CurveError::Topology(
@@ -1027,12 +1107,17 @@ where
     }
 }
 
+/// Lift isolated Bézier roots into region parameters in solver order,
+/// preserving each root and its selection without numeric conversion.
 pub(super) fn curve_region_parameters_from_bezier(
     parameters: Vec<BezierParameter2>,
 ) -> Vec<CurveParameter2> {
     parameters.into_iter().map(CurveParameter2::from).collect()
 }
 
+/// Verify a direct correspondence against the closed target interval.
+/// An outside parameter contradicts the published overlap. An undecided
+/// comparison retains its reason.
 pub(super) fn retain_direct_overlap_parameter(
     parameter: CurveParameter2,
     range: &CurveParameterRange2,
@@ -1047,12 +1132,16 @@ pub(super) fn retain_direct_overlap_parameter(
     }
 }
 
+/// Compare a region cut with both Bézier endpoints in either traversal.
+/// `include_boundaries` applies to both ends. Equal endpoints cannot
+/// define a positive-length overlap and give a degenerate-range error.
 pub(crate) fn overlap_parameter_is_in_range(
     parameter: &CurveParameter2,
     range: &BezierParameterRange2,
     include_boundaries: bool,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
+    decided!(decided_after_work(()), Ok);
     let start_parameter = CurveParameter2::from(range.start().clone());
     let end_parameter = CurveParameter2::from(range.end().clone());
     let orientation = match start_parameter.cmp_by_refinement(&end_parameter, policy)? {
@@ -1078,21 +1167,10 @@ pub(crate) fn overlap_parameter_is_in_range(
     }))
 }
 
-pub(super) fn bezier_parameter_is_in_curve_region_range(
-    parameter: &BezierParameter2,
-    range: &CurveParameterRange2,
-    include_boundaries: bool,
-    policy: &CurveContext,
-) -> CurveResult<Classification<bool>> {
-    let parameter = CurveParameter2::from(parameter.clone());
-    let start = decided!(parameter.cmp_by_refinement(range.start(), policy)?, Ok);
-    let end = decided!(parameter.cmp_by_refinement(range.end(), policy)?, Ok);
-    Ok(Classification::Decided(
-        (start.is_gt() || (include_boundaries && start.is_eq()))
-            && (end.is_lt() || (include_boundaries && end.is_eq())),
-    ))
-}
-
+/// Collect partner visits at the start (0) or end (1) of a semicircle.
+/// Keep isolated contacts in input order, then invert every covering
+/// cell and append only visits distinct from the accumulated parameters.
+/// Any other input is invalid. A failed comparison blocks the list.
 pub(super) fn mapped_parameters_for_cusp_endpoint(
     contacts: impl Iterator<
         Item = (
@@ -1104,6 +1182,7 @@ pub(super) fn mapped_parameters_for_cusp_endpoint(
     parameter: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<CurveParameter2>>> {
+    decided!(decided_after_work(()), Ok);
     let expected_location = if parameter == &Real::zero() {
         BezierAlgebraicCuspSemicircleContactLocation2::Start
     } else if parameter == &Real::one() {
@@ -1156,6 +1235,9 @@ pub(super) fn mapped_parameters_for_cusp_endpoint(
     Ok(Classification::Decided(candidates))
 }
 
+/// Find the rational carrier parameters of one circle endpoint on
+/// `range` using mapped contacts and overlaps. Selected-fiber and
+/// degenerate projections require other correspondence evidence.
 pub(super) fn rational_parameters_for_cusp_endpoint(
     source: &BezierAlgebraicCuspSemicircle2,
     parameter: &Real,
@@ -1183,6 +1265,10 @@ pub(super) fn rational_parameters_for_cusp_endpoint(
     }
 }
 
+/// Collect native parameters of a circle endpoint on a finite parallel.
+/// Only mapped contacts and cells carry the correspondence used here.
+/// Other representations, even a retained contact list, are unsupported
+/// by this adapter.
 pub(super) fn parallel_parameters_for_cusp_endpoint(
     source: &BezierAlgebraicCuspSemicircle2,
     parameter: &Real,
@@ -1226,6 +1312,7 @@ pub(super) fn selected_fiber_polynomial_relation_parameters(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierAlgebraicSelectedFiberParameter2>>>> {
+    decided!(decided_after_work(()), Ok);
     policy.strict_predicate_pass(|| {
         source.validate_policy(policy)?;
         let image = match source.retained_polynomial_image_relation(relation, policy)? {
@@ -1283,8 +1370,8 @@ pub(super) fn selected_fiber_polynomial_relation_parameters(
 }
 
 /// Maps one interior point between exact carriers of the same selected circle
-/// by their tangent line. On a circle, a tangent line identifies only the
-/// point and its antipode; one published semicircle overlap range contains at
+/// by their tangent line. Parallel tangents on a circle identify a
+/// point and its antipode. One published semicircle overlap range contains at
 /// most one of those interior points. `range` is expressed in the target's
 /// own chart, before any reversal in the overlap correspondence.
 pub(super) fn mapped_circle_tangent_parameter_candidates(
@@ -1294,6 +1381,7 @@ pub(super) fn mapped_circle_tangent_parameter_candidates(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<CurveParameter2>>> {
+    decided!(decided_after_work(()), Ok);
     let incidence = bivariate_subtract(
         &bivariate_outer_product(&source_tangent[0], &target_tangent[1]),
         &bivariate_outer_product(&source_tangent[1], &target_tangent[0]),
