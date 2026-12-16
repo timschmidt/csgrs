@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP sweep trims and orientation (15 December 2026)
+
+Keep the [connector restrictions](../../crates/hyperbrep/src/topology/validation/sweep.rs)
+and use positive section motion for orientation.
+[Trimmed replay](rustdoc-audit.md#sweep-trims-and-orientation-15-december-2026)
+previously doubled volume or failed admission. The comparison uses
+a full source sweep completed correctly on both revisions.
+
+A Linux x86-64 release probe swept a 10 × 2 rectangle with section
+map `(x, y − 2tx + 2t(1−t), 4t)`. It reflected x, doubled all lengths,
+serialized and validated the result. It checked volumes 80 and 640
+and three mid-height locations before transport, after transport
+and after replay. Four alternating process pairs per policy yielded
+60 warm samples per revision with allocation counters enabled.
+
+| Policy | Parent median ms | Current median ms | Current range ms |
+| --- | ---: | ---: | ---: |
+| `STRICT` | 3.702 | 3.621 | 3.253–5.381 |
+| `APPROXIMATE_512` | 3.703 | 3.473 | 3.260–3.722 |
+
+Both revisions produced identical certified 41,931-byte archives.
+Reusing the orientation proof changed total dispatches from 51,371
+to 49,633 and warm allocation calls from 5,714 to 5,501. Peak live
+requested bytes fell from 607,881 to 604,249. Maximum process RSS
+was 12,184 and 12,032 KiB respectively. The development executable
+grew 56 bytes including a 520-byte increase in text. Concurrent
+builds and scheduling limit timing and RSS comparisons. Shipped
+sizes and general work bounds remain unmeasured. Revisit interval
+grouping and wall matching on fragmented trims.
+
 ### HyperBREP loft shell orientation (15 December 2026)
 
 Keep the [section determinant](../../crates/hyperbrep/src/topology/validation/shell.rs).

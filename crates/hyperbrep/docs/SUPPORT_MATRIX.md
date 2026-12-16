@@ -593,6 +593,14 @@ replaces cold validation.
 Full cones remain absent until the apex singularity has a topological
 representation rather than degenerate tolerance sewing.
 
+[Curved sweep admission](../../../docs/research/rustdoc-audit.md#sweep-trims-and-orientation-15-december-2026) recovers the selected
+spatial connector interval and the corresponding wall interval
+independently. Each chain must tile its own range without gaps or
+overlap. A restricted trajectory drives the progress proof, volume
+and point queries. Positive progress from the reversed base and
+positive section area establish orientation even for sheared walls.
+Grouped walls still need a common longitudinal chart interval.
+
 Moving-frame curved sweeps are supported through explicitly authored
 `RationalBezierSweepFrame` data. Origin and both axes share one positive
 rational Bézier weight vector; complete Bernstein identities must prove

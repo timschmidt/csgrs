@@ -115,17 +115,31 @@ pub struct LoftSection {
 /// `origin(t) + u(t)*x + v(t)*y`. All three vector-valued paths use the same
 /// positive rational Bézier weights. The frame must remain in the initial
 /// section-plane family and have a certified strictly positive oriented area
-/// law; this is a complete Bernstein proof, not a sampled condition.
+/// law over the whole parameter interval. The builder separately checks
+/// progress between the section planes.
 #[derive(Clone, Debug)]
 pub struct RationalBezierSweepFrame {
+    /// Positions defining the moving origin in world coordinates.
     origins: Vec<Point3>,
+    /// Coefficients of the profile x direction in world coordinates.
     u_axes: Vec<Vector3>,
+    /// Coefficients of the profile y direction in world coordinates.
     v_axes: Vec<Vector3>,
+    /// Positive projective weights shared by all three control arrays.
     weights: Vec<Real>,
 }
 
 impl RationalBezierSweepFrame {
-    /// Constructs and certifies one authored moving frame.
+    /// Check that the four arrays have matching length of at least two,
+    /// the weights are positive, and the initial axes span a plane. Prove
+    /// that every axis stays parallel to this plane and that the oriented
+    /// section area stays positive.
+    ///
+    /// Unequal weights require a constant relative area of one. Equal
+    /// weights also admit a determinant polynomial with strictly positive
+    /// Bernstein coefficients. These are sufficient tests. An unresolved
+    /// predicate is an error. The sweep builder checks transverse motion
+    /// separately, so a valid frame can still yield a rejected sweep.
     pub fn try_new(
         origins: Vec<Point3>,
         u_axes: Vec<Vector3>,
@@ -143,17 +157,20 @@ impl RationalBezierSweepFrame {
         })
     }
 
-    /// Returns the authored origin controls.
+    /// Borrow the Bézier controls for the trajectory of profile point
+    /// `(0, 0)`. Interior controls need not lie on the path.
     pub fn origins(&self) -> &[Point3] {
         &self.origins
     }
 
-    /// Returns the authored first-axis controls.
+    /// Borrow the direction controls that multiply the first profile
+    /// coordinate. The evaluated axis may change length or shear.
     pub fn u_axes(&self) -> &[Vector3] {
         &self.u_axes
     }
 
-    /// Returns the authored second-axis controls.
+    /// Borrow the controls for the second profile direction. Their
+    /// shared weights keep both axes in the same parameter chart.
     pub fn v_axes(&self) -> &[Vector3] {
         &self.v_axes
     }
@@ -2862,6 +2879,11 @@ pub fn sweep_moving_frame_region(
     })
 }
 
+/// Normalize polygon winding and nesting, prove frame area and
+/// progress, then build caps, shared trajectories and one wall per
+/// profile edge. For a fixed straight image with stationary parameters,
+/// use regular plane walls and preserve the authored chart in shared
+/// pcurves. Any failed proof or construction prevents publication.
 fn sweep_rational_bezier_frame_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],
@@ -3155,6 +3177,13 @@ fn sweep_rational_bezier_frame_region(
     Ok((builder.finish()?, solid))
 }
 
+/// Return the initial section normal and integrated relative area.
+/// Form the Bernstein product of both weighted axes and compare its
+/// cross coefficients to the squared denominator times the normal.
+/// For equal weights also accept a positive coefficient at every
+/// index and integrate by averaging. Progress is checked separately.
+/// Keep invalid dimensions, nonplanarity and unsupported or nonpositive
+/// area evidence distinct from undecided predicates.
 fn certify_sweep_frame(
     origins: &[Point3],
     u_axes: &[Vector3],
@@ -3270,6 +3299,9 @@ fn certify_sweep_frame(
     ))
 }
 
+/// Compute the factor on the Bernstein basis function of index
+/// `first + second` when multiplying two entries of the same degree.
+/// Both indices must lie in that degree. Check the doubled degree.
 fn bernstein_product_coefficient(
     degree: usize,
     first: usize,
@@ -3286,6 +3318,8 @@ fn bernstein_product_coefficient(
     .map_err(|problem| GeometryError::Numeric(problem).into())
 }
 
+/// Evaluate n choose k for `k <= n` in the frame's validated index
+/// range. Use symmetry and exact successive ratios to avoid factorials.
 fn binomial_real(n: usize, k: usize) -> Result<Real, ConstructionError> {
     let k = k.min(n - k);
     let mut result = Real::one();
@@ -3298,6 +3332,9 @@ fn binomial_real(n: usize, k: usize) -> Result<Real, ConstructionError> {
     Ok(result)
 }
 
+/// Require every control on each nonempty axis path to equal its
+/// initial vector. After the identity shortcut, compare components
+/// strictly and preserve any unresolved sign.
 fn sweep_frame_is_fixed(u_axes: &[Vector3], v_axes: &[Vector3]) -> Result<bool, ConstructionError> {
     for axes in [u_axes, v_axes] {
         for axis in &axes[1..] {
@@ -3319,6 +3356,9 @@ fn sweep_frame_is_fixed(u_axes: &[Vector3], v_axes: &[Vector3]) -> Result<bool, 
     Ok(true)
 }
 
+/// Map a validated prism from its local frame into the supplied
+/// origin, section axes and displacement. Preserve the solid identifier
+/// through the model transform and propagate transform failures.
 fn place_linear_sweep(
     model: ArenaModel,
     solid: SolidId,
@@ -10434,6 +10474,9 @@ mod tests {
         );
     }
 
+    /// Exercise nonuniform weights and constant area with and without
+    /// a hole. Check the resulting topology, volume, point queries, native
+    /// reconstruction and nonuniform spatial scaling.
     #[test]
     fn moving_frame_sweep_retains_exact_authored_shear_and_region_certificate() {
         let outer = [p2(0, 0), p2(4, 0), p2(4, 4), p2(0, 4)];
@@ -10546,6 +10589,8 @@ mod tests {
         );
     }
 
+    /// Compare the taper volume to its exact integral, probe a middle
+    /// section and check classification and volume through replay and scale.
     #[test]
     fn moving_frame_integrates_exact_positive_polynomial_taper() {
         let profile = [p2(0, 0), p2(2, 0), p2(2, 2), p2(0, 2)];
@@ -10629,6 +10674,8 @@ mod tests {
         );
     }
 
+    /// Require separate construction failures for incomplete arrays,
+    /// out-of-plane motion and invalid or unsupported frame area laws.
     #[test]
     fn moving_frame_rejects_incomplete_nonplanar_and_uncertified_area_authorship() {
         assert_eq!(

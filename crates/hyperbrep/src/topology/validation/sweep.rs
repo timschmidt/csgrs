@@ -1,8 +1,16 @@
-//! Validated construction: validation sweep.
+//! Recover sweep frames and their selected domains from a closed shell.
 
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Recognize a closed sweep with planar caps and rational Bézier
+    /// walls. Require represented vertices, then try grouped faces before
+    /// the single-face translation proof. Other families can still qualify
+    /// on `None`. Propagate missing evidence that raised a geometry error.
+    ///
+    /// Both proofs require positive transverse progress from a reversed
+    /// lower cap and positive section orientation. This establishes the
+    /// material side without replacing a curved wall by triangles.
     pub(in crate::topology) fn certified_curve_sweep_shell(
         &self,
         shell: ShellId,
@@ -67,6 +75,9 @@ impl ArenaModelBuilder {
         Ok(None)
     }
 
+    /// Try each ordered pair of distinct coplanar face groups whose
+    /// members all have the required cap orientation. Stop at the first
+    /// complete certificate or error. A failed match permits other pairs.
     pub(in crate::topology) fn certified_grouped_curve_sweep_shell(
         &self,
         shell: ShellId,
@@ -98,6 +109,17 @@ impl ArenaModelBuilder {
         Ok(None)
     }
 
+    /// Recover a common motion from corresponding cap corners. Use
+    /// one path as origin and two independent offsets to solve for the
+    /// moving axes. Check every other connector and the complete trimmed
+    /// wall nets against this frame. Wall groups must share one longitudinal
+    /// chart interval, including across splits.
+    ///
+    /// An affine height law permits changing axes with certified positive
+    /// section area. Nonaffine progress requires fixed axes. Reverse the
+    /// lower loops to recover one positive polygon and its negative holes.
+    /// Corner pairing and wall matching can require quadratic searches.
+    /// Decline incompatible data and propagate failed exact operations.
     pub(in crate::topology) fn certified_grouped_curve_sweep_cap_pair(
         &self,
         faces: &[FaceId],
@@ -503,6 +525,12 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Group Bézier edges by spatial source. A connector must tile a
+    /// contiguous source interval and a contiguous wall interval, with one
+    /// connected chain from lower to upper cap. Restrict the spatial curve
+    /// before testing endpoints and orient it toward the upper cap. Keep
+    /// the wall bounds in the separate surface chart. Discard incomplete
+    /// chains and propagate unresolved comparisons or restrictions.
     pub(in crate::topology) fn complete_tensor_path_chains(
         &self,
         faces: &[FaceId],
@@ -539,40 +567,29 @@ impl ArenaModelBuilder {
                     ))
                 })
                 .collect::<Result<Vec<_>, BuildError>>()?;
-            if !self.exact_intervals_tile(
+            // Edge parameters and the wall's v coordinate can select
+            // different subintervals. Prove each tiling in its own chart.
+            let curve = if self.exact_intervals_tile(
                 &edge_intervals,
                 curve.domain().represented_start()?,
                 curve.domain().represented_end()?,
             )? {
-                continue;
-            }
-            let parameter_start = segments
-                .iter()
-                .map(|(_, start, _)| start.clone())
-                .try_fold(None, |minimum, candidate| {
-                    Ok::<_, BuildError>(Some(match minimum {
-                        Some(minimum) => minimum_real(&minimum, &candidate)?,
-                        None => candidate,
-                    }))
-                })?
-                .expect("one or more path segments");
-            let parameter_end = segments
-                .iter()
-                .map(|(_, _, end)| end.clone())
-                .try_fold(None, |maximum, candidate| {
-                    Ok::<_, BuildError>(Some(match maximum {
-                        Some(maximum) => maximum_real(&maximum, &candidate)?,
-                        None => candidate,
-                    }))
-                })?
-                .expect("one or more path segments");
+                curve.clone()
+            } else {
+                let Some((start, end)) = self.tiled_interval_bounds(&edge_intervals)? else {
+                    continue;
+                };
+                curve.subcurve(&start, &end)?
+            };
             let parameter_intervals = segments
                 .iter()
                 .map(|(_, start, end)| (start.clone(), end.clone()))
                 .collect::<Vec<_>>();
-            if !self.exact_intervals_tile(&parameter_intervals, &parameter_start, &parameter_end)? {
+            let Some((parameter_start, parameter_end)) =
+                self.tiled_interval_bounds(&parameter_intervals)?
+            else {
                 continue;
-            }
+            };
 
             let mut adjacency = HashMap::<VertexId, Vec<VertexId>>::new();
             for (edge_id, _, _) in &segments {
@@ -620,7 +637,7 @@ impl ArenaModelBuilder {
             let curve = if points_equal(&curve_start, lower_point)?
                 && points_equal(&curve_end, upper_point)?
             {
-                curve.clone()
+                curve
             } else if points_equal(&curve_start, upper_point)?
                 && points_equal(&curve_end, lower_point)?
             {
@@ -639,6 +656,10 @@ impl ArenaModelBuilder {
         Ok(chains)
     }
 
+    /// Collect the increasing v interval of a straight pcurve at u = 0
+    /// or u = 1 on a tensor wall. Ignore unrelated uses. Require agreement
+    /// among qualifying uses in this shell. Missing or inconsistent bounds
+    /// give `None` and undecided equalities propagate.
     pub(in crate::topology) fn tensor_path_boundary_interval(
         &self,
         edge: EdgeId,
@@ -694,6 +715,10 @@ impl ArenaModelBuilder {
         Ok(interval)
     }
 
+    /// Select the wall at longitudinal coordinates `[start, end]` inside
+    /// the unit domain. Split at the upper end first, then at `start/end`
+    /// in the retained chart. The full range keeps the original surface.
+    /// Reject an empty or out-of-bounds range and propagate split failures.
     pub(in crate::topology) fn restricted_curve_sweep_side_surface(
         &self,
         surface: SurfaceId,
@@ -736,6 +761,10 @@ impl ArenaModelBuilder {
         Ok(selected.split_v_at(&relative)?.1)
     }
 
+    /// Cancel internal uses of a common wall and require a single
+    /// boundary of straight pcurves. Partition the nonzero segments among
+    /// the four requested sides and prove each is tiled exactly. A gap,
+    /// branch, off-side segment or extra loop defeats this proof.
     pub(in crate::topology) fn certifies_tensor_face_group(
         &self,
         faces: &[FaceId],
@@ -795,6 +824,10 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Check that an unordered collection of chart segments tiles each
+    /// of the four given sides once. Traversal is immaterial here. Reject
+    /// point segments, oblique lines and unmatched intervals. The caller
+    /// checks the winding and incidence of the underlying loop.
     pub(in crate::topology) fn axis_aligned_lines_tile_rectangle(
         &self,
         lines: &[LineSeg2],
@@ -843,6 +876,31 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Bound a nonempty collection of increasing intervals and require a
+    /// single unbroken chain. Check every start before the ends to keep
+    /// the comparison order used for tensor wall trims.
+    fn tiled_interval_bounds(
+        &self,
+        intervals: &[(Real, Real)],
+    ) -> Result<Option<(Real, Real)>, BuildError> {
+        let Some(((first, last), rest)) = intervals.split_first() else {
+            return Ok(None);
+        };
+        let start = rest
+            .iter()
+            .try_fold(first.clone(), |min, (a, _)| minimum_real(&min, a))?;
+        let end = rest
+            .iter()
+            .try_fold(last.clone(), |max, (_, b)| maximum_real(&max, b))?;
+        Ok(self
+            .exact_intervals_tile(intervals, &start, &end)?
+            .then_some((start, end)))
+    }
+
+    /// Follow increasing intervals from the requested start, requiring
+    /// one unused continuation per step and the requested final endpoint.
+    /// Uses quadratic comparisons and linear scratch space. Propagate
+    /// unknown endpoint equality without merging nearby coordinates.
     pub(in crate::topology) fn exact_intervals_tile(
         &self,
         intervals: &[(Real, Real)],
@@ -873,6 +931,12 @@ impl ArenaModelBuilder {
         real_values_equal(&current, end)
     }
 
+    /// Recognize a fixed frame with one simple polygon per cap and one
+    /// complete translated tensor per edge. Verify the vertex bijection,
+    /// each connector's full domain and proportional weights, positive
+    /// plane progress, and each wall's control net. This fallback cannot
+    /// use an untrimmed source to stand in for a shorter edge. Return
+    /// `None` on incompatibility and propagate exact validation errors.
     pub(in crate::topology) fn certified_curve_sweep_cap_pair(
         &self,
         shell: ShellId,
@@ -969,7 +1033,17 @@ impl ArenaModelBuilder {
                     self.curve_ref(edge.curve)?.reversed()?,
                 )
             };
+            // This fallback compares entire carrier nets. Only the grouped
+            // proof can certify a trim by restricting its wall and path.
             if curve.kind() != Curve3Kind::RationalBezier
+                || !real_values_equal(
+                    edge.domain.represented_start()?,
+                    curve.domain().represented_start()?,
+                )?
+                || !real_values_equal(
+                    edge.domain.represented_end()?,
+                    curve.domain().represented_end()?,
+                )?
                 || correspondence.insert(lower, upper).is_some()
                 || connector_by_lower.insert(lower, curve).is_some()
             {

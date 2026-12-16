@@ -44889,12 +44889,107 @@ Local evidence branch `rustdoc-hyperbrep-loft-orientation-20261215`
 at `39c3d11a38dacaf0f1476140ea65a6b5f2e35ba5` retains 72 files (474,436 bytes).
 Verified digest `71038678b29ebfaad29c1cdc05722d9572c1dd93a25cedfb9d885e5e654e0055`.
 
+## Sweep trims and orientation (15 December 2026)
+
+On `0863892de` a translated quadratic sweep of a 10 × 2 rectangle
+from height 0 to 4 validated with volume 160. The body included
+`(0,0,−1)` despite its lower cap at zero. The archived edges and
+walls used the middle half of supports spanning heights −2 to 6.
+Extending just the connectors gave `UnsupportedSolidShell` and
+extending just the walls gave the expected volume 80.
+
+For `(x, y + 2stx + 2t(1−t), 4t)` the section determinant is one
+for every shear control `s`. A rectangle of half-width `w` and
+half-height `h` sweeps volume `16wh`. At `s = h = 1` a chord fan
+across the walls rejected the outward shell as degenerate for
+`w = 3` and inward for `w = 5`. Both admitted the opposite shear.
+
+### Source review
+
+- `crates/hyperbrep/src/topology/validation/sweep.rs`. Read the
+  complete recognizer, including cap correspondence, grouped walls,
+  tensor charts, path chains, interpolation and orientation. Prove
+  exact tiling independently in the spatial source and wall charts.
+  When the spatial tiles cover a proper interval, extract the subcurve
+  before matching endpoints and orienting the traversal. The separate
+  whole-net comparison now requires full connector domains.
+- `crates/hyperbrep/src/topology/builder.rs`. For a freshly recognized
+  curve sweep the reversed lower cap, forward upper cap, positive
+  normal progress and positive section determinant already establish
+  exterior orientation. Use that proof in place of the chord fan.
+  The fallback in `crates/hyperbrep/src/topology/validation/prism_topology.rs`
+  remains for other shells. Reviewed the opening projection and cap
+  checks in `crates/hyperbrep/src/topology/validation/tensor_graph.rs`.
+- `crates/hyperbrep/src/topology/helpers.rs`. Completed the review
+  from `certified_sweep_frame_area_integral` through
+  `retained_curve_endpoints`, including integration, parameter
+  correspondence, pcurve normalization, trace ordering, coincidence,
+  inverse location and trim endpoints. Traced selected consumers in
+  `crates/hyperbrep/src/topology/validation/tensor.rs`,
+  `crates/hyperbrep/src/topology/measure.rs`,
+  `crates/hyperbrep/src/topology/query.rs` and
+  `crates/hyperbrep/src/topology/transform.rs`.
+- `crates/hyperbrep/src/ownership/builder.rs` and
+  `crates/hyperbrep/src/construction.rs`. Checked the public sweep
+  contracts against frame data, validation, wall assembly and three
+  moving-frame tests. A valid frame still needs a progress proof.
+  Traced affine progress in `crates/hyperbrep/src/geometry/sweep_progress.rs`
+  and subcurve domains in `crates/hyperbrep/src/geometry.rs`.
+  These are scoped reviews of the larger files.
+- `crates/hyperbrep/tests/sweep_admission.rs`. Reviewed all six
+  regressions and five helpers. Check mid-section material, cap planes,
+  points beyond the caps and a through hole. For the extended source
+  `t = 2r − 1/2` the selected interval is `[1/4,3/4]`. Test independent
+  edge and wall trims, a split at `3/8`, replay, reflection with doubled
+  lengths, an inconsistent endpoint and retry on the original data.
+  Both caller policies require certified results with 1,972 and 2,708
+  exact rational comparisons for full and restricted replay with probes.
+
+### Checks and limits
+
+Three initial tests failed on the parent and passed after correction.
+Separate runs checked 336 profile, shear, hole and side-wire variants,
+588 connector splits with replay and seven fresh readers including
+the three parent trim fixtures. The [completed sweep comparison](feature-tradeoffs.md#hyperbrep-sweep-trims-and-orientation-15-december-2026)
+records work, memory and development executable size for the same
+successfully completed full sweep on both revisions.
+
+All-feature private Rustdoc JSON found prose on 188/188 named
+items across the two builders, topology helpers and sweep validator
+in both library and test configurations. Checked one-item omissions
+in memory and 18 construction items separately. The library total
+rose from 3,486/4,946 to 3,588/4,947, including 110/110 helpers,
+12/12 sweep validator items and 108/179 in construction. This count
+excludes imports, unnamed items, impl containers, associated types
+and derived members. Checked nine expanded tests, five integration
+helpers, five proof functions and thirteen rendered passages separately.
+This inventory cannot establish semantic or repository-wide coverage.
+
+Release checks passed 413 library tests, 118 integration tests in
+13 all-feature targets, 21 in three default targets and 21 in four
+STEP targets. All six doctests passed, including two compile-fail
+cases. The kernel benchmark completed linear, fixed-frame curved and
+moving-frame taper workloads. Workspace formatting, focused Clippy
+with warnings denied, public and private all-feature Rustdoc and
+default private Rustdoc passed. Verbose builds emitted dependency
+warnings. Full workflows were waived by the owner. General tensor
+shell orientation and arbitrary trimmed supports remain outside
+this evidence.
+
+Local evidence branch `rustdoc-hyperbrep-sweep-trims-20261215`
+at `b007064933c7f4182ae1d1fc5c9148e9bfc1eedd` retains 68 files (535,619 bytes).
+Verified digest `48d439837ececea6beed8edf84ec7669491f0479ab874feba5678bb8f07c430b`.
+
 ## Next work
 
-Continue the HyperBREP construction and geometry review. Trace the
-remaining topology helpers from the sweep frame integral onward.
-Review non-loft shell orientation where curved supports have straight
-edges and inspect the tensor graph certificate before relying on fans.
+Continue the HyperBREP construction and geometry review. Check
+orientation of other tensor graph shells with straight edges on
+curved supports. Trace exhaustion and cancellation through
+`normalize_single_span_nurbs_pcurve` when homogeneous reconstruction
+is undecided, `require_curve_point_at_parameter` when a coincidence
+check leads to inverse location, and `compare_ordered_surface_curve_traces`
+when a comparison falls back to source order. Reproduce any loss of
+the original failure before changing these alternative proofs.
 Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.

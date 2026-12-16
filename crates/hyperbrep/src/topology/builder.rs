@@ -521,7 +521,10 @@ impl ArenaModelBuilder {
             } else {
                 None
             };
-            if !analytic_closed && axial.is_none() {
+            // Both sweep proofs require positive progress from the reversed
+            // lower cap and a positive section determinant throughout.
+            // Chord fans across curved walls can reverse the volume sign.
+            if !analytic_closed && axial.is_none() && curve_sweep.is_none() {
                 self.validate_outer_shell_orientation(outer, loft.as_ref())?;
             }
             let tensor_graph = if analytic_closed

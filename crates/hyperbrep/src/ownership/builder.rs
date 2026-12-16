@@ -447,11 +447,9 @@ pub fn sweep_curve_region(
     Ok(BodySet::from_parts(model, vec![solids]))
 }
 
-/// Sweeps one exact polygon through an explicitly authored rational Bézier
-/// moving frame.
-///
-/// The frame supplies the complete origin and profile-axis motion. HyperBREP
-/// infers no Frenet frame, corner transport, or sampling policy.
+/// Sweep a simple polygon using the authored origin and axis paths.
+/// Apply the same frame and progress checks as [`sweep_moving_frame_region`]
+/// with no holes. No frame is inferred from a tangent or curvature.
 pub fn sweep_moving_frame(
     profile: &[Point2],
     frame: RationalBezierSweepFrame,
@@ -460,15 +458,18 @@ pub fn sweep_moving_frame(
     Ok(BodySet::from_parts(model, vec![solids]))
 }
 
-/// Sweeps one exact polygonal region with through-holes through an explicitly
-/// authored rational Bézier moving frame.
+/// Sweep an outer polygon and strictly nested, mutually disjoint
+/// through-holes with an authored [`RationalBezierSweepFrame`].
 ///
-/// The authored frame is accepted only when its complete Bernstein form proves
-/// parallel section planes, positive affine plane progress, and an exactly
-/// strictly positive supported section-area law. Monotone non-affine progress
-/// is admitted only when every frame axis is constant, as in [`sweep_curve`]. Those restrictions make the
-/// resulting shell globally injective without sampling while still permitting
-/// exact shear, polynomial taper, and other non-rigid in-plane motion.
+/// For varying axes, the origin must advance at constant positive
+/// speed along the initial section normal. In-plane motion can curve.
+/// Fixed axes also permit the monotone progress and stationary straight
+/// images described by [`sweep_curve`]. Reject incompatible profiles,
+/// uncertified progress and unresolved decisions before publishing a body.
+///
+/// Section orientation and forward progress determine the material side,
+/// including under shear. The solid retains exact volume and point queries.
+/// General curved wall area can remain unavailable.
 pub fn sweep_moving_frame_region(
     outer: &[Point2],
     holes: &[Vec<Point2>],

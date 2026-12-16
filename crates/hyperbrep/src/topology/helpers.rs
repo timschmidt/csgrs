@@ -722,6 +722,16 @@ pub(super) fn divide_vector_by_real(
     ))
 }
 
+/// Integrate section area relative to the nonzero initial normal.
+/// Combine the two weighted Bézier axes in the doubled Bernstein degree.
+/// A cross product equal to the normal times the squared denominator
+/// gives constant scale one. For uniform weights, positive coefficients
+/// of the determinant polynomial suffice and their mean is the integral.
+///
+/// The caller checks positive progress and holds axes fixed for nonaffine
+/// height. Return `None` when the coefficient proof fails and propagate
+/// numeric or comparison errors. The product has a quadratic number of terms
+/// and binomial factors are computed separately for each term.
 pub(super) fn certified_sweep_frame_area_integral(
     u_controls: &[Vector3],
     v_controls: &[Vector3],
@@ -802,6 +812,9 @@ pub(super) fn certified_sweep_frame_area_integral(
     ))
 }
 
+/// Weight a product of two degree-d basis functions at indices i and j
+/// by `C(d,i) C(d,j) / C(2d,i+j)`. Indices must be at most d. Reject
+/// overflow of the product degree and propagate numeric errors.
 pub(super) fn model_bernstein_product_coefficient(
     degree: usize,
     first: usize,
@@ -815,6 +828,8 @@ pub(super) fn model_bernstein_product_coefficient(
         .map_err(|problem| GeometryError::Numeric(problem).into())
 }
 
+/// Compute n choose k through exact ratios using the shorter symmetric
+/// index. Callers supply `k <= n` with `n + 1` representable.
 pub(super) fn model_binomial_real(n: usize, k: usize) -> Result<Real, BuildError> {
     let k = k.min(n - k);
     let mut result = Real::one();
@@ -827,6 +842,9 @@ pub(super) fn model_binomial_real(n: usize, k: usize) -> Result<Real, BuildError
     Ok(result)
 }
 
+/// Encode direction controls as points with the shared sweep weights.
+/// The resulting Bézier curve evaluates a vector relative to zero.
+/// Reject invalid control counts and weights through the curve constructor.
 pub(super) fn vector_control_curve(
     controls: Vec<Vector3>,
     weights: &[Real],
@@ -837,6 +855,8 @@ pub(super) fn vector_control_curve(
     )
 }
 
+/// Repeat a fixed direction once per path weight to represent a constant
+/// axis in the same rational basis and propagate construction errors.
 pub(super) fn constant_vector_curve(
     vector: &Vector3,
     weights: &[Real],
@@ -844,6 +864,9 @@ pub(super) fn constant_vector_curve(
     vector_control_curve(vec![vector.clone(); weights.len()], weights)
 }
 
+/// Apply only the linear part of a spatial transform to each axis
+/// control, keeping the rational weights. Reject other curve families
+/// because their direction transport is unspecified here.
 pub(super) fn transform_vector_curve(
     curve: &Curve3,
     transform: &Matrix4,
@@ -864,6 +887,9 @@ pub(super) fn transform_vector_curve(
     )
 }
 
+/// Check a two-column wall against translations of one positive-weight
+/// path by the two endpoint offsets. Allow either path traversal, column
+/// order and one common weight multiplier. Propagate undecided equalities.
 pub(super) fn translated_rational_bezier_surface_equal(
     actual_points: &[Vec<Point3>],
     actual_weights: &[Vec<Real>],
@@ -925,14 +951,23 @@ pub(super) fn translated_rational_bezier_surface_equal(
     Ok(false)
 }
 
+/// Borrow the aligned trajectory and direction controls for one wall check.
 #[derive(Clone, Copy)]
 pub(super) struct RationalBezierSweepControlView<'a> {
+    /// Origin trajectory in spatial coordinates.
     pub(super) path_points: &'a [Point3],
+    /// Positive denominator controls shared by all three paths.
     pub(super) path_weights: &'a [Real],
+    /// Controls multiplying the first section coordinate.
     pub(super) u_controls: &'a [Vector3],
+    /// Controls multiplying the second section coordinate.
     pub(super) v_controls: &'a [Vector3],
 }
 
+/// Construct each expected wall control by applying the moving frame
+/// to one endpoint of the profile edge. Try both path and edge directions
+/// and compare weights up to a common scale. Incompatible nets return
+/// false. Unresolved point or scalar comparisons propagate.
 pub(super) fn framed_rational_bezier_surface_equal(
     actual_points: &[Vec<Point3>],
     actual_weights: &[Vec<Real>],
@@ -1002,6 +1037,8 @@ pub(super) fn framed_rational_bezier_surface_equal(
     Ok(false)
 }
 
+/// Project to coordinates of a previously verified plane, allowing
+/// nonorthogonal axes. Pass Gram-system division errors to the builder.
 pub(super) fn project_point_to_surface_plane(
     point: &Point3,
     surface: &Surface,
@@ -1015,6 +1052,9 @@ pub(super) fn project_point_to_surface_plane(
     project_point_to_plane_frame(point, origin, u, v)
 }
 
+/// Return the signed plane equation at the point using the unnormalized
+/// chart normal. Requires a known plane. The sign follows the chart axes
+/// before applying face orientation.
 pub(super) fn planar_surface_value(surface: &Surface, point: &Point3) -> Real {
     let origin = surface
         .plane_origin()
@@ -1025,6 +1065,9 @@ pub(super) fn planar_surface_value(surface: &Surface, point: &Point3) -> Real {
     u.cross(v).dot(&(point - origin))
 }
 
+/// Project onto the line through `point` with the given nonzero direction.
+/// Divide by squared length to get its parameter even for a nonunit axis.
+/// Collinearity needs a separate proof.
 pub(super) fn line_parameter(
     candidate: &Point3,
     point: &Point3,
@@ -1035,6 +1078,8 @@ pub(super) fn line_parameter(
         .map_err(BuildError::from)
 }
 
+/// Select the smaller value strictly, retaining the first representative
+/// on equality and returning an error for an undecided order.
 pub(super) fn minimum_real(first: &Real, second: &Real) -> Result<Real, BuildError> {
     Ok(
         if decided_model_order(compare_reals(first, second, crate::STRICT_PREDICATES))?
@@ -1047,6 +1092,8 @@ pub(super) fn minimum_real(first: &Real, second: &Real) -> Result<Real, BuildErr
     )
 }
 
+/// Select the greater value strictly, retaining the first representative
+/// on equality and returning an error for an undecided order.
 pub(super) fn maximum_real(first: &Real, second: &Real) -> Result<Real, BuildError> {
     Ok(
         if decided_model_order(compare_reals(first, second, crate::STRICT_PREDICATES))?
@@ -1059,6 +1106,8 @@ pub(super) fn maximum_real(first: &Real, second: &Real) -> Result<Real, BuildErr
     )
 }
 
+/// Test membership in any closed material interval or isolated contact
+/// on a line. Stop at the first hit and propagate undecided comparisons.
 pub(super) fn parameter_in_line_material(
     parameter: &Real,
     intervals: &[(Real, Real)],
@@ -1089,6 +1138,9 @@ pub(super) fn parameter_in_line_material(
     Ok(false)
 }
 
+/// Check all three components, using known zero differences before
+/// strict scalar comparisons. Keep a failed comparison distinct from
+/// a proved mismatch.
 pub(super) fn vectors_equal(left: &Vector3, right: &Vector3) -> Result<bool, BuildError> {
     for axis in 0..3 {
         if (&left.0[axis] - &right.0[axis]).zero_status() == hyperreal::ZeroKnowledge::Zero {
@@ -1111,6 +1163,8 @@ pub(super) fn vectors_equal(left: &Vector3, right: &Vector3) -> Result<bool, Bui
     Ok(true)
 }
 
+/// Borrow x, y or z by its zero-based spatial axis. Callers must bound
+/// the index to the three coordinates.
 pub(super) fn point3_component(point: &Point3, axis: usize) -> &Real {
     match axis {
         0 => &point.x,
@@ -1120,6 +1174,8 @@ pub(super) fn point3_component(point: &Point3, axis: usize) -> &Real {
     }
 }
 
+/// Require a strict spatial point comparison and preserve the predicate
+/// stage and refinement need when equality remains unresolved.
 pub(super) fn points_equal(left: &Point3, right: &Point3) -> Result<bool, BuildError> {
     match point3_equal(left, right, crate::STRICT_PREDICATES) {
         PredicateOutcome::Decided { value, .. } => Ok(value),
@@ -1132,6 +1188,8 @@ pub(super) fn points_equal(left: &Point3, right: &Point3) -> Result<bool, BuildE
     }
 }
 
+/// Compare both represented chart coordinates strictly, starting with
+/// x and returning early on a mismatch or unresolved comparison.
 pub(super) fn curve_points_equal(
     left: &CurvePoint2,
     right: &CurvePoint2,
@@ -1139,6 +1197,8 @@ pub(super) fn curve_points_equal(
     Ok(real_values_equal(left.x(), right.x())? && real_values_equal(left.y(), right.y())?)
 }
 
+/// Lift the expected affine controls and weights to homogeneous form.
+/// Reject unmatched counts and require one projective scale for the net.
 pub(super) fn validate_rational_pcurve_controls(
     actual: &RationalBezier2,
     expected_points: &[CurvePoint2],
@@ -1155,6 +1215,10 @@ pub(super) fn validate_rational_pcurve_controls(
     validate_homogeneous_pcurve_controls(actual.homogeneous_controls(), &expected)
 }
 
+/// Find a nonzero coefficient in the actual net, require a corresponding
+/// nonzero coefficient, and compare all coordinates by cross multiplication.
+/// This allows zero or infinite leading controls. Empty or all-zero nets
+/// and inconsistent ratios fail the edge image check.
 pub(super) fn validate_homogeneous_pcurve_controls(
     actual: &[hypercurve::HomogeneousControl2],
     expected: &[hypercurve::HomogeneousControl2],
@@ -1187,6 +1251,8 @@ pub(super) fn validate_homogeneous_pcurve_controls(
     Ok(())
 }
 
+/// Retain the original segment as a native line or circular arc when
+/// building a general path for selected-point classification.
 pub(super) fn curve2_from_segment(segment: Segment2) -> Curve2 {
     match segment {
         Segment2::Line(line) => Curve2::from(line),
@@ -1194,6 +1260,10 @@ pub(super) fn curve2_from_segment(segment: Segment2) -> Curve2 {
     }
 }
 
+/// Reconstruct the projected profile from validated positive weights.
+/// Use quadratic or cubic polynomial storage for matching uniform nets,
+/// a rational quadratic for three nonuniform controls and the general
+/// rational constructor otherwise. Reject short or unmatched arrays.
 pub(super) fn planar_rational_bezier_curve(
     control_points: Vec<CurvePoint2>,
     weights: Vec<Real>,
@@ -1236,6 +1306,10 @@ pub(super) fn planar_rational_bezier_curve(
     }
 }
 
+/// Map a rational Bézier pcurve into the unit chart of a bilinear
+/// NURBS span. Translate homogeneous coordinates by the weighted lower
+/// bounds and scale by each span. A different family or an undecided
+/// reconstruction fails the support check. Numeric errors propagate.
 pub(super) fn normalize_single_span_nurbs_pcurve(
     curve: &Curve2,
     u_start: &Real,
@@ -1270,6 +1344,9 @@ pub(super) fn normalize_single_span_nurbs_pcurve(
     Ok(Curve2::from(curve))
 }
 
+/// Check rational Bézier or NURBS control nets up to one nonzero scale.
+/// Splines must agree in degree and native knots. A family mismatch or
+/// different net fails this particular correspondence proof.
 pub(super) fn validate_projective_pcurve_equal(
     actual: &Curve2,
     expected: &Curve2,
@@ -1297,6 +1374,8 @@ pub(super) fn validate_projective_pcurve_equal(
     }
 }
 
+/// Require matching lengths and pairwise strict equality in source
+/// order. Stop at the first difference or unresolved comparison.
 pub(super) fn real_slices_equal(left: &[Real], right: &[Real]) -> Result<bool, BuildError> {
     if left.len() != right.len() {
         return Ok(false);
@@ -1309,21 +1388,33 @@ pub(super) fn real_slices_equal(left: &[Real], right: &[Real]) -> Result<bool, B
     Ok(true)
 }
 
+/// Paired row-major grids of spatial controls and projective weights.
 type TensorControlNet = (Vec<Vec<Point3>>, Vec<Vec<Real>>);
 
+/// Candidate translated Bézier net with its original profile interval.
 pub(super) struct TrimmedRationalTensorProfile {
+    /// Restricted first column paired with its translation.
     pub(super) points: Vec<Vec<Point3>>,
+    /// Weight shared by each pair of ruling endpoints.
     pub(super) weights: Vec<Vec<Real>>,
+    /// Lower parameter retained before restriction to a local unit chart.
     pub(super) start: Real,
+    /// Upper parameter in the source profile chart.
     pub(super) end: Real,
 }
 
+/// Candidate translated NURBS net retaining the trimmed knot chart.
 pub(super) struct TrimmedNurbsTensorProfile {
+    /// Restricted profile and its translated controls by row.
     pub(super) points: Vec<Vec<Point3>>,
+    /// Matching positive weights on both columns.
     pub(super) weights: Vec<Vec<Real>>,
+    /// Knot vector after restricting the original profile.
     pub(super) knots: Vec<Real>,
 }
 
+/// Pair each spatial profile control with its translate to construct
+/// candidate straight rulings for the tensor graph proof.
 pub(super) fn translation_tensor_rows(
     control_points: &[Point3],
     direction: &Vector3,
@@ -1334,6 +1425,8 @@ pub(super) fn translation_tensor_rows(
         .collect()
 }
 
+/// Assign both endpoints of each translated ruling the same weight
+/// so interpolation across it remains affine.
 pub(super) fn duplicated_tensor_weights(weights: &[Real]) -> Vec<Vec<Real>> {
     weights
         .iter()
@@ -1341,6 +1434,8 @@ pub(super) fn duplicated_tensor_weights(weights: &[Real]) -> Vec<Vec<Real>> {
         .collect()
 }
 
+/// Put the two ruling endpoints in adjacent columns. Transpose controls
+/// and weights together, declining empty or mismatched two-row data.
 pub(super) fn transpose_two_row_tensor(
     points: &[Vec<Point3>],
     weights: &[Vec<Real>],
@@ -1363,6 +1458,11 @@ pub(super) fn transpose_two_row_tensor(
     Some((transposed_points, transposed_weights))
 }
 
+/// Build the rational graph of an affine profile parameter and a
+/// weighted displacement. Elevate the denominator and displacement by
+/// one degree to match the product of parameter and denominator.
+/// Return chart coordinates in the requested axis order. Require at
+/// least two matched controls and propagate invalid divisions.
 pub(super) fn rational_tensor_graph_controls(
     weights: &[Real],
     coefficients: &[Real],
@@ -1424,6 +1524,8 @@ pub(super) fn rational_tensor_graph_controls(
     Ok((elevated_points, elevated_weights))
 }
 
+/// Unwrap the geometry failure from helpers whose only fallible steps
+/// are numeric or geometric. A topology failure violates this precondition.
 pub(super) fn build_error_geometry(error: BuildError) -> GeometryError {
     match error {
         BuildError::Geometry(error) => error,
@@ -1431,6 +1533,10 @@ pub(super) fn build_error_geometry(error: BuildError) -> GeometryError {
     }
 }
 
+/// Compare oriented control nets and weights up to a common scale.
+/// NURBS also require equal degree and knots. A line matches a two-control
+/// degree-one spline with equal weights and matching endpoints. This is
+/// a sufficient image test for the already selected edge interval.
 pub(super) fn tensor_curve_images_equal(
     actual: &Curve3,
     expected: &Curve3,
@@ -1509,6 +1615,10 @@ pub(super) fn tensor_curve_images_equal(
     Ok(true)
 }
 
+/// Require the same family and domain, then compare each defining
+/// map, including retained origins and inner sources. Opposite rotation
+/// axes require opposite angles. Different representations can fail this
+/// test even for equal images. Propagate unresolved comparisons.
 pub(super) fn curve_parameterizations_equal(
     actual: &Curve3,
     expected: &Curve3,
@@ -1582,6 +1692,8 @@ pub(super) fn curve_parameterizations_equal(
     }
 }
 
+/// Require two native circular arcs and compare their complete timed
+/// maps, allowing phase and frame changes that preserve traversal.
 pub(super) fn circle_parameterizations_equal(
     actual: &Curve3,
     expected: &Curve3,
@@ -1595,6 +1707,10 @@ pub(super) fn circle_parameterizations_equal(
     circle_data_parameterizations_equal(&actual, &expected)
 }
 
+/// Compare circle domains, centers and radii before checking the
+/// oriented frame. Equal authored axes, phase and direction suffice.
+/// Otherwise compare radial and signed tangent directions at the common
+/// start. Retry an unresolved anchored comparison using phase at zero.
 pub(crate) fn circle_data_parameterizations_equal(
     actual: &EllipseArcExactData,
     expected: &EllipseArcExactData,
@@ -1663,6 +1779,8 @@ pub(crate) fn circle_data_parameterizations_equal(
     }
 }
 
+/// Accept equality only from a decided strict scalar comparison.
+/// Return the requested refinement and escalation stage on failure.
 pub(super) fn real_values_equal(left: &Real, right: &Real) -> Result<bool, BuildError> {
     match compare_reals(left, right, crate::STRICT_PREDICATES) {
         PredicateOutcome::Decided { value, .. } => Ok(value == std::cmp::Ordering::Equal),
@@ -1675,6 +1793,8 @@ pub(super) fn real_values_equal(left: &Real, right: &Real) -> Result<bool, Build
     }
 }
 
+/// Insert a represented or selected cut into increasing parameter order,
+/// discarding a proved duplicate. A failed comparison leaves the list intact.
 pub(super) fn insert_exact_split_parameter(
     parameters: &mut Vec<Parameter>,
     candidate: Parameter,
@@ -1694,6 +1814,10 @@ pub(super) fn insert_exact_split_parameter(
     Ok(())
 }
 
+/// Carry coordinate and angular laws through an edge split. Recompute
+/// an affine law from scalar endpoints after local reparameterization.
+/// For retained endpoints require the original law to map both ends
+/// in traversal order or fail with an unrepresentable parameter.
 pub(super) fn split_parameter_correspondence(
     source: &ParameterCorrespondence,
     pcurve: &Pcurve,
@@ -1737,6 +1861,8 @@ pub(super) fn split_parameter_correspondence(
     }
 }
 
+/// Scan a nonempty scalar list for exact extrema. Reject empty input
+/// and propagate the first unresolved order.
 pub(super) fn exact_real_min_max(values: &[Real]) -> Result<(Real, Real), BuildError> {
     let Some(first) = values.first() else {
         return Err(BuildError::Geometry(GeometryError::InvalidParameterDomain));
@@ -1758,6 +1884,10 @@ pub(super) fn exact_real_min_max(values: &[Real]) -> Result<(Real, Real), BuildE
     Ok((min, max))
 }
 
+/// Consume increasing subintervals by following unique exact endpoint
+/// matches from the requested start. Each search is linear and removes
+/// a match by swapping. Failure may leave a partially consumed list.
+/// An empty list covers only coincident bounds.
 pub(super) fn exact_intervals_cover(
     intervals: &mut Vec<(Real, Real)>,
     domain_start: &Real,
@@ -1783,6 +1913,10 @@ pub(super) fn exact_intervals_cover(
     real_values_equal(&cursor, domain_end)
 }
 
+/// Decide whether two already congruent torus coordinates can use the
+/// same chart value. If direct equality is unresolved, require both
+/// strictly inside one period to exclude distinct seam representatives.
+/// The caller must first prove agreement of the spatial maps.
 pub(super) fn torus_parameter_coordinates_can_share_representative(
     left: &Real,
     right: &Real,
@@ -1810,6 +1944,8 @@ pub(super) fn torus_parameter_coordinates_can_share_representative(
     }
 }
 
+/// Insert a scalar into an increasing grid, keeping the existing entry
+/// on exact equality. Leave the grid intact on comparison failure.
 pub(super) fn insert_sorted_real(values: &mut Vec<Real>, value: &Real) -> Result<(), BuildError> {
     for index in 0..values.len() {
         match decided_model_order(compare_reals(
@@ -1829,6 +1965,8 @@ pub(super) fn insert_sorted_real(values: &mut Vec<Real>, value: &Real) -> Result
     Ok(())
 }
 
+/// Find a previously inserted grid coordinate by strict value equality.
+/// Propagate undecided comparisons. Absence violates the grid invariant.
 pub(super) fn exact_real_index(values: &[Real], value: &Real) -> Result<usize, BuildError> {
     for (index, candidate) in values.iter().enumerate() {
         if real_values_equal(candidate, value)? {
@@ -1838,6 +1976,12 @@ pub(super) fn exact_real_index(values: &[Real], value: &Real) -> Result<usize, B
     unreachable!("value was inserted into the exact grid")
 }
 
+/// Check coverage of a periodic half surface on an ordered parameter
+/// grid. Each angular column must cover every transverse cell or none.
+/// Use endpoint and midpoint signs of the sinusoidal radial projection
+/// with width at most π/2 for selected and π for omitted columns. Require
+/// selected width π and check any remaining seam gap on the other side.
+/// Unknown signs or arithmetic failures propagate.
 pub(super) fn certified_periodic_longitudinal_half_coverage(
     u_values: &[Real],
     v_values: &[Real],
@@ -1954,6 +2098,8 @@ pub(super) fn certified_periodic_longitudinal_half_coverage(
     Ok(true)
 }
 
+/// Prove equality by a known zero difference or a strict comparison.
+/// Return the caller's mismatch only for a decided difference.
 pub(super) fn require_real_equal(
     left: &Real,
     right: &Real,
@@ -1977,10 +2123,14 @@ pub(super) fn require_real_equal(
     }
 }
 
+/// Borrow the first chart coordinate for axis zero and the second
+/// for axis one. Callers supply a planar axis index.
 pub(super) fn curve_point_coordinate(point: &CurvePoint2, axis: usize) -> &Real {
     if axis == 0 { point.x() } else { point.y() }
 }
 
+/// Report the requested mismatch for unequal vectors while preserving
+/// any predicate failure that prevented the comparison.
 pub(super) fn require_vector_equal(
     left: &Vector3,
     right: &Vector3,
@@ -1993,6 +2143,9 @@ pub(super) fn require_vector_equal(
     }
 }
 
+/// Accept three known zero differences immediately. Otherwise require
+/// a strict point comparison and keep its uncertainty separate from the
+/// caller's mismatch diagnostic.
 pub(super) fn require_point_equal(
     left: &Point3,
     right: &Point3,
@@ -2016,6 +2169,11 @@ pub(super) fn require_point_equal(
     }
 }
 
+/// Evaluate the requested point and test coincidence with the retained
+/// vertex. If coincidence errors and the vertex has scalar coordinates,
+/// try inverse location on the curve. Accept a matching parameter or
+/// component, preserving the first failed candidate comparison when no
+/// other candidate proves equality.
 pub(super) fn require_curve_point_at_parameter(
     curve: &Curve3,
     parameter: &Parameter,
@@ -2061,11 +2219,17 @@ pub(super) fn require_curve_point_at_parameter(
     }
 }
 
+/// Compute the full volume of an admitted positive-radius sphere
+/// using exact π and division by three.
 pub(super) fn sphere_volume(radius: &Real) -> Result<Real, GeometryError> {
     (Real::from(4) * Real::pi() * radius * radius * radius / Real::from(3))
         .map_err(GeometryError::Numeric)
 }
 
+/// Integrate the overlap of a ball with a coaxial finite cylinder
+/// whose radius is at most the sphere radius. Clip the axial interval
+/// to the sphere, then integrate spherical end caps and a cylindrical
+/// core separately. Empty axial overlap contributes zero.
 pub(super) fn sphere_finite_cylinder_overlap_volume(
     sphere: &CertifiedSphereShell,
     cylinder: &CertifiedSphereFiniteCylinderRegion,
@@ -2143,6 +2307,9 @@ pub(super) fn sphere_finite_cylinder_overlap_volume(
     Ok(volume)
 }
 
+/// Evaluate the lens volume of a certified intersecting sphere pair
+/// from center separation and both radii. Requires distinct centers
+/// and the partial-overlap case established by the shell proof.
 pub(super) fn sphere_pair_intersection_volume(
     pair: &CertifiedSpherePairShell,
 ) -> Result<Real, GeometryError> {
@@ -2223,6 +2390,8 @@ fn union_point_bounds(
     Ok(())
 }
 
+/// Replace a running lower bound only on a strictly smaller candidate.
+/// An undecided comparison returns an error without changing the bound.
 pub(super) fn update_min(current: &mut Real, candidate: &Real) -> Result<(), GeometryError> {
     if decided_model_order(compare_reals(candidate, current, crate::STRICT_PREDICATES))?
         == std::cmp::Ordering::Less
@@ -2232,6 +2401,8 @@ pub(super) fn update_min(current: &mut Real, candidate: &Real) -> Result<(), Geo
     Ok(())
 }
 
+/// Replace a running upper bound only on a strictly greater candidate.
+/// An undecided comparison returns an error without changing the bound.
 pub(super) fn update_max(current: &mut Real, candidate: &Real) -> Result<(), GeometryError> {
     if decided_model_order(compare_reals(candidate, current, crate::STRICT_PREDICATES))?
         == std::cmp::Ordering::Greater
@@ -2241,6 +2412,8 @@ pub(super) fn update_max(current: &mut Real, candidate: &Real) -> Result<(), Geo
     Ok(())
 }
 
+/// Measure the oriented closed path. Preserve construction and
+/// classification failures and distinguish an unavailable area integral.
 pub(super) fn curve_path_signed_area(path: &CurvePath2) -> Result<Real, GeometryError> {
     let area = crate::error::classified(path.boundary_loop()?.signed_area())?;
     resolve_planar_classification(area)?.ok_or(GeometryError::UnsupportedMeasurement)
@@ -2259,6 +2432,8 @@ pub(super) fn curve_path_orientation(
     }
 }
 
+/// Extract an exact order or report the refinement need and last
+/// predicate stage without selecting an arbitrary tie.
 pub(super) fn decided_model_order(
     outcome: PredicateOutcome<std::cmp::Ordering>,
 ) -> Result<std::cmp::Ordering, GeometryError> {
@@ -2270,6 +2445,8 @@ pub(super) fn decided_model_order(
     }
 }
 
+/// Order spatial points lexicographically under strict predicates.
+/// An unresolved coordinate comparison prevents a geometric order.
 pub(super) fn exact_point_order(
     left: &Point3,
     right: &Point3,
@@ -2282,6 +2459,11 @@ pub(super) fn exact_point_order(
     }
 }
 
+/// Order trace keys by a fixed family rank and then defining data.
+/// Compare affine sources recursively and retain control, knot and
+/// weight order for splines. Some planar and tensor sources have no
+/// supported canonical comparison. This ordering does not decide
+/// equality of arbitrary geometric images.
 pub(crate) fn compare_curve3_exact_data(
     left: &Curve3ExactData,
     right: &Curve3ExactData,
@@ -2469,6 +2651,8 @@ pub(crate) fn compare_curve3_exact_data(
     }
 }
 
+/// Order directed endpoint pairs lexicographically, comparing second
+/// points only on a tie and propagating undecided coordinates.
 pub(super) fn compare_point_pairs(
     left_first: &Point3,
     left_second: &Point3,
@@ -2482,6 +2666,8 @@ pub(super) fn compare_point_pairs(
     exact_point_order(left_second, right_second)
 }
 
+/// Order spatial control lists by the first different point and then
+/// by length. An unresolved comparison stops the scan.
 pub(super) fn compare_point3_slices(
     left: &[Point3],
     right: &[Point3],
@@ -2495,6 +2681,8 @@ pub(super) fn compare_point3_slices(
     Ok(left.len().cmp(&right.len()))
 }
 
+/// Compare common entries strictly in sequence and break a prefix tie
+/// by length. No scalar is rounded for ordering.
 pub(super) fn compare_real_slices(
     left: &[Real],
     right: &[Real],
@@ -2512,6 +2700,8 @@ pub(super) fn compare_real_slices(
     Ok(left.len().cmp(&right.len()))
 }
 
+/// Order three components lexicographically, propagating the first
+/// unresolved strict comparison.
 pub(super) fn compare_vector3(
     left: &Vector3,
     right: &Vector3,
@@ -2529,6 +2719,8 @@ pub(super) fn compare_vector3(
     Ok(std::cmp::Ordering::Equal)
 }
 
+/// Order straight cuts by their canonical lower and then upper
+/// endpoints independently of the supplied traversal.
 pub(super) fn compare_ordered_face_split_traces(
     left: &OrderedFaceSplitTrace,
     right: &OrderedFaceSplitTrace,
@@ -2540,6 +2732,10 @@ pub(super) fn compare_ordered_face_split_traces(
     exact_point_order(&left.upper, &right.upper)
 }
 
+/// Compare retained trace keys for partition insertion. Keep source
+/// order on an unresolved predicate or an unavailable comparison between
+/// two planar images or two tensor images. Pairwise intersections still
+/// have to exclude overlaps. Other failures propagate.
 pub(super) fn compare_ordered_surface_curve_traces(
     left: &OrderedSurfaceCurveTrace,
     right: &OrderedSurfaceCurveTrace,
@@ -2572,6 +2768,9 @@ pub(super) fn compare_ordered_surface_curve_traces(
     }
 }
 
+/// Solve the plane Gram system at the ordered endpoints of an incident
+/// trace. The caller has verified the planar support. Numeric failure
+/// or a degenerate local segment prevents the split.
 pub(super) fn projected_face_split_line(
     surface: &Surface,
     trace: &OrderedFaceSplitTrace,
@@ -2600,6 +2799,10 @@ pub(super) fn projected_face_split_line(
         .map_err(TopologyEditError::from)
 }
 
+/// Intersect a projected straight cut with each earlier line and
+/// subdivide its spatial source at distinct interior crossings. Reject
+/// overlap with both source indices and preserve uncertain intersections.
+/// Return the pieces in increasing unit parameter order.
 pub(super) fn arranged_face_split_segments(
     trace: &OrderedFaceSplitTrace,
     planar: &LineSeg2,
@@ -2640,6 +2843,8 @@ pub(super) fn arranged_face_split_segments(
         .collect()
 }
 
+/// Keep only distinct, strictly interior unit parameters in increasing
+/// order. Ignore endpoint hits and propagate unresolved comparisons.
 pub(super) fn insert_face_split_cut(
     cuts: &mut Vec<Real>,
     parameter: Real,

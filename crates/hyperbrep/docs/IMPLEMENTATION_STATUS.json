@@ -5897,6 +5897,32 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#loft-shell-orientation-15-december-2026",
       "limits": "Applies to recognized polygon lofts with positive homothety or certified convex linear interpolation. General curved shell orientation and arbitrary bilinear surface area remain outside this proof."
+    },
+    {
+      "id": "sweep-trims-and-orientation",
+      "source_base_revision": "0863892de",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Restrict sweep connectors to the intervals used by their edges. Verify tensor trims separately and use the certified forward section motion for orientation instead of a polygonal surrogate.",
+      "source": "../src/topology/validation/sweep.rs",
+      "regressions": [
+        "shear_keeps_outward_orientation_across_wire_rotations",
+        "selected_connector_interval_bounds_volume_and_material",
+        "edge_and_wall_intervals_can_differ",
+        "selected_connector_survives_subdivision",
+        "inconsistent_spatial_trim_is_rejected",
+        "moving_sweep_admission_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#sweep-trims-and-orientation-15-december-2026",
+      "limits": "Grouped sweeps require connected rational B\u00e9zier path chains and a common longitudinal wall interval. Moving axes still require positive affine plane progress. General guided sweeps and curved wall area remain outside this proof."
     }
   ],
   "work_packages": [
