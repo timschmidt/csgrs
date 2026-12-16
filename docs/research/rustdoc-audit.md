@@ -49523,6 +49523,122 @@ shell or package works. Nix was unavailable here. No Nix build or Windows
 link was attempted. See the corner-chain evidence record for the metadata
 checks.
 
+## Hypercurve circle visits and selected overlap evidence (16 December 2026)
+
+Reviewed the rational and analytic circle map declarations, cache, component
+and contact records and scalar inverse in
+`crates/hypercurve/src/bezier_offset.rs` (800–1960). In
+`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs` reviewed the
+mapped overlap, parameter cache and selected rational overlap implementations
+(2949–3751, 5151–5451 and 6535–7055). Traced the selected rational map
+through 7244, including its distinction between validating compatibility
+and consuming a retained decision. These are partial file reviews.
+P8–P11, P14–P20 and P35–P37 apply.
+
+Six cases failed on `c6e26f86ac9ac6679cb0a27d242f1a17f6fe0e79`.
+The previous closed-interval check covered the angular input. It could
+still return a source parameter from another visit to that angle.
+
+- For a folded rational quarter with `v = 4u(1−u)`, each interior point
+  has visits at `u` and `1−u`. A represented frame returned `1/32`
+  instead of `31/32` and a pair-radial frame returned `1/16` instead of
+  `15/16`. A selected center fiber reported an unresolved boundary.
+  Reuse now requires membership in the requested source cell after chart
+  reversal. An established visit outside the cell permits direct point
+  inversion on the cell. Requiring a separate tangent predicate first
+  had left both ordinary cases unsupported. Optional point solves retain
+  resource refusals. The redundant direct rejection helper in
+  `crates/hypercurve/src/bezier_offset/cusp_overlap.rs` was removed.
+- The selected inverse checks both angular ends before projecting.
+  The scalar cuts `−1` and `1/3` have the same normalized diameter
+  coordinate `3/5`. Only the latter belongs to the quarter and maps
+  to `u = 1/2`. The forward and point queries reject `u = 2`.
+  A qualified endpoint had appeared certified. The selected queries
+  now consume the map receipt even on endpoint reuse. A strict pass
+  refuses the qualified inverse. A denied work scope blocks both ends
+  and a live interior witness, and retry succeeds on the same map.
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs` keeps the
+  original three folded fixtures, exercises both inverse directions and
+  checks the clipped boundary and first visit again. The represented
+  frame also rejects the original trial at `u = 1/4` outside its half.
+  `crates/hypercurve/src/bezier_offset/conversion_tests/overlap_replay.rs`
+  covers the endpoint receipt, domain and work cases. Traced these through
+  `crates/hypercurve/src/curve_intersection.rs`,
+  `crates/hypercurve/src/bezier_split.rs` and
+  `crates/hypercurve/src/curve_region_boolean.rs`.
+- Checked the scalar inverse against the constructor in
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`.
+  The one-field parallel-normal map there publishes isolated visits with
+  an empty overlap list. Its squared diameter projection alone would
+  need branch validation before use for an overlap. The selected fiber
+  inverse explicitly replays the unsquared relation.
+- `scripts/test-hypercurve-rustdoc.py` rejected a wrapped minus sign
+  rendered as a list marker. Both corrected private HTML builds passed
+  the formula check and inspection of seven pages with warnings denied.
+  Both JSON inventories and test expansions show 186 fewer missing
+  declarations, including 162 in the offset root, five fewer missing
+  trait implementation members and no added gaps by file, role, kind,
+  visibility and name. One previously undocumented endpoint helper was
+  replaced. Both generated overlap clones and formatters carry all six
+  fields. The cache clone and formatter cover all five variants.
+
+Default and all-feature Hypercurve inventories still lack prose on
+2,478 and 2,479 declarations respectively, including 654 in the offset
+root. Neither inventory reports an explicitly public declaration gap.
+Documented unit tests number 1,135/2,251 and 1,200/2,316 respectively.
+The evidence inventory tracks named re-exports, generated and implemented
+trait members separately. Continue at the circle pair parameter maps.
+
+All 42 selected Hypercurve library tests passed in all-feature debug
+and release builds, including mixed isolated visits and overlaps, repeated
+inversion and region Booleans. The 26 focused cases passed with default
+features and again with all features after the final prose corrections.
+All 122 integration cases for curve intersection and SVG circle, parallel,
+region and selected replay passed. Ten HyperBREP extrusion tests and
+three HyperDRC board and outline tests passed. Workspace formatting,
+all-feature Hypercurve library and test Clippy with warnings denied,
+and 25 documentation tool tests passed. The expansion fixture required
+`RUSTC_BOOTSTRAP=1` on the installed compiler. Full CI was waived.
+
+Each of the three complete folded fixtures passed in three fresh release
+processes. Peak process RSS ranged from 19,228 to 24,552 KiB under
+concurrent load. The adjacent rational overlap benchmark completed 250
+iterations and four circle editing cases completed ten each. No comparative
+performance, allocator bound or shipped binary size claim is made.
+
+Local evidence branch `rustdoc-circle-visits-20261216` at
+`722d3681ee7fdedd445c247a49d49519b02228e0` retains `docs/evidence/2026-12-16-circle-visits`
+(63 files, 970,792 bytes, digest `068baae96720b01ba4d060250d6fe2ae7fc7ab3b8b79f214f2e98a3daa8bd145`).
+
+## Rustdoc workflow scope (16 December 2026)
+
+Read `.github/workflows/hypercurve.yml`, `.github/workflows/workspace.yml`,
+`.github/workflows/rust.yml`, `.github/workflows/csgrs-ffi.yml`,
+`.github/workflows/adversarial.yml`, `.github/workflows/coverage-lines.yml`
+and `crates/.rustfmt.toml` in full. Checked the named local inputs and
+scanned all 17 workflow files for explicit documentation commands.
+This was a configuration review. No workflow changed.
+
+- The workspace checks private library docs with all features and runs
+  the field and scope inventory tests. It also has a separate Hypervoxel
+  library and atlas example build. This leaves private test and benchmark
+  item coverage to separate review.
+- Hypercurve checks private library docs without defaults and with all
+  features, fuzz binaries separately, and its demo natively and for WASM.
+  `crates/hypercurve/Cargo.toml` has an empty default set. Replayed the
+  explicit no-default build with warnings denied and checked its rendered
+  formula. The release test command picks up the overlap regressions.
+  Run `python3 -B scripts/test-hypercurve-rustdoc.py target/doc/hypercurve`
+  at workspace root after a private build, adjusting the target directory
+  if overridden. This HTML regression runs separately from CI.
+- The root release job invokes `scripts/release-check.sh`, which uses
+  `scripts/test-release-docs.py` and `scripts/release-docs.py` for the
+  local docs.rs configuration. The FFI job checks default documentation
+  and C and C++ headers. The adversarial and line-coverage jobs exercise
+  separate shell suites and coverage reporter tests. None of these
+  substitutes for an item inventory. Crate-local formatting inherits
+  rustfmt defaults through the configuration under `crates/`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

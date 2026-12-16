@@ -470,3 +470,122 @@ fn pair_transport_checks_the_trim_in_its_own_chart() {
         }
     }
 }
+
+/// A selected fiber query must consume the map's own orientation proof
+/// even when the two angular endpoints compare by exact scalar identity.
+#[test]
+fn selected_overlap_endpoint_inherits_qualified_map() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let overlap = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        selected_fiber_rational_quarter_overlap(&policy).2
+    })
+    .into_unverified();
+    assert_eq!(overlap.map.data.policy, policy);
+    let cut = overlap.cusp_start_parameter();
+    let query = || overlap.other_parameter_for_cusp(&cut, &policy);
+    let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, query);
+    assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+    assert_eq!(
+        decided_ok(result.into_unverified()),
+        overlap.other_start_parameter()
+    );
+    assert!(matches!(
+        policy.strict_predicate_pass(query),
+        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+    ));
+    let source = overlap.other_start_parameter();
+    let forward = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        overlap.cusp_parameter_for_other(&source, &policy)
+    });
+    assert_eq!(forward.certainty(), CurveCertainty::Approximate512Consumed);
+    assert!(decided_ok(forward.into_unverified()).shares_exact_evidence(&cut));
+    let point = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        overlap.point_evidence_for_other(&source, &policy)
+    });
+    assert_eq!(point.certainty(), CurveCertainty::Approximate512Consumed);
+    decided_ok(point.into_unverified());
+}
+
+/// Extending the rational chart past u=1 leaves this quarter. Neither
+/// point publication nor angular mapping may label u=2 as interior.
+#[test]
+fn selected_overlap_rejects_other_parameter_outside_the_cell() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, _, overlap) = selected_fiber_rational_quarter_overlap(&policy);
+        let exterior = BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
+            overlap
+                .other_start
+                .data
+                .authority
+                .data
+                .retained_parameter
+                .clone(),
+            Real::from(2),
+            &policy,
+        );
+        assert!(matches!(
+            overlap.cusp_parameter_for_other(&exterior, &policy),
+            Err(CurveError::InvalidCurveParameter)
+        ));
+        assert!(matches!(
+            overlap.point_evidence_for_other(&exterior, &policy),
+            Err(CurveError::InvalidCurveParameter)
+        ));
+    }
+}
+
+/// A denied solve must stop before a selected endpoint or a live
+/// inverse can publish a result. Retry the same cuts on the same map.
+#[test]
+fn selected_overlap_refusal_is_retryable() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, _, overlap) = selected_fiber_rational_quarter_overlap(&policy);
+        let middle = BezierAlgebraicSelectedFiberAuthority2::exact_parameter(
+            overlap
+                .other_start
+                .data
+                .authority
+                .data
+                .retained_parameter
+                .clone(),
+            r!(1 / 2),
+            &policy,
+        );
+        for parameter in [
+            overlap.other_start_parameter(),
+            middle,
+            overlap.other_end_parameter(),
+        ] {
+            let cut = decided_ok(overlap.cusp_parameter_for_other(&parameter, &policy));
+            let inverse = || overlap.other_parameter_for_cusp(&cut, &policy);
+            let forward = || overlap.cusp_parameter_for_other(&parameter, &policy);
+            assert_eq!(decided_ok(inverse()), parameter);
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert!(matches!(
+                    inverse(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+                assert!(matches!(
+                    forward(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+                assert!(matches!(
+                    overlap.point_evidence_for_other(&parameter, &policy),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ));
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(decided_ok(inverse()), parameter);
+            assert!(decided_ok(forward()).shares_exact_evidence(&cut));
+            decided_ok(overlap.point_evidence_for_other(&parameter, &policy));
+        }
+    }
+}

@@ -801,6 +801,7 @@ pub(crate) enum BezierAlgebraicCuspSemicircleParameterBracket2 {
 /// semicircle's monotone parameter.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleRationalParameterMap2 {
+    /// Shared equations and replay cache for this circle and rational chart.
     data: Arc<BezierAlgebraicCuspSemicircleRationalParameterMapData2>,
 }
 
@@ -808,18 +809,29 @@ pub(crate) struct BezierAlgebraicCuspSemicircleRationalParameterMap2 {
 /// in the selected circle-center fiber rather than a global norm field.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
+    /// Shared incidence evidence for all contacts in the selected center field.
     data: Arc<BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2>,
 }
 
+/// Equations evaluated at a selected center root and a rational curve parameter.
+/// Keeping both selections together permits angular comparison without projecting
+/// the second root to a global scalar.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2 {
+    /// Oriented half whose start radius defines the diameter coordinate.
     semicircle: BezierAlgebraicCuspSemicircle2,
+    /// Rational chart contributing the free parameter of each contact.
     curve: RationalBezier2,
     /// A singleton of the complete circle incidence, excluding overlap
     /// boundary equations and candidate-only tangent constraints.
     isolated_incidence: Option<BezierAlgebraicSelectedFiberAuthority2>,
+    /// Scaled radial dot product with the start radius, decreasing along the
+    /// half.
     diameter: BezierAlgebraicCuspTwoTermExpression2,
+    /// Common scale for normalizing the diameter projection by the squared
+    /// radius.
     radius_squared_denominator: BivariatePolynomial,
+    /// Squared source speed selecting the positive normal radical of the frame.
     speed_squared: BivariatePolynomial,
     /// Circle tangent crossed with the rational tangent, under the map's
     /// common positive selected-fiber scale.
@@ -827,7 +839,9 @@ struct BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2 {
     /// Circle radius crossed with the rational tangent. The circle turn sign
     /// converts this into the corresponding tangent dot product.
     angular_tangent: BezierAlgebraicCuspTwoTermExpression2,
+    /// Predicate policy retained when the contact equations were constructed.
     policy: CurveContext,
+    /// Projections and inverse visits shared by cuts of this pair.
     parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2,
 }
 
@@ -836,30 +850,50 @@ struct BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMapData2 {
 /// both source-speed radicals are replayed from the pair-owned expressions.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
+    /// Common two-normal expressions for the selected center and parallel.
     data: Arc<BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMapData2>,
 }
 
+/// Signed predicates for a circle meeting an analytic parallel in the selected
+/// center field. Each normal uses its own positive speed root.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMapData2 {
+    /// Oriented circle half used for angular order and endpoint identity.
     semicircle: BezierAlgebraicCuspSemicircle2,
+    /// Offset carrier whose source chart supplies the candidate parameter.
     parallel: BezierParallel2,
+    /// Scaled projection of the contact radius onto the initial radius.
     diameter: BezierParallelTwoNormalExpression2,
+    /// Scale converting the diameter expression to a unit radial dot product.
     radius_squared_denominator: BivariatePolynomial,
+    /// Cross product sign against the source tangent before offset orientation
+    /// correction.
     tangent_cross_source: BezierAlgebraicCuspTwoTermExpression2,
+    /// Dot product against the source tangent before offset orientation
+    /// correction.
     tangent_dot_source: BezierParallelTwoNormalExpression2,
+    /// Squared speed under the selected center's normal radical.
     center_speed_squared: BivariatePolynomial,
+    /// Squared speed under the parallel's source normal radical.
     candidate_speed_squared: BivariatePolynomial,
+    /// Construction policy required to reuse the signed expressions.
     policy: CurveContext,
 }
 
+/// Immutable carrier pair and angular equations shared across visits. Only the
+/// replay cache changes as queries refine a cut.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
     /// Stable exact carrier identity for comparisons against contacts replayed
     /// through a correlated retained chord.
     semicircle: BezierAlgebraicCuspSemicircle2,
+    /// Source chart in which the rational contact parameters are expressed.
     curve: RationalBezier2,
+    /// Frame-specific evidence for ordering and inverting angular cuts.
     system: BezierAlgebraicCuspSemicircleRationalParameterMapSystem2,
+    /// Construction policy checked before reusing the map.
     policy: CurveContext,
+    /// Derived values scoped to this carrier pair and its chart.
     parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2,
 }
 
@@ -868,41 +902,68 @@ struct BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
 /// curve parameter without a dummy key, an extra tag, or a boxed key.
 #[derive(Clone, Debug)]
 enum BezierAlgebraicCuspSemicircleParameterCacheEntry2 {
+    /// Scalar projection obtained without consuming the approximate terminal.
     ScalarValue {
+        /// Source parameter whose angular coordinate was requested.
         parameter: BezierParameter2,
+        /// Representable coordinate, or `None` when this projection yielded no
+        /// scalar.
         value: Option<Real>,
     },
+    /// Scalar projection whose derivation consumed the 512-bit terminal.
     Approximate512ScalarValue {
+        /// Source cut in the same chart as the certified scalar cache.
         parameter: BezierParameter2,
+        /// Optional result reused only by queries permitting the inherited
+        /// qualification.
         value: Box<Option<Real>>,
     },
+    /// Algebraic projection used to compare contacts in a represented frame.
     RepresentedDiameterCoordinate {
+        /// Source cut selecting the contact radius.
         parameter: BezierParameter2,
+        /// Represented diameter coordinate paired with its construction policy.
         evidence: Box<(AlgebraicRootRepresentation, CurveContext)>,
     },
+    /// Enclosure from a completed stage of angular refinement.
     ParameterBracket {
+        /// Source cut whose angular bracket was refined.
         parameter: BezierParameter2,
+        /// Location, refinement depth and policy for resuming the enclosure.
         evidence: Box<BezierAlgebraicCuspSemicircleCachedParameterBracket2>,
     },
     /// The correspondence survives expiry of its weak source handle; the
     /// overlap can replay the certified incidence without an ownership cycle.
     RetainedCusp {
+        /// Inverse image in the parameter map's own chart.
         parameter: CurveParameter2,
+        /// Non-owning angular witness, upgradeable while another owner retains
+        /// it.
         cusp: Weak<BezierAlgebraicCuspSemicircleMappedParameterData2>,
+        /// Policy needed to replay this inverse even if the witness expires.
         policy: CurveContext,
     },
 }
 
+/// Resumable enclosure of one angular cut. A deeper bracket replaces a shallower
+/// one for the same location and retained policy.
 #[derive(Clone, Debug)]
 struct BezierAlgebraicCuspSemicircleCachedParameterBracket2 {
+    /// Distinguishes endpoint brackets from interior refinement.
     location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Number of refinement steps already applied to this bracket.
     refinement_steps: usize,
+    /// Angular bounds from which the next comparison can proceed.
     bracket: BezierAlgebraicCuspSemicircleParameterBracket2,
+    /// Qualification inherited when the bounds are reused.
     policy: CurveContext,
 }
 
+/// Map-local cache of completed facts. Lookups scan the shared entries linearly.
+/// Entries live with the map and have no separate count limit.
 #[derive(Debug, Default)]
 struct BezierAlgebraicCuspSemicircleParameterCache2 {
+    /// Mutex protecting lookup and replacement. Access panics on poisoning.
     entries: Mutex<Vec<BezierAlgebraicCuspSemicircleParameterCacheEntry2>>,
 }
 
@@ -914,19 +975,33 @@ struct BezierAlgebraicCuspSemicircleParameterCache2 {
 /// pair-contact radical instead of flattening it into a primitive element.
 #[derive(Debug)]
 enum BezierAlgebraicCuspSemicircleRationalParameterMapSystem2 {
+    /// One selected frame root and one rational parameter suffice.
     OneField {
+        /// Selected source parameter defining the circle frame.
         cusp_parameter: BezierParameter2,
+        /// Joint equation for correlated contacts, bypassed for independent cuts.
         incidence: BivariatePolynomial,
+        /// Signed projection in the frame's polynomial or normal representation.
         diameter: BezierAlgebraicCuspSemicircleRationalDiameter2,
+        /// Common scale used to compare the projection with a unit coordinate.
         radius_squared_denominator: BivariatePolynomial,
     },
+    /// A pair of retained roots selects the radial frame for a third parameter.
     SelectedRadial {
+        /// Circle pair supplying the center selections and contact frame.
         pair_map: BezierAlgebraicCuspSemicirclePairParameterMap2,
+        /// Sign selecting the retained solution of the pair equation.
         branch: i8,
+        /// Radicand shared by the signed contact expressions.
         discriminant: TrivariatePolynomial,
+        /// Scaled projection onto the selected initial radius.
         diameter: SquareRootExpression<TrivariatePolynomial>,
+        /// Scale normalizing the projection on the three parameter axes.
         radius_squared_denominator: TrivariatePolynomial,
+        /// Circle tangent crossed with the rational tangent on this branch.
         tangent_cross: SquareRootExpression<TrivariatePolynomial>,
+        /// Radius crossed with the rational tangent, used to split changes of
+        /// angular direction.
         angular_tangent: SquareRootExpression<TrivariatePolynomial>,
     },
     /// Arbitrary-depth selected-radial circle whose rational target parameter
@@ -934,26 +1009,35 @@ enum BezierAlgebraicCuspSemicircleRationalParameterMapSystem2 {
     /// incidence uses unit procedural speed, so singular target parameters
     /// remain valid contacts rather than becoming spurious speed roots.
     Recursive {
+        /// Shared tower and target equations used to replay the selected branch.
         system: Arc<BezierRecursiveCircleTargetSystem2>,
     },
     /// Direct homogeneous chord-pair center with two retained positive speed
     /// radicals. Its rank-independent tensor is the sole angular authority;
     /// immutable coefficients are allocation-shared by contacts.
     ChordNormalProjective {
+        /// Shared homogeneous frame and target coefficients for the tensor
+        /// predicates.
         system: Arc<BezierChordNormalDenseMapSystem2>,
     },
     /// Rank-independent Cartesian frame selected under STRICT.  The target
     /// curve parameter remains its own retained algebraic root; angular order
     /// is evaluated from the exact represented contact point on demand.
     Represented {
+        /// Exact center and radial data used to order represented contact points.
         frame: BezierRepresentedSelectedRadialCircleFrame2,
     },
 }
 
+/// Position on the full oriented semicircle. A trim boundary can still be
+/// interior to that semicircle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BezierAlgebraicCuspSemicircleContactLocation2 {
+    /// Strictly between the two ends of the diameter in angular order.
     Interior,
+    /// Initial radius at parameter zero.
     Start,
+    /// Opposite radius at parameter one.
     End,
 }
 
@@ -963,18 +1047,26 @@ pub(crate) enum BezierAlgebraicCuspSemicircleContactLocation2 {
 /// claim, so the common quadratic kernel must still classify every root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BezierCertifiedFiniteChordEndpointIncidence2 {
+    /// Incidence is known at the chord's first endpoint.
     Start,
+    /// Incidence is known at the chord's last endpoint.
     End,
 }
 
+/// One rational parameter visit on the selected half, with point and tangent
+/// evidence for splitting and classifying the contact.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicCuspSemicircleRationalContact2 {
+    /// Exact visit in the rational carrier's chart.
     pub(crate) other_parameter: CurveParameter2,
+    /// Point evidence shared by both incident carriers.
     pub(crate) point: CurvePoint2,
+    /// Sign of the oriented circle tangent crossed with the rational tangent.
     pub(crate) tangent_cross_sign: RealSign,
     /// Exact circle-tangent dot rational-tangent sign when the intersection
     /// kernel already evaluated the corresponding angular predicate.
     pub(crate) tangent_dot_sign: Option<RealSign>,
+    /// Membership relative to the full semicircle's endpoints.
     pub(crate) location: BezierAlgebraicCuspSemicircleContactLocation2,
 }
 
@@ -983,10 +1075,13 @@ pub(crate) struct BezierAlgebraicCuspSemicircleRationalContact2 {
 /// mapped-data allocation.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
+    /// Shared selected parameter, map and contact predicates.
     data: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
 }
 
 impl PartialEq for BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
+    /// Recognize the same contact allocation. Independently selected visits
+    /// require a geometric comparison.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
@@ -997,15 +1092,23 @@ impl PartialEq for BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
 /// no norm polynomial or algebraic subcurve is constructed.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
+    /// Least rational chart parameter in the closed cell.
     other_start: BezierAlgebraicSelectedFiberParameter2,
+    /// Greatest rational chart parameter in the closed cell.
     other_end: BezierAlgebraicSelectedFiberParameter2,
+    /// Lower angular cut, paired with `other_end` for reversed orientation.
     cusp_start: BezierAlgebraicCuspSemicircleParameter2,
+    /// Upper angular cut, paired with `other_start` for reversed orientation.
     cusp_end: BezierAlgebraicCuspSemicircleParameter2,
+    /// Agreement of increasing chart directions on this monotone visit.
     orientation: CurveOverlapOrientation2,
+    /// Selected center equations shared with the other cells of the pair.
     map: BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2,
 }
 
 impl PartialEq for BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
+    /// Compare the stored endpoints, their angular evidence and orientation.
+    /// Cache state and map allocation do not participate.
     fn eq(&self, other: &Self) -> bool {
         self.other_start == other.other_start
             && self.other_end == other.other_end
@@ -1015,6 +1118,7 @@ impl PartialEq for BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
     }
 }
 
+/// Evidence relating a rational visit to the circle's selected frame root.
 #[derive(Clone, Debug, PartialEq)]
 enum BezierAlgebraicCuspSemicircleRationalCorrelation2 {
     /// Use the relation retained by the pair-shared parameter map.
@@ -1023,7 +1127,10 @@ enum BezierAlgebraicCuspSemicircleRationalCorrelation2 {
     /// chord. Preserve its tangent authority without enlarging every mapped
     /// contact with a second optional payload.
     MapWithChordTangent {
+        /// Original chord defining the tangent across the represented line
+        /// conversion.
         chord: BezierAlgebraicChord2,
+        /// Sign of the oriented circle tangent crossed with that chord.
         circle_cross_chord: RealSign,
     },
     /// The other parameter is independently represented, normally an exact
@@ -1031,7 +1138,10 @@ enum BezierAlgebraicCuspSemicircleRationalCorrelation2 {
     Independent,
     /// Use a component-partition relation specific to this parameter, such as
     /// a stationary angular-velocity equation.
-    Relation(Arc<BivariatePolynomial>),
+    Relation(
+        /// Shared equation selecting this cut jointly with the frame parameter.
+        Arc<BivariatePolynomial>,
+    ),
 }
 
 /// One source-parameter boundary of a coincident rational-circle component.
@@ -1039,8 +1149,11 @@ enum BezierAlgebraicCuspSemicircleRationalCorrelation2 {
 /// exact signer interprets the retained correlation.
 #[derive(Clone, Debug)]
 struct BezierAlgebraicCuspSemicircleRationalComponentBoundary2 {
+    /// Candidate boundary in the rational source chart.
     parameter: BezierParameter2,
+    /// Equation or independent evidence used to evaluate this boundary.
     correlation: BezierAlgebraicCuspSemicircleRationalCorrelation2,
+    /// Whether the selected half-plane equation already vanishes at this cut.
     selected_relation: bool,
 }
 
@@ -1049,8 +1162,11 @@ struct BezierAlgebraicCuspSemicircleRationalComponentBoundary2 {
 /// duplicated in every range endpoint.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicCuspSemicircleRationalMapContact2 {
+    /// Source visit retained for angular comparisons and inverse replay.
     other_parameter: CurveParameter2,
+    /// Position relative to the oriented diameter endpoints.
     location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Evidence selecting the source visit with the frame.
     correlation: BezierAlgebraicCuspSemicircleRationalCorrelation2,
 }
 
@@ -1059,31 +1175,59 @@ pub(crate) struct BezierAlgebraicCuspSemicircleRationalMapContact2 {
 /// mapping authority; a cell already owns its closed boundary visits.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum BezierAlgebraicCuspSemicircleRationalIntersections2 {
+    /// Contacts and cells using the ordinary rational parameter map.
     Mapped {
+        /// Isolated source visits outside the published cells.
         contacts: Vec<BezierAlgebraicCuspSemicircleRationalContact2>,
+        /// Closed monotone cells, separated at reversals and selection
+        /// boundaries.
         overlaps: Vec<BezierAlgebraicCuspSemicircleMappedOverlap2>,
     },
+    /// The rational source cuts remain in the selected center field.
     SelectedFiber {
+        /// Isolated visits sharing their selected fiber evidence.
         contacts: Vec<BezierAlgebraicCuspSemicircleSelectedFiberContact2>,
+        /// Monotone intervals carrying both selected chart endpoints.
         overlaps: Vec<BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2>,
     },
+    /// Projection did not separate the incidence. This leaves the intersection
+    /// unresolved.
     DegenerateProjection,
 }
 
+/// Outcome of projecting an equation at a retained root onto the remaining
+/// parameter axis.
 #[derive(Clone, Debug)]
 pub(crate) enum BezierAlgebraicFiberProjection2 {
-    Parameters(Vec<BezierParameter2>),
+    /// Parameters isolated on the requested domain.
+    Parameters(
+        /// Candidate roots still subject to the original branch and domain
+        /// checks.
+        Vec<BezierParameter2>,
+    ),
+    /// The specialized equation vanishes throughout the fiber. Check for a
+    /// component.
     IdenticallyZero,
+    /// Projection failed to isolate a finite list or establish an identity.
     Degenerate,
 }
 
+/// Result of replaying a possible circle component on an analytic parallel.
 #[derive(Debug)]
 enum BezierAlgebraicCuspParallelComponentReplay2 {
-    Resolved(BezierAlgebraicCuspSemicircleParallelIntersections2),
+    /// Replay settled the component classification.
+    Resolved(
+        /// Intersections with their original contact and overlap evidence.
+        BezierAlgebraicCuspSemicircleParallelIntersections2,
+    ),
+    /// An isolated-root solve remains after component analysis.
     IsolatedCandidates {
+        /// Relation used to correlate the projected candidates with the frame.
         incidence: BivariatePolynomial,
+        /// Candidate source visits requiring geometric branch checks.
         parameters: Vec<BezierParameter2>,
     },
+    /// Replay could not distinguish the component from isolated visits.
     Degenerate,
 }
 
@@ -1161,6 +1305,9 @@ struct BezierSelectedParallelNormalRationalTangentCandidate2 {
     expected_radial_dot_sign: RealSign,
 }
 
+/// Candidate and branch equations for a circle meeting a parallel. The squared
+/// projection can contain the conjugate normal, so incidence alone cannot certify
+/// a contact.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleParallelSystem2 {
     /// Squared circle incidence used only for complete candidate projection.
@@ -1182,19 +1329,27 @@ struct BezierAlgebraicCuspSemicircleParallelSystem2 {
     tangent_dot_source: BezierAlgebraicCuspTwoTermExpression2,
 }
 
+/// Shared correspondence from analytic source visits to angular cuts of a
+/// selected semicircle.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleParallelParameterMap2 {
+    /// Immutable frame and parallel equations with a map-local replay cache.
     data: Arc<BezierAlgebraicCuspSemicircleParallelParameterMapData2>,
 }
 
+/// Evidence used to replay a parallel contact in the chart that produced it.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleParallelParameterMapData2 {
     /// Stable exact carrier identity for rejecting mapped point evidence that
     /// was retained across a transform without transforming this correlation.
     semicircle: BezierAlgebraicCuspSemicircle2,
+    /// Analytic parallel whose source parameter selects the contact point.
     parallel: BezierParallel2,
+    /// Angular predicates in the retained circle frame.
     system: BezierAlgebraicCuspSemicircleParallelParameterMapSystem2,
+    /// Construction policy required to reuse this correspondence.
     policy: CurveContext,
+    /// Shared projections, enclosures and weak inverse witnesses.
     parameter_cache: BezierAlgebraicCuspSemicircleParameterCache2,
 }
 
@@ -1205,34 +1360,52 @@ struct BezierAlgebraicCuspSemicircleParallelParameterMapData2 {
 /// Directly represented frames keep the coordinate-based path.
 #[derive(Debug)]
 enum BezierAlgebraicCuspSemicircleParallelParameterMapSystem2 {
+    /// Evaluate the normal expressions jointly with one retained frame root.
     OneField {
+        /// Root selecting the circle frame on its source.
         cusp_parameter: BezierParameter2,
         /// A nondegenerate relation selecting correlated parallel parameters
         /// jointly with the cusp root. Independently authored range endpoints
         /// retain `correlated == false` and never consume it.
         incidence: BivariatePolynomial,
+        /// Diameter projection with the parallel's speed radical left explicit.
         diameter: BezierAlgebraicCuspTwoTermExpression2,
+        /// Scale for comparing the projection with a normalized diameter
+        /// coordinate.
         radius_squared_denominator: BivariatePolynomial,
+        /// Squared source speed whose positive root normalizes the parallel.
         speed_squared: BivariatePolynomial,
     },
+    /// Extend an existing selected circle tower with the parallel target.
     Recursive {
+        /// Shared tower preserving the selected roots and radical dependencies.
         system: Arc<BezierRecursiveCircleTargetSystem2>,
     },
+    /// Evaluate against a frame with represented Cartesian coordinates.
     Represented {
+        /// Frame and parallel equations shared across contact visits.
         system: Arc<BezierRepresentedCircleParallelSystem2>,
     },
 }
 
+/// Origin of the angular evidence associated with a parallel cut.
 #[derive(Clone, Debug)]
 enum BezierAlgebraicCuspSemicircleParallelCorrelation2 {
+    /// The shared incidence equation correlates the source and frame roots.
     Map,
+    /// The source cut is independently specified, as at an authored endpoint.
     Independent,
     /// A clipped component already owns this circle parameter. Reuse its
     /// authority instead of solving a zero incidence polynomial again.
-    Retained(BezierAlgebraicCuspSemicircleParameter2),
+    Retained(
+        /// Existing angular selection at the clipped boundary.
+        BezierAlgebraicCuspSemicircleParameter2,
+    ),
 }
 
 impl PartialEq for BezierAlgebraicCuspSemicircleParallelCorrelation2 {
+    /// Compare correlation kinds and, for clipped cuts, their shared angular
+    /// evidence.
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Map, Self::Map) | (Self::Independent, Self::Independent) => true,
@@ -1242,11 +1415,16 @@ impl PartialEq for BezierAlgebraicCuspSemicircleParallelCorrelation2 {
     }
 }
 
+/// One parameter visit of an analytic parallel on a selected semicircle.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicCuspSemicircleParallelContact2 {
+    /// Cut in the original parallel source chart.
     pub(crate) parallel_parameter: BezierParameter2,
+    /// Oriented circle tangent crossed with the parallel tangent when known.
     pub(crate) tangent_cross_sign: Option<RealSign>,
+    /// Position on the semicircle before any overlap clipping.
     pub(crate) location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Authority to use for angular ordering and replay.
     correlation: BezierAlgebraicCuspSemicircleParallelCorrelation2,
 }
 
@@ -1257,13 +1435,19 @@ pub(crate) struct BezierAlgebraicCuspSemicircleParallelContact2 {
 /// line coordinate is also the analytic carrier parameter.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleRetainedParallelContact2 {
+    /// Original chord solve retaining the contact point and circle selection.
     retained: BezierAlgebraicCuspSemicircleRetainedChordContact2,
+    /// Affine line coordinate expressed in the analytic carrier chart.
     other_parameter: CurveParameter2,
+    /// Sign of the circle tangent dotted with the directed parallel tangent.
     tangent_dot_sign: RealSign,
+    /// Side of the oriented line occupied by the circle when determined.
     circle_side_of_parallel: Option<crate::classify::LineSide>,
 }
 
 impl PartialEq for BezierAlgebraicCuspSemicircleRetainedParallelContact2 {
+    /// Require matching chord and angular evidence, source coordinate and tangent
+    /// classification, including any known side.
     fn eq(&self, other: &Self) -> bool {
         self.retained
             .cusp_parameter
@@ -1277,10 +1461,19 @@ impl PartialEq for BezierAlgebraicCuspSemicircleRetainedParallelContact2 {
     }
 }
 
+/// Chart and equations used to transport cuts across a coincident interval.
 #[derive(Clone, Debug)]
 enum BezierAlgebraicCuspSemicircleMappedOverlapMap2 {
-    Rational(BezierAlgebraicCuspSemicircleRationalParameterMap2),
-    Parallel(BezierAlgebraicCuspSemicircleParallelParameterMap2),
+    /// Invert through a rational curve chart.
+    Rational(
+        /// Rational source paired with the selected circle.
+        BezierAlgebraicCuspSemicircleRationalParameterMap2,
+    ),
+    /// Invert through the source parameter of an analytic parallel.
+    Parallel(
+        /// Parallel map retaining its normal and speed evidence.
+        BezierAlgebraicCuspSemicircleParallelParameterMap2,
+    ),
 }
 
 /// One selected positive-length cusp-circle/mapped-curve overlap.
@@ -1293,15 +1486,23 @@ enum BezierAlgebraicCuspSemicircleMappedOverlapMap2 {
 /// either boundary fragment's traversal bit.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleMappedOverlap2 {
+    /// Closed interval of this visit in the published source chart.
     other_range: CurveParameterRange2,
+    /// Least angular parameter of the retained image.
     cusp_start: BezierAlgebraicCuspSemicircleParameter2,
+    /// Greatest angular parameter of the retained image.
     cusp_end: BezierAlgebraicCuspSemicircleParameter2,
+    /// Whether increasing source parameters follow increasing angular order.
     orientation: CurveOverlapOrientation2,
+    /// Carrier equations shared across the monotone cells of the pair.
     parameter_map: BezierAlgebraicCuspSemicircleMappedOverlapMap2,
+    /// Complement published parameters about one half to enter the map's chart.
     map_reversed: bool,
 }
 
 impl PartialEq for BezierAlgebraicCuspSemicircleMappedOverlap2 {
+    /// Compare interval, endpoint evidence and orientation. The backing map and
+    /// its internal chart direction are outside this comparison.
     fn eq(&self, other: &Self) -> bool {
         self.other_range == other.other_range
             && self.cusp_start.shares_exact_evidence(&other.cusp_start)
@@ -1310,6 +1511,14 @@ impl PartialEq for BezierAlgebraicCuspSemicircleMappedOverlap2 {
     }
 }
 
+/// Recover a rational carrier parameter for a scalar angular cut already checked
+/// against a monotone cell. The normalized diameter coordinate is
+/// `(1 - 2t) / ((1 - t)^2 + t^2)`.
+///
+/// Use the retained frame to evaluate the point or project the corresponding
+/// diameter equation. Select a unique visit in the published range, accounting
+/// for chart reversal. Unresolved predicates and unavailable projections can
+/// leave the inverse undecided.
 fn rational_overlap_parameter_for_exact_cusp(
     map: &BezierAlgebraicCuspSemicircleRationalParameterMap2,
     parameter: &Real,
@@ -1721,20 +1930,32 @@ fn rational_overlap_parameter_for_exact_cusp(
 /// as rational replay, without projecting selected evidence to scalar roots.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum BezierAlgebraicCuspSemicircleParallelIntersections2 {
+    /// The parallel chart supplies ordinary source parameters.
     Mapped {
+        /// Isolated analytic visits with their angular location and correlation.
         contacts: Vec<BezierAlgebraicCuspSemicircleParallelContact2>,
+        /// Monotone circle intervals mapped through the parallel chart.
         overlaps: Vec<BezierAlgebraicCuspSemicircleMappedOverlap2>,
     },
+    /// The analytic solve retained the selected center field.
     SelectedFiber {
+        /// Isolated contacts whose point and parameter share one selected fiber.
         contacts: Vec<BezierAlgebraicCuspSemicircleSelectedFiberContact2>,
+        /// Coincident cells carried by the rational representation of the
+        /// parallel.
         overlaps: Vec<BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2>,
     },
-    RetainedContacts(Vec<BezierAlgebraicCuspSemicircleRetainedParallelContact2>),
+    /// A line-valued parallel used the retained chord solve.
+    RetainedContacts(
+        /// Chord contacts with the corresponding analytic line coordinates.
+        Vec<BezierAlgebraicCuspSemicircleRetainedParallelContact2>,
+    ),
     /// The analytic carrier follows this circle's complete supporting
     /// component on a regular incident parameter cell. No isolated fillet
     /// center exists, and an unbounded overlap chart is intentionally not
     /// materialized merely to report that fact.
     CoincidentCircleComponent,
+    /// The projection could not classify the intersection or exclude a component.
     DegenerateProjection,
 }
 

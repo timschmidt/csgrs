@@ -1115,23 +1115,6 @@ pub(super) fn curve_region_parameters_from_bezier(
     parameters.into_iter().map(CurveParameter2::from).collect()
 }
 
-/// Verify a direct correspondence against the closed target interval.
-/// An outside parameter contradicts the published overlap. An undecided
-/// comparison retains its reason.
-pub(super) fn retain_direct_overlap_parameter(
-    parameter: CurveParameter2,
-    range: &CurveParameterRange2,
-    policy: &CurveContext,
-) -> CurveResult<Classification<CurveParameter2>> {
-    match CurveParameterDomain2::new(range, None).contains_finite_parameter(&parameter, policy)? {
-        Classification::Decided(true) => Ok(Classification::Decided(parameter)),
-        Classification::Decided(false) => Err(CurveError::Topology(
-            "cusp cut had no parameter on its published mapped overlap".into(),
-        )),
-        Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-    }
-}
-
 /// Compare a region cut with both Bézier endpoints in either traversal.
 /// `include_boundaries` applies to both ends. Equal endpoints cannot
 /// define a positive-length overlap and give a degenerate-range error.

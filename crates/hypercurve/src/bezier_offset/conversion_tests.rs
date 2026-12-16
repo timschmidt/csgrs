@@ -5104,6 +5104,8 @@ fn selected_fiber_rational_quarter(
     (circle, quarter)
 }
 
+/// Require one positive-length selected visit of the rational quarter, with no
+/// extra isolated contacts at its boundaries.
 fn selected_fiber_rational_quarter_overlap(
     policy: &CurveContext,
 ) -> (
@@ -5344,6 +5346,31 @@ fn selected_fiber_rational_overlap_replays_certified_policy() {
         check_selected_fiber_rational_overlap(false);
     });
     assert_eq!(outcome.certainty, CurveCertainty::Approximate512Consumed);
+}
+
+/// The diameter projection is injective only on the selected half.
+/// t = −1 and t = 1/3 both project to 3/5. Reject the former before
+/// accepting the quarter's unique interior inverse at u = 1/2.
+#[test]
+fn selected_overlap_rejects_the_opposite_half_before_diameter_inversion() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (_, _, overlap) = selected_fiber_rational_quarter_overlap(&policy);
+        let inverse = |t| {
+            overlap.other_parameter_for_cusp(
+                &BezierAlgebraicCuspSemicircleParameter2::Exact(t),
+                &policy,
+            )
+        };
+        assert!(matches!(
+            inverse(-Real::one()),
+            Err(CurveError::InvalidCurveParameter)
+        ));
+        let interior = crate::tests::decided(inverse(r!(1 / 3)).unwrap());
+        assert_eq!(
+            interior.order_to_real(&r!(1 / 2), &policy).unwrap(),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
+    }
 }
 
 #[test]
@@ -28592,6 +28619,63 @@ fn rank_independent_chord_normal_circle_partitions_rational_overlap() {
     }
 }
 
+/// The parameter v = 4u(1−u) retraces the arc, so u and 1−u visit
+/// the same point on different monotone cells. Invert through both cells
+/// and check the target boundary reused by the intersection clipper.
+fn check_folded_circle_visits<T>(
+    cells: &[T],
+    u: Real,
+    policy: &CurveContext,
+    wrap: impl Fn(&T) -> crate::curve_intersection::CurveCircleOverlap2,
+) {
+    use crate::curve_intersection::CurveCircleOverlap2 as Overlap;
+    let [first, second] = cells else {
+        panic!("the reversal must separate exactly two visits")
+    };
+    let cells = [wrap(first), wrap(second)];
+    let map = |cell: &Overlap, parameter: &CurveParameter2, forward| {
+        let result = match cell {
+            Overlap::Mapped(source) => source.map_parameter(parameter, forward, policy),
+            Overlap::Selected(source) => source.map_parameter(parameter, forward, policy),
+            Overlap::Pair(_) => unreachable!(),
+        }
+        .unwrap();
+        crate::tests::decided(result).unwrap()
+    };
+    let visits = [
+        CurveParameter2::from(u.clone()),
+        CurveParameter2::from(Real::one() - u),
+    ];
+    for (source, target) in [(0, 1), (1, 0)] {
+        let cut = map(&cells[source], &visits[source], false);
+        let inverse = map(&cells[target], &cut, true);
+        assert_eq!(
+            inverse.same_value(&visits[target], policy).unwrap(),
+            Classification::Decided(true),
+            "wrong visit on cell {target}, returned {inverse:?}",
+        );
+        let (circle, other) = cells[target].parameter_ranges();
+        let prefix = CurveParameterRange2::new_validated(circle.start().clone(), cut.clone());
+        let (_, clipped) = crate::tests::decided(
+            cells[target]
+                .clipped_ranges(&prefix, &other, policy)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            clipped.end().same_value(&visits[target], policy).unwrap(),
+            Classification::Decided(true)
+        );
+        let original = map(&cells[source], &cut, true);
+        assert_eq!(
+            original.same_value(&visits[source], policy).unwrap(),
+            Classification::Decided(true)
+        );
+    }
+}
+
+/// A folded quartic in a represented circle frame must support both
+/// inverse visits and the regular cap Booleans after subdivision.
 #[test]
 fn rank_independent_chord_normal_circle_partitions_folded_rational_overlap() {
     let eleven = Real::from(11_i8);
@@ -28685,6 +28769,18 @@ fn rank_independent_chord_normal_circle_partitions_folded_rational_overlap() {
             ) > 0,
             "the folded overlap must use represented component replay: {trace:?}",
         );
+
+        check_folded_circle_visits(&overlaps, r!(1 / 32), &policy, |cell| {
+            crate::curve_intersection::CurveCircleOverlap2::Mapped(cell.clone())
+        });
+
+        // At u=1/4 the folded quarter lies beyond this frame's semicircle.
+        for cell in &overlaps {
+            assert!(matches!(
+                cell.cusp_parameter_for_other(&CurveParameter2::from(r!(1 / 4)), &policy),
+                Err(CurveError::InvalidCurveParameter)
+            ));
+        }
 
         let quarter = r!(1 / 4);
         let Classification::Decided(partial_arc) = folded_quarter
@@ -37308,6 +37404,8 @@ fn rational_circle_tangent_dot_follows_both_traversals() {
     }
 }
 
+/// Keep rational components on a pair-selected frame and distinguish the two
+/// inverse visits of a folded quarter.
 #[test]
 fn pair_radial_circle_retains_rational_circle_components() {
     // x=(1-u^2)/(1+u^2), y=2u/(1+u^2) traverses the first
@@ -37462,6 +37560,9 @@ fn pair_radial_circle_retains_rational_circle_components() {
         assert_eq!(folded.len(), 2);
         assert_eq!(folded[0].orientation(), CurveOverlapOrientation2::Same,);
         assert_eq!(folded[1].orientation(), CurveOverlapOrientation2::Reversed,);
+        check_folded_circle_visits(&folded, r!(1 / 16), &policy, |cell| {
+            crate::curve_intersection::CurveCircleOverlap2::Mapped(cell.clone())
+        });
     }
 }
 
@@ -51420,6 +51521,8 @@ fn recursive_projective_center_projects_complete_nonlinear_fixed_distance() {
     }
 }
 
+/// Keep the selected center through rational component partitioning and
+/// recover each visit when the source retraces the circle.
 #[test]
 fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fiber() {
     let half = r!(1 / 2);
@@ -51659,6 +51762,9 @@ fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fibe
         assert_eq!(folded.len(), 2);
         assert_eq!(folded[0].orientation(), CurveOverlapOrientation2::Same,);
         assert_eq!(folded[1].orientation(), CurveOverlapOrientation2::Reversed,);
+        check_folded_circle_visits(&folded, r!(1 / 4), &policy, |cell| {
+            crate::curve_intersection::CurveCircleOverlap2::Selected(cell.clone())
+        });
         for (overlap, expected_start, expected_end) in [
             (&folded[0], Real::zero(), half.clone()),
             (&folded[1], half.clone(), Real::one()),
