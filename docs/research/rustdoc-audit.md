@@ -46661,6 +46661,90 @@ It includes the parent regression patch, final Rust diff, reader probe,
 compiler inventories, commands and focused results. Full workflow checks
 were waived for this session.
 
+## HyperDRC KiCad rule precedence (16 December 2026)
+
+Reviewed threshold export, deck ownership and CLI delivery at
+`9b1965c53` for P6, P19, P30 and P35–P37. Inputs are defined scalar
+minima and a UTF-8 version-1 rule deck, possibly missing its header.
+The result is a warning deck on a nanometer grid. Project rules can
+override these defaults in either direction.
+
+### Authored review
+
+Read the two implementation files and integration target in full.
+
+- `crates/hyperdrc/src/kicad_dru.rs` maps five minima to six rules.
+  Positive thresholds need a certified sign, range and agreement of the
+  two rounded endpoints. The nearest-grid error is at most half a
+  nanometer, with ties upward. An unresolved sign or a tiny positive
+  minimum cannot silently become an omitted constraint. The unscaled
+  basis precision floor is −256 and canonical endpoint magnitudes
+  have a 4,000,000-bit limit. These bounds allow work and allocation
+  before refusal. Traced the exact rational shortcut in Hyperreal.
+  It can return a point interval even with a set signal. The exporter
+  now polls cancellation on both sides of conversion and retains the
+  work denial as a standard error source. Polling is cooperative.
+- `crates/hyperdrc/src/kicad_dru/merge.rs` scans multiple forms with
+  two quote styles, comments and legacy markers. Literal generated
+  names and marker blocks determine ownership. Dropping a backslash
+  from a project name could remove the rule. The scanner now borrows
+  the raw spelling. The insertion offset follows the version header
+  in original byte coordinates. Reviewed overlapping removals, same-line
+  rules, CRLF, UTF-8 offsets and repeated merges. The scanner has no
+  total work or memory budget and does not validate rule semantics.
+- `crates/hyperdrc/tests/kicad_rule_export.rs` covers exact ties,
+  cached and unresolved values, cancellation and retry, shared denials,
+  oversized numerator and denominator, project priority and CLI files.
+  The [order migration](../MIGRATIONS.md#hyperdrc-kicad-rule-precedence-2026-12-16)
+  replaces two old custom-prefix expectations with equality of the
+  complete retained bytes after checking the entire generated prefix.
+  The older appended layout remains an input fixture.
+
+Traced the affected fields and generated help in
+`crates/hyperdrc/src/cli.rs` and preflight and both writers in
+`crates/hyperdrc/src/app.rs`. These reads are partial. Previously a
+standalone write could erase the merge source before reading it.
+Checked distinct outputs, in-place merging, hard links, Unix symlinks
+and a missing file reached through a linked directory. The check assumes
+stable paths. Absent leaf names compare literally, which can miss aliases
+on case-insensitive filesystems. It does not protect against unrelated
+output paths, concurrent replacement or partial I/O. The locked offline
+graph and record comparison confirm one direct `same-file` 1.0.6 edge
+in `crates/hyperdrc/Cargo.toml` and `Cargo.lock`.
+
+### External reader and checks
+
+The [KiCad 9 PCB Editor manual](https://docs.kicad.org/9.0/en/pcbnew/pcbnew.html)
+specifies reverse rule order. Ran `kicad-cli pcb drc --format json`
+with KiCad 9.0.2 on `crates/hyperdrc/tests/fixtures/rule-export.kicad_pcb`.
+The 0.1 mm track violated the project's 0.25 mm minimum at error severity.
+With appended 0.05 and 0.15 mm defaults, the width result disappeared
+or became a 0.15 mm warning respectively. Both revised merges retained
+the 0.25 mm error on repeated export. Standalone 0.15 mm remained a
+warning. This probe covers one version and one constraint type.
+
+Five new regressions failed on the parent. All 78 focused library tests,
+22 rule export tests, 74 downstream integration tests and three doctests
+passed. Workspace formatting, HyperDRC all-target Clippy, public `docsrs`
+and private docs passed under all HyperDRC features with warnings denied
+where applicable. Inspected rendered pages and CLI help. Full workflow
+checks were waived.
+
+The two modules went from 18/29 to 30/30 documented non-derived items
+normally and from 18/30 to 31/31 with `cfg(test)`. Seven derived members
+are separate. Expanded tests went from 0/4 to 4/4. The integration
+target went from 0/4 to 5/5 named items and 0/14 to 22/22 expanded
+tests. These compiler inventories include hidden and private items.
+Library totals remain 3,579/4,418 normally, 4,000/4,945 in test mode
+and 1,391/2,033 expanded tests.
+
+Local evidence branch `rustdoc-hyperdrc-rule-priority-20261216` at
+`8b2ce1b1038a897393403c005221bdf846ee3549` retains `docs/evidence/2026-12-16-hyperdrc-rule-priority`,
+36 files, 89,088 bytes, manifest digest
+`853c497816fe124d489c9e78d71df93b4b98dd49e20367be98740917e05654a3`. The record contains both
+patches, commands, probes, compiler inventories, results and the
+[1,000-rule comparison](feature-tradeoffs.md#hyperdrc-kicad-rule-precedence-16-december-2026).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

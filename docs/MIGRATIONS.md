@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC KiCad rule precedence (2026-12-16)
+
+Regenerate merged `.kicad_dru` decks with `merge_rules_into_kicad_dru`
+or the two CLI merge paths. The generated block now precedes the
+project rules. KiCad checks later rules first, so a matching project
+constraint wins even when its minimum is lower. Review project exceptions
+and run DRC again. Move any hand edits out of generated blocks and avoid
+the six reserved names. Escaped variants remain user text.
+
+Older merges appended general warnings. On the
+[fixture track](research/rustdoc-audit.md#hyperdrc-kicad-rule-precedence-16-december-2026)
+that could hide a project error or downgrade it to a warning. Tools
+that split off a trailing generated block should locate its markers.
+
+Use a separate `--kicad-dru-output` file for standalone rules. Merge
+input and output may still be the same file. A flagged rational minimum
+now returns `ThresholdFailure::Aborted` even when no numerical refinement
+would be necessary. Clear the request or supply a fresh value before retry.
+
 ## HyperDRC review drawings and companions (2026-12-16)
 
 Nine renderers in unreleased HyperDRC 0.3 now return

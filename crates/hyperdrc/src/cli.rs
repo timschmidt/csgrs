@@ -1034,7 +1034,8 @@ pub struct Cli {
     #[arg(long = "pdf-overlay")]
     pub pdf_overlay: Option<PathBuf>,
 
-    /// Write a generated KiCad custom-rule deck to this path.
+    /// Write a standalone KiCad custom-rule deck. Use a file distinct from
+    /// both merge paths, including any links to those files.
     #[arg(long = "kicad-dru-output")]
     pub kicad_dru_output: Option<PathBuf>,
 
@@ -1042,7 +1043,8 @@ pub struct Cli {
     #[arg(long = "kicad-dru-merge-input")]
     pub kicad_dru_merge_input: Option<PathBuf>,
 
-    /// Write the merged KiCad rules. Requires --kicad-dru-merge-input.
+    /// Insert generated defaults before project rules so project constraints
+    /// win. Requires --kicad-dru-merge-input. In-place merging is allowed.
     #[arg(long = "kicad-dru-merge-output")]
     pub kicad_dru_merge_output: Option<PathBuf>,
 

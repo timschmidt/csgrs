@@ -100,11 +100,35 @@ pub struct RunOutcome {
 /// Input, conversion, validation and output errors can terminate the run.
 /// Artifact writes are sequential and earlier files can survive a later
 /// error. The standard print macros can panic on stream errors.
+///
+/// Use separate paths for independent artifacts. The standalone rule
+/// output is checked against the two merge paths before processing.
+/// The check assumes stable ordinary files and compares absent filenames
+/// literally. The merged deck may replace its own input.
 pub fn run(cli: Cli) -> Result<RunOutcome> {
     let run_started = Instant::now();
     eprintln!("hyperdrc: starting run");
 
     let run_result: Result<Report> = (|| {
+        if let Some(standalone) = &cli.kicad_dru_output {
+            for other in [&cli.kicad_dru_merge_input, &cli.kicad_dru_merge_output]
+                .into_iter()
+                .flatten()
+            {
+                if rule_paths_coincide(standalone, other).with_context(|| {
+                    format!(
+                        "cannot compare --kicad-dru-output {} with {}",
+                        standalone.display(),
+                        other.display()
+                    )
+                })? {
+                    return Err(anyhow!(
+                        "--kicad-dru-output must be distinct from both merge paths ({})",
+                        other.display()
+                    ));
+                }
+            }
+        }
         let config = status_activity("load configuration", || {
             Ok(match &cli.config {
                 Some(path) => config::RuleConfig::load(path)?,
@@ -666,6 +690,37 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
             );
             Err(error)
         }
+    }
+}
+
+/// Check an independent rule export against a merge path before writing.
+/// Compare existing file identities, including hard links. For two missing
+/// files compare literal leaf names in the same directory. Decline dangling
+/// symlinks. This assumes stable paths during the run.
+fn rule_paths_coincide(left: &std::path::Path, right: &std::path::Path) -> std::io::Result<bool> {
+    if left == right {
+        return Ok(true);
+    }
+    let exists = |path: &std::path::Path| {
+        let present = path.try_exists()?;
+        if !present && path.is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "dangling rule path symlink",
+            ));
+        }
+        Ok(present)
+    };
+    match (exists(left)?, exists(right)?) {
+        (true, true) => same_file::is_same_file(left, right),
+        (false, false) if left.file_name() == right.file_name() => {
+            let cwd = std::env::current_dir()?;
+            same_file::is_same_file(
+                cwd.join(left).parent().unwrap_or(&cwd),
+                cwd.join(right).parent().unwrap_or(&cwd),
+            )
+        }
+        _ => Ok(false),
     }
 }
 

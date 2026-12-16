@@ -11,7 +11,7 @@ use hyperreal::Rational;
 
 mod merge;
 
-/// Why a KiCad rule deck could not be rendered without losing a threshold.
+/// Reason rendering or structural replacement could not safely finish.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KicadDruError {
     /// A rule threshold could not be represented at KiCad's numeric boundary.
@@ -22,7 +22,10 @@ pub enum KicadDruError {
         reason: ThresholdFailure,
     },
     /// An enclosing work budget has already denied work.
-    BudgetExceeded(hypersolve::work_budget::BudgetExceeded),
+    BudgetExceeded(
+        /// First recorded denial from the shared work scope.
+        hypersolve::work_budget::BudgetExceeded,
+    ),
     /// The existing rule deck cannot be merged without risking custom content.
     InvalidDeck {
         /// Byte offset of the invalid structure or marker.
@@ -35,7 +38,7 @@ pub enum KicadDruError {
 /// Failure to certify a positive millimeter threshold on KiCad's nanometer grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThresholdFailure {
-    /// Evaluation was aborted; no numeric enclosure is available.
+    /// An abort request was observed, even if a cached or exact value exists.
     Aborted,
     /// Sign, range, or rounding remains unresolved at the refinement floor.
     Uncertified,
@@ -48,6 +51,7 @@ pub enum ThresholdFailure {
 }
 
 impl std::fmt::Display for KicadDruError {
+    /// Include the rule, structural byte offset or exhausted work counter.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Threshold { rule, reason } => {
@@ -74,7 +78,15 @@ impl std::fmt::Display for KicadDruError {
     }
 }
 
-impl std::error::Error for KicadDruError {}
+impl std::error::Error for KicadDruError {
+    /// Expose the shared work denial without parsing its display text.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::BudgetExceeded(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Render a KiCad custom-rule file from the resolved HyperDRC rule thresholds.
 ///
@@ -82,7 +94,11 @@ impl std::error::Error for KicadDruError {}
 /// rounded to the nearest nanometer, with exact halfway cases rounded upward.
 /// The error is at most half a nanometer. Output uses fixed decimal millimeters
 /// with at most six fractional digits. Proven nonpositive minima are omitted.
-/// This subset does not reproduce every HyperDRC check in KiCad.
+/// Each emitted constraint has warning severity. The rules cover copper
+/// clearance, track width, annular width, silk and edge clearance (both
+/// from `clearance`), and hole clearance. The conditions select specific
+/// KiCad object types or layers. Keep the full HyperDRC checks for release.
+/// Use [`merge_rules_into_kicad_dru`] to retain project rule priority.
 ///
 /// # Errors
 ///
@@ -92,7 +108,9 @@ impl std::error::Error for KicadDruError {}
 /// `0, -16, -40, ...` down to `-256`; endpoint numerators and denominators are
 /// limited to 4,000,000 bits. These limits bound this adapter's requests, not
 /// all work inside a single underlying approximation. An already exhausted
-/// shared work budget also prevents output.
+/// shared work budget also prevents output. Each threshold is checked for
+/// cancellation before and after conversion, including exact rational inputs.
+/// This is cooperative polling, with no atomic snapshot of all signals.
 pub fn rules_to_kicad_dru(rules: &EffectiveRules) -> Result<String, KicadDruError> {
     check_budget()?;
     let mut text = String::new();
@@ -158,11 +176,23 @@ pub fn rules_to_kicad_dru(rules: &EffectiveRules) -> Result<String, KicadDruErro
 /// Merge generated HyperDRC rules into a copy of an existing KiCad rule deck.
 ///
 /// Numeric conversion failures are reported as for [`rules_to_kicad_dru`].
-/// Unrelated content is preserved byte for byte. Generated marker blocks and
-/// the six reserved rule names are replaced; legacy HyperDRC semicolon comments
-/// are removed. A missing version header is supplied. Malformed lists, strings,
-/// version headers or generated markers return [`KicadDruError::InvalidDeck`].
-/// This checks merge structure, not the semantics of arbitrary custom rules.
+/// KiCad checks later rules first. The generated block goes before the
+/// retained rules so matching project constraints take priority, even if
+/// they are less restrictive. Custom bytes and relative order are preserved.
+/// Newlines may be inserted at the block boundary. A missing version header
+/// is supplied. The entire contents of generated blocks, the six literal
+/// reserved names and known legacy HyperDRC semicolon comments are replaced.
+/// The reserved names start with `hyperdrc-` and end with `copper-clearance`,
+/// `track-width`, `annular-ring`, `silk-clearance`, `board-edge-clearance`
+/// or `hole-clearance`. Escape spellings do not transfer ownership.
+/// Keep project edits outside the markers.
+///
+/// # Errors
+///
+/// Unbalanced lists, unterminated strings, misplaced version headers or
+/// generated markers and unknown retained semicolon comments return
+/// [`KicadDruError::InvalidDeck`]. This checks structure only. It does
+/// not interpret constraints or validate arbitrary KiCad expressions.
 pub fn merge_rules_into_kicad_dru(
     existing: &str,
     rules: &EffectiveRules,
@@ -173,6 +203,8 @@ pub fn merge_rules_into_kicad_dru(
     Ok(merged)
 }
 
+/// Convert a minimum before appending any rule text. A shared denial has
+/// priority over a local conversion failure. Nonpositive minima add nothing.
 fn push_rule(
     text: &mut String,
     name: &'static str,
@@ -182,12 +214,21 @@ fn push_rule(
     condition: &str,
 ) -> Result<(), KicadDruError> {
     check_budget()?;
-    let mut formatted = format_mm(min_mm);
-    // Recheck cancellation after rounding, using the now-cached coarse
-    // enclosure. Never publish an approximation canceled during conversion.
-    if formatted.is_ok() && min_mm.certified_rational_interval(0).is_none() {
-        formatted = Err(ThresholdFailure::Aborted);
-    }
+    let cancelled = || {
+        min_mm
+            .abort_signal()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+    };
+    let formatted = if cancelled() {
+        Err(ThresholdFailure::Aborted)
+    } else {
+        let result = format_mm(min_mm);
+        if cancelled() {
+            Err(ThresholdFailure::Aborted)
+        } else {
+            result
+        }
+    };
     check_budget()?;
     let Some(formatted) =
         formatted.map_err(|reason| KicadDruError::Threshold { rule: name, reason })?
@@ -201,6 +242,7 @@ fn push_rule(
     Ok(())
 }
 
+/// Propagate a recorded denial. This poll does not charge the enclosing scope.
 fn check_budget() -> Result<(), KicadDruError> {
     match hypersolve::work_budget::exhaustion() {
         Some(error) => Err(KicadDruError::BudgetExceeded(error)),
@@ -208,6 +250,9 @@ fn check_budget() -> Result<(), KicadDruError> {
     }
 }
 
+/// Refine the unscaled basis until both exact endpoints agree on omission
+/// or on a positive in-range nanometer count. Refuse an unresolved boundary
+/// at −256. The endpoint bit limit applies after canonicalization.
 fn format_mm(value: &Scalar) -> Result<Option<String>, ThresholdFailure> {
     let zero = Rational::zero();
     let maximum = Rational::fraction(i64::from(i32::MAX), 1_000_000).expect("nonzero denominator");
@@ -259,22 +304,27 @@ fn format_mm(value: &Scalar) -> Result<Option<String>, ThresholdFailure> {
     }
 }
 
+/// Convert a positive rational millimeter endpoint by adding half a grid
+/// unit and truncating. Reject a result outside unsigned 32-bit storage.
 fn rounded_nanometers(value: &Rational) -> Result<u32, ThresholdFailure> {
     let shifted =
         value * Rational::new(1_000_000) + Rational::fraction(1, 2).expect("nonzero denominator");
     u32::try_from(shifted.trunc()).map_err(|_| ThresholdFailure::OutOfRange)
 }
 
+/// Escape backslashes and double quotes in the fixed one-line conditions.
 fn escape_condition(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+/// Check rule selection, decimal output, ownership and legacy block replacement.
 #[cfg(test)]
 mod tests {
     use crate::config::{RuleConfig, RuleOverrides, effective_rules};
 
     use super::{merge_rules_into_kicad_dru, rules_to_kicad_dru};
 
+    /// Pin the version, units and default copper, annular and hole minima.
     #[test]
     fn kicad_dru_contains_core_constraints_with_mm_units() {
         let rules = effective_rules(&RuleConfig::default(), RuleOverrides::default());
@@ -290,6 +340,7 @@ mod tests {
         assert!(dru.contains("Generated by HyperDRC"));
     }
 
+    /// Round an overridden clearance upward while keeping exact grid minima.
     #[test]
     fn kicad_dru_uses_overridden_thresholds() {
         let rules = effective_rules(
@@ -311,6 +362,7 @@ mod tests {
         assert!(dru.contains("(constraint hole_clearance (min 0.35mm))"));
     }
 
+    /// Replace the reserved width rule once and keep the custom rule.
     #[test]
     fn kicad_dru_merges_generated_rules_without_mutating_custom_rules() {
         let rules = effective_rules(&RuleConfig::default(), RuleOverrides::default());
@@ -326,6 +378,7 @@ mod tests {
         assert!(merged.contains("# END HYPERDRC GENERATED RULES"));
     }
 
+    /// Remove legacy marker contents while preserving the following project rule.
     #[test]
     fn kicad_dru_replaces_previous_generated_block() {
         let rules = effective_rules(&RuleConfig::default(), RuleOverrides::default());
