@@ -6002,6 +6002,28 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#edge-and-chart-diagnostics-15-december-2026",
       "limits": "Endpoint work was denied on selected line images. Chart projection used an unresolved scalar sign. The latter does not establish solver cancellation handling or complete scalar work accounting."
+    },
+    {
+      "id": "projective-patch-incidence",
+      "source_base_revision": "107347538",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Check the entire spatial B\u00e9zier net against the patch plane before the separable bilinear inverse. Reuse the tensor control incidence test and propagate unresolved comparisons.",
+      "source": "../src/geometry.rs",
+      "regressions": [
+        "projective_inverse_requires_spatial_incidence_in_both_directions",
+        "projective_inverse_retries_an_undecided_plane_residual",
+        "projective_inverse_rechecks_the_spatial_plane_after_transform_and_replay"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#projective-patch-incidence-15-december-2026",
+      "limits": "Positive rank-one weights on a parallelogram, rational B\u00e9zier edges and single-span degree-one tensor axes. The plane test alone supplies neither UV containment nor agreement with an authored parameter map."
     }
   ],
   "work_packages": [

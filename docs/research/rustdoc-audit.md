@@ -45265,12 +45265,95 @@ Local evidence branch `rustdoc-hyperbrep-trace-proofs-20261215`
 at `f2026a1a88fcc0d861d9d5a4ed722ca9269321f6` retains 61 files (524,706 bytes).
 Verified digest `5a50f7c63f8a7d82b71facc41ec07e43d3aa6f78f1d28e14e86716b95e37b618`.
 
+## Projective patch incidence (15 December 2026)
+
+On `107347538` the public edge image validator accepted a spatial
+curve that leaves its patch between incident endpoints. The patch
+has a unit square of controls and weights ((1,2),(3,6)). In unit
+coordinates its image is (2u/(1+u), 3v/(1+2v), 0). The quadratic
+edge is (t, 1/2, 2ht(1−t)). Its orthogonal projection is independent
+of h, with inverse chart (t/(2−t), 1/4). The test builds the
+degree-four homogeneous controls for this chart independently.
+For NURBS the coordinates are mapped to [2,5] × [−3,7].
+
+Both traversals agreed with both patches at the endpoints for
+h = 0, 1, −1 and 10⁻¹⁰⁰⁰. The parent accepted all 16 cases.
+The corrected validator admits the four coplanar cases and reports
+`EdgeUseSupportMismatch` on the other twelve. A second regression
+checks an unresolved residual under strict and provisional callers,
+then proves a mismatch on the same curve after sign refinement.
+A third rotates, scales and translates the records before JSON
+replay and checks the geometry in a fresh builder. The bare records
+in that test do not carry a face validation certificate.
+
+### Proof and review scope
+
+For a rational Bézier with positive weights the plane residual
+has a nonzero denominator and a Bernstein numerator whose
+coefficients are the weighted control residuals. Linear independence
+forces every coefficient to vanish for incidence on any nonempty
+open interval. A failed comparison propagates. The inverse still
+requires a nondegenerate parallelogram, separable nonconstant
+weights and admissible combined weights. Parameter agreement and
+containment of the retained UV image remain separate obligations.
+
+Reviewed `crates/hyperbrep/src/geometry.rs` at the homogeneous
+control type and aliases, homogeneous accessors, surface kinds
+and exact data through `SurfaceBounds`, then `Surface` through
+`Surface::from_exact_data` and its transform implementation.
+Checked all nine families against construction, domain checks,
+bounds, evaluation, partials, iso curves, splitting and native
+reconstruction. Inspected the projection and inverse callers in
+topology and Boolean assembly. Continued through the angle,
+frame, transform and projection helpers from `angle_domain` to
+`lift_curve_from_plane_frame` and the control, arc, bounds,
+derivative and knot algorithms from `points_equal` through
+`nurbs_from_homogeneous`. A revolution bounds the swept profile
+box. Bézier splits restore unit charts while NURBS splits preserve
+the knot subintervals. Only successful carrier bounds are cached.
+
+Reviewed `crates/hyperbrep/tests/tensor_image_validation.rs`
+including the existing chart escape, traversal and speed checks.
+The explicit-direction fixture shares the original staging path.
+All three projective regressions failed against the parent library.
+
+### Inventory and checks
+
+HyperBREP all-feature private and hidden Rustdoc JSON reports
+3,946/4,958 documented library items and 4,056/5,104 with test
+configuration. The library increased from 3,744/4,957, including
+one newly documented helper. The geometry file has 526/730.
+Across both configurations 264/264 distinct items in the checked
+ranges have documentation, including ten tuple fields. Removing
+each entry’s documentation in the inventory reduced the count.
+The counts omit automatically derived trait methods, imports, impl
+containers and associated types. Expanded declarations verified
+three unit tests, six proof or evaluation helpers and all 24
+integration declarations, including 13 tests. Checked 15 rendered
+passages. The file as a whole remains under review.
+
+Passed 418 library tests, 217 integration tests across 23 targets,
+24 default-feature tests, six doctests and 30 downstream STEP tests.
+The kernel benchmark, workspace formatting, all-feature library
+and test Clippy with warnings denied and stable all-feature public
+and private and default private Rustdoc passed. The 13 tensor-image
+tests also passed after the final fixture comment edits. Verbose
+Cargo included dependency warnings. The owner waived the full
+workflow suite. The [completed workload comparison](feature-tradeoffs.md#hyperbrep-projective-patch-incidence-15-december-2026)
+reports the additional predicate cost and size growth.
+
+Local evidence branch `rustdoc-hyperbrep-patch-incidence-20261215`
+at `5231154cf106ea216626daf545707223358a7b74` retains 63 files (321,516 bytes).
+Verified digest `898fd9583eadb9aac5c31893813359c2681e4ded444cfb7814f5e885b8208192`.
+
 ## Next work
 
 Continue the HyperBREP construction and geometry review.
-Continue from `Surface` and its private carrier records in
-`crates/hyperbrep/src/geometry.rs`. Check the mapping from each
-surface kind to its domain, cached bounds and chart preconditions.
+Continue with the curve and surface intersection dispatch in
+`crates/hyperbrep/src/geometry.rs`. Check whether planar-view
+fallback in `geometry/curve_curve.rs` drops a failed similarity
+or source transform, particularly a resource refusal. Reproduce
+any missing diagnostic before changing the fallback.
 Trace chart availability through atlas results and mixed components
 before claiming both operand images are usable for trimming.
 Check coverage of profiles without a certified injective

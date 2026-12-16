@@ -1,17 +1,18 @@
 //! Whole-image validation of generated tensor-image edges against their
 //! retained tensor pcurves, through replay and affine transport.
 //!
-//! The generated curves are the branches of the perpendicular cylinder pair
-//! x^2 + y^2 = 1, y^2 + z^2 = 2 on an exact rational patch of the second.
+//! Generated branches come from the perpendicular cylinders x² + y² = 1
+//! and y² + z² = 2. Authored graphs exercise trims, knot charts and
+//! spatial incidence on weighted patches independent of those cylinders.
 
 use hyperbrep::*;
 
-/// Exact rational coordinate or weight for the circular section, with nonzero denominator.
+/// Form an exact chart coordinate or weight with a nonzero integer denominator.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
-/// Lift a control point of the yz arc to the chosen x section of the patch.
+/// Build a spatial control in the same Cartesian frame as the patch.
 fn p(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
@@ -281,14 +282,6 @@ fn graph_agreement(
     range: ParameterRange,
     correspondence: ParameterCorrespondence,
 ) -> Result<(), BuildError> {
-    let mut model = ModelBuilder::new();
-    let a = model
-        .vertex(curve.point_at(range.start()).unwrap())
-        .unwrap();
-    let b = model.vertex(curve.point_at(range.end()).unwrap()).unwrap();
-    let c = model.curve(curve.clone()).unwrap();
-    let edge = model.edge(&a, &b, &c, range).unwrap();
-    let support = model.surface(surface.clone()).unwrap();
     let direction = if uv
         .parameter_endpoints()
         .0
@@ -300,6 +293,26 @@ fn graph_agreement(
     } else {
         Direction::Reversed
     };
+    directed_graph_agreement(surface, curve, uv, range, direction, correspondence)
+}
+
+/// Stage the edge independently of its pcurve and check the requested traversal.
+fn directed_graph_agreement(
+    surface: &Surface,
+    curve: &Curve3,
+    uv: hypercurve::Curve2,
+    range: ParameterRange,
+    direction: Direction,
+    correspondence: ParameterCorrespondence,
+) -> Result<(), BuildError> {
+    let mut model = ModelBuilder::new();
+    let a = model
+        .vertex(curve.point_at(range.start()).unwrap())
+        .unwrap();
+    let b = model.vertex(curve.point_at(range.end()).unwrap()).unwrap();
+    let c = model.curve(curve.clone()).unwrap();
+    let edge = model.edge(&a, &b, &c, range).unwrap();
+    let support = model.surface(surface.clone()).unwrap();
     let uv = model.pcurve(Pcurve::new(uv)).unwrap();
     model.validate_edge_image(&edge, direction, &uv, correspondence, &support)
 }
@@ -610,6 +623,176 @@ fn line_on_tensor_requires_affine_speed_across_knot_spans() {
         if valid {
             result.unwrap();
             validate(q(1, 8), q(7, 8)).unwrap();
+        } else {
+            assert_eq!(result, Err(BuildError::EdgeUseSupportMismatch));
+        }
+    }
+}
+
+/// A rank-one weight matrix maps unit coordinates to (2u/(1+u), 3v/(1+2v)).
+/// The spatial projection (t, 1/2) therefore has u=t/(2-t), v=1/4.
+/// Elevate its homogeneous line to degree four to match the product of the
+/// two quadratic inverse denominators. Apply the native chart’s scale and offset last.
+fn projective_section(spline: bool) -> (Surface, hypercurve::Curve2) {
+    let controls = [0, 1]
+        .map(|v| [0, 1].map(|u| p(u.into(), v.into(), 0.into())).to_vec())
+        .to_vec();
+    let weights = vec![vec![1.into(), 2.into()], vec![3.into(), 6.into()]];
+    let surface = if spline {
+        Surface::nurbs(
+            1,
+            1,
+            controls,
+            weights,
+            vec![2.into(), 2.into(), 5.into(), 5.into()],
+            vec![(-3).into(), (-3).into(), 7.into(), 7.into()],
+        )
+    } else {
+        Surface::rational_bezier(controls, weights)
+    }
+    .unwrap();
+    let points = (0..=4)
+        .map(|i| {
+            let u = q(i, 8 - i);
+            if spline {
+                hypercurve::Point2::new(Real::from(2) + Real::from(3) * u, q(-1, 2))
+            } else {
+                hypercurve::Point2::new(u, q(1, 4))
+            }
+        })
+        .collect();
+    let uv =
+        hypercurve::RationalBezier2::try_new(points, (0..=4).map(|i| Real::from(8 - i)).collect())
+            .unwrap();
+    (surface, uv.into())
+}
+
+/// Lift the middle control away from the plane while keeping both ends and
+/// the entire orthogonal projection fixed. The normal residual is 2h t(1-t).
+fn lifted_section(height: Real) -> Curve3 {
+    Curve3::rational_bezier(
+        vec![
+            p(0.into(), q(1, 2), 0.into()),
+            p(q(1, 2), q(1, 2), height),
+            p(1.into(), q(1, 2), 0.into()),
+        ],
+        vec![Real::one(); 3],
+    )
+    .unwrap()
+}
+
+/// Every height gives the same projected UV controls. Only the planar edge
+/// agrees with the surface in space.
+#[test]
+fn projective_inverse_requires_spatial_incidence_in_both_directions() {
+    for spline in [false, true] {
+        let (surface, uv) = projective_section(spline);
+        for (path, direction, map) in [
+            (
+                uv.clone(),
+                Direction::Forward,
+                ParameterCorrespondence::identity(),
+            ),
+            (
+                uv.reversed().unwrap(),
+                Direction::Reversed,
+                ParameterCorrespondence::affine((-1).into(), 1.into()).unwrap(),
+            ),
+        ] {
+            let check = |height| {
+                let curve = lifted_section(height);
+                directed_graph_agreement(
+                    &surface,
+                    &curve,
+                    path.clone(),
+                    curve.domain().clone(),
+                    direction,
+                    map.clone(),
+                )
+            };
+            check(Real::zero()).unwrap();
+            for h in [Real::one(), -Real::one(), "1e-1000".parse().unwrap()] {
+                assert_eq!(
+                    check(h),
+                    Err(BuildError::EdgeUseSupportMismatch),
+                    "{spline:?} {direction:?}"
+                );
+            }
+        }
+    }
+}
+
+/// An undecided control height must not certify a projection or prove
+/// disagreement. Reusing the same curve after refinement proves exclusion.
+#[test]
+fn projective_inverse_retries_an_undecided_plane_residual() {
+    let tiny: Real = "1e-2000".parse().unwrap();
+    let height = (Real::pi() + &tiny + &tiny).exp().unwrap() - (Real::pi() + tiny).exp().unwrap();
+    let curve = lifted_section(height.clone());
+    let (surface, uv) = projective_section(true);
+    let check = || {
+        graph_agreement(
+            &surface,
+            &curve,
+            uv.clone(),
+            curve.domain().clone(),
+            ParameterCorrespondence::identity(),
+        )
+    };
+    assert!(matches!(
+        check(),
+        Err(BuildError::Geometry(
+            GeometryError::PredicateUnresolved { .. }
+        ))
+    ));
+    assert!(matches!(
+        hypercurve::provisional(check).into_unverified(),
+        Err(BuildError::Geometry(
+            GeometryError::PredicateUnresolved { .. }
+        ))
+    ));
+    assert_eq!(
+        height.refine_sign_until(-8192),
+        Some(hyperreal::RealSign::Positive)
+    );
+    assert_eq!(check(), Err(BuildError::EdgeUseSupportMismatch));
+}
+
+/// Rotate the plane and its normal together. The serialized records have
+/// no edge-use certificate, so a new builder must decide incidence again.
+#[test]
+fn projective_inverse_rechecks_the_spatial_plane_after_transform_and_replay() {
+    let (surface, uv) = projective_section(true);
+    let mut builder = ModelBuilder::new();
+    builder.surface(surface).unwrap();
+    builder.pcurve(Pcurve::new(uv)).unwrap();
+    for height in [Real::zero(), Real::one()] {
+        builder.curve(lifted_section(height)).unwrap();
+    }
+    let map = Matrix4::from_row_major(
+        [3, 0, -4, 7, 0, 5, 0, -2, 4, 0, 3, 11, 0, 0, 0, 1].map(Real::from),
+    );
+    let model = builder.finish().unwrap().transformed(&map).unwrap();
+    let json = model.to_json().unwrap();
+    let cold = RawModel::from_json(&json, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(cold.to_json().unwrap(), json);
+    let patch = cold.surfaces().next().unwrap().geometry();
+    let chart = cold.pcurves().next().unwrap().geometry().curve();
+    assert_eq!(cold.curves().len(), 2);
+    for (index, record) in cold.curves().enumerate() {
+        let curve = record.geometry();
+        let result = graph_agreement(
+            patch,
+            curve,
+            chart.clone(),
+            curve.domain().clone(),
+            ParameterCorrespondence::identity(),
+        );
+        if index == 0 {
+            result.unwrap();
         } else {
             assert_eq!(result, Err(BuildError::EdgeUseSupportMismatch));
         }

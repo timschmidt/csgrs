@@ -452,6 +452,15 @@ interior. See the [finite qualification](https://github.com/timschmidt/csgrs-evi
 
 ## Surface carriers
 
+For [inverse charts on planar bilinear patches](../../../docs/research/rustdoc-audit.md#projective-patch-incidence-15-december-2026),
+a spatial rational Bézier must lie in the plane of the patch.
+Every spatial control must pass that exact test before projection.
+The fractional-linear inverse requires a parallelogram of controls
+and nonconstant positive rank-one weights. It preserves the native
+chart for a single degree-one NURBS span in each direction.
+Correspondence and containment of the retained UV trace are separate
+checks. An unresolved plane test remains an explicit predicate error.
+
 With `interval-ranges`, positive-weight native rational Bézier tensors also
 admit source-bound coordinate and both-UV-partial enclosure attempts over
 finite dyadic parameter boxes. The retained C1 certificate can project to a

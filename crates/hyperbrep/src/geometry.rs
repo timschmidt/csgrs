@@ -511,15 +511,22 @@ struct EllipseArc3 {
     direction: i8,
 }
 
+/// Weighted spatial coordinates or their derivatives before quotient projection.
 #[derive(Clone, Debug)]
 struct HomogeneousPoint3 {
+    /// First spatial numerator or its derivative.
     x: Real,
+    /// Second spatial numerator or its derivative.
     y: Real,
+    /// Third spatial numerator or its derivative.
     z: Real,
+    /// Shared denominator or its derivative, which can vanish even at regular points.
     w: Real,
 }
 
+/// Spatial rows paired with their same-shaped weight grid after projection.
 type AffineControlGrid = (Vec<Vec<Point3>>, Vec<Vec<Real>>);
+/// Left controls and knots followed by right controls and knots, with a shared split point.
 type HomogeneousNurbsSplit = (
     Vec<HomogeneousPoint3>,
     Vec<Real>,
@@ -1894,6 +1901,7 @@ impl Curve3 {
 }
 
 impl RationalBezier3 {
+    /// Weight the authored curve controls once, preserving their order for evaluation and subdivision.
     fn homogeneous_controls(&self) -> &[HomogeneousPoint3] {
         self.homogeneous_controls
             .get_or_init(|| weighted_controls(&self.control_points, &self.weights))
@@ -1901,6 +1909,7 @@ impl RationalBezier3 {
 }
 
 impl NurbsCurve3 {
+    /// Weight the authored curve controls once, preserving their order for evaluation and subdivision.
     fn homogeneous_controls(&self) -> &[HomogeneousPoint3] {
         self.homogeneous_controls
             .get_or_init(|| weighted_controls(&self.control_points, &self.weights))
@@ -1950,6 +1959,7 @@ impl NurbsSurface {
 }
 
 impl HomogeneousPoint3 {
+    /// Multiply each spatial component by the supplied weight and retain that weight.
     fn from_affine(point: &Point3, weight: &Real) -> Self {
         Self {
             x: &point.x * weight,
@@ -1959,6 +1969,7 @@ impl HomogeneousPoint3 {
         }
     }
 
+    /// Interpolate all four components before division, as required by rational subdivision.
     fn lerp(&self, other: &Self, parameter: &Real) -> Self {
         let one_minus = Real::one() - parameter;
         Self {
@@ -1969,6 +1980,7 @@ impl HomogeneousPoint3 {
         }
     }
 
+    /// Divide the spatial numerators by the common weight. Failed scalar division propagates.
     fn project(&self) -> GeometryResult<Point3> {
         Ok(Point3::new(
             (&self.x / &self.w).map_err(GeometryError::Numeric)?,
@@ -2010,61 +2022,110 @@ pub enum SurfaceIsoAxis {
     V,
 }
 
+/// Owned defining data for reconstruction, geometric comparisons and native exchange.
+/// The variants omit cached bounds and homogeneous grids. Replay validates the
+/// coefficients and rebuilds each domain through the corresponding constructor.
 #[derive(Clone, Debug)]
 pub(crate) enum SurfaceExactData {
+    /// An unbounded affine chart whose two tangent vectors need only be independent.
     Plane {
+        /// Image of the chart origin.
         origin: Point3,
+        /// Spatial displacement for a unit increase of the first coordinate.
         u: Vector3,
+        /// Spatial displacement for a unit increase of the second coordinate.
         v: Vector3,
     },
+    /// A positive-radius circle swept along the frame axis.
     Cylinder {
+        /// Axis point at zero axial coordinate.
         origin: Point3,
+        /// Unit radial direction at zero longitude.
         x: Vector3,
+        /// Unit radial direction at a positive quarter turn.
         y: Vector3,
+        /// Unit axial direction completing the right-handed frame.
         axis: Vector3,
+        /// Positive perpendicular distance to the cylinder axis.
         radius: Real,
     },
+    /// Longitude and latitude on a sphere with a fixed prime meridian.
     Sphere {
+        /// Center shared by all great circles.
         center: Point3,
+        /// Unit radial direction at zero longitude.
         x: Vector3,
+        /// Unit radial direction at a positive quarter turn.
         y: Vector3,
+        /// Unit axial direction completing the right-handed frame.
         axis: Vector3,
+        /// Positive distance from the center to every point.
         radius: Real,
     },
+    /// One nappe with the apex included at slant distance zero.
     Cone {
+        /// Common image of all angles at zero slant distance.
         apex: Point3,
+        /// Unit radial direction at zero longitude.
         x: Vector3,
+        /// Unit radial direction at a positive quarter turn.
         y: Vector3,
+        /// Unit axial direction completing the right-handed frame.
         axis: Vector3,
+        /// Angle in radians from the positive axis to a ruling, strictly between 0 and π/2.
         semi_angle: Real,
     },
+    /// A ring torus with independent major and tube angles.
     Torus {
+        /// Center of the circle traced by the tube centers.
         center: Point3,
+        /// Unit radial direction at zero longitude.
         x: Vector3,
+        /// Unit radial direction at a positive quarter turn.
         y: Vector3,
+        /// Unit axial direction completing the right-handed frame.
         axis: Vector3,
+        /// Distance from the axis to the tube center, strictly greater than the tube radius.
         major_radius: Real,
+        /// Positive radius of each circular tube section.
         minor_radius: Real,
     },
+    /// A finite curve translated by every real multiple of one nonzero vector.
     Extrusion {
+        /// Spatial directrix at v = 0, with its u domain.
         profile: Box<Curve3ExactData>,
+        /// Translation per unit v, retaining the authored length.
         direction: Vector3,
     },
+    /// A complete turn of a finite profile about an oriented unit axis.
     Revolution {
+        /// Spatial meridian at u = 0, with its v domain.
         profile: Box<Curve3ExactData>,
+        /// Fixed point on the axis used as the rotation center.
         axis_origin: Point3,
+        /// Unit vector defining positive rotation by the right-hand rule.
         axis: Vector3,
     },
+    /// A positive-weight tensor in Bernstein form on the unit square.
     RationalBezier {
+        /// Affine control grid in v rows of increasing u index.
         control_points: Vec<Vec<Point3>>,
+        /// Positive homogeneous factors indexed exactly like the control grid.
         weights: Vec<Vec<Real>>,
     },
+    /// A clamped rational tensor with independent native knot domains.
     Nurbs {
+        /// Degree of the spline along each row.
         u_degree: usize,
+        /// Degree of the spline along each column.
         v_degree: usize,
+        /// Affine control grid in v rows of increasing u index.
         control_points: Vec<Vec<Point3>>,
+        /// Positive homogeneous factors indexed exactly like the control grid.
         weights: Vec<Vec<Real>>,
+        /// Full clamped knot vector for the row basis, with multiplicities.
         u_knots: Vec<Real>,
+        /// Full clamped knot vector for the column basis, with multiplicities.
         v_knots: Vec<Real>,
     },
 }
@@ -2075,7 +2136,10 @@ pub enum SurfaceBounds {
     /// The surface is unbounded in model space.
     Unbounded,
     /// The entire surface lies inside this exact axis-aligned box.
-    Bounded(Box<Aabb>),
+    Bounded(
+        /// Conservative enclosure in world axes. Individual extrema may be unattained.
+        Box<Aabb>,
+    ),
 }
 
 /// Canonical domain of one surface parameter axis.
@@ -3199,82 +3263,156 @@ impl SurfacePartials {
 /// Immutable exact parametric surface.
 #[derive(Clone, Debug)]
 pub struct Surface {
+    /// Clones share immutable coefficients, the native chart and successful bounds.
     data: Arc<SurfaceData>,
 }
 
+/// One validated carrier and the derived data whose lifetime matches its coefficients.
 #[derive(Debug)]
 struct SurfaceData {
+    /// Spatial definition used to evaluate the chart and compute derivatives.
     geometry: SurfaceGeometry,
+    /// Admissible parameters before any face-local trimming.
     domain: SurfaceDomain,
+    /// First successful full-carrier enclosure or unbounded classification.
     bounds: OnceLock<SurfaceBounds>,
 }
 
+/// Native surface definitions used for family-specific evaluation and intersection.
 #[derive(Debug)]
 enum SurfaceGeometry {
-    Plane(PlaneSurface),
-    Cylinder(CylinderSurface),
-    Sphere(SphereSurface),
-    Cone(ConeSurface),
-    Torus(TorusSurface),
-    Extrusion(ExtrusionSurface),
-    Revolution(RevolutionSurface),
-    RationalBezier(RationalBezierSurface),
-    Nurbs(NurbsSurface),
+    /// An unbounded affine chart whose two tangent vectors need only be independent.
+    Plane(
+        /// Authored origin and oblique coordinate basis.
+        PlaneSurface,
+    ),
+    /// A positive-radius circle swept along the frame axis.
+    Cylinder(
+        /// Axial reference, angular frame and section radius.
+        CylinderSurface,
+    ),
+    /// Longitude and latitude on a sphere with a fixed prime meridian.
+    Sphere(
+        /// Center, pole orientation, equatorial frame and radius.
+        SphereSurface,
+    ),
+    /// One nappe with the apex included at slant distance zero.
+    Cone(
+        /// Vertex, generator angle and frame for the positive nappe.
+        ConeSurface,
+    ),
+    /// A ring torus with independent major and tube angles.
+    Torus(
+        /// Tube and center-circle radii in their shared axial frame.
+        TorusSurface,
+    ),
+    /// A finite curve translated by every real multiple of one nonzero vector.
+    Extrusion(
+        /// Directrix and translation per unit parameter.
+        ExtrusionSurface,
+    ),
+    /// A complete turn of a finite profile about an oriented unit axis.
+    Revolution(
+        /// Profile and oriented rotation line.
+        RevolutionSurface,
+    ),
+    /// A positive-weight tensor in Bernstein form on the unit square.
+    RationalBezier(
+        /// Bernstein net and lazily weighted rows.
+        RationalBezierSurface,
+    ),
+    /// A clamped rational tensor with independent native knot domains.
+    Nurbs(
+        /// Spline net, both knot bases and lazily weighted rows.
+        NurbsSurface,
+    ),
 }
 
+/// Affine chart `origin + u*s + v*t` with independent, possibly skew or scaled directions.
 #[derive(Debug)]
 struct PlaneSurface {
+    /// Image of the chart origin.
     origin: Point3,
+    /// Spatial displacement for a unit increase of the first coordinate.
     u: Vector3,
+    /// Spatial displacement for a unit increase of the second coordinate.
     v: Vector3,
 }
 
+/// Right-handed unit basis certified by lengths, pairwise orthogonality and a positive triple product.
 #[derive(Debug)]
 struct OrthonormalFrame3 {
+    /// Unit radial direction at zero longitude.
     x: Vector3,
+    /// Unit radial direction at a positive quarter turn.
     y: Vector3,
+    /// Unit symmetry axis equal to x crossed with y.
     z: Vector3,
 }
 
+/// Angular sections translated along the axis by the signed v coordinate.
 #[derive(Debug)]
 struct CylinderSurface {
+    /// Axis point at zero axial coordinate.
     origin: Point3,
+    /// The x and y axes span a circular section. The z axis gives increasing height.
     frame: OrthonormalFrame3,
+    /// Positive perpendicular distance to the cylinder axis.
     radius: Real,
 }
 
+/// Longitude about the frame axis and latitude measured from its equatorial plane.
 #[derive(Debug)]
 struct SphereSurface {
+    /// Center shared by all great circles.
     center: Point3,
+    /// The z axis points north. The x axis fixes zero longitude on the equator.
     frame: OrthonormalFrame3,
+    /// Positive distance from the center to every point.
     radius: Real,
 }
 
+/// Apex and unit generators of a right circular cone, parameterized by slant distance.
 #[derive(Debug)]
 struct ConeSurface {
+    /// Common image of all angles at zero slant distance.
     apex: Point3,
+    /// The z axis selects the nappe. The x axis fixes the first ruling plane.
     frame: OrthonormalFrame3,
+    /// Angle in radians from the positive axis to a ruling, strictly between 0 and π/2.
     semi_angle: Real,
 }
 
+/// Ring swept by a circle centered at the major radius in each meridian plane.
 #[derive(Debug)]
 struct TorusSurface {
+    /// Center of the circle traced by the tube centers.
     center: Point3,
+    /// The z axis orients the ring. Positive tube angle moves the outer equator toward z.
     frame: OrthonormalFrame3,
+    /// Distance from the axis to the tube center, strictly greater than the tube radius.
     major_radius: Real,
+    /// Positive radius of each circular tube section.
     minor_radius: Real,
 }
 
+/// Ruled surface whose v displacement is independent of the profile parameter.
 #[derive(Debug)]
 struct ExtrusionSurface {
+    /// Spatial directrix at v = 0, with its u domain.
     profile: Curve3,
+    /// Translation per unit v, retaining the authored length.
     direction: Vector3,
 }
 
+/// Rotational sweep retaining the original profile chart, including any axis contacts.
 #[derive(Debug)]
 struct RevolutionSurface {
+    /// Spatial meridian at u = 0, with its v domain.
     profile: Curve3,
+    /// Fixed point on the axis used as the rotation center.
     axis_origin: Point3,
+    /// Unit vector defining positive rotation by the right-hand rule.
     axis: Vector3,
 }
 
@@ -3310,6 +3448,9 @@ struct NurbsSurface {
 
 impl Surface {
     /// Constructs an unbounded exact plane with an authored parameter frame.
+    /// The image is `origin + s*u + t*v`. Scaling or skewing the independent
+    /// directions changes the chart. A dependent basis gives `DegeneratePlaneBasis`.
+    /// A comparison that cannot prove independence or dependence remains unresolved.
     pub fn plane(origin: Point3, u: Vector3, v: Vector3) -> GeometryResult<Self> {
         crate::context::strict(|| {
             let normal_norm = u.cross(&v).norm_squared();
@@ -3333,6 +3474,10 @@ impl Surface {
     }
 
     /// Constructs a circular cylinder with periodic angle `u` and axial `v`.
+    /// Supply a right-handed orthonormal triple `(x, y, axis)` and positive
+    /// radius. Height is signed distance from the cross section through `origin`.
+    /// At zero angle the radial direction is x. Positive angles turn toward y.
+    /// Frame, radius and undecided predicate errors propagate.
     pub fn cylinder(
         origin: Point3,
         x: Vector3,
@@ -3355,6 +3500,10 @@ impl Surface {
     }
 
     /// Constructs a sphere with longitude `u` and latitude `v`.
+    /// The frame must be right-handed and orthonormal and the radius positive.
+    /// Latitude spans `[-π/2, π/2]`. Both poles belong to the surface and are
+    /// singular for chart normals. Every real longitude lift is admissible.
+    /// Undecided frame and radius checks remain explicit errors.
     pub fn sphere(
         center: Point3,
         x: Vector3,
@@ -3387,6 +3536,9 @@ impl Surface {
     /// The exact parameterization is
     /// `apex + v*(sin(semi_angle)*(x*cos(u) + y*sin(u)) + cos(semi_angle)*axis)`.
     /// The apex at `v=0` is a parameter singularity.
+    /// The frame must be right-handed and orthonormal. The half-angle in
+    /// radians must lie strictly between zero and π/2. Unresolved predicates
+    /// propagate independently of frame and angle violations.
     pub fn cone(
         apex: Point3,
         x: Vector3,
@@ -3427,6 +3579,10 @@ impl Surface {
     }
 
     /// Constructs a non-self-intersecting ring torus.
+    /// The right-handed orthonormal frame fixes both periodic angles. Angle u
+    /// turns from x toward y about the axis. Angle v starts at the outer
+    /// equator and turns toward the positive axis. Require
+    /// `major_radius > minor_radius > 0`. Undecided comparisons propagate.
     pub fn torus(
         center: Point3,
         x: Vector3,
@@ -3505,6 +3661,9 @@ impl Surface {
     ///
     /// `u` is the periodic revolution angle and `v` is the profile parameter.
     /// Profile points on the axis remain explicit parameter singularities.
+    /// The axis is checked for unit length and kept as supplied. Failure to
+    /// decide its length remains distinct from `InvalidRevolutionAxis`.
+    /// Construction alone gives no global injectivity or regularity guarantee.
     pub fn revolution(profile: Curve3, axis_origin: Point3, axis: Vector3) -> GeometryResult<Self> {
         crate::context::strict(|| {
             if decided_order(compare_reals(
@@ -3534,6 +3693,9 @@ impl Surface {
     ///
     /// The outer vectors are rows in increasing `v`; each row contains control
     /// points in increasing `u`. Both axes must contain at least two controls.
+    /// Supply a rectangular net and a weight of proved positive sign per
+    /// control. Invalid shapes, nonpositive weights and undecided comparisons
+    /// fail separately. A valid patch may fold or have singular points.
     pub fn rational_bezier(
         control_points: Vec<Vec<Point3>>,
         weights: Vec<Vec<Real>>,
@@ -3560,6 +3722,12 @@ impl Surface {
     ///
     /// The outer vectors are rows in increasing `v`; each row contains control
     /// points in increasing `u`. Knot vectors are clamped and nondecreasing.
+    /// The rectangular weight grid must match and be strictly positive. For
+    /// each axis with n controls, require `0 < degree < n` and `n + degree + 1`
+    /// knots. Endpoint multiplicities equal degree plus one and interior
+    /// multiplicities are at most the degree. The closed native interval runs
+    /// from `knots[degree]` through `knots[n]` and must have positive length.
+    /// Undecided comparisons propagate during validation.
     pub fn nurbs(
         u_degree: usize,
         v_degree: usize,
@@ -3595,6 +3763,7 @@ impl Surface {
         })
     }
 
+    /// Pair validated geometry with its matching domain and start with no cached enclosure.
     fn from_parts(geometry: SurfaceGeometry, domain: SurfaceDomain) -> Self {
         Self {
             data: Arc::new(SurfaceData {
@@ -3623,6 +3792,8 @@ impl Surface {
     /// Proves equality of authored periodic analytic parameterizations, including
     /// frame orientation. Coincidence of their unparameterized images alone
     /// is insufficient for reusing face-local boundary curves.
+    /// Only cylinders, cones and ring tori participate. Other families yield
+    /// `false`. An inconclusive parameter or frame comparison returns an error.
     pub(crate) fn same_periodic_analytic_parameterization(
         &self,
         other: &Self,
@@ -3735,16 +3906,8 @@ impl Surface {
         let Some(v) = v else {
             return Ok(None);
         };
-        let normal = u.cross(&v);
-        for &point in &controls {
-            if decided_order(compare_reals(
-                &normal.dot(&(point - origin)),
-                &Real::zero(),
-                crate::STRICT_PREDICATES,
-            ))? != Ordering::Equal
-            {
-                return Ok(None);
-            }
+        if !controls_in_plane(controls, origin, &u.cross(&v))? {
+            return Ok(None);
         }
         Ok(Some(Self::plane(origin.clone(), u, v)?))
     }
@@ -3880,18 +4043,19 @@ impl Surface {
         )?))
     }
 
-    /// Pulls one rational Bézier image curve back through an exact affine
-    /// bilinear tensor whose two native axes are independently Möbius
-    /// reparameterized.
+    /// Pull back a spatial rational Bézier through a planar bilinear
+    /// tensor with independent fractional-linear coordinates.
     ///
-    /// This deliberately recognizes only a degree-one `2×2` affine control
-    /// lattice with a positive rank-one weight matrix. Rational Bézier unit
-    /// domains and arbitrary active NURBS knot domains share the same
-    /// normalized fractional-linear inverse; its result is mapped back into
-    /// the authored native domain before the two denominators are multiplied
-    /// in homogeneous Bernstein form. Higher-degree projective tensor
-    /// inverses are generally algebraic rather than rational and remain
-    /// unsupported.
+    /// First prove the spatial Bézier controls lie in the plane of a
+    /// nondegenerate `2×2` parallelogram with positive, nonconstant rank-one
+    /// weights. An off-plane control rules out the inverse even when the
+    /// projected curve agrees at every parameter. Inconclusive tests propagate.
+    /// The caller must check the resulting UV image against the active patch.
+    ///
+    /// Map the inverse coordinates back to native knot units before
+    /// multiplying their denominators in Bernstein form. Return `None`
+    /// outside this specialization, including when the combined weights
+    /// include a nonpositive value or a spatial control misses the plane.
     pub(crate) fn affine_bilinear_inverse_pcurve(
         &self,
         curve: &Curve3,
@@ -3961,8 +4125,9 @@ impl Surface {
         let origin = &control_points[0][0];
         let u = &control_points[0][1] - origin;
         let v = &control_points[1][0] - origin;
+        let normal = u.cross(&v);
         if decided_order(compare_reals(
-            &u.cross(&v).norm_squared(),
+            &normal.norm_squared(),
             &Real::zero(),
             crate::STRICT_PREDICATES,
         ))? != Ordering::Greater
@@ -3976,6 +4141,15 @@ impl Surface {
                 crate::STRICT_PREDICATES,
             ))? != Ordering::Equal
         {
+            return Ok(None);
+        }
+        // Projection discards the normal component. For a positive-weight
+        // Bézier the plane residual vanishes identically exactly when each
+        // weighted Bernstein coefficient vanishes.
+        let Some(spatial) = curve.rational_bezier_geometry() else {
+            return Ok(None);
+        };
+        if !controls_in_plane(spatial.control_points, origin, &normal)? {
             return Ok(None);
         }
         let Some(projected) = project_curve_to_plane_frame(curve, origin, &u, &v)? else {
@@ -4062,6 +4236,9 @@ impl Surface {
     /// Rational Bézier surfaces collapse the orthogonal homogeneous control
     /// direction with de Casteljau. NURBS surfaces use homogeneous de Boor and
     /// retain the varying direction's authored degree and knot vector.
+    /// `U` holds v fixed and `V` holds u fixed. The constant must be in its
+    /// closed chart. Other families report `UnsupportedSubdivision`. Span
+    /// selection, projection and curve validation errors propagate.
     pub fn iso_curve(&self, axis: SurfaceIsoAxis, constant: &Real) -> GeometryResult<Curve3> {
         crate::context::strict(|| {
             let homogeneous_to_curve_data = |controls: Vec<HomogeneousPoint3>| {
@@ -4197,6 +4374,10 @@ impl Surface {
     /// of their affine control net. Infinite analytic families are reported as
     /// unbounded; bounded analytic families use an exact enclosing cube. Only
     /// successful bounds are cached; unresolved comparisons remain retryable.
+    /// Sphere and torus cubes use the sphere radius and the sum of torus radii
+    /// respectively. A revolution sweeps the profile box, retaining the axis
+    /// direction and origin. The enclosure includes the full carrier before
+    /// face trims. Clones reuse the same successful computation.
     pub fn bounds(&self) -> GeometryResult<SurfaceBounds> {
         crate::context::strict(|| {
             crate::cache::get_or_try_init(&self.data.bounds, || match &self.data.geometry {
@@ -4293,6 +4474,9 @@ impl Surface {
         })
     }
 
+    /// Check the chart first and differentiate in authored axis order. At knots,
+    /// use the right span except at the upper bound. A singular pair of tangents
+    /// can still be returned. Only normal construction requires full rank.
     fn represented_partials(&self, parameter: &Point2) -> GeometryResult<SurfacePartials> {
         crate::context::strict(|| {
             validate_surface_parameter(&self.data.domain, parameter)?;
@@ -4389,6 +4573,10 @@ impl Surface {
     }
 
     /// Splits a supported finite tensor-product surface along interior `u`.
+    /// Bézier children each use a unit chart. NURBS children retain their
+    /// native subintervals. The lower-u piece comes first. Boundary and
+    /// exterior parameters on a represented closed axis give `SplitAtBoundary`.
+    /// Unsupported axes, uncertain comparisons and failed projections propagate.
     pub fn split_u_at(&self, parameter: &Real) -> GeometryResult<(Self, Self)> {
         crate::context::strict(|| {
             let SurfaceParameterDomain::Closed(domain) = self.domain().u() else {
@@ -4406,6 +4594,8 @@ impl Surface {
     }
 
     /// Splits a supported finite tensor-product surface along interior `v`.
+    /// The lower-v piece comes first. Chart ownership and failure rules match
+    /// [`Self::split_u_at`] with the two axes exchanged.
     pub fn split_v_at(&self, parameter: &Real) -> GeometryResult<(Self, Self)> {
         crate::context::strict(|| {
             let SurfaceParameterDomain::Closed(domain) = self.domain().v() else {
@@ -4452,6 +4642,8 @@ impl Surface {
         }
     }
 
+    /// Copy defining coefficients and nested profiles for inspection or replay.
+    /// The domain and caches are derived again when a surface is reconstructed.
     pub(crate) fn exact_data(&self) -> SurfaceExactData {
         match &self.data.geometry {
             SurfaceGeometry::Plane(surface) => SurfaceExactData::Plane {
@@ -4524,6 +4716,9 @@ impl Surface {
         }
     }
 
+    /// Rotate the entire profile to a fixed angle about the revolution axis.
+    /// Preserve the native family where possible. Transform and reconstruction
+    /// failures propagate. Other surfaces report unsupported subdivision.
     pub(crate) fn revolution_meridian_curve(&self, angle: &Real) -> GeometryResult<Curve3> {
         let SurfaceGeometry::Revolution(surface) = &self.data.geometry else {
             return Err(GeometryError::UnsupportedSubdivision);
@@ -4590,6 +4785,8 @@ impl Surface {
         }
     }
 
+    /// Ask the profile for strict separation from the axis before using a regular
+    /// rotational chart. Propagate inconclusive clearance and unsupported families.
     pub(crate) fn revolution_profile_is_strictly_off_axis(&self) -> GeometryResult<bool> {
         let SurfaceGeometry::Revolution(surface) = &self.data.geometry else {
             return Err(GeometryError::UnsupportedSubdivision);
@@ -4599,6 +4796,8 @@ impl Surface {
             .is_strictly_off_axis(&surface.axis_origin, &surface.axis)
     }
 
+    /// Retain the orbit of a possibly selected profile point with the requested
+    /// angular domain, sign and phase. Rotation construction checks axis clearance.
     pub(crate) fn revolution_rotation_curve(
         &self,
         profile_parameter: &Parameter,
@@ -4619,6 +4818,8 @@ impl Surface {
         })
     }
 
+    /// Construct a circle on a represented profile latitude. Its zero-angle
+    /// direction is the radial displacement from the axis. An axis point is singular.
     pub(crate) fn revolution_latitude_curve(
         &self,
         profile_parameter: &Real,
@@ -4656,6 +4857,8 @@ impl Surface {
         )
     }
 
+    /// Rebuild via validated constructors, including the nested sweep profile.
+    /// Reject malformed coefficients and propagate undecided frame or domain tests.
     pub(crate) fn from_exact_data(data: SurfaceExactData) -> GeometryResult<Self> {
         match data {
             SurfaceExactData::Plane { origin, u, v } => Self::plane(origin, u, v),
@@ -5099,6 +5302,10 @@ impl Surface {
         })
     }
 
+    /// Transport geometry under the caller’s affine map and reflection convention.
+    /// Analytic radii and unit axes require a certified similarity. A reflected
+    /// chart reverses the first coordinate, by reversing profile traversal or
+    /// control columns where appropriate. The caller transports the edge uses.
     pub(crate) fn transformed(
         &self,
         metric: &TransformMetric<'_>,
@@ -5731,6 +5938,7 @@ pub(crate) fn angular_parameter_lifts(
     }])
 }
 
+/// Describe a radian chart with canonical start zero. Evaluation accepts every real lift.
 fn angle_domain() -> SurfaceParameterDomain {
     SurfaceParameterDomain::Periodic {
         start: Real::zero(),
@@ -5738,6 +5946,7 @@ fn angle_domain() -> SurfaceParameterDomain {
     }
 }
 
+/// Pair the periodic azimuth with unrestricted signed height for a cylinder.
 fn angle_unbounded_domain() -> SurfaceDomain {
     SurfaceDomain {
         u: angle_domain(),
@@ -5745,6 +5954,8 @@ fn angle_unbounded_domain() -> SurfaceDomain {
     }
 }
 
+/// Require represented u and v in chart order. A proved exclusion and an
+/// undecided endpoint comparison have distinct geometry errors.
 fn validate_surface_parameter(domain: &SurfaceDomain, parameter: &Point2) -> GeometryResult<()> {
     if surface_axis_contains(&domain.u, &parameter.x)?
         && surface_axis_contains(&domain.v, &parameter.y)?
@@ -5771,6 +5982,7 @@ fn surface_axis_contains(
     }
 }
 
+/// Return the supplied domain error only for a proved nonpositive value.
 fn require_positive(value: &Real, error: GeometryError) -> GeometryResult<()> {
     if decided_order(compare_reals(
         value,
@@ -5784,6 +5996,8 @@ fn require_positive(value: &Real, error: GeometryError) -> GeometryResult<()> {
     }
 }
 
+/// Check three squared lengths, pairwise dot products and handedness in order.
+/// Reject reflected bases and leave undecided comparisons explicit.
 fn validate_orthonormal_frame(
     x: Vector3,
     y: Vector3,
@@ -5814,6 +6028,8 @@ fn validate_orthonormal_frame(
     Ok(OrthonormalFrame3 { x, y, z })
 }
 
+/// Require an affine last row and classify the linear determinant under strict
+/// predicates. A zero determinant is singular. A negative sign requires orientation transport.
 pub(crate) fn affine_transform_orientation(transform: &Matrix4) -> GeometryResult<Ordering> {
     for (entry, expected) in
         transform.0[3]
@@ -5841,18 +6057,21 @@ pub(crate) fn affine_transform_orientation(transform: &Matrix4) -> GeometryResul
     }
 }
 
+/// Map one spatial position including translation and retain scalar division errors.
 fn transform_point(transform: &Matrix4, point: &Point3) -> GeometryResult<Point3> {
     transform
         .transform_point3(point)
         .map_err(GeometryError::Numeric)
 }
 
+/// Transform a control row in order and propagate a failed homogeneous projection.
 fn transform_points(transform: &Matrix4, points: &[Point3]) -> GeometryResult<Vec<Point3>> {
     transform
         .transform_point3_batch(points)
         .map_err(GeometryError::Numeric)
 }
 
+/// Apply the spatial transform to every affine row, leaving weights and row order to the caller.
 fn transform_surface_control_points(
     transform: &Matrix4,
     control_points: &[Vec<Point3>],
@@ -5863,12 +6082,15 @@ fn transform_surface_control_points(
         .collect()
 }
 
+/// Reverse columns within every row. Apply to controls and weights together.
 fn reverse_surface_u<T>(rows: &mut [Vec<T>]) {
     for row in rows {
         row.reverse();
     }
 }
 
+/// Reverse a nonempty knot sequence and reflect it about the domain midpoint,
+/// preserving multiplicities and nondecreasing order.
 fn reverse_knot_axis(knots: &mut [Real]) {
     let sum = &knots[0] + &knots[knots.len() - 1];
     knots.reverse();
@@ -5877,6 +6099,8 @@ fn reverse_knot_axis(knots: &mut [Real]) {
     }
 }
 
+/// Restore the query operand order in charted curves, rays, containment and
+/// mixed components. Bare spatial results are independent of argument order.
 fn swapped_curve_intersection(
     intersection: SurfaceSurfaceIntersection,
 ) -> SurfaceSurfaceIntersection {
@@ -5908,6 +6132,29 @@ fn swapped_curve_intersection(
     }
 }
 
+/// Check incidence of each affine control with a plane of known nonzero
+/// normal. A nonzero residual excludes the net. Undecided signs propagate.
+fn controls_in_plane<'a>(
+    controls: impl IntoIterator<Item = &'a Point3>,
+    origin: &Point3,
+    normal: &Vector3,
+) -> GeometryResult<bool> {
+    for point in controls {
+        if decided_order(compare_reals(
+            &normal.dot(&(point - origin)),
+            &Real::zero(),
+            crate::STRICT_PREDICATES,
+        ))? != Ordering::Equal
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Solve the two-vector Gram system for orthogonal projection, then attempt
+/// exact scalar compaction. A singular or unproved divisor propagates.
+/// The normal component is discarded, so callers must prove incidence separately.
 pub(crate) fn project_point_to_plane_frame(
     origin: &Point3,
     u: &Vector3,
@@ -5932,6 +6179,9 @@ pub(crate) fn project_point_to_plane_frame(
     ))
 }
 
+/// Project lines and rational control nets into a plane frame. A circle needs
+/// orthogonal projected radii of equal length. Other images return `None`.
+/// Projection alone cannot prove that the spatial curve lies on the plane.
 pub(crate) fn project_curve_to_plane_frame(
     curve: &Curve3,
     origin: &Point3,
@@ -6023,6 +6273,9 @@ pub(crate) fn project_curve_to_plane_frame(
     }
 }
 
+/// Lift native line endpoints or affine rational controls through the chart,
+/// retaining weights and knots. Missing affine controls fail explicitly.
+/// Unsupported curve families and selections without a native view yield `None`.
 pub(crate) fn lift_curve_from_plane_frame(
     curve: &Curve2,
     origin: &Point3,
@@ -10291,6 +10544,7 @@ fn restore_constant_coordinates(point: &mut Point3, coordinates: &[Option<Real>;
     }
 }
 
+/// Decide spatial coincidence strictly and preserve the stage of an unresolved predicate.
 fn points_equal(left: &Point3, right: &Point3) -> GeometryResult<bool> {
     match point3_equal(left, right, crate::STRICT_PREDICATES) {
         PredicateOutcome::Decided { value, .. } => Ok(value),
@@ -10353,6 +10607,7 @@ fn validate_nurbs_axis(degree: usize, control_count: usize, knots: &[Real]) -> G
     validate_clamped_knot_multiplicities(degree, knots)
 }
 
+/// Require a positive denominator coefficient at every control, stopping at the first failure.
 fn validate_positive_weights(weights: &[Real]) -> GeometryResult<()> {
     for weight in weights {
         match compare_reals(weight, &Real::zero(), crate::STRICT_PREDICATES) {
@@ -10369,6 +10624,9 @@ fn validate_positive_weights(weights: &[Real]) -> GeometryResult<()> {
     Ok(())
 }
 
+/// On a sorted vector of validated length, require degree plus one copies of
+/// each endpoint and at most degree copies of each interior knot. The domain
+/// constructor separately rejects equal active bounds.
 fn validate_clamped_knot_multiplicities(degree: usize, knots: &[Real]) -> GeometryResult<()> {
     let endpoint_count = degree + 1;
     for knot in &knots[1..endpoint_count] {
@@ -10419,6 +10677,7 @@ fn validate_clamped_knot_multiplicities(degree: usize, knots: &[Real]) -> Geomet
     Ok(())
 }
 
+/// Extract the strict comparison result or retain its missing evidence and predicate stage.
 fn decided_order(outcome: PredicateOutcome<Ordering>) -> GeometryResult<Ordering> {
     match outcome {
         PredicateOutcome::Decided { value, .. } => Ok(value),
@@ -10428,6 +10687,7 @@ fn decided_order(outcome: PredicateOutcome<Ordering>) -> GeometryResult<Ordering
     }
 }
 
+/// Require two perpendicular unit directions without imposing a world-axis orientation.
 fn validate_arc_axes(x: &Vector3, y: &Vector3) -> GeometryResult<()> {
     let one = Real::one();
     let zero = Real::zero();
@@ -10445,6 +10705,7 @@ fn validate_arc_axes(x: &Vector3, y: &Vector3) -> GeometryResult<()> {
     Ok(())
 }
 
+/// Require a strictly increasing angular interval of at most one complete turn.
 fn validate_arc_domain(start: Real, end: Real) -> GeometryResult<ParameterDomain> {
     let domain = ParameterDomain::new(start, end)?;
     let sweep = domain.end() - domain.start();
@@ -10460,6 +10721,7 @@ fn validate_arc_domain(start: Real, end: Real) -> GeometryResult<ParameterDomain
     }
 }
 
+/// Translate the parameter from the domain start and apply the retained traversal sign.
 fn ellipse_arc_angle(arc: &EllipseArc3, domain: &ParameterDomain, parameter: &Real) -> Real {
     let delta = parameter - domain.start();
     if arc.direction > 0 {
@@ -10469,6 +10731,7 @@ fn ellipse_arc_angle(arc: &EllipseArc3, domain: &ParameterDomain, parameter: &Re
     }
 }
 
+/// Evaluate the two scaled frame directions at the signed angle and translate by the center.
 fn evaluate_ellipse_arc(arc: &EllipseArc3, domain: &ParameterDomain, parameter: &Real) -> Point3 {
     let angle = ellipse_arc_angle(arc, domain, parameter);
     let sin = angle.clone().sin();
@@ -10478,6 +10741,8 @@ fn evaluate_ellipse_arc(arc: &EllipseArc3, domain: &ParameterDomain, parameter: 
         + arc.y.clone() * (&arc.y_radius * sin)
 }
 
+/// Cycle through the four trigonometric derivatives for a positive order.
+/// Reversed traversal negates odd orders only.
 fn evaluate_ellipse_arc_derivative(
     arc: &EllipseArc3,
     domain: &ParameterDomain,
@@ -10503,6 +10768,7 @@ fn evaluate_ellipse_arc_derivative(
     }
 }
 
+/// Use the former terminal angle as the initial angle and negate traversal on the same domain.
 fn reversed_ellipse_arc(arc: &EllipseArc3, domain: &ParameterDomain) -> EllipseArc3 {
     EllipseArc3 {
         angle_at_start: ellipse_arc_angle(arc, domain, domain.end()),
@@ -10511,6 +10777,8 @@ fn reversed_ellipse_arc(arc: &EllipseArc3, domain: &ParameterDomain) -> EllipseA
     }
 }
 
+/// Split a circle or ellipse at an interior parameter, keeping its original
+/// chart and family and setting the second piece’s phase at the join.
 fn split_ellipse_arc(
     arc: &EllipseArc3,
     domain: &ParameterDomain,
@@ -10545,6 +10813,8 @@ fn split_ellipse_arc(
     ))
 }
 
+/// Enclose the supporting ellipse in a cube using the larger radius.
+/// The bound ignores trimming and requires a decided radius comparison.
 fn ellipse_arc_conservative_bounds(arc: &EllipseArc3) -> GeometryResult<Aabb> {
     let radius = if decided_order(compare_reals(
         &arc.x_radius,
@@ -10570,6 +10840,7 @@ fn ellipse_arc_conservative_bounds(arc: &EllipseArc3) -> GeometryResult<Aabb> {
     ))
 }
 
+/// Enclose a ball by extending the center along each world axis by its nonnegative radius.
 fn centered_cube_bounds(center: &Point3, radius: &Real) -> Aabb {
     Aabb::new(
         Point3::new(&center.x - radius, &center.y - radius, &center.z - radius),
@@ -10577,6 +10848,7 @@ fn centered_cube_bounds(center: &Point3, radius: &Real) -> Aabb {
     )
 }
 
+/// Sweep the profile’s entire enclosure about the axis. A failed profile bound propagates.
 fn revolution_bounds(surface: &RevolutionSurface) -> GeometryResult<Aabb> {
     rotation_bounds(
         &surface.profile.bounds()?,
@@ -10585,6 +10857,10 @@ fn revolution_bounds(surface: &RevolutionSurface) -> GeometryResult<Aabb> {
     )
 }
 
+/// Bound axial distance and squared radial distance at all eight box corners.
+/// The former is linear and the latter convex, so their maxima bound the box.
+/// Project the full radial disk onto each world axis using the unit axis direction.
+/// Order and square-root failures propagate without publishing partial bounds.
 fn rotation_bounds(bounds: &Aabb, axis_origin: &Point3, axis: &Vector3) -> GeometryResult<Aabb> {
     let xs = [&bounds.mins.x, &bounds.maxs.x];
     let ys = [&bounds.mins.y, &bounds.maxs.y];
@@ -10645,6 +10921,7 @@ fn rotation_bounds(bounds: &Aabb, axis_origin: &Point3, axis: &Vector3) -> Geome
     ))
 }
 
+/// Translate a point to the unit axis frame, rotate its displacement and translate back.
 fn rotate_point_about_axis(
     point: &Point3,
     axis_origin: &Point3,
@@ -10655,6 +10932,7 @@ fn rotate_point_about_axis(
     axis_origin.clone() + rotate_vector_about_axis(&relative, axis, angle)
 }
 
+/// Keep the axial component and rotate the perpendicular component by the signed angle.
 fn rotate_vector_about_axis(vector: &Vector3, axis: &Vector3, angle: &Real) -> Vector3 {
     let axial = axis.clone() * axis.dot(vector);
     let radial = vector - &axial;
@@ -10663,6 +10941,8 @@ fn rotate_vector_about_axis(vector: &Vector3, axis: &Vector3, angle: &Real) -> V
     axial + radial.clone() * cos + axis.cross(&radial) * sin
 }
 
+/// Flatten a validated rectangular net in row order. Positive weights put every
+/// surface point in the convex hull of these affine controls.
 fn exact_surface_control_bounds(control_points: &[Vec<Point3>]) -> GeometryResult<Aabb> {
     let points = control_points
         .iter()
@@ -10672,6 +10952,7 @@ fn exact_surface_control_bounds(control_points: &[Vec<Point3>]) -> GeometryResul
     exact_point_bounds(&points)
 }
 
+/// Accumulate coordinate extrema for a nonempty slice. An undecided comparison aborts the box.
 fn exact_point_bounds(points: &[Point3]) -> GeometryResult<Aabb> {
     let first = &points[0];
     let mut mins = first.clone();
@@ -10687,6 +10968,7 @@ fn exact_point_bounds(points: &[Point3]) -> GeometryResult<Aabb> {
     Ok(Aabb::new(mins, maxs))
 }
 
+/// Replace a running minimum only after proving a strict decrease.
 fn update_bound_min(current: &mut Real, candidate: &Real) -> GeometryResult<()> {
     if decided_order(compare_reals(candidate, current, crate::STRICT_PREDICATES))? == Ordering::Less
     {
@@ -10695,6 +10977,7 @@ fn update_bound_min(current: &mut Real, candidate: &Real) -> GeometryResult<()> 
     Ok(())
 }
 
+/// Replace a running maximum only after proving a strict increase.
 fn update_bound_max(current: &mut Real, candidate: &Real) -> GeometryResult<()> {
     if decided_order(compare_reals(candidate, current, crate::STRICT_PREDICATES))?
         == Ordering::Greater
@@ -10704,6 +10987,7 @@ fn update_bound_max(current: &mut Real, candidate: &Real) -> GeometryResult<()> 
     Ok(())
 }
 
+/// Pair equally sized control and weight slices in source order to form homogeneous coefficients.
 fn weighted_controls(points: &[Point3], weights: &[Real]) -> Vec<HomogeneousPoint3> {
     points
         .iter()
@@ -10712,6 +10996,8 @@ fn weighted_controls(points: &[Point3], weights: &[Real]) -> Vec<HomogeneousPoin
         .collect()
 }
 
+/// Evaluate every row at u and the resulting column at v before projecting.
+/// Empty nets and failed weight division are explicit errors.
 fn evaluate_tensor_bezier(
     controls: &[Vec<HomogeneousPoint3>],
     parameter: &Point2,
@@ -10728,6 +11014,8 @@ fn evaluate_tensor_bezier(
         .project()
 }
 
+/// Evaluate the homogeneous position and both derivatives in row order,
+/// then apply the quotient rule with the same weight for each partial.
 fn evaluate_tensor_bezier_partials(
     controls: &[Vec<HomogeneousPoint3>],
     parameter: &Point2,
@@ -10758,6 +11046,8 @@ fn evaluate_tensor_bezier_partials(
     ))
 }
 
+/// Project the value of the native two-axis de Boor evaluation, propagating
+/// span, derivative-buffer and division failures from the shared evaluator.
 fn evaluate_tensor_nurbs(
     surface: &NurbsSurface,
     domain: &SurfaceDomain,
@@ -10767,6 +11057,7 @@ fn evaluate_tensor_nurbs(
     value.project()
 }
 
+/// Apply the quotient rule to both homogeneous spline derivatives on the chosen spans.
 fn evaluate_tensor_nurbs_partials(
     surface: &NurbsSurface,
     domain: &SurfaceDomain,
@@ -10780,6 +11071,9 @@ fn evaluate_tensor_nurbs_partials(
     ))
 }
 
+/// Require represented closed domains. Evaluate each row and its u derivative,
+/// then interpolate values and derivatives along v. Return position and both
+/// first derivatives before division, retaining the native knot scales.
 fn evaluate_tensor_nurbs_homogeneous(
     surface: &NurbsSurface,
     domain: &SurfaceDomain,
@@ -10845,6 +11139,8 @@ fn evaluate_tensor_nurbs_homogeneous(
     Ok((value, u_derivative, v_derivative))
 }
 
+/// Evaluate a nonempty Bernstein net before dividing by its weight. Empty
+/// input and numeric projection failures have distinct errors.
 fn evaluate_homogeneous_bezier(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
@@ -10854,6 +11150,8 @@ fn evaluate_homogeneous_bezier(
         .project()
 }
 
+/// Reduce successive adjacent pairs by de Casteljau in four dimensions.
+/// Each level owns its coefficients. An empty input has no value.
 fn evaluate_homogeneous_bezier_value(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
@@ -10868,6 +11166,8 @@ fn evaluate_homogeneous_bezier_value(
     level.pop()
 }
 
+/// Evaluate the degree-scaled first differences. Fewer than two controls
+/// supply no derivative net.
 fn evaluate_homogeneous_bezier_derivative_value(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
@@ -10888,6 +11188,9 @@ fn evaluate_homogeneous_bezier_derivative_value(
     evaluate_homogeneous_bezier_value(&derivative_controls, parameter)
 }
 
+/// Build homogeneous derivatives through the requested order and solve the
+/// quotient recurrence. Above the polynomial degree only the homogeneous
+/// derivatives vanish in general. Buffer and division failures propagate.
 fn evaluate_rational_bezier_derivative(
     curve: &RationalBezier3,
     parameter: &Real,
@@ -10918,6 +11221,8 @@ fn evaluate_rational_bezier_derivative(
     project_homogeneous_derivative_order(&jets, order)
 }
 
+/// Select the right-hand nonempty span at interior knots and the final span
+/// at the closed upper endpoint. Missing spans and unresolved comparisons fail.
 fn find_span(
     parameter: &Real,
     domain: &ParameterDomain,
@@ -10951,6 +11256,7 @@ fn find_span(
     Err(GeometryError::InvalidParameterDomain)
 }
 
+/// Evaluate a preselected spline span and project the position from its first-order jet.
 fn evaluate_homogeneous_de_boor(
     controls: &[HomogeneousPoint3],
     knots: &[Real],
@@ -10963,6 +11269,8 @@ fn evaluate_homogeneous_de_boor(
         .project()
 }
 
+/// Compute the requested spatial derivative from all homogeneous derivatives
+/// through that order on the caller-selected knot span.
 fn evaluate_homogeneous_de_boor_derivative(
     controls: &[HomogeneousPoint3],
     knots: &[Real],
@@ -10975,6 +11283,7 @@ fn evaluate_homogeneous_de_boor_derivative(
     project_homogeneous_derivative_order(&jets, order)
 }
 
+/// Return position and first derivative in homogeneous coordinates on one active knot span.
 fn evaluate_homogeneous_de_boor_jet(
     controls: &[HomogeneousPoint3],
     knots: &[Real],
@@ -10986,6 +11295,10 @@ fn evaluate_homogeneous_de_boor_jet(
     Ok((jets[0].clone(), jets[1].clone()))
 }
 
+/// Differentiate de Boor interpolation on the supplied nonempty span. Each
+/// order k adds k times the preceding difference divided by the knot gap.
+/// Store orders zero through the requested order for each active control.
+/// Invalid divisions and refused jet reservations propagate.
 fn evaluate_homogeneous_de_boor_jets(
     controls: &[HomogeneousPoint3],
     knots: &[Real],
@@ -11044,6 +11357,7 @@ fn derivative_jet_buffer<T>(order: usize) -> GeometryResult<Vec<T>> {
     crate::reservation::reserved_geometry_buffer(count)
 }
 
+/// Zero derivative in all four components, including the weight derivative.
 fn homogeneous_zero() -> HomogeneousPoint3 {
     HomogeneousPoint3 {
         x: Real::zero(),
@@ -11053,6 +11367,7 @@ fn homogeneous_zero() -> HomogeneousPoint3 {
     }
 }
 
+/// Scale the componentwise difference for a derivative control or interpolation correction.
 fn homogeneous_difference_scaled(
     left: &HomogeneousPoint3,
     right: &HomogeneousPoint3,
@@ -11066,6 +11381,7 @@ fn homogeneous_difference_scaled(
     }
 }
 
+/// Combine the interpolated jet term with its four-component product-rule correction.
 fn homogeneous_add(left: &HomogeneousPoint3, right: &HomogeneousPoint3) -> HomogeneousPoint3 {
     HomogeneousPoint3 {
         x: &left.x + &right.x,
@@ -11075,6 +11391,9 @@ fn homogeneous_add(left: &HomogeneousPoint3, right: &HomogeneousPoint3) -> Homog
     }
 }
 
+/// Given consecutive derivatives through the requested order, solve `N = w P`
+/// for derivatives of the affine position P in increasing order. Each step
+/// uses the original weight. Reservation or scalar division may fail.
 fn project_homogeneous_derivative_order(
     jets: &[HomogeneousPoint3],
     order: usize,
@@ -11101,6 +11420,7 @@ fn project_homogeneous_derivative_order(
     Ok(derivatives.pop().expect("positive derivative order"))
 }
 
+/// Divide spatial components in order and preserve the first scalar failure.
 fn divide_vector_by_real(vector: Vector3, denominator: &Real) -> GeometryResult<Vector3> {
     Ok(Vector3::from_xyz(
         (vector.0[0].clone() / denominator).map_err(GeometryError::Numeric)?,
@@ -11109,6 +11429,8 @@ fn divide_vector_by_real(vector: Vector3, denominator: &Real) -> GeometryResult<
     ))
 }
 
+/// Average the next degree knots per control on a positive-degree clamped axis,
+/// then rescale each average to the unit domain for the affine lattice test.
 fn normalized_greville_coordinates(
     count: usize,
     degree: usize,
@@ -11128,6 +11450,7 @@ fn normalized_greville_coordinates(
         .collect()
 }
 
+/// Evaluate the exact binomial coefficient for k ≤ n using the shorter product.
 fn binomial_real(n: usize, k: usize) -> GeometryResult<Real> {
     let k = k.min(n - k);
     let mut result = Real::one();
@@ -11138,6 +11461,8 @@ fn binomial_real(n: usize, k: usize) -> GeometryResult<Real> {
     Ok(result)
 }
 
+/// Evaluate `(N′w − Nw′)/w²` on each coordinate with a shared denominator.
+/// A failed division remains a numeric error.
 fn project_homogeneous_derivative(
     value: &HomogeneousPoint3,
     derivative: &HomogeneousPoint3,
@@ -11153,6 +11478,8 @@ fn project_homogeneous_derivative(
     ))
 }
 
+/// Require a strict interior split. Endpoints and exterior values both give
+/// `SplitAtBoundary`. Inconclusive comparisons retain their predicate errors.
 fn require_interior_parameter(domain: &ParameterDomain, parameter: &Real) -> GeometryResult<()> {
     let after_start = decided_order(compare_reals(
         parameter,
@@ -11171,6 +11498,8 @@ fn require_interior_parameter(domain: &ParameterDomain, parameter: &Real) -> Geo
     }
 }
 
+/// Take both boundary chains of the de Casteljau triangle of a nonempty net.
+/// The two nets share the split point and both follow the original traversal.
 fn split_homogeneous_bezier(
     controls: &[HomogeneousPoint3],
     parameter: &Real,
@@ -11192,6 +11521,8 @@ fn split_homogeneous_bezier(
     (left, right)
 }
 
+/// Project the split net and reinstate any independently known constant axes
+/// before validating the new positive-weight curve.
 fn rational_bezier_from_homogeneous(
     controls: Vec<HomogeneousPoint3>,
     constant_coordinates: Option<&[Option<Real>; 3]>,
@@ -11209,6 +11540,7 @@ fn rational_bezier_from_homogeneous(
     Curve3::rational_bezier(points, weights)
 }
 
+/// Split every row at the same u and validate the two resulting unit charts.
 fn split_rational_bezier_surface_u(
     surface: &RationalBezierSurface,
     parameter: &Real,
@@ -11226,6 +11558,7 @@ fn split_rational_bezier_surface_u(
     ))
 }
 
+/// Split columns by transposition and restore v rows before validating the two unit charts.
 fn split_rational_bezier_surface_v(
     surface: &RationalBezierSurface,
     parameter: &Real,
@@ -11244,6 +11577,7 @@ fn split_rational_bezier_surface_v(
     ))
 }
 
+/// Project the entire net and check its shape and weights through the surface constructor.
 fn rational_bezier_surface_from_homogeneous(
     controls: Vec<Vec<HomogeneousPoint3>>,
 ) -> GeometryResult<Surface> {
@@ -11251,6 +11585,8 @@ fn rational_bezier_surface_from_homogeneous(
     Surface::rational_bezier(points, weights)
 }
 
+/// Insert the split knot in every row. All rows share the resulting pair of u
+/// knot vectors and both children retain the original v chart.
 fn split_nurbs_surface_u(
     surface: &NurbsSurface,
     parameter: &Real,
@@ -11289,6 +11625,8 @@ fn split_nurbs_surface_u(
     ))
 }
 
+/// Insert the split knot in every column. Restore row order and keep the original
+/// u knots while clamping each new v interval at the common boundary.
 fn split_nurbs_surface_v(
     surface: &NurbsSurface,
     parameter: &Real,
@@ -11324,6 +11662,7 @@ fn split_nurbs_surface_v(
     ))
 }
 
+/// Project a refined tensor net and revalidate both supplied knot bases and all weights.
 fn nurbs_surface_from_homogeneous(
     u_degree: usize,
     v_degree: usize,
@@ -11335,6 +11674,8 @@ fn nurbs_surface_from_homogeneous(
     Surface::nurbs(u_degree, v_degree, points, weights, u_knots, v_knots)
 }
 
+/// Separate affine positions from their weights row by row. A projection
+/// failure aborts both outputs before either grid is returned.
 fn project_homogeneous_grid(
     controls: Vec<Vec<HomogeneousPoint3>>,
 ) -> GeometryResult<AffineControlGrid> {
@@ -11353,12 +11694,14 @@ fn project_homogeneous_grid(
     Ok((points, weights))
 }
 
+/// Copy columns of a nonempty rectangular net into rows for subdivision along the other axis.
 fn transpose_homogeneous_grid(controls: &[Vec<HomogeneousPoint3>]) -> Vec<Vec<HomogeneousPoint3>> {
     (0..controls[0].len())
         .map(|u| controls.iter().map(|row| row[u].clone()).collect())
         .collect()
 }
 
+/// Refine an interior curve knot and rebuild both pieces with the original degree and native parameters.
 fn split_nurbs_curve(curve: &NurbsCurve3, parameter: &Real) -> GeometryResult<(Curve3, Curve3)> {
     let (left_controls, left_knots, right_controls, right_knots) = split_nurbs_homogeneous(
         curve.degree,
@@ -11372,6 +11715,9 @@ fn split_nurbs_curve(curve: &NurbsCurve3, parameter: &Real) -> GeometryResult<(C
     ))
 }
 
+/// Raise an interior knot’s multiplicity to the degree, then share its control
+/// and clamp both knot vectors there. Reject excessive multiplicity and
+/// propagate knot comparisons or coefficient divisions that fail.
 fn split_nurbs_homogeneous(
     degree: usize,
     mut controls: Vec<HomogeneousPoint3>,
@@ -11402,6 +11748,7 @@ fn split_nurbs_homogeneous(
     Ok((left_controls, left_knots, right_controls, right_knots))
 }
 
+/// Count exact matches across the complete vector. An undecided equality aborts the count.
 fn knot_multiplicity(knots: &[Real], parameter: &Real) -> GeometryResult<usize> {
     let mut count = 0;
     for knot in knots {
@@ -11414,6 +11761,8 @@ fn knot_multiplicity(knots: &[Real], parameter: &Real) -> GeometryResult<usize> 
     Ok(count)
 }
 
+/// Find the half-open span containing an interior insertion parameter.
+/// The upper chart endpoint is excluded and a missing span fails explicitly.
 fn find_raw_span(
     parameter: &Real,
     degree: usize,
@@ -11438,6 +11787,8 @@ fn find_raw_span(
     Err(GeometryError::InvalidParameterDomain)
 }
 
+/// Insert a knot of multiplicity below the degree at the supplied active span.
+/// Blend only affected homogeneous controls and propagate knot-gap division errors.
 fn insert_nurbs_knot_once(
     controls: &[HomogeneousPoint3],
     knots: &[Real],
@@ -11468,6 +11819,7 @@ fn insert_nurbs_knot_once(
     Ok((next, next_knots))
 }
 
+/// Separate projected positions and weights and revalidate the clamped native curve.
 fn nurbs_from_homogeneous(
     degree: usize,
     controls: Vec<HomogeneousPoint3>,
@@ -13196,6 +13548,7 @@ mod tests {
         assert_points_equal(&reflected.evaluate_real(&parameter).unwrap(), &expected);
     }
 
+    /// Recover skew affine charts in native coordinates and exclude nonconstant weights.
     #[test]
     fn affine_tensor_parameter_planes_retain_native_bezier_and_nurbs_coordinates() {
         let bezier = Surface::rational_bezier(
@@ -13234,6 +13587,7 @@ mod tests {
         assert!(projective.affine_parameter_plane().unwrap().is_none());
     }
 
+    /// Verify inverse degree and chart endpoints for both tensor families and reject coupled weights.
     #[test]
     fn affine_bilinear_projective_weights_have_exact_mobius_inverse_pcurves() {
         let surface = Surface::rational_bezier(
@@ -16479,6 +16833,7 @@ mod tests {
         );
     }
 
+    /// Check rejection of coincident line endpoints and parallel plane directions.
     #[test]
     fn degenerate_geometry_is_rejected_by_certified_predicates() {
         assert_eq!(

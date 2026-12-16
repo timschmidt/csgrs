@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP projective patch incidence (15 December 2026)
+
+Keep the [plane incidence proof](../../crates/hyperbrep/src/geometry.rs)
+before computing the inverse chart. It eliminates
+[12 false edge admissions](rustdoc-audit.md#projective-patch-incidence-15-december-2026).
+Each weighted spatial control must have zero normal residual.
+The predicate reuses the normal already needed for nondegeneracy.
+
+On x86-64 Linux the release probe staged two valid planar edges,
+checked the Bézier and nonunit NURBS charts, serialized both,
+reloaded the records, checked the bytes and validated both images
+again. Both policies retained the same certified 10,709 bytes. Four
+alternating process pairs gave 60 warm samples per policy and
+revision. Median milliseconds changed from 0.680 to 0.681 under
+`STRICT` and 0.677 to 0.682 under `APPROXIMATE_512`. Maximum warm
+allocations stayed at 1,019, peak requested bytes at 114,586 and
+post-drop requested bytes at 41,314 with a reference retained.
+Maximum RSS was 10,932 then 10,620 KiB. The probe grew by 2,940
+text bytes and 3,288 file bytes.
+
+The four validations check three controls each. Across every pair
+the added twelve dot products and comparisons raised recorded
+dispatch totals from 8,127 to 8,283. All eight changed path counts
+are checked in the evidence archive. The extra work closes an
+incidence gap. Timings include allocation tracking and concurrent
+builds. No speed or shipped binary size claim follows.
+
 ### HyperBREP endpoint and chart failures (15 December 2026)
 
 Keep the [geometry diagnostics](../../crates/hyperbrep/src/topology/helpers.rs)
