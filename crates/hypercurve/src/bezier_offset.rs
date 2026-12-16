@@ -8643,11 +8643,15 @@ impl BezierAlgebraicChordParameter2 {
     /// Order positions in their shared oriented chart. Endpoint and incidence
     /// certificates can decide before comparing the selected coordinate. The
     /// Cartesian fallback requires identical axes and traversal directions.
+    /// An exhausted scope blocks even a stored endpoint proof. Only a
+    /// non-resource decline permits another incidence or coordinate test.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
+        decided!(decided_after_work(()), Ok);
         if let (
             BezierAlgebraicChordParameterStorage2::Endpoint {
                 chord: first,
@@ -8699,25 +8703,33 @@ impl BezierAlgebraicChordParameter2 {
                 CurvePoint2(CurvePointData2::AlgebraicCuspChord(first)),
                 CurvePoint2(CurvePointData2::AlgebraicCuspChord(second)),
             ) = (self.point(), other.point())
-                && first.same_point(second, policy) == Classification::Decided(true)
+                && decided!(optional_predicate(first.same_point(second, policy)), Ok) == Some(true)
             {
                 return Ok(Classification::Decided(std::cmp::Ordering::Equal));
             }
             if let CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) = self.point() {
-                return point.cmp_on_chord_to_evidence(self.chord(), other.point(), policy);
+                return point
+                    .cmp_on_chord_to_evidence(self.chord(), other.point(), policy)
+                    .map(classification_after_work);
             }
             if let CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) = other.point() {
-                return Ok(point
-                    .cmp_on_chord_to_evidence(other.chord(), self.point(), policy)?
-                    .map(std::cmp::Ordering::reverse));
+                return Ok(classification_after_work(
+                    point
+                        .cmp_on_chord_to_evidence(other.chord(), self.point(), policy)?
+                        .map(std::cmp::Ordering::reverse),
+                ));
             }
             if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = self.point() {
-                return point.cmp_on_chord_to_parameter(self.chord(), other, policy);
+                return point
+                    .cmp_on_chord_to_parameter(self.chord(), other, policy)
+                    .map(classification_after_work);
             }
             if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = other.point() {
-                return Ok(point
-                    .cmp_on_chord_to_parameter(other.chord(), self, policy)?
-                    .map(std::cmp::Ordering::reverse));
+                return Ok(classification_after_work(
+                    point
+                        .cmp_on_chord_to_parameter(other.chord(), self, policy)?
+                        .map(std::cmp::Ordering::reverse),
+                ));
             }
             if matches!(
                 (self.point(), other.point()),
@@ -8728,8 +8740,12 @@ impl BezierAlgebraicChordParameter2 {
                     CurvePoint2(CurvePointData2::AlgebraicChordParallel(_)),
                     CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_)),
                 )
-            ) && policy.strict_predicate_pass(|| self.point().same_point(other.point(), policy))
-                == Classification::Decided(true)
+            ) && decided!(
+                optional_predicate(
+                    policy.strict_predicate_pass(|| self.point().same_point(other.point(), policy))
+                ),
+                Ok
+            ) == Some(true)
             {
                 // The concentric-circle and accumulated chord-normal
                 // constructions can name the same endpoint without sharing a
@@ -9481,12 +9497,30 @@ fn algebraic_chord_parameter_axis(
     ))
 }
 
+/// Order a Cartesian component of two retained points. A denied work scope
+/// takes precedence over identity or a later successful coordinate proof.
+/// Keep invalid image and policy errors distinct from undecided predicates.
 pub(crate) fn algebraic_chord_point_coordinate_order(
     first: &CurvePoint2,
     second: &CurvePoint2,
     axis: Axis2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<std::cmp::Ordering>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
+    compare_admitted_point_coordinates(first, second, axis, policy)
+        .map(crate::policy::classification_after_work)
+}
+
+/// Validate both images and try the shared field, source chart and
+/// family-specific coordinate predicates in cost order. A resource
+/// refusal ends the search, even when a cheaper proof was optional.
+fn compare_admitted_point_coordinates(
+    first: &CurvePoint2,
+    second: &CurvePoint2,
+    axis: Axis2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<std::cmp::Ordering>> {
+    use crate::policy::{optional_predicate, optional_specialization};
     for point in [first, second] {
         if let Classification::Uncertain(reason) = point.validate_image(policy)? {
             return Ok(Classification::Uncertain(reason));
@@ -9517,14 +9551,11 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
             Axis2::X => (Real::one(), Real::zero()),
             Axis2::Y => (Real::zero(), Real::one()),
         };
-        match common_point_linear_order(first, second, &a, &b, policy)? {
-            Classification::Decided(order) => return Ok(Classification::Decided(order)),
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
-            }
-            Classification::Uncertain(_) => {}
+        if let Some(order) = decided!(
+            optional_predicate(common_point_linear_order(first, second, &a, &b, policy)?),
+            Ok
+        ) {
+            return Ok(Classification::Decided(order));
         }
     }
     for (candidate, other, reverse) in [(first, second, false), (second, first, true)] {
@@ -9552,29 +9583,25 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
                 Axis2::X => [Real::one(), Real::zero(), Real::zero()],
                 Axis2::Y => [Real::zero(), Real::one(), Real::zero()],
             };
-            let order = match (
-                point_affine_form_parameter(candidate, &form, policy)?,
-                point_affine_form_parameter(other, &form, policy)?,
-            ) {
-                (Classification::Decided(first), Classification::Decided(second)) => {
-                    first.cmp_by_refinement(&second, policy)?
-                }
-                (Classification::Uncertain(UncertaintyReason::BudgetExhausted), _)
-                | (_, Classification::Uncertain(UncertaintyReason::BudgetExhausted)) => {
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-                }
-                _ => continue,
-            };
-            match order {
-                Classification::Decided(order) => {
-                    return Ok(Classification::Decided(if reverse {
-                        order.reverse()
-                    } else {
-                        order
-                    }));
-                }
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => return Ok(order),
-                Classification::Uncertain(_) => {}
+            let first = decided!(
+                optional_predicate(point_affine_form_parameter(candidate, &form, policy)?),
+                Ok
+            );
+            let second = decided!(
+                optional_predicate(point_affine_form_parameter(other, &form, policy)?),
+                Ok
+            );
+            if let (Some(first), Some(second)) = (first, second)
+                && let Some(order) = decided!(
+                    optional_predicate(first.cmp_by_refinement(&second, policy)?),
+                    Ok
+                )
+            {
+                return Ok(Classification::Decided(if reverse {
+                    order.reverse()
+                } else {
+                    order
+                }));
             }
         }
     }
@@ -9599,10 +9626,16 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
     // the intersection's independent Cartesian coordinates.
     for (candidate, other, reverse) in [(first, second, false), (second, first, true)] {
         if let CurvePoint2(CurvePointData2::AlgebraicChordPair(candidate)) = candidate
-            && let Classification::Decided(support) =
-                candidate.constant_axis_support_point(axis, policy)?
-            && let Classification::Decided(order) =
-                algebraic_chord_point_coordinate_order(support, other, axis, policy)?
+            && let Some(support) = decided!(
+                optional_predicate(candidate.constant_axis_support_point(axis, policy)?),
+                Ok
+            )
+            && let Some(order) = decided!(
+                optional_predicate(algebraic_chord_point_coordinate_order(
+                    support, other, axis, policy
+                )?),
+                Ok
+            )
         {
             return Ok(Classification::Decided(if reverse {
                 order.reverse()
@@ -9640,11 +9673,11 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
     let cusp_parallel_order = |cusp: &BezierAlgebraicCuspChordPoint2,
                                parallel: &BezierAlgebraicChordParallelPoint2|
      -> CurveResult<Classification<std::cmp::Ordering>> {
-        let coordinate = match parallel.exact_axis_coordinate(axis, policy)? {
-            Classification::Decided(Some(coordinate)) => coordinate,
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-            }
+        let Some(coordinate) = decided!(
+            optional_specialization(parallel.exact_axis_coordinate(axis, policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
         };
         let order = cusp.axis_coordinate_order_to_real(axis, &coordinate, policy)?;
         #[cfg(feature = "dispatch-trace")]
@@ -9662,15 +9695,19 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
             CurvePoint2(CurvePointData2::AlgebraicCuspChord(cusp)),
             CurvePoint2(CurvePointData2::AlgebraicChordParallel(parallel)),
         ) => {
-            if let order @ Classification::Decided(_) = cusp_parallel_order(cusp, parallel)? {
-                return Ok(order);
+            if let Some(order) =
+                decided!(optional_predicate(cusp_parallel_order(cusp, parallel)?), Ok)
+            {
+                return Ok(Classification::Decided(order));
             }
         }
         (
             CurvePoint2(CurvePointData2::AlgebraicChordParallel(parallel)),
             CurvePoint2(CurvePointData2::AlgebraicCuspChord(cusp)),
         ) => {
-            if let Classification::Decided(order) = cusp_parallel_order(cusp, parallel)? {
+            if let Some(order) =
+                decided!(optional_predicate(cusp_parallel_order(cusp, parallel)?), Ok)
+            {
                 return Ok(Classification::Decided(order.reverse()));
             }
         }
@@ -9685,12 +9722,15 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
             CurvePoint2(CurvePointData2::Algebraic(_)),
             CurvePoint2(CurvePointData2::AlgebraicCuspChord(_)),
         )
-    ) && let (
-        Classification::Decided(first_coordinates),
-        Classification::Decided(second_coordinates),
-    ) = (
-        represented_point_evidence_coordinates(first, policy)?,
-        represented_point_evidence_coordinates(second, policy)?,
+    ) && let (Some(first_coordinates), Some(second_coordinates)) = (
+        decided!(
+            optional_predicate(represented_point_evidence_coordinates(first, policy)?),
+            Ok
+        ),
+        decided!(
+            optional_predicate(represented_point_evidence_coordinates(second, policy)?),
+            Ok
+        ),
     ) {
         let coordinate = usize::from(axis == Axis2::Y);
         if let Some(order) = represented_strict_order(
@@ -9833,8 +9873,12 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
                     policy,
                 );
             }
-            if first.same_point_evidence(&CurvePoint2::from(second.clone()), policy)
-                == Classification::Decided(true)
+            if decided!(
+                optional_predicate(
+                    first.same_point_evidence(&CurvePoint2::from(second.clone()), policy)
+                ),
+                Ok
+            ) == Some(true)
             {
                 return Ok(Classification::Decided(std::cmp::Ordering::Equal));
             }
@@ -9862,8 +9906,12 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
                     )?
                     .map(std::cmp::Ordering::reverse));
             }
-            if second.same_point_evidence(&CurvePoint2::from(first.clone()), policy)
-                == Classification::Decided(true)
+            if decided!(
+                optional_predicate(
+                    second.same_point_evidence(&CurvePoint2::from(first.clone()), policy)
+                ),
+                Ok
+            ) == Some(true)
             {
                 return Ok(Classification::Decided(std::cmp::Ordering::Equal));
             }
@@ -10029,6 +10077,8 @@ pub(crate) fn algebraic_chord_point_coordinate_order(
     }
 }
 
+/// Prove separation of closed axis intervals or equality of singleton
+/// intervals. Touching or overlapping non-singletons need another proof.
 fn algebraic_chord_bounds_axis_order(
     first: &Aabb2,
     second: &Aabb2,
@@ -10064,39 +10114,72 @@ fn algebraic_chord_bounds_axis_order(
     .then_some(std::cmp::Ordering::Equal)
 }
 
+/// Compare two successfully refined enclosures. An undecided bound is
+/// distinct from two valid overlapping intervals. Only the latter can
+/// support terminal equality at the requested final precision.
 fn algebraic_chord_point_coordinate_order_from_bounds(
     first: &CurvePoint2,
     second: &CurvePoint2,
     axis: Axis2,
     refinement_steps: usize,
     policy: &CurveContext,
-) -> Option<Option<std::cmp::Ordering>> {
-    let (Classification::Decided(first), Classification::Decided(second)) = (
-        algebraic_chord_endpoint_bounds_refined(first, refinement_steps, policy),
-        algebraic_chord_endpoint_bounds_refined(second, refinement_steps, policy),
-    ) else {
-        return None;
-    };
-    Some(algebraic_chord_bounds_axis_order(&first, &second, axis))
+) -> Classification<Option<std::cmp::Ordering>> {
+    use crate::policy::optional_predicate;
+    let first = decided!(optional_predicate(algebraic_chord_endpoint_bounds_refined(
+        first,
+        refinement_steps,
+        policy
+    )));
+    let second = decided!(optional_predicate(algebraic_chord_endpoint_bounds_refined(
+        second,
+        refinement_steps,
+        policy
+    )));
+    match (first, second) {
+        (Some(a), Some(b)) => {
+            crate::policy::decided_after_work(algebraic_chord_bounds_axis_order(&a, &b, axis))
+        }
+        _ => Classification::Uncertain(UncertaintyReason::Ordering),
+    }
 }
 
+/// Optional projection evidence may decline when a point has no usable
+/// representation in that chart. Preserve work or storage denial from
+/// either the projection error or the underlying classification.
+fn optional_coordinate_proof<T>(
+    proof: CurveResult<Classification<T>>,
+) -> Classification<Option<T>> {
+    let value = match proof {
+        Ok(value) => value,
+        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Classification::Uncertain(reason)
+        }
+        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+    };
+    crate::policy::optional_predicate(value)
+}
+
+/// Try small boxes, retained field comparisons and exact coordinate
+/// differences before deeper refinement. A bounded pass stops at eight
+/// steps. Only overlapping valid 512-step boxes permit a qualified tie.
 fn algebraic_chord_point_coordinate_order_fallback(
     first: &CurvePoint2,
     second: &CurvePoint2,
     axis: Axis2,
     policy: &CurveContext,
 ) -> Classification<std::cmp::Ordering> {
+    use crate::policy::{decided_after_work, optional_predicate};
+    decided!(decided_after_work(()));
+    let bounds = |steps| {
+        optional_predicate(algebraic_chord_point_coordinate_order_from_bounds(
+            first, second, axis, steps, policy,
+        ))
+    };
     for refinement_steps in [0, 2, 4, 8, 16] {
         if policy.has_bounded_exact_predicate_budget() && refinement_steps > 8 {
             break;
         }
-        if let Some(Some(order)) = algebraic_chord_point_coordinate_order_from_bounds(
-            first,
-            second,
-            axis,
-            refinement_steps,
-            policy,
-        ) {
+        if let Some(Some(order)) = decided!(bounds(refinement_steps)) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -10108,9 +10191,10 @@ fn algebraic_chord_point_coordinate_order_fallback(
     }
     for (candidate, other, reverse) in [(first, second, false), (second, first, true)] {
         if let CurvePoint2(CurvePointData2::AnalyticParallel(candidate)) = candidate
-            && let Ok(Classification::Decided(Some(order))) = policy.strict_predicate_pass(|| {
-                candidate.retained_parameter_axis_order_to_point(other, axis, policy)
-            })
+            && let Some(Some(order)) =
+                decided!(optional_coordinate_proof(policy.strict_predicate_pass(
+                    || { candidate.retained_parameter_axis_order_to_point(other, axis, policy) }
+                )))
         {
             return Classification::Decided(if reverse { order.reverse() } else { order });
         }
@@ -10122,9 +10206,9 @@ fn algebraic_chord_point_coordinate_order_fallback(
     // only the requested coordinate in its least shared retained field before
     // publishing independent Cartesian roots. The source authority preserves
     // denominator signs, selected generators and the positive speed sheet.
-    if let Ok(Classification::Decided(Some(order))) =
+    if let Some(Some(order)) = decided!(optional_coordinate_proof(
         recursive_projective_point_evidence_axis_order(first, second, axis, policy)
-    {
+    )) {
         #[cfg(feature = "dispatch-trace")]
         hyperreal::dispatch_trace::record(
             "hypercurve",
@@ -10133,21 +10217,23 @@ fn algebraic_chord_point_coordinate_order_fallback(
         );
         return Classification::Decided(order);
     }
-    if let (
-        Ok(Classification::Decided(first_coordinates)),
-        Ok(Classification::Decided(second_coordinates)),
-    ) = (
-        represented_point_evidence_coordinates(first, policy),
-        represented_point_evidence_coordinates(second, policy),
+    if let (Some(first_coordinates), Some(second_coordinates)) = (
+        decided!(optional_coordinate_proof(
+            represented_point_evidence_coordinates(first, policy)
+        )),
+        decided!(optional_coordinate_proof(
+            represented_point_evidence_coordinates(second, policy)
+        )),
     ) {
         let coordinate_index = usize::from(axis == Axis2::Y);
-        if let Classification::Decided(difference) = represented_affine_coordinate(
+        if let Some(difference) = decided!(optional_predicate(represented_affine_coordinate(
             &[
                 (&first_coordinates[coordinate_index], &Real::one()),
                 (&second_coordinates[coordinate_index], &Real::from(-1_i8)),
             ],
             &Real::zero(),
-        ) && let Some(sign) = represented_strict_sign(&difference)
+        ))) && let Some(sign) =
+            decided!(decided_after_work(represented_strict_sign(&difference)))
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -10164,13 +10250,7 @@ fn algebraic_chord_point_coordinate_order_fallback(
     }
     let mut terminal_refined = false;
     for refinement_steps in [32, 64, 128, 256, 512] {
-        match algebraic_chord_point_coordinate_order_from_bounds(
-            first,
-            second,
-            axis,
-            refinement_steps,
-            policy,
-        ) {
+        match decided!(bounds(refinement_steps)) {
             Some(Some(order)) => return Classification::Decided(order),
             Some(None) => terminal_refined |= refinement_steps == 512,
             None => {}

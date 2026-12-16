@@ -1,9 +1,19 @@
 //! Selected polynomial pairs retain finite contacts and common components.
 
+/// Exact rational cuts and contact coordinates.
+#[macro_use]
+#[path = "../src/test_macros.rs"]
+mod test_macros;
+
+/// Selected branches and independent equation checks for these sections.
+#[path = "support/polynomial_pair_fixtures.rs"]
+mod fixtures;
+use fixtures::{curves, on, ordered, paired, polynomial};
+
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, Curve2, CurveOverlapOrientation2, CurveParameter2,
-    CurveParameterRange2, CurvePoint2, Point2, PolynomialCurveSet2, Real,
+    CurveParameterRange2, Point2, PolynomialCurveSet2, Real,
 };
 use hyperreal::RealSign;
 use hypersolve::bivariate_topology::{
@@ -12,50 +22,13 @@ use hypersolve::bivariate_topology::{
 use hypersolve::{AlgebraicFiberRootIsolationConfig, BivariatePolynomial};
 use std::cmp::Ordering;
 
-fn q(n: i64, d: i64) -> Real {
-    (Real::from(n) / Real::from(d)).unwrap()
-}
-
-fn polynomial(rows: &[&[i64]]) -> BivariatePolynomial {
-    BivariatePolynomial::new(
-        rows.iter()
-            .map(|row| row.iter().copied().map(Real::from).collect())
-            .collect(),
-    )
-}
-
-fn curves(polynomial: BivariatePolynomial) -> PolynomialCurveSet2 {
-    let topology = decompose_bivariate_curve(
-        &polynomial,
-        &BivariateCurveDomain {
-            first: [(-1).into(), 1.into()],
-            second: [(-2).into(), 2.into()],
-        },
-        BivariateTopologyConfig::default(),
-    )
-    .unwrap();
-    PolynomialCurveSet2::from_topology(topology, AlgebraicFiberRootIsolationConfig::default())
-        .unwrap()
-}
-
-fn on(point: &CurvePoint2, polynomial: BivariatePolynomial) {
-    assert_eq!(
-        point
-            .rational_form(
-                polynomial,
-                BivariatePolynomial::new(vec![vec![Real::one()]])
-            )
-            .unwrap()
-            .compare_to_real(&Real::zero())
-            .unwrap(),
-        Ordering::Equal
-    );
-}
-
+/// Require an exact match to the expected real in the source chart.
 fn parameter_is(value: &CurveParameter2, expected: Real) {
     assert_eq!(value.compare(&expected.into()).unwrap(), Ordering::Equal);
 }
 
+/// Check the unique rational contact in both orders, including the signed
+/// tangent determinant and evaluation on both selected branches.
 fn rational_contact(first: &Curve2, second: &Curve2, x: Real, y: Real, sign: RealSign) {
     for (first, second, swapped) in [(first, second, false), (second, first, true)] {
         let topology = first.intersection_topology(second).unwrap();
@@ -77,8 +50,16 @@ fn rational_contact(first: &Curve2, second: &Curve2, x: Real, y: Real, sign: Rea
                 sign
             })
         );
-        for location in [contact.first(), contact.second()] {
-            parameter_is(&location.parameter().unwrap(), x.clone());
+        for (curve, location) in [(first, contact.first()), (second, contact.second())] {
+            let parameter = location.parameter().unwrap();
+            parameter_is(&parameter, x.clone());
+            assert!(
+                curve
+                    .point_at(&parameter)
+                    .unwrap()
+                    .coincides_with(&expected)
+                    .unwrap()
+            );
         }
         for piece in topology.first() {
             assert!(piece.intersect_curve(second).unwrap().is_complete());
@@ -86,6 +67,9 @@ fn rational_contact(first: &Curve2, second: &Curve2, x: Real, y: Real, sign: Rea
     }
 }
 
+/// Isolate the negative-ordinate intersection of y² = x with the quintic. Check
+/// both equations, the isolating x interval, orientation and reuse after
+/// splitting.
 #[test]
 fn original_quintic_parabola_pair_splits_and_requeries() {
     let f = polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]]);
@@ -131,8 +115,8 @@ fn original_quintic_parabola_pair_splits_and_requeries() {
                     polynomial(&[&[-25], &[35], &[-1], &[10], &[0], &[1]]),
                 );
                 let x = contact.point().affine_form(1.into(), 0.into(), 0.into());
-                assert_eq!(x.compare_to_real(&q(3, 5)).unwrap(), Ordering::Greater);
-                assert_eq!(x.compare_to_real(&q(7, 10)).unwrap(), Ordering::Less);
+                assert_eq!(x.compare_to_real(&r!(3 / 5)).unwrap(), Ordering::Greater);
+                assert_eq!(x.compare_to_real(&r!(7 / 10)).unwrap(), Ordering::Less);
                 assert_eq!(
                     contact
                         .point()
@@ -176,12 +160,16 @@ fn original_quintic_parabola_pair_splits_and_requeries() {
                     .intersection_topology(&topology.second()[1])
                     .unwrap();
                 assert_eq!((next.first().len(), next.second().len()), (1, 1));
+                assert!(next.result().is_complete() && next.result().overlaps().is_empty());
                 assert_eq!(next.result().contacts().len(), 1);
             }
         }
     }
 }
 
+/// Trim two independent descriptions of y² = x at a selected algebraic
+/// endpoint. Distinguish the common branch from the opposite branch and its
+/// vertical contact.
 #[test]
 fn polynomial_pair_components_keep_branch_selection_and_trims() {
     let f = curves(polynomial(&[&[0, 0, 1], &[-1]]));
@@ -193,15 +181,17 @@ fn polynomial_pair_components_keep_branch_selection_and_trims() {
         BezierAlgebraicParameter2::try_isolate(
             BezierParameterPolynomial::try_new_power_basis(vec![(-1).into(), 0.into(), 2.into()])
                 .unwrap(),
-            BezierParameterInterval::try_new(q(1, 2), 1.into()).unwrap(),
+            BezierParameterInterval::try_new(r!(1 / 2), 1.into()).unwrap(),
         )
         .unwrap(),
     ));
     let a = f.curves()[0]
-        .restrict_source(CurveParameterRange2::try_new(q(1, 4).into(), beta.clone()).unwrap())
+        .restrict_source(CurveParameterRange2::try_new(r!(1 / 4).into(), beta.clone()).unwrap())
         .unwrap();
     let b = g.curves()[0]
-        .restrict_source(CurveParameterRange2::try_new(q(1, 2).into(), Real::one().into()).unwrap())
+        .restrict_source(
+            CurveParameterRange2::try_new(r!(1 / 2).into(), Real::one().into()).unwrap(),
+        )
         .unwrap();
     for a_reversed in [false, true] {
         for b_reversed in [false, true] {
@@ -215,7 +205,7 @@ fn polynomial_pair_components_keep_branch_selection_and_trims() {
             } else {
                 b.clone()
             };
-            for (first, second) in [(&a, &b), (&b, &a)] {
+            for (first, second, descending) in [(&a, &b, a_reversed), (&b, &a, b_reversed)] {
                 let topology = first.intersection_topology(second).unwrap();
                 assert!(topology.result().is_complete() && topology.result().contacts().is_empty());
                 assert_eq!(topology.result().overlaps().len(), 1);
@@ -230,18 +220,22 @@ fn polynomial_pair_components_keep_branch_selection_and_trims() {
                     }
                 );
                 assert!(overlap.includes_start() && overlap.includes_end());
-                for (s, t) in [
+                let mut expected: [CurveParameter2; 2] = [r!(1 / 2).into(), beta.clone()];
+                if descending {
+                    expected.reverse();
+                }
+                for ((s, t), endpoint) in [
                     (
                         overlap.first_range().start(),
                         overlap.second_range().start(),
                     ),
                     (overlap.first_range().end(), overlap.second_range().end()),
-                ] {
+                ]
+                .into_iter()
+                .zip(expected)
+                {
                     assert_eq!(s.compare(t).unwrap(), Ordering::Equal);
-                    assert!(
-                        s.compare(&q(1, 2).into()).unwrap() == Ordering::Equal
-                            || s.compare(&beta).unwrap() == Ordering::Equal
-                    );
+                    assert_eq!(s.compare(&endpoint).unwrap(), Ordering::Equal);
                     assert!(
                         first
                             .point_at(s)
@@ -250,6 +244,11 @@ fn polynomial_pair_components_keep_branch_selection_and_trims() {
                             .unwrap()
                     );
                 }
+                let inside = r!(5 / 8).into();
+                paired(overlap, &inside, &inside);
+                let outside = r!(1 / 4).into();
+                assert!(overlap.first_parameter(&outside).unwrap().is_none());
+                assert!(overlap.second_parameter(&outside).unwrap().is_none());
                 for piece in topology.first() {
                     assert!(piece.intersect_curve(second).unwrap().is_complete());
                 }
@@ -268,6 +267,8 @@ fn polynomial_pair_components_keep_branch_selection_and_trims() {
     );
 }
 
+/// Keep the residual crossing away from y = x and the contact on that shared
+/// factor when only one selected branch follows the component.
 #[test]
 fn shared_polynomial_component_keeps_residual_and_mixed_contacts() {
     let f = curves(polynomial(&[&[0, 0, 1], &[0], &[-1]]));
@@ -278,8 +279,8 @@ fn shared_polynomial_component_keeps_residual_and_mixed_contacts() {
     rational_contact(
         &f.curves()[1],
         &g.curves()[1],
-        q(-1, 2),
-        q(1, 2),
+        r!(-1 / 2),
+        r!(1 / 2),
         RealSign::Positive,
     );
     let overlap = f.curves()[0].intersect_curve(&g.curves()[0]).unwrap();
@@ -292,12 +293,14 @@ fn shared_polynomial_component_keeps_residual_and_mixed_contacts() {
     rational_contact(
         &f.curves()[3],
         &g.curves()[1],
-        q(1, 2),
-        q(1, 2),
+        r!(1 / 2),
+        r!(1 / 2),
         RealSign::Negative,
     );
 }
 
+/// Distinguish two transverse sections of the parabola from a tangent at zero
+/// and a parallel displacement by 2⁻¹⁰⁰.
 #[test]
 fn polynomial_pair_sections_keep_tangencies_and_distinct_supports() {
     let f = polynomial(&[&[0, 1], &[0], &[-1]]);
@@ -313,11 +316,11 @@ fn polynomial_pair_sections_keep_tangencies_and_distinct_supports() {
         assert_eq!(topology.result().contacts().len(), 2);
         assert_eq!((topology.first().len(), topology.second().len()), (3, 3));
         for (index, contact) in topology.result().contacts().iter().enumerate() {
-            let x = if index == 0 { q(-1, 2) } else { q(1, 2) };
+            let x = if index == 0 { r!(-1 / 2) } else { r!(1 / 2) };
             assert!(
                 contact
                     .point()
-                    .coincides_with(&Point2::new(x.clone(), q(1, 4)).into())
+                    .coincides_with(&Point2::new(x.clone(), r!(1 / 4)).into())
                     .unwrap()
             );
             on(contact.point(), f.clone());
@@ -338,6 +341,7 @@ fn polynomial_pair_sections_keep_tangencies_and_distinct_supports() {
                 .intersection_topology(&topology.second()[i])
                 .unwrap();
             assert_eq!((next.first().len(), next.second().len()), (1, 1));
+            assert!(next.result().is_complete() && next.result().overlaps().is_empty());
             assert_eq!(next.result().contacts().len(), if i == 1 { 2 } else { 1 });
         }
     }
@@ -349,7 +353,8 @@ fn polynomial_pair_sections_keep_tangencies_and_distinct_supports() {
         0.into(),
         RealSign::Zero,
     );
-    let delta = q(1, 1_i64 << 50) * q(1, 1_i64 << 50);
+    let step = (Real::one() / Real::from(1_i64 << 50)).unwrap();
+    let delta = &step * &step;
     let displaced = curves(BivariatePolynomial::new(vec![
         vec![-delta, 1.into()],
         vec![0.into()],
@@ -364,6 +369,9 @@ fn polynomial_pair_sections_keep_tangencies_and_distinct_supports() {
     }
 }
 
+/// Clip coincident diagonals in their original x charts. Check traversal,
+/// bidirectional mapping and the exclusion of a singleton from positive-length
+/// overlap.
 #[test]
 fn polynomial_pair_overlaps_keep_nonunit_parameter_maps() {
     let f = curves(polynomial(&[&[0, 1], &[-1]]));
@@ -375,32 +383,36 @@ fn polynomial_pair_overlaps_keep_nonunit_parameter_maps() {
         } else {
             f.curves()[0].clone()
         };
-        for (a, b) in [(&a, &g.curves()[0]), (&g.curves()[0], &a)] {
+        for (a, b, descending) in [(&a, &g.curves()[0], reverse), (&g.curves()[0], &a, false)] {
             let result = a.intersect_curve(b).unwrap();
             assert!(result.is_complete() && result.contacts().is_empty());
             assert_eq!(result.overlaps().len(), 1);
             let overlap = &result.overlaps()[0];
             let clipped = overlap
                 .restrict(
-                    [q(-3, 4).into(), q(-1, 4).into()],
-                    [q(-1, 2).into(), Real::zero().into()],
+                    [r!(-3 / 4).into(), r!(-1 / 4).into()],
+                    [r!(-1 / 2).into(), Real::zero().into()],
                 )
                 .unwrap()
                 .expect("the original negative x charts overlap");
             assert_eq!(clipped.orientation(), overlap.orientation());
             assert!(clipped.includes_start() && clipped.includes_end());
-            for (s, t) in [
+            let mut expected: [CurveParameter2; 2] = [r!(-1 / 2).into(), r!(-1 / 4).into()];
+            if descending {
+                expected.reverse();
+            }
+            for ((s, t), endpoint) in [
                 (
                     clipped.first_range().start(),
                     clipped.second_range().start(),
                 ),
                 (clipped.first_range().end(), clipped.second_range().end()),
-            ] {
+            ]
+            .into_iter()
+            .zip(expected)
+            {
                 assert_eq!(s.compare(t).unwrap(), Ordering::Equal);
-                assert!(
-                    s.compare(&q(-1, 2).into()).unwrap() == Ordering::Equal
-                        || s.compare(&q(-1, 4).into()).unwrap() == Ordering::Equal
-                );
+                assert_eq!(s.compare(&endpoint).unwrap(), Ordering::Equal);
                 assert!(
                     a.point_at(s)
                         .unwrap()
@@ -408,6 +420,11 @@ fn polynomial_pair_overlaps_keep_nonunit_parameter_maps() {
                         .unwrap()
                 );
             }
+            let inside = r!(-3 / 8).into();
+            paired(&clipped, &inside, &inside);
+            let outside = r!(-3 / 4).into();
+            assert!(clipped.first_parameter(&outside).unwrap().is_none());
+            assert!(clipped.second_parameter(&outside).unwrap().is_none());
             let widened = clipped
                 .restrict(
                     [Real::from(-1).into(), Real::one().into()],
@@ -420,8 +437,8 @@ fn polynomial_pair_overlaps_keep_nonunit_parameter_maps() {
             assert!(
                 clipped
                     .restrict(
-                        [q(-1, 2).into(), q(-3, 8).into()],
-                        [q(-3, 8).into(), q(-1, 4).into()]
+                        [r!(-1 / 2).into(), r!(-3 / 8).into()],
+                        [r!(-3 / 8).into(), r!(-1 / 4).into()]
                     )
                     .unwrap()
                     .is_none()
@@ -429,11 +446,8 @@ fn polynomial_pair_overlaps_keep_nonunit_parameter_maps() {
             // Overlaps retain traversal; restrict_source explicitly accepts
             // ascending source domains and keeps the operand's traversal.
             let ascending = |range: &CurveParameterRange2| {
-                let mut ends = [range.start().clone(), range.end().clone()];
-                if ends[0].compare(&ends[1]).unwrap() == Ordering::Greater {
-                    ends.swap(0, 1);
-                }
-                CurveParameterRange2::try_new(ends[0].clone(), ends[1].clone()).unwrap()
+                let [lo, hi] = ordered([range.start().clone(), range.end().clone()]);
+                CurveParameterRange2::try_new(lo, hi).unwrap()
             };
             let next = a
                 .restrict_source(ascending(clipped.first_range()))
@@ -444,11 +458,14 @@ fn polynomial_pair_overlaps_keep_nonunit_parameter_maps() {
                 )
                 .unwrap();
             assert_eq!((next.first().len(), next.second().len()), (1, 1));
+            assert!(next.result().is_complete() && next.result().contacts().is_empty());
             assert_eq!(next.result().overlaps().len(), 1);
         }
     }
 }
 
+/// At the node of y² = x² require incidence with an unknown tangent sign. A
+/// vanishing gradient alone does not certify tangency.
 #[test]
 fn singular_polynomial_pairs_do_not_invent_tangency() {
     let f = curves(polynomial(&[&[0, 0, 1], &[0], &[-1]]));
@@ -472,6 +489,9 @@ fn singular_polynomial_pairs_do_not_invent_tangency() {
     }
 }
 
+/// Retry the selected quintic intersection after work refusal. Check that
+/// subsequent queries on its pieces retain certified certainty across policy
+/// changes.
 #[test]
 fn polynomial_pairs_retry_and_retain_certainty() {
     let (a, b, point) = {
@@ -499,7 +519,9 @@ fn polynomial_pairs_retry_and_retain_certainty() {
             || a.intersection_topology(b),
         );
         let topology = retry.result.unwrap().unwrap();
-        assert!(topology.result().is_complete());
+        assert!(topology.result().is_complete() && topology.result().overlaps().is_empty());
+        assert_eq!(topology.result().contacts().len(), 1);
+        assert_eq!((topology.first().len(), topology.second().len()), (2, 2));
         (
             topology.first()[0].clone(),
             topology.second()[1].clone(),
@@ -515,8 +537,8 @@ fn polynomial_pairs_retry_and_retain_certainty() {
     ] {
         let outcome = hypercurve::evaluate_under(policy, || {
             let next = a.intersection_topology(&b).unwrap();
-            assert!(next.result().is_complete());
             assert_eq!((next.first().len(), next.second().len()), (1, 1));
+            assert!(next.result().is_complete() && next.result().overlaps().is_empty());
             assert_eq!(next.result().contacts().len(), 1);
             assert!(
                 next.result().contacts()[0]
@@ -538,6 +560,9 @@ fn polynomial_pairs_retry_and_retain_certainty() {
     }
 }
 
+/// Transport selected contacts and component overlaps through similarities.
+/// Check orientation, source coordinates and separation when the chart domains
+/// only touch.
 #[test]
 fn polynomial_pairs_keep_contacts_and_overlaps_in_shared_similarity_charts() {
     let f = curves(polynomial(&[&[5, 5, 0, 0, 0, 1], &[-1]]));
@@ -610,8 +635,8 @@ fn polynomial_pairs_keep_contacts_and_overlaps_in_shared_similarity_charts() {
                 let s = contact.first().parameter().unwrap();
                 let t = contact.second().parameter().unwrap();
                 assert_eq!(s.compare(&t).unwrap(), Ordering::Equal);
-                assert_eq!(s.compare(&q(3, 5).into()).unwrap(), Ordering::Greater);
-                assert_eq!(s.compare(&q(7, 10).into()).unwrap(), Ordering::Less);
+                assert_eq!(s.compare(&r!(3 / 5).into()).unwrap(), Ordering::Greater);
+                assert_eq!(s.compare(&r!(7 / 10).into()).unwrap(), Ordering::Less);
                 assert!(
                     a.point_at(&s)
                         .unwrap()
@@ -630,6 +655,7 @@ fn polynomial_pairs_keep_contacts_and_overlaps_in_shared_similarity_charts() {
                     .intersection_topology(&topology.second()[1])
                     .unwrap();
                 assert_eq!((next.first().len(), next.second().len()), (1, 1));
+                assert!(next.result().is_complete() && next.result().overlaps().is_empty());
                 assert_eq!(next.result().contacts().len(), 1);
             }
         }
@@ -640,19 +666,20 @@ fn polynomial_pairs_keep_contacts_and_overlaps_in_shared_similarity_charts() {
             .reversed()
             .unwrap();
         let topology = a.intersection_topology(&b).unwrap();
+        assert!(topology.result().is_complete());
         assert_eq!(topology.result().overlaps().len(), 1);
         assert!(topology.result().contacts().is_empty());
         let overlap = &topology.result().overlaps()[0];
         assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Reversed);
         let clipped = overlap
             .restrict(
-                [q(-3, 4).into(), q(-1, 4).into()],
-                [q(-1, 2).into(), Real::zero().into()],
+                [r!(-3 / 4).into(), r!(-1 / 4).into()],
+                [r!(-1 / 2).into(), Real::zero().into()],
             )
             .unwrap()
             .unwrap();
-        parameter_is(clipped.first_range().start(), q(-1, 2));
-        parameter_is(clipped.first_range().end(), q(-1, 4));
+        parameter_is(clipped.first_range().start(), r!(-1 / 2));
+        parameter_is(clipped.first_range().end(), r!(-1 / 4));
         for (s, t) in [
             (
                 clipped.first_range().start(),
@@ -739,6 +766,9 @@ fn polynomial_pairs_keep_contacts_and_overlaps_in_shared_similarity_charts() {
     }
 }
 
+/// Exceed the default resultant degree on y = x³⁷ and admit degree 37 for
+/// decomposition. Require a complete section at y = 1/2 with its selected real
+/// root.
 #[test]
 fn polynomial_pairs_continue_past_the_hot_resultant_degree() {
     // y=x^37 is a regular graph. Its section by y=1/2 has exactly one
@@ -788,7 +818,7 @@ fn polynomial_pairs_continue_past_the_hot_resultant_degree() {
         on(contact.point(), equation.clone());
         on(contact.point(), section.clone());
         let x = contact.point().affine_form(1.into(), 0.into(), 0.into());
-        assert_eq!(x.compare_to_real(&q(1, 2)).unwrap(), Ordering::Greater);
+        assert_eq!(x.compare_to_real(&r!(1 / 2)).unwrap(), Ordering::Greater);
         assert_eq!(x.compare_to_real(&Real::one()).unwrap(), Ordering::Less);
         assert_eq!(
             contact.tangent_cross_sign(),
@@ -812,10 +842,13 @@ fn polynomial_pairs_continue_past_the_hot_resultant_degree() {
             .intersection_topology(&topology.second()[1])
             .unwrap();
         assert_eq!((next.first().len(), next.second().len()), (1, 1));
+        assert!(next.result().is_complete() && next.result().overlaps().is_empty());
         assert_eq!(next.result().contacts().len(), 1);
     }
 }
 
+/// Pull equations back through a coordinate exchange, scaling and a guarded
+/// rational map. Distinguish exact identities from nonzero residuals.
 #[test]
 fn polynomial_zero_proofs_follow_retained_rational_maps_and_similarity() {
     use hypercurve::{RationalMap2, Similarity2};
@@ -863,6 +896,9 @@ fn polynomial_zero_proofs_follow_retained_rational_maps_and_similarity() {
     );
 }
 
+/// Certify the graph (x, x⁴) from its parameter coordinate. The retraced
+/// diagonal has distinct preimages and cannot be certified free of self
+/// intersections.
 #[test]
 fn branch_parameter_coordinate_proves_injectivity_without_a_plane_inverse() {
     use hypercurve::RationalMap2;
@@ -888,10 +924,43 @@ fn branch_parameter_coordinate_proves_injectivity_without_a_plane_inverse() {
             polynomial(&[&[1]]),
         ))
         .unwrap();
-    match retraced.self_intersections() {
-        Err(_) => {}
-        Ok(result) => assert!(
-            !result.is_complete() || !result.contacts().is_empty() || !result.overlaps().is_empty()
-        ),
+    let left = r!(-1 / 2).into();
+    let right = r!(1 / 2).into();
+    let expected = Point2::new(r!(1 / 4), r!(1 / 4)).into();
+    for parameter in [&left, &right] {
+        assert!(
+            retraced
+                .point_at(parameter)
+                .unwrap()
+                .coincides_with(&expected)
+                .unwrap()
+        );
+    }
+    let result = retraced.self_intersections().unwrap();
+    if result.is_complete() {
+        assert!(result.overlaps().iter().any(|overlap| {
+            [(&left, &right), (&right, &left)]
+                .into_iter()
+                .any(|(s, t)| {
+                    overlap
+                        .second_parameter(s)
+                        .unwrap()
+                        .is_some_and(|mapped| mapped.compare(t).unwrap() == Ordering::Equal)
+                })
+        }));
+    } else {
+        let [blocker] = result.blockers() else {
+            panic!("one unresolved self pair")
+        };
+        assert_eq!(
+            (blocker.first_span_index(), blocker.second_span_index()),
+            (0, 0)
+        );
+        assert!(matches!(
+            blocker.kind(),
+            hypercurve::CurveIntersectionPairBlockerKind2::Uncertain(
+                hypercurve::UncertaintyReason::Unsupported
+            )
+        ));
     }
 }

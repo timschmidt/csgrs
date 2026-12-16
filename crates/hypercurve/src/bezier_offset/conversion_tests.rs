@@ -7519,6 +7519,79 @@ fn nested_procedural_chord_reversals_match_exact_side_and_winding() {
     }
 }
 
+/// A projection can decline an unavailable chart, but work and storage
+/// refusals must reach the caller through either error channel.
+#[test]
+fn chord_order_refusal_stops_optional_coordinate_projection() {
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        for proof in [
+            Ok(Classification::Uncertain(reason)),
+            Err(CurveError::UncertainFiniteCurveProjection { reason }),
+        ] {
+            assert_eq!(
+                optional_coordinate_proof::<()>(proof),
+                Classification::Uncertain(reason)
+            );
+        }
+    }
+    assert_eq!(
+        optional_coordinate_proof::<()>(Ok(Classification::Uncertain(
+            UncertaintyReason::Unsupported
+        ))),
+        Classification::Decided(None)
+    );
+}
+
+/// Neither identical storage nor disjoint coordinate bounds can bypass a
+/// reached work limit. An unspent zero-unit allowance still permits both.
+#[test]
+fn chord_order_refusal_precedes_coordinate_proofs() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    use std::cmp::Ordering;
+
+    let point = CurvePoint2::from(pt!(3, -2));
+    let other = CurvePoint2::from(pt!(4, -3));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (candidate, axis, expected) in [
+            (&point, Axis2::X, Ordering::Equal),
+            (&other, Axis2::X, Ordering::Less),
+            (&other, Axis2::Y, Ordering::Greater),
+        ] {
+            let prove = || {
+                [
+                    point
+                        .compare_coordinate_with_policy(candidate, axis, &policy)
+                        .unwrap()
+                        .value,
+                    algebraic_chord_point_coordinate_order_fallback(
+                        &point, candidate, axis, &policy,
+                    ),
+                ]
+            };
+            let refused = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+                assert_eq!(
+                    prove(),
+                    [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 2]
+                );
+            });
+            assert_eq!(
+                refused.result.unwrap_err().kind(),
+                WorkKind::AlgebraicPromotion
+            );
+            assert_eq!(
+                with_budget(WorkBudget::ZERO, prove).result.unwrap(),
+                [Classification::Decided(expected); 2]
+            );
+        }
+    }
+}
+
+/// Bounds from an expired preview authority cannot supply terminal equality.
+/// Both coordinate queries must decline without weakening the receipt.
 #[test]
 fn coordinate_refinement_requires_valid_terminal_bounds() {
     let preview = crate::CurvePreviewOptions::try_approximate_512(1.0e-6, 1.0e-6).unwrap();
@@ -33134,6 +33207,62 @@ fn recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic_appr
     assert_recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic(
         CurveContext::APPROXIMATE_512,
     );
+}
+
+/// Ordering the endpoints of a chord or an already certified interior point
+/// needs no further refinement. A refused sibling step still stops the order.
+#[test]
+fn chord_order_refusal_precedes_endpoint_and_interior_certificates() {
+    use crate::test_support::decided_ok;
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    use std::cmp::Ordering;
+
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let chord = decided_ok(BezierAlgebraicChord2::try_new(
+            pt!(4, 0).into(),
+            pt!(0, 0).into(),
+            &policy,
+        ));
+        let start = chord.start_parameter();
+        let middle = chord.parameter_at_certified_interior_point(pt!(2, 0).into());
+        let end = chord.end_parameter();
+        #[cfg(feature = "dispatch-trace")]
+        hyperreal::dispatch_trace::reset();
+        #[cfg(feature = "dispatch-trace")]
+        let _recording = hyperreal::dispatch_trace::recording_scope();
+        for (a, b, expected) in [
+            (&start, &end, Ordering::Less),
+            (&end, &end, Ordering::Equal),
+            (&middle, &start, Ordering::Greater),
+            (&end, &middle, Ordering::Greater),
+            (&start, &middle, Ordering::Less),
+            (&middle, &end, Ordering::Less),
+        ] {
+            let order = || a.cmp_by_refinement(b, &policy).unwrap();
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert_eq!(
+                    order(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(
+                with_budget(WorkBudget::ZERO, order).result.unwrap(),
+                Classification::Decided(expected)
+            );
+        }
+        #[cfg(feature = "dispatch-trace")]
+        assert_eq!(
+            hyperreal::dispatch_trace::take_trace().path_count(
+                "hypercurve",
+                "algebraic-chord-parameter-order",
+                "authored-strict-interior",
+            ),
+            4,
+            "only the four live interior comparisons may use the certificate"
+        );
+    }
 }
 
 /// A known endpoint order permits trimming after a fresh attempt. A prior work

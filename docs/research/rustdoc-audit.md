@@ -48176,6 +48176,81 @@ Local evidence branch `rustdoc-k06-benchmark-20261216` at
 It includes both benchmark configurations, patches, inventories,
 test logs, the duplicate-endpoint mutation and reproduction commands.
 
+## Hypercurve generated chord order and polynomial pairs (16 December 2026)
+
+Reviewed all items in
+`crates/hypercurve/tests/polynomial_generated_lines.rs` and
+`crates/hypercurve/tests/polynomial_curve_pairs.rs`, including exact
+fixtures, operand swaps, reversals, chart restrictions, split pieces,
+similarities, replay, work limits and policy transitions. Reviewed the
+shared constructors and checks in
+`crates/hypercurve/tests/support/polynomial_graph.rs`,
+`crates/hypercurve/tests/support/polynomial_line_fixtures.rs` and
+`crates/hypercurve/tests/support/polynomial_pair_fixtures.rs`. The default
+graph constructor keeps the selected real branches for −1 ≤ x ≤ 1.
+The degree 37 fixture still configures its own decomposition.
+
+For P6, P8–P11, P14, P17–P20 and P35–P37, followed parameter and point
+order through `crates/hypercurve/src/bezier_offset.rs`, its tests in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` and the public
+point and overlap consumers. These large source reviews remain partial.
+
+On `a2c421632` a cancelled comparison of the two retained endpoints
+of the chord along y = −√2 returned Less. The overlap still transported
+the start to x = −1. A refused refinement also let the native endpoint
+order through. After a denied promotion both coordinate identity and
+the enclosure fallback returned Equal. All three regressions failed
+before the fix. The ordering paths now check the work scope and preserve
+work and storage refusals through optional evidence. Overlapping valid
+bounds remain distinct from unavailable bounds. A live zero-unit scope
+can still use a stored certificate. Only the four admitted interior
+comparisons per policy recorded the interior dispatch. The public test
+retries after cancellation and checks both mapped endpoints.
+
+Replacing both end parameters by the corresponding starts escaped two
+old overlap loops. Both scratch mutations now fail. The common branch of
+y² = x is checked from 1/2 to the positive root of 2x² = 1, and the
+common diagonal from −1/2 to −1/4, in first-operand traversal order.
+Both maps must recover the interior pair and reject an excluded cut.
+The generated segment checks cover both directions of the clipped
+correspondence. Finite sections of y = x² require distinct retained roots
+and the signed determinant for each crossing. A scratch copy that
+reused the first crossing twice passed before and now fails.
+
+The image (x, x⁴) preserves an injective parameter coordinate. The
+retracing (x², x²) has preimages ±1/2 at (1/4, 1/4). Its self-pair
+still reports Unsupported at indices (0, 0) through
+`crates/hypercurve/src/curve_support_intersection.rs`. The test rejects
+arbitrary errors, false emptiness and unrelated contacts. A complete
+answer must exhibit the correspondence. This case remains open.
+
+Both default and all-feature runs passed 15 focused library tests and
+36 tests across four polynomial targets. All features also passed 14
+chart tests, eight selected chord tests, four generated chord
+intersection tests and six region consumers. Workspace formatting,
+Hypercurve all-feature library and test Clippy, and private all-feature
+Rustdoc with warnings denied passed. Checked the six rendered private
+coordinate functions. Private JSON showed prose on every located local
+non-import item in both reviewed harnesses. Expansion found prose for
+all 24 tests there and for all four changed library tests. Across the
+whole Hypercurve all-feature library harness, 991 of 2,225 tests had
+prose. This inventory leaves substantial review and documentation work.
+
+Seven alternating process pairs ran the unchanged original location,
+component overlap and finite section fixtures. Both policies retained
+certified receipts, identical 105-entry traces (178,418 dispatches)
+and 448,796 allocation or reallocation calls requesting 29,141,556 bytes
+per two-run sample. Median debug times moved from 524.7 to 527.2 ms
+under STRICT and 524.1 to 531.7 ms under APPROXIMATE_512. Instrumented
+test executables grew from 40,993,592 to 41,001,832 bytes. These shared
+host probes establish neither a release performance bound nor peak memory.
+
+Local evidence branch `rustdoc-chord-order-20261216` at
+`c645e323efcef9f68b4e92ded071a133a1735a06` retains `docs/evidence/2026-12-16-chord-order`
+(30 files, 167,883 bytes, digest `7105b6fbd238fa161f8d3b2a48447ecdf6b7b0620eb3b8d5ad753911b3fb90b0`).
+It includes the patches, mutations, test and inventory results, cost
+samples, traces and reproduction instructions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
