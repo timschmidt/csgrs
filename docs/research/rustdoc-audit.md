@@ -44647,9 +44647,62 @@ Verified 59 files (532,679 bytes) on local evidence branch
 `5cff187bf579f7ff46b0f209b2e5047fa66d7c00`. Record digest
 `d82e68f23695c7bb7f7ffd7f095de7180f05b561af2da20f5bc2170e90bff5d3`.
 
+## Chart ownership during edits (15 December 2026)
+
+HyperBREP owns the map from an edge use to its current face chart.
+On `be96fb902` a valid exchange of two single-wire faces could
+commit and then transform. Scaling before commit instead tried to
+scale a planar arc as a cylinder height. Reflection of the exchanged
+plane and Bézier wall used the wrong pivot and failed the edge image
+check. A nonsimilar axial stretch found no prism proof after a
+replacement. A reflected dilation also skipped free pcurves.
+
+### Source and consumer review
+
+| Files | Line review and limits |
+| --- | --- |
+| `crates/hyperbrep/src/ownership/edits.rs` and `crates/hyperbrep/src/topology/edit/transaction.rs` | Reviewed all replacements, original revision checks, copy on write, certificate retirement, reverse lookup recovery, failed operations and publication. A temporary duplicate may survive identity. Chart transport needs unique owners and can be retried after repair. |
+| `crates/hyperbrep/src/topology/model.rs` | Reviewed builder key lifetime, snapshot identity, arena traversal, bounds, incidence lookup and replay. The edit starts with valid reverse links. Rechecked the affected fields, invalidation and cache reset in `crates/hyperbrep/src/topology/mod.rs`. |
+| `crates/hyperbrep/src/topology/transform.rs` and `crates/hyperbrep/src/topology/transform/affine_prisms.rs` | Followed selected curve points, shared chart variants, traversal, each solid certificate family, revolution boundaries, caches and the cylinder conversion. Conversion can need fresh admission. The profile and other carriers still need to support the requested affine map. |
+| `crates/hyperbrep/src/geometry/transform.rs` and `crates/hyperbrep/src/topology/correspondence.rs` | Traced lazy metric decisions, the in-plane arc test, straight axial supports, reversal sums, coordinate and affine maps, directed sweep and inverse parameter recovery. Free records reflect about zero with no height scaling. |
+| `crates/hyperbrep/tests/reflected_charts.rs` and `crates/hyperbrep/src/topology/transform/tests.rs` | Compared direct and committed transforms, independently checked 96π and 24π cylinder volumes and sweep volume four, radial classifications, the displaced free record, singular refusal, missing and duplicate owners, repair, replay and Boolean composition. |
+| `crates/hyperbrep/tests/analytic_similarity.rs` and `crates/hyperbrep/tests/support/similarity.rs` | Reviewed all entry points and fixtures including rational and radical scales, selected parameters, lifts, negative cases and interior profile tampering. The image helper skips endpoints without represented coordinates. Validation separately checks support agreement. |
+| `crates/hyperbrep/benches/analytic_similarity.rs` | Reviewed allocator forwarding and counters, warmup, measured checks, JSON digest and fixed group receipts. Requested bytes are cumulative and include allocation attempts. |
+
+### Focused checks
+
+- Five new public cases and the extended free-record assertion failed
+  against the parent. The unchanged reflected dilation took 81 rational
+  comparisons in both revisions under both ambient policies. The
+  [paired probes](feature-tradeoffs.md#hyperbrep-chart-ownership-during-edits-15-december-2026)
+  separate the cost of changing operation order from the revision.
+- Release checks passed 413 all-feature library tests, 136 tests in
+  16 all-feature integration targets, 14 default-feature tests in two
+  transform targets, eight reflected-chart tests with dispatch tracing
+  alone and 26 HyperBREP IO tests in five exchange targets.
+  All nine similarity benchmark workloads completed. Formatting,
+  focused Clippy with warnings denied, all-feature public and private
+  docs and default private docs passed. Verbose builds also reported
+  pre-existing third-party warnings. The owner's session waiver applies.
+  Full workflows, WASM and shipped artifacts were outside these checks.
+- Private Rustdoc JSON found prose on 433/433 named declarations in
+  the six changed production sources and 434/434 with test configuration.
+  The separate unit source contributed another 1/1. The inventory
+  excludes compiler derives (96 members), impl containers, imports,
+  unnamed items and associated types. Single omissions were detected
+  in memory. Checked 11 rendered passages, 17 expanded tests and the
+  authored helpers and allocator declarations in both test and bench
+  consumers. The library-wide inventory still found 3,441/4,944.
+  These counts establish neither complete review nor universal closure.
+
+Local evidence branch `rustdoc-hyperbrep-staged-charts-20261215` at
+`96f294f716aa1483a1b0fe5caff78aca1bd6bc3a` retains 106 files (831,157 bytes).
+Verified digest `0871cba1c3f8595573757b40fa788d90657be00080ba13a6d9cdc88979e2496b`.
+
 ## Next work
 
-Continue the HyperBREP measurement, transform and construction review.
+Continue the HyperBREP measurement and construction review, including
+retained profiles, surface area and solid volume after transport.
 Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.

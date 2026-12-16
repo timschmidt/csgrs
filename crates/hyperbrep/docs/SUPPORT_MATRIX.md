@@ -17,6 +17,20 @@ The [integration record](https://github.com/timschmidt/csgrs-evidence/blob/b2000
 retains current checks and open composition/delivery gates; no whole-stack or
 released-package qualification is inferred from the carrier inventory.
 
+## Transforming a staged model
+
+An edit can exchange face boundaries or wire traversals before a
+reflection or axial scaling. At chart transport each wire needs one
+face and each edge use needs one wire. Missing or duplicated owners
+give a repairable validation error. A chart shared across different
+coordinate maps splits in use order. An unused pcurve follows the
+zero-pivot reflection and has no axial scale.
+
+A nonsimilarity can require fresh validation of an edited cylinder
+prism before conversion to an extrusion. The circular profile must
+still admit the map. The [edit and replay tests](../../../docs/research/rustdoc-audit.md#chart-ownership-during-edits-15-december-2026)
+cover a doubled axial length and reflected similarities.
+
 ## Solid vertex links and planar point queries
 
 Each solid shell, including a cavity, requires two opposite uses per

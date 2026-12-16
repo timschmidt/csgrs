@@ -5822,6 +5822,32 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#solid-vertex-links-and-planar-rays-15-december-2026",
       "limits": "Link cycles establish local incidence only. A pinched planar shell can also require pairwise overlap diagnosis. The ray bound assumes straight edges and decided predicates. No general embedding, work, memory or cancellation guarantee."
+    },
+    {
+      "id": "staged-chart-ownership",
+      "source_base_revision": "be96fb902",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Resolve the current wire and face of each edge use before staged chart transport. Renew retired prism proofs before an affine cylinder conversion. Reflect free pcurves consistently at all scales.",
+      "source": "../src/topology/edit/transaction.rs",
+      "regressions": [
+        "staged_cylinder_charts_follow_the_current_face",
+        "staged_reflections_split_the_shared_segment_at_the_current_pivots",
+        "staged_axial_stretch_uses_the_edited_prism_proof",
+        "staged_ambiguous_chart_can_be_repaired_after_refusal",
+        "staged_chart_transport_requires_one_owner_at_each_level",
+        "staged_reflection_checks_the_map_once"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#chart-ownership-during-edits-15-december-2026",
+      "limits": "A reflection or an axial scale change needs unique owners. Prism conversion can require full admission and a compatible circular profile. No general affine closure or global cost bound."
     }
   ],
   "work_packages": [

@@ -126,9 +126,11 @@ impl<'a> TransformMetric<'a> {
 }
 
 impl Pcurve {
-    /// On a straight source support, the axial chart map is the restriction
-    /// of a planar similarity. Hypercurve transports the complete retained
-    /// source/selector lineage; no endpoint reconstruction is involved.
+    /// Restrict a planar similarity to a straight support so that each
+    /// `(u, v)` maps to `(u, scale * v)`. The caller supplies a certified
+    /// positive factor. Unit scale preserves any family. Otherwise the
+    /// source must be a line, possibly trimmed. Preserve selected endpoints
+    /// through Hypercurve and propagate construction or arithmetic errors.
     pub(crate) fn scaled_axial(&self, scale: &Real) -> GeometryResult<Self> {
         if scale == &Real::one() {
             return Ok(self.clone());

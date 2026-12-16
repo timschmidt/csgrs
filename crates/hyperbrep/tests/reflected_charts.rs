@@ -255,3 +255,206 @@ fn reflections_of_shared_pcurve_models_commute_with_booleans() {
         }
     }
 }
+
+/// Exchange two single-wire face records, either moving the wires themselves
+/// or moving their traversals into the destination wires.
+fn swapped_faces(model: &Model, side: SurfaceKind, move_uses: bool) -> Edit {
+    let cap = model
+        .faces()
+        .find(|f| {
+            f.surface().geometry().kind() == SurfaceKind::Plane
+                && f.orientation() == Orientation::Forward
+        })
+        .unwrap();
+    let wall = model
+        .faces()
+        .find(|f| f.surface().geometry().kind() == side)
+        .unwrap();
+    let mut edit = model.edit();
+    for (target, donor) in [(cap, wall), (wall, cap)] {
+        let mut wire = donor.outer().unwrap();
+        if move_uses {
+            let uses = wire.edge_uses().collect::<Vec<_>>();
+            wire = target.outer().unwrap();
+            edit.replace_wire(wire, &uses).unwrap();
+        }
+        edit.replace_face(target, donor.surface(), donor.orientation(), wire, &[])
+            .unwrap();
+    }
+    edit
+}
+
+/// A failed map must leave the exchange intact. Transforming in place must
+/// then produce the same archive as transforming the committed exchange.
+fn transform_exchange(mut edit: Edit, map: &Matrix4) -> Model {
+    let source = edit.source().to_json().unwrap();
+    let expected = edit.clone().commit().unwrap().transformed(map).unwrap();
+    let singular = Matrix4::affine_nonuniform_scale([Real::one(), Real::one(), Real::zero()]);
+    assert!(matches!(
+        edit.transform(&singular),
+        Err(EditError::Geometry(GeometryError::SingularTransform))
+    ));
+    edit.transform(map).unwrap();
+    assert_eq!(edit.source().to_json().unwrap(), source);
+    let moved = edit.commit().unwrap();
+    assert_eq!(moved.to_json().unwrap(), expected.to_json().unwrap());
+    replay(&moved)
+}
+
+/// Only the wall chart scales its height, even after swapping cap and wall slots.
+#[test]
+fn staged_cylinder_charts_follow_the_current_face() {
+    let body = builder::cylinder(2.into(), 3.into()).unwrap();
+    for move_uses in [false, true] {
+        for x in [2, -2] {
+            let map = Matrix4::affine_nonuniform_scale([x.into(), 2.into(), 2.into()]);
+            let moved = transform_exchange(
+                swapped_faces(body.model(), SurfaceKind::Cylinder, move_uses),
+                &map,
+            );
+            assert!(exact(&volume(&moved), &(Real::from(96) * Real::pi())));
+            for (radius, expected) in [
+                (3, SolidPointLocation::Inside),
+                (4, SolidPointLocation::Boundary),
+                (5, SolidPointLocation::Outside),
+            ] {
+                assert_eq!(
+                    locate(&moved, &point(radius.into(), 0.into(), 3.into())),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+/// Select the reflection pivot from the staged plane or Bézier chart for each use.
+#[test]
+fn staged_reflections_split_the_shared_segment_at_the_current_pivots() {
+    let sweep = unit_square_sweep();
+    let model = shared_pcurve_sweep(&sweep);
+    for move_uses in [false, true] {
+        let map = &reversing_transforms()[0];
+        let moved = transform_exchange(
+            swapped_faces(&model, SurfaceKind::RationalBezier, move_uses),
+            map,
+        );
+        assert_eq!(moved.counts().pcurves, model.counts().pcurves + 1);
+        assert!(exact(&volume(&moved), &Real::from(4)));
+    }
+}
+
+/// Axial stretching preserves the circular profiles of a certified cylinder prism.
+#[test]
+fn staged_axial_stretch_uses_the_edited_prism_proof() {
+    let body = builder::cylinder(2.into(), 3.into()).unwrap();
+    let map = Matrix4::affine_nonuniform_scale([1.into(), 1.into(), 2.into()]);
+    let moved = transform_exchange(
+        swapped_faces(body.model(), SurfaceKind::Cylinder, true),
+        &map,
+    );
+    assert!(exact(&volume(&moved), &(Real::from(24) * Real::pi())));
+}
+
+/// Identity needs no chart owner. Reflection must wait for the second
+/// replacement to resolve a temporary duplicate, then accept a retry.
+#[test]
+fn staged_ambiguous_chart_can_be_repaired_after_refusal() {
+    let body = builder::cylinder(2.into(), 3.into()).unwrap();
+    let model = body.model();
+    let cap = model
+        .faces()
+        .find(|f| f.surface().geometry().kind() == SurfaceKind::Plane)
+        .unwrap();
+    let wall = model
+        .faces()
+        .find(|f| f.surface().geometry().kind() == SurfaceKind::Cylinder)
+        .unwrap();
+    let mut edit = model.edit();
+    edit.replace_face(
+        cap,
+        wall.surface(),
+        wall.orientation(),
+        wall.outer().unwrap(),
+        &[],
+    )
+    .unwrap();
+    edit.transform(&Matrix4::identity()).unwrap();
+    let reflection = &reversing_transforms()[0];
+    assert!(matches!(edit.transform(reflection),
+        Err(EditError::Validation(report)) if matches!(report.errors(), [BuildError::WireAlreadyOwned(_)])));
+    edit.replace_face(
+        wall,
+        cap.surface(),
+        cap.orientation(),
+        cap.outer().unwrap(),
+        &[],
+    )
+    .unwrap();
+    let moved = transform_exchange(edit, reflection);
+    assert!(exact(&volume(&moved), &(Real::from(12) * Real::pi())));
+}
+
+/// All missing or multiply owned boundaries must be repairable through
+/// the original references, even after a partial reverse lookup rebuild.
+#[test]
+fn staged_chart_transport_requires_one_owner_at_each_level() {
+    let body = builder::cylinder(2.into(), 3.into()).unwrap();
+    let model = body.model();
+    let cap = model
+        .faces()
+        .find(|f| f.surface().geometry().kind() == SurfaceKind::Plane)
+        .unwrap();
+    let wire = cap.outer().unwrap();
+    let uses = wire.edge_uses().collect::<Vec<_>>();
+    let map = Matrix4::affine_nonuniform_scale([2.into(), 2.into(), 2.into()]);
+    let mut edit = model.edit();
+    let mut repeated = uses.clone();
+    repeated.push(uses[0]);
+    edit.replace_wire(wire, &repeated).unwrap();
+    assert!(
+        matches!(edit.transform(&map), Err(EditError::Validation(report))
+        if matches!(report.errors(), [BuildError::EdgeUseAlreadyOwned(_)]))
+    );
+    edit.replace_wire(wire, &uses[1..]).unwrap();
+    assert!(
+        matches!(edit.transform(&map), Err(EditError::Validation(report))
+        if matches!(report.errors(), [BuildError::OrphanEdgeUse(_)]))
+    );
+    edit.replace_wire(wire, &uses).unwrap();
+    edit.replace_whole_face(cap, cap.surface(), cap.orientation())
+        .unwrap();
+    assert!(
+        matches!(edit.transform(&map), Err(EditError::Validation(report))
+        if matches!(report.errors(), [BuildError::OrphanWire(_)]))
+    );
+    edit.replace_face(cap, cap.surface(), cap.orientation(), wire, &[])
+        .unwrap();
+    let moved = transform_exchange(edit, &map);
+    assert!(exact(&volume(&moved), &(Real::from(96) * Real::pi())));
+}
+
+/// Record the strict comparisons for a reflected dilation without
+/// reparenting, including its affine and similarity checks.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn staged_reflection_checks_the_map_once() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        dispatch_trace::reset();
+        let receipt = hypercurve::evaluate_under(policy, || {
+            let body = builder::cylinder(2.into(), 3.into()).unwrap();
+            let map = &reversing_transforms()[1];
+            let mut edit = body.model().edit();
+            dispatch_trace::with_recording(|| edit.transform(map).unwrap());
+            let trace = dispatch_trace::take_trace();
+            let moved = edit.commit().unwrap();
+            assert!(exact(&volume(&moved), &(Real::from(96) * Real::pi())));
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational")
+        });
+        assert_eq!(receipt.certainty(), hypercurve::CurveCertainty::Certified);
+        assert_eq!(receipt.into_unverified(), 81);
+    }
+}

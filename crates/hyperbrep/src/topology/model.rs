@@ -60,10 +60,12 @@ impl ArenaModel {
         }
     }
 
-    /// Starts a transaction over an immutable shared snapshot.
+    /// Share the validated snapshot until the first change. The reverse
+    /// chart lookups remain current until a wire or face changes membership.
     pub fn edit(&self) -> ArenaEdit {
         ArenaEdit {
             staged: self.clone(),
+            chart_owners_dirty: false,
         }
     }
 

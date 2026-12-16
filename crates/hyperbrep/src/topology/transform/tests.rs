@@ -1,9 +1,10 @@
 //! Check ownership of pcurve records when one similarity acts on different surface charts.
 use super::*;
 
-/// Scale a cylinder and a planar face sharing a vertical chart segment.
-/// Only the cylinder's axial coordinate doubles. Reflection also reverses
-/// traversal. Revalidate both faces and the resulting measures after replay.
+/// Scale a cylinder and a plane sharing a vertical chart segment.
+/// Only the cylinder height doubles. Reflection reverses traversal
+/// even on the displaced, unused planar record. Check the replayed
+/// solid volume and planar face area independently.
 #[test]
 fn one_pcurve_shared_by_planar_and_axial_charts_is_separated_on_scaling() {
     let (cylinder, _) = crate::construction::cylinder(Real::one(), Real::one()).unwrap();
@@ -56,6 +57,7 @@ fn one_pcurve_shared_by_planar_and_axial_charts_is_separated_on_scaling() {
     }
     let planar_use = target.unwrap();
     let axial_use = source.unwrap();
+    let unused = combined.edge_use(planar_use).unwrap().pcurve();
     let shared = combined.edge_use(axial_use).unwrap().pcurve();
     let data = Arc::make_mut(&mut combined.data);
     data.edge_uses[planar_use.index()].pcurve = shared;
@@ -72,7 +74,7 @@ fn one_pcurve_shared_by_planar_and_axial_charts_is_separated_on_scaling() {
         let planar = moved.edge_use(planar_use).unwrap().pcurve();
         let axial = moved.edge_use(axial_use).unwrap().pcurve();
         assert_ne!(planar, axial);
-        for (id, height) in [(planar, 1), (axial, 2)] {
+        for (id, height) in [(planar, 1), (axial, 2), (unused, 1)] {
             let curve = moved.pcurve(id).unwrap().curve();
             let (start, end) = if reflected { (0, height) } else { (height, 0) };
             for (point, y) in [(curve.start(), start), (curve.end(), end)] {

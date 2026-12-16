@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP chart ownership during edits (15 December 2026)
+
+Keep the [staged ownership check](../../crates/hyperbrep/src/topology/edit/transaction.rs).
+[Replaying the edit](rustdoc-audit.md#chart-ownership-during-edits-15-december-2026)
+after transport now succeeds for a cylinder whose cap and wall trade
+edge uses and supports. The parent could complete the same model by
+committing first. The two orders validate at different scales.
+
+A Linux x86-64 release probe built the radius-two, height-three cylinder,
+exchanged the cap and wall, reflected x and doubled all lengths. It saved
+and validated the result, checked exact volume 96π and three radial
+locations on both models and compared both serializations. Four process
+runs per policy and order gave 60 warm samples each. The order of the
+outer two runs alternated around the current commit-first control.
+The timings include allocation counters and concurrent build activity.
+
+| Revision and order | `STRICT` median ms | `APPROXIMATE_512` median ms | Dispatches | Warm allocation calls | Peak live bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Parent, commit first | 6.589 | 6.188 | 61,670 | 15,860 | 605,417 |
+| Current, commit first | 6.546 | 6.566 | 61,670 | 15,860 | 605,417 |
+| Current, transform first | 6.850 | 6.841 | 63,534 | 16,833 | 636,345 |
+
+All three produced identical certified 40,306-byte archives. Dispatch
+breakdowns matched across revisions for commit first. The newly working
+order incurred 973 additional warm allocation calls and 30,928 more
+live bytes at peak than commit first. Peak process RSS ranged up to
+13,844 KiB. The development probe grew 7,032 bytes including 4,584
+more text bytes. Shipped size remains unmeasured.
+
+A separate control replaced records in place without moving owners.
+Both revisions matched all 63,534 dispatches, 16,845 warm allocations
+and the 636,345-byte peak for transformation before commit. Revisit
+scratch storage on large boundary exchanges and the cost of revalidating
+retired prism proofs before nonsimilar maps. These fixtures give no
+upper bound for either cost.
+
 ### HyperBREP shell incidence and ray retries (15 December 2026)
 
 Keep the [shared vertex check](../../crates/hyperbrep/src/topology/validation/shell.rs)

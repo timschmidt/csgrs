@@ -9,9 +9,12 @@ mod affine_prisms;
 mod tests;
 
 impl ArenaModel {
-    /// Each pcurve is transported according to its owning surface chart.
-    /// A single authored pcurve can be shared by different chart families;
-    /// such uses must no longer alias when their coordinate maps differ.
+    /// Scale only the height coordinate of cylindrical and conical line
+    /// trims. Keep one variant per source, axial decision and reflection
+    /// sum. The first variant keeps the slot and later ones append in use
+    /// order. A free record has no axial units and reflects about zero.
+    /// Unsupported trims, numeric failures and checked slot exhaustion
+    /// abort transport before a model can be published.
     fn transformed_axial_charts(
         &self,
         scale: &Real,
@@ -83,6 +86,15 @@ impl ArenaModel {
                 },
                 image_certificate: edge_use.image_certificate,
             });
+        }
+        if reflected {
+            // No owning chart means no axial scaling. Use the same zero
+            // pivot and reversed traversal as a reflection at unit scale.
+            for (pcurve, variants) in pcurves.iter_mut().zip(maps) {
+                if variants.is_empty() {
+                    *pcurve = pcurve.reflected_and_reversed_x(Real::zero())?;
+                }
+            }
         }
         Ok((pcurves, uses))
     }
@@ -164,14 +176,47 @@ impl ArenaModel {
         crate::context::strict(|| {
             let reverses_orientation =
                 affine_transform_orientation(transform)? == std::cmp::Ordering::Less;
-            let metric = TransformMetric::new(transform);
-            if self
-                .data
-                .surfaces
-                .iter()
-                .any(|surface| surface.kind() == SurfaceKind::Cylinder)
-                && matches!(metric.scale(), Err(GeometryError::UnsupportedTransform))
-            {
+            self.transformed_with_metric(TransformMetric::new(transform), reverses_orientation)
+        })
+    }
+
+    /// A certified nonsimilarity requires a different support for cylinder
+    /// walls. A failed scale decision alone cannot authorize that conversion.
+    pub(super) fn needs_prism_conversion(&self, metric: &TransformMetric<'_>) -> bool {
+        self.data
+            .surfaces
+            .iter()
+            .any(|surface| surface.kind() == SurfaceKind::Cylinder)
+            && matches!(metric.scale(), Err(GeometryError::UnsupportedTransform))
+    }
+
+    /// Return the scale needed for cylinder and cone heights, when present.
+    pub(super) fn axial_scale<'a>(
+        &self,
+        metric: &'a TransformMetric<'_>,
+    ) -> Result<Option<&'a Real>, GeometryError> {
+        if self
+            .data
+            .surfaces
+            .iter()
+            .any(|surface| matches!(surface.kind(), SurfaceKind::Cylinder | SurfaceKind::Cone))
+        {
+            Ok(Some(metric.scale()?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Transport a snapshot after the caller has certified the affine map's
+    /// orientation and prepared any staged chart owners or prism proofs.
+    pub(super) fn transformed_with_metric(
+        &self,
+        metric: TransformMetric<'_>,
+        reverses_orientation: bool,
+    ) -> Result<Self, GeometryError> {
+        crate::context::strict(|| {
+            let transform = metric.matrix();
+            if self.needs_prism_conversion(&metric) {
                 return self.cylinder_prisms_as_extrusions()?.transformed(transform);
             }
             let curves = self
@@ -216,14 +261,7 @@ impl ArenaModel {
                 .iter()
                 .map(|surface| surface.transformed(&metric, reverses_orientation))
                 .collect::<Result<Vec<_>, _>>()?;
-            let axial_scale =
-                if self.data.surfaces.iter().any(|surface| {
-                    matches!(surface.kind(), SurfaceKind::Cylinder | SurfaceKind::Cone)
-                }) {
-                    Some(metric.scale()?)
-                } else {
-                    None
-                };
+            let axial_scale = self.axial_scale(&metric)?;
             let (pcurves, edge_uses) =
                 if let Some(scale) = axial_scale.filter(|scale| *scale != &Real::one()) {
                     self.transformed_axial_charts(scale, reverses_orientation)?
@@ -688,6 +726,10 @@ impl ArenaModel {
     }
 }
 
+/// Scale radial and axial coordinates in the meridian plane by the
+/// certified positive similarity factor. Unit scale shares the stored
+/// boundary. Preserve contour or path representation and propagate
+/// any failure to transport the complete selected source.
 fn scale_revolution_boundary(
     boundary: &CertifiedRevolutionBoundary,
     scale: &Real,

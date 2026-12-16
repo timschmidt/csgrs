@@ -23,7 +23,12 @@ impl Edit {
     }
 
     /// Apply a supported invertible affine map to the current staged model.
-    /// A failed transform retains all previously staged changes.
+    ///
+    /// Reflections and changes of axial scale use the current wire and
+    /// face assignments. Finish moving boundaries before these maps so
+    /// each edge use and wire has one owner. An affine conversion of a
+    /// cylindrical solid can require fresh validation of the staged prism.
+    /// On error the previous edits remain available for repair and retry.
     pub fn transform(&mut self, transform: &Matrix4) -> Result<&mut Self, EditError> {
         self.inner.transform(transform)?;
         Ok(self)

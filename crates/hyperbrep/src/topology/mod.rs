@@ -117,6 +117,8 @@ pub struct ArenaModel {
 pub struct ArenaEdit {
     /// Private snapshot to rebuild on commit, shared until the first write.
     staged: ArenaModel,
+    /// A wire or face replacement may have changed the chart of an edge use.
+    chart_owners_dirty: bool,
 }
 
 /// Owned records, reverse incidence tables and reusable certificates of one

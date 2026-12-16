@@ -5,18 +5,22 @@ use hyperbrep::{
 };
 use hyperlimit::{compare_reals, point3_equal};
 
+/// Build cylinders with independently lifted seam charts for periodic probes.
 #[allow(dead_code)]
 #[path = "periodic_cylinder.rs"]
 mod periodic;
 
+/// Construct a fixture fraction exactly. The denominator must be nonzero.
 pub fn ratio(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Require a certified scalar equality, including for algebraic and π-valued measures.
 pub fn equal(actual: &Real, expected: &Real) {
     equal_named(actual, expected, "exact equality");
 }
 
+/// Report the case and both expressions if strict comparison fails to establish equality.
 fn equal_named(actual: &Real, expected: &Real, label: &str) {
     assert_eq!(
         compare_reals(actual, expected, hyperbrep::STRICT_PREDICATES).value(),
@@ -25,10 +29,13 @@ fn equal_named(actual: &Real, expected: &Real, label: &str) {
     );
 }
 
+/// Lift integer probe coordinates into model space without rounding.
 pub fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
 
+/// Optionally negate x, rotate in the xy plane by the 3–4–5 frame,
+/// apply the positive uniform scale, then translate by (3, −2, 7).
 pub fn similarity(scale: &Real, reflected: bool) -> Matrix4 {
     let sign = if reflected { -Real::one() } else { Real::one() };
     Matrix4::from_row_major([
@@ -51,10 +58,12 @@ pub fn similarity(scale: &Real, reflected: bool) -> Matrix4 {
     ])
 }
 
+/// Decode and validate the model under default limits and require a stable archive.
 pub fn reload(model: &Model) -> Model {
     reload_named(model, "archive replay")
 }
 
+/// Check counts and byte identity after fresh validation, labeling any rejected fixture.
 fn reload_named(model: &Model, label: &str) -> Model {
     let json = model.to_json().unwrap();
     let loaded = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -66,6 +75,9 @@ fn reload_named(model: &Model, label: &str) -> Model {
     loaded
 }
 
+/// Compare each represented pcurve endpoint lifted through its owning
+/// surface with the corresponding spatial edge point. Skip endpoints
+/// without explicit UV coordinates. Complete image checks run in admission.
 pub fn check_images(model: &Model) {
     for edge_use in model.edge_uses() {
         let pcurve = edge_use.pcurve();
@@ -94,6 +106,8 @@ pub fn check_images(model: &Model) {
     }
 }
 
+/// Check five solids under four positive scales and both orientations.
+/// Verify area, volume, point location, replay and inverse vertex images.
 pub fn primitives() {
     let cases: Vec<(&str, BodySet, Real, Real, Point3, Point3)> = vec![
         (
@@ -205,6 +219,8 @@ pub fn primitives() {
     }
 }
 
+/// Compare transformed analytic cuts and cavities against exact material
+/// volumes and the original classifications of six transported probes.
 pub fn clipped_and_voids() {
     use hyperbrep::{boolean, builder::SphereVoid};
     let sphere = builder::sphere(5.into()).unwrap();
@@ -392,6 +408,8 @@ pub fn clipped_and_voids() {
     }
 }
 
+/// Retain a selected axial split through three reflected scale and inverse
+/// cycles, splitting again after replay. Check Boolean and empty identities.
 pub fn selected_and_repeated() {
     use hyperbrep::{Curve3, Curve3Kind, CurveParameterLocation, Parameter, boolean};
     let selector = Curve3::rational_bezier(
@@ -474,6 +492,8 @@ pub fn selected_and_repeated() {
     assert_eq!(boolean::union(&empty, &result).unwrap().bodies().count(), 1);
 }
 
+/// Distinguish unsupported distortion, collapse and perspective. Verify
+/// the original cylinder still scales and a cuboid admits unequal scales.
 pub fn rejection_and_recovery() {
     use hyperbrep::GeometryError;
     let source = builder::cylinder(5.into(), 7.into()).unwrap();
@@ -529,6 +549,8 @@ pub fn rejection_and_recovery() {
     );
 }
 
+/// Split the seam in three angular lifts. After scaling and replay,
+/// separate radial probes one trillionth inside and outside the source.
 pub fn periodic_and_near() {
     for turns in [-1, 0, 2] {
         let source = periodic::build(&[[0, 4, 0, 1]], 1, turns).unwrap();
@@ -569,8 +591,9 @@ pub fn periodic_and_near() {
     }
 }
 
-/// Both ruled surface families retain every admitted spatial profile carrier.
-/// Interior edge images and fresh raw validation are independent of cached shells.
+/// Exercise five profile families on extruded and revolved patches.
+/// Check transported endpoints and midpoints, reject a changed interior
+/// control and verify two closed revolutions by volume and classification.
 pub fn profile_families() {
     use hyperbrep::{Curve3, Curve3Kind, Vector3};
     use hypercurve::{CircularArc2, Contour2, Curve2, CurvePath2, LineSeg2, Segment2};

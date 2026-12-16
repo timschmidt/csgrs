@@ -3,14 +3,65 @@
 use crate::topology::*;
 
 impl ArenaEdit {
-    /// Applies a supported invertible affine transform to the staged model.
-    /// Reflections use the same chart transport as an independently transformed model.
-    ///
-    /// A failed transform leaves the previously staged snapshot untouched.
+    /// Rebuild only the reverse links consumed by chart transport. A wire
+    /// or use may move several times between transforms. Writing the last
+    /// assigned owner during replacement would get a reverted swap wrong.
+    /// Other geometry and incidence checks still belong to commit.
+    fn refresh_chart_owners(&mut self) -> Result<(), EditError> {
+        let invalid = |error| EditError::Validation(single_validation_error(error));
+        let data = Arc::make_mut(&mut self.staged.data);
+        let mut seen = vec![false; data.edge_uses.len()];
+        for (index, wire) in data.wires.iter().enumerate() {
+            for &item in &wire.edge_uses {
+                if std::mem::replace(&mut seen[item.index()], true) {
+                    return Err(invalid(BuildError::EdgeUseAlreadyOwned(item)));
+                }
+                data.edge_use_wire[item.index()] = WireId(index as u32);
+            }
+        }
+        if let Some(index) = seen.iter().position(|owned| !owned) {
+            return Err(invalid(BuildError::OrphanEdgeUse(EdgeUseId(index as u32))));
+        }
+        seen.clear();
+        seen.resize(data.wires.len(), false);
+        for (index, face) in data.faces.iter().enumerate() {
+            for &item in face.boundary_wires() {
+                if std::mem::replace(&mut seen[item.index()], true) {
+                    return Err(invalid(BuildError::WireAlreadyOwned(item)));
+                }
+                data.wire_face[item.index()] = FaceId(index as u32);
+            }
+        }
+        if let Some(index) = seen.iter().position(|owned| !owned) {
+            return Err(invalid(BuildError::OrphanWire(WireId(index as u32))));
+        }
+        self.chart_owners_dirty = false;
+        Ok(())
+    }
+
+    /// Apply a supported invertible affine transform to the staged model.
+    /// Resolve chart ownership only for reflections and changed axial scales.
+    /// A cylindrical prism can require fresh admission after any replacement.
+    /// On failure only derived lookup tables may have been refreshed.
     pub fn transform(&mut self, transform: &Matrix4) -> Result<&mut Self, EditError> {
         crate::context::strict(|| {
-            let transformed = self.staged.transformed(transform)?;
-            self.staged = transformed;
+            let reflected = affine_transform_orientation(transform)? == std::cmp::Ordering::Less;
+            let metric = crate::geometry::TransformMetric::new(transform);
+            if self.staged.needs_prism_conversion(&metric)
+                && self.staged.data.solid_certificates_valid.contains(&false)
+            {
+                let admitted = self.staged.revalidated().map_err(EditError::Validation)?;
+                self.staged = admitted.transformed_with_metric(metric, reflected)?;
+                self.chart_owners_dirty = false;
+            } else {
+                if self.chart_owners_dirty
+                    && (reflected
+                        || matches!(self.staged.axial_scale(&metric), Ok(Some(scale)) if scale != &Real::one()))
+                {
+                    self.refresh_chart_owners()?;
+                }
+                self.staged = self.staged.transformed_with_metric(metric, reflected)?;
+            }
             Ok(self)
         })
     }
@@ -165,6 +216,7 @@ impl ArenaEdit {
                     index: id.index(),
                 });
             };
+            self.chart_owners_dirty |= slot.edge_uses != edge_uses;
             *slot = Wire {
                 edge_uses,
                 simplicity_certificate: false,
@@ -192,6 +244,7 @@ impl ArenaEdit {
                     index: id.index(),
                 });
             };
+            self.chart_owners_dirty |= slot.outer() != Some(outer) || slot.inner() != inner;
             *slot = Face {
                 surface,
                 orientation,
@@ -218,6 +271,7 @@ impl ArenaEdit {
                     index: id.index(),
                 });
             };
+            self.chart_owners_dirty |= slot.outer().is_some();
             *slot = Face {
                 surface,
                 orientation,
