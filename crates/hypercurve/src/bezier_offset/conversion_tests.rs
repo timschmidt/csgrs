@@ -11130,6 +11130,8 @@ fn direct_algebraic_circle_similarities_retain_center_and_cardinal_evidence() {
     }
 }
 
+/// A chord-normal join and an independently selected parallel root must
+/// identify the same point and angular cut in either comparison order.
 #[test]
 fn chord_normal_and_parallel_contacts_share_native_point_identity() {
     let source = QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(1 / 2), Real::zero()), pt!(1, 1));
@@ -11202,7 +11204,7 @@ fn chord_normal_and_parallel_contacts_share_native_point_identity() {
                 BezierAlgebraicCuspSemicircleContactLocation2::Interior,
                 RealSign::Positive,
                 RealSign::Zero,
-                RealSign::Negative,
+                Some(RealSign::Negative),
                 &policy,
             )
             .unwrap()
@@ -49392,6 +49394,8 @@ fn selected_parallel_normal_circle_uses_direct_exact_winding() {
     }
 }
 
+/// Perpendicular line tangents put the quarter-turn exactly at the
+/// half-chart midpoint. Check its order, point bounds and refinement.
 #[test]
 fn selected_parallel_contact_map_orders_the_exact_angular_parameter() {
     let anchor =
@@ -49426,7 +49430,7 @@ fn selected_parallel_contact_map_orders_the_exact_angular_parameter() {
                 BezierAlgebraicCuspSemicircleContactLocation2::Interior,
                 RealSign::Positive,
                 RealSign::Positive,
-                RealSign::Zero,
+                Some(RealSign::Zero),
                 &policy,
             )
             .unwrap()
@@ -50036,6 +50040,8 @@ fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts(
     }
 }
 
+/// Both chord and parallel frames must reuse the selected projective
+/// root for the contact while certifying angular order and point queries.
 #[test]
 fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -50212,7 +50218,7 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
                         BezierAlgebraicCuspSemicircleContactLocation2::Interior,
                         RealSign::Positive,
                         RealSign::Positive,
-                        RealSign::Zero,
+                        Some(RealSign::Zero),
                         attempt,
                     )
                     .unwrap()

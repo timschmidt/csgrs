@@ -2847,6 +2847,12 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         })
     }
 
+    /// Compare this selected contact with a parameter on the closed unit
+    /// interval. Resolve endpoints first. For a parallel-normal frame, a
+    /// proved zero term reduces the angular determinant to one signed term
+    /// when its sign is available. Otherwise evaluate the full combination
+    /// in the source fields. Propagate uncertainty and reject a wrong map
+    /// variant or a parameter proved outside the chart.
     pub(in crate::bezier_offset) fn selected_parallel_contact_order_to_real(
         &self,
         represented: &Real,
@@ -2897,16 +2903,17 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         let certified = if semicircle.data.frame.chord_normal().is_some() {
             None
         } else if tangential.zero_status() == ZeroKnowledge::Zero
-            || *tangent_dot_sign == RealSign::Zero
+            || *tangent_dot_sign == Some(RealSign::Zero)
         {
             Some(signed_term(
                 &(-(radial.clone() * &turn)),
                 *tangent_cross_sign,
             )?)
-        } else if radial.zero_status() == ZeroKnowledge::Zero
-            || *tangent_cross_sign == RealSign::Zero
+        } else if let Some(dot) = tangent_dot_sign
+            && (radial.zero_status() == ZeroKnowledge::Zero
+                || *tangent_cross_sign == RealSign::Zero)
         {
-            Some(signed_term(&tangential, *tangent_dot_sign)?)
+            Some(signed_term(&tangential, *dot)?)
         } else {
             None
         };

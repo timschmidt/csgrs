@@ -3946,13 +3946,23 @@ pub(crate) enum BezierAlgebraicCuspSemicircleMappedParameterData2 {
     /// against every represented circle parameter without a square root,
     /// resultant, or primitive element.
     SelectedParallelContact {
+        /// Selected half whose origin and turn define angular order.
         semicircle: BezierAlgebraicCuspSemicircle2,
+        /// Companion support on which the contact was certified.
         parallel: BezierParallel2,
+        /// Source cut on the companion, retaining any selected local root.
         parameter: CurveParameter2,
+        /// Distinguish an interior contact from either end of this half.
         location: BezierAlgebraicCuspSemicircleContactLocation2,
+        /// Sign of the product of signed distances along the two source normals.
         radial_product_sign: RealSign,
+        /// Sign of the anchor tangent crossed with the companion tangent
+        /// in increasing source parameters.
         tangent_cross_sign: RealSign,
-        tangent_dot_sign: RealSign,
+        /// Optional source dot sign. Absence requires the full comparison
+        /// predicate when the dot term contributes to angular order.
+        tangent_dot_sign: Option<RealSign>,
+        /// Predicate context under which the retained contact was certified.
         policy: CurveContext,
     },
     /// One round-join endpoint whose contact radial is the signed left normal

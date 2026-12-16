@@ -5,24 +5,43 @@
 
 use super::*;
 
+/// Nonempty exact fragments in traversal order. The caller certifies
+/// connectivity and decides whether the closing seam is an editable vertex.
+/// Solvers can return multiple candidate chains without assigning material sides.
 pub(crate) struct CurveCornerChain2<'a> {
+    /// Borrowed source fragments, including their original parameter charts.
     fragments: &'a [BezierSplitFragment2],
+    /// Permit adjacency between the last and first fragments.
     closed: bool,
 }
 
+/// Evidence needed to publish each isolated fillet solution on the original
+/// chain. Both slots in each pair follow incoming then outgoing traversal.
 #[derive(Debug)]
 struct CurveChainFilletPlacement2<'a> {
+    /// Borrowed source fragments, including their original parameter charts.
     fragments: &'a [BezierSplitFragment2],
+    /// Permit adjacency between the last and first fragments.
     closed: bool,
+    /// Immediate neighbors of the vertex being edited.
     indices: [usize; 2],
+    /// Fragments whose charts supplied the solve, possibly across a smooth seam.
     solve_indices: [usize; 2],
+    /// Require finite run ownership after solving on extended circle supports.
     has_smooth_run: bool,
+    /// Incoming solver family for diagnostics when retained cut evidence is absent.
     previous_family: CurveFamily2,
+    /// Rational circle charts for exact continuation beyond a finite source interval.
     arcs: [Option<std::sync::Arc<crate::curve::RetainedRationalCornerArc2>>; 2],
+    /// Promoted parallel data valid only on the matching immediate fragment.
     promoted: [Option<&'a crate::BezierParallelFragment2>; 2],
 }
 
 impl CurveChainFilletPlacement2<'_> {
+    /// Transfer both selected contacts to their owning fragments before
+    /// reconstructing the fillet. Exclude a candidate if the smooth run cannot
+    /// own a cut or both sides converge on one fragment. Propagate missing
+    /// evidence and undecided predicates as errors.
     fn publish(
         &self,
         solution: crate::curve::FilletCorner2,
@@ -115,10 +134,13 @@ impl<'a> CurveCornerChain2<'a> {
         Self { fragments, closed }
     }
 
+    /// Borrow the unchanged source order, including any smooth internal seams.
     pub(super) fn fragments(&self) -> &'a [BezierSplitFragment2] {
         self.fragments
     }
 
+    /// Step backward or forward from a valid index. Only closed chains
+    /// wrap around, so a smooth run cannot jump between open endpoints.
     pub(super) fn neighbor(&self, index: usize, previous: bool) -> Option<usize> {
         if previous {
             index
@@ -131,6 +153,11 @@ impl<'a> CurveCornerChain2<'a> {
         }
     }
 
+    /// Replace the join at the start of the indexed fragment by a straight
+    /// chord. Setbacks measure Euclidean distance from the vertex. A zero
+    /// setback stays at the vertex. Positive setbacks can cross certified
+    /// smooth circle seams. Only the requested mode can allow a true extension.
+    /// Reject an invalid vertex or design value before publishing candidates.
     pub(super) fn chamfer_vertex_by_setbacks(
         &self,
         vertex_index: usize,
@@ -382,6 +409,9 @@ impl<'a> CurveCornerChain2<'a> {
         Ok(Some(rebuilt))
     }
 
+    /// Join certified distinct cuts with a line represented as a quadratic
+    /// when both points have coordinates, or a selected algebraic chord
+    /// otherwise. Preserve source replacements and traversal on both sides.
     fn rebuild_retained_chamfer(
         &self,
         previous_index: usize,
@@ -456,6 +486,12 @@ impl<'a> CurveCornerChain2<'a> {
         )
     }
 
+    /// Continue a restricted rational circle through the unused parent
+    /// interval, the circular complement and the remaining parent interval.
+    /// Internal seams belong to the preceding cell. The finite source owns
+    /// both outer endpoints. Append the incoming extension or prepend the
+    /// outgoing one, keeping partial cells in their own parameter charts.
+    /// A missing owner blocks publication and multiple owners violate topology.
     fn retained_arc_extension_fragments(
         source_fragments: &[BezierSplitFragment2],
         arc: &crate::curve::RetainedRationalCornerArc2,
@@ -654,6 +690,8 @@ impl<'a> CurveCornerChain2<'a> {
         Ok(fragments)
     }
 
+    /// Decompose a represented directed arc into exact rational quadratic
+    /// spans with local unit domains. Attribute any refusal to the edit.
     fn materialized_corner_arc_fragments(
         arc: &CircularArc2,
         operation: CurveOperation2,
@@ -683,8 +721,9 @@ impl<'a> CurveCornerChain2<'a> {
     }
 
     /// Publishes the directed sweep between two certified incident points.
-    /// The circle stays in four rational charts; each selected endpoint keeps
-    /// its own exact point and inverse parameter instead of a Cartesian image.
+    /// Two represented endpoints use direct arc decomposition. Otherwise
+    /// locate both points on half-open full-circle charts, preserving their
+    /// selected witnesses at seams. Equal endpoints describe a full turn.
     pub(crate) fn incident_circle_arc_fragments(
         support: &CircularArc2,
         start: CurvePoint2,
@@ -808,6 +847,10 @@ impl<'a> CurveCornerChain2<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Splice the inserted pieces between the surviving source intervals.
+    /// A closing edit rotates the chain to start at the insertion. Cuts on
+    /// one fragment require compatible extension evidence and retain only
+    /// the intervening span. Callers supply already certified joins.
     fn rebuild_retained_corner(
         &self,
         previous_index: usize,
@@ -979,6 +1022,11 @@ impl<'a> CurveCornerChain2<'a> {
         Ok(fragments)
     }
 
+    /// Solve the radius and optional contact constraints at the start of
+    /// the indexed fragment. A trim-only solve may temporarily use full
+    /// circle supports to cross internal smooth seams. Only contacts owned
+    /// by the finite run survive. An open endpoint is invalid, while zero
+    /// radius yields a typed no-solution outcome.
     pub(super) fn fillet_vertex(
         &self,
         vertex_index: usize,
@@ -1099,7 +1147,10 @@ impl<'a> CurveCornerChain2<'a> {
         ))
     }
 
-    /// Reconstructs already solved cuts over their complete source domains.
+    /// Reconstruct solved cuts over both complete source domains. A deferred
+    /// circular replacement can own several charts. Drop candidates with
+    /// crossed single-fragment cuts or a rejected terminal contact. Return
+    /// an error if reconstruction loses required evidence.
     pub(crate) fn reconstruct_fillet(
         &self,
         previous_index: usize,
@@ -1240,6 +1291,11 @@ impl<'a> CurveCornerChain2<'a> {
         Ok(Some(rebuilt))
     }
 
+    /// Find a certified tangency on a rational chart using the two fillet
+    /// halves in order. Omit the anchor, apply the supplied source endpoint
+    /// rules and retain the first half with a unique contact. Overlap or a
+    /// degenerate projection blocks the query. Nonzero tangent cross or
+    /// duplicate contacts within a half contradict the certificate.
     fn retained_deferred_arc_contact_on_rational(
         fillet: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
         source: &RationalBezier2,
@@ -1587,6 +1643,10 @@ impl<'a> CurveCornerChain2<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Locate a deferred circular cut in its original rational chart or a
+    /// native arc decomposition. Try complementary charts only for allowed
+    /// extensions. Keep the same selected point on the source and fillet.
+    /// Return no candidate if the contact is outside the allowed domain.
     fn retained_deferred_arc_fillet_fragments(
         frame: &RetainedFilletFrame2,
         fillet: crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
@@ -1861,6 +1921,10 @@ impl<'a> CurveCornerChain2<'a> {
         }))
     }
 
+    /// Recover the tangent relation in traversal order from the center
+    /// solve, or evaluate it against a represented or chord normal. Only
+    /// the latter path applies the companion reversal here. A policy
+    /// mismatch or an unavailable required sign prevents publication.
     fn retained_fillet_sweep(
         frame: &RetainedFilletFrame2,
         other_parallel: &BezierParallel2,
@@ -1868,19 +1932,9 @@ impl<'a> CurveCornerChain2<'a> {
         other_reversed: bool,
         fillet_clockwise: bool,
         policy: &CurveContext,
-    ) -> ExactCurveResult<(u8, RealSign, RealSign)> {
+    ) -> ExactCurveResult<(u8, RealSign, Option<RealSign>)> {
         let (tangent_cross, tangent_dot) = if let Some(relation) = frame.anchor_evidence.as_ref() {
-            match (relation.cross, relation.dot) {
-                (Some(cross), dot) => (cross, dot.unwrap_or(RealSign::Zero)),
-                (None, Some(dot)) => (RealSign::Zero, dot),
-                (None, None) => {
-                    return Err(ExactCurveError::blocked(
-                        CurveOperation2::Fillet,
-                        CurveFamily2::RationalBezier,
-                        UncertaintyReason::Predicate,
-                    ));
-                }
-            }
+            (relation.cross, relation.dot)
         } else {
             let relation = |cross: bool| -> ExactCurveResult<RealSign> {
                 let classification = match &frame.radial_frame {
@@ -1967,25 +2021,40 @@ impl<'a> CurveCornerChain2<'a> {
                 tangent_cross = exact_sign_reverse(tangent_cross);
                 tangent_dot = exact_sign_reverse(tangent_dot);
             }
-            (tangent_cross, tangent_dot)
+            (Some(tangent_cross), Some(tangent_dot))
         };
-        Self::retained_fillet_sweep_from_tangent_relation(
+        let (halves, cross) = Self::retained_fillet_sweep_from_tangent_relation(
             tangent_cross,
             tangent_dot,
             fillet_clockwise,
-        )
+            CurveFamily2::RationalBezier,
+        )?;
+        Ok((halves, cross, tangent_dot))
     }
 
+    /// Choose one half for a minor turn or a diameter, two for a major
+    /// turn. Parallel tangents require a dot sign to distinguish antipodal
+    /// contacts from incompatible equal directions.
     fn retained_fillet_sweep_from_tangent_relation(
-        tangent_cross: RealSign,
-        tangent_dot: RealSign,
+        tangent_cross: Option<RealSign>,
+        tangent_dot: Option<RealSign>,
         fillet_clockwise: bool,
-    ) -> ExactCurveResult<(u8, RealSign, RealSign)> {
+        family: CurveFamily2,
+    ) -> ExactCurveResult<(u8, RealSign)> {
+        let undecided = || {
+            ExactCurveError::blocked(
+                CurveOperation2::Fillet,
+                family,
+                UncertaintyReason::Predicate,
+            )
+        };
+        let tangent_cross = tangent_cross.ok_or_else(undecided)?;
         let sweep_halves = match (fillet_clockwise, tangent_cross) {
             (false, RealSign::Positive) | (true, RealSign::Negative) => 1_u8,
             (false, RealSign::Negative) | (true, RealSign::Positive) => 2_u8,
-            (_, RealSign::Zero) if tangent_dot == RealSign::Negative => 1_u8,
-            (_, RealSign::Zero) if tangent_dot == RealSign::Positive => {
+            (_, RealSign::Zero) if tangent_dot.is_none() => return Err(undecided()),
+            (_, RealSign::Zero) if tangent_dot == Some(RealSign::Negative) => 1_u8,
+            (_, RealSign::Zero) if tangent_dot == Some(RealSign::Positive) => {
                 return Err(curve_region_edit_error(
                     CurveOperation2::Fillet,
                     CurveError::Topology(
@@ -2002,7 +2071,7 @@ impl<'a> CurveCornerChain2<'a> {
                 ));
             }
         };
-        Ok((sweep_halves, tangent_cross, tangent_dot))
+        Ok((sweep_halves, tangent_cross))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2105,6 +2174,11 @@ impl<'a> CurveCornerChain2<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Bind the companion parameter to the selected terminal half.
+    /// Source derivative scale and reversal determine the radial side.
+    /// Keep the local tangent map for selected normal frames. Other
+    /// interior contacts use the promoted parallel parameter map.
+    /// A stationary companion or an undecided sign blocks that construction.
     fn retained_parallel_fillet_fragments(
         frame: &RetainedFilletFrame2,
         fillet: crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
@@ -2151,7 +2225,7 @@ impl<'a> CurveCornerChain2<'a> {
             hyperreal::dispatch_trace::record(
                 "hypercurve",
                 "curve-region-fillet-parallel-dot",
-                sign(tangent_dot),
+                tangent_dot.map_or("undecided", sign),
             );
             hyperreal::dispatch_trace::record(
                 "hypercurve",
@@ -2240,11 +2314,20 @@ impl<'a> CurveCornerChain2<'a> {
                     sign(other_radial_sign),
                 );
             }
-            let frame_cross = if frame.anchor_is_previous {
-                tangent_cross
-            } else {
-                exact_sign_reverse(tangent_cross)
-            };
+            // The solve uses traversal tangents. The angular map multiplies
+            // source cross and dot signs by the two signed radii. Undo that
+            // orientation here using the original anchor, before any half
+            // switch negates the terminal chart's starting radius.
+            let anchor_radial_sign =
+                real_sign(fillet.radial_distance(), policy).ok_or_else(|| {
+                    ExactCurveError::blocked(
+                        CurveOperation2::Fillet,
+                        CurveFamily2::CircularArc,
+                        UncertaintyReason::RealSign,
+                    )
+                })?;
+            let orientation = exact_sign_product(anchor_radial_sign, other_radial_sign);
+            let source_sign = |sign| exact_sign_product(orientation, sign);
             match terminal_circle
                 .certified_selected_parallel_contact_parameter(
                     other_parallel.clone(),
@@ -2255,8 +2338,8 @@ impl<'a> CurveCornerChain2<'a> {
                         crate::bezier_offset::BezierAlgebraicCuspSemicircleContactLocation2::Interior
                     },
                     other_radial_sign,
-                    frame_cross,
-                    tangent_dot,
+                    source_sign(tangent_cross),
+                    tangent_dot.map(source_sign),
                     policy,
                 )
                 .map_err(|cause| curve_region_edit_error(CurveOperation2::Fillet, cause))?
@@ -2411,10 +2494,11 @@ impl<'a> CurveCornerChain2<'a> {
                 ));
             }
         };
-        let (sweep_halves, tangent_cross, _) = Self::retained_fillet_sweep_from_tangent_relation(
-            tangent_cross,
-            tangent_dot,
+        let (sweep_halves, tangent_cross) = Self::retained_fillet_sweep_from_tangent_relation(
+            Some(tangent_cross),
+            Some(tangent_dot),
             fillet_clockwise,
+            CurveFamily2::RationalBezier,
         )?;
         let terminal_circle = if sweep_halves == 2 {
             fillet.complementary_half()
@@ -2633,30 +2717,12 @@ impl<'a> CurveCornerChain2<'a> {
         companion_cut: &mut CornerTrimCut2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Vec<BezierSplitFragment2>> {
-        let (tangent_cross, tangent_dot) = match frame.anchor_evidence.as_ref() {
-            Some(relation) => match (relation.cross, relation.dot) {
-                (Some(cross), dot) => (cross, dot.unwrap_or(RealSign::Zero)),
-                (None, Some(dot)) => (RealSign::Zero, dot),
-                (None, None) => {
-                    return Err(ExactCurveError::blocked(
-                        CurveOperation2::Fillet,
-                        CurveFamily2::CircularArc,
-                        UncertaintyReason::Predicate,
-                    ));
-                }
-            },
-            None => {
-                return Err(ExactCurveError::blocked(
-                    CurveOperation2::Fillet,
-                    CurveFamily2::CircularArc,
-                    UncertaintyReason::Predicate,
-                ));
-            }
-        };
-        let (sweep_halves, tangent_cross, _) = Self::retained_fillet_sweep_from_tangent_relation(
-            tangent_cross,
-            tangent_dot,
+        let evidence = frame.anchor_evidence.as_ref();
+        let (sweep_halves, tangent_cross) = Self::retained_fillet_sweep_from_tangent_relation(
+            evidence.and_then(|relation| relation.cross),
+            evidence.and_then(|relation| relation.dot),
             fillet_clockwise,
+            CurveFamily2::CircularArc,
         )?;
         let terminal_circle = if sweep_halves == 2 {
             fillet.complementary_half()
@@ -2776,31 +2842,16 @@ impl<'a> CurveCornerChain2<'a> {
                 UncertaintyReason::Predicate,
             )
         })?;
-        let mut tangent_cross = relation.cross.ok_or_else(|| {
-            ExactCurveError::blocked(
-                CurveOperation2::Fillet,
-                CurveFamily2::CircularArc,
-                UncertaintyReason::Predicate,
-            )
-        })?;
-        let tangent_dot = match (tangent_cross, relation.dot) {
-            (_, Some(dot)) => dot,
-            (RealSign::Positive | RealSign::Negative, None) => RealSign::Zero,
-            (RealSign::Zero, None) => {
-                return Err(ExactCurveError::blocked(
-                    CurveOperation2::Fillet,
-                    CurveFamily2::CircularArc,
-                    UncertaintyReason::Predicate,
-                ));
-            }
+        let cross = if frame.anchor_is_previous {
+            relation.cross
+        } else {
+            relation.cross.map(exact_sign_reverse)
         };
-        if !frame.anchor_is_previous {
-            tangent_cross = exact_sign_reverse(tangent_cross);
-        }
-        let (sweep_halves, tangent_cross, _) = Self::retained_fillet_sweep_from_tangent_relation(
-            tangent_cross,
-            tangent_dot,
+        let (sweep_halves, tangent_cross) = Self::retained_fillet_sweep_from_tangent_relation(
+            cross,
+            relation.dot,
             fillet_clockwise,
+            CurveFamily2::CircularArc,
         )?;
         let terminal_circle = if sweep_halves == 2 {
             fillet.complementary_half()
@@ -3100,6 +3151,10 @@ impl<'a> CurveCornerChain2<'a> {
             .collect())
     }
 
+    /// Record a double tangency on a scalar cut of a rationalizable
+    /// Bézier or analytic parallel, using its replacement chart if present.
+    /// Return no record for a selected parameter or a source requiring
+    /// additional branch evidence. Propagate conversion errors.
     fn represented_fillet_tangent_contact(
         fragment: &BezierSplitFragment2,
         cut: &CornerTrimCut2,
@@ -3137,6 +3192,13 @@ impl<'a> CurveCornerChain2<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Build the inserted circle from the solved center and cut witnesses.
+    /// Prefer independently represented coordinates, then an existing
+    /// coincident circle or a fixed-center chart cover when no frame was
+    /// retained. Otherwise recover the anchored half charts and replay the
+    /// companion contact in its own family. Update cuts and any full-side
+    /// replacements together. A false candidate flag discards the empty
+    /// vector returned for an inadmissible contact. Errors abort the edit.
     fn retained_fillet_fragments(
         sources: [(&[BezierSplitFragment2], usize); 2],
         previous_cut: &mut CornerTrimCut2,
@@ -3890,6 +3952,9 @@ impl<'a> CurveCornerChain2<'a> {
         }
     }
 
+    /// Keep both cuts of an extended single-fragment loop on one carrier.
+    /// Reject independent replacements. A pair of retained chord parameters
+    /// already supplies the required common support.
     pub(super) fn retain_single_fragment_extension_cuts(
         fragment: &BezierSplitFragment2,
         previous_cut: &mut CornerTrimCut2,
@@ -3916,6 +3981,10 @@ impl<'a> CurveCornerChain2<'a> {
         retain_corner_extension_interval(fragment, previous_cut, next_cut, operation, policy)
     }
 
+    /// Reuse a matching chord or circular chart parameter. For other
+    /// extensions preserve the unedited endpoint and retain the entire
+    /// extended interval in source order. A finite chord cut must remain
+    /// on the segment. An unavailable endpoint blocks reconstruction.
     pub(super) fn retain_corner_cut(
         fragment: &BezierSplitFragment2,
         cut: &mut CornerTrimCut2,
@@ -4051,9 +4120,191 @@ impl<'a> CurveCornerChain2<'a> {
 }
 
 #[cfg(test)]
+/// Open-chain edits and exact extended-fillet path and region regressions.
 mod tests {
     use super::*;
 
+    /// Return the terminal half of a counterclockwise unit fillet from
+    /// (0, −1) to (4/5, −3/5) or its antipode. Input signs refer to
+    /// traversal in anchor-first order. Reversing the whole boundary
+    /// negates both tangents and makes the outgoing edge the anchor.
+    fn oblique_fillet_terminal(
+        policy: &CurveContext,
+        anchor_is_previous: bool,
+        reversed: bool,
+        major: bool,
+        cross: Option<RealSign>,
+        dot: Option<RealSign>,
+    ) -> ExactCurveResult<crate::BezierAlgebraicCuspSemicircleFragment2> {
+        let anchor =
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(-1, 0), pt!(1, 0)).unwrap())
+                .parallel_left(Real::zero())
+                .unwrap();
+        let parameter = CurveParameter2::from(r!(1 / 2));
+        let radius = -Real::one();
+        let Classification::Decided(Some(fillet)) =
+            crate::bezier_offset::BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
+                anchor.clone(),
+                parameter.clone(),
+                radius.clone(),
+                false,
+                policy,
+            )
+            .unwrap()
+        else {
+            panic!("the horizontal center locus has a regular normal")
+        };
+        let frame = RetainedFilletFrame2 {
+            anchor_is_previous,
+            radial_frame: RetainedFilletRadialFrame2::ParallelNormal {
+                center_support: anchor,
+                center_parameter: parameter.clone(),
+                policy: *policy,
+            },
+            radial_distance: radius,
+            anchor_evidence: Some(crate::curve::RetainedFilletAnchorEvidence2 {
+                cross,
+                dot,
+                center_parallel: None,
+                source_direction: None,
+                canonical_anchor_curve: None,
+                deferred_arc_contact: None,
+            }),
+        };
+        let endpoint = if major {
+            Point2::new(-r!(4 / 5), r!(3 / 5))
+        } else {
+            Point2::new(r!(4 / 5), -r!(3 / 5))
+        };
+        let direction = if reversed != major { -1 } else { 1 };
+        let other = QuadraticBezier2::from_line_segment(
+            LineSeg2::try_new(
+                endpoint.translated(Real::from(-3 * direction), Real::from(-4 * direction)),
+                endpoint.translated(Real::from(3 * direction), Real::from(4 * direction)),
+            )
+            .unwrap(),
+        )
+        .parallel_left(Real::zero())
+        .unwrap();
+        let cut = |point: Point2| CornerTrimCut2 {
+            parameter: parameter.clone(),
+            point: point.into(),
+            placement: CornerPlacement2::Trim,
+            replacement: None,
+        };
+        let pieces = CurveCornerChain2::retained_parallel_fillet_fragments(
+            &frame,
+            fillet,
+            &other,
+            parameter.clone(),
+            if anchor_is_previous {
+                reversed
+            } else {
+                !reversed
+            },
+            false,
+            &mut cut(pt!(0, -1)),
+            &mut cut(endpoint),
+            policy,
+        )?;
+        assert_eq!(pieces.len(), if major { 2 } else { 1 });
+        let terminal = if anchor_is_previous {
+            pieces.last()
+        } else {
+            pieces.first()
+        };
+        let Some(BezierSplitFragment2::AlgebraicCuspSemicircle(arc)) = terminal else {
+            panic!("the terminal half must retain its selected circle")
+        };
+        assert_eq!(arc.is_reversed(), !anchor_is_previous);
+        Ok(arc.clone())
+    }
+
+    /// In this chart the radial and tangential numerators are 1−2t and
+    /// 2t(1−t). Their ratio is 3:4 at t=1/3. Missing dot evidence cannot
+    /// certify orthogonality, and reversing the source cannot change the cut.
+    #[test]
+    fn oblique_fillet_keeps_angular_order_under_partial_evidence_and_reversal() {
+        use std::cmp::Ordering;
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (major, sign) in [(false, RealSign::Positive), (true, RealSign::Negative)] {
+                for dot in [Some(sign), None] {
+                    for (previous, reversed) in
+                        [(true, false), (true, true), (false, false), (false, true)]
+                    {
+                        let terminal = oblique_fillet_terminal(
+                            &policy,
+                            previous,
+                            reversed,
+                            major,
+                            Some(sign),
+                            dot,
+                        )
+                        .unwrap();
+                        let parameter = terminal.end_parameter();
+                        let check = |cut: &crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2| {
+                            for (t, expected) in [
+                                (r!(1 / 4), Ordering::Greater),
+                                (r!(1 / 3), Ordering::Equal),
+                                (r!(1 / 2), Ordering::Less),
+                            ] {
+                                assert_eq!(
+                                    cut.order_to_real(&t, &policy).unwrap(),
+                                    Classification::Decided(expected),
+                                    "previous={previous}, major={major}, reversed={reversed}, dot={dot:?}, t={t:?}",
+                                );
+                            }
+                        };
+                        check(parameter);
+                        #[cfg(feature = "svg")]
+                        {
+                            // Native replay recomputes both signs from the defining sources.
+                            let circle = terminal.semicircle();
+                            let definition = crate::tests::decided(
+                                circle.native_parameter_definition(parameter).unwrap(),
+                            )
+                            .unwrap();
+                            let replay = crate::tests::decided(
+                                circle
+                                    .replay_parameter_definition(definition, &policy)
+                                    .unwrap(),
+                            );
+                            check(&replay);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A dot alone cannot establish parallelism. Conversely, parallel
+    /// tangents require a dot sign to prove that they are opposed.
+    #[test]
+    fn oblique_fillet_requires_evidence_for_the_selected_sweep() {
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let blocked = ExactCurveError::blocked(
+                CurveOperation2::Fillet,
+                CurveFamily2::RationalBezier,
+                UncertaintyReason::Predicate,
+            );
+            for (major, dot) in [(false, RealSign::Positive), (true, RealSign::Negative)] {
+                let error = oblique_fillet_terminal(&policy, true, false, major, None, Some(dot))
+                    .unwrap_err();
+                assert_eq!(error, blocked);
+            }
+            assert_eq!(
+                CurveCornerChain2::retained_fillet_sweep_from_tangent_relation(
+                    Some(RealSign::Zero),
+                    None,
+                    false,
+                    CurveFamily2::RationalBezier
+                ),
+                Err(blocked)
+            );
+        }
+    }
+
+    /// Wrap a quadratic in its full materialized unit interval.
     fn native(curve: QuadraticBezier2) -> BezierSplitFragment2 {
         BezierSplitFragment2::Materialized {
             start: BezierParameter2::Exact(Real::zero()),
@@ -4062,12 +4313,14 @@ mod tests {
         }
     }
 
+    /// Represent a nondegenerate line segment as a quadratic test fragment.
     fn line(start: Point2, end: Point2) -> BezierSplitFragment2 {
         native(QuadraticBezier2::from_line_segment(
             LineSeg2::try_new(start, end).unwrap(),
         ))
     }
 
+    /// Require certified equality at both unedited ends of an open chain.
     fn assert_endpoints(
         fragments: &[BezierSplitFragment2],
         start: &Point2,
@@ -4084,6 +4337,7 @@ mod tests {
         }
     }
 
+    /// Repeat a setback on an open algebraic chamfer while preserving the two free endpoints.
     #[test]
     fn open_selected_chamfers_reenter_without_region_fill_semantics() {
         let start = Point2::from_values(-4, 0);
@@ -4138,6 +4392,7 @@ mod tests {
         }
     }
 
+    /// Check a unique unit-radius turn, both free endpoints and all intervening joins.
     #[test]
     fn open_fillet_keeps_terminal_endpoints_and_exact_connectivity() {
         let start = Point2::from_values(0, 0);
@@ -4173,6 +4428,8 @@ mod tests {
         }
     }
 
+    /// Join two rational-control quadratics for the non-Pythagorean-hodograph
+    /// extension regression. Optionally close their endpoints by a straight line.
     fn nonph_extended_fillet_path(closed: bool) -> crate::CurvePath2 {
         let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
         let end = Point2::new(-q(14, 65), q(196, 325));
@@ -4196,6 +4453,8 @@ mod tests {
         crate::CurvePath2::try_new(curves).unwrap()
     }
 
+    /// A center above 3/2 with radius 2/5 places every retained endpoint
+    /// above 11/10, including after reversing the two input curves.
     #[test]
     fn extended_fillet_circle_endpoints_obey_the_exact_radius_bound() {
         let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
@@ -4284,6 +4543,8 @@ mod tests {
         }
     }
 
+    /// Probe either side of the extended quadratic below the fillet with
+    /// exact rational points, for both policies and traversal directions.
     #[test]
     fn extended_fillet_region_classifies_both_sides_of_its_companion() {
         let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();

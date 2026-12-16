@@ -572,7 +572,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             actual_location,
             radial_sign,
             cross,
-            dot,
+            Some(dot),
             policy,
         )
     }

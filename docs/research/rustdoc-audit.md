@@ -49415,6 +49415,114 @@ Local evidence branch `rustdoc-comparative-20261216` at
 `fe8d9be7c2e3cd1ad4ccec53215861221a7236ba` retains `docs/evidence/2026-12-16-comparative`
 (28 files, 196,000 bytes, digest `2c222b03d9062fed6708d2aa713d685c5d11163006238a9599d717940bace10f`).
 
+## Selected corner trims and exact angular order (16 December 2026)
+
+Reviewed all of `crates/hypercurve/src/curve_corner_chain.rs` and
+`crates/hypercurve/src/bezier_region/corner_edit.rs` from `09068c0c7`
+through the changes below. The review covered connected open and closed
+chains, seam ownership, finite and extended cuts, retained supports,
+single-fragment intervals, one- and two-half fillets, offset cap provenance,
+error propagation and tests. The relevant obligations are P11, P13–P20
+and P35–P37.
+
+A radius-1/10 fillet of a selected lower unit semicircle and a line
+failed in both debug and release. Splitting at 99/100 and mapping the
+tail onto an independent cardinal frame put the contact strictly before
+the seam. The solve used the original chart, then the splice attributed
+the trim to the adjacent fragment and regularization rejected the loop.
+Keep a certified finite trim with its solving fragment and consume the
+intervening tail. The new test in
+`crates/hypercurve/src/bezier_region/tests.rs` first proves cut order,
+then checks a unique certified four-piece loop and exact point
+classifications on opposite sides of the rounded tip. Existing cases
+retain coverage at the seam and inside the reframed tail.
+
+Traced independent tangent signs through
+`crates/hypercurve/src/bezier_offset/parallel/pair_kernel.rs`,
+`crates/hypercurve/src/curve_fillet.rs` and
+`crates/hypercurve/src/curve_fillet_centers.rs`. In the retained contact
+publisher, an absent dot sign produced a false quarter turn. A reversed
+source also misordered a cut with both signs known. Treating an absent
+cross as zero reported incompatible equal tangents. These are internal
+publication witnesses. Only the seam failure above was reproduced through
+the region operation.
+
+The sweep requires an oriented cross and, for parallel tangents, a dot
+sign. A missing required sign blocks the predicate. Preserve an optional
+transverse dot sign, undo traversal orientation using the original signed
+radii and evaluate the full angular predicate when its dot term matters.
+The terminal half may use the opposite starting radius. Reviewed the
+affected definitions and consumers in
+`crates/hypercurve/src/bezier_offset.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/replay.rs` and
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+No public signature or native encoding changed.
+
+The 3–4–5 construction has terminal chart parameter 1/3. Tests check
+strict order at 1/4 and 1/2 and equality at 1/3 for minor and major
+sweeps, both anchor choices, companion orientations and policies. SVG
+builds repeat the comparisons after replay from the defining sources.
+An isolated copy restoring the wrong owner, ignoring orientation and
+assuming zero cross failed all three new tests. Restoring only the zero
+dot assumption failed just the angular-order test.
+
+Private HTML and JSON passed for default and all features. Inspected the
+rendered owner, splice, sweep, extension and trim contracts. The two
+files have prose on all 42 and 41 authored library declarations respectively.
+The raw corner-chain checker reports 42/43 because derived `Debug::fmt`
+has no separate prose. Both compiler expansions show all eight fields in
+that formatter and prose on six test functions and five helpers. The
+25 inventory-tool tests passed. Library-wide declaration gaps remain at
+2,664 and 2,665 respectively. Documented unit tests number 1,128/2,247
+and 1,193/2,312. The archived `gaps.tsv` gives file and line locations
+by configuration and separates re-exports, trait members and tests.
+No missing declaration has explicit public visibility. Every tracked
+Rust source now has a path reference in the audit. References alone
+establish neither whole-file review nor complete item coverage.
+
+The combined all-feature release library selection passed 130 tests,
+including every case from the overlapping 84- and 62-test runs.
+The seven release integration targets passed 124 tests on each run.
+Thirteen existing open-path stress tests stayed ignored. Coverage includes
+stationary fillets, cancellation and coefficient limits, repeated polynomial
+chamfers, fresh-process NURBS fillet replay under both policies and SVG
+circle, parallel, point and region replay. The default debug selection
+passed 12 tests and its final focused rerun passed eight. All five tests
+in `crates/hyperbrep/tests/chord_displacement_archive.rs` passed.
+Workspace formatting and all-feature Hypercurve library and test Clippy
+with warnings denied passed. Five editing benchmark cases completed
+ten iterations each. No speed comparison or universal closure claim
+is made. The owner waived full workflow checks.
+
+Local evidence branch `rustdoc-corner-chain-20261216` at
+`615eafe41382de73f66c54d695451e540b4d2ccc` retains `docs/evidence/2026-12-16-corner-chain`
+(75 files, 1,024,738 bytes, digest `742fa7e06b9d3c6501a68e00bbc6a04418e92a0b371a98c7e841ccb59f3977b2`).
+
+## Root package and workspace configuration review (16 December 2026)
+
+Read `Cargo.toml`, `.cargo/config.toml`, `.rustfmt.toml`, `typos.toml`,
+`.envrc`, `.gitattributes`, `.gitignore`, `.github/FUNDING.yml` and
+`LICENSE` in full on `09068c0c7`. Checked the root package include list,
+feature wiring, target requirements, workspace exclusions, release and
+size profiles, Windows GNU linker options, formatting, spelling exclusions,
+generated evidence paths, funding entries and the root MIT notice.
+Offline locked Cargo metadata found 25 workspace members, 106 root targets
+with existing source paths, and 19 declared docs.rs features. This checks
+metadata only. In particular, the spelling configuration excludes crates.
+
+Read `flake.nix`, `flake.lock`, `nix/overlay.nix`, `nix/package.nix` and
+`nix/shell.nix` in full. The package reads the root version and MSRV,
+selects that stable compiler through the Rust overlay, uses the root
+Cargo lockfile and disables package checks. The shell inherits its
+inputs and adds rust-analyzer. The pinned overlay dates to 18 August 2025,
+before the installed Rust 1.95.0 compiler commit of 14 April 2026.
+Check that the pin supplies the requested toolchain before claiming the
+shell or package works. Nix was unavailable here. No Nix build or Windows
+link was attempted. See the corner-chain evidence record for the metadata
+checks.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

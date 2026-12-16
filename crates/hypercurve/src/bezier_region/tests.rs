@@ -10,10 +10,12 @@ use crate::{
     CircularArc2, CubicBezier2, Curve2, CurvePath2, QuadraticBezier2, RationalQuadraticBezier2,
 };
 
+/// Build an exact lattice point without passing through floating point.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Form a rational fixture coordinate. A zero denominator fails the test.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
@@ -4776,19 +4778,31 @@ fn sqrt_third_algebraic_parameter(policy: &CurveContext) -> BezierParameter2 {
     BezierParameter2::Algebraic(parameter)
 }
 
+/// Outgoing carrier at the left end of the selected lower semicircle.
 #[derive(Clone, Copy)]
 enum SelectedCircleFilletNeighbor2 {
+    /// Minor circular conic with the supplied nonzero homogeneous scale.
     RationalArc(i8),
+    /// The minor conic elevated exactly to degree five at the given scale.
     ElevatedRationalArc(i8),
+    /// Complementary major arc using the opposite middle weight sign.
     MajorRationalArc(i8),
+    /// The scaled major conic after exact elevation to degree five.
     ElevatedMajorRationalArc(i8),
+    /// Quarter arc on the incoming support, making the join smooth.
     ConcentricRationalArc,
+    /// Independently selected circular neighbor with its own center.
     SelectedCircle,
+    /// Zero offset of a curved quadratic when true or an affine one when false.
     AnalyticParallel(bool),
+    /// Segment represented by an affine quadratic.
     DirectLine,
+    /// The same segment with nonuniform quadratic speed.
     DirectBezier,
 }
 
+/// Evaluate (t², 0) at the isolated positive root of 2t²−1. Keep the
+/// selector alongside the exact center (1/2, 0) for related constructions.
 fn selected_circle_fixture_center(policy: &CurveContext) -> (BezierParameter2, CurvePoint2) {
     let center_parameter = sqrt_half_algebraic_parameter(policy);
     let BezierParameter2::Algebraic(parameter) = &center_parameter else {
@@ -4807,6 +4821,8 @@ fn selected_circle_fixture_center(policy: &CurveContext) -> (BezierParameter2, C
     (center_parameter, center)
 }
 
+/// Close the clockwise lower unit semicircle and its specified neighbor
+/// with a straight return. Reversal also exchanges the material side.
 fn selected_circle_neighbor_region(
     policy: &CurveContext,
     neighbor: SelectedCircleFilletNeighbor2,
@@ -5091,6 +5107,10 @@ fn split_selected_circle_neighbor_region(
     )
 }
 
+/// Split the first selected arc inside the overlap with a second
+/// cardinal frame. Map the tail through exact circle overlap and verify
+/// the supports cannot use the shared-frame shortcut. Reverse only after
+/// assembling the complete boundary.
 fn independently_reframed_selected_circle_region(
     policy: &CurveContext,
     region: &CurveRegion2,
@@ -5185,6 +5205,8 @@ fn independently_reframed_selected_circle_region(
     .expect("the independently framed selected-circle fixture has authored topology")
 }
 
+/// Recover the unique radius-1/10 trim on the unsplit original chart.
+/// This supplies the seam location for independent subdivision tests.
 fn selected_circle_direct_line_fillet_cut(
     source: &CurveRegion2,
     policy: &CurveContext,
@@ -7021,6 +7043,71 @@ fn selected_circle_fillet_owns_exact_smooth_run_seam_endpoint() {
     }
 }
 
+/// A short final chart on the lower unit semicircle starts after the
+/// circle/line fillet contact. The incoming trim lies strictly inside the
+/// original chart. It must consume the *entire* independently mapped tail.
+#[test]
+fn selected_circle_fillet_trims_the_ancestor_before_a_reframed_seam() {
+    use crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2 as Parameter;
+
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = selected_circle_neighbor_region(
+            &policy,
+            SelectedCircleFilletNeighbor2::DirectLine,
+            false,
+        );
+        let cut = selected_circle_direct_line_fillet_cut(&source, &policy);
+        let split = Parameter::Exact(q(99, 100));
+        assert_eq!(
+            cut.cmp_by_refinement(&split, &policy).unwrap(),
+            Classification::Decided(Ordering::Less),
+        );
+        for reversed in [false, true] {
+            let region = independently_reframed_selected_circle_region(
+                &policy,
+                &source,
+                split.clone(),
+                reversed,
+            );
+            let result = region
+                .fillet_loop_vertex_with_policy(
+                    0,
+                    2,
+                    &crate::CurveFillet2::new(q(1, 10)),
+                    CurveCornerMode2::TrimOnly,
+                    &policy,
+                )
+                .unwrap_or_else(|error| {
+                    panic!("reversed={reversed}, policy={policy:?}: {error:?}")
+                });
+            assert_eq!(result.certainty, CurveCertainty::Certified);
+            let [filleted] = result.value.solutions() else {
+                panic!("the same unique trim must survive subdivision")
+            };
+            let [boundary] = filleted.boundary_loops() else {
+                panic!("the rounded corner preserves a single loop")
+            };
+            assert_eq!(boundary.fragments().len(), 4);
+            // The left center solves (x−1/2)²+y²=(9/10)² and
+            // y=x+1/2−√2/10. Its radius-1/10 arc crosses the x-axis
+            // between these probes, cutting away the old left tip.
+            for (x, expected) in [
+                (q(-4999, 10000), RegionPointLocation::Outside),
+                (q(-9, 20), RegionPointLocation::Inside),
+            ] {
+                let probe = Point2::new(x, Real::zero());
+                let location = filleted
+                    .classify_point_with_policy(&probe.into(), &policy)
+                    .unwrap();
+                assert_eq!(location.certainty, CurveCertainty::Certified);
+                assert_eq!(location.value, Classification::Decided(expected));
+            }
+        }
+    }
+}
+
+/// A trim at the seam or inside the new tail must preserve the original
+/// support ranges that survive rounding in either boundary direction.
 #[test]
 fn selected_circle_fillet_crosses_an_independently_reframed_run() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

@@ -972,6 +972,8 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// method independently certifies that the resulting angular parameter is
     /// at the caller-retained location on this selected half. Endpoint
     /// contacts remain mapped so later edits retain their tangent authority.
+    /// Supply signs in increasing source parameters. A transverse contact
+    /// can omit the dot sign without asserting that the tangents are orthogonal.
     pub(crate) fn certified_selected_parallel_contact_parameter(
         &self,
         other: BezierParallel2,
@@ -979,7 +981,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         location: BezierAlgebraicCuspSemicircleContactLocation2,
         other_radial_sign: RealSign,
         tangent_cross_sign: RealSign,
-        tangent_dot_sign: RealSign,
+        tangent_dot_sign: Option<RealSign>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParameter2>> {
         let frame_policy = if let Some(frame) = self.data.frame.parallel_normal() {
@@ -999,7 +1001,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "a nonzero fillet retained a zero contact-radius orientation".into(),
             ));
         }
-        if tangent_cross_sign == RealSign::Zero && tangent_dot_sign == RealSign::Zero {
+        if tangent_cross_sign == RealSign::Zero && tangent_dot_sign.is_none() {
+            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+        }
+        if tangent_cross_sign == RealSign::Zero && tangent_dot_sign == Some(RealSign::Zero) {
             return Err(CurveError::Topology(
                 "a regular fillet contact retained a zero tangent relation".into(),
             ));

@@ -34,19 +34,43 @@ pub(super) fn retained_single_fragment_corner_cuts_are_separated(
     })
 }
 
+/// Evidence that two selected half charts belong to one supporting circle.
+/// A common support alone does not imply that the authored ranges overlap.
 pub(super) enum RetainedCuspHalfRelation2 {
-    Shared { complementary: bool },
-    Overlap(crate::bezier_offset::BezierAlgebraicCuspSemicirclePairOverlap2),
-    EndpointContacts(Vec<crate::bezier_offset::BezierAlgebraicCuspSemicirclePairContact2>),
+    /// Both halves use the same radial frame up to a sign.
+    Shared {
+        /// True for opposite halves. Only the same half can reuse a cut unchanged.
+        complementary: bool,
+    },
+    /// The independently framed halves share a positive-length arc.
+    Overlap(
+        /// Exact correspondence used to transport a cut to the candidate chart.
+        crate::bezier_offset::BezierAlgebraicCuspSemicirclePairOverlap2,
+    ),
+    /// Complementary charts share just their diameter endpoints.
+    EndpointContacts(
+        /// Matched endpoint labels in source and candidate order.
+        Vec<crate::bezier_offset::BezierAlgebraicCuspSemicirclePairContact2>,
+    ),
 }
 
+/// Result of testing one fragment for ownership of a smooth-run cut.
+/// A later fragment may supply a certificate even after an undecided probe.
 pub(super) enum RetainedCuspRunCandidateCut2 {
+    /// This candidate cannot claim the cut under the directed seam rule.
     Outside,
+    /// The cut belongs to this fragment in its own chart.
     Owned {
+        /// Transported parameter, including any retained overlap correspondence.
         parameter: crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
+        /// Trim a strict interior point or keep the incident endpoint as a corner.
         placement: CornerPlacement2,
     },
-    Uncertain(UncertaintyReason),
+    /// Neither incident point evidence nor parameter order settled ownership.
+    Uncertain(
+        /// First unresolved location reason to report if the search finds no owner.
+        UncertaintyReason,
+    ),
 }
 
 /// Proves that two selected half-circle charts lie on one supporting circle.
@@ -115,6 +139,10 @@ pub(super) fn retained_cusp_half_relation(
     })
 }
 
+/// Locate an incident point in the candidate's authored range after
+/// transporting the source parameter. An incoming fragment owns its traversal
+/// end, an outgoing one its start. Prefer point evidence and fall back to
+/// parameter containment. A broken endpoint correspondence is a topology error.
 pub(super) fn retained_cusp_run_candidate_cut(
     source_semicircle: &crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
     parameter: &crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
@@ -210,11 +238,9 @@ pub(super) fn retained_cusp_run_candidate_cut(
     use crate::bezier_offset::BezierAlgebraicCuspSemicircleIncidentLocation2::{
         End, Exterior, Interior, Start,
     };
-    // The retained half relation certifies that the mapped parameter and
-    // point lie on this candidate's supporting circle. Classify its authored
-    // domain with the endpoint chord before constructing an independent dense
-    // angular comparison; the latter is needed only if the structural point
-    // evidence cannot decide.
+    // The half relation certifies common support. Try the incident point
+    // locator, including its endpoint and chord evidence, before requesting
+    // separate parameter containment tests.
     let incident_location = candidate
         .certified_incident_point_evidence_location(&candidate_parameter, point, policy)
         .map_err(|cause| curve_region_edit_error(operation, cause))?;
@@ -257,6 +283,10 @@ pub(super) fn retained_cusp_run_candidate_cut(
     )
 }
 
+/// Follow one adjacency on the already connected chain. Require selected
+/// circles with compatible policies, traversal and common support. Reject
+/// distinct or opposed tangents early. An inconclusive tangent shortcut
+/// leaves the decision to the chart relation. Open ends have no neighbor.
 pub(super) fn retained_cusp_smooth_run_neighbor(
     boundary: &CurveCornerChain2<'_>,
     index: usize,
@@ -392,6 +422,10 @@ pub(super) fn retained_cusp_smooth_run_authority(
 /// Rebinds one full-support selected-circle contact to the exact fragment in
 /// the contiguous smooth run that owns it. This turns a representation-chart
 /// extension into an authored trim without admitting a true curve extension.
+/// A fillet cut already certified on a finite span stays with its solving
+/// chart. Otherwise search at most one traversal, retaining the first
+/// unresolved location if no fragment owns the cut. Return `None` when
+/// no candidate applies and update the cut only upon finding an owner.
 pub(super) fn rebind_retained_cusp_run_cut(
     boundary: &CurveCornerChain2<'_>,
     immediate_index: usize,
@@ -403,7 +437,10 @@ pub(super) fn rebind_retained_cusp_run_cut(
     policy: &CurveContext,
 ) -> ExactCurveResult<Option<usize>> {
     if cut.placement != CornerPlacement2::Extension && !search_trim {
-        return Ok(Some(immediate_index));
+        // A strict trim already belongs to the fragment used for solving.
+        // Across an overlap seam its parameter need not even be in the
+        // immediate fragment's chart. The splice consumes intervening cells.
+        return Ok(Some(source_index));
     }
     let BezierSplitFragment2::AlgebraicCuspSemicircle(source) = &boundary.fragments()[source_index]
     else {
@@ -488,6 +525,8 @@ pub(super) fn rebind_retained_cusp_run_cut(
     }
 }
 
+/// Extract a decided value or report the original uncertainty under the
+/// requested corner operation and its rational Bézier diagnostic family.
 pub(super) fn retained_corner_decision<T>(
     decision: Classification<T>,
     operation: CurveOperation2,
@@ -502,6 +541,9 @@ pub(super) fn retained_corner_decision<T>(
     }
 }
 
+/// Join two points already proved incident on the represented line.
+/// Reuse its support even for selected endpoints. Reject a collapsed
+/// interval and propagate an undecided chord construction.
 pub(super) fn retained_chord_on_certified_line(
     line: &LineSeg2,
     start: CurvePoint2,
@@ -527,6 +569,8 @@ pub(super) fn retained_chord_on_certified_line(
     }
 }
 
+/// Lift the segment's distinct endpoints to a directed chord support.
+/// Report unresolved construction under the caller's line operation.
 pub(super) fn retained_algebraic_line_support(
     line: &LineSeg2,
     operation: CurveOperation2,
@@ -548,6 +592,9 @@ pub(super) fn retained_algebraic_line_support(
     }
 }
 
+/// Test the closed unit interval with strict comparisons for a Bézier or
+/// retained scalar parameter. Other parameter kinds return false. An
+/// undecided comparison blocks the edit even under an approximate policy.
 pub(super) fn retained_selected_corner_parameter_is_in_native_chart(
     parameter: &CurveParameter2,
     operation: CurveOperation2,
@@ -582,6 +629,11 @@ pub(super) fn corner_parameter_needs_retained_source(parameter: &CurveParameter2
         })
 }
 
+/// Extend one incident side to a solved cut, keeping the traversal prefix
+/// when requested and the suffix otherwise. Honor an explicit replacement
+/// before extending a selected fiber, circle, chord or exact quadratic line.
+/// A selected fiber must grow within its native chart. A carrier lacking
+/// an extension rule or a compatible cut returns a typed blocker.
 pub(super) fn retained_corner_fragment_extension(
     fragment: &BezierSplitFragment2,
     parameter: CurveParameter2,
@@ -790,6 +842,11 @@ pub(super) fn retained_corner_fragment_extension(
     .map(|fragment| vec![fragment])
 }
 
+/// Follow the selected circle to an exterior cut, wrapping through the
+/// complementary half when necessary. Emit up to three nonempty ranges
+/// in traversal order with ascending stored bounds. Reject a same-half
+/// cut in the authored span, a descending range or a collapsed result.
+/// Policy and ordering failures propagate before any pieces escape.
 pub(super) fn retained_cusp_fragment_extension(
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
     parameter: CurveParameter2,
@@ -928,6 +985,12 @@ pub(super) fn retained_cusp_fragment_extension(
     Ok(result)
 }
 
+/// Keep the traversal prefix or suffix at a certified finite cut. Return
+/// no fragment when the cut consumes the entire span. Compare parameters
+/// for nonlinear traces, where coincident points can enclose a full turn.
+/// Retain selected parameters and endpoint witnesses on the original
+/// support when needed. Ordinary materialized cuts require an interior
+/// split into two pieces. Propagate undecided comparisons and split errors.
 pub(super) fn retained_corner_fragment_trim(
     fragment: &BezierSplitFragment2,
     parameter: CurveParameter2,
@@ -1247,6 +1310,9 @@ pub(super) fn retained_circular_cut_fragments(
     fragments
 }
 
+/// Try strict inverse degree elevation and exact quadratic recognition on
+/// a materialized rational piece, preserving its parameter bounds. Keep
+/// the last proved representation if a reduction cannot be certified.
 pub(super) fn canonicalize_retained_corner_materialization(
     fragment: BezierSplitFragment2,
 ) -> BezierSplitFragment2 {
@@ -1668,6 +1734,9 @@ pub(super) fn retain_corner_extension_interval(
     Ok(())
 }
 
+/// Promote one offset cap as a material contour and require exactly one
+/// boundary loop. Clear cap-local arrangement indices before the band
+/// arrangement assigns provenance across the combined boundaries.
 pub(super) fn curve_region_boundary_loop_from_native_material_contour(
     contour: Contour2,
     policy: &CurveContext,
