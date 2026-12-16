@@ -46040,11 +46040,97 @@ Local evidence branch `rustdoc-hyperbrep-construction-20261216` at
 `05fbbf600ce027dfb75a810f287df378e5977c1f` retains 135 files (745,847 bytes).
 Verified digest `0eb3aa14240a851aeecf8f6f28062d7ba3b7a4dd5698544379d0761049f6c344`.
 
+## HyperBREP Boolean products (16 December 2026)
+
+Checked P6, P17–P20, P30 and P35–P37 from `9a9e99a55`. The
+[regression list](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
+covers seven new tests and a stronger conic check. See the
+[cost record](feature-tradeoffs.md#hyperbrep-boolean-products-16-december-2026)
+for the completed prism fixtures and the four new cylinder workflows.
+
+### Products
+
+Reviewed the single-solid dispatcher, product, sphere, interval and
+transform paths in `crates/hyperbrep/src/boolean_kernel.rs` and the
+strict selection wrappers and evidence in `crates/hyperbrep/src/ownership/boolean.rs`.
+Checked the cylinder and prism certificates and cap extraction in
+`crates/hyperbrep/src/topology/query.rs`. Wall seams introduce intermediate
+heights. Permit them for a proved intact vertical cylinder, preserving
+the actual upper cap. Other products still require their own proof.
+
+On the parent, four added cases in `crates/hyperbrep/tests/prisms.rs`
+failed. The incompatible height diagnostic even excluded cylinders.
+WASI stopped at the contact case. In the common cylinder frame check
+transverse separation and axial intervals after local slab rejection.
+For union, a containing disk must also own the containing interval.
+A tangency can leave difference unchanged. Test both orders of nested
+union, a 3–4–5 tilt, reversed axes, gaps and protrusions of 10⁻¹².
+Check certified success under ambient approximate evaluation, analytic
+volumes, point locations, native reload and further operations. Reused
+the archive check in `crates/hyperbrep/tests/support/prisms.rs`.
+
+The two-band fixture in `crates/hyperbrep/tests/periodic_cylinder.rs`
+still returned `UnsupportedOperand` after the first product change.
+Test shifted charts with and without a reversed second frame. Check
+intersection volume 2π, full-height drilling to 12π, the empty bore
+and both wall locations after replay, then restore the original 16π.
+General stepped shells remain outside these reductions.
+
+### Graph and clipping
+
+Reviewed graph enumeration, bounds, carrier dispatch, point inverses,
+contained faces, periodic lifts, retained intervals, endpoint contacts,
+planar and conic clipping. A synthetic mixed relation pairs an exterior
+point with a line touching one square corner. The separate tests confirm
+the corner point and absence of positive intervals. Aggregation incorrectly
+returned `NoContact`. Preserve `NoCurveInterior` here. This isolates the
+clipping stage. It does not establish a failed complete solid operation
+or enumerate all isolated contacts. A non-axial sphere section has a
+usable plane chart and reports `UnsupportedIntersection` when asked for
+the sphere chart. Checked both on actual clipped fragments.
+
+The parent Cartesian count expression with zero-sized elements wrapped
+to zero at 2³² faces per side on x86-64 and 2¹⁶ on WASI. This exercises
+the arithmetic alone. Reject an unrepresentable count before enumeration
+and check the adjacent product, maximum and zero. Total pair work and
+retained memory still lack independent limits.
+
+### Verification
+
+Private and hidden all-feature Rustdoc JSON showed 4,928 documented
+named items of 4,970, up from 4,789 of 4,969. With test configuration
+the count was 5,064 of 5,121. These counts exclude imports, impl records,
+associated types and generated derives. Checked five re-exports separately,
+five expanded unit tests and six rendered excerpts across private and
+public docs. Both native and WASI integration HTML, JSON and expansion
+checks covered 72 documented items and 19 tests including shared support.
+These are inventories. Review of the rest of the kernel, its tests and
+the entire repository remains open.
+
+Passed 424 release unit tests and 63 integration tests across six targets
+on the final code with all features. An earlier run before the mixed
+contact fix passed 423 unit and 92 integration tests across twelve targets.
+Passed 19 tests without defaults, 28 I/O tests and ten doctests. WASI
+passed five unit and 29 integration tests under Node and all-feature
+test compilation. Passed workspace formatting, warning-denied Clippy
+on the library, tests and two affected benches, public and private
+warning-denied docs and HTML checks. Verbose builds reported dependency
+warnings. The separate cost probe retained five unused test functions.
+Full workflow verification was waived.
+
+Local evidence branch `rustdoc-hyperbrep-boolean-products-20261216` at
+`1c5665a4687cea8dfec6508cb55928943dbd1a21` retains 64 files (503,375 bytes).
+Verified digest `da9e0cf099abe7efd8b8534bbfd5755957ebf9f3fd6d0e315e33672a2caaa0ba`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
-The named library inventory has 180 gaps in `boolean_kernel.rs`.
-With tests there are 192 there and eight in `topology/tests.rs`.
+The named library inventory has 42 gaps in `boolean_kernel.rs` from
+face partition through selection and stitching. With tests there are
+49 there and eight in `topology/tests.rs`. Check collapsed angular
+fibers at poles and apices against trims excluding the canonical seam.
+Review incidence proofs for nearest represented parameters and
+extrusion generator inversion away from the profile plane.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases. Investigate the generic volume error
 for multiple covers and mixed spherical cap walls in distinct frames.

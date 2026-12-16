@@ -969,24 +969,35 @@ containment relation and projects the contained face's oriented exact spatial
 boundary into the plane operand's parameter space. Hypercurve intersects that
 mixed-family `CurveRegion2` with the bounded plane face region, so
 `FacePairTrim::SurfaceRegion` represents full or partial two-dimensional
-overlap without sampling; an empty intersection is `NoContact`. A lazy exact
-region difference records whether the plane face covers the complete contained
-face. On the plane operand, projected boundary fragments must carry a
+overlap. An empty regularized area still requires boundary classification.
+A complete point or overlap report gives `PlanarBoundaryContact`. Disjoint
+boundaries give `NoContact`. A blocked decision retains an unresolved or
+unavailable trim. An exact region difference tests coverage of the complete
+contained face. On the plane operand, projected boundary fragments must carry a
 Hypercurve exact line-image certificate before they are promoted to complete
 planar support traces and passed through deterministic multi-trace partition.
 The contained operand needs no split when coverage is complete. Partial
-tensor-side partition remains explicit unsupported evidence because it
-requires inverse tensor pcurves; neither endpoint chords nor fitted parameters
-are accepted.
+tensor-side partition uses full straight supports or exact inverse
+pcurves for supported rational Bézier and NURBS edges. A missing chart
+or line-image certificate can still block transfer.
 
 `boolean::intersect_faces` owns this face-pair operation:
 validated open-shell faces and solid-owned faces use the same certified bounds,
-carrier relation, two-pcurve clipping, and explicit unsupported evidence.
-`boolean::intersection_graph` is the solid-level enumeration and accounting
-layer over that primitive, not a separate geometry implementation. Its native
-finite trim fragments retain the spatial curve and both pcurves as
-`SurfaceIntersectionCurve`; fragment restriction composes exact affine
-parameter maps so all three evaluations share the fragment curve's public
+carrier relation, chart clipping and explicit unsupported evidence.
+`boolean::intersection_graph` enumerates solid face pairs with that same
+primitive. It checks the Cartesian count before visiting pairs. The count
+must fit `usize` even if bounds would reject most pairs.
+
+For a mixed carrier, clip explicit points and charted curves separately.
+If every point misses and a curve has no surviving interval, preserve
+`NoCurveInterior`. The curve can still touch the face at one vertex.
+Clipping does not enumerate such points alongside other surviving pieces.
+
+A `SurfaceIntersectionCurve` can have only one available pcurve, as in a
+non-axial spherical circle clipped in a plane chart. Check each operand
+with `is_available` before relying on both charts. With paired pcurves,
+fragment restriction composes exact affine parameter maps so all three
+evaluations share the fragment curve's public
 domain even when different curve families use different subcurve-domain
 conventions. `SurfaceIntersectionPcurve::materialize` exposes one exact
 Hypercurve `Curve2` plus the affine map from its public parameter back to the

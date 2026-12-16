@@ -1537,6 +1537,8 @@ impl ArenaModel {
     /// can supply the footprint even for selected vertices. Otherwise
     /// check both height levels and the xy alignment of connecting edges,
     /// then union the projected top faces, retaining holes and partitions.
+    /// A certified vertical cylinder can have intermediate vertices on
+    /// its wall. Its complete disk product is independent of that tiling.
     /// Return `None` for an ineligible operand and propagate proof failures.
     pub(crate) fn certified_z_prism_profile(
         &self,
@@ -1752,6 +1754,18 @@ impl ArenaModel {
             let at_max = decided_model_order(compare_reals(z, &z_max, crate::STRICT_PREDICATES))?
                 == std::cmp::Ordering::Equal;
             if !at_min && !at_max {
+                // A horizontal seam between cylindrical wall bands, or a
+                // split axial edge, adds a level without creating a cap.
+                // Only the intact vertical cylinder proof licenses this
+                // exception. Keep using the actual upper cap below.
+                if let Some(cylinder) = self.certified_cylinder_profile(solid_id)
+                    && real_values_equal(&cylinder.axis[0], &Real::zero())
+                        .map_err(build_error_geometry)?
+                    && real_values_equal(&cylinder.axis[1], &Real::zero())
+                        .map_err(build_error_geometry)?
+                {
+                    break;
+                }
                 return Ok(None);
             }
         }

@@ -104,7 +104,7 @@ fn verify(model: &Model, column: usize, map: &Matrix4, scale: &Real, stage: &str
 /// Validate native JSON with default limits and require byte-stable replay. On validation
 /// failure outside WASM, write the archive to `HYPERBREP_REPLAY_FAILURE` if set, then panic
 /// with the stage.
-fn reload(model: &Model, stage: &str) -> Model {
+pub(super) fn reload(model: &Model, stage: &str) -> Model {
     let json = model.to_json().unwrap();
     let raw = hyperbrep::RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default()).unwrap();
     let replay = raw.validate().unwrap_or_else(|e| {

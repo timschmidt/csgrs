@@ -205,3 +205,50 @@ fn reoriented_cylinder_cavity() {
         check_cavity(&fixture::replay(&model));
     }
 }
+
+/// Tiling the wall at an intermediate height leaves the same disk product.
+/// Intersect a shorter coaxial disk, then remove a narrower full-height bore.
+#[test]
+fn split_cylinder_preserves_disk_product() {
+    let small = builder::cylinder(1.into(), 2.into())
+        .unwrap()
+        .transformed(&Matrix4::affine_translation([0.into(), 0.into(), 1.into()]))
+        .unwrap();
+    let drill = builder::cylinder(1.into(), 4.into()).unwrap();
+    for reverse in [false, true] {
+        let source = fixture::build_in_charts(&[[0, 4, 0, 1], [0, 4, 1, 2]], 2, |i| {
+            ([-101, 307][i], reverse && i == 1)
+        })
+        .unwrap();
+        let model = fixture::replay(&source);
+        let body = BodySet::from_solid(model.solids().next().unwrap());
+        let middle = boolean::intersection(&body, &small).unwrap();
+        assert_eq!(middle.len(), 1);
+        assert_eq!(
+            middle.bodies().next().unwrap().volume().unwrap(),
+            Real::from(2) * Real::pi()
+        );
+        fixture::check(boolean::union(&body, &small).unwrap().model());
+        let hollow = boolean::difference(&body, &drill).unwrap();
+        assert_eq!(hollow.len(), 1);
+        let cold = fixture::replay(hollow.model());
+        let tube = cold.solids().next().unwrap();
+        assert_eq!(tube.volume().unwrap(), Real::from(12) * Real::pi());
+        for (x, pos) in [
+            (0, SolidPointLocation::Outside),
+            (1, SolidPointLocation::Boundary),
+            (2, SolidPointLocation::Boundary),
+        ] {
+            assert_eq!(
+                tube.classify_point(&Point3::new(x.into(), 0.into(), 2.into()))
+                    .unwrap(),
+                pos
+            );
+        }
+        fixture::check(
+            boolean::union(&BodySet::from_solid(tube), &drill)
+                .unwrap()
+                .model(),
+        );
+    }
+}

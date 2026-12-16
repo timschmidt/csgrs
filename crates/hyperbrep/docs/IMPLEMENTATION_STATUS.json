@@ -6198,6 +6198,35 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-construction-16-december-2026",
       "limits": "Revolution requires positive radius. Unequal weights require invariant section area. Varying axes require affine transverse progress. Sturm work and coefficient growth lack total resource bounds."
+    },
+    {
+      "id": "boolean-products",
+      "source_base_revision": "9a9e99a55",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Preserve disk products across cylindrical seams. Prove cylinder containment and separation in a common frame. Check candidate counts and preserve possible point contact in mixed trims.",
+      "source": "../src/boolean_kernel.rs",
+      "regressions": [
+        "cartesian_face_count_cannot_wrap",
+        "mixed_trim_preserves_possible_isolated_contact",
+        "split_cylinder_preserves_disk_product",
+        "parallel_cylinder_union_recognizes_containment",
+        "parallel_cylinders_separate_in_their_own_frame",
+        "parallel_cylinder_difference_ignores_contact_only",
+        "partial_cylinder_overlap_is_not_containment",
+        "intersection_graph_clips_spherical_conics_to_planar_face_regions"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026",
+      "limits": "General unequal-profile steps remain unsupported. A fragment can lack one chart. Curve clipping need not enumerate isolated touches. A representable face count bounds neither work nor memory."
     }
   ],
   "work_packages": [

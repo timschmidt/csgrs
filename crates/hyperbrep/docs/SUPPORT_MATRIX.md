@@ -833,8 +833,8 @@ new normalized carrier remain unsupported. Parallel extrusion directions lift
 supported exact profile/plane point contacts into unbounded lines and reject
 two-dimensional overlaps explicitly. Their line origins and revolution latitude
 coefficients still need represented scalar views; selected plane contacts alone
-do not extend those surface-result carriers. Finite curve results retain their exact
-model-space `Curve3` plus an evaluable pcurve on each operand. The intersection
+do not extend those surface-result carriers. Paired finite curves retain
+their exact model-space `Curve3` plus an evaluable pcurve on each operand. The intersection
 graph clips line and rational-Bézier extrusion sections and generator lines in
 both trimmed parameter regions, retains Hypercurve's top-level source ranges,
 and materializes the matching exact spatial subcurves. NURBS extrusion
@@ -844,9 +844,10 @@ parameter interval. `boolean::intersect_faces` exposes this carrier-and-trim
 operation directly for any two validated faces, including rational Bézier and
 NURBS patches in open shells. It returns `None` only for certified broad-phase
 or carrier disjointness; unsupported carrier pairs and supported relations with
-their trim evidence remain explicit. Native finite results use
-`FacePairTrim::SurfaceCurveFragments`: each fragment retains its spatial
-`Curve3`, both exact pcurves, and one shared public parameter domain. Exact
+their trim evidence remain explicit. Each `FacePairTrim::SurfaceCurveFragments`
+entry retains a spatial `Curve3` with a shared parameter domain for its
+available pcurves. A spherical circle clipped on a plane can lack a
+sphere chart. Materialization then fails with `UnsupportedIntersection`. Exact
 affine composition reconciles unit-domain rational Bézier fragments with
 native-domain NURBS fragments.
 Authored-axis transverse plane/revolution intersections instead solve the
@@ -1253,6 +1254,17 @@ regularize axial intervals directly: intersection, spanning union, retained
 difference, two-component interior cuts, separated unions, and cap contact are
 all exact.
 
+For intact parallel cylinders in unequal slabs, align the second axial
+interval with the first, reversing it for opposite axes. A union can
+retain the wider cylinder when its interval contains the other interval
+and the squared transverse axis distance is at most `(R-r)²`. A strict
+axial gap or squared distance greater than `(R+r)²` permits separate
+components. Equality at external contact suffices for unchanged
+regularized difference. Shared caps and tangent walls can still block
+union. A certified vertical disk product survives intermediate wall
+seams. Use the actual upper cap as the footprint. The [Boolean tests](../../../docs/research/rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026)
+include opposed frames, replay and offsets of 10⁻¹² from contact.
+
 Coincident truncated cones with the same apex, axis, and semi-angle regularize
 their exact slant-parameter intervals at arbitrary orientation. The result may
 be empty, one spanning/retained frustum, two disconnected frustums after an
@@ -1392,7 +1404,10 @@ keeps unsupported carrier pairs explicit. Transverse plane/plane carrier lines
 are additionally projected into both faces' exact pcurve regions, clipped by
 Hypercurve, and lifted back into exact `Curve3` fragments. A lack of
 positive-length trim interior and an unresolved trim decision have separate
-evidence; isolated contact is not conflated with an empty carrier.
+evidence. With mixed components, missing explicit points and no surviving
+curve interval can still mean an isolated touch. `NoCurveInterior` retains
+that distinction. The point list does not enumerate isolated touches
+introduced by clipping curves.
 When both faces are boundaryless complete carriers, the graph certifies the
 entire exact relation directly; sphere/sphere circles and tangent points take
 this route without inventing seam topology.
@@ -1406,6 +1421,8 @@ evaluation before it may affect trim topology. Full circle and ellipse
 carriers against planar/boundaryless face pairs are decomposed into exact
 rational quadratics, clipped through Hypercurve's complete material/hole
 region, and lifted as exact spatial rational Bézier fragments.
+The Cartesian face count must fit `usize`. Overflow returns the numeric
+`OutOfRange` error before enumeration. This does not bound total work.
 Graph instrumentation retains candidate, broad-phase rejection, exact
 carrier-disjoint, exact-intersection, unsupported, clipped-fragment, and
 unresolved-trim counts without requiring callers to reconstruct them.

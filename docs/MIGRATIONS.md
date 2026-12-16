@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP Boolean products (2026-12-16)
+
+Some [parallel cylinder operations](research/rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026)
+now succeed across unequal slabs and wall seams. Match
+`BooleanError::IncompatibleExtrusionSlabs` by variant. The message now
+describes the height restriction without excluding cylinders.
+
+Treat `FacePairTrim::NoCurveInterior` as compatible with isolated
+contact. Mixed component clipping could previously report `NoContact`
+in this case. Check each pcurve with `is_available`. The Cartesian
+face count now fails with a numeric `OutOfRange` error if it exceeds
+`usize`. Signatures and the native archive format are unchanged.
+
 ## HyperBREP construction (2026-12-16)
 
 Callers can pass a complete circular arc as a contour to extrusion or

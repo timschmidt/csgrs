@@ -1,4 +1,12 @@
-//! Certified regularized Booleans for active exact solid families.
+//! Strict regularized operations on validated solids.
+//!
+//! The public [Boolean API](crate::boolean) binds operands to their
+//! revisions. Pairwise operations try certified families and, where
+//! applicable, partition and stitch a face intersection graph. A graph
+//! can retain unsupported carriers, unresolved trims or isolated contacts.
+//! Inspect both the relation and the trim before consuming a pair.
+//! The sets module combines pairs for finite selections. Only a fully
+//! validated volume result or a proven empty set constitutes success.
 
 mod circle_traces;
 mod coincident;
@@ -119,9 +127,12 @@ pub struct ArenaFaceSelection {
 #[derive(Clone, Debug)]
 pub enum FacePairRelation {
     /// The two complete surface carriers have this exact intersection.
-    Exact(SurfaceSurfaceIntersection),
-    /// Both face bounds overlap, but the carrier pair is outside the active
-    /// exact surface/surface matrix.
+    Exact(
+        /// Intersection before restricting either surface to its face.
+        SurfaceSurfaceIntersection,
+    ),
+    /// No separation proof eliminated this pair. The carrier relation is
+    /// unsupported or lacks operand charts needed for face trimming.
     Unsupported,
 }
 
@@ -162,39 +173,58 @@ pub enum FacePairTrim {
         boundary: hypercurve::CurveRegionIntersectionResult2,
     },
     /// Exact curve fragments lie in the interiors or boundaries of both faces.
-    CurveFragments(Vec<Curve3>),
-    /// Finite native surface-curve fragments retain their exact spatial curve
-    /// and the matching pcurve on each face carrier.
-    SurfaceCurveFragments(Vec<SurfaceIntersectionCurve>),
+    CurveFragments(
+        /// Spatial traces with no paired surface charts in this result.
+        Vec<Curve3>,
+    ),
+    /// Spatial fragments with operand-specific chart evidence. A full
+    /// non-axial circle on a boundaryless sphere clipped by a plane face
+    /// can have only the planar pcurve. Materializing an unavailable chart
+    /// returns [`GeometryError::UnsupportedIntersection`].
+    SurfaceCurveFragments(
+        /// Clipped traces with their spatial and face parameter correspondences.
+        Vec<SurfaceIntersectionCurve>,
+    ),
     /// Multiple exact components survive both face trims.
     ///
     /// Either collection may be empty, but `Components` is used only when the
     /// retained result cannot be expressed by a singular trim variant.
+    /// Points come from explicit carrier points. Clipping a curve to a
+    /// single point does not add it to this collection.
     Components {
         /// Isolated exact point contacts.
         point_contacts: Vec<Point3>,
-        /// Finite exact curve fragments with pcurves on both face carriers.
+        /// Finite exact curve fragments with their available operand charts.
         surface_curve_fragments: Vec<SurfaceIntersectionCurve>,
     },
     /// One exact isolated point lies on both face trims.
-    PointContact(Point3),
+    PointContact(
+        /// Represented location shared by the two closed trims.
+        Point3,
+    ),
     /// The complete carrier relation misses at least one face trim.
     NoContact,
-    /// No positive-length curve fragment survives both face trims.
-    ///
-    /// Isolated point contact can still exist and is intentionally not erased
-    /// by this one-dimensional result.
+    /// No positive-length fragment survives the curve clipping pass.
+    /// Isolated contacts can still exist. Native plane-line clipping
+    /// also omits spans running along the face boundary.
     NoCurveInterior,
     /// Hypercurve could not certify the trim operation.
-    Unresolved(UncertaintyReason),
+    Unresolved(
+        /// Reason Hypercurve could not complete this decision.
+        UncertaintyReason,
+    ),
 }
 
 /// One retained candidate relation between model-local faces from two solids.
 #[derive(Clone, Debug)]
 pub struct ArenaFacePairIntersection {
+    /// Source face in the first revision.
     first_face: FaceId,
+    /// Source face in the second revision.
     second_face: FaceId,
+    /// Complete-carrier intersection or explicit lack of a usable carrier representation.
     relation: FacePairRelation,
+    /// Finite-face evidence, including unavailable or unresolved clipping.
     trim: FacePairTrim,
 }
 
@@ -229,17 +259,31 @@ impl ArenaFacePairIntersection {
 /// unsupported carrier pairs, and unresolved trim decisions.
 #[derive(Clone, Debug)]
 pub struct ArenaSolidIntersectionGraph {
+    /// Immutable revision owning the first face of each pair.
     first_model: ArenaModel,
+    /// Selected first solid, including any void shells.
     first_solid: SolidId,
+    /// Immutable revision owning the second face of each pair.
     second_model: ArenaModel,
+    /// Selected second solid, including any void shells.
     second_solid: SolidId,
+    /// Checked Cartesian product of the two face counts before rejection.
     candidate_pairs: usize,
+    /// Pairs removed by a strictly positive gap between certified boxes.
     broad_phase_rejections: usize,
+    /// Remaining pairs removed by empty carrier intersection or plane separation.
     exact_disjoint_pairs: usize,
+    /// Retained exact nonempty carrier relations, even when finite trims miss.
     exact_intersection_pairs: usize,
+    /// Pairs still lacking a consumable carrier relation after separation tests.
     unsupported_pairs: usize,
+    /// Spatial fragments in curve and mixed results, excluding coincident boundary
+    /// traces.
     trimmed_curve_fragments: usize,
+    /// Exact carrier pairs marked `FacePairTrim::Unresolved`.
     unresolved_trim_pairs: usize,
+    /// Surviving pairs in nested operand face order. Both revisions stay live for later
+    /// partitioning.
     intersections: Vec<ArenaFacePairIntersection>,
 }
 
@@ -271,8 +315,8 @@ impl ArenaSolidIntersectionGraph {
         self.unsupported_pairs
     }
 
-    /// Returns the total positive-length exact fragments after two-face trim
-    /// clipping.
+    /// Count clipped spatial fragments, including those in mixed results.
+    /// Coincident traces and planar boundary ranges are excluded.
     pub const fn trimmed_curve_fragments(&self) -> usize {
         self.trimmed_curve_fragments
     }
@@ -374,15 +418,30 @@ pub enum BooleanError {
     /// contain the source slab. Other geometry routes may still apply.
     IncompatibleExtrusionSlabs,
     /// Hypercurve could not decide the exact planar Boolean.
-    Unresolved(UncertaintyReason),
-    /// Exact planar geometry construction or evaluation failed.
-    Geometry(GeometryError),
-    /// The output extrusion failed canonical BREP construction.
-    Construction(ConstructionError),
+    Unresolved(
+        /// Reason Hypercurve could not complete this decision.
+        UncertaintyReason,
+    ),
+    /// A geometry evaluation, strict predicate or count calculation failed.
+    Geometry(
+        /// Original geometry or predicate failure.
+        GeometryError,
+    ),
+    /// A result model could not be constructed or validated.
+    Construction(
+        /// Construction or validation failure while assembling the result.
+        ConstructionError,
+    ),
     /// Exact intersection-driven topology editing failed.
-    Topology(TopologyEditError),
+    Topology(
+        /// Original failure of an intersection-driven topology edit.
+        TopologyEditError,
+    ),
     /// An exact retained-model query failed.
-    Query(QueryError),
+    Query(
+        /// Original query failure, including invalid references.
+        QueryError,
+    ),
     /// No certified parameter-interior witness was found for a face.
     FaceInteriorWitnessUnavailable {
         /// Face that could not supply a witness.
@@ -443,6 +502,7 @@ pub enum BooleanError {
 }
 
 impl fmt::Display for BooleanError {
+    /// Render the specific blocker, retaining both diagnostics for failed fallback.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidUnionComponentCount { count } => write!(
@@ -453,7 +513,7 @@ impl fmt::Display for BooleanError {
                 formatter.write_str("Boolean operands are outside the supported exact matrix")
             }
             Self::IncompatibleExtrusionSlabs => {
-                formatter.write_str("non-cylinder prism operands use incompatible slabs")
+                formatter.write_str("the prism reduction cannot represent this operation over the supplied height intervals")
             }
             Self::Unresolved(reason) => {
                 write!(formatter, "Boolean certification unresolved: {reason:?}")
@@ -522,6 +582,8 @@ impl fmt::Display for BooleanError {
 }
 
 impl std::error::Error for BooleanError {
+    /// Expose a single underlying error when present. Inspect both fields
+    /// directly for a failed pair of routes.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Geometry(error) => Some(error),
@@ -535,24 +597,28 @@ impl std::error::Error for BooleanError {
 }
 
 impl From<GeometryError> for BooleanError {
+    /// Preserve the original geometry or predicate failure for inspection.
     fn from(value: GeometryError) -> Self {
         Self::Geometry(value)
     }
 }
 
 impl From<ConstructionError> for BooleanError {
+    /// Preserve the original model construction failure for inspection.
     fn from(value: ConstructionError) -> Self {
         Self::Construction(value)
     }
 }
 
 impl From<TopologyEditError> for BooleanError {
+    /// Preserve the original topology edit failure for inspection.
     fn from(value: TopologyEditError) -> Self {
         Self::Topology(value)
     }
 }
 
 impl From<QueryError> for BooleanError {
+    /// Preserve the original retained model query failure for inspection.
     fn from(value: QueryError) -> Self {
         Self::Query(value)
     }
@@ -3208,8 +3274,21 @@ fn copy_or_match_vertex(
     Ok(id)
 }
 
+/// Count the Cartesian face pairs before visiting them. On a 32-bit
+/// target even two 65,536-face shells exceed the reporting range.
+/// A count outside the target word is a representation limit.
+fn face_pair_count(first: usize, second: usize) -> Result<usize, GeometryError> {
+    first
+        .checked_mul(second)
+        .ok_or(GeometryError::Numeric(hyperreal::Problem::OutOfRange))
+}
+
 /// Builds certified face-pair broad-phase and exact carrier-intersection
 /// evidence for two solids.
+///
+/// An unrepresentable Cartesian face count fails with `Problem::OutOfRange`
+/// before pair enumeration. Retained memory can grow with the number of
+/// pairs and their traces. Solver counters do not bound this walk.
 ///
 /// Use [`intersect_faces`] when the operands are validated faces that do not
 /// belong to solids, such as open tensor patches.
@@ -3228,7 +3307,7 @@ pub fn intersection_graph(
             .into_iter()
             .map(|face| Ok((face, certified_face_bounds(second_model, face)?)))
             .collect::<Result<Vec<_>, GeometryError>>()?;
-        let candidate_pairs = first_faces.len() * second_faces.len();
+        let candidate_pairs = face_pair_count(first_faces.len(), second_faces.len())?;
         let mut broad_phase_rejections = 0;
         let mut exact_disjoint_pairs = 0;
         let mut exact_intersection_pairs = 0;
@@ -3310,6 +3389,7 @@ pub fn intersection_graph(
 /// Intersects two validated faces, including faces in open shells.
 ///
 /// `None` means certified broad-phase or complete-carrier disjointness.
+/// Strict separation of a plane and a finite face box also suffices.
 /// Otherwise the returned record retains either the exact carrier relation and
 /// its two-face trim evidence, or an explicit unsupported carrier pair.
 pub fn intersect_faces(
@@ -3413,6 +3493,10 @@ pub fn partition_contained_face_by_plane_region(
     })
 }
 
+/// Retain nonempty carrier relations separately from their finite trim results. Treat
+/// an atlas curve lacking operand pcurves as unsupported. A strict plane separation
+/// can still eliminate an unsupported pair. Return `None` only for a proven miss, and
+/// propagate other geometry errors.
 fn intersect_face_carriers(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -3467,6 +3551,9 @@ fn intersect_face_carriers(
     }
 }
 
+/// Try to reject a face using the signed range of a plane on its certified box. A
+/// nonplane, absent box, touching interval or undecided plane classification leaves
+/// the pair live. Propagate failures while constructing the box.
 fn plane_separates_finite_face(
     plane: &Surface,
     model: &ArenaModel,
@@ -3503,6 +3590,12 @@ fn plane_separates_finite_face(
     ))
 }
 
+/// Restrict a known carrier relation to two validated faces. Keep complete relations
+/// for two boundaryless faces, partition coincident faces in both directions and clip
+/// points, curves and contained regions by dimension. For two planes try native line
+/// segments first, then paired affine charts for unsupported contours or
+/// unrepresentable parameters. Preserve unsupported trims, unresolved classifications
+/// and geometry errors separately.
 fn trim_face_pair_intersection(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -3850,6 +3943,10 @@ fn trim_face_pair_intersection(
     }
 }
 
+/// Express a face already known to lie in a plane in that plane’s chart. An untrimmed
+/// plane or an empty regularized remainder proves coverage. Otherwise retain the area
+/// intersection or test both boundaries in operand order before declaring a miss.
+/// Return unavailable for a nonplane target or unsupported projection.
 fn trim_contained_surface_region(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -3964,6 +4061,9 @@ fn planar_boundary_contact(
     })
 }
 
+/// Build the projected filled set from oriented paths, assigning the outer path to
+/// material and each inner path to a hole with nonzero winding. Forward missing paths
+/// and propagate projection and region admission failures.
 fn project_face_region_to_plane(
     model: &ArenaModel,
     face: FaceId,
@@ -3985,6 +4085,10 @@ fn project_face_region_to_plane(
     ))
 }
 
+/// For a face known to lie in the target plane, restrict spatial edges to represented
+/// endpoints, apply wire traversal and project outer then inner wires. Return `None`
+/// without an outer wire or supported projection. Reject unavailable scalar endpoints
+/// and invalid paths.
 fn project_face_boundary_paths_to_plane(
     model: &ArenaModel,
     face: FaceId,
@@ -4038,6 +4142,11 @@ fn project_face_boundary_paths_to_plane(
     Ok(Some(paths))
 }
 
+/// Prepare splitting lines on the plane containing the source face. Clip projected
+/// boundaries to any plane trim and require an exact straight image for each native
+/// Bézier span. Unsupported projections, blocked clipped decompositions or missing
+/// line certificates give `None`. Propagate other failures and partition along
+/// complete supports.
 pub(crate) fn contained_face_boundary_traces_on_plane(
     contained_model: &ArenaModel,
     contained_face: FaceId,
@@ -4265,6 +4374,12 @@ fn contained_face_boundary_traces_from_plane(
     Ok(Some(traces))
 }
 
+/// Attempt one closed trace in a certified affine tensor chart. Search remaining
+/// spline pieces for a unique endpoint continuation in either direction, requiring
+/// quadratic work in the piece count in the worst case. Elevate native rational spans
+/// to a common degree, concatenate on unit intervals and lift back to space. Both
+/// selectors refer to this chart. Unsupported, open or ambiguous chains return
+/// `None`. Propagate predicate and construction failures.
 fn concatenate_closed_contained_spline_trace(
     traces: &[SurfaceIntersectionCurve],
     parameter_plane: &Surface,
@@ -4377,6 +4492,11 @@ fn concatenate_closed_contained_spline_trace(
     ))
 }
 
+/// Append intervals inside the contained face with its pcurve and endpoint contacts
+/// in both slots. Skip boundary and exterior midpoints. In line mode skip a boundary
+/// refusal during interval extraction and require a canonical spatial line for
+/// retained intervals. Other uncertainty is an error. On false the caller must
+/// discard the accumulation, including any earlier intervals.
 fn push_contained_face_curve_fragments(
     contained_model: &ArenaModel,
     contained_face: FaceId,
@@ -4452,6 +4572,9 @@ fn push_contained_face_curve_fragments(
     Ok(true)
 }
 
+/// Lift endpoints of a certified straight Bézier image through the plane frame.
+/// Return `None` for unsupported families and absent or undecided fits. Propagate
+/// evaluation or line construction errors.
 fn lift_planar_line_image(
     surface: &Surface,
     curve: &CurveGeometry2,
@@ -4483,6 +4606,8 @@ fn lift_planar_line_image(
     )?))
 }
 
+/// Encode zero, one or several retained isolated points without inventing a curve
+/// component.
 fn point_contacts_trim(mut points: Vec<Point3>) -> FacePairTrim {
     match points.len() {
         0 => FacePairTrim::NoContact,
@@ -4494,6 +4619,10 @@ fn point_contacts_trim(mut points: Vec<Point3>) -> FacePairTrim {
     }
 }
 
+/// Clip each explicit point and each charted curve of a mixed carrier. Uncharted
+/// spatial curves prevent this reduction. Preserve an unavailable or unresolved
+/// component instead of publishing a partial collection. A curve can touch a trim at
+/// isolated points even if it supplies no positive interval.
 fn trim_intersection_components(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -4525,6 +4654,7 @@ fn trim_intersection_components(
     }
 
     let mut surface_curve_fragments = Vec::new();
+    let mut possible_point_contact = false;
     for curve in components.surface_curves() {
         match trim_retained_surface_curve(
             first_model,
@@ -4536,7 +4666,8 @@ fn trim_intersection_components(
             FacePairTrim::SurfaceCurveFragments(fragments) => {
                 surface_curve_fragments.extend(fragments);
             }
-            FacePairTrim::NoCurveInterior | FacePairTrim::NoContact => {}
+            FacePairTrim::NoCurveInterior => possible_point_contact = true,
+            FacePairTrim::NoContact => {}
             FacePairTrim::Unresolved(reason) => return Ok(FacePairTrim::Unresolved(reason)),
             FacePairTrim::NotAvailable => return Ok(FacePairTrim::NotAvailable),
             _ => return Ok(FacePairTrim::NotAvailable),
@@ -4560,11 +4691,15 @@ fn trim_intersection_components(
                 surface_curve_fragments,
             },
             (true, false) => FacePairTrim::SurfaceCurveFragments(surface_curve_fragments),
+            (true, true) if possible_point_contact => FacePairTrim::NoCurveInterior,
             (true, true) => FacePairTrim::NoContact,
         },
     )
 }
 
+/// Try every relevant periodic lift on the first face and then on the second.
+/// Accumulate all positive spans. An unresolved or unavailable clip prevents a
+/// complete curve answer. No surviving span still allows isolated contact.
 fn trim_retained_surface_curve(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -4605,6 +4740,11 @@ fn trim_retained_surface_curve(
     })
 }
 
+/// Clip each pcurve in its authored chart and intersect the two interval lists in the
+/// shared spatial parameter. Keep only positive lengths, attach contacts at matching
+/// ends and merge adjacent pieces. The pair scan can take quadratic work before
+/// sorting. Preserve unavailable or uncertain clipping and propagate comparison
+/// errors.
 fn trim_surface_curve_in_authored_charts(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -4686,26 +4826,48 @@ fn trim_surface_curve_in_authored_charts(
     })
 }
 
+/// Positive span on the spatial trace after clipping by one face. Keep selected
+/// parameter identities when scalar endpoints are unavailable.
 #[derive(Clone, Debug)]
 struct FaceRetainedParameterInterval {
+    /// Lower spatial parameter.
     start: crate::Parameter,
+    /// Upper spatial parameter.
     end: crate::Parameter,
+    /// Boundary preimages at the lower end.
     start_contacts: Vec<SurfaceIntersectionBoundaryContact>,
+    /// Boundary preimages at the upper end.
     end_contacts: Vec<SurfaceIntersectionBoundaryContact>,
 }
 
+/// Positive overlap of two face clips in spatial parameter order. Endpoint evidence
+/// stays separate for the two face revisions.
 #[derive(Clone, Debug)]
 struct CommonRetainedParameterInterval {
+    /// Lower common parameter.
     start: crate::Parameter,
+    /// Upper common parameter.
     end: crate::Parameter,
+    /// First face incidence at the lower end.
     first_start_contacts: Vec<SurfaceIntersectionBoundaryContact>,
+    /// First face incidence at the upper end.
     first_end_contacts: Vec<SurfaceIntersectionBoundaryContact>,
+    /// Second face incidence at the lower end.
     second_start_contacts: Vec<SurfaceIntersectionBoundaryContact>,
+    /// Second face incidence at the upper end.
     second_end_contacts: Vec<SurfaceIntersectionBoundaryContact>,
 }
 
+/// Spatial parameter spans surviving a single face trim. An empty list excludes
+/// positive length only.
 type ExactParameterIntervals = Vec<FaceRetainedParameterInterval>;
 
+/// A boundaryless face accepts the entire spatial domain. Otherwise clip each
+/// available carrier against the closed face region, including coincident boundary
+/// ranges. Convert endpoints back to the spatial chart, reversing their contacts with
+/// their order. Use a polynomial abscissa only after proving equality to the selected
+/// parameter. Return `None` for unavailable charts, uncertainty for blocked clipping
+/// or missing selected contacts, and errors for failed inversions.
 fn retained_curve_face_intervals(
     model: &ArenaModel,
     face: FaceId,
@@ -4847,6 +5009,9 @@ fn retained_curve_face_intervals(
     )))
 }
 
+/// Map a pcurve parameter into the spatial domain. For an interior angular contact
+/// prefer a unique lift from a proven identical parameterization. Keep the endpoint
+/// correspondence at a seam. Propagate unrepresentable lifts and failed inversions.
 fn retained_spatial_parameter(
     carrier: &crate::MaterializedSurfacePcurve,
     parameter: &crate::Parameter,
@@ -4893,6 +5058,11 @@ fn retained_spatial_parameter(
     carrier.spatial_parameter_at(&parameter.curve_parameter())
 }
 
+/// Recover source edge uses from the contact point in the face chart. Prepared planar
+/// indices can change during region normalization. Search every relevant wire for
+/// exact preimages, keeping both uses at subdivisions. Retain a selected point if no
+/// scalar view is certified. Return `None` for missing contact points and an error
+/// for unmatched incidence or failed mapping.
 fn model_boundary_contacts(
     model: &ArenaModel,
     face_id: FaceId,
@@ -5018,6 +5188,12 @@ fn model_boundary_contacts(
     Ok(Some(translated))
 }
 
+/// Choose a canonical parameter for a contact already proved by the boundary
+/// correspondence. A complete represented point list allows midpoint comparisons
+/// between sorted roots to identify that contact. This requires the incidence
+/// precondition. For selected roots require an equality proof, propagating an
+/// unresolved comparison if none succeeds. Return `None` when the support supplies no
+/// usable point list.
 fn canonical_surface_edge_parameter(
     surface: &Surface,
     curve: &Curve3,
@@ -5082,10 +5258,13 @@ fn canonical_surface_edge_parameter(
     Ok(parameters.pop())
 }
 
+/// Check conversion from a selected plane contact to an independently supplied scalar
+/// view.
 #[cfg(test)]
 mod retained_plane_contact_tests {
     use super::*;
 
+    /// Match the selected root of (2t²−1)(t²+1) and reject a different scalar.
     #[test]
     fn canonical_plane_contact_can_reuse_a_proven_represented_parameter() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -5125,6 +5304,8 @@ mod retained_plane_contact_tests {
     }
 }
 
+/// Copy starting edge incidence only if clipping retained the same lower parameter.
+/// Propagate undecided endpoint equality.
 fn contacts_at_interval_start(
     interval: &FaceRetainedParameterInterval,
     parameter: &crate::Parameter,
@@ -5136,6 +5317,8 @@ fn contacts_at_interval_start(
     })
 }
 
+/// Copy ending edge incidence only if clipping retained the same upper parameter.
+/// Propagate undecided endpoint equality.
 fn contacts_at_interval_end(
     interval: &FaceRetainedParameterInterval,
     parameter: &crate::Parameter,
@@ -5147,13 +5330,24 @@ fn contacts_at_interval_end(
     })
 }
 
+/// Result of restricting a spatial line to one face before intersecting the two
+/// operand domains.
 #[derive(Clone, Debug)]
 enum SupportedLineFaceTrim {
+    /// This face imposes no finite parameter restriction.
     Unbounded,
-    Intervals(Vec<(Real, Real)>),
+    /// Finite positive spans, possibly none.
+    Intervals(
+        /// Increasing endpoint pairs on the spatial line.
+        Vec<(Real, Real)>,
+    ),
+    /// No usable parameter line or represented clipping range.
     Unsupported,
 }
 
+/// Intersect both face clips with each ray minimum. Remap each positive segment and
+/// both pcurves to a common line domain. Preserve unavailable and unresolved
+/// clipping. Zero length alone cannot exclude point contacts.
 fn trim_supported_surface_rays(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -5215,6 +5409,8 @@ fn trim_supported_surface_rays(
     })
 }
 
+/// Evaluate one ray chart at the supplied spatial parameters and connect the images
+/// by a directed segment. Reject invalid or collapsed parameter images.
 fn retained_ray_pcurve(
     ray: &SurfaceIntersectionRay,
     operand: SurfaceIntersectionOperand,
@@ -5230,6 +5426,10 @@ fn retained_ray_pcurve(
     )?))
 }
 
+/// Bound a plane–cylinder generator with the planar trim and clip its two charts
+/// through the periodic trace path. Other lines use common positive intervals and
+/// need one usable parameter line on each surface. Distinguish absent charts and
+/// unresolved trims from no positive overlap.
 fn trim_supported_surface_lines(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -5333,6 +5533,9 @@ fn trim_supported_surface_lines(
     })
 }
 
+/// Create a directed segment in the surface chart for a spatial parameter interval.
+/// Return `None` if the chart does not supply exactly one parameter line. Propagate
+/// degenerate endpoints and mapping failures.
 fn retained_line_pcurve(
     surface: &Surface,
     line: &SurfaceIntersectionLine,
@@ -5351,6 +5554,10 @@ fn retained_line_pcurve(
     )?)))
 }
 
+/// Intersect finite parameter intervals pairwise, retaining positive lengths and
+/// removing exact duplicate pairs. A single unrestricted side leaves the other clip
+/// unchanged. Two unrestricted sides or any unsupported side give no finite
+/// representation.
 fn common_line_trim_intervals(
     first: &SupportedLineFaceTrim,
     second: &SupportedLineFaceTrim,
@@ -5383,6 +5590,8 @@ fn common_line_trim_intervals(
     Ok(Some(intervals))
 }
 
+/// Allow an unrestricted line on a boundaryless face. Otherwise derive the parameter
+/// lines and clip them, distinguishing an unsupported chart from an uncertain trim.
 fn line_face_trim_intervals(
     model: &ArenaModel,
     face: FaceId,
@@ -5398,6 +5607,8 @@ fn line_face_trim_intervals(
     parameter_lines_face_trim_intervals(model, face, parameter_lines)
 }
 
+/// Clip the supporting parameter line of one ray on one operand. The caller imposes
+/// the ray minimum after intersecting both face clips.
 fn ray_face_trim_intervals(
     model: &ArenaModel,
     face: FaceId,
@@ -5418,6 +5629,10 @@ fn ray_face_trim_intervals(
     )
 }
 
+/// Span the trim bounds on each UV line, clip against the closed region and map
+/// represented ends back into spatial line parameters. Keep distinct positive
+/// intervals. Expose selected-only ranges as unsupported and blocked clipping as
+/// uncertain.
 fn parameter_lines_face_trim_intervals(
     model: &ArenaModel,
     face: FaceId,
@@ -5471,6 +5686,10 @@ fn parameter_lines_face_trim_intervals(
     )))
 }
 
+/// Project a known incident line into a plane chart, or verify the direction of an
+/// extrusion generator and invert its base point on the profile. The latter requires
+/// represented profile parameters and a line origin on the profile. Missing discrete
+/// preimages decline the mapping. Mixed inverse loci and failed decisions are errors.
 fn surface_parameter_lines(
     surface: &Surface,
     line: &SurfaceIntersectionLine,
@@ -5519,6 +5738,10 @@ fn surface_parameter_lines(
     ))
 }
 
+/// Enclose every possible box contact by the extreme parameters of the box sides
+/// along nonconstant coordinates. This can overestimate the actual clip. No varying
+/// coordinate or no positive span yields `None`. Propagate ordering and division
+/// errors.
 fn spanning_parameter_line_interval(
     origin: &hypercurve::Point2,
     direction: &hypercurve::Point2,
@@ -5551,6 +5774,8 @@ fn spanning_parameter_line_interval(
     Ok((exact_order(&minimum, &maximum)? == Ordering::Less).then_some((minimum, maximum)))
 }
 
+/// Evaluate the affine parameter line at the supplied spatial line parameter without
+/// clipping it.
 fn point_on_parameter_line(
     origin: &hypercurve::Point2,
     direction: &hypercurve::Point2,
@@ -5562,6 +5787,9 @@ fn point_on_parameter_line(
     )
 }
 
+/// Invert a known point on an affine parameter line using the first nonzero direction
+/// coordinate. Reject a zero direction and propagate unresolved signs or failed
+/// division.
 fn parameter_on_parameter_line(
     origin: &hypercurve::Point2,
     direction: &hypercurve::Point2,
@@ -5576,6 +5804,9 @@ fn parameter_on_parameter_line(
     Err(GeometryError::DegenerateLine)
 }
 
+/// Insertion-sort by lower parameter, then unite touching or overlapping spans.
+/// Accumulate contacts at equal exterior ends. Interior junctions disappear. Sorting
+/// can take quadratic comparisons, each of which can fail.
 fn coalesce_face_parameter_intervals(
     intervals: Vec<FaceRetainedParameterInterval>,
 ) -> Result<Vec<FaceRetainedParameterInterval>, GeometryError> {
@@ -5617,6 +5848,9 @@ fn coalesce_face_parameter_intervals(
     Ok(coalesced)
 }
 
+/// Unite touching or overlapping two-face spans after insertion sorting. Preserve
+/// independent contacts from both operands at each surviving end. Sorting is
+/// quadratic in the worst case. An unresolved order aborts the union.
 fn coalesce_common_parameter_intervals(
     intervals: Vec<CommonRetainedParameterInterval>,
 ) -> Result<Vec<CommonRetainedParameterInterval>, GeometryError> {
@@ -5668,6 +5902,9 @@ fn coalesce_common_parameter_intervals(
     Ok(coalesced)
 }
 
+/// Append an ordered positive interval unless an equal endpoint pair is already
+/// present. Preserve partially overlapping intervals and propagate undecided
+/// comparisons.
 fn push_unique_line_interval(
     intervals: &mut Vec<(Real, Real)>,
     start: Real,
@@ -5684,6 +5921,8 @@ fn push_unique_line_interval(
     Ok(())
 }
 
+/// Recover a geometry failure or the last face-witness blocker. Missing reasons and
+/// other Boolean failures become unsupported planar classification here.
 fn boolean_witness_geometry_error(error: BooleanError) -> GeometryError {
     match error {
         BooleanError::Geometry(error) => error,
@@ -5696,6 +5935,11 @@ fn boolean_witness_geometry_error(error: BooleanError) -> GeometryError {
     }
 }
 
+/// Transfer source boundaries onto a coincident target in operand order. Clip finite
+/// curved edges with target contacts. Extend straight edges to line supports and keep
+/// interior pieces with both ends on the boundary. Delegate nonplanes to shared chart
+/// transfer. Distinguish unavailable traces from uncertain classification and an
+/// empty split list.
 fn coplanar_boundary_split_traces(
     source_model: &ArenaModel,
     source_face: FaceId,
@@ -5859,6 +6103,10 @@ fn coplanar_boundary_split_traces(
     Ok(Classification::Decided(Some(traces)))
 }
 
+/// Check a known carrier point against both closed trims. Missing inverse support
+/// gives unavailable. When both classifications are available, one proved miss
+/// suffices even if the other is uncertain. Retain a point only on two affirmative
+/// decisions.
 fn trim_point_contact(
     first_model: &ArenaModel,
     first_face: FaceId,
@@ -5885,6 +6133,10 @@ fn trim_point_contact(
     }
 }
 
+/// Test trim membership assuming carrier incidence. A boundaryless face accepts the
+/// point directly. Otherwise replay supported chart candidates and classify their
+/// lifts. Return `None` for unavailable inverse families and propagate evaluation
+/// errors.
 fn point_in_supported_face_trim(
     model: &ArenaModel,
     face: FaceId,
@@ -5900,6 +6152,10 @@ fn point_in_supported_face_trim(
     Ok(Some(parameters_in_face_trim(model, face, parameters)?))
 }
 
+/// Check whether any supplied parameter lies inside or on the boundary. For periodic
+/// charts materialize the Cartesian product of lifts meeting the region bounds.
+/// Preserve the last unresolved classification if no lift succeeds. An empty
+/// candidate list gives false.
 fn parameters_in_face_trim(
     model: &ArenaModel,
     face: FaceId,
@@ -5958,6 +6214,11 @@ fn parameters_in_face_trim(
     })
 }
 
+/// Generate inverse candidates for planes, cylinders, spheres, cones and tori. Retain
+/// only parameters whose strict forward evaluation matches the spatial point.
+/// Propagate undecided equality and arithmetic failures. Other families return
+/// `None`. At a pole or apex the angular convention supplies seam representatives
+/// only, without enumerating a collapsed fiber.
 fn surface_parameters_of_point(
     surface: &Surface,
     point: &Point3,
@@ -6048,6 +6309,8 @@ fn surface_parameters_of_point(
     Ok(Some(replayed))
 }
 
+/// Pair each seam representative of the first angle with the unchanged second
+/// coordinate. Propagate strict ordering failures.
 fn periodic_parameters(
     angle: Real,
     second: Real,
@@ -6059,6 +6322,8 @@ fn periodic_parameters(
         .collect())
 }
 
+/// Form all canonical longitude and latitude pairs for a torus, including both
+/// endpoints of each seam. Propagate strict ordering failures.
 fn periodic_parameter_pairs(
     first: Real,
     second: Real,
@@ -6076,6 +6341,8 @@ fn periodic_parameter_pairs(
         .collect())
 }
 
+/// For an angle from the periodic inverse chart add one turn if negative and include
+/// the upper seam at zero. Require decided comparisons. This performs only one shift.
 fn canonical_periodic_angles(angle: Real) -> Result<Vec<Real>, GeometryError> {
     let angle = if exact_order(&angle, &Real::zero())? == Ordering::Less {
         angle + Real::tau()
@@ -6089,11 +6356,17 @@ fn canonical_periodic_angles(angle: Real) -> Result<Vec<Real>, GeometryError> {
     Ok(angles)
 }
 
+/// Check that the validated face has neither an outer wire nor any holes. Its carrier
+/// can still have a bounded parameter domain.
 fn face_is_boundaryless(model: &ArenaModel, face: FaceId) -> bool {
     let face = model.face(face).expect("validated graph face");
     face.outer().is_none() && face.inner().is_empty()
 }
 
+/// Enclose possible line hits using the extreme parameters at the chart box sides
+/// along nonconstant coordinates. The span can extend outside the box. Reject a
+/// constant projection, return no span without positive extent and preserve
+/// unavailable bounds or failed arithmetic.
 fn spanning_segment_on_planar_face(
     model: &ArenaModel,
     face: FaceId,
@@ -6160,6 +6433,11 @@ fn spanning_segment_on_planar_face(
     ))))
 }
 
+/// Project a coplanar segment, order scalar boundary contacts including ends of
+/// straight overlaps, then lift intervals with interior midpoints. Exclude isolated
+/// points and boundary runs. For nonnative paths reject blocked, overlapping curved
+/// or nonscalar cuts so the caller can try retained charts. Propagate undecided
+/// intersections and membership.
 fn trim_segment_to_planar_face(
     model: &ArenaModel,
     face: FaceId,
@@ -6278,6 +6556,8 @@ fn trim_segment_to_planar_face(
     Ok(Classification::Decided(curves))
 }
 
+/// Insert a represented parameter in increasing order. Keep the existing
+/// representative on equality and leave the vector intact if ordering fails.
 fn insert_sorted_parameter(
     parameters: &mut Vec<Real>,
     parameter: Real,
@@ -6296,6 +6576,10 @@ fn insert_sorted_parameter(
     Ok(())
 }
 
+/// Build the filled region in the face chart, preserving the outer loop and holes.
+/// Prefer native contours. For unsupported contour families use exact boundary paths
+/// and their opposing nonzero windings. Propagate other extraction and admission
+/// errors.
 fn planar_face_region(model: &ArenaModel, face: FaceId) -> Result<CurveRegion2, GeometryError> {
     let contours = match model.face_contours(face) {
         Ok(contours) => contours,
@@ -6316,11 +6600,18 @@ fn planar_face_region(model: &ArenaModel, face: FaceId) -> Result<CurveRegion2, 
     )?)
 }
 
+/// One material component of a native planar result, grouped by Hypercurve loop
+/// ownership for solid reconstruction.
 struct NativeContourProfile {
+    /// Directed material boundary.
     material: Contour2,
+    /// Hole boundaries owned by that material loop.
     holes: Vec<Contour2>,
 }
 
+/// Reconstruct native contour order from loop roles, then group boundaries by
+/// material component. Preserve undecided classification. Inconsistent loop indices
+/// or contour counts are an unsupported contour error.
 fn native_contour_profiles(
     region: &CurveRegion2,
 ) -> Result<Classification<Vec<NativeContourProfile>>, GeometryError> {
@@ -6386,6 +6677,9 @@ fn native_contour_profiles(
         .map(Classification::Decided)
 }
 
+/// Solve the two-by-two Gram system of a validated plane frame for the orthogonal
+/// projection of a represented point. Propagate division failures. Callers needing
+/// incidence must establish it separately.
 fn project_to_plane(
     surface: &Surface,
     point: &Point3,
@@ -6409,12 +6703,16 @@ fn project_to_plane(
     ))
 }
 
+/// Borrow the carrier of a validated face. The caller has already checked the face
+/// index against this revision.
 fn face_surface(model: &ArenaModel, face: FaceId) -> &Surface {
     model
         .surface(model.face(face).expect("validated graph face").surface())
         .expect("validated graph surface")
 }
 
+/// Collect outer faces followed by each void's faces in stored shell order. Reject an
+/// absent solid before following validated shell references.
 fn solid_faces(model: &ArenaModel, solid: SolidId) -> Result<Vec<FaceId>, BooleanError> {
     let solid = model.solid(solid).ok_or(BooleanError::UnsupportedOperand)?;
     let mut faces = Vec::new();
@@ -6424,6 +6722,11 @@ fn solid_faces(model: &ArenaModel, solid: SolidId) -> Result<Vec<FaceId>, Boolea
     Ok(faces)
 }
 
+/// Enclose an entire face for broad-phase rejection. Use a bounded carrier directly.
+/// On planes, cylinders, positive cone nappes and extrusion surfaces a finite trim
+/// admits a boundary enclosure, including holes. Use the whole curve box of each
+/// edge, which may extend beyond the trim. Return `None` if the construction cannot
+/// supply a box and propagate failed evaluations.
 fn certified_face_bounds(model: &ArenaModel, face: FaceId) -> Result<Option<Aabb>, GeometryError> {
     let face = model.face(face).expect("validated face");
     let surface = model
@@ -6478,6 +6781,8 @@ fn certified_face_bounds(model: &ArenaModel, face: FaceId) -> Result<Option<Aabb
     }
 }
 
+/// Enclose both certified boxes by componentwise extrema. Prefer the first bound on
+/// equality and stop on an undecided comparison.
 fn union_aabbs(first: &Aabb, second: &Aabb) -> Result<Aabb, GeometryError> {
     let minimum = |first: &Real, second: &Real| {
         Ok::<_, GeometryError>(if exact_order(first, second)? == Ordering::Greater {
@@ -6507,6 +6812,8 @@ fn union_aabbs(first: &Aabb, second: &Aabb) -> Result<Aabb, GeometryError> {
     ))
 }
 
+/// Look for an open gap along x, y or z in order. Stop at the first gap or failed
+/// comparison. Touching intervals still require narrow-phase work.
 fn aabbs_strictly_separated(first: &Aabb, second: &Aabb) -> Result<bool, GeometryError> {
     for (first_max, second_min, second_max, first_min) in [
         (&first.maxs.x, &second.mins.x, &second.maxs.x, &first.mins.x),
@@ -6576,6 +6883,16 @@ pub fn difference(
     })
 }
 
+/// Compute a regularized pair result for validated solids under the caller's strict
+/// scope. XOR is composed above this layer. Try a box gap, analytic containment and
+/// primitive or common-axis reductions in order. A specialist can decline with
+/// `None`. Its error normally stops dispatch.
+///
+/// For a failed prism reduction, partition and stitch a fresh intersection graph. If
+/// that also fails on incompatible slabs, try the product identities for certified
+/// vertical prisms. A failed identity proof can propagate its own error. Otherwise
+/// retain both route failures. The solver limits do not bound all face pairs,
+/// partitions or output storage.
 fn boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -6704,6 +7021,11 @@ fn boolean(
     }
 }
 
+/// Check an intact sphere and finite cylinder in either order for strict nesting,
+/// including offset centers. A tangent pair needs another route. Select the
+/// containing solid for union and the contained solid for intersection. Only
+/// subtraction of the inner from the outer creates a cavity. Propagate unresolved
+/// distance comparisons.
 fn sphere_cylinder_containment_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -6779,6 +7101,10 @@ fn sphere_cylinder_containment_boolean(
     }))
 }
 
+/// Transfer two strictly nested, cavity-free shells into a common arena. Preserve the
+/// outer uses and reverse the inner uses. The two inputs have independent edge and
+/// surface identifiers. Check both shells, the void relation and the final model
+/// before exposing the solid.
 fn contained_solid_difference(
     outer_model: &ArenaModel,
     outer_solid: SolidId,
@@ -6842,6 +7168,11 @@ fn contained_solid_difference(
     Ok(ArenaBooleanResult::Solid { model, solid })
 }
 
+/// Apply Hypercurve to two certified products in the same XY chart. Intersect over
+/// the common positive height, unite over equal slabs, or subtract when the cutter
+/// covers the entire first slab. Discard zero-height contact. A missing product
+/// certificate differs from an incompatible height range. Extrude all material
+/// components and holes or propagate the failed proof or construction.
 fn z_prism_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -7029,6 +7360,10 @@ fn prism_interval_continuation(
     }))
 }
 
+/// Recognize identical uncut ring tori by center, radii and axis line through the
+/// center. Opposite unit axes describe the same set. Reuse the first selection for
+/// union or intersection. Subtraction is empty. Decline different supports and
+/// propagate unresolved comparisons.
 fn identical_torus_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -7115,6 +7450,13 @@ fn oriented_prism_boolean(
     }
 }
 
+/// Reduce two intact parallel cylinders to one orthonormal frame. Align opposite axes
+/// by reversing the second interval and changing both signs. Equal coaxial disks need
+/// only interval arithmetic. Other pairs use an exact planar operation in the first
+/// frame. When the slabs prevent that reduction, test for separation in either factor
+/// or containment in both. Tangency alone allows unchanged difference. A union of
+/// separate solids needs a positive gap. Decline nonparallel axes and propagate
+/// uncertified geometry or unsupported combinations.
 fn oriented_cylinder_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -7144,9 +7486,10 @@ fn oriented_cylinder_boolean(
     let origin_offset = &second.origin - &first.origin;
     let axial_offset = origin_offset.dot(&first.axis);
     let radial_offset = origin_offset - first.axis.clone() * &axial_offset;
-    let same_radius = exact_order(&first.radius, &second.radius)? == Ordering::Equal;
-    let coaxial = exact_order(&radial_offset.norm_squared(), &Real::zero())? == Ordering::Equal;
-    if same_radius && coaxial {
+    let radius_order = exact_order(&first.radius, &second.radius)?;
+    let distance_squared = radial_offset.norm_squared();
+    let coaxial = exact_order(&distance_squared, &Real::zero())? == Ordering::Equal;
+    if radius_order == Ordering::Equal && coaxial {
         return Ok(Some(coaxial_cylinder_interval_boolean(
             first_model,
             first_solid,
@@ -7171,16 +7514,78 @@ fn oriented_cylinder_boolean(
     let to_world = Matrix4::affine_orthonormal(linear, translation);
     let local_first = first_model.transformed(&to_local)?;
     let local_second = second_model.transformed(&to_local)?;
-    let result = z_prism_boolean(
+    match z_prism_boolean(
         &local_first,
         first_solid,
         &local_second,
         second_solid,
         operation,
-    )?;
-    Ok(Some(transform_boolean_result(result, &to_world)?))
+    ) {
+        Ok(result) => return Ok(Some(transform_boolean_result(result, &to_world)?)),
+        Err(BooleanError::IncompatibleExtrusionSlabs) => {}
+        Err(error) => return Err(error),
+    }
+
+    // A shared cap or external wall tangency removes no volume.
+    // Keeping both original solids for union requires a positive gap.
+    let second_min = &axial_offset + &second.v_min;
+    let second_max = &axial_offset + &second.v_max;
+    let radius_sum = &first.radius + &second.radius;
+    let separated = |order| {
+        order == Ordering::Less || (operation == BooleanOp::Difference && order == Ordering::Equal)
+    };
+    if separated(exact_order(&first.v_max, &second_min)?)
+        || separated(exact_order(&second_max, &first.v_min)?)
+        || separated(exact_order(
+            &(&radius_sum * &radius_sum),
+            &distance_squared,
+        )?)
+    {
+        return Ok(Some(if operation == BooleanOp::Difference {
+            ArenaBooleanResult::Solid {
+                model: first_model.clone(),
+                solid: first_solid,
+            }
+        } else {
+            merge_owned_solids(vec![
+                (first_model.clone(), first_solid),
+                (second_model.clone(), second_solid),
+            ])?
+        }));
+    }
+
+    // Only a union can reuse a containing cylinder here. A cutter
+    // containing the first cylinder would already cover its slab.
+    if operation == BooleanOp::Union {
+        let clearance = &first.radius - &second.radius;
+        if exact_order(&distance_squared, &(&clearance * &clearance))? != Ordering::Greater {
+            // Squaring loses the direction. Require the wider disk's
+            // interval to contain the narrower disk's entire interval.
+            let a = [&first.v_min, &first.v_max];
+            let b = [&second_min, &second_max];
+            let (outer, inner, model, solid) = if radius_order == Ordering::Greater {
+                (a, b, first_model, first_solid)
+            } else {
+                (b, a, second_model, second_solid)
+            };
+            if exact_order(outer[0], inner[0])? != Ordering::Greater
+                && exact_order(outer[1], inner[1])? != Ordering::Less
+            {
+                return Ok(Some(ArenaBooleanResult::Solid {
+                    model: model.clone(),
+                    solid,
+                }));
+            }
+        }
+    }
+    Err(BooleanError::IncompatibleExtrusionSlabs)
 }
 
+/// Operate on axial intervals of equal-radius coaxial cylinders with aligned
+/// directions. Translate the second interval into the first chart. End contact joins
+/// a union but removes no regularized volume. An interior cut can retain two ends,
+/// ordered from lower to higher. A separated union keeps operand order. Construction
+/// and comparison failures propagate.
 #[allow(clippy::too_many_arguments)]
 fn coaxial_cylinder_interval_boolean(
     first_model: &ArenaModel,
@@ -7246,6 +7651,8 @@ fn coaxial_cylinder_interval_boolean(
     }
 }
 
+/// Publish a positive interval along the reference cylinder as one validated solid.
+/// The caller has already removed empty intervals.
 fn cylinder_interval_result(
     profile: &CertifiedCylinderProfile,
     minimum: Real,
@@ -7255,6 +7662,9 @@ fn cylinder_interval_result(
     Ok(ArenaBooleanResult::Solid { model, solid })
 }
 
+/// Build a circular solid from the supplied radius and positive parameter span, place
+/// its base at the lower axial parameter and rotate its height direction onto the
+/// unit axis. Propagate basis, construction and transform failures.
 fn oriented_cylinder_segment(
     profile: &CertifiedCylinderProfile,
     minimum: Real,
@@ -7274,6 +7684,8 @@ fn oriented_cylinder_segment(
     Ok((model.transformed(&transform)?, solid))
 }
 
+/// Place the three supplied orthonormal frame directions in matrix columns. Callers
+/// establish unit lengths and orthogonality before using the rigid inverse.
 fn orthonormal_linear(
     x: &crate::Vector3,
     y: &crate::Vector3,
@@ -7286,6 +7698,8 @@ fn orthonormal_linear(
     ]
 }
 
+/// Compare corresponding components in order. Stop at the first difference or
+/// unresolved comparison. Parallel vectors of different lengths differ.
 fn vectors_exactly_equal(
     first: &crate::Vector3,
     second: &crate::Vector3,
@@ -7298,6 +7712,8 @@ fn vectors_exactly_equal(
     Ok(true)
 }
 
+/// Check equality to the componentwise negation. Callers use unit vectors to decide
+/// whether an axial coordinate needs reversal. Propagate undecided signs.
 fn vectors_exactly_opposite(
     first: &crate::Vector3,
     second: &crate::Vector3,
@@ -7310,6 +7726,10 @@ fn vectors_exactly_opposite(
     Ok(true)
 }
 
+/// Reduce uncut frusta on one nappe to positive slant intervals. Require the same
+/// apex, oriented axis and semi-angle. A common end joins a union but gives empty
+/// intersection. Preserve both remaining intervals of a through cut. Decline other
+/// cones and propagate comparison or reconstruction errors.
 fn cone_frustum_interval_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -7392,6 +7812,8 @@ fn cone_frustum_interval_boolean(
     }))
 }
 
+/// Wrap one reconstructed positive slant interval on the reference cone in a
+/// single-solid result. The caller excludes the apex and zero width.
 fn cone_frustum_interval_result(
     profile: &CertifiedConeFrustumProfile,
     minimum: Real,
@@ -7401,6 +7823,10 @@ fn cone_frustum_interval_result(
     Ok(ArenaBooleanResult::Solid { model, solid })
 }
 
+/// Convert positive slant distances to radii by sine and to axial distances by
+/// cosine. The constructor starts at the wider base, so place it at the upper
+/// parameter and point the local height axis toward the apex. Propagate invalid
+/// dimensions, basis errors and failed placement.
 fn oriented_cone_frustum_segment(
     profile: &CertifiedConeFrustumProfile,
     minimum: Real,
@@ -7424,6 +7850,8 @@ fn oriented_cone_frustum_segment(
     Ok((model.transformed(&transform)?, solid))
 }
 
+/// Compare represented coordinates in x, y, z order. Return false on a proven
+/// difference and propagate the first unresolved comparison.
 fn points_exactly_equal(first: &Point3, second: &Point3) -> Result<bool, GeometryError> {
     for (first, second) in [
         (&first.x, &second.x),
@@ -7438,6 +7866,9 @@ fn points_exactly_equal(first: &Point3, second: &Point3) -> Result<bool, Geometr
     Ok(true)
 }
 
+/// Map a local result back to its world frame, keeping the selection identifiers in
+/// the transformed model. Empty needs no transform. Failure to transport the geometry
+/// aborts the result.
 fn transform_boolean_result(
     result: ArenaBooleanResult,
     transform: &Matrix4,
@@ -7455,6 +7886,9 @@ fn transform_boolean_result(
     })
 }
 
+/// Import the selected component of each source in order, remapping its topology into
+/// a shared arena. Callers establish that no union or sewing remains to be done.
+/// Validate the assembled revision before returning any identifiers.
 fn merge_owned_solids(
     sources: Vec<(ArenaModel, SolidId)>,
 ) -> Result<ArenaBooleanResult, BooleanError> {
@@ -7473,6 +7907,14 @@ fn merge_owned_solids(
     Ok(ArenaBooleanResult::Solids { model, solids })
 }
 
+/// Compare center distance squared to the squared sum and difference of two intact
+/// sphere radii. Coincidence and containment can reuse a complete operand. Strictly
+/// internal subtraction constructs a translated spherical cavity. Proper crossings
+/// generate two trimmed caps.
+///
+/// Exterior tangency gives empty intersection and unchanged difference. Leave its
+/// union and a pinched internal cavity to other routes. Propagate undecided
+/// comparisons and failed constructions.
 fn sphere_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -7632,6 +8074,8 @@ fn sphere_boolean(
     }))
 }
 
+/// Require positive radial clearance before comparing its square with the squared
+/// center distance. Exclude internal tangency. A failed sign proof remains an error.
 fn sphere_strictly_contains(
     outer_radius: &Real,
     inner_radius: &Real,
@@ -7644,6 +8088,10 @@ fn sphere_strictly_contains(
     Ok(exact_order(center_distance_squared, &(&clearance * &clearance))? == Ordering::Less)
 }
 
+/// Use a strictly positive gap between certified boxes on any axis to prove
+/// separation. Return empty intersection, the first solid for difference or both
+/// selected solids in order for union. A missing solid, unavailable bound or touching
+/// boxes leave the decision to other routes. Propagate query and comparison errors.
 fn disjoint_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -7699,6 +8147,8 @@ fn disjoint_boolean(
     }))
 }
 
+/// Compare real values with strict predicates. Preserve the required refinement and
+/// escalation stage on an unresolved decision.
 fn exact_order(left: &Real, right: &Real) -> Result<Ordering, GeometryError> {
     match compare_reals(left, right, crate::STRICT_PREDICATES) {
         PredicateOutcome::Decided { value, .. } => Ok(value),
@@ -7708,6 +8158,8 @@ fn exact_order(left: &Real, right: &Real) -> Result<Ordering, GeometryError> {
     }
 }
 
+/// Clone the lesser bound, choosing the left representation on equality. Propagate an
+/// unresolved ordering.
 fn exact_min(left: &Real, right: &Real) -> Result<Real, GeometryError> {
     Ok(if exact_order(left, right)? == Ordering::Greater {
         right.clone()
@@ -7716,6 +8168,8 @@ fn exact_min(left: &Real, right: &Real) -> Result<Real, GeometryError> {
     })
 }
 
+/// Clone the greater bound, choosing the left representation on equality. Propagate
+/// an unresolved ordering.
 fn exact_max(left: &Real, right: &Real) -> Result<Real, GeometryError> {
     Ok(if exact_order(left, right)? == Ordering::Less {
         right.clone()
@@ -7724,6 +8178,11 @@ fn exact_max(left: &Real, right: &Real) -> Result<Real, GeometryError> {
     })
 }
 
+/// Clip a full elliptic or circular turn against a plane face opposite an untrimmed
+/// surface. Represent each quarter as an exact rational quadratic and retain endpoint
+/// incidence while clipping. The resulting spatial fragments have a plane chart only.
+/// Reject partial turns as unavailable and preserve blocked trim or contact proofs as
+/// unresolved.
 fn trim_conic_to_planar_face(
     curve: &Curve3,
     model: &ArenaModel,
@@ -7820,6 +8279,11 @@ fn trim_conic_to_planar_face(
     })
 }
 
+/// Join directed pieces of one planar conic when strict comparison proves the end of
+/// one equals the start of another. Undecided joins stay separate. Only contacts at
+/// the outside ends survive concatenation. Restart the pair scan after each merge,
+/// giving cubic worst-case search work. Propagate curve evaluation and concatenation
+/// errors.
 fn merge_adjacent_planar_surface_fragments(
     surface: &Surface,
     operand: SurfaceIntersectionOperand,
@@ -7897,6 +8361,10 @@ fn merge_adjacent_planar_surface_fragments(
         .collect()
 }
 
+/// Join a nonempty, already connected chain of rational Bézier spans of equal degree.
+/// Rescale each span to match the shared endpoint weight and use one unit knot
+/// interval per span, with degree-fold interior knots for positional continuity.
+/// Reject other families or degrees and propagate division and validation failures.
 fn concatenate_spatial_rational_beziers(curves: &[Curve3]) -> Result<Curve3, GeometryError> {
     let mut degree = None;
     let mut control_points = Vec::new();
@@ -7946,6 +8414,9 @@ fn concatenate_spatial_rational_beziers(curves: &[Curve3]) -> Result<Curve3, Geo
     Curve3::nurbs(degree, control_points, weights, knots)
 }
 
+/// Evaluate the ellipse at a geometric angle. For the middle control of a rational
+/// quarter arc divide the displacement from the center by the supplied nonzero
+/// weight. Propagate failed division.
 fn ellipse_arc_point(
     data: &EllipseArcExactData,
     angle: &Real,
@@ -7960,6 +8431,10 @@ fn ellipse_arc_point(
     Ok(data.center.clone() + data.x.clone() * x_scale + data.y.clone() * y_scale)
 }
 
+/// Lift affine controls through the plane frame and preserve their weights.
+/// Polynomial quadratics and cubics use unit weights. Reject other carriers or
+/// missing affine controls, and propagate surface evaluation or curve construction
+/// errors.
 fn lift_planar_bezier(surface: &Surface, curve: &CurveGeometry2) -> Result<Curve3, GeometryError> {
     let (points, weights): (Vec<_>, Vec<_>) = match curve {
         CurveGeometry2::QuadraticBezier(curve) => (
@@ -7992,11 +8467,26 @@ fn lift_planar_bezier(surface: &Surface, curve: &CurveGeometry2) -> Result<Curve
     Curve3::rational_bezier(points, weights)
 }
 
+/// Exact expectations for dispatch, partitioning, selection and stitching.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Point3;
     use proptest::prelude::*;
+
+    /// The first product beyond a target word must fail before the
+    /// Cartesian walk. A later representable count still succeeds.
+    #[test]
+    fn cartesian_face_count_cannot_wrap() {
+        let side = 1usize << (usize::BITS / 2);
+        assert_eq!(
+            face_pair_count(side, side),
+            Err(GeometryError::Numeric(hyperreal::Problem::OutOfRange))
+        );
+        assert_eq!(face_pair_count(side, side - 1), Ok(usize::MAX - (side - 1)));
+        assert_eq!(face_pair_count(usize::MAX, 1), Ok(usize::MAX));
+        assert_eq!(face_pair_count(0, usize::MAX), Ok(0));
+    }
 
     /// A representative inside the exterior cannot override an earlier
     /// refusal or proved contact. Retry with a completed nesting proof.
@@ -8030,9 +8520,8 @@ mod tests {
         assert_eq!(selected_void_candidate(Ok(()), forbidden), Ok(true));
     }
 
-    // Assertions compare independently constructed exact representations. Keep
-    // production predicates strict while allowing the test oracle to finish a
-    // comparison when structural certification alone cannot normalize them.
+    /// Compare independently constructed scalar expectations under the
+    /// test oracle policy. Production admission remains strict.
     fn compare_reals(
         left: &Real,
         right: &Real,
@@ -8041,6 +8530,7 @@ mod tests {
         hyperlimit::compare_reals(left, right, crate::TEST_ORACLE_PREDICATES)
     }
 
+    /// Compare spatial test expectations under the same oracle policy.
     fn point3_equal(
         left: &Point3,
         right: &Point3,
@@ -8049,6 +8539,7 @@ mod tests {
         hyperlimit::point3_equal(left, right, crate::TEST_ORACLE_PREDICATES)
     }
 
+    /// Lift integer fixture coordinates without an intervening float.
     fn p(x: i32, y: i32, z: i32) -> Point3 {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
@@ -16108,6 +16599,9 @@ mod tests {
         }
     }
 
+    /// Non-axial circles clipped to box faces retain the plane image only.
+    /// Check both material boundaries and allow partitioning only where
+    /// the retained chart supports the split.
     #[test]
     fn intersection_graph_clips_spherical_conics_to_planar_face_regions() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(2)).unwrap();
@@ -16143,6 +16637,13 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(!fragments.is_empty());
         for fragment in fragments {
+            assert!(!fragment.first_pcurve().is_available());
+            assert!(matches!(
+                fragment.first_pcurve().materialize(),
+                Err(GeometryError::UnsupportedIntersection)
+            ));
+            assert!(fragment.second_pcurve().is_available());
+            assert!(fragment.second_pcurve().materialize().is_ok());
             assert!(matches!(
                 fragment.curve().kind(),
                 crate::Curve3Kind::RationalBezier | crate::Curve3Kind::Nurbs
@@ -16274,6 +16775,43 @@ mod tests {
         }
     }
 
+    /// Exercise the mixed clipping stage directly on a square chart.
+    /// The explicit point misses. The segment x + y = 0 meets the square
+    /// at its corner, so a zero-length clip cannot prove disjointness.
+    #[test]
+    fn mixed_trim_preserves_possible_isolated_contact() {
+        let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
+        let (face, plane) = model
+            .faces()
+            .find_map(|(id, face)| {
+                let surface = model.surface(face.surface()).unwrap();
+                (surface.plane_origin() == Some(&p(0, 0, 2))).then_some((id, surface))
+            })
+            .unwrap();
+        let trace = SurfaceIntersectionCurve::on_plane(
+            Curve3::line(p(-1, 1, 2), p(1, -1, 2)).unwrap(),
+            plane,
+        )
+        .unwrap();
+        assert!(matches!(
+            trim_point_contact(&model, face, &model, face, &p(0, 0, 2)).unwrap(),
+            FacePairTrim::PointContact(_)
+        ));
+        assert!(matches!(
+            trim_retained_surface_curve(&model, face, &model, face, &trace).unwrap(),
+            FacePairTrim::NoCurveInterior
+        ));
+        let components = crate::SurfaceIntersectionComponents::new(
+            vec![p(3, 3, 2).into()],
+            Vec::new(),
+            vec![trace],
+        );
+        let trim = trim_intersection_components(&model, face, &model, face, &components).unwrap();
+        assert!(matches!(trim, FacePairTrim::NoCurveInterior), "{trim:?}");
+    }
+
+    /// Keep both the polar point and the full equator after clipping
+    /// a mixed collection against two complete sphere faces.
     #[test]
     fn mixed_component_trim_retains_points_and_curves_together() {
         let (first, _) = crate::construction::sphere(Real::from(2)).unwrap();

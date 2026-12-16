@@ -14,6 +14,34 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP Boolean products (16 December 2026)
+
+Keep [disk product recognition and mixed trim evidence](rustdoc-audit.md#hyperbrep-boolean-products-16-december-2026).
+The parallel cylinder fallback can avoid graph construction after a
+failed local slab reduction. It still builds both local models. Revisit
+that cost at phase close before considering any dispatch change.
+
+| Test body | Median ms per warm run | Requests per three runs | Requested bytes per three runs |
+| --- | ---: | ---: | ---: |
+| Containment and continuation | 57.13 | 360,228 | 55,091,484 |
+| Separation and removal | 55.96 | 384,370 | 55,367,891 |
+| Contact and union refusal | 15.08 | 98,691 | 14,302,137 |
+| Protrusion refusal | 7.51 | 50,580 | 6,601,899 |
+
+Three x86-64 Linux processes pinned to CPU 8 each ran the four tests
+in order, once then three times each. Times include construction,
+assertions, any replay and subsequent operations. The 34,460,464-byte
+development client counts allocations and reallocations. Requested
+bytes measure cumulative demand. Peak memory and shipped size remain
+unmeasured. The parent failed these tests.
+
+All four existing prism benchmark receipts matched `9a9e99a55`. One
+timed repetition after warmup took 137 → 155 ms for same height,
+5,102 → 5,154 ms for covering cylinders, 765 → 764 ms for bores and
+47 → 48 ms for the annulus. Per case, allocation counts changed by
+−4 to +1 and requested bytes by −296 to +584. Concurrent builds and
+single observations preclude conclusions about timing regressions.
+
 ### HyperBREP construction (16 December 2026)
 
 Keep the [construction changes](rustdoc-audit.md#hyperbrep-construction-16-december-2026).

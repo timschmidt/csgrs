@@ -1,9 +1,16 @@
 //! Exact volume operations on model-bound operands.
 
 use super::*;
-pub use crate::boolean_kernel::{
-    BooleanError, BooleanOperation, FacePairRelation, FacePairTrim, FaceSelectionAction,
-};
+/// Inspect the failed route and its underlying geometry or topology error.
+pub use crate::boolean_kernel::BooleanError;
+/// Choose the regularized operation used for pairwise selection and stitching.
+pub use crate::boolean_kernel::BooleanOperation;
+/// Read the complete carrier relation before applying face trims.
+pub use crate::boolean_kernel::FacePairRelation;
+/// Inspect finite-face contacts and the availability of clipping evidence.
+pub use crate::boolean_kernel::FacePairTrim;
+/// Interpret a fragment's orientation and ownership in the result.
+pub use crate::boolean_kernel::FaceSelectionAction;
 
 /// Publish all selected solids from a successful kernel result, including the
 /// canonical empty selection. Each index remains attached to its result arena.
@@ -56,6 +63,13 @@ pub fn symmetric_difference(first: &BodySet, second: &BodySet) -> Result<BodySet
 /// Positive gaps remain separate components. Matching bounds or outer curves
 /// alone do not establish profile equality; unequal-profile stepped shells
 /// retain their existing intersection and stitching restrictions.
+///
+/// For intact parallel cylinders in unequal slabs, union can reuse an
+/// operand that contains the other in both disk and height, including
+/// internal tangency. A positive axial or radial gap keeps the two solids
+/// separate. A shared cap or external wall tangency alone removes no
+/// regularized volume in difference. General stepped cylinder results
+/// can still return [`BooleanError::IncompatibleExtrusionSlabs`].
 ///
 /// Input admission precedes this API: only validated `BodySet` values are
 /// accepted. An untrusted archive or failed constructor cannot masquerade as
@@ -330,7 +344,14 @@ pub struct SolidIntersectionGraph {
     inner: ArenaSolidIntersectionGraph,
 }
 
-/// Builds exact broad-phase, carrier and trim evidence for two bound solids.
+/// Build carrier and trim evidence for two bound solids under strict predicates.
+///
+/// Check the Cartesian product of the face counts before enumerating pairs.
+/// If that count exceeds `usize`, return [`BooleanError::Geometry`] with
+/// `GeometryError::Numeric(Problem::OutOfRange)`. Even a representable
+/// product can require extensive work and storage. A successful graph
+/// can retain unsupported or unresolved pairs. Inspect the relation and
+/// trim of each pair before attempting a partition.
 pub fn intersection_graph(
     first: SolidRef<'_>,
     second: SolidRef<'_>,
@@ -357,7 +378,7 @@ impl SolidIntersectionGraph {
     pub fn second_model(&self) -> &Model {
         &self.second
     }
-    /// Returns all Cartesian face pairs before broad phase.
+    /// Return the number of Cartesian face pairs before broad-phase rejection.
     pub fn candidate_pairs(&self) -> usize {
         self.inner.candidate_pairs()
     }
@@ -379,7 +400,7 @@ impl SolidIntersectionGraph {
         self.inner.unsupported_pairs()
     }
     /// Count spatial curve fragments produced by clipping carrier sections.
-    /// Shared boundary ranges in a planar trim have their own parameter evidence
+    /// Exclude coincident boundary traces. Shared planar boundary ranges have separate evidence
     /// in [`FacePairTrim::PlanarBoundaryContact`].
     pub fn trimmed_curve_fragments(&self) -> usize {
         self.inner.trimmed_curve_fragments()
