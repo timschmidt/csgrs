@@ -1,5 +1,8 @@
 //! Similarity transforms of analytic solids, procedural profiles and their boundary charts.
 
+// Rustdoc follows the fixture builder through nested geometry for auto traits.
+#![cfg_attr(doc, recursion_limit = "256")]
+
 /// Shared transformed solids, image comparisons, classifications and native archive replay.
 #[allow(dead_code)]
 #[path = "support/similarity.rs"]

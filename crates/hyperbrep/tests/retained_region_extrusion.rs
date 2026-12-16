@@ -1,17 +1,22 @@
+//! Extrusion, replay and Boolean cuts of parabolic regions closed by retained line images.
+
 use hyperbrep::*;
 use hypercurve::{
     Curve2, CurveCertainty, CurveFamily2, CurvePath2, CurveRegion2, FillRule, LineSeg2,
     Point2 as CurvePoint2, PredicatePolicy, QuadraticBezier2,
 };
 
+/// Form an exact fraction for a nonzero denominator, panicking on division by zero.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Embed integer profile coordinates exactly in the curve plane.
 fn p(x: i32, y: i32) -> CurvePoint2 {
     CurvePoint2::from_values(x, y)
 }
 
+/// Require the difference to reduce to zero in exact rational normal form.
 fn equal(actual: Real, expected: Real) {
     assert!(
         (actual - expected)
@@ -21,6 +26,8 @@ fn equal(actual: Real, expected: Real) {
     );
 }
 
+/// Close `y = (x − offset)²` with the chord at `y = 4`, optionally reversing the
+/// complete loop.
 fn parabola(offset: i32, reverse: bool) -> CurvePath2 {
     // x = -2 + 4t + offset, y = 4 - 16t + 16t²: y = (x-offset)².
     let path = CurvePath2::try_new(vec![
@@ -37,6 +44,7 @@ fn parabola(offset: i32, reverse: bool) -> CurvePath2 {
     }
 }
 
+/// Trace a unit square centered at `(0, 3/2)` in the requested direction.
 fn hole(reverse: bool) -> CurvePath2 {
     let points = [
         CurvePoint2::new(q(-1, 2), 1.into()),
@@ -61,6 +69,9 @@ fn hole(reverse: bool) -> CurvePath2 {
     }
 }
 
+/// Build an even-odd cap, optionally adding a hole and a second cap eight units to
+/// the right. Require a retained line image before the optional map `(7 − 2x, 3y −
+/// 1)`.
 fn profile(reverse: bool, components: bool, affine: bool) -> CurveRegion2 {
     let mut paths = vec![parabola(0, reverse)];
     if components {
@@ -89,6 +100,8 @@ fn profile(reverse: bool, components: bool, affine: bool) -> CurveRegion2 {
     }
 }
 
+/// Validate a fresh JSON import under default archive limits and require
+/// byte-identical reserialization.
 fn replay(model: &Model) -> Model {
     let text = model.to_json().unwrap();
     let cold = RawModel::from_json(&text, &ArchiveLimits::default())
@@ -99,6 +112,8 @@ fn replay(model: &Model) -> Model {
     cold
 }
 
+/// Check component count, volume and opposite edge uses. At midheight, probe the
+/// chord, curved boundary and optional hole in the chosen coordinates.
 fn verify(model: &Model, components: bool, affine: bool) {
     let scale = if affine { 6 } else { 1 };
     equal(
@@ -156,6 +171,8 @@ fn verify(model: &Model, components: bool, affine: bool) {
     }
 }
 
+/// Require areas `32/3` or `61/3` before affine scaling and certified extrusion under
+/// `APPROXIMATE_512` in either traversal. Check replay and empty-set identities.
 #[test]
 fn retained_chords_extrude_with_exact_holes_components_and_reversed_affine_images() {
     for reverse in [false, true] {
@@ -192,6 +209,8 @@ fn retained_chords_extrude_with_exact_holes_components_and_reversed_affine_image
     }
 }
 
+/// Remove the middle unit of height and restore it through replay. Require empty
+/// differences in both directions against the original material.
 #[test]
 fn retained_profile_results_continue_through_slab_cuts_and_restoration() {
     let region = profile(false, false, false);
@@ -214,6 +233,8 @@ fn retained_profile_results_continue_through_slab_cuts_and_restoration() {
     assert!(boolean::difference(&body, &restored).unwrap().is_empty());
 }
 
+/// Check that the chord closes a sheet of area `32/3` without creating a solid,
+/// including after replay.
 #[test]
 fn retained_chord_planar_face_uses_the_same_native_image_proof() {
     let region = profile(false, false, false);
@@ -232,6 +253,8 @@ fn retained_chord_planar_face_uses_the_same_native_image_proof() {
     assert_eq!(cold.solids().count(), 0);
 }
 
+/// Keep end slabs of thickness `10⁻¹²` through replay and refill the gap. Check that
+/// cap contact gives an empty regularized intersection and unions in either order.
 #[test]
 fn equal_profile_intervals_preserve_exact_thin_components_and_touching_union() {
     let region = profile(true, false, false);
@@ -287,6 +310,8 @@ fn equal_profile_intervals_preserve_exact_thin_components_and_touching_union() {
     );
 }
 
+/// Require the optimized slab path to reject a cutter with the same outline and a
+/// different hole. Check the fallback error and unchanged source archive.
 #[test]
 fn interval_continuation_requires_equal_material_including_holes() {
     let region = profile(false, false, false);
@@ -308,6 +333,8 @@ fn interval_continuation_requires_equal_material_including_holes() {
     assert_eq!(body.model().to_json().unwrap(), before);
 }
 
+/// Require `SelfIntersectingProfile` for a bow tie made entirely of retained line
+/// images.
 #[test]
 fn native_images_do_not_bypass_planar_path_simplicity() {
     let points = [p(0, 0), p(2, 2), p(0, 2), p(2, 0)];

@@ -7,16 +7,19 @@
 use hyperbrep::*;
 use std::cmp::Ordering;
 
+/// Form an exact rational fixture coordinate. A zero denominator panics.
 fn q(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Keep all three represented coordinates, including algebraic wall positions.
 fn point(x: Real, y: Real, z: Real) -> Point3 {
     Point3::new(x, y, z)
 }
 
+/// Interpret the controls as `(x, z)` in the plane `y = 0` and give each unit weight.
+/// Invalid control lists fail the fixture.
 fn bezier(controls: &[(Real, Real)]) -> Curve3 {
-    // Controls are (x, z); every path stays in the plane y = 0.
     Curve3::rational_bezier(
         controls
             .iter()
@@ -27,6 +30,8 @@ fn bezier(controls: &[(Real, Real)]) -> Curve3 {
     .unwrap()
 }
 
+/// Use the given heights as Bézier controls along the z axis. Intermediate heights
+/// need not lie on the traversed segment.
 fn vertical(levels: &[Real]) -> Curve3 {
     bezier(
         &levels
@@ -36,6 +41,7 @@ fn vertical(levels: &[Real]) -> Curve3 {
     )
 }
 
+/// Embed integer profile vertices exactly in the supplied traversal order.
 fn polygon(points: &[(i64, i64)]) -> Vec<Point2> {
     points
         .iter()
@@ -43,26 +49,32 @@ fn polygon(points: &[(i64, i64)]) -> Vec<Point2> {
         .collect()
 }
 
+/// Require strict scalar comparison to decide the order or fail the fixture.
 fn order(left: &Real, right: &Real) -> Ordering {
     hyperlimit::compare_reals(left, right, hyperlimit::PredicatePolicy::STRICT)
         .value()
         .unwrap()
 }
 
+/// Require strict equality of the represented values across different expressions.
 fn assert_exact(actual: &Real, expected: &Real) {
     assert_eq!(order(actual, expected), Ordering::Equal);
 }
 
+/// Borrow the selected solid after checking that the result contains exactly one.
 fn body(set: &BodySet) -> SolidRef<'_> {
     assert_eq!(set.len(), 1);
     set.bodies().next().unwrap()
 }
 
+/// Sum the selected solids’ volumes, counting any shared material once per solid.
 fn volume(set: &BodySet) -> Real {
     set.bodies()
         .fold(Real::zero(), |sum, solid| sum + solid.volume().unwrap())
 }
 
+/// Read the backing model under the default archive limits, validate it and require
+/// byte-identical JSON on reserialization.
 fn replay(set: &BodySet) -> Model {
     let json = set.model().to_json().unwrap();
     let model = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -73,7 +85,7 @@ fn replay(set: &BodySet) -> Model {
     model
 }
 
-/// Location in the open interval `(0, width)` of a coordinate.
+/// Classify a coordinate against `[0, width]`, marking both endpoints as boundary.
 fn interval_location(value: &Real, width: &Real) -> SolidPointLocation {
     match (order(value, &Real::zero()), order(value, width)) {
         (Ordering::Less, _) | (_, Ordering::Greater) => SolidPointLocation::Outside,
@@ -82,6 +94,8 @@ fn interval_location(value: &Real, width: &Real) -> SolidPointLocation {
     }
 }
 
+/// Intersect three constraints. Any exclusion wins, then any boundary contact,
+/// leaving only three strict interiors inside.
 fn combine(locations: [SolidPointLocation; 3]) -> SolidPointLocation {
     if locations.contains(&SolidPointLocation::Outside) {
         SolidPointLocation::Outside
@@ -124,6 +138,7 @@ fn quadratic_lateral_offset(level: &Real) -> Real {
     &root * &root
 }
 
+/// Sweep along `x = t²`, `z = (t + t²)/2` for `0 ≤ t ≤ 1` in the xz plane.
 fn quadratic_lateral_path() -> Curve3 {
     bezier(&[
         (Real::zero(), Real::zero()),
@@ -132,6 +147,8 @@ fn quadratic_lateral_path() -> Curve3 {
     ])
 }
 
+/// Probe both walls at offsets `1/4` and `(3 − √5)/2`, the caps and points beyond the
+/// height range.
 fn quadratic_lateral_samples() -> Vec<Point3> {
     let half = q(1, 2);
     let irrational_offset = quadratic_lateral_offset(&half);
@@ -158,6 +175,8 @@ fn quadratic_lateral_samples() -> Vec<Point3> {
     samples
 }
 
+/// Exclude heights outside `[0, 1]` before inverting the progress law to locate the
+/// sample in its translated unit square.
 fn quadratic_lateral_expected(sample: &Point3) -> SolidPointLocation {
     let level = &sample.z;
     if order(level, &Real::zero()) == Ordering::Less
@@ -168,6 +187,9 @@ fn quadratic_lateral_expected(sample: &Point3) -> SolidPointLocation {
     shifted_square_location(sample, &quadratic_lateral_offset(level))
 }
 
+/// Check that different progress laws give the same triangular prism of volume two.
+/// Compare bounds with the affine sweep and check point locations against
+/// the closed form both before and after replay.
 #[test]
 fn equivalent_progress_parameterizations_sweep_one_prism() {
     let profile = polygon(&[(0, 0), (2, 0), (0, 2)]);
@@ -243,6 +265,8 @@ fn equivalent_progress_parameterizations_sweep_one_prism() {
     }
 }
 
+/// Require unit volume for the quadratic path and its cubic degree elevation.
+/// Check the shifted square sections before and after replay.
 #[test]
 fn monotone_progress_keeps_lateral_sections() {
     let square = polygon(&[(0, 0), (1, 0), (1, 1), (0, 1)]);
@@ -270,6 +294,8 @@ fn monotone_progress_keeps_lateral_sections() {
     }
 }
 
+/// Test the cubic progress law at half height by comparing progress at candidate wall
+/// parameters with `1/2`. This avoids solving the cubic in the reference calculation.
 #[test]
 fn selected_progress_roots_classify_sections() {
     // x = t², z = (t + t³)/2. At z = 1/2 the parameter is the real root of
@@ -331,6 +357,8 @@ fn selected_progress_roots_classify_sections() {
     );
 }
 
+/// Require volume `7/25` despite a dip in the control polygon. Distinguish actual
+/// backtracking from a stationary point on a straight sweep.
 #[test]
 fn bernstein_inconclusive_progress_is_decided_by_sturm() {
     let square = polygon(&[(0, 0), (1, 0), (1, 1), (0, 1)]);
@@ -403,6 +431,8 @@ fn bernstein_inconclusive_progress_is_decided_by_sturm() {
     }
 }
 
+/// Keep the same nonaffine origins while varying the frame. Require the fixed frame
+/// to succeed and the tapered sweep to report `NonMonotoneSweepPath`.
 #[test]
 fn monotone_progress_requires_a_fixed_frame() {
     let square = polygon(&[(0, 0), (1, 0), (1, 1), (0, 1)]);
@@ -439,6 +469,8 @@ fn monotone_progress_requires_a_fixed_frame() {
     );
 }
 
+/// Check volume twelve and probe the translated hole and its walls at height `3/8`,
+/// including after native replay.
 #[test]
 fn monotone_region_sweeps_keep_holes() {
     let outer = polygon(&[(0, 0), (4, 0), (4, 4), (0, 4)]);
@@ -453,6 +485,9 @@ fn monotone_region_sweeps_keep_holes() {
     .unwrap();
     let solid = body(&swept);
     assert_exact(&solid.volume().unwrap(), &Real::from(12));
+    let replayed = replay(&swept);
+    let replayed_solid = replayed.solids().next().unwrap();
+    assert_exact(&replayed_solid.volume().unwrap(), &Real::from(12));
     let level = q(3, 8);
     // The section at z = 3/8 is shifted by 1/4.
     for (x, y, expected) in [
@@ -470,14 +505,16 @@ fn monotone_region_sweeps_keep_holes() {
             expected,
             "{sample:?}"
         );
+        assert_eq!(
+            replayed_solid.classify_point(&sample).unwrap(),
+            expected,
+            "after replay at {sample:?}"
+        );
     }
-    let replayed = replay(&swept);
-    assert_exact(
-        &replayed.solids().next().unwrap().volume().unwrap(),
-        &Real::from(12),
-    );
 }
 
+/// Compare reversed traversal with swapped frames and check volume scaling and point
+/// locations for transformed and reauthored sweeps.
 #[test]
 fn reversed_traversal_and_affine_images_preserve_monotone_sweeps() {
     let square = polygon(&[(0, 0), (1, 0), (1, 1), (0, 1)]);
@@ -597,6 +634,9 @@ fn reversed_traversal_and_affine_images_preserve_monotone_sweeps() {
     }
 }
 
+/// Cut out the slab between heights `1/4` and `3/4`. Require half the volume in the
+/// middle and half in the two ends. Only a replayed middle boundary may report
+/// `PlanarClassificationUnresolved` in the sample checks.
 #[test]
 fn monotone_sweep_cap_cuts_compose_with_booleans() {
     let square = polygon(&[(0, 0), (1, 0), (1, 1), (0, 1)]);

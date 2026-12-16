@@ -46338,12 +46338,77 @@ Local evidence branch `rustdoc-hyperbrep-face-witnesses-20261216` at
 `f326cdc41b88198cf33a29ca783a63f3f7c8b3e3` retains 57 files (259,744 bytes).
 Verified digest `2206a7dc78ff42fc32e53ff7062e5f01048f947d25568023058f60b04c3e7189`.
 
+## HyperBREP target docs (16 December 2026)
+
+Checked P37 and the sweep and extrusion witnesses for P14–P20 on
+`1624494b2`. Three private builds overflowed while proving auto traits
+through the nested geometry of the fixture builders. Set a recursion
+limit of 256 only under `cfg(doc)` in each affected crate root.
+The test and benchmark roots have independent limits.
+
+Reviewed both `crates/hyperbrep/tests/analytic_similarity.rs` and
+`crates/hyperbrep/benches/analytic_similarity.rs`. Each includes the
+periodic cylinder fixture indirectly. Benchmark allocations count requests
+during each measured group. Only the three cylinder receipts hash the
+archive. The other six label the checked workloads. In
+`crates/hyperbrep/tests/ownership.rs` checked the staged builder and
+target configuration for this failure. Reviewed and extended
+`scripts/test-hyperbrep-fixture-rustdoc.py` to render all five native roots
+with Cargo's feature and dependency metadata. Require the nested cylinder
+grid and chart constructor in each of four outputs and the ownership
+builder in the fifth. The expanded regression failed on the original
+similarity test before the limit change.
+
+Reviewed `crates/hyperbrep/tests/monotone_sweeps.rs` and
+`crates/hyperbrep/tests/retained_region_extrusion.rs` throughout.
+Documented the independent progress comparisons, shifted sections,
+area and volume expectations, retained image checks and typed refusals.
+The hole test previously checked only volume after replay. It now
+repeats all seven material, wall and exterior probes on the reloaded
+solid. The separate slab test still allows a typed unresolved result
+at a replayed middle boundary. A nested radical zero proof remains open.
+Reviewed the helpers and selected workload groups in
+`crates/hyperbrep/benches/kernel.rs`. The ownership and kernel reviews
+remain partial.
+
+### Target checks
+
+Private and hidden Rustdoc JSON plus compiler expansion found 28
+undocumented named items and 14 undocumented tests on each platform
+before repair, excluding the three failed targets. All 111 configurations
+per platform now completed with zero omissions in the categories below.
+These counts include repeated shared modules and exclude derived trait
+members. The inventory reused the all-feature profile construction test's
+dependency and target flags. Direct `cargo rustdoc` for these standalone
+targets lacked the same-package library. The regression supplies its
+metadata and dependency search paths explicitly.
+
+| Target | Builds per platform | Native named | WASI named | Native expanded tests | WASI expanded tests |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Integration | 86 | 1,518 | 1,508 | 664 | 661 |
+| Benchmark | 19 | 480 | 480 | 0 | 0 |
+| Example | 5 | 80 | 80 | 0 | 0 |
+| Example test harness | 1 | 72 | 72 | 7 | 7 |
+
+Inspected six rendered helper pages in the three newly documented
+roots. Four all-feature release suites passed 32 native and 31 WASI
+tests, excluding the nested native ownership worker from the count.
+Workspace formatting, targeted release Clippy, WASI bench compilation
+and both native benchmarks passed. All 66 kernel checksums matched the
+face witness revision and the nine similarity workloads completed.
+No speed claim. The owner's full-workflow waiver remains in effect.
+
+Local evidence branch `rustdoc-hyperbrep-target-docs-20261216` at
+`b19efdf14c04cd0a613eddd919dfacefa720009f` retains 27 files (155,357 bytes).
+Verified digest `1d1b221521ae8e417bcecabc1bc20968ec9e8ac3f54a003f68214d38d5ea78ae`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
-inventory. Verify the three nonlibrary Rustdoc recursion failures and
-the sweep, extrusion and kernel benchmark omissions. Check collapsed angular
+inventory. Continue the ownership and kernel benchmark reviews. Trace
+the nested radical boundary after replay of a monotone sweep slab.
+Check collapsed angular
 fibers at poles and apices against trims excluding the canonical seam.
 Review incidence proofs for nearest represented parameters and
 extrusion generator inversion away from the profile plane.

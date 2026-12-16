@@ -1,6 +1,9 @@
 //! Public ownership regressions for staged keys, immutable revision references,
 //! edits and the revisions retained by derived results.
 
+// Rustdoc follows the fixture builder through nested geometry for auto traits.
+#![cfg_attr(doc, recursion_limit = "256")]
+
 use hyperbrep::*;
 use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2 as CurvePoint2};
 

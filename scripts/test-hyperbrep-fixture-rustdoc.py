@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Render the private periodic cylinder fixture in both native crate roots.
+"""Render private HyperBREP builders in their native test and benchmark roots.
 
-Rustdoc traverses the complete geometry graph to determine Grid's auto traits.
+Rustdoc traverses the complete geometry graph for Grid and Staged auto traits.
 The library's recursion limit does not apply to integration tests or benchmarks.
 Run from the workspace root with the native toolchain.
 """
@@ -12,11 +12,21 @@ import subprocess
 import tempfile
 
 
+# Each root must render its own copy, including indirect uses of the cylinder fixture.
+ROOTS = [
+    ("test", "periodic_cylinder", "fixture"),
+    ("bench", "periodic_cylinder", "fixture"),
+    ("test", "analytic_similarity", "similarity/periodic"),
+    ("bench", "analytic_similarity", "acceptance/periodic"),
+    ("test", "ownership", None),
+]
+
+
 def dependency_flags():
-    """Use the exact metadata paths Cargo selected, including split build directories."""
+    """Use Cargo's selected features and metadata paths, including split build directories."""
     output = subprocess.check_output([
         "cargo", "check", "--release", "--locked", "--all-features", "-p", "hyperbrep",
-        "--test", "periodic_cylinder", "--bench", "periodic_cylinder", "--message-format=json",
+        *(arg for kind, name, _ in ROOTS for arg in (f"--{kind}", name)), "--message-format=json",
     ], text=True)
     flags = []
     directories = set()
@@ -25,10 +35,15 @@ def dependency_flags():
         if row["reason"] != "compiler-artifact":
             continue
         name = row["target"]["name"]
+        if name == "hyperbrep" and "lib" in row["target"]["kind"]:
+            for feature in row["features"]:
+                flags.extend(["--cfg", f'feature="{feature}"'])
         for filename in row["filenames"]:
             path = Path(filename)
             directories.add(path.parent)
-            if path.suffix == ".rmeta" and name in {"hyperbrep", "hypercurve", "hyperreal", "serde_json"}:
+            if path.suffix == ".rmeta" and name in {
+                "hyperbrep", "hypercurve", "hyperlimit", "hyperreal", "serde_json",
+            }:
                 flags.extend(["--extern", f"{name}={path}"])
     for directory in sorted(directories):
         flags.extend(["-L", f"dependency={directory}"])
@@ -36,17 +51,20 @@ def dependency_flags():
 
 
 def check():
-    """Require the shared builder and its chart constructor in each independent output."""
+    """Require the staged model or the cylinder grid and chart constructor in each output."""
     flags = dependency_flags()
-    for folder, cfg in [("tests", ["--cfg", "test"]), ("benches", [])]:
-        source = Path("crates/hyperbrep") / folder / "periodic_cylinder.rs"
+    for kind, target, module in ROOTS:
+        cfg = ["--cfg", "test"] if kind == "test" else []
+        folder = "tests" if kind == "test" else "benches"
+        source = Path("crates/hyperbrep") / folder / f"{target}.rs"
         with tempfile.TemporaryDirectory() as out:
             subprocess.run([
                 "rustdoc", "--edition=2024", "--crate-type=bin", "--document-private-items",
                 "-Dwarnings", *cfg, *flags, "-o", out, source,
             ], check=True)
-            for name in ("struct.Grid.html", "fn.build_in_charts.html"):
-                if not (Path(out) / source.stem / "fixture" / name).is_file():
+            pages = ("struct.Grid.html", "fn.build_in_charts.html") if module else ("struct.Staged.html",)
+            for name in pages:
+                if not (Path(out) / target / (module or "") / name).is_file():
                     raise SystemExit(f"{source} did not render {name}")
 
 

@@ -1,3 +1,5 @@
+//! Timed HyperBREP workloads for exact geometry, topology and derived outputs.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -10,10 +12,13 @@ use hypercurve::{
 };
 use hyperlimit::compare_reals;
 
+/// Embed integer fixture positions exactly in model coordinates.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Take the edge’s end vertex when the loop traverses it in reverse, otherwise take
+/// its start.
 fn directed_start(edge_use: hyperbrep::EdgeUseRef<'_>) -> hyperbrep::VertexRef<'_> {
     let edge = edge_use.edge();
     match edge_use.direction() {
@@ -22,11 +27,15 @@ fn directed_start(edge_use: hyperbrep::EdgeUseRef<'_>) -> hyperbrep::VertexRef<'
     }
 }
 
+/// Borrow the fixture solid after requiring exactly one in the model.
 fn only_solid(model: &Model) -> hyperbrep::SolidRef<'_> {
     assert_eq!(model.counts().solids, 1, "fixture requires one solid");
     model.solids().next().expect("one fixture solid")
 }
 
+/// Report ownership type sizes and time fixed groups of construction, query,
+/// intersection and Boolean operations. Failed expectations abort the run. Checksums
+/// summarize the work consumed by each group.
 fn main() {
     println!(
         "ownership_layout_bytes: Model={} VertexRef={} SolidRef={} VertexKey={} BodySet={}",
