@@ -13,7 +13,7 @@ use crate::checks::spatial::NativeRegionSpatialIndex;
 use crate::checks::{
     geometry_result_for_check, intersection_for_check, record_result, review_board,
 };
-use crate::kicad::{BoardModel, CopperFeature, DrillFeature};
+use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
 use crate::report::{Severity, Violation, ViolationPolygon};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 use std::collections::BTreeSet;
@@ -135,11 +135,38 @@ pub fn registration_tolerance(
     review_copper(board, &[], CopperRule::Registration, tolerance, min_area)
 }
 
+/// Warn on pads or segments with different inferred gold-contact nets
+/// on the same selected layer. An empty selection admits every layer.
+/// Names containing GOLD, FINGER or EDGE in any ASCII case qualify.
+///
+/// For a nonnegative `minimum_spacing` in millimeters, material overlap
+/// or a boundary gap at most the limit is a hit. Always require both
+/// markers in source order. Include only overlap components with native
+/// area strictly above `min_area` in square millimeters. Negative spacing
+/// permits only hits with qualifying polygons. Local failures block the
+/// affected pair. Shared exhaustion blocks the whole review.
+pub fn gold_finger_spacing_readiness(
+    board: &BoardModel,
+    selected_layers: &[String],
+    minimum_spacing: &Scalar,
+    min_area: &Scalar,
+) -> Vec<Violation> {
+    review_copper(
+        board,
+        selected_layers,
+        CopperRule::Fingers,
+        minimum_spacing,
+        min_area,
+    )
+}
+
 /// Selection, ordering and severity for a copper-to-copper finding.
 #[derive(Clone, Copy)]
 enum CopperRule {
     /// Same-layer different-net errors in named source order.
     Spacing,
+    /// Same-layer contact warnings requiring both markers even with polygons.
+    Fingers,
     /// Cross-layer warnings in layer order within each source pair.
     Registration,
 }
@@ -155,6 +182,7 @@ fn review_copper(
 ) -> Vec<Violation> {
     let (check, severity) = match rule {
         CopperRule::Spacing => ("different-net-spacing", Severity::Error),
+        CopperRule::Fingers => ("gold-finger-spacing-readiness", Severity::Warning),
         CopperRule::Registration => ("layer-registration-tolerance", Severity::Warning),
     };
     let clearance = Clearance {
@@ -163,12 +191,18 @@ fn review_copper(
         min_area,
     };
     review_board(board, check, |findings| {
-        let features = selected_copper_features(board, selected_layers);
+        let mut features = selected_copper_features(board, selected_layers);
+        if matches!(rule, CopperRule::Fingers) {
+            features.retain(|f| {
+                matches!(f.kind, CopperKind::Pad | CopperKind::Segment)
+                    && f.net.as_deref().is_some_and(super::looks_gold_finger_net)
+            });
+        }
         let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), limit);
         let mut exact_pairs = 0usize;
         let initiates = |i: usize| match rule {
             CopperRule::Spacing => features[i].net.is_some(),
-            CopperRule::Registration => true,
+            CopperRule::Registration | CopperRule::Fingers => true,
         };
         for (i, neighbors) in index.neighborhoods_where(limit, initiates) {
             if hypersolve::work_budget::exhaustion().is_some() {
@@ -181,7 +215,7 @@ fn review_copper(
                 }
                 let right = features[j];
                 let (a, b) = match rule {
-                    CopperRule::Spacing => {
+                    CopperRule::Spacing | CopperRule::Fingers => {
                         if left.layer != right.layer
                             || left.net == right.net
                             || (j < i && right.net.is_some())
@@ -204,16 +238,15 @@ fn review_copper(
                 exact_pairs += 1;
                 let names = [a.layer.as_str(), b.layer.as_str()];
                 let layers = match rule {
-                    CopperRule::Spacing => &names[..1],
+                    CopperRule::Spacing | CopperRule::Fingers => &names[..1],
                     CopperRule::Registration => &names[..],
                 };
                 let Some(hit) = clearance.review_pair(&a.region, &b.region, layers, findings)
                 else {
                     continue;
                 };
-                let (shapes, locations) = match hit {
-                    Hit::Overlap(shapes) => (shapes, Vec::new()),
-                    Hit::Markers => {
+                let locations =
+                    if matches!(hit, Hit::Markers) || matches!(rule, CopperRule::Fingers) {
                         let markers = a
                             .try_location_f64()
                             .and_then(|first| Ok(vec![first, b.try_location_f64()?]));
@@ -222,13 +255,22 @@ fn review_copper(
                         else {
                             continue;
                         };
-                        (Vec::new(), locations)
-                    }
+                        locations
+                    } else {
+                        Vec::new()
+                    };
+                let shapes = match hit {
+                    Hit::Overlap(shapes) => shapes,
+                    Hit::Markers => Vec::new(),
                 };
                 let message = match rule {
                     CopperRule::Spacing => {
                         format!("net {:?} is within {limit} of net {:?}", a.net, b.net)
                     }
+                    CopperRule::Fingers => format!(
+                        "likely gold-finger nets {:?} and {:?} are within finger spacing {limit:.6}; review contact pitch, plating, mask opening, and bevel tolerances",
+                        a.net, b.net
+                    ),
                     CopperRule::Registration => format!(
                         "features on paired layers are within registration tolerance {limit}"
                     ),

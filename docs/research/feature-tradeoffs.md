@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC native board queries (16 December 2026)
+
+Keep the [six board checks](rustdoc-audit.md#hyperdrc-native-board-queries-16-december-2026).
+Native geometry determines eligibility before report projection. Independent
+failures stay local and an exhausted review cannot publish a clean result.
+
+Each Linux development probe loaded 96 tracks arranged in 32 triples.
+One sequence held three complete reports with 32 warnings each, checked
+rule identifiers, markers and polygon expectations, then dropped them.
+The geometry probe compared spacing, ground coverage and junctions at
+`156c10e9d` with the final code. The contact probe compared via, edge
+and drill checks after the geometry changes with the final code. It
+used a track outline, one via per triple and 32 board drills.
+
+| Measurement | Geometry before | Geometry after | Contacts before | Contacts after |
+| --- | ---: | ---: | ---: | ---: |
+| Median ms per five sequences | 395.813 | 228.144 | 124.819 | 127.983 |
+| Allocations / reallocations | 24,982 / 689 | 12,987 / 744 | 12,815 / 252 | 12,815 / 252 |
+| Requested bytes with growth | 3,497,520 | 1,738,116 | 690,401 | 690,401 |
+| Peak live bytes | 123,850 | 109,142 | 104,360 | 104,360 |
+| Held / after drop, bytes | 105,208 / 23,224 | 88,720 / 7,248 | 85,240 / 27,032 | 85,240 / 27,032 |
+| Maximum process RSS, KiB | 21,212 | 20,812 | 20,304 | 20,644 |
+| Probe executable, bytes | 53,642,120 | 53,780,736 | 52,969,472 | 53,011,920 |
+
+Timing on a Xeon E5-2680 v2 used seven alternating process pairs
+after a warmup pair. Heap gauges used one separate sequence with the
+board retained. RSS includes startup. The contact median increased by
+2.5% with identical allocation gauges. Retain the extra failure handling
+for the reproduced marker loss and shared denial. Revisit that cost and
+both larger development probes on dense boards and in release builds.
+These probes exclude parsing and cases with corrected results.
+
 ### HyperDRC land contacts and KiCad inputs (16 December 2026)
 
 Keep the [land review changes](rustdoc-audit.md#hyperdrc-land-contacts-and-kicad-inputs-16-december-2026).

@@ -5,6 +5,27 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC native board queries (2026-12-16)
+
+The six public function paths and signatures stay the same. Review
+baselines and waivers for the following changes.
+
+- `acid-trap-trace-junction` uses the native overlap bounds to locate
+  the junction. Near a cutoff, rounding the midpoint could previously
+  change the decision. A failed angle or comparison now produces
+  `geometry-uncertainty`. Its requested rule is `acid-trap-trace-junction`,
+  previously `trace-junction-acid-trap-readiness`.
+- `reference-plane-void-readiness` and the junction check apply the
+  strict component area filter before drawing polygons. Filtered
+  components outside finite drawing range can now pass without error.
+- `gold-finger-spacing-readiness` counts containment as zero material
+  separation. For a nonnegative limit, both source markers remain
+  even if the area cutoff removes all polygons.
+- These checks and `gold-finger-readiness`, `gold-finger-edge-readiness`
+  and `gold-finger-drill-keepout-readiness` retain independent findings
+  alongside local failures. Shared work exhaustion blocks the entire
+  affected review, including an otherwise empty drill search.
+
 ## HyperDRC via-in-pad and teardrop warnings (2026-12-16)
 
 The public functions and rule names are unchanged. Review stored

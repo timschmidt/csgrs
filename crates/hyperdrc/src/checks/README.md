@@ -41,7 +41,8 @@ signoff. They should be deterministic, explainable, and conservative:
 - [`board.rs`](board.rs) contains checks that need richer board context:
   KiCad nets, pads, vias, panel graphics, Excellon drills, and
   IPC-D-356 points. [Net layer checks](board/net_layers.rs) review
-  transitions and zone presence. [Inferred pair checks](board/pairs.rs)
+  transitions, zone presence and uncovered signal copper.
+  [Contact checks](board/fingers.rs) review vias, edge placement and drills. [Inferred pair checks](board/pairs.rs)
   review mate presence, via symmetry and spacing.
 - [`safety.rs`](safety.rs) contains high-voltage edge, voltage-clearance, ESD
   protection, and TVS/ESD return-path checks.
@@ -102,9 +103,10 @@ polygons retain certified native component identities, while parser-owned
 report profiles retain authored decomposition and sample counts. Both cache
 paths obey STRICT and shared-budget guards. Required projection errors become
 readiness uncertainty; they cannot trigger reconstruction from display chords.
-The shared copper index retains unavailable native bounds and measures the
-whole shape about its authored anchor. Other finite index, heuristic and
-non-metric `Option` consumers remain under audit. The
+Region searches use outward bounds on native material, independent of the
+authored anchor. Point searches use native centers. Unavailable bounds
+keep candidates eligible. Heuristics and non-metric `Option` consumers
+remain under audit. The
 [projection evidence](https://github.com/timschmidt/csgrs-evidence/blob/b20000e377626a41b6ff8e6f87aee2b20ebd7865/docs/evidence/2026-10-08-hyperdrc-projection/manifest.json)
 records those remaining boundaries and the full validation run.
 
@@ -294,8 +296,14 @@ proxies for flattened markings.
 `acid-trap` and `acid-trap-trace-junction` are also separate CLI checks:
 polygon-vertex traps operate on flattened copper, while trace-junction traps use
 KiCad segment identity before the board copper is flattened into layer shapes.
-Trace-junction candidates use the shared copper spatial index before exact
-same-net overlap and angle review.
+[Trace review](board/traces.rs) intersects assigned same-net segments
+on the same selected layer. At least one overlap component must strictly
+exceed the area cutoff. The two rays run from the midpoint of the full
+native overlap bounds to the segment anchors. Their unsigned angle must
+be positive and strictly below the configured limit. A zero arm gives no
+warning. This midpoint can fall outside the intersection. The angle
+estimates a junction and cannot predict etching. Only warnings need
+finite polygons and markers.
 
 [Outline contacts and recesses](layer/contours.rs) inspect each
 input ring before fill regularization can split a crossing into
@@ -556,13 +564,21 @@ geometry that is not visible from a single Gerber layer alone. Companion checks
 such as antenna keepout, inductor keepout, thermal-via distribution, ESD return
 path, mixed-signal partitioning, and dense-pad via/mask review are independently
 selectable from the CLI even when they belong to the same module and design
-review family. Split-plane crossing and
-reference-plane void review
-bucket ground zones before exact distance or feature-minus-plane subtraction, and
-orphaned-zone review buckets parsed anchors before exact zone-connectivity
-checks. Gold-finger spacing and drill-keepout checks use the shared copper
-spatial index before exact contact-pitch or keepout CSG checks, keeping sparse
-edge-connector fields bounded.
+review family.
+
+Reference-plane void review subtracts the union of nearby ground zones
+across all selected layers from each inferred high-speed feature except
+vias. It reports uncovered components strictly above the area cutoff.
+Without selected ground zones, use `reference-plane-readiness` to flag
+absence. Projected coverage alone cannot establish a return path.
+
+Names containing GOLD, FINGER or EDGE in any ASCII case suggest a contact.
+Via review flags every selected via on such nets. Edge review flags pads
+and segments whose boundary gap exceeds the band. It skips boards with
+no outline. Drill review includes every kind of selected contact copper
+and checks board drills followed by supplied drills. The center may be
+inside or on copper, or within the combined radius and keepout of its
+boundary. Tangency counts regardless of the area cutoff.
 
 [Board clearance](board/clearance.rs) schedules copper using outward native
 bounds. Missing bounds keep candidates eligible, so dense or unbounded
@@ -570,12 +586,15 @@ searches can still require every pair. Different-net spacing compares
 same-layer features on selected layers. At least one feature needs a net
 name. It comes first when the other feature is unassigned. Registration
 compares different layers regardless of net and orders markers by layer name.
+Gold-finger spacing checks same-layer pads and segments on distinct
+inferred contact nets. Each hit includes both anchors in source order,
+even when intersection polygons qualify.
 
 Panel clearance reviews artwork, supplied drills of either plating and
 non-plated board drills in separate groups. Each drill group uses its own
 union. A warning lists only layers with confirmed hits in that group.
 
-All three rules test material intersection first. For a nonnegative limit,
+These four clearance rules test material intersection first. For a nonnegative limit,
 containment counts as zero separation. With disjoint interiors the native
 boundary distance must be at most the limit. Each hit shows the connected
 intersection components strictly above the area cutoff in square millimeters.

@@ -9,9 +9,14 @@ use super::{
     looks_ground_net, looks_high_current_net, looks_high_speed_net, report_feature_group,
     selected_copper_features,
 };
+use crate::Scalar;
+use crate::checks::{
+    combine_regions, difference_for_check, geometry_result_for_check, record_result,
+    spatial::NativeRegionSpatialIndex,
+};
 use crate::checks::{measurements::any_match, review_board};
 use crate::kicad::{BoardModel, CopperFeature, CopperKind};
-use crate::report::Violation;
+use crate::report::{Severity, Violation};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Flag a likely high-speed net on multiple selected layers without a
@@ -34,6 +39,119 @@ pub fn controlled_impedance_readiness(
 /// and shared denial blocks the batch.
 pub fn reference_plane_readiness(board: &BoardModel, selected_layers: &[String]) -> Vec<Violation> {
     review_nets(board, selected_layers, Screen::Reference)
+}
+
+/// Warn when copper on a likely high-speed net extends beyond the union
+/// of inferred ground zones on any selected layer. Skip vias. An empty
+/// selection admits every layer. Without a selected ground zone this
+/// check is inapplicable. See [`reference_plane_readiness`] for absence.
+///
+/// Each warning includes the feature marker and every uncovered component
+/// whose native area strictly exceeds `min_area` in square millimeters.
+/// Components below or at the limit need no drawing. A failed union,
+/// subtraction, area decision or required report blocks the affected
+/// feature. Shared work exhaustion rejects the entire review. Overlap
+/// cannot establish layer adjacency or a continuous electrical return.
+pub fn reference_plane_void_readiness(
+    board: &BoardModel,
+    selected_layers: &[String],
+    min_area: &Scalar,
+) -> Vec<Violation> {
+    /// Attribute both the difference and its report to the same public rule.
+    const CHECK: &str = "reference-plane-void-readiness";
+    /// The second report layer represents the union across selected zones.
+    const GROUND: &str = "KiCad ground zones";
+    review_board(board, CHECK, |findings| {
+        let features = selected_copper_features(board, selected_layers);
+        let zones = features
+            .iter()
+            .copied()
+            .filter(|f| {
+                f.kind == CopperKind::Zone && f.net.as_deref().is_some_and(looks_ground_net)
+            })
+            .collect::<Vec<_>>();
+        if zones.is_empty() {
+            return Ok(());
+        }
+        let zero = Scalar::zero();
+        let index = NativeRegionSpatialIndex::new(zones.iter().map(|f| &f.region), &zero);
+        let mut candidates = 0;
+        for feature in features {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
+            let Some(net) = feature.net.as_deref() else {
+                continue;
+            };
+            if feature.kind == CopperKind::Via || !looks_high_speed_net(net) {
+                continue;
+            }
+            let layers = [feature.layer.as_str(), GROUND];
+            let nearby = index.candidates_near_by_axis(&feature.region, &zero);
+            candidates += nearby.len();
+            let remainder;
+            let exposed = if nearby.is_empty() {
+                &feature.region
+            } else {
+                let ground = combine_regions(
+                    nearby
+                        .into_iter()
+                        .map(|i| zones[i].region.clone())
+                        .collect(),
+                );
+                let Some(ground) = geometry_result_for_check(ground, CHECK, &layers, findings)
+                else {
+                    continue;
+                };
+                let Some(difference) = record_result(
+                    findings,
+                    difference_for_check(
+                        &feature.region,
+                        &ground,
+                        CHECK,
+                        vec![feature.layer.clone(), GROUND.into()],
+                    ),
+                ) else {
+                    continue;
+                };
+                remainder = difference;
+                &remainder
+            };
+            let report = (|| {
+                let shapes = super::component_shapes_above(
+                    exposed.exact_component_regions()?,
+                    &feature.layer,
+                    min_area,
+                )?;
+                if shapes.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    vec![feature.layer.clone(), GROUND.into()],
+                    None,
+                    shapes,
+                    vec![feature.try_location_f64()?],
+                    Some(format!(
+                        "likely high-speed net {net} has copper without overlapping parsed ground-zone coverage; review split-plane and void-crossing return path"
+                    )),
+                )))
+            })();
+            if let Some(Some(warning)) = geometry_result_for_check(report, CHECK, &layers, findings)
+            {
+                findings.push(warning);
+            }
+        }
+        log::trace!(
+            "{CHECK}: source={} ground_zones={} buckets={} candidates={candidates} violations={}",
+            board.source,
+            zones.len(),
+            index.bucket_count(),
+            findings.len()
+        );
+        Ok(())
+    })
 }
 
 /// Warn when a likely power net spans several selected layers with fewer

@@ -10,8 +10,6 @@ mod envelope;
 
 pub(super) use drill::{DrillSpatialIndex, NativeCircleSpatialIndex};
 
-use std::collections::HashMap;
-
 #[cfg(test)]
 use crate::geometry::Polygon;
 use crate::geometry::Rect;
@@ -19,165 +17,6 @@ use crate::kicad::CopperFeature;
 
 /// Minimum positive grid stride. This affects scheduling only and never merges geometry.
 const SPATIAL_GRID_EPSILON: f64 = 1.0e-9;
-
-/// Layer-aware grid index over parsed KiCad copper features.
-///
-/// This compatibility grid buckets projected feature anchors. Feature
-/// queries inflate distances by estimated spans about those anchors.
-/// A missing span disables rejection. The grid cannot recover precision
-/// lost in a caller's finite query center or distance. For native point
-/// queries against shapes, use [`NativeRegionSpatialIndex`] and decide
-/// retained pairs with the required geometric predicate.
-pub(super) struct CopperSpatialIndex<'a> {
-    /// Borrowed source order, retained even when an anchor cannot be bucketed.
-    features: &'a [&'a CopperFeature],
-    /// Cell contents partitioned by exact layer name for local searches.
-    buckets_by_layer: HashMap<String, HashMap<(i64, i64), Vec<usize>>>,
-    /// Source indices keyed by cell without a layer restriction.
-    all_layer_buckets: HashMap<(i64, i64), Vec<usize>>,
-    /// Stride chosen from the radius hint, span estimate and positive floor.
-    cell_size: f64,
-    /// Largest estimated diameter about an anchor. Missing data disables culling.
-    maximum_span: Option<f64>,
-}
-
-impl<'a> CopperSpatialIndex<'a> {
-    /// Build an index with a nominal query radius.
-    pub(super) fn new(features: &'a [&'a CopperFeature], nominal_radius: f64) -> Self {
-        let maximum_span = features
-            .iter()
-            .map(|feature| feature_span(feature))
-            .try_fold(0.0_f64, |maximum, span| span.map(|span| maximum.max(span)));
-        let cell_size = nominal_radius
-            .max(maximum_span.unwrap_or(1.0))
-            .max(SPATIAL_GRID_EPSILON);
-        let mut buckets_by_layer: HashMap<String, HashMap<(i64, i64), Vec<usize>>> = HashMap::new();
-        let mut all_layer_buckets: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-
-        for (index, feature) in features.iter().enumerate() {
-            let Some(location) = feature.location_f64_compatibility() else {
-                continue;
-            };
-            let (bucket_x, bucket_y) = center_bucket_key(location, cell_size);
-            buckets_by_layer
-                .entry(feature.layer.clone())
-                .or_default()
-                .entry((bucket_x, bucket_y))
-                .or_default()
-                .push(index);
-            all_layer_buckets
-                .entry((bucket_x, bucket_y))
-                .or_default()
-                .push(index);
-        }
-
-        Self {
-            features,
-            buckets_by_layer,
-            all_layer_buckets,
-            cell_size,
-            maximum_span,
-        }
-    }
-
-    /// Number of populated grid buckets, useful for trace diagnostics.
-    pub(super) fn bucket_count(&self) -> usize {
-        self.buckets_by_layer.values().map(HashMap::len).sum()
-    }
-
-    /// Return same-layer candidate features near the queried feature.
-    pub(super) fn same_layer_near_feature(
-        &self,
-        feature: &CopperFeature,
-        radius: f64,
-    ) -> Vec<usize> {
-        let Some(((span, maximum), location)) = feature_span(feature)
-            .zip(self.maximum_span)
-            .zip(feature.location_f64_compatibility())
-        else {
-            return self
-                .features
-                .iter()
-                .enumerate()
-                .filter_map(|(index, other)| (other.layer == feature.layer).then_some(index))
-                .collect();
-        };
-        let query_radius = (radius + span / 2.0 + maximum / 2.0).next_up();
-        self.near_center_on_layer(location, &feature.layer, query_radius)
-    }
-
-    /// Return candidate features on any layer near the queried feature.
-    ///
-    /// This supports checks such as reference-plane review, where signal copper
-    /// on one layer is intentionally compared with ground copper on another
-    /// layer. It is still only a conservative broad phase; callers must run
-    /// exact CSG or distance predicates on returned candidates.
-    pub(super) fn all_layers_near_feature(
-        &self,
-        feature: &CopperFeature,
-        radius: f64,
-    ) -> Vec<usize> {
-        let Some(((span, maximum), location)) = feature_span(feature)
-            .zip(self.maximum_span)
-            .zip(feature.location_f64_compatibility())
-        else {
-            return (0..self.features.len()).collect();
-        };
-        let query_radius = (radius + span / 2.0 + maximum / 2.0).next_up();
-        self.near_center_all_layers(location, query_radius)
-    }
-
-    /// Return same-layer candidate centers within a circle.
-    ///
-    /// This preserves checks that intentionally reason about parsed locations
-    /// rather than copper outlines, such as looking for a ground-stitching via
-    /// near an RF feed.
-    #[cfg(test)]
-    pub(super) fn same_layer_centers_within(
-        &self,
-        center: [f64; 2],
-        layer: &str,
-        radius: f64,
-    ) -> Vec<usize> {
-        let radius_squared = radius * radius;
-        self.near_center_on_layer(center, layer, radius)
-            .into_iter()
-            .filter(|&index| {
-                let candidate = self.features[index];
-                let Some(location) = candidate.location_f64_compatibility() else {
-                    return true;
-                };
-                let dx = location[0] - center[0];
-                let dy = location[1] - center[1];
-                dx * dx + dy * dy <= radius_squared
-            })
-            .collect()
-    }
-
-    /// Search the combined buckets, returning every index if any span was unavailable.
-    fn near_center_all_layers(&self, center: [f64; 2], radius: f64) -> Vec<usize> {
-        if self.maximum_span.is_none() {
-            return (0..self.features.len()).collect();
-        }
-        candidate_centers_within(&self.all_layer_buckets, self.cell_size, center, radius)
-    }
-
-    /// Limit the grid search or complete fallback scan to one layer name.
-    fn near_center_on_layer(&self, center: [f64; 2], layer: &str, radius: f64) -> Vec<usize> {
-        if self.maximum_span.is_none() {
-            return self
-                .features
-                .iter()
-                .enumerate()
-                .filter_map(|(index, other)| (other.layer == layer).then_some(index))
-                .collect();
-        }
-        let Some(buckets) = self.buckets_by_layer.get(layer) else {
-            return Vec::new();
-        };
-        candidate_centers_within(buckets, self.cell_size, center, radius)
-    }
-}
 
 /// Grid over certified native polygon enclosures. Unknown or oversized boxes
 /// retain candidates; exact narrow predicates remain the caller's responsibility.
@@ -463,77 +302,9 @@ fn native_point_enclosure(point: &[crate::Scalar; 2]) -> Option<Rect<f64>> {
     .flatten()
 }
 
-/// Map the projected anchor to its two grid coordinates using a common stride.
-fn center_bucket_key(location: [f64; 2], cell_size: f64) -> (i64, i64) {
-    (
-        bucket_coordinate(location[0], cell_size),
-        bucket_coordinate(location[1], cell_size),
-    )
-}
-
-/// Visit the inclusive bucket rectangle around a supplied center and radius.
-/// For nonfinite input or more than 16 cells per occupied bucket, return
-/// all bucketed indices. Sort and deduplicate in source order either way.
-/// Callers must supply a nonnegative radius covering projection error.
-fn candidate_centers_within(
-    buckets: &HashMap<(i64, i64), Vec<usize>>,
-    cell_size: f64,
-    center: [f64; 2],
-    radius: f64,
-) -> Vec<usize> {
-    let min_x = bucket_coordinate(center[0] - radius, cell_size);
-    let max_x = bucket_coordinate(center[0] + radius, cell_size);
-    let min_y = bucket_coordinate(center[1] - radius, cell_size);
-    let max_y = bucket_coordinate(center[1] + radius, cell_size);
-    let x_count = i128::from(max_x) - i128::from(min_x) + 1;
-    let y_count = i128::from(max_y) - i128::from(min_y) + 1;
-    if !radius.is_finite()
-        || !center.into_iter().all(f64::is_finite)
-        || x_count.saturating_mul(y_count) > (buckets.len().max(1) as i128) * 16
-    {
-        let mut all = buckets.values().flatten().copied().collect::<Vec<_>>();
-        all.sort_unstable();
-        all.dedup();
-        return all;
-    }
-    let mut candidates = Vec::new();
-
-    for x in min_x..=max_x {
-        for y in min_y..=max_y {
-            if let Some(bucket) = buckets.get(&(x, y)) {
-                candidates.extend(bucket.iter().copied());
-            }
-        }
-    }
-
-    candidates.sort_unstable();
-    candidates.dedup();
-    candidates
-}
-
 /// Floor the scaled coordinate, saturating to the signed grid range on overflow.
 fn bucket_coordinate(value: f64, cell_size: f64) -> i64 {
     (value / cell_size).floor() as i64
-}
-
-/// Estimate twice the farthest corner distance from the projected feature
-/// anchor. Use outward steps on coordinate gaps and the finite hypotenuse.
-/// Unavailable native bounds, anchor or span disable the grid shortcut.
-pub(super) fn feature_span(feature: &CopperFeature) -> Option<f64> {
-    let bounds = feature.region.conservative_bounds()?;
-    let center = feature.location_f64_compatibility()?;
-    // Cover the entire native envelope around the authored anchor, which need
-    // not coincide with the geometric center (for example, custom artwork).
-    let dx = (bounds.max().x - center[0])
-        .abs()
-        .max((bounds.min().x - center[0]).abs())
-        .next_up();
-    let dy = (bounds.max().y - center[1])
-        .abs()
-        .max((bounds.min().y - center[1]).abs())
-        .next_up();
-    let span = (2.0 * dx.hypot(dy).next_up()).next_up();
-    span.is_finite().then_some(span)
 }
 
 /// Layer filtering, stable enumeration and native enclosure scheduling.
@@ -544,7 +315,8 @@ mod tests {
     use crate::kicad::{CopperFeature, CopperKind, DrillFeature};
 
     use super::{
-        CopperSpatialIndex, DrillSpatialIndex, LayerPolygonSpatialIndex, NativePointSpatialIndex,
+        DrillSpatialIndex, LayerPolygonSpatialIndex, NativePointSpatialIndex,
+        NativeRegionSpatialIndex,
     };
 
     /// Retain the near endpoint of a long trace but exclude back-layer copper.
@@ -553,10 +325,16 @@ mod tests {
         let antenna = copper_line("ANT", "F.Cu", [-5.0, 0.0], [5.0, 0.0], 0.10);
         let nearby_large = copper_line("GPIO", "F.Cu", [5.45, 0.0], [15.45, 0.0], 0.10);
         let other_layer = copper_line("GPIO", "B.Cu", [5.45, 0.0], [15.45, 0.0], 0.10);
-        let features = vec![&antenna, &nearby_large, &other_layer];
-        let index = CopperSpatialIndex::new(&features, 0.25);
+        let features = [&antenna, &nearby_large, &other_layer];
+        let index = NativeRegionSpatialIndex::new(
+            features.iter().map(|f| &f.region),
+            &crate::scalar::scalar("0.25"),
+        );
 
-        let candidates = index.same_layer_near_feature(&antenna, 0.50);
+        let mut candidates =
+            index.candidates_near_by_axis(&antenna.region, &crate::scalar::scalar("0.5"));
+        assert!(candidates.contains(&2));
+        candidates.retain(|&i| features[i].layer == antenna.layer);
 
         assert!(candidates.contains(&1));
         assert!(!candidates.contains(&2));
@@ -564,14 +342,14 @@ mod tests {
 
     /// Keep the overlapping pad at zero clearance and cull the distant pad.
     #[test]
-    fn zero_radius_copper_index_uses_feature_span_sized_cells() {
+    fn zero_radius_copper_index_culls_separated_boxes() {
         let via = copper_line("GND", "F.Cu", [0.0, 0.0], [0.1, 0.0], 0.10);
         let pad = copper_line("GND", "F.Cu", [0.0, 0.0], [0.6, 0.0], 0.60);
         let far = copper_line("GND", "F.Cu", [100.0, 0.0], [100.6, 0.0], 0.60);
-        let features = vec![&pad, &far];
-        let index = CopperSpatialIndex::new(&features, 0.0);
+        let features = [&pad, &far];
+        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into());
 
-        let candidates = index.same_layer_near_feature(&via, 0.0);
+        let candidates = index.candidates_near_by_axis(&via.region, &0.into());
 
         assert_eq!(candidates, vec![0]);
     }
@@ -582,11 +360,19 @@ mod tests {
         let rf = copper_line("RF", "F.Cu", [0.0, 0.0], [1.0, 0.0], 0.10);
         let ground = copper_line("GND", "F.Cu", [0.3, 0.0], [0.4, 0.0], 0.10);
         let far_ground = copper_line("GND", "F.Cu", [2.0, 0.0], [2.1, 0.0], 0.10);
-        let features = vec![&ground, &far_ground];
-        let index = CopperSpatialIndex::new(&features, 0.50);
-
-        let candidates =
-            index.same_layer_centers_within(rf.try_location_f64().unwrap(), &rf.layer, 0.50);
+        let features = [&ground, &far_ground];
+        let radius = crate::scalar::scalar("0.5");
+        let index = NativePointSpatialIndex::new(features.iter().map(|f| &f.location), &radius);
+        let mut candidates = index.candidates_near(&rf.location);
+        candidates.retain(|&i| {
+            features[i].layer == rf.layer
+                && crate::checks::measurements::points_within_radius(
+                    &rf.location,
+                    &features[i].location,
+                    &radius,
+                )
+                .unwrap()
+        });
 
         assert_eq!(candidates, vec![0]);
     }
@@ -616,10 +402,10 @@ mod tests {
         let signal = copper_line("USB_D+", "F.Cu", [0.0, 0.0], [1.0, 0.0], 0.10);
         let reference = copper_line("GND", "In1.Cu", [0.0, 0.1], [1.0, 0.1], 0.10);
         let far_reference = copper_line("GND", "In1.Cu", [8.0, 0.0], [9.0, 0.0], 0.10);
-        let features = vec![&reference, &far_reference];
-        let index = CopperSpatialIndex::new(&features, 0.0);
+        let features = [&reference, &far_reference];
+        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into());
 
-        let candidates = index.all_layers_near_feature(&signal, 0.0);
+        let candidates = index.candidates_near_by_axis(&signal.region, &0.into());
 
         assert_eq!(candidates, vec![0]);
     }
@@ -758,7 +544,7 @@ mod tests {
 /// Regression fixtures for missing bounds and displaced artwork anchors.
 #[cfg(test)]
 mod projection_index_regressions {
-    use super::CopperSpatialIndex;
+    use super::NativeRegionSpatialIndex;
     use crate::geometry::{polygons_to_profile, rect_polygon};
     use crate::kicad::{CopperFeature, CopperKind};
     use crate::{PcbRegion, Scalar};
@@ -804,22 +590,31 @@ mod projection_index_regressions {
         );
         let other_layer = feature(make(), "B.Cu", 0);
         let features = [&unknown, &other_layer];
-        let index = CopperSpatialIndex::new(&features, 0.0);
-        assert_eq!(index.same_layer_near_feature(&known, 0.0), [0]);
-        assert_eq!(index.all_layers_near_feature(&known, 0.0), [0, 1]);
+        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into());
+        let mut same_layer = index.candidates_near_by_axis(&known.region, &0.into());
+        same_layer.retain(|&i| features[i].layer == known.layer);
+        assert_eq!(same_layer, [0]);
+        assert_eq!(
+            index.candidates_near_by_axis(&known.region, &0.into()),
+            [0, 1]
+        );
         let known_features = [&known];
-        let known_index = CopperSpatialIndex::new(&known_features, 0.0);
-        assert_eq!(known_index.same_layer_near_feature(&unknown, 0.0), [0]);
+        let known_index =
+            NativeRegionSpatialIndex::new(known_features.iter().map(|f| &f.region), &0.into());
+        assert_eq!(
+            known_index.candidates_near_by_axis(&unknown.region, &0.into()),
+            [0]
+        );
     }
 
     /// Require the same shape to survive even when its anchor moves 100 units.
     #[test]
-    fn native_extent_is_measured_about_the_authored_anchor() {
+    fn native_extent_is_independent_of_the_authored_anchor() {
         let shape = || polygons_to_profile(vec![rect_polygon([100.0, 0.0], [1.0, 1.0], 0.0)], None);
         let query = feature(shape(), "F.Cu", 100);
         let displaced_anchor = feature(shape(), "F.Cu", 0);
         let features = [&displaced_anchor];
-        let index = CopperSpatialIndex::new(&features, 0.0);
-        assert_eq!(index.same_layer_near_feature(&query, 0.0), [0]);
+        let index = NativeRegionSpatialIndex::new(features.iter().map(|f| &f.region), &0.into());
+        assert_eq!(index.candidates_near_by_axis(&query.region, &0.into()), [0]);
     }
 }

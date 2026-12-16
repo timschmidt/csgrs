@@ -15,7 +15,12 @@ use super::outline::{
     axis_aligned_outline_rect_with_grid, feature_bounds_inside_rect_margin_with_grid,
     feature_bounds_inside_rect_with_grid,
 };
+mod traces;
+/// Review angles between segment anchors at native overlap centers.
+pub use traces::trace_junction_acid_trap_readiness;
 mod clearance;
+/// Check same-layer spacing between inferred card-edge contacts.
+pub use clearance::gold_finger_spacing_readiness;
 /// Review same-layer gaps between named copper and neighboring nets or unassigned features.
 pub use clearance::net_spacing;
 /// Compare copper against artwork, supplied drills and non-plated board holes.
@@ -30,6 +35,13 @@ pub use connectivity::orphaned_zone_readiness;
 /// Count connected pieces of same-net material on each layer.
 pub use connectivity::same_net_island_readiness;
 
+mod fingers;
+/// Screen board and supplied drills against likely contact copper.
+pub use fingers::gold_finger_drill_keepout_readiness;
+/// Compare likely contact pads and segments to the outline.
+pub use fingers::gold_finger_edge_readiness;
+/// Flag via copper on likely contact nets.
+pub use fingers::gold_finger_readiness;
 mod ipc;
 mod lands;
 /// Review narrow same-net segment entries into pads or vias.
@@ -45,6 +57,8 @@ pub use net_layers::high_current_readiness;
 pub use net_layers::power_plane_readiness;
 /// Review selected high-speed nets for board-wide ground-zone presence.
 pub use net_layers::reference_plane_readiness;
+/// Find uncovered high-speed copper across selected ground zones.
+pub use net_layers::reference_plane_void_readiness;
 mod pairs;
 /// Check inferred mate presence and layer agreement.
 pub use pairs::differential_pair_readiness;
@@ -77,15 +91,11 @@ pub use ipc::ipc356_coverage;
 /// Compare supplied IPC diameters against nearby board drills.
 pub use ipc::ipc356_drill_diameter;
 
-use super::spatial::CopperSpatialIndex;
 use super::{difference_for_check, intersection_for_check, offset_for_check};
-use crate::checks::drill::drill_radius_with_clearance;
-use crate::geometry::{
-    MultiPolygon, Rect, SourceGridFacts, multipolygon_to_shapes_scalar, polygons_to_profile,
-};
-use crate::kicad::{BoardModel, CopperFeature, CopperKind, DrillFeature};
+use crate::geometry::{SourceGridFacts, multipolygon_to_shapes_scalar};
+use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::report::{Severity, Violation};
-use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
+use crate::{PcbRegion, PcbRegionExt, Scalar};
 
 /// Count a positive native envelope once and keep only certified shortfalls.
 /// Empty and nonpositive envelopes supply no width. A refused measurement
@@ -551,131 +561,6 @@ pub fn edge_copper_pullback_readiness_with_grid(
     })
 }
 
-/// Run the `acid-trap` KiCad trace-junction readiness helper.
-///
-/// Layer-level acid-trap checks find acute polygon vertices after all copper is
-/// flattened. This board-level helper keeps KiCad segment identity long enough
-/// to identify same-net traces that join at an acute angle. The check is a DFM
-/// review heuristic, not a wet-etch process simulator. Copper wet-etch profiles
-/// depend on process transport conditions, so HyperDRC reports
-/// suspect junction geometry for review instead of claiming a specific
-/// corrosion or over-etch failure. A deterministic grid proposes segment pairs
-/// before exact CSG overlap and junction-angle review.
-pub fn trace_junction_acid_trap_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    max_angle_degrees: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "trace-junction-acid-trap-readiness",
-        &[&board.source],
-        || {
-            let segments = selected_copper_features(board, selected_layers)
-                .into_iter()
-                .filter(|feature| feature.kind == CopperKind::Segment)
-                .filter(|feature| feature.net.is_some())
-                .collect::<Vec<_>>();
-            let segment_bounds = segments
-                .iter()
-                .map(|segment| {
-                    segment
-                        .region
-                        .try_to_multipolygon()
-                        .map(|view| view.bounding_rect())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let segment_index = CopperSpatialIndex::new(&segments, 0.0);
-            let mut violations = Vec::new();
-            let mut candidate_pairs = 0usize;
-            let mut exact_pairs = 0usize;
-
-            for left_index in 0..segments.len() {
-                let left = segments[left_index];
-                let Some(left_bounds) = &segment_bounds[left_index] else {
-                    continue;
-                };
-                for right_index in segment_index.same_layer_near_feature(left, 0.0) {
-                    if right_index <= left_index {
-                        continue;
-                    }
-                    let right = segments[right_index];
-                    if left.layer != right.layer || left.net != right.net {
-                        continue;
-                    }
-                    candidate_pairs += 1;
-                    let Some(right_bounds) = &segment_bounds[right_index] else {
-                        continue;
-                    };
-                    if !rects_overlap(left_bounds, right_bounds) {
-                        continue;
-                    }
-
-                    exact_pairs += 1;
-                    let overlap = match intersection_for_check(
-                        &left.region,
-                        &right.region,
-                        "trace-junction-acid-trap-readiness",
-                        vec![left.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let overlap_polygons = overlap.try_to_multipolygon()?;
-                    let shapes = multipolygon_to_shapes_scalar(&overlap_polygons, min_area)?;
-                    if shapes.is_empty() {
-                        continue;
-                    }
-                    let Some(junction) = multipolygon_center(&overlap_polygons) else {
-                        continue;
-                    };
-                    let Some(angle) =
-                        point_angle_degrees_scalar(&left.location, junction, &right.location)
-                    else {
-                        continue;
-                    };
-                    if crate::scalar::le(&angle, &Scalar::zero())
-                        || crate::scalar::ge(&angle, max_angle_degrees)
-                    {
-                        continue;
-                    }
-
-                    let net = left.net.as_deref().unwrap_or("unknown");
-                    violations.push(Violation::new(
-                "acid-trap-trace-junction",
-                Severity::Warning,
-                vec![left.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    junction,
-                    left.try_location_f64()?,
-                    right.try_location_f64()?,
-                ],
-                Some(format!(
-                    "same-net trace junction on {net} forms an acute {angle:#.3} degree angle below {max_angle_degrees:#.3}; review acid-trap and etch-cleanout risk",
-                    angle = angle.diagnostic_decimal(-256),
-                    max_angle_degrees = max_angle_degrees.diagnostic_decimal(-256),
-                )),
-            ));
-                }
-            }
-            log::trace!(
-                "trace-junction acid-trap readiness: source={} segments={} spatial_buckets={} candidate_pairs={} exact_pairs={} selected_layers={} violations={}",
-                board.source,
-                segments.len(),
-                segment_index.bucket_count(),
-                candidate_pairs,
-                exact_pairs,
-                selected_layers.len(),
-                violations.len()
-            );
-
-            Ok(violations)
-        },
-    )
-}
-
 /// Validate an inferred net or pair before accepting it. For a warning,
 /// require all source markers in the given order. A local failure replaces
 /// only that warning and identifies the failing layer. The enclosing board
@@ -716,105 +601,6 @@ fn report_feature_group<'a>(
             Some(message),
         ));
     }
-}
-
-/// Run the `reference_plane_void_readiness` design-readiness check or report helper.
-///
-/// Ground-zone candidates use the shared copper spatial index before exact
-/// feature-minus-reference-plane CSG subtraction. This preserves exact
-/// geometry for the final void decision.
-pub fn reference_plane_void_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("reference-plane-void-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let ground_features = features
-            .iter()
-            .copied()
-            .filter(|feature| {
-                feature.kind == CopperKind::Zone
-                    && feature.net.as_deref().is_some_and(looks_ground_net)
-            })
-            .collect::<Vec<_>>();
-        if ground_features.is_empty() {
-            return Ok(Vec::new());
-        }
-        let ground_index = CopperSpatialIndex::new(&ground_features, 0.0);
-
-        let mut violations = Vec::new();
-        let mut candidate_features = 0usize;
-        let mut candidate_ground_zones = 0usize;
-        for feature in features {
-            let Some(net) = &feature.net else {
-                continue;
-            };
-            if !looks_high_speed_net(net) || feature.kind == CopperKind::Via {
-                continue;
-            }
-            candidate_features += 1;
-
-            let candidates = ground_index.all_layers_near_feature(feature, 0.0);
-            candidate_ground_zones += candidates.len();
-            let shapes = if candidates.is_empty() {
-                multipolygon_to_shapes_scalar(&feature.region.try_to_multipolygon()?, min_area)?
-            } else {
-                let mut ground_polygons = Vec::new();
-                for ground_index in candidates {
-                    ground_polygons.extend(
-                        ground_features[ground_index]
-                            .region
-                            .try_to_multipolygon()?
-                            .0,
-                    );
-                }
-                let ground = polygons_to_profile(
-                    ground_polygons,
-                    Some(LayerMetadata {
-                        name: "KiCad ground zones".to_string(),
-                    }),
-                );
-                let uncovered = match difference_for_check(
-                    &feature.region,
-                    &ground,
-                    "reference-plane-void-readiness",
-                    vec![feature.layer.clone(), "KiCad ground zones".into()],
-                ) {
-                    Ok(uncovered) => uncovered,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                multipolygon_to_shapes_scalar(&uncovered.try_to_multipolygon()?, min_area)?
-            };
-            if shapes.is_empty() {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "reference-plane-void-readiness",
-            Severity::Warning,
-            vec![feature.layer.clone(), "KiCad ground zones".to_string()],
-            None,
-            shapes,
-            vec![feature.try_location_f64()?],
-            Some(format!(
-                "likely high-speed net {net} has copper without overlapping parsed ground-zone coverage; review split-plane and void-crossing return path"
-            )),
-        ));
-        }
-
-        log::trace!(
-            "reference-plane void readiness: source={} high_speed_features={} ground_zones={} ground_buckets={} candidate_ground_zones={} violations={}",
-            board.source,
-            candidate_features,
-            ground_features.len(),
-            ground_index.bucket_count(),
-            candidate_ground_zones,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
 }
 
 /// Warn when a selected feature with a power-like net name has a positive
@@ -877,323 +663,6 @@ pub fn high_current_neck_readiness(
     );
 
     violations
-}
-
-/// Warn when likely card-edge/gold-finger nets contain via copper.
-///
-/// IPC-4552B and IPC-4553A surface-finish guidance treats edge-contact finish,
-/// plating, and wear surfaces as explicit fabrication intent. This readiness
-/// check is deliberately conservative: it infers finger nets from names and
-/// reports vias on those nets so reviewers can confirm no-via finger geometry,
-/// bevel keepouts, and plating notes before release.
-pub fn gold_finger_readiness(board: &BoardModel, selected_layers: &[String]) -> Vec<Violation> {
-    crate::checks::run_geometry_check("gold-finger-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let mut finger_features = 0usize;
-        let mut finger_vias = 0usize;
-        let mut violations = Vec::new();
-
-        for feature in &features {
-            let Some(net) = feature.net.as_deref() else {
-                continue;
-            };
-            if !looks_gold_finger_net(net) {
-                continue;
-            }
-            finger_features += 1;
-            if feature.kind != CopperKind::Via {
-                continue;
-            }
-            finger_vias += 1;
-
-            violations.push(Violation::new(
-                "gold-finger-readiness",
-                Severity::Warning,
-                vec![feature.layer.clone()],
-                None,
-                Vec::new(),
-                vec![feature.try_location_f64()?],
-                Some(format!(
-                    "likely gold-finger net {net} has via copper; review no-via finger plating and bevel keepout rules"
-                )),
-            ));
-        }
-
-        log::trace!(
-            "gold-finger readiness: source={} selected_features={} finger_features={} finger_vias={} selected_layers={} violations={}",
-            board.source,
-            features.len(),
-            finger_features,
-            finger_vias,
-            selected_layers.len(),
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Warn when likely card-edge contact copper is not close to the board edge.
-///
-/// IPC-4552B and IPC-4553A surface-finish guidance makes contact plating an
-/// explicit fabrication handoff. Card-edge contacts also depend on bevel and
-/// edge placement, so this check treats likely finger pads/segments far from the
-/// parsed outline as suspect release data. It uses exact polygon boundary
-/// distance; naming and outline inference are still conservative readiness
-/// signals that should be confirmed against the fabrication drawing.
-pub fn gold_finger_edge_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    edge_distance: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("gold-finger-edge-readiness", &[&board.source], || {
-        let Some(outline) = &board.board_outline else {
-            log::trace!(
-                "gold-finger edge readiness: source={} selected_layers={} has_outline=false edge_distance={edge_distance:.6} violations=0",
-                board.source,
-                selected_layers.len()
-            );
-            return Ok(Vec::new());
-        };
-
-        let features = selected_copper_features(board, selected_layers);
-        let mut finger_features = 0usize;
-        let mut measured_features = 0usize;
-        let mut violations = Vec::new();
-
-        for feature in &features {
-            let Some(net) = feature.net.as_deref() else {
-                continue;
-            };
-            if !looks_gold_finger_net(net)
-                || !matches!(feature.kind, CopperKind::Pad | CopperKind::Segment)
-            {
-                continue;
-            }
-            finger_features += 1;
-            let Some(gap) = crate::checks::boundary_distance_for_check(
-                &feature.region,
-                outline,
-                "gold-finger-edge-readiness",
-                &[&feature.layer],
-                &mut violations,
-            ) else {
-                continue;
-            };
-            measured_features += 1;
-            if crate::checks::metric_cmp_for_check(
-                &gap,
-                edge_distance,
-                "gold-finger-edge-readiness",
-                &[&feature.layer],
-                &mut violations,
-            )
-            .is_none_or(|order| !order.is_gt())
-            {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "gold-finger-edge-readiness",
-                Severity::Warning,
-                vec![feature.layer.clone()],
-                None,
-                Vec::new(),
-                vec![feature.try_location_f64()?],
-                Some(format!(
-                    "likely gold-finger net {net} is {gap:.6} from board edge, beyond expected edge-finger band {edge_distance:.6}; review card-edge placement and bevel intent"
-                )),
-            ));
-        }
-
-        log::trace!(
-            "gold-finger edge readiness: source={} selected_features={} finger_features={} measured_features={} selected_layers={} has_outline=true edge_distance={edge_distance:.6} violations={}",
-            board.source,
-            features.len(),
-            finger_features,
-            measured_features,
-            selected_layers.len(),
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Run the `gold_finger_spacing_readiness` design-readiness check or report helper.
-///
-/// Candidate contact pairs are selected with the shared spatial broad phase and
-/// then checked with the exact offset/intersection predicate. This keeps sparse card-edge connector fields from
-/// degrading into all-pairs CSG work.
-pub fn gold_finger_spacing_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    minimum_spacing: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("gold-finger-spacing-readiness", &[&board.source], || {
-        let fingers = selected_copper_features(board, selected_layers)
-            .into_iter()
-            .filter(|feature| feature.net.as_deref().is_some_and(looks_gold_finger_net))
-            .filter(|feature| matches!(feature.kind, CopperKind::Pad | CopperKind::Segment))
-            .collect::<Vec<_>>();
-        let broad_phase_spacing = native_radius_upper(minimum_spacing);
-        let finger_index = CopperSpatialIndex::new(&fingers, broad_phase_spacing);
-        let mut exact_pair_count = 0_usize;
-        let mut violations = Vec::new();
-
-        for left_index in 0..fingers.len() {
-            let left = fingers[left_index];
-            for right_index in finger_index.same_layer_near_feature(left, broad_phase_spacing) {
-                if right_index <= left_index {
-                    continue;
-                }
-                let right = fingers[right_index];
-                if left.net == right.net {
-                    continue;
-                }
-
-                exact_pair_count += 1;
-                let overlap = match intersection_for_check(
-                    &left.region,
-                    &right.region,
-                    "gold-finger-spacing-readiness",
-                    vec![left.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                let fallback_hit = shapes.is_empty()
-                    && (crate::checks::boundaries_within_for_check(
-                        &left.region,
-                        &right.region,
-                        minimum_spacing,
-                        "gold-finger-spacing-readiness",
-                        &[&left.layer],
-                        &mut violations,
-                    ) == Some(true));
-                if shapes.is_empty() && !fallback_hit {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "gold-finger-spacing-readiness",
-                Severity::Warning,
-                vec![left.layer.clone()],
-                None,
-                shapes,
-                vec![
-                    left.try_location_f64()?,
-                    right.try_location_f64()?,
-                ],
-                Some(format!(
-                    "likely gold-finger nets {:?} and {:?} are within finger spacing {minimum_spacing:.6}; review contact pitch, plating, mask opening, and bevel tolerances",
-                    left.net, right.net
-                )),
-            ));
-            }
-        }
-        log::trace!(
-            "gold-finger spacing readiness: source={} fingers={} spatial_buckets={} exact_pairs={} minimum_spacing={minimum_spacing:.6} violations={}",
-            board.source,
-            fingers.len(),
-            finger_index.bucket_count(),
-            exact_pair_count,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Warn if a drill center is on or inside selected finger copper, or
-/// its boundary is within the drill radius plus keepout. Contact counts
-/// even without area, so `min_area` is unused. Finger nets are inferred
-/// from their names. Native enclosures schedule pairs on all selected
-/// layers. A failed radius, predicate or report marker leaves a blocking
-/// uncertainty while independent pairs continue.
-pub fn gold_finger_drill_keepout_readiness(
-    board: &BoardModel,
-    extra_drills: &[DrillFeature],
-    selected_layers: &[String],
-    keepout: &Scalar,
-    _min_area: &Scalar,
-) -> Vec<Violation> {
-    const CHECK: &str = "gold-finger-drill-keepout-readiness";
-    let fingers = selected_copper_features(board, selected_layers)
-        .into_iter()
-        .filter(|f| f.net.as_deref().is_some_and(looks_gold_finger_net))
-        .collect::<Vec<_>>();
-    if fingers.is_empty() {
-        return vec![];
-    }
-    let index =
-        super::spatial::NativeRegionSpatialIndex::new(fingers.iter().map(|f| &f.region), keepout);
-    let mut findings = Vec::new();
-    let mut exact_pairs = 0_usize;
-    for drill in board.drills.iter().chain(extra_drills) {
-        let Some(radius) = super::geometry_result_for_check(
-            drill_radius_with_clearance(drill, keepout),
-            CHECK,
-            &[&board.source],
-            &mut findings,
-        ) else {
-            continue;
-        };
-        for i in index.candidates_near_point(&drill.location, &radius) {
-            let finger = fingers[i];
-            exact_pairs += 1;
-            let [x, y] = &drill.location;
-            let layers = [finger.layer.as_str()];
-            let Some(location) = super::geometry_result_for_check(
-                finger.region.classify_xy(x.clone(), y.clone()),
-                CHECK,
-                &layers,
-                &mut findings,
-            ) else {
-                continue;
-            };
-            if location == hypercurve::RegionPointLocation::Outside
-                && super::point_boundary_within_for_check(
-                    &drill.location,
-                    &finger.region,
-                    &radius,
-                    CHECK,
-                    &layers,
-                    &mut findings,
-                ) != Some(true)
-            {
-                continue;
-            }
-            let markers = drill
-                .try_location_f64()
-                .and_then(|center| finger.try_location_f64().map(|anchor| vec![center, anchor]));
-            let Some(markers) =
-                super::geometry_result_for_check(markers, CHECK, &layers, &mut findings)
-            else {
-                continue;
-            };
-            findings.push(Violation::new(
-                CHECK, Severity::Warning, vec![finger.layer.clone()], None,
-                Vec::new(), markers,
-                Some(format!(
-                    "likely gold-finger copper {:?} intersects drill/mechanical keepout {keepout:.6}; review no-drill finger plating and bevel keepout",
-                    finger.net
-                )),
-            ));
-        }
-    }
-    log::trace!(
-        "gold-finger drill keepout readiness: source={} fingers={} drills={} spatial_buckets={} exact_pairs={exact_pairs} keepout={keepout:.6} violations={}",
-        board.source,
-        fingers.len(),
-        board.drills.len() + extra_drills.len(),
-        index.bucket_count(),
-        findings.len()
-    );
-    findings
 }
 
 /// Match high-speed protocol or clock hints anywhere in the ASCII-folded name.
@@ -1339,14 +808,6 @@ pub(super) fn copper_contact(
     )
 }
 
-/// Test closed binary64 boxes for shared X and Y ranges, including tangency.
-fn rects_overlap(left: &Rect<f64>, right: &Rect<f64>) -> bool {
-    left.min().x <= right.max().x
-        && left.max().x >= right.min().x
-        && left.min().y <= right.max().y
-        && left.max().y >= right.min().y
-}
-
 /// Borrow matching features once in board order. An empty filter includes all
 /// layers and repeated names do not duplicate a feature.
 pub(super) fn selected_copper_features<'a>(
@@ -1358,49 +819,6 @@ pub(super) fn selected_copper_features<'a>(
         .iter()
         .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
         .collect()
-}
-
-/// Midpoint of the combined binary64 bounding box for a junction marker.
-/// An absent box gives no point. The midpoint can lie outside the overlap.
-fn multipolygon_center(multipolygon: &MultiPolygon<f64>) -> Option<[f64; 2]> {
-    let bounds = multipolygon.bounding_rect()?;
-    Some([
-        (bounds.min().x + bounds.max().x) / 2.0,
-        (bounds.min().y + bounds.max().y) / 2.0,
-    ])
-}
-
-/// Measure the angle at the binary64 junction estimate between the two
-/// authored anchors. Convert the junction exactly as stored, clamp the
-/// cosine to the unit interval when comparisons decide, and return degrees.
-/// A detected zero arm gives zero. Failed conversions or arithmetic give
-/// no angle. This helper cannot report why a decision was unavailable.
-fn point_angle_degrees_scalar(
-    previous: &[Scalar; 2],
-    current: [f64; 2],
-    next: &[Scalar; 2],
-) -> Option<Scalar> {
-    let current_x = Scalar::try_from(current[0]).ok()?;
-    let current_y = Scalar::try_from(current[1]).ok()?;
-    let ax = &previous[0] - &current_x;
-    let ay = &previous[1] - &current_y;
-    let bx = &next[0] - current_x;
-    let by = &next[1] - current_y;
-    let a_len = (&ax * &ax + &ay * &ay).sqrt().ok()?;
-    let b_len = (&bx * &bx + &by * &by).sqrt().ok()?;
-    if crate::scalar::eq(&a_len, &Scalar::zero()) || crate::scalar::eq(&b_len, &Scalar::zero()) {
-        return Some(Scalar::zero());
-    }
-    let mut cosine = ((&ax * &bx + &ay * &by) / (a_len * b_len)).ok()?;
-    let negative_one = crate::scalar::scalar("-1");
-    let one = crate::scalar::scalar("1");
-    if crate::scalar::lt(&cosine, &negative_one) {
-        cosine = negative_one;
-    } else if crate::scalar::gt(&cosine, &one) {
-        cosine = one;
-    }
-    let radians = cosine.acos().ok()?;
-    (radians * crate::scalar::scalar("180") / Scalar::pi()).ok()
 }
 
 /// Summarize counts by layer name and copper kind for CLI display.
@@ -4871,6 +4289,289 @@ mod tests {
         );
     }
 
+    /// Use identical two-unit squares with independent exact anchors.
+    /// The rays from the true overlap center meet at 45 degrees.
+    fn trace_square_pair(x: crate::Scalar) -> BoardModel {
+        let region = crate::geometry::rectangle_region(
+            &[x.clone(), 0.into()],
+            &[2.into(), 2.into()],
+            &0.into(),
+        )
+        .unwrap();
+        let mut board = board_with_copper(vec![
+            copper_rect("SIG", CopperKind::Segment, "F.Cu", -1., -1., 1., 1.),
+            copper_rect("SIG", CopperKind::Segment, "F.Cu", -1., -1., 1., 1.),
+        ]);
+        for (i, f) in board.copper.iter_mut().enumerate() {
+            f.region = PcbRegion::new(region.clone(), None);
+            f.location = [&x + crate::Scalar::one(), (i as i32).into()];
+        }
+        board
+    }
+
+    /// The midpoint 2^53 + 1 rounds down in the report. Using the rounded
+    /// center for the predicate would shrink the angle below 30 degrees.
+    #[test]
+    fn trace_junction_acid_trap_uses_native_center() {
+        let board = trace_square_pair(crate::scalar::scalar("9007199254740993"));
+        let review =
+            |limit: i32| trace_junction_acid_trap_readiness(&board, &[], &limit.into(), &0.into());
+        assert!(review(30).is_empty());
+        assert!(review(45).is_empty());
+        let rows = review(46);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "acid-trap-trace-junction");
+        assert_eq!(
+            rows[0].locations,
+            [
+                [9007199254740992., 0.],
+                [9007199254740994., 0.],
+                [9007199254740994., 1.]
+            ]
+        );
+    }
+
+    /// An unresolved ordering at the angular threshold cannot certify
+    /// a warning, even when the caller accepts preview geometry.
+    #[test]
+    fn trace_junction_acid_trap_requires_decided_limit() {
+        let board = trace_square_pair(0.into());
+        let limit =
+            crate::Scalar::from(45) + crate::test_support::terminal_zero(crate::Scalar::zero());
+        let verify = || {
+            let rows = trace_junction_acid_trap_readiness(&board, &[], &limit, &0.into());
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].check, "geometry-uncertainty");
+            assert_eq!(rows[0].layers, ["F.Cu"]);
+            assert!(rows[0].locations.is_empty());
+        };
+        verify();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+            .unwrap()
+            .evaluate(verify);
+    }
+
+    /// Remote geometry only needs finite rings when both thresholds pass.
+    #[test]
+    fn trace_junction_acid_trap_defers_projection() {
+        let board = trace_square_pair(crate::scalar::scalar("1e400"));
+        for (angle, area) in [(30, 0), (60, 4)] {
+            let rows = trace_junction_acid_trap_readiness(&board, &[], &angle.into(), &area.into());
+            assert!(rows.is_empty(), "{rows:?}");
+        }
+        let rows = trace_junction_acid_trap_readiness(&board, &[], &60.into(), &0.into());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[0].layers, ["F.Cu"]);
+    }
+
+    /// Native intersection failure belongs to its pair. A distant
+    /// independent net keeps the same warning and ordered markers.
+    #[test]
+    fn trace_junction_acid_trap_preserves_other_nets() {
+        let mut board = trace_square_pair(0.into());
+        let mut other = trace_square_pair(10.into());
+        for f in &mut other.copper {
+            f.net = Some("OTHER".into());
+        }
+        board.copper[0].region = board.copper[0]
+            .region
+            .clone()
+            .with_exact_construction_error("failed trace");
+        board.copper.extend(other.copper);
+        let rows = trace_junction_acid_trap_readiness(&board, &[], &60.into(), &0.into());
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert!(rows[0].message.as_ref().unwrap().contains("failed trace"));
+        assert_eq!(rows[1].check, "acid-trap-trace-junction");
+        assert_eq!(rows[1].locations, [[10., 0.], [11., 0.], [11., 1.]]);
+    }
+
+    /// A filtered overlap still has zero material spacing. Gold contacts
+    /// always require both markers, including on a polygon warning.
+    #[test]
+    fn gold_finger_spacing_readiness_preserves_containment() {
+        let board = board_with_copper(vec![
+            copper_rect("EDGE_A", CopperKind::Pad, "F.Cu", 0., 0., 4., 4.),
+            copper_rect("EDGE_B", CopperKind::Segment, "F.Cu", 1., 1., 2., 2.),
+        ]);
+        for cutoff in [1, 0] {
+            let rows = gold_finger_spacing_readiness(&board, &[], &0.into(), &cutoff.into());
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].check, "gold-finger-spacing-readiness");
+            assert_eq!(rows[0].locations, [[2., 2.], [1.5, 1.5]]);
+            assert_eq!(rows[0].polygons.len(), (1 - cutoff) as usize);
+        }
+    }
+
+    /// A failed finger marker cannot mask unrelated warnings on either side.
+    #[test]
+    fn gold_finger_spacing_readiness_preserves_adjacent_pairs() {
+        let mut board = clearance_pairs(false);
+        for (i, f) in board.copper.iter_mut().enumerate() {
+            f.net = Some(format!("EDGE_{i}"));
+        }
+        board.copper[2].location[0] = crate::scalar::scalar("1e400");
+        let rows = gold_finger_spacing_readiness(&board, &[], &1.into(), &0.into());
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[0].locations, [[0.5, 0.5], [2.5, 0.5]]);
+        assert_eq!(rows[1].check, "geometry-uncertainty");
+        assert_eq!(rows[1].layers, ["F.Cu"]);
+        assert_eq!(rows[2].locations, [[20.5, 0.5], [22.5, 0.5]]);
+    }
+
+    /// An exact reference can cover the subject even when neither
+    /// region can be drawn. A distant reference leaves the area gate.
+    #[test]
+    fn reference_plane_void_readiness_needs_no_remote_drawing() {
+        let mut board = trace_square_pair(crate::scalar::scalar("1e400"));
+        board.copper[0].net = Some("USB".into());
+        board.copper[1].net = Some("GND".into());
+        board.copper[1].layer = "B.Cu".into();
+        board.copper[1].kind = CopperKind::Zone;
+        assert!(reference_plane_void_readiness(&board, &[], &0.into()).is_empty());
+        board.copper[1] = copper_rect("GND", CopperKind::Zone, "B.Cu", 0., 0., 1., 1.);
+        assert!(reference_plane_void_readiness(&board, &[], &4.into()).is_empty());
+        let rows = reference_plane_void_readiness(&board, &[], &0.into());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[0].layers, ["F.Cu", "KiCad ground zones"]);
+    }
+
+    /// Leave a valid warning on each side of a failed high-speed feature.
+    #[test]
+    fn reference_plane_void_readiness_keeps_other_signals() {
+        let mut board = board_with_copper(vec![
+            copper_rect("USB", CopperKind::Segment, "F.Cu", 0., 0., 1., 1.),
+            copper_rect("HDMI", CopperKind::Pad, "F.Cu", 2., 0., 3., 1.),
+            copper_rect("TX", CopperKind::Segment, "F.Cu", 4., 0., 5., 1.),
+            copper_rect("GND", CopperKind::Zone, "B.Cu", 8., 0., 9., 1.),
+        ]);
+        board.copper[1].region = board.copper[1]
+            .region
+            .clone()
+            .with_exact_construction_error("failed signal");
+        let rows = reference_plane_void_readiness(&board, &[], &0.into());
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[0].locations, [[0.5, 0.5]]);
+        assert_eq!(rows[1].check, "geometry-uncertainty");
+        assert!(rows[1].message.as_ref().unwrap().contains("failed signal"));
+        assert_eq!(rows[2].locations, [[4.5, 0.5]]);
+    }
+
+    /// The limit is exclusive even at a right angle. A wider limit
+    /// admits that angle without describing it as acute. Neither an
+    /// absent arm nor a different layer creates a junction.
+    #[test]
+    fn board_grid_junction_boundaries() {
+        let mut board = trace_square_pair(0.into());
+        let review = |board: &BoardModel, limit: i32| {
+            trace_junction_acid_trap_readiness(board, &[], &limit.into(), &0.into())
+        };
+        board.copper[1].location = [0.into(), 1.into()];
+        assert!(review(&board, 90).is_empty());
+        let rows = review(&board, 91);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].locations, [[0., 0.], [1., 0.], [0., 1.]]);
+        assert!(!rows[0].message.as_ref().unwrap().contains("acute"));
+        board.copper[1].layer = "B.Cu".into();
+        assert!(review(&board, 91).is_empty());
+        board.copper[1].layer = "F.Cu".into();
+        board.copper[1].location = [0.into(), 0.into()];
+        assert!(review(&board, 91).is_empty());
+        board.copper[1].location = [1.into(), 1.into()];
+        for f in &mut board.copper {
+            f.net = None;
+        }
+        assert!(review(&board, 91).is_empty());
+    }
+
+    /// Overlapping references cover [0, 2] and [3, 4] across layers.
+    /// Exactly one square millimeter remains. A failed contributing
+    /// zone must never be silently omitted from the union.
+    #[test]
+    fn board_grid_zone_union_and_failure() {
+        let mut board = board_with_copper(vec![
+            copper_rect("USB", CopperKind::Segment, "F.Cu", 0., 0., 4., 1.),
+            copper_rect("GND", CopperKind::Zone, "B.Cu", 0., 0., 1.5, 1.),
+            copper_rect("PGND", CopperKind::Zone, "In1.Cu", 0.5, 0., 2., 1.),
+            copper_rect("GND", CopperKind::Zone, "B.Cu", 3., 0., 4., 1.),
+        ]);
+        let review = |board: &BoardModel, area: i32| {
+            reference_plane_void_readiness(board, &[], &area.into())
+        };
+        let rows = review(&board, 0);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].check, "reference-plane-void-readiness");
+        assert_eq!(rows[0].polygons.len(), 1);
+        assert!(review(&board, 1).is_empty());
+        board.copper[2].region = board.copper[2]
+            .region
+            .clone()
+            .with_exact_construction_error("bad zone");
+        let rows = review(&board, 0);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert!(rows[0].message.as_ref().unwrap().contains("bad zone"));
+    }
+
+    /// An exhausted outer scope blocks all six reports. A fresh attempt
+    /// must recover the original warnings, markers and polygons in order.
+    #[test]
+    fn board_grid_denial_and_retry() {
+        let traces = trace_square_pair(0.into());
+        let mut board = board_with_outline(square(0., 0., 20., 20.));
+        board.copper = vec![
+            copper_rect("EDGE_A", CopperKind::Pad, "F.Cu", 4., 4., 5., 5.),
+            copper_rect("EDGE_B", CopperKind::Pad, "F.Cu", 6., 4., 7., 5.),
+            copper_rect("EDGE_A", CopperKind::Via, "F.Cu", 9., 4., 10., 5.),
+            copper_rect("USB", CopperKind::Segment, "F.Cu", 1., 0., 2., 1.),
+            copper_rect("GND", CopperKind::Zone, "B.Cu", 3., 0., 4., 1.),
+        ];
+        board.drills.push(DrillFeature {
+            location: [4.into(), 4.into()],
+            diameter: 1.into(),
+            net: None,
+            plated: false,
+        });
+        let review = || {
+            [
+                trace_junction_acid_trap_readiness(&traces, &[], &60.into(), &0.into()),
+                reference_plane_void_readiness(&board, &[], &0.into()),
+                gold_finger_spacing_readiness(&board, &[], &1.into(), &0.into()),
+                gold_finger_readiness(&board, &[]),
+                gold_finger_edge_readiness(&board, &[], &1.into()),
+                gold_finger_drill_keepout_readiness(&board, &[], &[], &0.into(), &0.into()),
+            ]
+        };
+        let expected = review();
+        assert_eq!(expected.each_ref().map(Vec::len), [1, 1, 1, 1, 2, 1]);
+        assert!(
+            expected
+                .iter()
+                .flatten()
+                .all(|row| row.severity == crate::Severity::Warning)
+        );
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                for rows in review() {
+                    assert_eq!(rows.len(), 1);
+                    assert_eq!(rows[0].check, "geometry-uncertainty");
+                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                }
+            },
+        );
+        assert!(denied.result.is_err());
+        assert_eq!(
+            serde_json::to_value(review()).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+
+    /// Two tracks meeting at 20 degrees produce one same-net junction warning.
     #[test]
     fn trace_junction_acid_trap_reports_acute_same_net_segments() {
         let shallow_angle_degrees = 20.0_f64;
@@ -4905,6 +4606,7 @@ mod tests {
         );
     }
 
+    /// Exclude an obtuse junction and a close crossing on different nets.
     #[test]
     fn trace_junction_acid_trap_allows_obtuse_or_different_net_segments() {
         let obtuse = board_with_copper(vec![
@@ -4936,6 +4638,7 @@ mod tests {
         );
     }
 
+    /// Keep the timed review of 2,000 separated parallel segments sparse.
     #[test]
     fn trace_junction_acid_trap_culls_sparse_segment_fields() {
         let mut copper = Vec::new();
@@ -5013,6 +4716,7 @@ mod tests {
         );
     }
 
+    /// Flag USB material extending past the back-layer ground zone.
     #[test]
     fn reference_plane_void_readiness_reports_high_speed_copper_outside_ground_zone() {
         let board = board_with_copper(vec![
@@ -5027,6 +4731,7 @@ mod tests {
         assert_eq!(violations[0].check, "reference-plane-void-readiness");
     }
 
+    /// Leave covered USB copper and ordinary GPIO outside the findings.
     #[test]
     fn reference_plane_void_readiness_allows_covered_or_low_speed_copper() {
         let board = board_with_copper(vec![
@@ -5041,6 +4746,7 @@ mod tests {
         );
     }
 
+    /// Exclude back-layer HDMI when only the front layer is selected.
     #[test]
     fn reference_plane_void_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -5074,6 +4780,7 @@ mod tests {
         );
     }
 
+    /// Find the covering zone among 2,000 remote references within the time bound.
     #[test]
     fn reference_plane_void_readiness_culls_sparse_ground_zones() {
         let mut copper = (0..2_000)
@@ -6196,6 +5903,71 @@ mod tests {
         );
     }
 
+    /// Place a faulty contact marker between two finite features far
+    /// from the outline. Only the requested kind should participate.
+    fn finger_markers(kind: CopperKind) -> BoardModel {
+        let mut board = board_with_outline(square(0., 0., 20., 20.));
+        board.copper = [4., 8., 12.]
+            .into_iter()
+            .map(|x| copper_rect("EDGE_A", kind, "F.Cu", x, 9., x + 1., 10.))
+            .collect();
+        board.copper[1].location[0] = crate::scalar::scalar("1e400");
+        board
+    }
+
+    /// Each independent contact must retain its own marker or its
+    /// projection failure, in the original feature order.
+    fn check_finger_markers(rows: Vec<crate::Violation>, check: &str) {
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[0].check, check);
+        assert_eq!(rows[0].locations, [[4.5, 9.5]]);
+        assert_eq!(rows[1].check, "geometry-uncertainty");
+        assert_eq!(rows[1].layers, ["F.Cu"]);
+        assert!(rows[1].locations.is_empty());
+        assert_eq!(rows[2].check, check);
+        assert_eq!(rows[2].locations, [[12.5, 9.5]]);
+    }
+
+    /// Preserve the two via warnings around an unrepresentable marker.
+    #[test]
+    fn gold_finger_readiness_keeps_other_vias() {
+        let board = finger_markers(CopperKind::Via);
+        check_finger_markers(gold_finger_readiness(&board, &[]), "gold-finger-readiness");
+    }
+
+    /// An unavailable report point blocks only its own placement warning.
+    #[test]
+    fn gold_finger_edge_readiness_keeps_other_pads() {
+        let board = finger_markers(CopperKind::Pad);
+        check_finger_markers(
+            gold_finger_edge_readiness(&board, &[], &1.into()),
+            "gold-finger-edge-readiness",
+        );
+    }
+
+    /// A board-wide denial before the drill search prevents even an
+    /// apparently clean report when no supplied hole needs inspection.
+    #[test]
+    fn gold_finger_drill_keepout_readiness_rejects_denied_search() {
+        let board = finger_markers(CopperKind::Pad);
+        let review = || gold_finger_drill_keepout_readiness(&board, &[], &[], &1.into(), &0.into());
+        assert!(review().is_empty());
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                let rows = review();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].check, "geometry-uncertainty");
+                assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+            },
+        );
+        assert!(denied.result.is_err());
+        assert!(review().is_empty());
+    }
+
+    /// Flag the via carrying the gold-contact name.
     #[test]
     fn gold_finger_readiness_reports_via_on_likely_finger_net() {
         let board = board_with_copper(vec![copper_disc(
@@ -6211,6 +5983,7 @@ mod tests {
         assert_eq!(violations[0].check, "gold-finger-readiness");
     }
 
+    /// Exclude an ordinary signal via and a contact pad from via review.
     #[test]
     fn gold_finger_readiness_allows_non_finger_vias_or_finger_pads() {
         let board = board_with_copper(vec![
@@ -6221,6 +5994,7 @@ mod tests {
         assert!(gold_finger_readiness(&board, &[]).is_empty());
     }
 
+    /// Include the back-layer EDGE via only when its layer is selected.
     #[test]
     fn gold_finger_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_disc_on_layer(
@@ -6238,6 +6012,7 @@ mod tests {
         );
     }
 
+    /// Locate one inferred contact via among 2,000 ordinary vias within the time bound.
     #[test]
     fn gold_finger_readiness_handles_large_sparse_non_finger_fields() {
         let mut copper = (0..2_000)
@@ -6268,6 +6043,7 @@ mod tests {
         );
     }
 
+    /// Request bevel review for a pad five millimeters from the edge with a one-millimeter limit.
     #[test]
     fn gold_finger_edge_readiness_reports_finger_copper_away_from_edge() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6293,6 +6069,7 @@ mod tests {
         );
     }
 
+    /// Accept a pad near the edge and skip placement review without an outline.
     #[test]
     fn gold_finger_edge_readiness_accepts_edge_fingers_or_missing_outline() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6321,6 +6098,7 @@ mod tests {
         );
     }
 
+    /// Find the interior contact among 2,000 unrelated features within the time bound.
     #[test]
     fn gold_finger_edge_readiness_handles_sparse_non_finger_fields() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6351,6 +6129,7 @@ mod tests {
         );
     }
 
+    /// Report the 0.05 mm pad gap below the 0.1 mm spacing requirement.
     #[test]
     fn gold_finger_spacing_readiness_reports_tight_finger_pitch() {
         let board = board_with_copper(vec![
@@ -6383,6 +6162,7 @@ mod tests {
         );
     }
 
+    /// Exclude close same-net contacts and sufficiently separated distinct nets.
     #[test]
     fn gold_finger_spacing_readiness_allows_distant_or_same_net_fingers() {
         let board = board_with_copper(vec![
@@ -6410,6 +6190,7 @@ mod tests {
         );
     }
 
+    /// Retain the close pair among 2,000 distant pads within the time bound.
     #[test]
     fn gold_finger_spacing_readiness_culls_sparse_finger_fields() {
         let mut copper = (0..2_000)
@@ -6460,6 +6241,7 @@ mod tests {
         );
     }
 
+    /// A 0.6 mm sidecar bore and its keepout reach the pad from outside it.
     #[test]
     fn gold_finger_drill_keepout_readiness_reports_nearby_drills() {
         let board = board_with_copper(vec![copper_rect(
@@ -6499,6 +6281,7 @@ mod tests {
         );
     }
 
+    /// Leave the remote sidecar drill clear of the inferred contact.
     #[test]
     fn gold_finger_drill_keepout_readiness_accepts_distant_drills() {
         let board = board_with_copper(vec![copper_rect(
@@ -6532,6 +6315,7 @@ mod tests {
         );
     }
 
+    /// Find the drill hit among 2,000 remote contacts within the time bound.
     #[test]
     fn gold_finger_drill_keepout_readiness_culls_sparse_finger_fields() {
         let copper = (0..2_000)
@@ -6579,7 +6363,7 @@ mod tests {
         assert_eq!(violations.len(), 1);
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
-            "gold-finger drill keepout should cull sparse finger fields before exact CSG"
+            "gold-finger drill keepout should cull sparse finger fields before native contact review"
         );
     }
 

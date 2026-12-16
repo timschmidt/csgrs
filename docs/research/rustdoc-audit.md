@@ -47554,6 +47554,73 @@ Local evidence branch `rustdoc-board-lands-20261216` at
 `8a4f6eb7a79e7fe7a47acba5b45a490fe16e8987eb5d2ce6b66e8b653dc3e7ff`). It includes failure and final code patches, commands, CLI
 fixtures, inventories, cost probes and logs.
 
+## HyperDRC native board queries (16 December 2026)
+
+Reviewed `crates/hyperdrc/src/checks/board/traces.rs` and
+`crates/hyperdrc/src/checks/board/fingers.rs` through the board exports
+and CLI. Partial review of crates/hyperdrc/src/checks/board.rs covers the
+six moved checks, shared selectors, fixtures, 20 existing tests and 14
+new tests. Reviewed the affected paths in
+`crates/hyperdrc/src/checks/board/clearance.rs`,
+`crates/hyperdrc/src/checks/board/net_layers.rs` and
+`crates/hyperdrc/src/checks/spatial.rs`, plus the corresponding guidance
+in `crates/hyperdrc/src/checks/README.md`. P6, P8, P9, P19, P30 and
+P35–P37 apply to these board queries and their reports.
+
+At `156c10e9d` all 15 selected original tests passed. Eight added cases
+failed. With the first changes in place the ten existing companion
+tests passed and three new ones failed. They exercised loss of adjacent
+warnings around a failed marker and an apparently successful drill
+search after shared denial. The final tests add angle and layer boundaries,
+a union across overlapping ground zones and a denied run followed by
+an ordered retry of all six checks.
+
+- Removed the last projected copper grid. Native region bounds schedule
+  contacts independently of the anchor. Point queries use native centers.
+  Inspected six migrated spatial tests, including unknown bounds, a
+  displaced anchor and layer filtering. All 13 spatial tests passed.
+  The original 282 board test bodies compare equal except for a drill
+  timing assertion message.
+- A junction at `2^53 + 1` can round to a different center before the
+  angle test. The new calculation takes the absolute determinant and
+  dot product of the rays from the native midpoint and compares the
+  unsigned angle under STRICT. The anchor angle is a heuristic. A
+  required refusal now blocks the pair. The separate polygon check
+  still uses finite rings and skips failed angle evaluations.
+- Only area-qualified polygons need drawing. This matters for covered
+  or filtered signals near `1e400`. Void review uses the union of
+  candidate zones across selected layers. A missing reference is a
+  separate presence check. Full containment still counts as zero
+  contact clearance when the area cutoff excludes every polygon.
+  Contact selection from net names remains heuristic.
+- Local marker or geometry failures preserve independent findings.
+  Shared exhaustion rejects each entire affected review. See the
+  [migration notes](../MIGRATIONS.md#hyperdrc-native-board-queries-2026-12-16)
+  for changed reports and the trace diagnostic identifier.
+
+All-feature HyperDRC Rustdoc JSON found documentation on 140/140
+selected library items and 170/170 test-configuration items across
+the six files. Expanded test coverage moved from 133/295 to 167/309
+there, including 154/296 board tests. Across HyperDRC the expanded
+inventory moved from 1,601/2,106 to 1,635/2,120. These inventory counts
+do not establish complete review.
+
+Passed workspace formatting, all-feature HyperDRC library and test
+Clippy with warnings denied, both warning-denied documentation builds,
+six public and nine private page checks, three doctests, 52 focused
+tests, 473 downstream tests with some overlap and 126 tests across nine
+integration targets. The CLI reproduced the nine unchanged ordered
+violation lists and confirmed corrections for containment, a remote
+filtered remainder and an unrelated trace. The owner waived the full
+workflow matrix. Dense, release and cross-platform costs remain open.
+See the [completed probes](feature-tradeoffs.md#hyperdrc-native-board-queries-16-december-2026).
+
+Local evidence branch `rustdoc-board-grid-20261216` at
+`209ee70c4383c65b929f770813a46761b881ce50` retains
+`docs/evidence/2026-12-16-board-grid` with 45 files and 290,666 bytes.
+The manifest digest is
+`4ec59fd927708a15e69c695d9efd93399806af607cbf7b1bd72c4de1685de81b`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47612,10 +47679,10 @@ under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
 unrecognized artwork. Continue the embedded board test review.
-Follow the remaining compatibility grid callers in trace junction,
-reference-plane void and gold-finger spacing review. Check whether an
-unprojectable feature can erase other findings or trigger projection of
-filtered components. Review the board point checks and distance references.
+Review the board point checks and distance references. Reproduce
+the skipped angle and limit failures in the separate layer polygon
+check. Check its use of finite report rings, including holes and curves,
+and distinguish drawing heuristics from native geometry decisions.
 Review duplicate and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.
