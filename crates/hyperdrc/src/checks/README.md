@@ -293,9 +293,20 @@ geometry uncertainty alongside independent findings. Shared work denial
 invalidates the review. Silkscreen text height uses individual islands as
 proxies for flattened markings.
 
-`acid-trap` and `acid-trap-trace-junction` are also separate CLI checks:
-polygon-vertex traps operate on flattened copper, while trace-junction traps use
-KiCad segment identity before the board copper is flattened into layer shapes.
+`acid-trap` checks [copper boundary joins](layer/contours.rs) on
+Gerber layers and selected KiCad copper. The unsigned angle between the
+reversed incoming tangent and the outgoing tangent must be positive and
+strictly below `--acid-trap-angle` (30 degrees by default). Smooth joins
+open by 180 degrees. The check includes hole boundaries and treats tips
+and recesses alike. A curved span contributes its endpoint tangents.
+Changing display sampling cannot create extra corners.
+
+The `acid-trap-candidate` warning retains repeated occurrences in traversal
+order, even when distinct corners round to the same report point. The first
+refused join on each ring adds a blocking diagnostic alongside independent
+markers. A failed source enumeration or shared work denial blocks the layer.
+
+`acid-trap-trace-junction` uses KiCad segment identities before aggregation.
 [Trace review](board/traces.rs) intersects assigned same-net segments
 on the same selected layer. At least one overlap component must strictly
 exceed the area cutoff. The two rays run from the midpoint of the full

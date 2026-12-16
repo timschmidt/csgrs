@@ -5,7 +5,7 @@
 //! feature anchors and can differ from the edge tangents.
 
 use super::selected_copper_features;
-use crate::checks::measurements::{bounds_center, report_point};
+use crate::checks::measurements::{bounds_center, report_point, unsigned_angle_degrees};
 use crate::checks::spatial::NativeRegionSpatialIndex;
 use crate::checks::{
     geometry_result_for_check, intersection_for_check, record_result, review_board,
@@ -168,7 +168,5 @@ fn junction_angle(
     let ay = &first[1] - &center[1];
     let bx = &last[0] - &center[0];
     let by = &last[1] - &center[1];
-    let cross = Scalar::diff_of_products(&ax, &by, &ay, &bx);
-    let dot = Scalar::dot2_refs([&ax, &ay], [&bx, &by]);
-    Ok(cross.abs().try_atan2(dot)?.to_degrees())
+    unsigned_angle_degrees((&ax, &ay), (&bx, &by))
 }

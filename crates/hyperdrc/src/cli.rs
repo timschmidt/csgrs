@@ -139,9 +139,9 @@ pub enum Check {
     SilkscreenTextHeightReadiness,
     /// Use morphological opening to detect narrow copper connections.
     MinCopperNeck,
-    /// Flag copper polygon corners below the configured angle in degrees.
+    /// Flag positive copper boundary angles below the limit using native tangents.
     AcidTrap,
-    /// Look for acute junctions between same-net traces.
+    /// Screen same-net trace anchors from the midpoint of their overlap bounds.
     AcidTrapTraceJunction,
     /// Screen layers for invalid geometry, area, tiny or narrow features and duplicates.
     LayerSanity,
@@ -925,7 +925,7 @@ pub struct Cli {
     #[arg(long = "min-silkscreen-text-height")]
     pub min_silkscreen_text_height: Option<ScalarArg>,
 
-    /// Angle threshold in degrees for acute corners and trace junctions.
+    /// Exclusive upper angle in degrees for copper corners and trace junctions (default 30).
     #[arg(long)]
     pub acid_trap_angle: Option<ScalarArg>,
 
@@ -978,7 +978,7 @@ pub struct Cli {
     #[arg(long)]
     pub max_layer_area: Option<ScalarArg>,
 
-    /// Maximum allowed age for generated-date filename tags before manifest freshness warnings.
+    /// Maximum age in days for generated dates and Gerber X2 creation dates. Zero uses 90 days.
     #[arg(long = "generated-date-stale-days")]
     pub generated_date_stale_days: Option<usize>,
 

@@ -1,8 +1,14 @@
 //! Rule deck loading and effective threshold resolution.
 //!
-//! `RuleConfig` mirrors the optional JSON configuration file. `EffectiveRules`
-//! is the fully resolved rule set after applying built-in defaults, profile
-//! defaults, config values, and command-line overrides.
+//! [`RuleConfig`] keeps optional JSON values separate from command-line
+//! [`RuleOverrides`]. [`effective_rules`] selects thresholds, derives assembly
+//! defaults and resolves package requirements. Layer filters, stackup and
+//! net classes stay on the input deck for their respective checks.
+//!
+//! Distances use millimeters and areas use square millimeters. Ratios
+//! are dimensionless. Selection preserves supplied signs and ordering,
+//! including reversed bounds. Each consuming rule defines applicability,
+//! strictness and the effect of zero or negative values.
 
 use std::path::Path;
 
@@ -19,6 +25,9 @@ use crate::package_policy::{
     PackageProfile,
 };
 
+/// Take the override first, cloning the deck scalar only when needed.
+/// Parse the trusted fallback literal from its spelling so the default
+/// never passes through a binary floating-point constant.
 macro_rules! pick {
     ($override_value:expr, $config_value:expr, $default_value:literal $(,)?) => {
         $override_value
@@ -33,166 +42,176 @@ macro_rules! pick {
 ///
 /// Use [`RuleConfig::load`] or deserialize JSON text directly to retain exact
 /// numeric thresholds. A pre-parsed JSON tree can already have lost digits.
+/// Omitted or null scalar fields defer to built-in values. Quoted numbers
+/// fail deserialization. Unknown keys are ignored, including misspellings.
+/// See [`EffectiveRules`] for the defaults and units.
 pub struct RuleConfig {
-    /// Field `keepout`.
+    /// Signed offset applied to each mask island for overlap review, in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub keepout: Option<Scalar>,
-    /// Field `clearance`.
+    /// General edge and layer clearance in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub clearance: Option<Scalar>,
-    /// Field `paste_tolerance`.
+    /// Signed copper offset in mm for paste overhang.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub paste_tolerance: Option<Scalar>,
-    /// Field `min_paste_area_ratio`.
+    /// Lower inclusive ratio of paste aperture union area to copper area.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_paste_area_ratio: Option<Scalar>,
-    /// Field `max_paste_area_ratio`.
+    /// Upper inclusive paste-to-copper area ratio.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_paste_area_ratio: Option<Scalar>,
-    /// Field `min_solder_mask_opening_area_ratio`.
+    /// Lower inclusive ratio of mask opening union area to copper area.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_solder_mask_opening_area_ratio: Option<Scalar>,
-    /// Field `max_solder_mask_opening_area_ratio`.
+    /// Upper inclusive mask-to-copper area ratio.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_solder_mask_opening_area_ratio: Option<Scalar>,
-    /// Field `stencil_thickness`.
+    /// Stencil thickness in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub stencil_thickness: Option<Scalar>,
-    /// Field `min_stencil_area_ratio`.
+    /// Minimum ratio of aperture area to estimated stencil wall area.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_stencil_area_ratio: Option<Scalar>,
-    /// Field `min_width`.
+    /// Minimum feature width in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_width: Option<Scalar>,
-    /// Field `min_mask_width`.
+    /// Mask sliver, opening width and opening spacing threshold in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_mask_width: Option<Scalar>,
-    /// Field `min_solder_mask_annular_ring`.
+    /// Minimum mask relief around copper in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_solder_mask_annular_ring: Option<Scalar>,
-    /// Field `min_silkscreen_text_height`.
+    /// Minimum length of the longer side of an ink island’s bounding box in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_silkscreen_text_height: Option<Scalar>,
-    /// Field `acid_trap_angle`.
+    /// Exclusive upper limit in degrees for positive copper openings and trace junctions.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub acid_trap_angle: Option<Scalar>,
-    /// Field `max_copper_imbalance_ratio`.
+    /// Largest allowed ratio between high and low qualifying copper areas.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_copper_imbalance_ratio: Option<Scalar>,
-    /// Field `annular_ring`.
+    /// Required copper margin around a drill in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub annular_ring: Option<Scalar>,
-    /// Field `drill_clearance`.
+    /// Drill spacing and keepout distance in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub drill_clearance: Option<Scalar>,
-    /// Field `board_thickness`.
+    /// Board thickness in mm for the drill aspect ratio.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub board_thickness: Option<Scalar>,
-    /// Field `max_drill_aspect_ratio`.
+    /// Maximum ratio of board thickness to drill diameter.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_drill_aspect_ratio: Option<Scalar>,
-    /// Field `net_clearance`.
+    /// Spacing limit for different nets in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub net_clearance: Option<Scalar>,
-    /// Field `registration_tolerance`.
+    /// Cross-layer registration allowance in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub registration_tolerance: Option<Scalar>,
-    /// Field `panel_clearance`.
+    /// Clearance from panel graphics and reviewed holes in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub panel_clearance: Option<Scalar>,
-    /// Field `ipc356_tolerance`.
+    /// Position matching tolerance for IPC-D-356 evidence in mm.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub ipc356_tolerance: Option<Scalar>,
-    /// Field `min_area`.
+    /// Area cutoff in mm².
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_area: Option<Scalar>,
-    /// Field `max_layer_area`.
+    /// Layer sanity cap in mm².
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_layer_area: Option<Scalar>,
-    /// Field `generated_date_stale_days`.
+    /// Age limit in days for generated dates.
     pub generated_date_stale_days: Option<usize>,
-    /// Field `assembly_profile`.
+    /// Base assembly process. Defaults to production SMT.
     pub assembly_profile: Option<AssemblyProfile>,
-    /// Field `assembly`.
+    /// Per-setting replacements for the selected assembly process.
     pub assembly: AssemblyPolicyConfig,
-    /// Field `package_profile`.
+    /// Base release package. Defaults to full production.
     pub package_profile: Option<PackageProfile>,
-    /// Field `required_artifacts`.
+    /// Per-artifact requirements that override the package profile.
     pub required_artifacts: ArtifactRequirementsConfig,
-    /// Field `required_layers`.
+    /// Per-layer requirements that override the package profile.
     pub required_layers: LayerRequirementsConfig,
     /// Exact KiCad copper names for the file runner. Empty selects all layers.
     /// CLI names replace this list. Checks using these names report uncertainty
     /// if any supplied board lacks a parsed feature on a requested layer.
     pub kicad_copper_layers: Vec<String>,
-    /// Field `stackup`.
+    /// Optional material and layer declarations for stackup and impedance review.
     pub stackup: Option<StackupConfig>,
-    /// Field `net_classes`.
+    /// Ordered net constraints. The consumer resolves selection and inheritance.
     pub net_classes: Vec<NetClassConfig>,
 }
 
 #[derive(Clone, Debug)]
-/// Public data model for `EffectiveRules`.
+/// Selected thresholds and manufacturing policies for one run.
+///
+/// [`effective_rules`] retains exact scalar inputs and parses built-in decimal
+/// defaults exactly. Resolving a threshold does not validate it against the
+/// board or establish that a geometry decision will succeed.
 pub struct EffectiveRules {
-    /// Field `keepout`.
+    /// Signed offset applied to each mask island for overlap review, in mm (0.15).
     pub keepout: Scalar,
-    /// Field `clearance`.
+    /// General edge and layer clearance in mm (0.25). Also scales assembly defaults.
     pub clearance: Scalar,
-    /// Field `paste_tolerance`.
+    /// Signed copper offset in mm for paste overhang (0). Positive values expand copper.
     pub paste_tolerance: Scalar,
-    /// Field `min_paste_area_ratio`.
+    /// Lower inclusive ratio of selected paste aperture union area to copper area (0.50).
     pub min_paste_area_ratio: Scalar,
-    /// Field `max_paste_area_ratio`.
+    /// Upper inclusive paste-to-copper area ratio (1.20). Includes aperture overhang.
     pub max_paste_area_ratio: Scalar,
-    /// Field `min_solder_mask_opening_area_ratio`.
+    /// Lower inclusive ratio of selected mask opening union area to copper area (1).
     pub min_solder_mask_opening_area_ratio: Scalar,
-    /// Field `max_solder_mask_opening_area_ratio`.
+    /// Upper inclusive mask-to-copper area ratio (3). Includes openings beyond the pad.
     pub max_solder_mask_opening_area_ratio: Scalar,
-    /// Field `stencil_thickness`.
+    /// Stencil thickness in mm (0.12). Nonpositive values disable the wall-area ratio check.
     pub stencil_thickness: Scalar,
-    /// Field `min_stencil_area_ratio`.
+    /// Minimum ratio of aperture area to estimated stencil wall area (0.66).
+    /// Estimate the wall area as bounding-box perimeter times stencil thickness.
     pub min_stencil_area_ratio: Scalar,
-    /// Field `min_width`.
+    /// Minimum feature width in mm (0.15) for copper, legend and other width checks.
     pub min_width: Scalar,
-    /// Field `min_mask_width`.
+    /// Mask sliver, opening width and opening spacing threshold in mm (0.1).
     pub min_mask_width: Scalar,
-    /// Field `min_solder_mask_annular_ring`.
+    /// Minimum mask relief around copper in mm (0.05).
     pub min_solder_mask_annular_ring: Scalar,
-    /// Field `min_silkscreen_text_height`.
+    /// Minimum length of the longer side of an ink island’s bounding box in mm (0.80).
+    /// Nonpositive values disable this review.
     pub min_silkscreen_text_height: Scalar,
-    /// Field `acid_trap_angle`.
+    /// Exclusive upper limit in degrees for positive copper openings and trace junctions (30).
     pub acid_trap_angle: Scalar,
-    /// Field `max_copper_imbalance_ratio`.
+    /// Largest allowed ratio between high and low qualifying copper areas (3).
     pub max_copper_imbalance_ratio: Scalar,
-    /// Field `annular_ring`.
+    /// Required copper margin around a drill in mm (0.15).
     pub annular_ring: Scalar,
-    /// Field `drill_clearance`.
+    /// Drill spacing and keepout distance in mm (0.25).
     pub drill_clearance: Scalar,
-    /// Field `board_thickness`.
+    /// Board thickness in mm for the drill aspect ratio (1.6).
     pub board_thickness: Scalar,
-    /// Field `max_drill_aspect_ratio`.
+    /// Maximum ratio of board thickness to drill diameter (10).
     pub max_drill_aspect_ratio: Scalar,
-    /// Field `net_clearance`.
+    /// Spacing limit for different nets in mm (0.15). Also scales assembly defaults.
     pub net_clearance: Scalar,
-    /// Field `registration_tolerance`.
+    /// Cross-layer registration allowance in mm (0.1).
     pub registration_tolerance: Scalar,
-    /// Field `panel_clearance`.
+    /// Clearance from panel graphics and reviewed holes in mm (0.5).
     pub panel_clearance: Scalar,
-    /// Field `ipc356_tolerance`.
+    /// Position matching tolerance for IPC-D-356 evidence in mm (0.1).
     pub ipc356_tolerance: Scalar,
-    /// Field `min_area`.
+    /// Area cutoff in mm² (1e-9). Each rule specifies whether it filters profiles or results.
     pub min_area: Scalar,
-    /// Field `max_layer_area`.
+    /// Optional layer sanity cap in mm². Absent by default.
     pub max_layer_area: Option<Scalar>,
-    /// Field `generated_date_stale_days`.
+    /// Age limit in days for generated dates (90). Manifest review falls back to 90 for zero or
+    /// values above `i64::MAX`.
     pub generated_date_stale_days: usize,
-    /// Field `assembly`.
+    /// Assembly thresholds after profile selection and individual replacements.
     pub assembly: AssemblyRules,
-    /// Field `package_profile`.
+    /// Profile used to derive the initial artifact and layer requirements.
     pub package_profile: PackageProfile,
-    /// Field `required_artifacts`.
+    /// Sidecar documents and files required for manifest review.
     pub required_artifacts: ArtifactRequirements,
-    /// Field `required_layers`.
+    /// Layer and drill data required for manifest review.
     pub required_layers: LayerRequirements,
 }
 
@@ -209,63 +228,74 @@ impl RuleConfig {
 }
 
 #[derive(Default)]
-/// Public data model for `RuleOverrides`.
+/// Optional replacements for the deck thresholds. Each `Some` wins over
+/// the corresponding [`RuleConfig`] value, including a supplied zero. Use
+/// [`Default::default`] to keep the entire deck. A missing override cannot
+/// remove a configured layer area cap or change a manufacturing profile.
 pub struct RuleOverrides {
-    /// Field `keepout`.
+    /// Replace the signed offset applied to each mask island for overlap review, in mm.
     pub keepout: Option<Scalar>,
-    /// Field `clearance`.
+    /// Replace the general edge and layer clearance in mm.
     pub clearance: Option<Scalar>,
-    /// Field `paste_tolerance`.
+    /// Replace the signed copper offset in mm for paste overhang.
     pub paste_tolerance: Option<Scalar>,
-    /// Field `min_paste_area_ratio`.
+    /// Replace the lower inclusive ratio of selected paste aperture union area to copper area.
     pub min_paste_area_ratio: Option<Scalar>,
-    /// Field `max_paste_area_ratio`.
+    /// Replace the upper inclusive paste-to-copper area ratio.
     pub max_paste_area_ratio: Option<Scalar>,
-    /// Field `min_solder_mask_opening_area_ratio`.
+    /// Replace the lower inclusive ratio of selected mask opening union area to copper area.
     pub min_solder_mask_opening_area_ratio: Option<Scalar>,
-    /// Field `max_solder_mask_opening_area_ratio`.
+    /// Replace the upper inclusive mask-to-copper area ratio.
     pub max_solder_mask_opening_area_ratio: Option<Scalar>,
-    /// Field `stencil_thickness`.
+    /// Replace the stencil thickness in mm.
     pub stencil_thickness: Option<Scalar>,
-    /// Field `min_stencil_area_ratio`.
+    /// Replace the minimum ratio of aperture area to estimated stencil wall area.
     pub min_stencil_area_ratio: Option<Scalar>,
-    /// Field `min_width`.
+    /// Replace the minimum feature width in mm.
     pub min_width: Option<Scalar>,
-    /// Field `min_mask_width`.
+    /// Replace the mask sliver, opening width and opening spacing threshold in mm.
     pub min_mask_width: Option<Scalar>,
-    /// Field `min_solder_mask_annular_ring`.
+    /// Replace the minimum mask relief around copper in mm.
     pub min_solder_mask_annular_ring: Option<Scalar>,
-    /// Field `min_silkscreen_text_height`.
+    /// Replace the minimum length of the longer side of an ink island’s bounding box in mm.
     pub min_silkscreen_text_height: Option<Scalar>,
-    /// Field `acid_trap_angle`.
+    /// Replace the exclusive upper limit in degrees for positive copper openings and trace junctions.
     pub acid_trap_angle: Option<Scalar>,
-    /// Field `max_copper_imbalance_ratio`.
+    /// Replace the largest allowed ratio between high and low qualifying copper areas.
     pub max_copper_imbalance_ratio: Option<Scalar>,
-    /// Field `annular_ring`.
+    /// Replace the required copper margin around a drill in mm.
     pub annular_ring: Option<Scalar>,
-    /// Field `drill_clearance`.
+    /// Replace the drill spacing and keepout distance in mm.
     pub drill_clearance: Option<Scalar>,
-    /// Field `board_thickness`.
+    /// Replace the board thickness in mm for the drill aspect ratio.
     pub board_thickness: Option<Scalar>,
-    /// Field `max_drill_aspect_ratio`.
+    /// Replace the maximum ratio of board thickness to drill diameter.
     pub max_drill_aspect_ratio: Option<Scalar>,
-    /// Field `net_clearance`.
+    /// Replace the spacing limit for different nets in mm.
     pub net_clearance: Option<Scalar>,
-    /// Field `registration_tolerance`.
+    /// Replace the cross-layer registration allowance in mm.
     pub registration_tolerance: Option<Scalar>,
-    /// Field `panel_clearance`.
+    /// Replace the clearance from panel graphics and reviewed holes in mm.
     pub panel_clearance: Option<Scalar>,
-    /// Field `ipc356_tolerance`.
+    /// Replace the position matching tolerance for IPC-D-356 evidence in mm.
     pub ipc356_tolerance: Option<Scalar>,
-    /// Field `min_area`.
+    /// Replace the area cutoff in mm².
     pub min_area: Option<Scalar>,
-    /// Field `max_layer_area`.
+    /// Replace the layer sanity cap in mm².
     pub max_layer_area: Option<Scalar>,
-    /// Field `generated_date_stale_days`.
+    /// Replace the age limit in days for generated dates.
     pub generated_date_stale_days: Option<usize>,
 }
 
-/// Run or compute `effective_rules`.
+/// Select each override, then the corresponding deck value, then the
+/// built-in default documented on [`EffectiveRules`]. An absent area cap
+/// stays absent. No range validation or threshold reordering occurs.
+///
+/// Resolve assembly defaults using the selected clearance, minimum width
+/// and net clearance before applying explicit assembly settings. Package
+/// requirements start from the chosen profile and honor individual flags,
+/// including explicit exclusions. Layer selection, stackup and net classes
+/// remain available on `config`.
 pub fn effective_rules(config: &RuleConfig, overrides: RuleOverrides) -> EffectiveRules {
     let package_profile = config.package_profile.unwrap_or_default();
     let clearance = pick!(overrides.clearance, config.clearance, 0.25);
@@ -363,6 +393,7 @@ pub fn effective_rules(config: &RuleConfig, overrides: RuleOverrides) -> Effecti
 }
 
 #[cfg(test)]
+/// Verify exact scalar selection, configuration errors and profile precedence.
 mod tests {
     use std::fs;
 
@@ -371,6 +402,7 @@ mod tests {
 
     use super::{RuleConfig, RuleOverrides, effective_rules};
 
+    /// Exercise all three selection levels and the default assembly and package policies.
     #[test]
     fn cli_overrides_config_and_defaults() {
         let config = RuleConfig {
@@ -437,6 +469,41 @@ mod tests {
         assert!(rules.required_layers.top_mask);
     }
 
+    /// The configured limit exceeds a right angle by less than one
+    /// binary64 step. The exact value must reach the check unchanged.
+    #[test]
+    fn copper_angle_preserves_decimal_and_override() {
+        let deck: RuleConfig =
+            serde_json::from_str(r#"{"acid_trap_angle":90.00000000000000001}"#).unwrap();
+        let copper = crate::geometry::polygon_to_profile(
+            crate::geometry::rect_polygon([0., 0.], [2., 2.], 0.),
+            None,
+        );
+        let review = |overrides| {
+            let rules = effective_rules(&deck, overrides);
+            crate::checks::acid_trap_candidates("F.Cu", &copper, &rules.acid_trap_angle)
+        };
+        let rows = review(RuleOverrides::default());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "acid-trap-candidate");
+        assert_eq!(
+            rows[0].locations,
+            [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]]
+        );
+        assert!(
+            review(RuleOverrides {
+                acid_trap_angle: Some(90.into()),
+                ..Default::default()
+            })
+            .is_empty()
+        );
+        assert_eq!(
+            effective_rules(&RuleConfig::default(), RuleOverrides::default()).acid_trap_angle,
+            crate::Scalar::from(30)
+        );
+    }
+
+    /// Propagate malformed JSON from a file through the public loader.
     #[test]
     fn rejects_malformed_config_json() {
         let path =
@@ -449,6 +516,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Ignore an unknown key while preserving explicit exclusions and a copper layer filter.
     #[test]
     fn loads_config_with_unknown_fields_ignored() {
         let path =
@@ -501,6 +569,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Select fabrication documents and drill data without requiring assembly inputs.
     #[test]
     fn package_profile_sets_manifest_policy_defaults() {
         let config = RuleConfig {
@@ -546,6 +615,7 @@ mod tests {
         assert!(!rules.required_layers.top_paste);
     }
 
+    /// Override individual assembly package requirements in both directions.
     #[test]
     fn explicit_manifest_policy_fields_override_profile_defaults() {
         let config = RuleConfig {
@@ -603,15 +673,19 @@ mod tests {
         assert!(rules.required_layers.bottom_paste);
     }
 
+    /// Parse the five additional process names and check their connector clearance defaults.
     #[test]
     fn extended_assembly_profiles_parse_and_resolve_defaults() {
-        for (profile, expected_connector_clearance) in [
-            (AssemblyProfile::HandAssembly, 1.0),
-            (AssemblyProfile::SelectiveSolder, 0.75),
-            (AssemblyProfile::WaveSolder, 0.75),
-            (AssemblyProfile::PressFit, 1.25),
-            (AssemblyProfile::ConformalCoating, 1.0),
+        for (name, profile, expected_connector_clearance) in [
+            ("hand-assembly", AssemblyProfile::HandAssembly, 1.0),
+            ("selective-solder", AssemblyProfile::SelectiveSolder, 0.75),
+            ("wave-solder", AssemblyProfile::WaveSolder, 0.75),
+            ("press-fit", AssemblyProfile::PressFit, 1.25),
+            ("conformal-coating", AssemblyProfile::ConformalCoating, 1.0),
         ] {
+            let json = format!(r#"{{"assembly_profile":"{name}"}}"#);
+            let parsed: RuleConfig = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed.assembly_profile, Some(profile));
             let config = RuleConfig {
                 assembly_profile: Some(profile),
                 ..RuleConfig::default()
@@ -626,6 +700,7 @@ mod tests {
         }
     }
 
+    /// Retain stackup limits, assembly overrides, region selection and differential constraints.
     #[test]
     fn loads_stackup_and_net_class_sections() {
         let path = std::env::temp_dir().join(format!(

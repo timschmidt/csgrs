@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC copper boundary angles (16 December 2026)
+
+Keep the [native angle review](rustdoc-audit.md#hyperdrc-copper-boundary-angles-16-december-2026).
+The copper screen can now distinguish an undecided comparison from
+a clear ring. It preserves repeated hits and measures tangents before
+any projection. The layer and board checks share the unsigned angle
+calculation.
+
+The Linux development probe compared `dbd11df55` with the final code.
+Each review examined 64 copies of one seven-sided dyadic profile with
+a V tip at (4, 2). A 30-degree limit required one grouped warning with
+64 ordered locations and no polygons. Both versions produced the same
+rule, layer and locations. The message now refers to boundary angles.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Median ms per five reviews | 631.615 | 356.225 |
+| Allocations / reallocations | 112,809 / 529 | 59,030 / 529 |
+| Requested bytes with growth | 5,866,927 | 3,356,597 |
+| Peak live bytes | 26,200 | 12,336 |
+| Held / after drop, bytes | 7,978 / 6,520 | 7,712 / 5,584 |
+| Maximum process RSS, KiB | 19,344 | 19,248 |
+| Probe executable, bytes | 50,869,256 | 50,597,512 |
+
+After one warmup pair the Xeon E5-2680 v2 ran seven alternating pairs
+of fresh processes. Timing includes checking and dropping each report
+with the input already constructed. The heap probe measured one separate
+review through drop. RSS includes startup. Release binaries, arbitrary
+curve degrees, stationary derivatives and refusal paths need separate
+measurement.
+
 ### HyperDRC native board queries (16 December 2026)
 
 Keep the [six board checks](rustdoc-audit.md#hyperdrc-native-board-queries-16-december-2026).

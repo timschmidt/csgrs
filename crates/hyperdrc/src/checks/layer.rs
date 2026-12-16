@@ -14,6 +14,8 @@
 #[cfg(test)]
 mod contour_regressions;
 mod contours;
+/// Review copper openings between native incident tangents.
+pub use contours::acid_trap_candidates;
 /// Screen native outline contacts and reflex joins.
 pub use contours::{
     board_outline_notch_readiness, board_outline_notch_readiness_with_grid,
@@ -100,10 +102,10 @@ use crate::PREDICATE_POLICY;
 #[cfg(test)]
 use crate::checks::difference_for_check;
 use crate::geometry::{
-    Coord, LineString, RuleGeometryProvenance, SourceGridFacts, multipolygon_to_shapes_scalar,
+    Coord, RuleGeometryProvenance, SourceGridFacts, multipolygon_to_shapes_scalar,
 };
 #[cfg(test)]
-use crate::geometry::{Polygon, polygon_to_profile, polygons_to_profile, rect_polygon};
+use crate::geometry::{LineString, Polygon, polygon_to_profile, polygons_to_profile, rect_polygon};
 use crate::report::{Severity, Violation};
 use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
@@ -198,45 +200,6 @@ fn bounds_within_clearance(left: &[Scalar; 4], right: &[Scalar; 4], clearance: &
             .is_ok_and(|order| order.is_lt())
             || crate::scalar::try_compare(&(&right[axis + 2] + &clearance), &left[axis])
                 .is_ok_and(|order| order.is_lt())
-    })
-}
-
-/// Flag positive unsigned vertex angles below `max_angle_degrees` on
-/// exterior and hole report rings. Angles use the drawing coordinates,
-/// including any tessellation. They cannot distinguish a convex tip
-/// from a recess. Projection failure yields uncertainty. A vertex whose
-/// angle or threshold comparison cannot be decided contributes no marker.
-pub fn acid_trap_candidates(
-    copper_name: &str,
-    copper: &PcbRegion,
-    max_angle_degrees: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("acid-trap-candidate", &[copper_name], || {
-        let mut locations = Vec::new();
-
-        for polygon in copper.try_to_multipolygon()?.0 {
-            collect_acute_vertices(polygon.exterior(), max_angle_degrees, &mut locations);
-            for hole in polygon.interiors() {
-                collect_acute_vertices(hole, max_angle_degrees, &mut locations);
-            }
-        }
-
-        if locations.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        Ok(vec![Violation::new(
-            "acid-trap-candidate",
-            Severity::Warning,
-            vec![copper_name.to_string()],
-            None,
-            Vec::new(),
-            locations,
-            Some(format!(
-                "copper polygon vertices below {max_angle_degrees:#.3} degrees",
-                max_angle_degrees = max_angle_degrees.diagnostic_decimal(-256),
-            )),
-        )])
     })
 }
 
@@ -386,82 +349,6 @@ fn locations_are_equal(left: &[f64; 2], right: &[f64; 2]) -> bool {
     hyperlimit::point2_equal(&left, &right, PREDICATE_POLICY)
         .value()
         .unwrap_or(false)
-}
-
-/// Walk one cyclic drawing ring with at least three vertices. Append
-/// each marker in traversal order only when both strict inequalities
-/// are established. Repeated positions can produce repeated markers.
-fn collect_acute_vertices(
-    ring: &LineString<f64>,
-    max_angle_degrees: &Scalar,
-    locations: &mut Vec<[f64; 2]>,
-) {
-    let coords = open_ring_coords(ring);
-    if coords.len() < 3 {
-        return;
-    }
-
-    for index in 0..coords.len() {
-        let previous = coords[(index + coords.len() - 1) % coords.len()];
-        let current = coords[index];
-        let next = coords[(index + 1) % coords.len()];
-        // This is a local vertex-angle heuristic, not a full manufacturability
-        // proof. It intentionally reports candidates for review because acute
-        // copper notches can be caused by polygon decomposition as well as by
-        // intentional footprint geometry.
-        let Some(angle) = angle_degrees_scalar(previous, current, next) else {
-            continue;
-        };
-
-        if crate::scalar::gt(&angle, &Scalar::zero())
-            && crate::scalar::lt(&angle, max_angle_degrees)
-        {
-            locations.push([current.x, current.y]);
-        }
-    }
-}
-
-/// Copy the ring, dropping one repeated closing coordinate when present.
-/// Preserve interior repeats and a lone point.
-fn open_ring_coords(ring: &LineString<f64>) -> Vec<Coord<f64>> {
-    let mut coords = ring.0.clone();
-    if coords.len() > 1 && coords.first() == coords.last() {
-        coords.pop();
-    }
-    coords
-}
-
-/// Use the normalized dot product of the two rays from `current` to
-/// compute the unsigned angle in degrees. Lift finite drawing values
-/// as exact dyadics. A zero-length ray gives zero for exclusion by the
-/// caller. Failed conversion, roots, division or arccosine give `None`.
-fn angle_degrees_scalar(
-    previous: Coord<f64>,
-    current: Coord<f64>,
-    next: Coord<f64>,
-) -> Option<Scalar> {
-    let current_x = Scalar::try_from(current.x).ok()?;
-    let current_y = Scalar::try_from(current.y).ok()?;
-    let ax = Scalar::try_from(previous.x).ok()? - &current_x;
-    let ay = Scalar::try_from(previous.y).ok()? - &current_y;
-    let bx = Scalar::try_from(next.x).ok()? - current_x;
-    let by = Scalar::try_from(next.y).ok()? - current_y;
-    let a_len = (&ax * &ax + &ay * &ay).sqrt().ok()?;
-    let b_len = (&bx * &bx + &by * &by).sqrt().ok()?;
-    if crate::scalar::eq(&a_len, &Scalar::zero()) || crate::scalar::eq(&b_len, &Scalar::zero()) {
-        return Some(Scalar::zero());
-    }
-    let denominator = a_len * b_len;
-    let mut cosine = ((&ax * &bx + &ay * &by) / denominator).ok()?;
-    let negative_one = crate::scalar::scalar("-1");
-    let one = crate::scalar::scalar("1");
-    if crate::scalar::lt(&cosine, &negative_one) {
-        cosine = negative_one;
-    } else if crate::scalar::gt(&cosine, &one) {
-        cosine = one;
-    }
-    let radians = cosine.acos().ok()?;
-    (radians * crate::scalar::scalar("180") / Scalar::pi()).ok()
 }
 
 /// Test ASCII case-insensitive substrings anywhere in the supplied name.

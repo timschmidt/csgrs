@@ -5,6 +5,31 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC copper boundary angles (2026-12-16)
+
+The CLI selector `acid-trap`, finding name `acid-trap-candidate` and
+Rust function `checks::layer::acid_trap_candidates` remain available.
+Review saved findings and waivers for these changes.
+
+- The check measures the opening between native incident tangents on
+  each retained profile. Drawing chords no longer add corners to arcs
+  or hide corners through rounding. Authored line rings include the
+  closing join and omit consecutive duplicate coordinates. Each hole
+  and repeated profile contributes its own joins.
+- A positive opening must be strictly below the configured angle in
+  degrees. A smooth join opens by 180 degrees. A single span's interior
+  is outside this rule. Tips and recesses use the same unsigned angle.
+- The grouped warning now says “copper boundary angles”. It can retain
+  several markers at one rounded location. Only hits need finite marker
+  coordinates. The first failed join per ring produces a blocking
+  `geometry-uncertainty` with profile and contour indices. Independent
+  hits remain visible. Shared work exhaustion blocks the layer.
+
+The separate trace-junction rule still measures the rays to segment
+anchors. Both rules use the same exclusive angle limit. The default is
+30 degrees. JSON decks take numbers directly and command-line values
+override the deck.
+
 ## HyperDRC native board queries (2026-12-16)
 
 The six public function paths and signatures stay the same. Review

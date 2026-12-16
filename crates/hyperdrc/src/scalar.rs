@@ -85,7 +85,9 @@ pub(crate) fn ne(left: &Scalar, right: &Scalar) -> bool {
     )
 }
 
-/// Whether `left < right` is certified under the workspace policy.
+/// Require certified strict ordering in impedance tests and the finite
+/// distance reference. An undecided order returns false.
+#[cfg(test)]
 pub(crate) fn lt(left: &Scalar, right: &Scalar) -> bool {
     compare(left, right) == Some(Ordering::Less)
 }

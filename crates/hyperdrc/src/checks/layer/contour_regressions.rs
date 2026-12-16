@@ -212,6 +212,13 @@ fn native_quadratic_is_not_a_polyline() {
     assert!(contacts.is_empty(), "{contacts:?}");
     let corners = board_outline_notch_readiness("edge", &input);
     assert!(corners.is_empty(), "{corners:?}");
+    // The upper joins open by atan(4/6), strictly between 33° and 34°.
+    assert!(acid_trap_candidates("edge", &input, &33.into()).is_empty());
+    let rows = acid_trap_candidates("edge", &input, &34.into());
+    assert_eq!(
+        only(&rows, "acid-trap-candidate").locations,
+        [[8., 8.], [0., 8.]]
+    );
 }
 
 /// The tip of a symmetric V with unit half-width and depth d has
@@ -399,4 +406,169 @@ fn exact_surd_boundaries() {
         let hit = only(&rows, "board-outline-notch-readiness");
         assert!(hit.message.as_ref().unwrap().contains(label), "{hit:?}");
     }
+}
+
+/// An undecided comparison at exactly a right angle cannot certify a
+/// clear square, even under an approximate ambient policy. Keep the
+/// independent sharp tip on the same layer.
+#[test]
+fn acid_trap_undecided_limit() {
+    let square = square(10., 0., 11., 1.);
+    let input = polygons_to_profile(vec![square, polygon_from_points(narrow())], None);
+    let limit = Scalar::from(90) + crate::test_support::terminal_zero(Scalar::zero());
+    let review = || {
+        let rows = acid_trap_candidates("edge", &input, &limit);
+        assert!(
+            rows.iter().any(|row| row.check == "geometry-uncertainty"),
+            "{rows:?}"
+        );
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        for (i, row) in rows[..2].iter().enumerate() {
+            assert_eq!(row.check, "geometry-uncertainty");
+            assert_eq!(row.layers, ["edge"]);
+            assert_eq!(row.subjects[0].id, i.to_string());
+            assert_eq!(row.subjects[1].id, "0");
+        }
+        assert_eq!(
+            only(&rows[2..], "acid-trap-candidate").locations,
+            [[4., 2.]]
+        );
+    };
+    review();
+    hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+        .unwrap()
+        .evaluate(review);
+}
+
+/// Substitute opposite report drawings. Only the generated native
+/// profile can decide whether the V is present.
+#[test]
+fn acid_trap_uses_native_joins() {
+    let a = polygon_from_points(narrow());
+    let b = square(0., 0., 8., 8.);
+    let review = |input: &PcbRegion| acid_trap_candidates("edge", input, &30.into());
+    assert!(review(&displayed(b.clone(), a.clone())).is_empty());
+    let rows = review(&displayed(a, b));
+    assert_eq!(only(&rows, "acid-trap-candidate").locations, [[4., 2.]]);
+}
+
+/// A circle has no join below 180 degrees. A sixteen-sided drawing
+/// would invent sixteen angles of 157.5 degrees.
+#[test]
+fn acid_trap_round_geometry_ignores_sampling() {
+    for n in [16, 256] {
+        let input = polygon_to_profile(crate::geometry::circle_polygon([0., 0.], 1., n), None);
+        assert!(acid_trap_candidates("edge", &input, &160.into()).is_empty());
+    }
+}
+
+/// A smooth disk centered beyond finite drawing range needs no marker.
+#[test]
+fn acid_trap_no_projection_for_clear_disk() {
+    let input = remote();
+    assert!(input.try_to_multipolygon().is_err());
+    assert!(acid_trap_candidates("edge", &input, &30.into()).is_empty());
+}
+
+/// Rigid placement preserves the angle even if both arms collapse
+/// onto the same vertical line in the finite drawing.
+#[test]
+fn acid_trap_translated_tip() {
+    let input = polygon_to_profile(
+        crate::geometry::transform_polygon(&polygon_from_points(narrow()), [1e20, 0.], 0.),
+        None,
+    );
+    let rows = acid_trap_candidates("edge", &input, &30.into());
+    assert_eq!(only(&rows, "acid-trap-candidate").locations, [[1e20, 2.]]);
+}
+
+/// Keep the first and closing joins of a triangular hole. Each
+/// 45-degree corner occurs twice because the profiles repeat.
+#[test]
+fn acid_trap_hole_and_strict_cutoff() {
+    let hole = polygon_from_points(vec![[1., 1.], [1., 3.], [3., 3.]]);
+    let shape = Polygon::new(
+        square(0., 0., 4., 4.).exterior().clone(),
+        vec![hole.exterior().clone()],
+    );
+    let input = polygons_to_profile(vec![shape; 2], None);
+    let review = |limit: i32| acid_trap_candidates("edge", &input, &limit.into());
+    assert!(review(45).is_empty());
+    let rows = review(46);
+    assert_eq!(
+        only(&rows, "acid-trap-candidate").locations,
+        [[1., 1.], [3., 3.], [1., 1.], [3., 3.]]
+    );
+}
+
+/// A collinear quadratic admits a regular line traversal. A cubic
+/// departing below the chord keeps its stationary first derivative.
+/// Both paths have two ordinary joins below 70 degrees.
+#[test]
+fn acid_trap_stationary_derivative() {
+    use hypercurve::{
+        CubicBezier2, Curve2, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2,
+        Point2, QuadraticBezier2,
+    };
+    let p = |x: i32, y: i32| Point2::from_values(x, y);
+    let line = |a, b| Curve2::from(LineSeg2::try_new(a, b).unwrap());
+    let review = |first: Curve2| {
+        let path = CurvePath2::try_new(vec![first, line(p(4, 0), p(0, 4)), line(p(0, 4), p(0, 0))])
+            .unwrap();
+        let native = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
+            &[path],
+            &[CurveRegionLoopRole::Material],
+            &[FillRule::NonZero],
+        )
+        .unwrap();
+        let input = PcbRegion::new(native, None);
+        acid_trap_candidates("edge", &input, &70.into())
+    };
+    let straight = review(QuadraticBezier2::new(p(0, 0), p(0, 0), p(4, 0)).into());
+    assert_eq!(
+        only(&straight, "acid-trap-candidate").locations,
+        [[4., 0.], [0., 4.]]
+    );
+    let rows = review(CubicBezier2::new(p(0, 0), p(0, 0), p(1, -1), p(4, 0)).into());
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let failure = only(&rows[..1], "geometry-uncertainty");
+    assert!(
+        failure.message.as_ref().unwrap().contains("stationary"),
+        "{failure:?}"
+    );
+    assert_eq!(
+        only(&rows[1..], "acid-trap-candidate").locations,
+        [[4., 0.], [0., 4.]]
+    );
+}
+
+/// Do not reuse a warm warning under denial or accept a failed empty
+/// placeholder. A new review must recover every ordered marker.
+#[test]
+fn acid_trap_shared_denial_and_retry() {
+    let input = polygon_to_profile(polygon_from_points(narrow()), None);
+    let review = |layer: &PcbRegion| acid_trap_candidates("edge", layer, &30.into());
+    let warm = review(&input);
+    assert_eq!(only(&warm, "acid-trap-candidate").locations, [[4., 2.]]);
+    let empty = crate::geometry::empty_profile(None);
+    assert!(review(&empty).is_empty());
+    only(
+        &review(&empty.with_exact_construction_error("bad copper")),
+        "geometry-uncertainty",
+    );
+    let denied = hypercurve::evaluate_with_budget(
+        crate::PREDICATE_POLICY,
+        hypercurve::WorkBudget::ZERO,
+        || {
+            crate::test_support::deny_refinement();
+            let rows = review(&input);
+            let row = only(&rows, "geometry-uncertainty");
+            assert!(row.message.as_ref().unwrap().contains("budget"));
+        },
+    );
+    assert!(denied.result.is_err());
+    assert_eq!(
+        serde_json::to_vec(&warm).unwrap(),
+        serde_json::to_vec(&review(&input)).unwrap()
+    );
 }

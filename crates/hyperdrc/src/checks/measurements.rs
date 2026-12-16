@@ -1,4 +1,4 @@
-//! Native distances, axis-aligned envelopes and report coordinates for readiness checks.
+//! Native distances, angles, axis-aligned envelopes and report coordinates for readiness checks.
 //!
 //! Keep comparisons in the input coordinate system. A successful strict query
 //! describes the retained model, which may itself be a proxy for a source feature.
@@ -6,6 +6,20 @@
 //! shared solver budget. They impose no separate limit on input size or iteration.
 
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
+
+/// Measure the unsigned opening between two rays in degrees, from
+/// zero through 180. The common length factor cancels from atan2.
+/// The scalar kernel assigns zero to atan2(0, 0). Callers requiring
+/// actual tangents must exclude stationary derivatives separately.
+/// Propagate a refused quadrant before any comparison or projection.
+pub(super) fn unsigned_angle_degrees(
+    (ax, ay): (&Scalar, &Scalar),
+    (bx, by): (&Scalar, &Scalar),
+) -> Result<Scalar, hyperreal::Problem> {
+    let cross = Scalar::diff_of_products(ax, by, ay, bx);
+    let dot = Scalar::dot2_refs([ax, ay], [bx, by]);
+    Ok(cross.abs().try_atan2(dot)?.to_degrees())
+}
 
 /// Halve a nonnegative diameter, including zero. A negative diameter or
 /// an unresolved sign fails before the radius enters a distance calculation.

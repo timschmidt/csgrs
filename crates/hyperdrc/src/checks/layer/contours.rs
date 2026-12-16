@@ -1,4 +1,4 @@
-//! Inspect each outline traversal independently under STRICT.
+//! Inspect each outline or copper traversal independently under STRICT.
 //! Authored lines precede fill regularization. Generated regions supply
 //! their native loops. Rigid placement preserves contacts and angles,
 //! so only proved markers need to move into the board frame.
@@ -10,7 +10,7 @@
 use super::push_unique_location;
 use super::sanity::subject;
 use super::width::{Tangent, tangents};
-use crate::checks::measurements::report_point;
+use crate::checks::measurements::{report_point, unsigned_angle_degrees};
 use crate::checks::{geometry_uncertainty_violation, review_layers};
 use crate::geometry::{Coord, LineString, MultiPolygon, SourceGridFacts};
 use crate::operations::failure;
@@ -102,13 +102,56 @@ pub fn board_outline_notch_readiness_with_grid(
     Screen::Corners.review(layer_name, outline)
 }
 
+/// Flag copper joins whose unsigned opening is positive and strictly
+/// below `max_angle_degrees`. The rays follow the reversed incoming
+/// tangent and the outgoing tangent. A smooth join opens by 180 degrees.
+/// This screen treats tips and recesses alike. It cannot predict etching
+/// or find corners internal to a single span.
+///
+/// Inspect each authored ring or native component boundary, including
+/// holes and the closing join. Repeated occurrences retain separate
+/// markers even when their report coordinates coincide. Only a proved
+/// hit needs a finite location. Display samples never supply tangents.
+///
+/// Report the first failed derivative, decision or marker per ring as
+/// geometry uncertainty alongside independent warnings. A failed source
+/// enumeration or shared work denial blocks the complete layer review.
+pub fn acid_trap_candidates(
+    copper_name: &str,
+    copper: &PcbRegion,
+    max_angle_degrees: &Scalar,
+) -> Vec<Violation> {
+    Screen::AcidTrap(max_angle_degrees).review(copper_name, copper)
+}
+
 /// Select the required evidence without evaluating the unrelated rule.
 #[derive(Clone, Copy)]
-enum Screen {
+enum Screen<'a> {
     /// All off-diagonal self contacts other than ordinary connections.
     Contacts,
     /// Reflex joins outside the open interval of turns from 60° to 120°.
     Corners,
+    /// Unsigned copper openings with an exclusive upper limit in degrees.
+    AcidTrap(
+        /// Borrow the configured threshold for every profile on the layer.
+        &'a Scalar,
+    ),
+}
+
+/// Choose the predicate for an entire ring. Only the outline test
+/// needs a signed area and a consistent traversal orientation.
+#[derive(Clone, Copy)]
+enum Join<'a> {
+    /// Decide a reflex turn relative to the ring orientation.
+    Reflex(
+        /// Sign of the ring's signed area, with zero rejected before traversal.
+        Ordering,
+    ),
+    /// Compare the two outward rays with a copper angle limit.
+    Opening(
+        /// Exclude equality when comparing an opening in degrees.
+        &'a Scalar,
+    ),
 }
 
 /// Group finite markers in discovery order while keeping the two
@@ -125,17 +168,51 @@ struct Markers<'a> {
     shallow: usize,
 }
 
-impl Screen {
+impl Screen<'_> {
+    /// Reuse the same traversal for source lines, placed contours and
+    /// generated line or circular boundaries. Copper needs no winding.
+    fn contour(self, markers: &mut Markers<'_>, contour: &Contour2) -> Measurement<()> {
+        match self {
+            Self::Contacts => markers.contacts(contour),
+            Self::Corners => markers.corners(
+                contour,
+                Join::Reflex(orientation(contour.signed_area().map_err(query_error)?)?),
+            ),
+            Self::AcidTrap(limit) => markers.corners(contour, Join::Opening(limit)),
+        }
+    }
+
+    /// Inspect joins of general native spans in their directed parameter
+    /// domains. A missing signed integral only blocks the reflex test.
+    fn boundary(
+        self,
+        markers: &mut Markers<'_>,
+        boundary: &CurveRegionBoundaryLoop2,
+    ) -> Measurement<()> {
+        match self {
+            Self::Contacts => markers.curve_contacts(boundary.curves()),
+            Self::Corners => markers.curve_corners(
+                boundary,
+                Join::Reflex(orientation(boundary.signed_area().map_err(query_error)?)?),
+            ),
+            Self::AcidTrap(limit) => markers.curve_corners(boundary, Join::Opening(limit)),
+        }
+    }
+
     /// Walk each source profile before union. Share the outer budget
     /// and retain local failures with their zero-based source indices.
-    fn review(self, name: &str, outline: &PcbRegion) -> Vec<Violation> {
+    fn review(self, name: &str, layer: &PcbRegion) -> Vec<Violation> {
         let (check, severity) = match self {
             Self::Contacts => ("board-outline-self-intersection-readiness", Severity::Error),
             Self::Corners => ("board-outline-notch-readiness", Severity::Warning),
+            Self::AcidTrap(_) => ("acid-trap-candidate", Severity::Warning),
         };
         review_layers(check, &[name], |findings| {
             let mut markers = Markers::default();
-            for (index, profile) in outline.native_profiles()?.into_iter().enumerate() {
+            for (index, profile) in layer.native_profiles()?.into_iter().enumerate() {
+                if hypersolve::work_budget::exhaustion().is_some() {
+                    break;
+                }
                 let mut record = |ring: Option<usize>, error| {
                     let row = geometry_uncertainty_violation(check, vec![name.into()], error);
                     let mut subjects = vec![subject("profile", index)];
@@ -148,10 +225,7 @@ impl Screen {
                     && let Some(contour) = polygon.source_contour()
                 {
                     markers.input = Some(polygon);
-                    let result = match self {
-                        Self::Contacts => markers.contacts(contour),
-                        Self::Corners => markers.corners(contour),
-                    };
+                    let result = self.contour(&mut markers, contour);
                     markers.input = None;
                     if let Err(error) = result {
                         record(Some(0), error);
@@ -165,9 +239,8 @@ impl Screen {
                     for (i, ring) in std::iter::once(outer).chain(holes).enumerate() {
                         let result = match self {
                             Self::Contacts => markers.line_contacts(ring),
-                            Self::Corners => {
-                                line_contour(ring).and_then(|contour| markers.corners(&contour))
-                            }
+                            Self::Corners | Self::AcidTrap(_) => line_contour(ring)
+                                .and_then(|contour| self.contour(&mut markers, &contour)),
                         };
                         if let Err(error) = result {
                             record(Some(i), error);
@@ -185,20 +258,14 @@ impl Screen {
                             .chain(view.hole_contours())
                             .enumerate()
                         {
-                            let result = match self {
-                                Self::Contacts => markers.contacts(contour),
-                                Self::Corners => markers.corners(contour),
-                            };
+                            let result = self.contour(&mut markers, contour);
                             if let Err(error) = result {
                                 record(Some(i), error);
                             }
                         }
                     } else {
                         for (i, boundary) in native.boundary_loops().iter().enumerate() {
-                            let result = match self {
-                                Self::Contacts => markers.curve_contacts(boundary.curves()),
-                                Self::Corners => markers.curve_corners(boundary),
-                            };
+                            let result = self.boundary(&mut markers, boundary);
                             if let Err(error) = result {
                                 record(Some(i), error);
                             }
@@ -215,6 +282,10 @@ impl Screen {
                     Self::Contacts => {
                         "board outline contains self-intersecting contour edges".to_owned()
                     }
+                    Self::AcidTrap(limit) => format!(
+                        "copper boundary angles below {max_angle_degrees:#.3} degrees",
+                        max_angle_degrees = limit.diagnostic_decimal(-256),
+                    ),
                     Self::Corners => format!(
                         "board outline contains reflex corners ({} sharp openings, {} shallow turns)",
                         markers.sharp, markers.shallow
@@ -243,13 +314,18 @@ fn query_error(error: impl std::fmt::Display) -> PcbGeometryUncertainty {
 impl Markers<'_> {
     /// Project a proved event once. Failed projection cannot erase other markers.
     fn point(&mut self, point: &Point2) -> Measurement<()> {
+        let location = self.location(point)?;
+        push_unique_location(&mut self.locations, location);
+        Ok(())
+    }
+
+    /// Apply any retained rigid placement before the single rounding step.
+    fn location(&self, point: &Point2) -> Measurement<[f64; 2]> {
         let coordinates = match self.input {
             Some(polygon) => polygon.outline_marker(point),
             None => [point.x().clone(), point.y().clone()],
         };
-        let location = report_point(&coordinates)?;
-        push_unique_location(&mut self.locations, location);
-        Ok(())
+        report_point(&coordinates)
     }
 
     /// Require coordinates only for the final report of a retained event.
@@ -377,36 +453,102 @@ impl Markers<'_> {
 
     /// Use oriented radii for arcs and chords for lines. Carry the
     /// incoming tangent across closure as well as ordinary joins.
-    fn corners(&mut self, contour: &Contour2) -> Measurement<()> {
-        let winding = orientation(contour.signed_area().map_err(query_error)?)?;
+    fn corners(&mut self, contour: &Contour2, rule: Join<'_>) -> Measurement<()> {
         let edges = contour.segments();
         let mut incoming = tangents(edges.last().ok_or_else(|| query_error("empty contour"))?).1;
-        for edge in edges {
+        self.joins(rule, edges, |markers, _, edge| {
             let (outgoing, end) = tangents(edge);
-            if self.corner(&incoming, &outgoing, winding)? {
-                self.point(edge.start())?;
+            let start = std::mem::replace(&mut incoming, end);
+            if markers.corner(&start, &outgoing, rule)? {
+                markers.corner_point(edge.start(), rule)?;
             }
-            incoming = end;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
-    /// Use the public directed parameter boundaries of retained curves.
-    /// Zero or unavailable first derivatives cannot certify a corner.
-    fn curve_corners(&mut self, boundary: &CurveRegionBoundaryLoop2) -> Measurement<()> {
-        let winding = orientation(boundary.signed_area().map_err(query_error)?)?;
+    /// Use the directed parameter boundaries of retained curves.
+    /// Require a represented endpoint only after proving a hit.
+    fn curve_corners(
+        &mut self,
+        boundary: &CurveRegionBoundaryLoop2,
+        rule: Join<'_>,
+    ) -> Measurement<()> {
         let curves = boundary.curves();
-        for (i, curve) in curves.iter().enumerate() {
+        self.joins(rule, curves, |markers, i, curve| {
             let previous = &curves[(i + curves.len() - 1) % curves.len()];
-            if self.corner(
-                &direction(previous, false)?,
-                &direction(curve, true)?,
-                winding,
-            )? {
-                self.selected(&curve.start())?;
+            if markers.corner(&direction(previous, false)?, &direction(curve, true)?, rule)? {
+                let point = curve.start();
+                markers.corner_point(
+                    point
+                        .coordinates()
+                        .ok_or_else(|| query_error("selected point lacks report coordinates"))?,
+                    rule,
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Preserve the first local failure for each copper ring and keep
+    /// testing independent vertices. Outline review stops at its first
+    /// refused join. Shared exhaustion always blocks the outer review.
+    fn joins<T>(
+        &mut self,
+        rule: Join<'_>,
+        edges: &[T],
+        mut visit: impl FnMut(&mut Self, usize, &T) -> Measurement<()>,
+    ) -> Measurement<()> {
+        let mut result = Ok(());
+        for (i, edge) in edges.iter().enumerate() {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
+            if let Err(error) = visit(self, i, edge) {
+                if matches!(rule, Join::Reflex(_)) {
+                    return Err(error);
+                }
+                if result.is_ok() {
+                    result = Err(error);
+                }
             }
         }
-        Ok(())
+        result
+    }
+
+    /// Group coincident outline markers but retain each copper occurrence.
+    fn corner_point(&mut self, point: &Point2, rule: Join<'_>) -> Measurement<()> {
+        match rule {
+            Join::Reflex(_) => self.point(point),
+            Join::Opening(_) => {
+                self.locations.push(self.location(point)?);
+                Ok(())
+            }
+        }
+    }
+
+    /// Reverse the incoming tangent to measure the unsigned opening.
+    /// Stationary derivatives have no direction. A genuine reversal
+    /// gives an opening of zero and fails the strict lower bound.
+    fn corner(&mut self, a: &Tangent, b: &Tangent, rule: Join<'_>) -> Measurement<bool> {
+        match rule {
+            Join::Reflex(winding) => self.reflex(a, b, winding),
+            Join::Opening(limit) => {
+                let incoming = (-&a.0, -&a.1);
+                let angle = unsigned_angle_degrees((&incoming.0, &incoming.1), (&b.0, &b.1))
+                    .map_err(query_error)?;
+                if try_compare(&angle, &Scalar::zero())?.is_eq() {
+                    for (x, y) in [a, b] {
+                        if try_compare(x, &Scalar::zero())?.is_eq()
+                            && try_compare(y, &Scalar::zero())?.is_eq()
+                        {
+                            return Err(query_error("stationary copper tangent"));
+                        }
+                    }
+                    return Ok(false);
+                }
+                Ok(try_compare(&angle, limit)?.is_lt())
+            }
+        }
     }
 
     /// For noncollinear tangents the cross product determines the turn
@@ -414,7 +556,7 @@ impl Markers<'_> {
     /// turns up to 60° or at least 120°. A negative dot selects the
     /// sharp opening. No normalization, square root or inverse cosine
     /// is needed. A collinear reversal has no unique reflex side.
-    fn corner(&mut self, a: &Tangent, b: &Tangent, winding: Ordering) -> Measurement<bool> {
+    fn reflex(&mut self, a: &Tangent, b: &Tangent, winding: Ordering) -> Measurement<bool> {
         let cross = Scalar::diff_of_products(&a.0, &b.1, &a.1, &b.0);
         let turn = try_compare(&cross, &Scalar::zero())?;
         if turn == winding {

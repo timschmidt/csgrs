@@ -47621,6 +47621,79 @@ Local evidence branch `rustdoc-board-grid-20261216` at
 The manifest digest is
 `4ec59fd927708a15e69c695d9efd93399806af607cbf7b1bd72c4de1685de81b`.
 
+## HyperDRC copper boundary angles (16 December 2026)
+
+Reviewed the rule deck, resolution macro, loader and tests in
+`crates/hyperdrc/src/config.rs`. Reviewed the contour checks and cases in
+`crates/hyperdrc/src/checks/layer/contours.rs` and
+`crates/hyperdrc/src/checks/layer/contour_regressions.rs`.
+Partial review of crates/hyperdrc/src/checks/layer.rs covers the old
+drawing predicate, public exports and its callers. Checked the angle
+paths in `crates/hyperdrc/src/checks/measurements.rs` and
+`crates/hyperdrc/src/checks/board/traces.rs`, selected comparisons
+in `crates/hyperdrc/src/scalar.rs`, option help in
+`crates/hyperdrc/src/cli.rs` and the relevant guidance in
+`crates/hyperdrc/src/checks/README.md`. Traced both angle checks
+through `crates/hyperdrc/src/app.rs`. Other application paths,
+assembly settings and policy consumers remain under review.
+
+### Evidence and decisions
+
+At `dbd11df55` the existing polygon angle test and five exact-math
+audits passed. Five added tests and the extended quadratic case failed
+alongside 22 passes. P6, P8, P9, P19, P30 and P35–P37 apply.
+
+- The old drawing walk could clear an undecided threshold and measured
+  chords on smooth curves. A 179-degree CLI screen emitted 128 markers
+  on a circle. A square translated to `1e20` produced uncertainty. Native
+  tangents now clear the circle and retain the four square occurrences,
+  including the two pairs with equal report coordinates.
+- Authored contours retain their traversal through rigid placement.
+  Generated components use native material and hole boundaries. The
+  unsigned angle uses the absolute determinant and dot product of
+  the outward rays. The board trace check shares this calculation but
+  supplies different rays. Neither screen distinguishes an etch defect
+  from intentional geometry. The copper screen only visits joins.
+- A collinear quadratic can admit a regular line representation.
+  A stationary derivative on a curved cubic produced uncertainty at the
+  first join while both other joins warned. Tests cover the closing
+  join, holes, repeated profiles, opposite drawings, an unprojectable
+  smooth disk, unresolved comparison under two ambient policies, shared
+  denial, source failure and retry. The last production use of the
+  Boolean strict-less comparison disappeared. Its remaining consumers
+  are tests.
+- The deck now documents exact scalar parsing, defaults, units,
+  precedence and policy resolution. An angle of `90.00000000000000001`
+  from JSON flagged four right angles. An exact override of 90 cleared
+  them. The five extended assembly process spellings now pass through
+  JSON deserialization as well as the existing resolution assertions.
+
+All-feature HyperDRC Rustdoc JSON counted 539/539 documented library
+items and 553/553 test-configuration items in these eight Rust files,
+excluding derived members. Expanded test documentation there moved from
+169/176 to 185/185. The crate-wide count moved from 1,635/2,120 to
+1,651/2,129. These counts measure documentation presence. They do not
+establish a complete audit.
+
+Passed workspace formatting, warning-denied HyperDRC Clippy on library
+and tests, all-feature public and private Rustdoc builds with warnings
+denied, seven public and eleven private page checks, three doctests,
+57 focused tests, 487 downstream tests with overlap and 154 integration
+tests across 18 targets. Five ordinary CLI results matched the previous
+ordered findings after accounting for the updated warning phrase.
+Two additional CLI inputs reproduced the circle and translated square
+corrections. See the
+[migration](../MIGRATIONS.md#hyperdrc-copper-boundary-angles-2026-12-16)
+and [completed probe](feature-tradeoffs.md#hyperdrc-copper-boundary-angles-16-december-2026).
+The owner waived the complete workflow suite. The timing sample excludes
+release builds, difficult derivatives and error paths.
+
+Local evidence branch `rustdoc-copper-angles-20261216` at
+`7208fd0005f651e13ac25b08869442ae5adfc683` retains
+`docs/evidence/2026-12-16-copper-angles` with 40 files and 161,648 bytes.
+The manifest digest is
+`40aa709779206e43e634fc1b59273736646145d4d164cac718cffba6a9e5b279`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47679,10 +47752,11 @@ under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
 unrecognized artwork. Continue the embedded board test review.
-Review the board point checks and distance references. Reproduce
-the skipped angle and limit failures in the separate layer polygon
-check. Check its use of finite report rings, including holes and curves,
-and distinguish drawing heuristics from native geometry decisions.
+Review the board point checks and distance references. Check the
+scope of same-layer ground queries and the effect of a failed neighbor
+on an otherwise decided search. Verify distinct centers and retry on
+power-via and edge-stitching fields. Follow assembly defaults from
+the three resolved base thresholds through explicit replacements.
 Review duplicate and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.
