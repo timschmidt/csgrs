@@ -563,11 +563,27 @@ orphaned-zone review buckets parsed anchors before exact zone-connectivity
 checks. Gold-finger spacing and drill-keepout checks use the shared copper
 spatial index before exact contact-pitch or keepout CSG checks, keeping sparse
 edge-connector fields bounded.
-Different-net spacing also uses that copper spatial index before exact
-offset/intersection review, avoiding all-pairs CSG on sparse routed fields.
-Layer-registration tolerance uses the same index across layers before exact
-registration-offset overlap review, keeping sparse stackups bounded without
-turning each layer pair into a full cross product.
+
+[Board clearance](board/clearance.rs) schedules copper using outward native
+bounds. Missing bounds keep candidates eligible, so dense or unbounded
+searches can still require every pair. Different-net spacing compares
+same-layer features on selected layers. At least one feature needs a net
+name. It comes first when the other feature is unassigned. Registration
+compares different layers regardless of net and orders markers by layer name.
+
+Panel clearance reviews artwork, supplied drills of either plating and
+non-plated board drills in separate groups. Each drill group uses its own
+union. A warning lists only layers with confirmed hits in that group.
+
+All three rules test material intersection first. For a nonnegative limit,
+containment counts as zero separation. With disjoint interiors the native
+boundary distance must be at most the limit. Each hit shows the connected
+intersection components strictly above the area cutoff in square millimeters.
+If none qualify, report both copper markers or just the copper marker for
+panel review. A negative limit permits only qualifying polygons. Local
+failures produce blocking diagnostics alongside independent findings.
+Shared work exhaustion replaces the entire review with a diagnostic.
+
 IPC-D-356 annotation, coverage, and drill-diameter checks use point/drill
 spatial indexes before exact tolerance matching so large electrical-test
 sidecars do not scan every parsed KiCad feature.
@@ -593,8 +609,7 @@ Solder and press-fit skip pads on the same known net. Mounting review
 excludes ground and chassis copper. It needs finite markers only for a
 boundary-only warning. The separate grounding and plating checks compare
 native anchor distances and keep each hole's diagnostics in board order.
-Panelization clearance uses a blocker/copper AABB broad phase before exact
-panel-feature intersection or boundary-distance review.
+
 Via-in-pad readiness uses the copper spatial index before same-net
 overlap checks. Teardrop readiness indexes the native regions of pads and
 vias. It compares the shorter segment envelope span with the width limit

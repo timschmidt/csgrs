@@ -15,6 +15,13 @@ use super::outline::{
     axis_aligned_outline_rect_with_grid, feature_bounds_inside_rect_margin_with_grid,
     feature_bounds_inside_rect_with_grid,
 };
+mod clearance;
+/// Review same-layer gaps between named copper and neighboring nets or unassigned features.
+pub use clearance::net_spacing;
+/// Compare copper against artwork, supplied drills and non-plated board holes.
+pub use clearance::panelization_clearance;
+/// Screen all layer pairs for copper within the registration tolerance.
+pub use clearance::registration_tolerance;
 mod connectivity;
 /// Review both differential sides for local same-layer ground.
 pub use connectivity::differential_pair_return_readiness;
@@ -67,7 +74,7 @@ pub use ipc::ipc356_drill_diameter;
 
 use super::spatial::CopperSpatialIndex;
 use super::{difference_for_check, intersection_for_check, offset_for_check};
-use crate::checks::drill::{drill_radius_with_clearance, drills_to_region};
+use crate::checks::drill::drill_radius_with_clearance;
 use crate::geometry::{
     MultiPolygon, Rect, SourceGridFacts, multipolygon_to_shapes_scalar, polygons_to_profile,
 };
@@ -1484,495 +1491,24 @@ fn looks_edge_intent_net(net: &str) -> bool {
     looks_gold_finger_net(net) || looks_chassis_net(net)
 }
 
-/// Review selected same-layer KiCad copper for different-net spacing.
-///
-/// For two named features, visit a pair once in board order and skip
-/// equal names. Screen an unassigned feature against each named neighbor,
-/// with the named feature first, regardless of input order. This is a
-/// conservative clearance rule. Unknown membership does not establish
-/// electrical isolation. Two unnamed features do not supply a net.
-/// The check tests intersection, then an
-/// inclusive boundary gap when no overlap shape survives the area filter.
-/// A failed required operation replaces this board's findings with one
-/// uncertainty.
-pub fn net_spacing(
-    board: &BoardModel,
-    clearance: &Scalar,
-    selected_layers: &[String],
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("different-net-spacing", &[&board.source], || {
-        let broad_phase_clearance = native_radius_upper(clearance);
-        let features = selected_copper_features(board, selected_layers);
-        let bounds = features
-            .iter()
-            .map(|feature| feature.region.conservative_bounds())
-            .collect::<Vec<_>>();
-        let feature_index = CopperSpatialIndex::new(&features, broad_phase_clearance);
-        let mut violations = Vec::new();
-        let mut candidate_pairs = 0_usize;
-        let mut exact_pairs = 0_usize;
-
-        for left_index in 0..features.len() {
-            let left = features[left_index];
-            if left.net.is_none() {
-                continue;
-            }
-            for right_index in feature_index.same_layer_near_feature(left, broad_phase_clearance) {
-                let right = features[right_index];
-                // Only named features can initiate a search. An earlier
-                // unnamed neighbor therefore has no reciprocal visit.
-                if right_index <= left_index && right.net.is_some() {
-                    continue;
-                }
-                candidate_pairs += 1;
-                if left.net == right.net {
-                    continue;
-                }
-                if bounds[left_index]
-                    .as_ref()
-                    .zip(bounds[right_index].as_ref())
-                    .is_some_and(|(left, right)| {
-                        !rects_within_clearance(left, right, broad_phase_clearance)
-                    })
-                {
-                    continue;
-                }
-                exact_pairs += 1;
-                if let Err(uncertainty) =
-                    collect_net_spacing_violation(left, right, clearance, min_area, &mut violations)
-                {
-                    return Ok(vec![*uncertainty]);
-                }
-            }
-        }
-
-        log::trace!(
-            "different-net spacing: source={} features={} buckets={} candidate_pairs={} exact_pairs={} clearance={clearance:.6} selected_layers={} violations={}",
-            board.source,
-            features.len(),
-            feature_index.bucket_count(),
-            candidate_pairs,
-            exact_pairs,
-            selected_layers.len(),
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Review a same-layer candidate surviving the envelope filter. Emit an
-/// error with overlap shapes above the area filter or, if none survive,
-/// with both markers for a closed boundary-gap match. Return a blocking
-/// finding if required geometry or projection fails.
-fn collect_net_spacing_violation(
-    left: &CopperFeature,
-    right: &CopperFeature,
-    clearance: &Scalar,
-    min_area: &Scalar,
-    violations: &mut Vec<Violation>,
-) -> Result<(), Box<Violation>> {
-    if !regiones_within_clearance(&left.region, &right.region, native_radius_upper(clearance)) {
-        return Ok(());
-    }
-
-    // Exact intersection handles overlapping copper directly. Separated
-    // features use the exact boundary-distance threshold below, which is
-    // equivalent to testing membership in a Minkowski clearance offset without
-    // materializing that offset region.
-    let overlap = intersection_for_check(
-        &left.region,
-        &right.region,
-        "different-net-spacing",
-        vec![left.layer.clone()],
-    )?;
-    let shapes = crate::checks::required_geometry_for_check(
-        multipolygon_to_shapes_scalar(
-            &overlap.try_to_multipolygon().map_err(|uncertainty| {
-                Box::new(crate::checks::geometry_uncertainty_violation(
-                    "different-net-spacing",
-                    vec![left.layer.clone()],
-                    uncertainty,
-                ))
-            })?,
-            min_area,
-        ),
-        "different-net-spacing",
-        vec![left.layer.clone()],
-    )?;
-    let locations = if shapes.is_empty()
-        && crate::checks::distance::region_boundaries_within(&left.region, &right.region, clearance)
-            .map_err(|uncertainty| {
-                Box::new(crate::checks::geometry_uncertainty_violation(
-                    "different-net-spacing",
-                    vec![left.layer.clone()],
-                    uncertainty,
-                ))
-            })? {
-        vec![
-            crate::checks::required_geometry_for_check(
-                left.try_location_f64(),
-                "different-net-spacing",
-                vec![left.layer.clone()],
-            )?,
-            crate::checks::required_geometry_for_check(
-                right.try_location_f64(),
-                "different-net-spacing",
-                vec![left.layer.clone()],
-            )?,
-        ]
-    } else {
-        Vec::new()
+/// Use the supplied binary64 clearance to expand the left region's box
+/// on each axis. Missing bounds retain the candidate. This test alone
+/// cannot certify native boundary separation.
+fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64) -> bool {
+    let Some(left_bounds) = left.conservative_bounds() else {
+        return true;
     };
-    if shapes.is_empty() && locations.is_empty() {
-        return Ok(());
-    }
-
-    violations.push(Violation::new(
-        "different-net-spacing",
-        Severity::Error,
-        vec![left.layer.clone()],
-        None,
-        shapes,
-        locations,
-        Some(format!(
-            "net {:?} is within {clearance} of net {:?}",
-            left.net, right.net
-        )),
-    ));
-    Ok(())
-}
-
-/// Compare both closed coordinate intervals after expanding the left box
-/// by a binary64 clearance. This filter uses ordinary floating arithmetic
-/// and cannot establish the native Euclidean distance.
-fn rects_within_clearance(left: &Rect<f64>, right: &Rect<f64>, clearance: f64) -> bool {
-    left.min().x - clearance <= right.max().x
-        && left.max().x + clearance >= right.min().x
-        && left.min().y - clearance <= right.max().y
-        && left.max().y + clearance >= right.min().y
-}
-
-/// Review cross-layer copper proximity under fabrication registration tolerance.
-///
-/// Review all copper layers. Order each candidate by layer name, then
-/// test intersection and, when no overlap shape survives the area filter,
-/// an inclusive boundary gap. As with [`net_spacing`], a required failure
-/// replaces the batch with one uncertainty.
-pub fn registration_tolerance(
-    board: &BoardModel,
-    tolerance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("layer-registration-tolerance", &[&board.source], || {
-        let broad_phase_tolerance = native_radius_upper(tolerance);
-        let features = selected_copper_features(board, &[]);
-        let bounds = features
-            .iter()
-            .map(|feature| feature.region.conservative_bounds())
-            .collect::<Vec<_>>();
-        let feature_index = CopperSpatialIndex::new(&features, broad_phase_tolerance);
-        let mut violations = Vec::new();
-        let layers = features
-            .iter()
-            .map(|feature| feature.layer.clone())
-            .collect::<BTreeSet<_>>();
-        let mut candidate_pairs = 0_usize;
-        let mut exact_pairs = 0_usize;
-
-        for left_index in 0..features.len() {
-            let left = features[left_index];
-            for right_index in feature_index.all_layers_near_feature(left, broad_phase_tolerance) {
-                if right_index <= left_index {
-                    continue;
-                }
-                let right = features[right_index];
-                if left.layer == right.layer {
-                    continue;
-                }
-                candidate_pairs += 1;
-                if bounds[left_index]
-                    .as_ref()
-                    .zip(bounds[right_index].as_ref())
-                    .is_some_and(|(left, right)| {
-                        !rects_within_clearance(left, right, broad_phase_tolerance)
-                    })
-                {
-                    continue;
-                }
-                exact_pairs += 1;
-                let (first, second) = if left.layer <= right.layer {
-                    (left, right)
-                } else {
-                    (right, left)
-                };
-                let first_layer = first.layer.clone();
-                let second_layer = second.layer.clone();
-                if let Err(uncertainty) = collect_registration_tolerance_violation(
-                    first,
-                    second,
-                    &first_layer,
-                    &second_layer,
-                    tolerance,
-                    min_area,
-                    &mut violations,
-                ) {
-                    return Ok(vec![*uncertainty]);
-                }
-            }
-        }
-
-        log::trace!(
-            "registration tolerance: source={} features={} layers={} buckets={} candidate_pairs={} exact_pairs={} tolerance={tolerance:.6} violations={}",
-            board.source,
-            features.len(),
-            layers.len(),
-            feature_index.bucket_count(),
-            candidate_pairs,
-            exact_pairs,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Review a cross-layer candidate in the caller's layer order. Prefer
-/// area-filtered overlap shapes. With none, warn on a boundary gap at most
-/// the tolerance and include both markers. Return a blocking finding on
-/// required geometry or marker failure.
-fn collect_registration_tolerance_violation(
-    left: &CopperFeature,
-    right: &CopperFeature,
-    left_layer: &str,
-    right_layer: &str,
-    tolerance: &Scalar,
-    min_area: &Scalar,
-    violations: &mut Vec<Violation>,
-) -> Result<(), Box<Violation>> {
-    if !regiones_within_clearance(&left.region, &right.region, native_radius_upper(tolerance)) {
-        return Ok(());
-    }
-
-    // Treat registration tolerance as a feature-level proximity query rather
-    // than a whole-layer boolean operation. Exact intersection handles
-    // overlaps; the exact boundary-distance predicate handles separated
-    // features without materializing a Minkowski offset.
-    let overlap = intersection_for_check(
-        &left.region,
-        &right.region,
-        "layer-registration-tolerance",
-        vec![left_layer.to_string(), right_layer.to_string()],
-    )?;
-    let shapes = crate::checks::required_geometry_for_check(
-        multipolygon_to_shapes_scalar(
-            &overlap.try_to_multipolygon().map_err(|uncertainty| {
-                Box::new(crate::checks::geometry_uncertainty_violation(
-                    "layer-registration-tolerance",
-                    vec![left_layer.to_owned(), right_layer.to_owned()],
-                    uncertainty,
-                ))
-            })?,
-            min_area,
-        ),
-        "layer-registration-tolerance",
-        vec![left_layer.to_owned(), right_layer.to_owned()],
-    )?;
-    let locations = if shapes.is_empty()
-        && crate::checks::distance::region_boundaries_within(&left.region, &right.region, tolerance)
-            .map_err(|uncertainty| {
-                Box::new(crate::checks::geometry_uncertainty_violation(
-                    "layer-registration-tolerance",
-                    vec![left_layer.to_owned(), right_layer.to_owned()],
-                    uncertainty,
-                ))
-            })? {
-        vec![
-            crate::checks::required_geometry_for_check(
-                left.try_location_f64(),
-                "layer-registration-tolerance",
-                vec![left_layer.to_owned(), right_layer.to_owned()],
-            )?,
-            crate::checks::required_geometry_for_check(
-                right.try_location_f64(),
-                "layer-registration-tolerance",
-                vec![left_layer.to_owned(), right_layer.to_owned()],
-            )?,
-        ]
-    } else {
-        Vec::new()
+    let Some(right_bounds) = right.conservative_bounds() else {
+        return true;
     };
-    if shapes.is_empty() && locations.is_empty() {
-        return Ok(());
-    }
 
-    violations.push(Violation::new(
-        "layer-registration-tolerance",
-        Severity::Warning,
-        vec![left_layer.to_string(), right_layer.to_string()],
-        None,
-        shapes,
-        locations,
-        Some(format!(
-            "features on paired layers are within registration tolerance {tolerance}"
-        )),
-    ));
-    Ok(())
-}
-
-/// Run the `panelization_clearance` design-readiness check or report helper.
-///
-/// Panel tabs, V-scores, route graphics, and stamp-hole drills are treated as
-/// blocker geometry. Copper/blocker pairs first pass an AABB broad phase; exact intersection
-/// and boundary-distance checks still decide every reported clearance finding.
-pub fn panelization_clearance(
-    board: &BoardModel,
-    extra_drills: &[DrillFeature],
-    clearance: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("panelization-clearance", &[&board.source], || {
-        let broad_phase_clearance = native_radius_upper(clearance);
-        let mut blockers = Vec::new();
-
-        if let Some(panel_features) = &board.panel_features {
-            blockers.push(panel_features.clone());
-        }
-
-        if !extra_drills.is_empty() {
-            match drills_to_region(
-                extra_drills,
-                "Excellon panel drills",
-                "panelization-clearance",
-            ) {
-                Ok(drills) => blockers.push(drills),
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            }
-        }
-
-        let npth = board
-            .drills
-            .iter()
-            .filter(|drill| !drill.plated)
-            .cloned()
-            .collect::<Vec<_>>();
-        if !npth.is_empty() {
-            match drills_to_region(&npth, "KiCad NPTH panel drills", "panelization-clearance") {
-                Ok(drills) => blockers.push(drills),
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
-            }
-        }
-
-        let bounded_copper = board
-            .copper
-            .iter()
-            .map(|copper| (copper, copper.region.conservative_bounds()))
-            .collect::<Vec<_>>();
-        let mut violations = Vec::new();
-        let blocker_count = blockers.len();
-        let mut blocker_polygon_count = 0_usize;
-        let mut candidate_pairs = 0_usize;
-        let mut exact_intersections = 0_usize;
-        let mut fallback_hits = 0_usize;
-        for blocker in blockers {
-            let mut shapes = Vec::new();
-            let mut fallback_hit = false;
-            let mut locations = Vec::new();
-            let mut layers = BTreeSet::new();
-
-            for blocker_polygon in blocker.try_to_multipolygon()?.0 {
-                blocker_polygon_count += 1;
-                let blocker_piece =
-                    PcbRegion::new_shared(blocker_polygon.shared_exact_region(), None);
-                let blocker_geometry = MultiPolygon(vec![blocker_polygon]);
-                let Some(blocker_bounds) = blocker_geometry.bounding_rect() else {
-                    continue;
-                };
-
-                for (copper, copper_bounds) in &bounded_copper {
-                    if copper_bounds.as_ref().is_some_and(|copper_bounds| {
-                        !rects_within_clearance(
-                            &blocker_bounds,
-                            copper_bounds,
-                            broad_phase_clearance,
-                        )
-                    }) {
-                        continue;
-                    }
-
-                    candidate_pairs += 1;
-                    // Panel features can be long routed tabs or score lines.
-                    // Offsetting the entire panel region is unnecessarily expensive
-                    // on dense boards, so use exact feature intersections plus the
-                    // same boundary distance predicate the offset fallback used to
-                    // represent copper inside the requested keepout band.
-                    exact_intersections += 1;
-                    let overlap = match intersection_for_check(
-                        &blocker_piece,
-                        &copper.region,
-                        "panelization-clearance",
-                        vec![copper.layer.clone()],
-                    ) {
-                        Ok(overlap) => overlap,
-                        Err(uncertainty) => return Ok(vec![*uncertainty]),
-                    };
-                    let feature_shapes =
-                        multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                    if feature_shapes.is_empty()
-                        && (crate::checks::boundaries_within_for_check(
-                            &blocker_piece,
-                            &copper.region,
-                            clearance,
-                            "panelization-clearance",
-                            &[&copper.layer],
-                            &mut violations,
-                        ) == Some(true))
-                    {
-                        fallback_hit = true;
-                        fallback_hits += 1;
-                        locations.push(copper.try_location_f64()?);
-                    }
-                    shapes.extend(feature_shapes);
-                    layers.insert(copper.layer.clone());
-                }
-            }
-
-            if shapes.is_empty() && !fallback_hit {
-                continue;
-            }
-
-            violations.push(Violation::new(
-                "panelization-clearance",
-                Severity::Warning,
-                if layers.is_empty() {
-                    vec!["KiCad copper".to_string()]
-                } else {
-                    layers.into_iter().collect()
-                },
-                None,
-                shapes,
-                locations,
-                Some(format!(
-                    "copper is within panel feature clearance {clearance}"
-                )),
-            ));
-        }
-
-        log::trace!(
-            "panelization clearance: source={} blockers={} blocker_polygons={} bounded_copper={} candidate_pairs={} exact_intersections={} fallback_hits={} clearance={clearance:.6} min_area={min_area:.9} violations={}",
-            board.source,
-            blocker_count,
-            blocker_polygon_count,
-            bounded_copper.len(),
-            candidate_pairs,
-            exact_intersections,
-            fallback_hits,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
+    // Axis-aligned bounding boxes are used only as a broad-phase rejection
+    // before exact polygon predicates: cheap conservative culling first, exact
+    // distance or intersection only for surviving candidates.
+    left_bounds.min().x - clearance <= right_bounds.max().x
+        && left_bounds.max().x + clearance >= right_bounds.min().x
+        && left_bounds.min().y - clearance <= right_bounds.max().y
+        && left_bounds.max().y + clearance >= right_bounds.min().y
 }
 
 /// Test scheduled copper for a filled intersection or a closed boundary
@@ -2018,26 +1554,6 @@ pub(super) fn selected_copper_features<'a>(
         .iter()
         .filter(|feature| selected_layers.is_empty() || selected_layers.contains(&feature.layer))
         .collect()
-}
-
-/// Use the supplied binary64 clearance to expand the left region's box
-/// on each axis. Missing bounds retain the candidate. This test alone
-/// cannot certify native boundary separation.
-fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64) -> bool {
-    let Some(left_bounds) = left.conservative_bounds() else {
-        return true;
-    };
-    let Some(right_bounds) = right.conservative_bounds() else {
-        return true;
-    };
-
-    // Axis-aligned bounding boxes are used only as a broad-phase rejection
-    // before exact polygon predicates: cheap conservative culling first, exact
-    // distance or intersection only for surviving candidates.
-    left_bounds.min().x - clearance <= right_bounds.max().x
-        && left_bounds.max().x + clearance >= right_bounds.min().x
-        && left_bounds.min().y - clearance <= right_bounds.max().y
-        && left_bounds.max().y + clearance >= right_bounds.min().y
 }
 
 /// Midpoint of the combined binary64 bounding box for a junction marker.
@@ -2970,6 +2486,354 @@ mod tests {
         );
     }
 
+    /// Build three isolated unit-gap pairs. Move each right member to
+    /// back copper for registration review, retaining the same coordinates.
+    fn clearance_pairs(cross_layer: bool) -> BoardModel {
+        let layer = if cross_layer { "B.Cu" } else { "F.Cu" };
+        board_with_copper(
+            [0., 10., 20.]
+                .into_iter()
+                .flat_map(|x| {
+                    [
+                        copper_rect("A", CopperKind::Pad, "F.Cu", x, 0., x + 1., 1.),
+                        copper_rect("B", CopperKind::Pad, layer, x + 2., 0., x + 3., 1.),
+                    ]
+                })
+                .collect(),
+        )
+    }
+
+    /// Exercise the same separation contract on one layer or across two layers.
+    fn review_clearance(
+        board: &BoardModel,
+        cross_layer: bool,
+        limit: &crate::Scalar,
+        area: &crate::Scalar,
+    ) -> Vec<crate::Violation> {
+        if cross_layer {
+            registration_tolerance(board, limit, area)
+        } else {
+            net_spacing(board, limit, &[], area)
+        }
+    }
+
+    /// The gap and area comparisons must be decided even inside a preview.
+    #[test]
+    fn board_clearance_requires_decided_limit_and_area() {
+        let limit =
+            crate::Scalar::one() + crate::test_support::terminal_zero(crate::Scalar::zero());
+        assert_eq!(crate::scalar::compare(&crate::Scalar::one(), &limit), None);
+        let verify = || {
+            for cross in [false, true] {
+                let mut board = clearance_pairs(cross);
+                board.copper.truncate(2);
+                let gap = review_clearance(&board, cross, &limit, &0.into());
+                board.copper[1].region = board.copper[0].region.clone();
+                let area = review_clearance(&board, cross, &0.into(), &limit);
+                for rows in [gap, area] {
+                    assert_eq!(rows.len(), 1, "{rows:?}");
+                    assert_eq!(rows[0].check, "geometry-uncertainty");
+                    assert!(rows[0].locations.is_empty() && rows[0].polygons.is_empty());
+                }
+            }
+        };
+        verify();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+            .unwrap()
+            .evaluate(verify);
+    }
+
+    /// An island inside a hole is separated by the gap to its inner ring.
+    /// Retain exact limits on either side of binary64 range and resolution.
+    #[test]
+    fn board_clearance_respects_holes_and_exact_limits() {
+        for cross in [false, true] {
+            let mut board = clearance_pairs(cross);
+            board.copper.truncate(2);
+            board.copper[0].region = region(vec![Polygon::new(
+                square(0., -2., 5., 3.).exterior().clone(),
+                vec![reversed_square(1., -1., 4., 2.).exterior().clone()],
+            )]);
+            let hits =
+                |value| review_clearance(&board, cross, &crate::scalar::scalar(value), &0.into());
+            assert!(hits("0.999999999999999999999").is_empty());
+            for limit in ["1", "1e400"] {
+                let rows = hits(limit);
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                assert!(rows[0].polygons.is_empty());
+                assert_eq!(rows[0].locations.len(), 2);
+            }
+            board.copper[0].region = region(Vec::new());
+            assert!(
+                review_clearance(&board, cross, &crate::scalar::scalar("1e400"), &0.into())
+                    .is_empty()
+            );
+        }
+    }
+
+    /// A negative limit disables marker fallback but preserves area reports.
+    /// Unrepresentable rings only block pairs that actually need a polygon.
+    #[test]
+    fn board_clearance_projects_only_required_geometry() {
+        for cross in [false, true] {
+            let mut board = clearance_pairs(cross);
+            board.copper.truncate(2);
+            board.copper[1].region = board.copper[0].region.clone();
+            assert!(review_clearance(&board, cross, &(-1).into(), &1.into()).is_empty());
+            let rows = review_clearance(&board, cross, &(-1).into(), &0.into());
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].polygons.len(), 1);
+
+            let remote = crate::geometry::rectangle_region(
+                &[crate::scalar::scalar("1e400"), 0.into()],
+                &[1.into(), 1.into()],
+                &0.into(),
+            )
+            .unwrap();
+            for feature in &mut board.copper {
+                feature.region = PcbRegion::new(remote.clone(), None);
+            }
+            let rows = review_clearance(&board, cross, &0.into(), &0.into());
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].check, "geometry-uncertainty");
+            let rows = review_clearance(&board, cross, &0.into(), &1.into());
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].locations.len(), 2);
+            assert!(rows[0].polygons.is_empty());
+        }
+    }
+
+    /// Exhaustion suppresses all three warm reports. A new budget restores
+    /// the same ordered findings, including the panel's single source marker.
+    #[test]
+    fn board_clearance_denial_and_retry() {
+        let mut front = clearance_pairs(false);
+        front.panel_features = Some(region(vec![square(-2., 0., -1., 1.)]));
+        let back = clearance_pairs(true);
+        let review = || {
+            [
+                net_spacing(&front, &1.into(), &[], &0.into()),
+                registration_tolerance(&back, &1.into(), &0.into()),
+                panelization_clearance(&front, &[], &1.into(), &0.into()),
+            ]
+        };
+        let expected = review();
+        assert_eq!(expected.each_ref().map(Vec::len), [3, 3, 1]);
+        for (rows, count) in expected.iter().zip([2, 2, 1]) {
+            assert!(rows.iter().all(|row| row.locations.len() == count));
+        }
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                for rows in review() {
+                    assert_eq!(rows.len(), 1, "{rows:?}");
+                    assert_eq!(rows[0].check, "geometry-uncertainty");
+                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                }
+            },
+        );
+        assert!(denied.result.is_err());
+        assert_eq!(
+            serde_json::to_value(review()).unwrap(),
+            serde_json::to_value(expected).unwrap()
+        );
+    }
+
+    /// One failed projection cannot replace the neighboring pair results.
+    /// Registration markers follow layer order, unlike same-layer board order.
+    #[test]
+    fn board_clearance_preserves_independent_pairs() {
+        for cross in [false, true] {
+            let mut board = clearance_pairs(cross);
+            board.copper[3].location[0] = crate::scalar::scalar("1e400");
+            let rows = review_clearance(&board, cross, &1.into(), &0.into());
+            assert_eq!(rows.len(), 3, "{rows:?}");
+            let (check, severity, layers) = if cross {
+                (
+                    "layer-registration-tolerance",
+                    crate::Severity::Warning,
+                    vec!["B.Cu", "F.Cu"],
+                )
+            } else {
+                (
+                    "different-net-spacing",
+                    crate::Severity::Error,
+                    vec!["F.Cu"],
+                )
+            };
+            assert_eq!(rows[1].check, "geometry-uncertainty");
+            assert_eq!(rows[1].layers, layers);
+            assert!(rows[1].locations.is_empty());
+            for (i, x) in [(0, 0.), (2, 20.)] {
+                let mut locations = [[x + 0.5, 0.5], [x + 2.5, 0.5]];
+                if cross {
+                    locations.reverse();
+                }
+                assert_eq!(rows[i].check, check);
+                assert_eq!(rows[i].severity, severity);
+                assert_eq!(rows[i].layers, layers);
+                assert_eq!(rows[i].locations, locations);
+            }
+        }
+    }
+
+    /// A strictly contained pad has zero material separation even though
+    /// its boundary is one unit from the enclosing copper. The strict area
+    /// gate chooses between polygon and anchor evidence at equality.
+    #[test]
+    fn board_clearance_keeps_filtered_containment() {
+        for cross in [false, true] {
+            let mut board = board_with_copper(vec![
+                copper_rect("A", CopperKind::Zone, "F.Cu", 0., 0., 4., 4.),
+                copper_rect(
+                    "B",
+                    CopperKind::Pad,
+                    if cross { "B.Cu" } else { "F.Cu" },
+                    1.,
+                    1.,
+                    2.,
+                    2.,
+                ),
+            ]);
+            let rows = review_clearance(&board, cross, &0.into(), &1.into());
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert!(rows[0].polygons.is_empty());
+            let mut locations = [[2., 2.], [1.5, 1.5]];
+            if cross {
+                locations.reverse();
+            }
+            assert_eq!(rows[0].locations, locations);
+            board.copper[0].location[0] = crate::scalar::scalar("1e400");
+            let rows = review_clearance(&board, cross, &0.into(), &0.into());
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].locations.is_empty());
+            assert_eq!(rows[0].polygons.len(), 1);
+            assert_eq!(rows[0].polygons[0].area, 1.);
+        }
+    }
+
+    /// A candidate inside the expanded box but more than one unit
+    /// away diagonally does not contribute a layer to a panel finding.
+    #[test]
+    fn panelization_clearance_reports_only_hit_layers() {
+        let mut board = board_with_copper(vec![
+            copper_rect("A", CopperKind::Pad, "F.Cu", 2., 0., 3., 1.),
+            copper_rect("B", CopperKind::Pad, "B.Cu", 1.75, 1.75, 2.75, 2.75),
+        ]);
+        board.panel_features = Some(region(vec![square(0., 0., 1., 1.)]));
+        let rows = panelization_clearance(&board, &[], &1.into(), &0.into());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].check, "panelization-clearance");
+        assert_eq!(rows[0].layers, ["F.Cu"]);
+        assert_eq!(rows[0].locations, [[2.5, 0.5]]);
+    }
+
+    /// A pad inside a panel feature remains a hit at the area cutoff.
+    /// Only its copper anchor is required for the marker.
+    #[test]
+    fn panelization_clearance_keeps_filtered_containment() {
+        let mut board = board_with_copper(vec![copper_rect(
+            "A",
+            CopperKind::Pad,
+            "F.Cu",
+            1.,
+            1.,
+            2.,
+            2.,
+        )]);
+        board.panel_features = Some(region(vec![square(0., 0., 4., 4.)]));
+        let rows = panelization_clearance(&board, &[], &0.into(), &1.into());
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].check, "panelization-clearance");
+        assert!(rows[0].polygons.is_empty());
+        assert_eq!(rows[0].locations, [[1.5, 1.5]]);
+    }
+
+    /// Do not require a binary64 drawing of a remote exact panel blocker
+    /// just to prove that it cannot affect the board.
+    #[test]
+    fn panelization_clearance_needs_no_remote_drawing() {
+        let mut board = board_with_copper(vec![copper_rect(
+            "A",
+            CopperKind::Pad,
+            "F.Cu",
+            0.,
+            0.,
+            1.,
+            1.,
+        )]);
+        let remote = crate::geometry::rectangle_region(
+            &[crate::scalar::scalar("1e400"), 0.into()],
+            &[1.into(), 1.into()],
+            &0.into(),
+        )
+        .unwrap();
+        board.panel_features = Some(PcbRegion::new(remote, None));
+        assert!(
+            board
+                .panel_features
+                .as_ref()
+                .unwrap()
+                .try_to_multipolygon()
+                .is_err()
+        );
+        let rows = panelization_clearance(&board, &[], &1.into(), &0.into());
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    /// Refusing one hole union must not erase the separate artwork
+    /// and non-plated hole groups, even on the same copper layer.
+    #[test]
+    fn panelization_clearance_keeps_independent_sources() {
+        let mut board = board_with_copper(vec![copper_rect(
+            "A",
+            CopperKind::Pad,
+            "F.Cu",
+            0.,
+            0.,
+            1.,
+            1.,
+        )]);
+        board.panel_features = Some(region(vec![square(-2., 0., -1., 1.)]));
+        let mut hole = DrillFeature {
+            location: [3.into(), 0.into()],
+            diameter: 2.into(),
+            net: None,
+            plated: false,
+        };
+        board.drills.push(hole.clone());
+        hole.diameter = (-1).into();
+        let rows = panelization_clearance(&board, &[hole], &1.into(), &0.into());
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[1].check, "geometry-uncertainty");
+        assert_eq!(rows[1].layers, ["Excellon panel drills"]);
+        for i in [0, 2] {
+            assert_eq!(rows[i].check, "panelization-clearance");
+            assert_eq!(rows[i].locations, [[0.5, 0.5]]);
+        }
+    }
+
+    /// No panel report may borrow the missing anchor of another feature.
+    /// Keep proved hits in the group with a separate blocking diagnostic.
+    #[test]
+    fn panelization_clearance_keeps_other_markers() {
+        let mut board = board_with_copper(vec![
+            copper_rect("A", CopperKind::Pad, "F.Cu", 2., 0., 3., 1.),
+            copper_rect("B", CopperKind::Pad, "B.Cu", -2., 0., -1., 1.),
+        ]);
+        board.copper[0].location[0] = crate::scalar::scalar("1e400");
+        board.panel_features = Some(region(vec![square(0., 0., 1., 1.)]));
+        let rows = panelization_clearance(&board, &[], &1.into(), &0.into());
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].check, "geometry-uncertainty");
+        assert_eq!(rows[0].layers, ["F.Cu"]);
+        assert_eq!(rows[1].check, "panelization-clearance");
+        assert_eq!(rows[1].layers, ["B.Cu"]);
+        assert_eq!(rows[1].locations, [[-1.5, 0.5]]);
+    }
+
     /// Include a named-to-unassigned unit gap once at equality in either
     /// order. The named anchor comes first even when its source comes last.
     #[test]
@@ -3018,6 +2882,7 @@ mod tests {
         );
     }
 
+    /// Flag the two adjacent gaps along a pad and two vias at 0.28 mm pitch.
     #[test]
     fn net_spacing_covers_pad_via_and_via_spacing() {
         let selected_layers = vec!["F.Cu".to_string()];
@@ -3042,6 +2907,7 @@ mod tests {
         assert_eq!(violations.len(), 2);
     }
 
+    /// Retain a single overlapping pair in the timed sparse pad review.
     #[test]
     fn net_spacing_culls_large_sparse_feature_sets() {
         let mut copper = Vec::new();
@@ -3069,6 +2935,7 @@ mod tests {
         );
     }
 
+    /// Report a ground via wholly within its ground pad.
     #[test]
     fn via_in_pad_readiness_reports_same_net_overlap() {
         let board = BoardModel {
@@ -3088,6 +2955,7 @@ mod tests {
         assert_eq!(violations[0].check, "via-in-pad-readiness");
     }
 
+    /// Ignore a distant ground via and a coincident signal via at a ground pad.
     #[test]
     fn via_in_pad_readiness_allows_distant_or_different_net_vias() {
         let board = BoardModel {
@@ -3105,6 +2973,7 @@ mod tests {
         assert!(via_in_pad_readiness(&board, &[], &crate::scalar::scalar("1.0e-9")).is_empty());
     }
 
+    /// Review the back copper overlap only when that layer is selected.
     #[test]
     fn via_in_pad_readiness_respects_selected_layers() {
         let board = BoardModel {
@@ -3137,6 +3006,7 @@ mod tests {
         );
     }
 
+    /// Keep the one same-net overlap within the time limit amid 2,000 remote pads.
     #[test]
     fn via_in_pad_readiness_culls_sparse_pad_fields() {
         let mut copper = (0..2_000)
@@ -8217,6 +8087,7 @@ mod tests {
         );
     }
 
+    /// Exercise trace gaps to another trace, an end pad and a nearby via.
     #[test]
     fn net_spacing_distance_fallback_covers_trace_clearances() {
         assert_eq!(
@@ -8262,6 +8133,7 @@ mod tests {
         );
     }
 
+    /// Clear parallel traces separated by twice the 0.10 mm limit.
     #[test]
     fn net_spacing_allows_trace_clearances_above_threshold() {
         let board = board_with_copper(vec![
@@ -8280,6 +8152,7 @@ mod tests {
         );
     }
 
+    /// Isolate one overlap among two thousand remote nets within the time limit.
     #[test]
     fn net_spacing_culls_sparse_different_net_fields() {
         let mut copper = (0..2_000)
@@ -8307,7 +8180,7 @@ mod tests {
         assert_eq!(violations[0].check, "different-net-spacing");
         assert!(
             started.elapsed() < std::time::Duration::from_secs(2),
-            "different-net spacing should use the copper spatial index before exact offsets"
+            "different-net spacing should use native envelopes before exact pair checks"
         );
     }
 
@@ -9180,6 +9053,7 @@ mod tests {
         assert_eq!(violations[0].check, "drill-spacing");
     }
 
+    /// Report artwork and supplied drills separately while excluding a distant board hole.
     #[test]
     fn panelization_clearance_flags_copper_near_panel_features_and_stamp_holes() {
         let board = BoardModel {
@@ -9222,6 +9096,7 @@ mod tests {
         assert_eq!(violations.len(), 2);
     }
 
+    /// Group the tab route and score in a single artwork warning.
     #[test]
     fn panelization_clearance_flags_copper_near_tab_route_and_v_score() {
         let board = BoardModel {
@@ -9258,6 +9133,7 @@ mod tests {
         );
     }
 
+    /// Review supplied drills even on a board with no panel artwork.
     #[test]
     fn panelization_clearance_checks_sidecar_drills_without_panel_features() {
         let board = BoardModel {
@@ -9292,6 +9168,7 @@ mod tests {
         );
     }
 
+    /// Retain the near copper among 800 remote features within the time limit.
     #[test]
     fn panelization_clearance_culls_large_sparse_copper_fields() {
         let mut copper = Vec::new();
@@ -9332,6 +9209,7 @@ mod tests {
         );
     }
 
+    /// Copper alone supplies no panel obstruction.
     #[test]
     fn panelization_clearance_with_no_panel_blockers_is_noop() {
         let board = BoardModel {
@@ -9351,6 +9229,7 @@ mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Keep the group label and both separated holes regardless of plating.
     #[test]
     fn drills_to_region_preserves_metadata() {
         let holes = vec![
@@ -9384,6 +9263,7 @@ mod tests {
         assert_eq!(region.try_to_multipolygon().unwrap().0.len(), 2);
     }
 
+    /// Order the overlapping back and front layers and exclude remote inner copper.
     #[test]
     fn registration_tolerance_flags_close_features_on_different_layers() {
         let board = BoardModel {
@@ -9408,6 +9288,7 @@ mod tests {
         assert_eq!(violations[0].layers, vec!["B.Cu", "F.Cu"]);
     }
 
+    /// Find the added bottom neighbor among two sparse fields of 400 features.
     #[test]
     fn registration_tolerance_culls_large_sparse_layer_sets() {
         let mut copper = Vec::new();

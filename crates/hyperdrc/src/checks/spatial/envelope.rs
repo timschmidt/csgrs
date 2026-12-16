@@ -73,15 +73,23 @@ impl EnvelopeSpatialIndex {
         self.near_enclosure(self.bounds[index], radius)
     }
 
-    /// Query every source once at the same outward radius. Omit only
-    /// the source itself and proved axis gaps. Emit neighbors in source
-    /// order and retain different profiles with identical boxes.
-    pub(super) fn neighborhoods(&self, radius: f64) -> impl Iterator<Item = (usize, Vec<usize>)> {
-        self.bounds.iter().enumerate().map(move |(i, &bounds)| {
-            let mut nearby = self.near_enclosure_by_axis(bounds, radius);
-            nearby.retain(|&j| i != j);
-            (i, nearby)
-        })
+    /// Query only the selected sources, in order. Apply the filter before
+    /// searching the grid. Every other entry remains a possible neighbor,
+    /// including skipped sources, unknown bounds and coincident profiles.
+    pub(super) fn neighborhoods(
+        &self,
+        radius: f64,
+        select: impl Fn(usize) -> bool,
+    ) -> impl Iterator<Item = (usize, Vec<usize>)> {
+        self.bounds
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| select(*i))
+            .map(move |(i, &bounds)| {
+                let mut nearby = self.near_enclosure_by_axis(bounds, radius);
+                nearby.retain(|&j| i != j);
+                (i, nearby)
+            })
     }
 
     /// Keep only later entries whose closed boxes may be within the

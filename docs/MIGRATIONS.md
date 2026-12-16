@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC board clearance (2026-12-16)
+
+The public paths, signatures and rule identifiers remain stable. Review
+baselines and waivers for `different-net-spacing`,
+`layer-registration-tolerance` and `panelization-clearance`.
+
+- A contained feature has zero material clearance. For nonnegative
+  limits a strict area cutoff can now leave a marker finding even
+  when all overlap polygons are filtered out. The cutoff is applied
+  to native component area before report projection.
+- A panel warning lists layers with reportable hits. Layers that only
+  passed the spatial filter drop out. A supplied drill participates
+  regardless of plating. Only non-plated board drills participate.
+- Local uncertainty can now accompany independent findings from the
+  same review. Treat the uncertainty as blocking even if other pairs
+  have complete reports. Shared exhaustion still rejects the review.
+
 ## HyperDRC board pairs and net layers (2026-12-16)
 
 Public paths, check names and the inferred suffix grammar remain stable.

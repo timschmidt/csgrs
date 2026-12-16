@@ -47431,6 +47431,63 @@ Local evidence branch `rustdoc-board-pairs-20261216` at
 `0768d6228610f9862075eb5ab75ef269f2e5acdf4c9437ee4321bf5732717324`). It includes both failure patches, the final code patch,
 commands, probes, CLI outputs and logs.
 
+## HyperDRC board clearance (16 December 2026)
+
+Reviewed all of `crates/hyperdrc/src/checks/board/clearance.rs`.
+Partial review of crates/hyperdrc/src/checks/board.rs covered the previous
+three clearance rules, their candidate and contact helpers, public exports,
+clearance fixtures, via-in-pad tests and drill union metadata test. Reviewed
+the changed search paths in `crates/hyperdrc/src/checks/spatial.rs` and
+`crates/hyperdrc/src/checks/spatial/envelope.rs` and the clearance guidance
+in `crates/hyperdrc/src/checks/README.md`. Traced native profiles, component
+area, distance, projection, failure attribution, shared work denial,
+report ordering, CLI controls and layer consumers of the shared index.
+
+Under P6, P8, P9, P19 and P30 the board owns selection and reporting.
+On `81948466a` the 19 original focused tests passed. All seven additions
+in the isolated failure patch failed. A filtered overlap could hide
+contained copper. A single refusal could suppress independent findings.
+Panel review projected distant artwork and attributed layers to candidates
+without proved hits. KiCad CLI fixtures reproduced missing containment
+on all three checks, including a `User.Panel` stroke.
+
+The shared review intersects native material before testing boundary
+distance. A positive-area intersection has distance zero even when its
+rings are far apart. Only components strictly above the area cutoff need
+projection. Other hits require finite source markers. Negative limits
+retain the previous polygon-only behavior. Local failures remain blocking
+beside independent results. Exhaustion rejects the batch. The shared grid
+filters initiators before searching and retains earlier unnamed neighbors.
+Outward axis bounds replace repeated box expansion. We did not reproduce
+a separate rounding failure in the previous box formula.
+
+Added 11 board tests and one spatial test including hole boundaries,
+sub-ulp and out-of-range distances, unprojectable rings, undecided strict
+decisions inside preview, failed panel sources, budget denial and retry.
+All 277 previous test bodies in the selected files match the parent apart
+from one corrected failure message. Documented 17 existing tests. Expanded
+board coverage rose from 68/265 to 96/276. Spatial tests have 13/13.
+HyperDRC overall still has only 1,577/2,100 documented expanded tests.
+The library and test inventories respectively found 64/64 and 82/82
+documented non-derived declarations in board, 23/23 in both modes in
+clearance, 47/47 and 55/55 in spatial and 15/15 in both modes in envelope.
+One derived clearance member was counted separately per mode.
+
+Formatting, all-feature HyperDRC library and test Clippy, public and
+private Rustdoc with warnings denied, rendered page checks, three doctests,
+36 focused and 320 related library tests and 126 integration tests passed.
+The test selections overlap. The CLI reproduced all nine ordered reference
+outputs and now reports markers in each of the three containment cases.
+The owner's full-check waiver applies. See the
+[development measurements](feature-tradeoffs.md#hyperdrc-board-clearance-16-december-2026)
+for P35–P37 scope and limitations.
+
+Local evidence branch `rustdoc-board-clearance-20261216` at
+`aca2cf5fb92a7343a66de0304071264450193a14` retains `docs/evidence/2026-12-16-board-clearance`
+(37 files, 153,579 bytes, digest
+`28ec6ca58f5e2647c985b4e0765e81b20ded93918ae3b739e9fdb0b4c95d2a0f`). It includes both patches, commands, probes, CLI references
+and logs.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47488,10 +47545,10 @@ Check malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
-unrecognized artwork. Check whether the different-net spacing and
-registration passes can retain unrelated results on failure. Verify the
-binary64 box expansion at extreme scales and the effect of the area filter
-on contained copper. Continue the embedded board test review.
+unrecognized artwork. Continue the embedded board test review.
+Check via-in-pad selection with detached or unprojectable anchors,
+native component area at the cutoff, and a failed overlap between
+independent pairs. Follow the remaining compatibility grid callers.
 Review duplicate and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

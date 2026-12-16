@@ -370,7 +370,19 @@ impl NativeRegionSpatialIndex {
         &self,
         radius: &crate::Scalar,
     ) -> impl Iterator<Item = (usize, Vec<usize>)> {
-        self.envelopes.neighborhoods(native_radius_upper(radius))
+        self.neighborhoods_where(radius, |_| true)
+    }
+
+    /// Restrict which sources initiate searches without restricting their
+    /// neighbors. Both indexes refer to the original order. Unknown bounds
+    /// keep candidates eligible and the source itself is always excluded.
+    pub(super) fn neighborhoods_where(
+        &self,
+        radius: &crate::Scalar,
+        select: impl Fn(usize) -> bool,
+    ) -> impl Iterator<Item = (usize, Vec<usize>)> {
+        self.envelopes
+            .neighborhoods(native_radius_upper(radius), select)
     }
 
     /// Schedule each unordered pair once, using an outward radius and
@@ -760,6 +772,24 @@ mod projection_index_regressions {
             region,
             location: [Scalar::from(anchor_x), Scalar::zero()],
         }
+    }
+
+    /// A single search still sees earlier coincident and unknown entries,
+    /// excludes its own index and rejects a separated box.
+    #[test]
+    fn selected_neighborhood_preserves_all_candidate_sources() {
+        let shape = |x| polygons_to_profile(vec![rect_polygon([x, 0.0], [1.0, 1.0], 0.0)], None);
+        let near = shape(0.);
+        let far = shape(3.);
+        let unknown = far.clone().with_exact_construction_error("unbounded query");
+        let limit = Scalar::zero();
+        let index =
+            super::NativeRegionSpatialIndex::new([&near, &unknown, &near, &far, &near], &limit);
+        let selected = index
+            .neighborhoods_where(&limit, |i| i == 2)
+            .collect::<Vec<_>>();
+        assert_eq!(selected, [(2, vec![0, 1, 4])]);
+        assert_eq!(index.neighborhoods(&limit).count(), 5);
     }
 
     /// Test fallback for an invalid query as well as an invalid indexed shape.

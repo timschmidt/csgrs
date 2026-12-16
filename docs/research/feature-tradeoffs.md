@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC board clearance (16 December 2026)
+
+Keep the [clearance corrections](rustdoc-audit.md#hyperdrc-board-clearance-16-december-2026).
+They preserve filtered contact and independent findings. The native
+index selects named spacing sources before searching, keeping all
+neighbors available. Dense or unknown boxes can require quadratic work.
+
+The Linux development probe compared `81948466a` with the final patch on
+a Xeon E5-2680 v2. Each sequence checks all markers and layers on 32
+same-layer and 32 registration findings from 96 tracks, plus one panel
+hit using the first track as artwork on a copy with 95 tracks. All three
+result sets remain live together until verified.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Median ms per five sequences | 311.162 | 296.001 |
+| Allocations / reallocations | 17,772 / 278 | 17,122 / 485 |
+| Requested bytes with growth | 2,864,968 | 2,897,559 |
+| Peak live bytes | 63,961 | 66,997 |
+| Held / after drop, bytes | 32,699 / 0 | 32,699 / 0 |
+| Maximum process RSS, KiB | 20,084 | 20,184 |
+| Probe executable, bytes | 53,669,912 | 53,662,024 |
+
+Seven alternating pairs of fresh processes after a warmup pair gave
+a 4.9% lower median. A separate sequence measured heap use from its
+starting balance through result drop. Peak live bytes increased by
+3,036 and requested bytes rose by 32,591. Revisit candidate vector
+growth on dense layouts and large polygons. RSS can include launcher
+costs. This comparison excludes parsing time, blocked reviews, release
+binaries and inputs for which the previous checks missed findings.
+
 ### HyperDRC board pairs and net layers (16 December 2026)
 
 Keep the [board corrections](rustdoc-audit.md#hyperdrc-board-pairs-and-net-layers-16-december-2026).
