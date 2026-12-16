@@ -113,6 +113,32 @@ Non-library targets, other platforms, feature subsets and function-local
 definitions require their own checks. Read generated and inherited prose in
 context before awarding semantic review credit.
 
+### Checking expanded test functions
+
+Rustdoc JSON with `cfg(test)` can include test helpers while omitting
+the functions registered by the test harness. Expand one test target
+at a time. For example, run the following from the workspace root.
+
+```sh
+(
+    set -e
+    expansion=$(mktemp)
+    trap 'rm -f "$expansion"' EXIT
+    cargo +nightly rustc --locked --profile test --lib --all-features -p hyperbrep -- \
+        -Zunpretty=expanded > "$expansion"
+    python3 -B scripts/check_rustdoc_tests.py "$expansion"
+)
+RUSTUP_TOOLCHAIN=nightly python3 -B scripts/test-rustdoc-tests.py
+```
+
+The checker reads the function attributes after each libtest descriptor
+and compares the registered names and their multiplicities with the harness
+entry point. It reports missing docs by qualified name and compiler source
+location. Exit 1 indicates a documentation gap. Exit 2 indicates an empty,
+incomplete or unrecognized inventory. This check depends on rustc’s unstable
+expanded syntax and covers ordinary libtest functions, including generated
+and ignored tests. Review the prose and other configurations separately.
+
 ## Main integration and expanded repair scope (28 November 2026)
 
 The owner has now authorized merging main and repairing implementation defects,
@@ -46205,12 +46231,56 @@ Local evidence branch `rustdoc-hyperbrep-face-charts-20261216` at
 `20f56c806fc5bf09d94a74fcfa7fc57a76ab290b` retains 76 files (660,176 bytes).
 Verified digest `b445ac6207cba8f788318080fb6c47da2ee2cafb990c855799a4e66adb396883`.
 
+## HyperBREP Boolean tests (16 December 2026)
+
+Checked the test documentation and inventory under P35–P37 against
+`85bf9469b`. On both native and WASI builds, 82 of 425 expanded tests
+lacked prose. All 82 came from `crates/hyperbrep/src/boolean_kernel.rs`.
+Reviewed their assertions and documented the selected chart, split,
+selection, stitching, replay and rejection cases, including the generated
+integer prism property test. Scalar and point comparisons through the
+local wrappers use the test oracle policy. Explicit strict predicate
+calls and typed failure assertions retain their own contracts.
+
+### Inventory and regression checks
+
+`scripts/check_rustdoc_tests.py` reproduced all 82 omissions on both
+parent expansions. Both final expansions had 425 documented tests and
+identical qualified names and source locations. All names matched the
+native test run. The Rust patch added only documentation lines.
+
+`scripts/test-rustdoc-tests.py` exercises generated attributes, multiline
+panic messages, duplicate short names, ignored tests, empty docs and
+damaged inventories. The original entry point check rejected Rust 1.95’s
+`test_main_static`. Both entry point forms now have regression coverage.
+The fixtures passed on 1.95.0, 1.100.0 and 1.101.0-nightly. The nightly
+Cargo expansion also reported 425 of 425. Stable compiler probes used
+`RUSTC_BOOTSTRAP=1` for unstable output formats.
+
+Private and hidden Rustdoc JSON stayed at 4,970 of 4,970 named library
+items and 5,122 of 5,122 with test configuration, excluding imports,
+impl records, associated types and generated derives. The separate role
+inventory still reports 841 derived trait members. The expanded function
+check adds no review credit for other targets or unexamined code.
+
+### Verification
+
+All-feature release runs passed 425 native library tests, the 104 Boolean
+tests under Node on WASI and ten HyperBREP and I/O doctests. Public and
+private docs with warnings denied, rendered introduction checks, workspace
+formatting, release Clippy on the library and tests, and WASI test compilation
+passed. Verbose Cargo logs included dependency warnings. The owner waived
+full workflow checks. No geometry or performance change is claimed.
+
+Local evidence branch `rustdoc-hyperbrep-boolean-tests-20261216` at
+`ef146474a55ad027ed95aaaac8ae32975a88dd5d` retains 37 files (396,463 bytes).
+Verified digest `1c15e5e89bf6826c2bccf9301861d49b13fa0cd01709f0ce730ae103dd45f3e6`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
-Review the 82 undocumented expanded tests in `boolean_kernel.rs`,
-starting with the selected tensor trims. Check private and generated
-bindings separately from the named item inventory. Exercise interior
+Check private and generated bindings separately from the named item
+inventory. Extend expanded test checks to other targets. Exercise interior
 witness search on thin annular faces and verify boundary proposals
 on curves with nonunit parameter intervals. Check collapsed angular
 fibers at poles and apices against trims excluding the canonical seam.

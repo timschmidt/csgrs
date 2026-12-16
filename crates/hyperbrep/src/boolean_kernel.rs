@@ -8637,6 +8637,9 @@ mod tests {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
+    /// Copy a lens with scalar trim limits and selected algebraic vertices. Require
+    /// the tensor chart to survive, check that the midpoint lifts onto its edge and
+    /// validate replay before and after splitting.
     #[test]
     fn scalar_trim_parameters_do_not_authorize_a_different_surface_chart() {
         use hypersolve::bivariate_topology::{
@@ -8833,6 +8836,10 @@ mod tests {
         .unwrap();
     }
 
+    /// Split a degree-elevated cube cap at a quintic root. Preserve the inherited UV
+    /// frame through copying and a second split after replay. Stitch the cube, check
+    /// edge use counts and compare the replayed slab cut with a half cube by both
+    /// directed differences.
     #[test]
     fn selected_flat_tensor_trims_keep_their_surface_parameterization() {
         let (model, _) = crate::construction::cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
@@ -9064,6 +9071,9 @@ mod tests {
             .unwrap();
     }
 
+    /// Stitch a replayed cube split along a line with selected endpoints. Require
+    /// both points to survive as vertices, check membership and stable encoding, then
+    /// stitch the reloaded solid again.
     #[test]
     fn stitching_consumes_selected_points_and_trim_domains_after_replay() {
         let (model, solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -9170,6 +9180,8 @@ mod tests {
         ));
     }
 
+    /// Decline the oriented prism shortcut for cylinders with distinct axes,
+    /// including a relative rotation with half-angle tangent `10⁻¹²`.
     #[test]
     fn prism_frame_requires_exactly_parallel_axes() {
         let (model, solid) = crate::construction::cylinder(Real::from(1), Real::from(6)).unwrap();
@@ -9209,6 +9221,9 @@ mod tests {
         }
     }
 
+    /// Reject right-prism and vertical profile certificates for a sheared circular
+    /// extrusion. Check interior membership and volume `6π` after replay of both the
+    /// shear and its reflection.
     #[test]
     fn prism_frame_rejects_skew_extrusion_as_a_vertical_product() {
         let uv = |x: i32, y: i32| hypercurve::Point2::new(Real::from(x), Real::from(y));
@@ -9305,6 +9320,8 @@ mod tests {
         }
     }
 
+    /// Resolve trimmed cap contacts to cylinder edges. Require nonempty contact lists
+    /// at both ends and replay their spatial points under strict predicates.
     #[test]
     fn prepared_circle_contacts_retain_actual_brep_edges() {
         let (model, _) = crate::construction::cylinder(Real::from(5), Real::from(6)).unwrap();
@@ -9501,6 +9518,9 @@ mod tests {
         (edit.commit().expect("certified tensor cap"), solid, face)
     }
 
+    /// Clip a flat unit cap by a partially covering coplanar face. Check the native
+    /// Bézier and NURBS traces, two descendants and unit volume. Compare Bézier
+    /// operand encodings and exercise graph partitioning.
     #[test]
     fn partial_surface_region_partitions_contained_affine_tensor_from_exact_pcurves() {
         let (tensor, solid, tensor_face) = unit_affine_tensor_cap(false);
@@ -9787,6 +9807,9 @@ mod tests {
         unit_affine_tensor_cap_with_holes(&[hole])
     }
 
+    /// Require a nonlinear rational Bézier cut to give one open split of the affine
+    /// cap. Check both operand choices for identical output, unit volume and stable
+    /// replay.
     #[test]
     fn curved_surface_region_partitions_constant_weight_affine_tensor_from_exact_pcurve() {
         let (tensor, solid, tensor_face) = unit_affine_tensor_cap_with_holes(&[]);
@@ -9884,6 +9907,9 @@ mod tests {
         );
     }
 
+    /// Recover quartic rational Bézier pcurves for projective Bézier and
+    /// native-domain NURBS charts. Reject endpoint-preserving forgeries and require
+    /// both operand choices to agree on the two-face split.
     #[test]
     fn curved_region_partitions_mobius_reparameterized_affine_tensor_exactly() {
         let (tensor, tensor_face) = crate::construction::rational_bezier_patch(
@@ -10088,6 +10114,8 @@ mod tests {
         );
     }
 
+    /// Keep a curved NURBS boundary in its native spatial family when partitioning
+    /// the affine NURBS cap. Check two descendants, unit volume and stable replay.
     #[test]
     fn curved_nurbs_region_partitions_constant_weight_affine_nurbs_tensor() {
         let (source, solid, tensor_face) = unit_affine_tensor_cap_with_holes(&[]);
@@ -10194,6 +10222,8 @@ mod tests {
         );
     }
 
+    /// Lift two semicircles through a sheared planar chart to one NURBS trace on the
+    /// tensor cap. Check the NURBS pcurve, two resulting faces, volume and replay.
     #[test]
     fn circular_parameter_region_partitions_elliptic_tensor_boundary_as_exact_nurbs() {
         let (tensor, solid, tensor_face) = unit_affine_tensor_cap_with_holes(&[]);
@@ -10266,6 +10296,8 @@ mod tests {
         );
     }
 
+    /// Combine a closed boundary of mixed spline degrees into one NURBS trace with a
+    /// cubic pcurve. Check the two-face partition, unit volume and stable replay.
     #[test]
     fn mixed_degree_closed_spline_region_normalizes_to_one_exact_nurbs_trace() {
         let (tensor, solid, tensor_face) = unit_affine_tensor_cap_with_holes(&[]);
@@ -10358,6 +10390,9 @@ mod tests {
         );
     }
 
+    /// Split across a square hole with two straight Bézier bridges. Require identical
+    /// encoding across operand and trace orders and preserve the perforated volume of
+    /// `3/4` through partitioning.
     #[test]
     fn partial_surface_region_partitions_holed_affine_tensor_into_exact_fragments() {
         let (tensor, solid, tensor_face) = unit_holed_affine_tensor_cap();
@@ -10447,6 +10482,8 @@ mod tests {
         );
     }
 
+    /// Cross one of two holes with a pair of bridges. Count exactly one remaining
+    /// inner wire across the two descendants and check volume and replay.
     #[test]
     fn paired_bridge_partition_assigns_uncrossed_holes_to_one_exact_descendant() {
         let eighth = (Real::one() / Real::from(8)).unwrap();
@@ -10535,6 +10572,9 @@ mod tests {
         );
     }
 
+    /// Thread two holes with three bridges sharing one split record. Check wire
+    /// compaction, two hole-free faces and stable output across operand and trace
+    /// orders, then validate volume and replay.
     #[test]
     fn bridge_cycle_compacts_two_crossed_holes_into_two_exact_descendants() {
         let eighth = (Real::one() / Real::from(8)).unwrap();
@@ -10693,6 +10733,9 @@ mod tests {
             Some(Ordering::Equal)
         );
     }
+    /// Distinguish a complete circular carrier from an isolated point of tangency for
+    /// whole spheres. Check graph accounting for the crossing and retention of the
+    /// tangent pair.
     #[test]
     fn intersection_graph_retains_exact_sphere_carrier_intersections() {
         let (first, first_solid) = crate::construction::sphere(Real::from(2)).unwrap();
@@ -10831,6 +10874,9 @@ mod tests {
         }
     }
 
+    /// Replay the common latitude on both axial spheres and split each into two faces
+    /// without changing volume. Mirroring the second chart must reverse its longitude
+    /// from τ to zero.
     #[test]
     fn axial_sphere_graph_partitions_both_whole_faces_from_retained_pcurves() {
         let (first, first_solid) = crate::construction::sphere(Real::from(2)).unwrap();
@@ -10942,6 +10988,9 @@ mod tests {
         );
     }
 
+    /// Stitch two spherical caps to a cylinder band from eight fragments. Check both
+    /// charts, partition volumes, surface area, membership at the joint and volume
+    /// under replay, operand reversal and rigid motion.
     #[test]
     fn coaxial_sphere_cylinder_intersection_stitches_exact_mixed_shell() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
@@ -11196,6 +11245,9 @@ mod tests {
         );
     }
 
+    /// Drill a radius-two bore through a radius-three sphere. Check that the inward
+    /// wall bounds the void, compare volume and area with the napkin ring formulas
+    /// and repeat volume checks after replay and rigid motions.
     #[test]
     fn coaxial_sphere_minus_cylinder_stitches_an_exact_napkin_ring() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
@@ -11338,6 +11390,9 @@ mod tests {
         );
     }
 
+    /// Separate the two cylinder ends cut by a sphere. Check pole ownership,
+    /// individual volumes and total area. Neither curved end qualifies as a whole
+    /// cylinder or vertical prism.
     #[test]
     fn coaxial_cylinder_minus_sphere_stitches_two_exact_components() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
@@ -11540,6 +11595,9 @@ mod tests {
         );
     }
 
+    /// Join the spherical band to both capped cylinder ends. Check that buried wall
+    /// points become interior, compare volume and area and reject primitive profile
+    /// certificates in both operand orders.
     #[test]
     fn coaxial_sphere_cylinder_union_stitches_one_exact_extended_shell() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
@@ -11730,6 +11788,9 @@ mod tests {
         );
     }
 
+    /// End the cylinder at the sphere’s equator. Check the planar closure of the
+    /// intersection, membership on the recessed and extended shells, and area,
+    /// volume, replay and reflection for all four results.
     #[test]
     fn one_sided_finite_sphere_cylinder_intersection_retains_exact_cap_band() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
@@ -12096,6 +12157,9 @@ mod tests {
         }
     }
 
+    /// Subtract a strictly enclosed cylinder as one void. Check volume `34π`, area
+    /// `42π`, membership, primitive identities for union and intersection, empty
+    /// reverse difference and a replay archive below 100,000 bytes.
     #[test]
     fn sphere_minus_strictly_contained_cylinder_retains_exact_native_void() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
@@ -12269,6 +12333,9 @@ mod tests {
         );
     }
 
+    /// Keep the spherical cavity as one inner shell. Check volume `44π/3`, area
+    /// `28π`, membership and replay. Only the intact results of containment retain
+    /// the corresponding primitive profiles.
     #[test]
     fn cylinder_minus_strictly_contained_sphere_retains_exact_native_void() {
         let (cylinder, cylinder_solid) =
@@ -12458,6 +12525,9 @@ mod tests {
         );
     }
 
+    /// Exercise off-axis containment in both directions, including a graph with
+    /// unavailable face trims. Check void membership and replay. Require tangent
+    /// union to report fallback failure with an unsupported optimized operand.
     #[test]
     fn off_axis_sphere_cylinder_containment_bypasses_unsupported_carriers_exactly() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(5)).unwrap();
@@ -12776,6 +12846,9 @@ mod tests {
         ));
     }
 
+    /// Use a finite slab to clip a sphere at one latitude. Check both pcurves and
+    /// partition volumes, then verify that the upper cap closes with a disk and
+    /// retains volume `5π/3` after replay and rigid motion.
     #[test]
     fn axial_sphere_halfspace_intersection_stitches_an_exact_cap() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(2)).unwrap();
@@ -12931,6 +13004,9 @@ mod tests {
         );
     }
 
+    /// Cut two latitudes from a sphere and check that partitioning preserves its area
+    /// and volume. Stitch the middle band with two disks, sample membership and
+    /// compare volume `22π/3` in both operand orders.
     #[test]
     fn axial_sphere_slab_intersection_stitches_an_exact_band() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(2)).unwrap();
@@ -13089,6 +13165,8 @@ mod tests {
         );
     }
 
+    /// Account for all 36 separated face pairs in the broad phase. No pair should
+    /// need an exact disjointness decision or enter the intersection list.
     #[test]
     fn intersection_graph_certifiably_rejects_disjoint_trimmed_planes() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
@@ -13101,6 +13179,8 @@ mod tests {
         assert!(graph.intersections().is_empty());
     }
 
+    /// Separate spheres with overlapping bounds by exact carrier comparison. Check
+    /// that the offset torus fixture instead records and counts unsupported pairs.
     #[test]
     fn intersection_graph_distinguishes_exact_disjoint_and_unsupported_pairs() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(2)).unwrap();
@@ -13136,6 +13216,9 @@ mod tests {
         assert_eq!(graph.unsupported_pairs(), unsupported);
     }
 
+    /// Trim transverse plane intersections to two line fragments. Check boundary
+    /// membership on both solids and distinguish excluded interiors from unresolved
+    /// trims.
     #[test]
     fn intersection_graph_clips_transverse_planar_carriers_to_both_faces() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -13191,6 +13274,9 @@ mod tests {
         }
     }
 
+    /// Rebuild four planar sides as generic extrusions to exercise plane–extrusion
+    /// clipping. Replay both charts and check generator and transverse fragment
+    /// samples against both solid boundaries.
     #[test]
     fn intersection_graph_clips_plane_extrusion_curves_in_both_parameter_spaces() {
         let profile_points = [
@@ -13344,6 +13430,9 @@ mod tests {
         }
     }
 
+    /// Partition the curved sweep without changing its volume. Check resolved face
+    /// selection and two volume-32 cuts, one planar and one retaining a Bézier side.
+    /// Require paired edge uses on the split side and stable replay.
     #[test]
     fn curved_sweep_certificate_survives_exact_tensor_face_partition() {
         let profile = [
@@ -13661,6 +13750,9 @@ mod tests {
         );
     }
 
+    /// Intersect open Bézier and NURBS patches with a trimmed plane. Check chart
+    /// replay, paired uses of the cut edge, the native NURBS interval `[2, 4]` and
+    /// the typed error for an unknown face.
     #[test]
     fn face_intersection_clips_open_tensor_iso_curves_without_solid_ownership() {
         let controls = vec![
@@ -13858,6 +13950,8 @@ mod tests {
         ));
     }
 
+    /// Find a retained planar fragment that splits its first face at a boundary edge.
+    /// Require the split solid to keep volume eight and validate its archive.
     #[test]
     fn planar_graph_fragments_drive_exact_boundary_attached_face_splits() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -13893,6 +13987,9 @@ mod tests {
         .unwrap();
     }
 
+    /// Cut the cylinder at two heights. Require eight circular fragments, partitions
+    /// on four sides and two slab faces, and a cylindrical result of volume `8π` in
+    /// either operand order.
     #[test]
     fn axial_cylinder_slab_intersection_retains_exact_latitude_pcurves() {
         let (cylinder, cylinder_solid) =
@@ -14044,6 +14141,9 @@ mod tests {
         );
     }
 
+    /// Partition four conical sides and two slab faces with eight latitude fragments.
+    /// Check for a retained cone and volume `19π/3` through operand reversal,
+    /// reorientation and reflection.
     #[test]
     fn transverse_cone_frustum_slab_intersection_retains_exact_latitude_pcurves() {
         let (frustum, frustum_solid) =
@@ -14182,6 +14282,9 @@ mod tests {
         );
     }
 
+    /// Use sixteen arcs with two materializable pcurves each to section a hollow
+    /// revolution. Check partition volumes, retained profile, open bore, volume `15π`
+    /// and area `40π`.
     #[test]
     fn transverse_revolution_slab_intersection_retains_exact_profile_sections() {
         let (revolution, revolution_solid) = crate::construction::revolve(&[
@@ -14320,6 +14423,9 @@ mod tests {
         }
     }
 
+    /// Require the clipped revolution to retain a curved profile with no native
+    /// polygon list. Check matching interior samples in the profile and solid and
+    /// volume `5081π/320` in both operand orders.
     #[test]
     fn transverse_nurbs_revolution_slab_retains_exact_spline_profile() {
         let cp = |x, y| hypercurve::Point2::new(Real::from(x), Real::from(y));
@@ -14420,6 +14526,8 @@ mod tests {
         }
     }
 
+    /// Clip across a multi-span NURBS profile at a knot. Check the resulting solid by
+    /// membership, replay and volume `223π/24` in both operand orders.
     #[test]
     fn transverse_multi_span_nurbs_revolution_deduplicates_exact_knot_seam() {
         let cp = |x, y| hypercurve::Point2::new(Real::from(x), Real::from(y));
@@ -14530,6 +14638,9 @@ mod tests {
         }
     }
 
+    /// Cut a frustum along two generators. Check three cone faces and three planes,
+    /// half volume and surface area. Exercise complementary selections, compact
+    /// replay and transformed interior points.
     #[test]
     fn axial_cone_rays_partition_an_exact_half_frustum_cut() {
         let (frustum, frustum_solid) =
@@ -14821,6 +14932,8 @@ mod tests {
         );
     }
 
+    /// Subtract a cutter after a rational rotation of the axial setup. Require a
+    /// single half frustum with volume `21π/2` and stable encoding after replay.
     #[test]
     fn rationally_rotated_axial_frustum_difference_stitches_exactly() {
         let (frustum, frustum_solid) =
@@ -14870,6 +14983,9 @@ mod tests {
         assert_eq!(replayed.to_json().unwrap(), json);
     }
 
+    /// Clip the torus above a transverse plane. Require eight arcs with both charts,
+    /// eight torus partitions and one slab partition. Check input volumes and the
+    /// stitched upper section’s volume.
     #[test]
     fn transverse_torus_graph_partitions_both_exact_circle_supports() {
         let (torus, torus_solid) = crate::construction::torus(Real::from(3), Real::one()).unwrap();
@@ -14937,6 +15053,9 @@ mod tests {
         );
     }
 
+    /// Trim two common latitudes of coaxial tori to one fragment per retained pair.
+    /// Replay each fragment, partition eight faces per torus and check reversed
+    /// angles on the mirrored second torus.
     #[test]
     fn coaxial_torus_graph_partitions_both_exact_latitude_supports() {
         let (first, first_solid) = crate::construction::torus(Real::from(3), Real::one()).unwrap();
@@ -15081,6 +15200,9 @@ mod tests {
         );
     }
 
+    /// Reassemble the eight sphere–torus fragments into two traces on one sphere
+    /// face. Check eight torus partitions, preserved volumes and the mirrored torus’s
+    /// reversed longitude.
     #[test]
     fn coaxial_sphere_torus_graph_partitions_both_exact_latitude_supports() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::from(3)).unwrap();
@@ -15211,6 +15333,9 @@ mod tests {
         );
     }
 
+    /// Recover two latitude traces on each of four cylinder sides against eight torus
+    /// faces. Check both chart lifts and partition volumes, then reverse the torus
+    /// frame and verify its angular traversal.
     #[test]
     fn coaxial_cylinder_torus_graph_partitions_both_exact_latitude_supports() {
         let (cylinder, cylinder_solid) =
@@ -15363,6 +15488,9 @@ mod tests {
         );
     }
 
+    /// Trim each of eight cone–torus pairs to one fragment. Require two traces per
+    /// frustum side, volume-preserving partitions and a switch from descending to
+    /// ascending torus angle under reflection.
     #[test]
     fn coaxial_cone_torus_graph_partitions_both_exact_latitude_supports() {
         let (frustum, frustum_solid) =
@@ -15532,6 +15660,9 @@ mod tests {
         }));
     }
 
+    /// Stitch a half torus along two meridians. Require twelve toroidal faces and two
+    /// disks, check area and volume and distinguish the two halves by membership
+    /// through replay and rigid motion.
     #[test]
     fn axial_torus_graph_partitions_both_exact_meridian_supports() {
         let (torus, torus_solid) = crate::construction::torus(Real::from(3), Real::one()).unwrap();
@@ -15828,6 +15959,9 @@ mod tests {
         );
     }
 
+    /// Close the central torus band as one solid. Check membership across the slab
+    /// boundary and compare the analytic volume after replay, operand reversal,
+    /// reorientation and reflection.
     #[test]
     fn transverse_torus_central_band_stitches_as_an_exact_solid() {
         let (torus, torus_solid) = crate::construction::torus(Real::from(3), Real::one()).unwrap();
@@ -15961,6 +16095,9 @@ mod tests {
         );
     }
 
+    /// Require four partitions in increasing source-face order on each box. Each
+    /// partitioned model gains eight faces while retaining volume eight and a valid
+    /// archive.
     #[test]
     fn planar_graph_partitions_both_models_in_deterministic_face_order() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -16014,6 +16151,9 @@ mod tests {
         }
     }
 
+    /// Check keep and discard actions on separated boxes, then resolve ownership on
+    /// overlapping coplanar faces. Include the reversed inner wall of a difference
+    /// and the unresolved boundary action before ownership is known.
     #[test]
     fn planar_face_selection_classifies_exact_witnesses_and_applies_operation_matrix() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -16144,6 +16284,9 @@ mod tests {
         );
     }
 
+    /// Select one whole face per nested sphere. Keep the inner sphere for
+    /// intersection and reverse it for subtraction. Check stitched volumes and replay
+    /// for each operation.
     #[test]
     fn all_face_selection_classifies_boundaryless_spheres_without_fake_seams() {
         let (outer, outer_solid) = crate::construction::sphere(Real::from(2)).unwrap();
@@ -16229,6 +16372,9 @@ mod tests {
         }
     }
 
+    /// Transfer disjoint torus shells into a two-solid union. Check that every face
+    /// still uses a torus surface and the combined volume is `12π²`, then validate
+    /// replay.
     #[test]
     fn all_face_stitching_transfers_intact_curved_shells_without_planar_fallbacks() {
         let (first, first_solid) = crate::construction::torus(Real::from(3), Real::one()).unwrap();
@@ -16277,6 +16423,9 @@ mod tests {
         );
     }
 
+    /// Check which operand owns coincident planar material. For touching boxes only
+    /// subtraction keeps the first contact face, and the second contributes no
+    /// duplicate.
     #[test]
     fn coincident_planar_ownership_uses_material_side_truth_table() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -16332,6 +16481,9 @@ mod tests {
         }
     }
 
+    /// Stitch overlapping boxes into one solid per operation and check volumes and
+    /// replay. Require two components for separated union and empty results for
+    /// disjoint intersection and self-subtraction.
     #[test]
     fn selected_planar_faces_stitch_into_exact_regularized_solids() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -16405,6 +16557,8 @@ mod tests {
         ));
     }
 
+    /// Cut a through hole in a box. Compare volumes for all three selections, sample
+    /// the bore and remaining wall after subtraction and validate replay.
     #[test]
     fn contained_planar_selection_stitches_inner_walls_and_through_holes() {
         let (outer, outer_solid) = crate::construction::cuboid(p(0, 0, 0), p(4, 4, 2)).unwrap();
@@ -16452,6 +16606,9 @@ mod tests {
         }
     }
 
+    /// Rotate and translate overlapping boxes together and check the public Boolean
+    /// volumes. Repeat union and difference after permuting axes so their world-Z
+    /// intervals differ.
     #[test]
     fn standard_boolean_api_falls_through_to_oriented_planar_brep_stitching() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -16535,6 +16692,9 @@ mod tests {
         }
     }
 
+    /// Check positive intersection volume and interior membership of the transformed
+    /// box center. Use that volume to verify union and subtraction identities and
+    /// validate each archive.
     #[test]
     fn skew_cuboid_booleans_publish_exact_planar_shells() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -16603,6 +16763,8 @@ mod tests {
         }
     }
 
+    /// Make the rotated cutter leave a nonmanifold line contact. Require the fallback
+    /// error to retain the graph builder’s `SelfIntersectingSolidShell` diagnostic.
     #[test]
     fn difference_rejects_a_non_manifold_exact_line_contact() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(2, 2, 2)).unwrap();
@@ -16688,6 +16850,8 @@ mod tests {
         ));
     }
 
+    /// Retain the sphere’s tangency at `(1, 0, 0)` on a box face. Moving the trims
+    /// away must classify the remaining point carriers as `NoContact`.
     #[test]
     fn intersection_graph_classifies_planar_point_contacts_against_face_trims() {
         let (sphere, sphere_solid) = crate::construction::sphere(Real::one()).unwrap();
@@ -16727,6 +16891,8 @@ mod tests {
         );
     }
 
+    /// Place a box at the extended cone’s apex. Check broad-phase rejection and
+    /// ensure the finite frustum contributes no apex point to the graph.
     #[test]
     fn intersection_graph_bounds_reject_unreachable_cone_apex_carriers() {
         let (frustum, frustum_solid) =
@@ -16749,6 +16915,8 @@ mod tests {
         assert!(graph.broad_phase_rejections() >= 4);
     }
 
+    /// Cut across the hole of a planar cap. Require two separate top fragments whose
+    /// midpoints lie on both solid boundaries.
     #[test]
     fn intersection_graph_planar_clipping_respects_face_holes() {
         let outer = vec![
@@ -16883,6 +17051,8 @@ mod tests {
         );
     }
 
+    /// Require an unknown first solid to fail graph construction with
+    /// `UnsupportedOperand`.
     #[test]
     fn intersection_graph_rejects_unknown_solid_ids() {
         let (model, solid) = crate::construction::sphere(Real::one()).unwrap();
@@ -16893,6 +17063,8 @@ mod tests {
         ));
     }
 
+    /// Retain four sphere–cone relations with one fragment apiece. Materialize both
+    /// surface charts before and after trimming.
     #[test]
     fn coaxial_sphere_cone_graph_retains_quarter_circle_pcurves() {
         let (frustum, frustum_solid) =
@@ -16932,6 +17104,8 @@ mod tests {
         }
     }
 
+    /// Keep the carrier’s isolated point distinct from its parameterized circle.
+    /// Check that each of four trimmed pairs yields one fragment with both charts.
     #[test]
     fn coaxial_sphere_cone_graph_clips_mixed_carrier_components() {
         let (frustum, frustum_solid) =
@@ -17106,6 +17280,8 @@ mod tests {
         );
     }
 
+    /// Check four interior cylinder–cone fragments with both charts and the
+    /// additional quarter-circle incidences at each cap boundary.
     #[test]
     fn coaxial_cylinder_cone_graph_retains_quarter_circle_pcurves() {
         let (frustum, frustum_solid) =
@@ -17153,6 +17329,9 @@ mod tests {
         }
     }
 
+    /// Check descending angular coordinates from τ to zero for mirrored sphere and
+    /// cylinder contacts with a frustum. Preserve four interior fragments and the
+    /// cylinder’s cap incidences.
     #[test]
     fn mirrored_coaxial_graphs_retain_reversed_angular_pcurves() {
         let (frustum, frustum_solid) =
@@ -17255,6 +17434,8 @@ mod tests {
         }
     }
 
+    /// Require four coaxial cone pairs to retain one fragment each, with both pcurves
+    /// materializable on the carrier and on its restriction.
     #[test]
     fn coaxial_cone_graph_retains_quarter_circle_pcurves() {
         let (wide, wide_solid) =
@@ -17305,6 +17486,9 @@ mod tests {
         }
     }
 
+    /// Intersect a rectangular meridian with an oblique quadrilateral by revolution.
+    /// Check both lifts on all 24 fragments and require no unsupported or unresolved
+    /// pairs.
     #[test]
     fn coaxial_revolution_graph_clips_general_meridian_contacts() {
         let profile = |points: &[(i32, i32)]| {
@@ -17341,6 +17525,8 @@ mod tests {
         assert_eq!(fragment_count, 24);
     }
 
+    /// Reverse the second cone axis. Check its carrier angle runs from τ to zero and
+    /// both pcurves remain available on each of four trimmed fragments.
     #[test]
     fn counteroriented_coaxial_cone_graph_reverses_angular_pcurves() {
         let (first, first_solid) =
@@ -17404,6 +17590,9 @@ mod tests {
         }
     }
 
+    /// Check empty intersection, retained volume and two-component union for
+    /// separated spheres. At external tangency the intersection still regularizes to
+    /// empty and union reports fallback failure.
     #[test]
     fn certified_aabb_disjoint_booleans_support_nonprismatic_solids() {
         let (first, first_solid) = crate::construction::sphere(Real::one()).unwrap();
@@ -17487,6 +17676,9 @@ mod tests {
         ));
     }
 
+    /// Check volumes and cavity membership for nested spheres. At internal tangency
+    /// require empty inner-minus-outer and a typed failure when subtracting the
+    /// touching inner shell.
     #[test]
     fn contained_sphere_booleans_retain_exact_spherical_cavities() {
         let (outer, outer_solid) = crate::construction::sphere(Real::from(5)).unwrap();
@@ -17622,6 +17814,9 @@ mod tests {
         ));
     }
 
+    /// Check two periodic faces and four edges for each overlapping-sphere result.
+    /// Verify area, volume, membership and replay, then require an isolated period
+    /// shift to fail spherical trim validation.
     #[test]
     fn partially_overlapping_spheres_build_two_exact_periodic_caps() {
         let (first, first_solid) = crate::construction::sphere(Real::from(2)).unwrap();
@@ -17767,6 +17962,8 @@ mod tests {
         }
     }
 
+    /// Compare component volume sums against integer expectations for a box overlap,
+    /// a shared-slab union and an end cut.
     #[test]
     fn exact_z_prism_booleans_build_valid_regularized_results() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(3, 3, 2)).unwrap();
@@ -17785,6 +17982,9 @@ mod tests {
         assert_volume(difference(&whole, whole_solid, &cut, cut_solid).unwrap(), 4);
     }
 
+    /// Distinguish empty intersection and disconnected union. Reuse the through-hole
+    /// prism to check that its plug has no interior overlap and restores volume
+    /// sixteen on union.
     #[test]
     fn exact_z_prism_boolean_empty_disconnected_and_holed_results_are_explicit() {
         let (first, first_solid) = crate::construction::cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
@@ -17823,6 +18023,8 @@ mod tests {
         );
     }
 
+    /// Compare the common volume of parallel cylinders with three times the circular
+    /// lens area. Sample both sides of the lens and validate replay.
     #[test]
     fn overlapping_native_cylinders_produce_an_exact_arc_bounded_lens() {
         let (first, first_solid) =
@@ -17868,6 +18070,9 @@ mod tests {
         .unwrap();
     }
 
+    /// Exercise overlap, antiparallel axes, interior removal, separation and cap
+    /// contact along a common cylinder axis. Check component volumes and the
+    /// transition from empty contact intersection to a single joined cylinder.
     #[test]
     fn oriented_coaxial_cylinders_regularize_exact_axial_intervals() {
         let orient = |base_x: i32| {
@@ -18032,6 +18237,8 @@ mod tests {
         );
     }
 
+    /// Intersect parallel cylinders in a rotated frame. Compare the volume with the
+    /// circular lens formula, check a world-space interior point and validate replay.
     #[test]
     fn oriented_parallel_cylinder_boolean_uses_exact_local_arc_profiles() {
         let transform = |radial_y: i32| {
@@ -18079,6 +18286,9 @@ mod tests {
         .unwrap();
     }
 
+    /// Remove an interior slant interval of a shared cone. Check two replayable
+    /// remnants and compare their combined volume, the overlap and the union with
+    /// frustum formulas.
     #[test]
     fn oriented_coincident_cone_frustums_regularize_slant_intervals() {
         let orient = crate::Matrix4::affine_orthonormal(
@@ -18162,6 +18372,8 @@ mod tests {
         );
     }
 
+    /// Reverse a torus frame without changing its image. Check one replayable solid
+    /// of volume `6π²` for union and intersection and an empty difference.
     #[test]
     fn identical_tori_ignore_periodic_frame_axis_reversal() {
         let (first, solid) = crate::construction::torus(Real::from(3), Real::one()).unwrap();
@@ -18202,6 +18414,9 @@ mod tests {
         ));
     }
 
+    /// Compare volume sums before and after replay for coaxial profiles with opposed
+    /// axes. Check overlap boundaries and refill a removed cavity to recover volume
+    /// `96π`.
     #[test]
     fn coaxial_revolutions_regularize_exact_profile_regions_across_reversed_axes() {
         let profile = |points: &[(i32, i32)]| {
@@ -18328,6 +18543,8 @@ mod tests {
         );
     }
 
+    /// Check an annular cylinder by bore and wall samples and by volume after replay.
+    /// A separated cylinder union must retain two components of total volume `4π`.
     #[test]
     fn curved_boolean_results_retain_holes_and_disconnected_components() {
         let (outer, outer_solid) =
@@ -18408,6 +18625,9 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(48))]
 
+        /// Generate integer boxes with shared depth and height. Derive the common
+        /// volume from interval overlap and check intersection, inclusion–exclusion
+        /// and subtraction against component volume sums.
         #[test]
         fn integer_prism_booleans_obey_exact_volume_identities(
             first_width in 1_i32..7,
