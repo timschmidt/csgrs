@@ -49168,6 +49168,51 @@ covers both cancellation and completed work. Local evidence branch
 retains `docs/evidence/2026-12-16-cancellable-rationals` (30 files,
 117,800 bytes, digest `c71d1970418bb1ba786edf7cc50c47f07f8154a9fae0fec0c482e3a81f5369d5`).
 
+## Hypercurve region composition schedules (16 December 2026)
+
+Read `crates/hypercurve/tests/hypercurve_composed_workloads.rs`
+through the ignored ellipse closing, including seed geometry, operation
+selectors, oracles and all fixed cases. Checked the strict receipt
+adapter and the region entry points used for empty operands. This is
+test coverage for P8, P17–P20 and P35–P37. No shipped code changed.
+
+On `91e24c04a` the 23 active registrations passed. The test labelled
+as a bevel erosion of a chamfer used style zero and slot `12 % 3`.
+That eroded the original with round joins. The original schedule now
+checks that `(39/4, 59/4)` lies on the eroded boundary. A second
+schedule erodes the chamfer with bevel joins and requires the same
+point to be outside. The quadratic fixture retains its original
+geometry. An additional clamped cubic B-spline checks the exact
+image of the span midpoint under the normal offset.
+
+Two refillet requests returned `OutsideTrimDomain`. The first left
+five available regions, so the later selector 13 chose the self-union
+in slot three. Both schedules now require this precise failure reason.
+A separate union of different seeds feeds three successful edits and a
+round dilation. Fixed nonempty schedules check the result count so
+a skipped step cannot silently change later operands.
+
+The harness checks strict receipts, empty export and reconstruction,
+zero and empty offset identities, and all 81 mapped points including
+boundary classifications. A separate positive-coordinate case checks
+a transformed interior point and an exact boundary point. The
+generated sequence retains the original pool numbering. Grid probes
+supplement the XOR replay and dedicated geometric expectations.
+
+Both default and all-feature optimized targets passed 28 registrations
+each. The same 12 ignored stress cases were compiled but not run.
+Six scratch changes to an operand, two corner requests, a span family,
+a translation probe and the empty result each failed their intended
+checks. Private Rustdoc JSON found prose on 62/62 authored declarations
+and expanded libtest found 40/40 descriptions in both configurations.
+The four derived `clone` and `fmt` members of `Seed` and `Step` have
+no independent prose. Formatting, targeted all-feature Clippy and
+private all-feature library Rustdoc passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-composed-workloads-20261216` at
+`5a7390be5392910141aa00987ddaccd7818ebb8d` retains `docs/evidence/2026-12-16-composed-workloads`
+(16 files, 124,218 bytes, digest `da99987d727adc7fc038dba9c7ccd98d98660bd0f67259c5fb030a22d15bb57f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

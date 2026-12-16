@@ -1,39 +1,42 @@
-//! Stateful composed-workload qualification.
+//! Stateful qualification of exact region operations.
 //!
-//! Exact regions from every authored curve family pass through generated
-//! operation sequences whose outputs become later operands, so boundary
-//! topology and coefficient dependencies grow along the sequence. Each step is
-//! checked against oracles that do not trust the result's own construction:
-//! Boolean membership against the operands at exact sample points, offset
-//! monotonicity, translation invariance, locality of corner edits, and
-//! reconstruction of every result from its exported boundary paths.
-//! Required exact operations must complete; a blocked operation is a failure,
-//! not a skipped case.
+//! Generated steps select from authored seeds and earlier results. Fixed
+//! regressions also pin which edits must produce geometry. Each published
+//! result must survive exact boundary export, NonZero reconstruction and XOR.
+//! Grid checks of Boolean membership, offset containment, corner locality and
+//! affine transport are additional probes. They cannot establish set equality.
+//! A blocked operation or an uncertified strict receipt fails the case.
 
 mod support;
 use hypercurve::{
-    BooleanOp, CircularArc2, CubicBezier2, Curve2, CurveCornerMode2, CurveFillet2, CurvePath2,
-    CurvePoint2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, OffsetCornerStyle2, Point2,
-    PredicatePolicy, QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2, Real,
-    RegionPointLocation,
+    BooleanOp, CircularArc2, CubicBezier2, Curve2, CurveCornerMode2, CurveCornerNoSolution2,
+    CurveCornerSolutions2, CurveFillet2, CurvePath2, CurvePoint2, CurveRegion2,
+    CurveRegionLoopRole, FillRule, LineSeg2, OffsetCornerStyle2, Point2, PredicatePolicy,
+    QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2, Real, RegionPointLocation,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{FileFailurePersistence, TestCaseError};
+use support::IntoCertified;
 
+/// Require certified decisions even when a generated construction needs refinement.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
 
+/// Embed a small signed grid coordinate or matrix entry exactly.
 fn integer(value: i16) -> Real {
     Real::from(value)
 }
 
+/// Construct a rational test value by exact division. A zero denominator fails the test.
 fn fraction(numerator: i16, denominator: i16) -> Real {
     (integer(numerator) / integer(denominator)).expect("generated denominator is positive")
 }
 
+/// Place a seed vertex at integer coordinates without a floating-point conversion.
 fn point(x: i16, y: i16) -> Point2 {
     Point2::new(integer(x), integer(y))
 }
 
+/// Interpolate at `numerator / 6` along the chord, then add the signed vertical shift.
 fn affine_control(start: &Point2, end: &Point2, numerator: i16, outward: i16) -> Point2 {
     let parameter = fraction(numerator, 6);
     Point2::new(
@@ -42,6 +45,7 @@ fn affine_control(start: &Point2, end: &Point2, numerator: i16, outward: i16) ->
     )
 }
 
+/// Clamp a single cubic span to the unit parameter interval with four knots at each end.
 fn clamped_cubic_knots() -> Vec<Real> {
     [0, 0, 0, 0, 1, 1, 1, 1]
         .into_iter()
@@ -49,7 +53,10 @@ fn clamped_cubic_knots() -> Vec<Real> {
         .collect()
 }
 
-/// One horizontal boundary edge of the given family bulging by `outward`.
+/// Decode a horizontal span modulo eight. Codes 0 and 1 select a line or arc,
+/// 2 and 3 polynomial quadratic or cubic Béziers, 4 and 5 their rational
+/// counterparts, and 6 and 7 a clamped cubic B-spline or NURBS. Only rational
+/// controls use `weight`. Rejected constructions fail the fixture.
 fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Real) -> Curve2 {
     let first = affine_control(&start, &end, 2, outward);
     let second = affine_control(&start, &end, 4, outward);
@@ -64,7 +71,7 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
             } else {
                 bulge
             };
-            // A bulge measures to the left of travel; both edges bulge outward.
+            // A positive bulge traces a CCW arc to the right of its directed chord.
             let bulge = if end.x() > start.x() {
                 Real::zero() - bulge
             } else {
@@ -108,18 +115,37 @@ fn family_edge(family: u8, start: Point2, end: Point2, outward: i16, weight: &Re
     }
 }
 
+/// Integer frame and horizontal span parameters for one counterclockwise loop.
 #[derive(Clone, Debug)]
 struct Seed {
+    /// Signed x coordinate of the left side.
     x: i16,
+    /// Signed y coordinate of the lower chord.
     y: i16,
+    /// Positive horizontal chord length.
     width: i16,
+    /// Positive length of each vertical side.
     height: i16,
+    /// Family code for the left-to-right bottom edge.
     lower: u8,
+    /// Family code for the right-to-left top edge.
     upper: u8,
+    /// Magnitude of the vertical control shift, twice the sagitta for arcs. Lines ignore it.
     curvature: i16,
+    /// Numerator over three for interior rational weights. End weights are one.
     weight: i16,
 }
 
+/// Require a certified strict result when building a fixture or testing a
+/// standalone operation. Errors and approximate receipts fail immediately.
+fn certified_region(
+    operation: impl FnOnce() -> hypercurve::ExactCurveResult<CurveRegion2>,
+) -> CurveRegion2 {
+    support::under(&STRICT, operation).unwrap().into_certified()
+}
+
+/// Join the lower and reversed upper spans by vertical lines. Require admission
+/// as one NonZero material loop. Invalid seed geometry fails the test.
 fn seed_region(seed: &Seed) -> CurveRegion2 {
     let (min_x, min_y) = (seed.x, seed.y);
     let (max_x, max_y) = (min_x + seed.width, min_y + seed.height);
@@ -143,15 +169,17 @@ fn seed_region(seed: &Seed) -> CurveRegion2 {
         Curve2::from(LineSeg2::try_new(point(min_x, max_y), point(min_x, min_y)).unwrap()),
     ])
     .unwrap();
-    CurveRegion2::try_from_boundary_paths_with_loop_semantics(
-        &[path],
-        &[CurveRegionLoopRole::Material],
-        &[FillRule::NonZero],
-    )
-    .unwrap()
+    certified_region(|| {
+        CurveRegion2::try_from_boundary_paths_with_loop_semantics(
+            &[path],
+            &[CurveRegionLoopRole::Material],
+            &[FillRule::NonZero],
+        )
+    })
 }
 
-/// A square frame with a hole containing an island: three nesting levels.
+/// Subtract the square inset by two, then restore the square inset by four.
+/// A side longer than eight leaves a positive-area island inside the hole.
 fn nested_region(x: i16, y: i16, size: i16) -> CurveRegion2 {
     let square = |x: i16, y: i16, size: i16| {
         seed_region(&Seed {
@@ -165,25 +193,80 @@ fn nested_region(x: i16, y: i16, size: i16) -> CurveRegion2 {
             weight: 3,
         })
     };
-    let frame = square(x, y, size)
-        .boolean_region(&square(x + 2, y + 2, size - 4), BooleanOp::Difference)
-        .unwrap();
-    frame
-        .boolean_region(&square(x + 4, y + 4, size - 8), BooleanOp::Union)
-        .unwrap()
+    let frame = certified_region(|| {
+        square(x, y, size).boolean_region(&square(x + 2, y + 2, size - 4), BooleanOp::Difference)
+    });
+    certified_region(|| frame.boolean_region(&square(x + 4, y + 4, size - 8), BooleanOp::Union))
 }
 
+/// Pool selectors wrap modulo the number of available regions at this step.
+/// Corner selectors similarly wrap on loop zero. Trim-only edits take the
+/// first candidate in the solver's deterministic order.
 #[derive(Clone, Debug)]
 enum Step {
-    Boolean(usize, usize, u8),
-    Offset(usize, i16, u8),
-    Fillet(usize, u8),
-    Chamfer(usize, u8),
-    Translate(usize, i16, i16),
-    /// Quarter turns, scale index into {1, 3/2, 2}, and an optional mirror.
-    Similarity(usize, u8, u8, bool),
+    /// Combine two filled sets using the regularized Boolean operation.
+    Boolean(
+        /// Left operand slot.
+        usize,
+        /// Right operand slot.
+        usize,
+        /// Operation code decoded by `boolean_op`.
+        u8,
+    ),
+    /// Offset the selected region with a prescribed join convention.
+    Offset(
+        /// Source slot.
+        usize,
+        /// Signed distance in quarters, positive for dilation.
+        i16,
+        /// Zero selects round, one bevel, otherwise miter with limit four.
+        u8,
+    ),
+    /// Insert a circular fillet of radius 1/4.
+    Fillet(
+        /// Source slot.
+        usize,
+        /// Corner selector before wrapping.
+        u8,
+    ),
+    /// Repeat a radius-1/4 request known to have no candidate within the trims.
+    FilletOutsideTrim(
+        /// Source slot.
+        usize,
+        /// Corner selector before wrapping.
+        u8,
+    ),
+    /// Replace a corner by a straight chord with both setbacks equal to 1/4.
+    Chamfer(
+        /// Source slot.
+        usize,
+        /// Corner selector before wrapping.
+        u8,
+    ),
+    /// Translate both the region and the independent membership probes.
+    Translate(
+        /// Source slot.
+        usize,
+        /// Horizontal displacement in half units.
+        i16,
+        /// Vertical displacement in half units.
+        i16,
+    ),
+    /// Apply a nonsingular scaled rotation with an optional initial reflection.
+    Similarity(
+        /// Source slot.
+        usize,
+        /// Counterclockwise quarter turns modulo four.
+        u8,
+        /// Zero selects scale one, one selects 3/2, otherwise two.
+        u8,
+        /// Negate the x coordinate before rotation when true.
+        bool,
+    ),
 }
 
+/// Weight Booleans four times and offsets twice as heavily as each other step.
+/// Selectors stay in `0..16` as the pool grows and the shrinker removes steps.
 fn step_strategy() -> impl Strategy<Value = Step> {
     prop_oneof![
         4 => (0_usize..16, 0_usize..16, 0_u8..4).prop_map(|(a, b, op)| Step::Boolean(a, b, op)),
@@ -196,6 +279,8 @@ fn step_strategy() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// Generate independent edge codes on frames of width 8–20 and height 6–16,
+/// with origins in `[-12, 12]²` and strictly positive rational weights.
 fn seed_strategy() -> impl Strategy<Value = Seed> {
     (
         -12_i16..=12,
@@ -221,6 +306,7 @@ fn seed_strategy() -> impl Strategy<Value = Seed> {
         )
 }
 
+/// Decode the operation modulo four in union, intersection, difference, XOR order.
 fn boolean_op(op: u8) -> BooleanOp {
     [
         BooleanOp::Union,
@@ -244,13 +330,12 @@ fn samples() -> Vec<CurvePoint2> {
     points
 }
 
+/// Classify even an empty operand under strict policy. Only a proved boundary
+/// returns `None`. Undecided membership fails the case.
 fn inside(region: &CurveRegion2, point: &CurvePoint2) -> Result<Option<bool>, TestCaseError> {
-    if region.is_empty() {
-        return Ok(Some(false));
-    }
-    let location = crate::support::under(&STRICT, || region.classify_point(point))
+    let location = support::under(&STRICT, || region.classify_point(point))
         .map_err(|error| TestCaseError::fail(format!("classification failed: {error}")))?
-        .into_value();
+        .into_certified();
     Ok(match location {
         RegionPointLocation::Inside => Some(true),
         RegionPointLocation::Outside => Some(false),
@@ -258,23 +343,32 @@ fn inside(region: &CurveRegion2, point: &CurvePoint2) -> Result<Option<bool>, Te
     })
 }
 
-/// The exported boundary must rebuild the same filled set.
+/// Require empty paths exactly for empty sets. Rebuild with NonZero winding
+/// and check that the symmetric difference contains no material.
 fn assert_round_trip(label: &str, region: &CurveRegion2) -> Result<(), TestCaseError> {
-    if region.is_empty() {
-        return Ok(());
-    }
-    let paths = crate::support::under(&STRICT, || region.boundary_paths())
+    let paths = support::under(&STRICT, || region.boundary_paths())
         .map_err(|error| TestCaseError::fail(format!("{label}: boundary export: {error}")))?
-        .into_value();
-    let rebuilt = crate::support::under(&STRICT, || {
+        .into_certified();
+    prop_assert_eq!(
+        paths.is_empty(),
+        region.is_empty(),
+        "{}: exported paths",
+        label
+    );
+    let rebuilt = support::under(&STRICT, || {
         CurveRegion2::try_from_boundary_paths(&paths, FillRule::NonZero)
     })
     .map_err(|error| TestCaseError::fail(format!("{label}: reconstruction: {error}")))?
-    .into_value();
-    let difference =
-        crate::support::under(&STRICT, || rebuilt.boolean_region(region, BooleanOp::Xor))
-            .map_err(|error| TestCaseError::fail(format!("{label}: round-trip xor: {error}")))?
-            .into_value();
+    .into_certified();
+    prop_assert_eq!(
+        rebuilt.is_empty(),
+        region.is_empty(),
+        "{}: reconstruction",
+        label
+    );
+    let difference = support::under(&STRICT, || rebuilt.boolean_region(region, BooleanOp::Xor))
+        .map_err(|error| TestCaseError::fail(format!("{label}: round-trip xor: {error}")))?
+        .into_certified();
     prop_assert!(
         difference.is_empty(),
         "{label}: exported boundary rebuilt a different set"
@@ -282,11 +376,13 @@ fn assert_round_trip(label: &str, region: &CurveRegion2) -> Result<(), TestCaseE
     Ok(())
 }
 
+/// Attach the failing step to any typed error so proptest can shrink its inputs.
 fn required<T>(label: &str, result: hypercurve::ExactCurveResult<T>) -> Result<T, TestCaseError> {
     result
         .map_err(|error| TestCaseError::fail(format!("{label}: required exact operation: {error}")))
 }
 
+/// Count possible vertex indices on loop zero. Empty regions have no corner to edit.
 fn first_loop_vertex_count(region: &CurveRegion2) -> usize {
     region
         .boundary_loops()
@@ -294,7 +390,42 @@ fn first_loop_vertex_count(region: &CurveRegion2) -> usize {
         .map_or(0, |boundary| boundary.len())
 }
 
-fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), TestCaseError> {
+/// Replay a fixed regression. Each ordinary step must add a nonempty operand,
+/// so a missing corner solution cannot silently redirect a later selector.
+fn run_sequence(
+    seeds: &[Seed],
+    steps: &[Step],
+    nested: bool,
+) -> Result<Vec<CurveRegion2>, TestCaseError> {
+    let pool = exercise(seeds, steps, nested)?;
+    let initial = seeds.len() + usize::from(nested);
+    let produced = steps
+        .iter()
+        .filter(|step| !matches!(step, Step::FilletOutsideTrim(..)))
+        .count();
+    prop_assert_eq!(
+        pool.len(),
+        initial + produced,
+        "missing result in {:?}",
+        steps
+    );
+    prop_assert!(
+        pool[initial..].iter().all(|region| !region.is_empty()),
+        "unexpected empty result in {:?}",
+        steps
+    );
+    Ok(pool)
+}
+
+/// Start from at least one seed, optionally adding the nested square frame.
+/// Append results after checking their geometry and replay. Generated cases
+/// may select absent corners or have no admissible solution. These and
+/// identity offsets leave slot numbering unchanged for persisted sequences.
+fn exercise(
+    seeds: &[Seed],
+    steps: &[Step],
+    nested: bool,
+) -> Result<Vec<CurveRegion2>, TestCaseError> {
     let mut pool: Vec<CurveRegion2> = seeds.iter().map(seed_region).collect();
     if nested {
         pool.push(nested_region(-6, -6, 14));
@@ -313,11 +444,11 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                 let op = boolean_op(op);
                 let result = required(
                     &label,
-                    crate::support::under(&STRICT, || first.boolean_region(&second, op)),
+                    support::under(&STRICT, || first.boolean_region(&second, op)),
                 )?
-                .into_value();
+                .into_certified();
                 for point in &points {
-                    let (Some(left), Some(right), Some(actual)) = (
+                    let (Some(left), Some(right), actual) = (
                         inside(&first, point)?,
                         inside(&second, point)?,
                         inside(&result, point)?,
@@ -330,15 +461,19 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                         BooleanOp::Difference => left && !right,
                         BooleanOp::Xor => left != right,
                     };
-                    prop_assert_eq!(actual, expected, "{}: membership at {:?}", label, point);
+                    prop_assert_eq!(
+                        actual,
+                        Some(expected),
+                        "{}: membership at {:?}",
+                        label,
+                        point
+                    );
                 }
                 result
             }
             Step::Offset(a, distance, style) => {
                 let source = pick(a);
-                if distance == 0 || source.is_empty() {
-                    continue;
-                }
+                let identity = distance == 0 || source.is_empty();
                 let distance = fraction(distance, 4);
                 let style = match style {
                     0 => OffsetCornerStyle2::Round,
@@ -348,9 +483,23 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                 let outward = distance > Real::zero();
                 let result = required(
                     &label,
-                    crate::support::under(&STRICT, || source.offset(distance, &style)),
+                    support::under(&STRICT, || source.offset(distance, &style)),
                 )?
-                .into_value();
+                .into_certified();
+                if identity {
+                    let difference = required(
+                        &label,
+                        support::under(&STRICT, || result.boolean_region(&source, BooleanOp::Xor)),
+                    )?
+                    .into_certified();
+                    prop_assert!(
+                        difference.is_empty(),
+                        "{}: identity offset changed the set",
+                        label
+                    );
+                    assert_round_trip(&label, &result)?;
+                    continue;
+                }
                 // Dilation contains the source and erosion is contained in it.
                 for point in &points {
                     let (Some(before), Some(after)) =
@@ -366,15 +515,22 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                 }
                 result
             }
-            Step::Fillet(a, vertex) | Step::Chamfer(a, vertex) => {
+            Step::Fillet(a, vertex)
+            | Step::FilletOutsideTrim(a, vertex)
+            | Step::Chamfer(a, vertex) => {
                 let source = pick(a);
                 let count = first_loop_vertex_count(&source);
                 if count == 0 {
+                    prop_assert!(
+                        !matches!(step, Step::FilletOutsideTrim(..)),
+                        "{}: missing corner",
+                        label
+                    );
                     continue;
                 }
                 let vertex = usize::from(vertex) % count;
-                let solutions = if matches!(step, Step::Fillet(..)) {
-                    crate::support::under(&STRICT, || {
+                let solutions = if matches!(step, Step::Fillet(..) | Step::FilletOutsideTrim(..)) {
+                    support::under(&STRICT, || {
                         source.fillet_loop_vertex(
                             0,
                             vertex,
@@ -383,7 +539,7 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                         )
                     })
                 } else {
-                    crate::support::under(&STRICT, || {
+                    support::under(&STRICT, || {
                         source.chamfer_loop_vertex_by_setbacks(
                             0,
                             vertex,
@@ -393,13 +549,28 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                         )
                     })
                 };
-                // A corner may have no admissible solution (for example a
-                // smooth join or a setback beyond a short edge); that is a
-                // decided geometric outcome, not a skipped capability.
-                let solutions = required(&label, solutions)?.into_value();
-                let Some(result) = solutions.into_solutions().into_iter().next() else {
+                let solutions = required(&label, solutions)?.into_certified();
+                if matches!(step, Step::FilletOutsideTrim(..)) {
+                    prop_assert!(
+                        matches!(
+                            solutions,
+                            CurveCornerSolutions2::NoSolution(
+                                CurveCornerNoSolution2::OutsideTrimDomain
+                            )
+                        ),
+                        "{}: expected a fillet outside the trim domain",
+                        label
+                    );
                     continue;
-                };
+                }
+                if matches!(solutions, CurveCornerSolutions2::NoSolution(_)) {
+                    continue;
+                }
+                let result = solutions
+                    .into_solutions()
+                    .into_iter()
+                    .next()
+                    .expect("nonempty corner candidates");
                 // A corner edit changes membership only near the edited
                 // corner, so most samples keep their membership.
                 let mut changed = 0;
@@ -427,7 +598,7 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                 let (dx, dy) = (fraction(x, 2), fraction(y, 2));
                 let result = required(
                     &label,
-                    crate::support::under(&STRICT, || {
+                    support::under(&STRICT, || {
                         source.transform_affine(
                             &Real::one(),
                             &Real::zero(),
@@ -438,18 +609,15 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                         )
                     }),
                 )?
-                .into_value();
-                for point in points.iter().take(27) {
+                .into_certified();
+                for point in &points {
                     let (x, y) = point
                         .coordinates()
                         .map(|p| (p.x().clone(), p.y().clone()))
                         .unwrap();
                     let moved = CurvePoint2::from(Point2::new(&x + &dx, &y + &dy));
-                    let (Some(before), Some(after)) =
-                        (inside(&source, point)?, inside(&result, &moved)?)
-                    else {
-                        continue;
-                    };
+                    let before = inside(&source, point)?;
+                    let after = inside(&result, &moved)?;
                     prop_assert_eq!(before, after, "{}: translation moved membership", label);
                 }
                 result
@@ -475,7 +643,7 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                 let m11 = &scale * integer(cos);
                 let result = required(
                     &label,
-                    crate::support::under(&STRICT, || {
+                    support::under(&STRICT, || {
                         source.transform_affine(
                             &m00,
                             &m01,
@@ -486,8 +654,8 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                         )
                     }),
                 )?
-                .into_value();
-                for point in points.iter().take(27) {
+                .into_certified();
+                for point in &points {
                     let (x, y) = point
                         .coordinates()
                         .map(|p| (p.x().clone(), p.y().clone()))
@@ -496,11 +664,8 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
                         &m00 * &x + &m01 * &y,
                         &m10 * &x + &m11 * &y,
                     ));
-                    let (Some(before), Some(after)) =
-                        (inside(&source, point)?, inside(&result, &mapped)?)
-                    else {
-                        continue;
-                    };
+                    let before = inside(&source, point)?;
+                    let after = inside(&result, &mapped)?;
                     prop_assert_eq!(before, after, "{}: similarity moved membership", label);
                 }
                 result
@@ -517,14 +682,14 @@ fn run_sequence(seeds: &[Seed], steps: &[Step], nested: bool) -> Result<(), Test
         }
         pool.push(result);
     }
-    Ok(())
+    Ok(pool)
 }
 
-/// An inward round offset of a chamfered weighted-conic corner.
+/// Erode a chamfered circular-arc corner with round joins.
 ///
 /// The chamfer's cut vertex lies on a retained rational circular arc with
 /// coordinates in a quadratic field. The offset's band connectors pass
-/// through that vertex; they are split at the retained vertex itself, so the
+/// through that vertex. They are split at the retained vertex itself, so the
 /// Boolean sees the same point the region boundary uses rather than a
 /// recomputed connector crossing whose equality it could not certify.
 #[test]
@@ -543,8 +708,9 @@ fn chamfered_conic_inward_round_offset_completes() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// The regular suite replays a fixed seed so it is deterministic; setting
-/// HYPERCURVE_COMPOSED_WORKLOAD_CASES explores that many random cases.
+/// Replay six deterministic cases plus persisted failures. A case count
+/// supplied via `HYPERCURVE_COMPOSED_WORKLOAD_CASES` switches to random
+/// exploration without persistence. Invalid counts fail at setup.
 fn config() -> ProptestConfig {
     let requested = std::env::var("HYPERCURVE_COMPOSED_WORKLOAD_CASES")
         .ok()
@@ -573,20 +739,76 @@ fn config() -> ProptestConfig {
 proptest! {
     #![proptest_config(config())]
 
-    /// The randomized qualification gate; size it with
-    /// HYPERCURVE_COMPOSED_WORKLOAD_CASES. Every gap it found is also a
-    /// regular regression test below.
+    /// Exercise three to five steps on two or three seeds and an optional
+    /// nested region. The default seed and saved cases provide reproducible
+    /// coverage. Set `HYPERCURVE_COMPOSED_WORKLOAD_CASES` to explore fresh inputs.
     #[test]
     fn composed_operation_sequences_satisfy_independent_oracles(
         seeds in prop::collection::vec(seed_strategy(), 2..=3),
         steps in prop::collection::vec(step_strategy(), 3..=5),
         nested in any::<bool>(),
     ) {
-        run_sequence(&seeds, &steps, nested)?;
+        exercise(&seeds, &steps, nested)?;
     }
 }
 
-/// Generated reproducer: the two sides of one inward band are parallels of
+/// The lower quadratic reaches (4, −1/2). Its other three edges bound the
+/// positive-coordinate frame used to test transforms and identity offsets.
+const LOWER_QUADRATIC: Seed = Seed {
+    x: 0,
+    y: 0,
+    width: 8,
+    height: 6,
+    lower: 2,
+    upper: 0,
+    curvature: 1,
+    weight: 1,
+};
+
+/// A grid restricted to the first three x columns misses this entire seed.
+/// Translate by (4, 4), then reflect x and rotate a quarter turn at scale 3/2.
+/// The map sends (x, y) to (−3(y + 4)/2, −3(x + 4)/2). Check both the
+/// interior and the exact image of the lower span's midpoint.
+#[test]
+fn positive_quadrant_transforms_preserve_material_and_boundary() {
+    let steps = [Step::Translate(0, 8, 8), Step::Similarity(1, 1, 1, true)];
+    let pool = run_sequence(&[LOWER_QUADRATIC], &steps, false).unwrap();
+    let image = &pool[2];
+    assert_eq!(
+        inside(image, &CurvePoint2::from(point(-12, -12))).unwrap(),
+        Some(true)
+    );
+    let midpoint = CurvePoint2::from(Point2::new(fraction(-21, 4), integer(-12)));
+    assert_eq!(inside(image, &midpoint).unwrap(), None);
+}
+
+/// Reconstruct an empty self-difference and reuse it as an operand. Zero
+/// distance and offsets of empty geometry are checked without appending a
+/// slot, as in the generated schedules. Both transforms must preserve empty.
+#[test]
+fn empty_result_and_identity_offsets_preserve_pool_selection() {
+    let seeds = [LOWER_QUADRATIC];
+    let steps = [
+        Step::Boolean(0, 0, 2),
+        Step::Offset(0, 0, 1),
+        Step::Offset(1, 1, 0),
+        Step::Translate(1, 2, -1),
+        Step::Similarity(2, 1, 1, true),
+        Step::Boolean(3, 0, 0),
+    ];
+    let pool = exercise(&seeds, &steps, false).unwrap();
+    assert_eq!(pool.len(), 5);
+    assert!(pool[1..=3].iter().all(CurveRegion2::is_empty));
+    assert!(!pool[4].is_empty());
+    assert!(
+        support::under(&STRICT, || pool[4].boolean_region(&pool[0], BooleanOp::Xor))
+            .unwrap()
+            .into_certified()
+            .is_empty()
+    );
+}
+
+/// The two sides of one inward band are parallels of
 /// the same source at opposite distances, whose squared incidence system
 /// contains the source's own diagonal. The component filter must not spend
 /// an exact subresultant chain to learn that.
@@ -602,20 +824,18 @@ fn inward_bevel_band_of_a_quadratic_nurbs_seed_regularizes() {
         curvature: 3,
         weight: 5,
     });
-    let eroded = region
-        .offset(fraction(-1, 4), &OffsetCornerStyle2::Bevel)
-        .unwrap();
+    let eroded = certified_region(|| region.offset(fraction(-1, 4), &OffsetCornerStyle2::Bevel));
     assert!(!eroded.is_empty());
     assert!(
-        crate::support::under(&STRICT, || eroded
+        support::under(&STRICT, || eroded
             .boolean_region(&region, BooleanOp::Difference))
         .unwrap()
-        .into_value()
+        .into_certified()
         .is_empty()
     );
 }
 
-/// Generated reproducer: rebuilding an offset from its exported boundary and
+/// Rebuilding an offset from its exported boundary and
 /// comparing it with the original pairs carriers on the same analytic
 /// parallels over nested ranges, which is the identity overlap.
 #[test]
@@ -630,13 +850,12 @@ fn round_offset_of_a_nurbs_rational_seed_round_trips() {
         curvature: 2,
         weight: 2,
     });
-    let dilated = region
-        .offset(fraction(1, 2), &OffsetCornerStyle2::Round)
-        .unwrap();
+    let dilated = certified_region(|| region.offset(fraction(1, 2), &OffsetCornerStyle2::Round));
+    assert!(!dilated.is_empty());
     assert_round_trip("round offset", &dilated).unwrap();
 }
 
-/// Generated reproducer: cutting an arc at irrational points materializes
+/// Cutting an arc at irrational points materializes
 /// conic pieces with surd control points. Rebuilding the union from its
 /// exported boundary pairs each piece with an identical copy, which must be
 /// decided from the shared definition rather than an implicit equation.
@@ -682,7 +901,7 @@ fn arc_union_round_trips_after_irrational_cuts() {
     run_sequence(&seeds, &steps, true).unwrap();
 }
 
-/// Generated reproducer: the intersection variant leaves a conic piece and a
+/// The intersection variant leaves a conic piece and a
 /// line meeting at an irrational vertex. The loop keeps one exact
 /// representation for that vertex, so the rebuilt boundary can re-prove the
 /// contact without a zero test on nested surds.
@@ -728,7 +947,7 @@ fn arc_intersection_round_trips_after_irrational_cuts() {
     run_sequence(&seeds, &steps, true).unwrap();
 }
 
-/// Generated reproducer: an arc cut at irrational points beside a conic cut
+/// Test an arc cut at irrational points beside a conic cut
 /// at selected algebraic points. Materializing the arc piece gave it
 /// nested-surd controls, so a straight chord on x = 10 could not be located
 /// against it. Irrational cuts now keep the source chart.
@@ -774,8 +993,8 @@ fn conic_cut_at_algebraic_points_round_trips() {
     run_sequence(&seeds, &steps, true).unwrap();
 }
 
-/// Generated reproducer: inward round offset of a chamfered NURBS /
-/// B-spline seed. A monotone chord/parallel contact search bisected toward
+/// Round-erode the chamfered NURBS and B-spline seed.
+/// A monotone chord/parallel contact search bisected toward
 /// a retained algebraic endpoint that its side certificate placed strictly
 /// off the chord, and never terminated. The search is now bounded and
 /// reports uncertainty, and the pair completes through its general route.
@@ -812,14 +1031,10 @@ fn chamfered_spline_inward_round_offset_terminates() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// Generated reproducer: rebuilding an inward bevel offset of a chamfered
-/// rational-cubic / B-spline seed from its exported boundary. The chord-pair
-/// rejection filter refined selected-fiber endpoint bounds to 512 steps for
-/// chords that really meet, each level a larger local Sturm refinement (no
-/// result in 15 minutes); the filter now stops at 64 steps.
-#[test]
-fn chamfered_rational_cubic_bevel_offset_round_trips() {
-    let seeds = [
+/// Pair a rational cubic and a clamped cubic with the original second seed.
+/// The second operand keeps the recorded selectors on their original slots.
+fn rational_cubic_seeds() -> [Seed; 2] {
+    [
         Seed {
             x: -2,
             y: 1,
@@ -840,14 +1055,36 @@ fn chamfered_rational_cubic_bevel_offset_round_trips() {
             curvature: 1,
             weight: 3,
         },
-    ];
-    let steps = [Step::Chamfer(8, 2), Step::Offset(12, -1, 0)];
-    run_sequence(&seeds, &steps, false).unwrap();
+    ]
 }
 
-/// Generated reproducer: a rectangle-and-arc seed unioned with a translate
-/// of itself. Rebuilding the union pairs a retained arc piece with a chord
-/// from the other operand that ends exactly at the piece's endpoint; the
+/// Replay the original chord-pair refinement case. The chamfer enters slot
+/// two, but selector 12 wraps to zero. The round erosion uses the original
+/// rational cubic and spline, independently of the chamfer.
+#[test]
+fn rational_cubic_chamfer_and_independent_round_erosion_round_trip() {
+    let steps = [Step::Chamfer(8, 2), Step::Offset(12, -1, 0)];
+    let pool = run_sequence(&rational_cubic_seeds(), &steps, false).unwrap();
+    let witness = CurvePoint2::from(Point2::new(fraction(39, 4), fraction(59, 4)));
+    assert_eq!(inside(&pool[3], &witness).unwrap(), None);
+}
+
+/// Erode the actual chamfer with bevel joins. The chord starts at (10, 59/4)
+/// and runs up and left. The point 1/4 to its left is inside the chamfered
+/// seed, but closer than 1/4 to the chord. It must leave the eroded set.
+/// Eroding the original vertical edge would put it on the boundary instead.
+#[test]
+fn chamfered_rational_cubic_bevel_offset_round_trips() {
+    let steps = [Step::Chamfer(0, 2), Step::Offset(2, -1, 1)];
+    let pool = run_sequence(&rational_cubic_seeds(), &steps, false).unwrap();
+    let witness = CurvePoint2::from(Point2::new(fraction(39, 4), fraction(59, 4)));
+    assert_eq!(inside(&pool[2], &witness).unwrap(), Some(true));
+    assert_eq!(inside(&pool[3], &witness).unwrap(), Some(false));
+}
+
+/// Unite the rectangle with the arc seed and its half-unit translation.
+/// Rebuilding the union pairs a retained arc piece with a chord
+/// from the other operand that ends exactly at the piece's endpoint. The
 /// kernel re-derived that vertex as a selected root and could not order it
 /// against the chord's own endpoint. A certified equal endpoint is owned.
 #[test]
@@ -884,15 +1121,10 @@ fn translated_arc_union_round_trips() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// Rebuilding a round dilation of a thrice-filleted union from its exported
-/// boundary. Unary regularization pairs a round-join arc with the adjacent
-/// analytic parallel it touches tangentially, a repeated diagonal root of
-/// their selected incidence. The kernel isolates the deflated residual, which
-/// is certified nonzero at the diagonal, plus the simple diagonal root; the
-/// full incidence's local Sturm subresultants grew without completing.
-#[test]
-fn filleted_union_round_dilation_round_trips() {
-    let seeds = [
+/// Preserve all three seeds of the generated fillet schedule, including
+/// the unused third region that determines the original slot arithmetic.
+fn fillet_seeds() -> [Seed; 3] {
+    [
         Seed {
             x: 3,
             y: -7,
@@ -923,24 +1155,59 @@ fn filleted_union_round_dilation_round_trips() {
             curvature: 3,
             weight: 6,
         },
-    ];
+    ]
+}
+
+/// Replay the self-union and the independent fillet of the second seed.
+/// Its attempted refillet has no solution, leaving five slots. Selector
+/// 13 then chooses the self-union in slot three. Dilate its single fillet.
+#[test]
+fn rejected_refillet_preserves_the_self_union_schedule() {
+    let seeds = fillet_seeds();
     let steps = [
         Step::Boolean(12, 12, 0),
         Step::Fillet(13, 4),
-        Step::Fillet(9, 6),
+        Step::FilletOutsideTrim(9, 6),
         Step::Fillet(13, 7),
         Step::Offset(5, 1, 0),
     ];
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
+/// Round-trip a dilation of the union after three successive fillets.
+/// Reconstruction must decide tangency between round joins and adjacent
+/// parallels. Each fillet replaces one sharp vertex by two tangent joins.
+#[test]
+fn filleted_union_round_dilation_round_trips() {
+    let steps = [
+        Step::Boolean(0, 1, 0),
+        Step::Fillet(3, 4),
+        Step::Fillet(4, 6),
+        Step::Fillet(5, 0),
+        Step::Offset(6, 1, 0),
+    ];
+    let pool = run_sequence(&fillet_seeds(), &steps, false).unwrap();
+    for pair in pool[3..=6].windows(2) {
+        assert_eq!(
+            first_loop_vertex_count(&pair[1]),
+            first_loop_vertex_count(&pair[0]) + 1
+        );
+    }
+    // Each seed contributes material the other lacks. The left side at
+    // x = 0 also gains a strip of width 1/4 in the final dilation.
+    for p in [point(1, -5), point(8, 5)] {
+        assert_eq!(inside(&pool[7], &CurvePoint2::from(p)).unwrap(), Some(true));
+    }
+    let strip = CurvePoint2::from(Point2::new(fraction(-1, 8), integer(-4)));
+    assert_eq!(inside(&pool[6], &strip).unwrap(), Some(false));
+    assert_eq!(inside(&pool[7], &strip).unwrap(), Some(true));
+}
+
 /// Generated reproducer for a repeated inward round offset of a quadratic
 /// seed. The second offset's band arrangement paired a chord with a parallel
-/// from the other operand whose endpoint lies exactly on the chord; the
+/// from the other operand whose endpoint lies exactly on the chord. The
 /// monotone kernel accepted only strictly opposite endpoint sides and
 /// reported Boundary. That endpoint is now the certified unique contact.
-/// It now completes in about 20 s (formerly about 290 s) after the local
-/// singleton promotion, gcd vanishing test and adaptive enclosure filter.
 #[test]
 fn repeated_inward_round_offset_of_a_quadratic_seed_completes() {
     let seed = Seed {
@@ -954,26 +1221,22 @@ fn repeated_inward_round_offset_of_a_quadratic_seed_completes() {
         weight: 1,
     };
     let region = seed_region(&seed);
-    let once = region
-        .offset(fraction(-1, 4), &OffsetCornerStyle2::Round)
-        .unwrap();
-    let twice = once
-        .offset(fraction(-1, 4), &OffsetCornerStyle2::Round)
-        .unwrap();
+    let once = certified_region(|| region.offset(fraction(-1, 4), &OffsetCornerStyle2::Round));
+    let twice = certified_region(|| once.offset(fraction(-1, 4), &OffsetCornerStyle2::Round));
     assert!(!twice.is_empty());
     assert!(
-        crate::support::under(&STRICT, || twice
+        support::under(&STRICT, || twice
             .boolean_region(&once, BooleanOp::Difference))
         .unwrap()
-        .into_value()
+        .into_certified()
         .is_empty()
     );
 }
 
-/// Round erosion composes: two quarter erosions of a quadratic seed equal one
+/// Two quarter erosions of a quadratic seed equal one
 /// half erosion. Clipping their shared-parallel overlap compares a monotone
 /// chord/parallel endpoint of the repeated offset with the equal algebraic
-/// endpoint of the single offset; the squared incidence, with its conjugate
+/// endpoint of the single offset. The squared incidence, with its conjugate
 /// sheet excluded on the bracket, decides that equality exactly.
 #[test]
 fn repeated_round_erosion_composes_with_a_single_erosion() {
@@ -988,30 +1251,27 @@ fn repeated_round_erosion_composes_with_a_single_erosion() {
         weight: 1,
     });
     let quarter = |region: &CurveRegion2| {
-        region
-            .offset(fraction(-1, 4), &OffsetCornerStyle2::Round)
-            .unwrap()
+        certified_region(|| region.offset(fraction(-1, 4), &OffsetCornerStyle2::Round))
     };
     let twice = quarter(&quarter(&region));
-    let half = region
-        .offset(fraction(-1, 2), &OffsetCornerStyle2::Round)
-        .unwrap();
+    assert!(!twice.is_empty());
+    let half = certified_region(|| region.offset(fraction(-1, 2), &OffsetCornerStyle2::Round));
     assert!(
-        crate::support::under(&STRICT, || twice.boolean_region(&half, BooleanOp::Xor))
+        support::under(&STRICT, || twice.boolean_region(&half, BooleanOp::Xor))
             .unwrap()
-            .into_value()
+            .into_certified()
             .is_empty()
     );
 }
 
-/// Inward miter offset of a chamfered, thrice-filleted nested pool, found by
-/// the generator. Band regularization asks whether a round-join arc meets an
+/// Erode the fillet of the second seed in slot four. The chamfer and two
+/// other fillets are independent edits in the nested pool.
+/// Band regularization asks whether a round-join arc meets an
 /// adjacent chord only at their shared endpoint. Two exact reductions keep it
-/// off coordinate materialization: the chord/parallel circle incidence is
+/// off coordinate materialization. The chord/parallel circle incidence is
 /// replayed in its recursive field, and a derived join point
 /// `C + a (P - C) + T`, whose source `P` is the circle center `C` displaced by
 /// an exact vector, compares on an axis through the center's own order.
-/// No result after 40 minutes became about 33 s.
 #[test]
 fn chamfered_filleted_pool_inward_miter_offset_completes() {
     let seeds = [
@@ -1074,13 +1334,14 @@ fn translated_union_with_algebraic_contacts_round_trips() {
             weight: 1,
         },
     ];
-    let union = seed_region(&seeds[0])
-        .boolean_region(&seed_region(&seeds[1]), BooleanOp::Union)
-        .unwrap();
+    let union = certified_region(|| {
+        seed_region(&seeds[0]).boolean_region(&seed_region(&seeds[1]), BooleanOp::Union)
+    });
+    assert!(!union.is_empty());
     assert_round_trip("union", &union).unwrap();
     for (label, tx) in [("identity", Real::zero()), ("shifted", fraction(1, 2))] {
-        let moved = union
-            .transform_affine(
+        let moved = certified_region(|| {
+            union.transform_affine(
                 &Real::one(),
                 &Real::zero(),
                 &Real::zero(),
@@ -1088,17 +1349,28 @@ fn translated_union_with_algebraic_contacts_round_trips() {
                 &tx,
                 &Real::zero(),
             )
-            .unwrap();
+        });
+        assert!(!moved.is_empty());
         assert_round_trip(label, &moved).unwrap();
     }
 }
 
-/// A round dilation of a chamfered spline joins the chamfer chord's offset
+/// A round dilation of a chamfered quadratic joins the chamfer chord's offset
 /// with an arc framed by the chord normal. Reconstructing the result asks
 /// that arc to meet a nonadjacent parallel, which needs the chord's exact
 /// unit normal. With one exact endpoint and one rational-map endpoint, the
 /// direction and speed are represented in the single source field instead of
 /// through a resultant of two independent coordinate roots.
+#[test]
+fn chamfered_quadratic_round_dilation_round_trips() {
+    let seeds = [LOWER_QUADRATIC];
+    let steps = [Step::Chamfer(0, 1), Step::Offset(1, 1, 0)];
+    run_sequence(&seeds, &steps, false).unwrap();
+}
+
+/// Exercise the clamped cubic B-spline explicitly. Its bottom span has
+/// `y = -3t(1-t)` and `x = 8t`. The horizontal tangent at the midpoint
+/// moves down from -3/4 to -1 under the round dilation.
 #[test]
 fn chamfered_spline_round_dilation_round_trips() {
     let seeds = [Seed {
@@ -1106,21 +1378,21 @@ fn chamfered_spline_round_dilation_round_trips() {
         y: 0,
         width: 8,
         height: 6,
-        lower: 2,
+        lower: 6,
         upper: 0,
         curvature: 1,
         weight: 1,
     }];
     let steps = [Step::Chamfer(0, 1), Step::Offset(1, 1, 0)];
-    run_sequence(&seeds, &steps, false).unwrap();
+    let pool = run_sequence(&seeds, &steps, false).unwrap();
+    let bottom = CurvePoint2::from(point(4, -1));
+    assert_eq!(inside(&pool[1], &bottom).unwrap(), Some(false));
+    assert_eq!(inside(&pool[2], &bottom).unwrap(), None);
 }
 
-/// Filleting a fillet-adjacent corner of a weighted cubic spline seed. The
-/// second fillet meets the first fillet's selected parallel contact, where
-/// a round join touches its adjacent parallel along a repeated diagonal
-/// root. Isolating the deflated residual plus the simple diagonal root
-/// replaces the full incidence's selected-fiber Sturm subresultants, which
-/// did not complete in 38 minutes.
+/// Revisit a tangent junction of the weighted cubic NURBS fillet.
+/// The second trim-only request must decide that its candidates lie
+/// outside the trim domain despite the repeated diagonal incidence.
 #[test]
 fn refilleted_weighted_spline_corner_completes() {
     let seeds = [Seed {
@@ -1133,20 +1405,14 @@ fn refilleted_weighted_spline_corner_completes() {
         curvature: 3,
         weight: 2,
     }];
-    let steps = [Step::Fillet(0, 5), Step::Fillet(1, 6)];
+    let steps = [Step::Fillet(0, 5), Step::FilletOutsideTrim(1, 6)];
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// Open computational-closure gap found by the generator: a second inward
-/// miter offset of a weight-4 quadratic seed. Regularizing the band orders a
-/// chord/parallel contact's recursive projective parameter against an equal
-/// carrier range endpoint held in another representation. Bounded field
-/// replays now decline within their elimination budget, so each equality
-/// falls to the complete promotion, which projects the recursive relation
-/// through a Bareiss resultant: successive pairs of candidates take 0.25 s,
-/// 1.7 s and then 356 s each. Carriers that retain the trim vertex as one
-/// exact shared point, instead of a promoted scalar endpoint the Boolean
-/// recomputes, are the remedy.
+/// Repeat an inward miter offset of a cubic B-spline and weight-4/3 rational
+/// quadratic. The second band compares a recursive projective parameter with
+/// the same endpoint in another representation. The regression exercises
+/// promotion when the bounded field replay declines the equality proof.
 #[test]
 #[ignore = "open: scalar promotion of a recursive projective parameter in repeated miter offset"]
 fn repeated_inward_miter_offset_of_a_weighted_quadratic_completes() {
@@ -1164,12 +1430,12 @@ fn repeated_inward_miter_offset_of_a_weighted_quadratic_completes() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// A round offset of a mitered offset of a chamfered weighted-conic region.
+/// Round-dilate a miter dilation of a chamfered NURBS and quadratic region.
 ///
 /// The second offset selects a square-free rational fiber of degree 320 on
 /// an algebraic subrange of one source curve. Sturm isolation of that fiber
-/// did not finish in an hour; Bernstein subdivision on the unit interval,
-/// clipped by the subrange's own endpoints, isolates it in under a second.
+/// previously stalled. Bernstein subdivision can clip the unit interval
+/// to the subrange before isolating the selected roots.
 #[test]
 fn chamfered_conic_miter_then_round_offset_completes() {
     let seeds = [Seed {
@@ -1190,7 +1456,7 @@ fn chamfered_conic_miter_then_round_offset_completes() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// A second inward miter offset of a beveled offset of a rational seed.
+/// Miter-erode the bevel erosion of a quadratic and NURBS seed.
 ///
 /// Band connectors meet the second offset's trimmed curves exactly at their
 /// retained endpoints. The Boolean recomputes each meeting as a connector and
@@ -1216,15 +1482,15 @@ fn beveled_rational_seed_double_inward_offset_completes() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// Boundary export and reconstruction after an outward miter offset of a
-/// filleted, chamfered Boolean of three seeds.
+/// Round-trip the union and XOR, then independently chamfer and fillet
+/// the second seed. The miter dilation consumes its fillet in slot six.
 ///
 /// Rebuilding the exported paths regularizes them from scratch. An exported
 /// round join, a selected circle centered on an earlier parallel, is tangent
 /// to the following parallel at their shared endpoint, so the incidence of
 /// that adjacent pair has a repeated diagonal root. Its deflated residual,
 /// certified nonzero at the diagonal, is isolated instead together with the
-/// simple diagonal root; isolating the full incidence took over twenty
+/// simple diagonal root. Isolating the full incidence took over twenty
 /// minutes.
 #[test]
 fn filleted_chamfered_boolean_miter_offset_round_trips() {
@@ -1270,8 +1536,7 @@ fn filleted_chamfered_boolean_miter_offset_round_trips() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// An inward round offset, then an inward miter offset, of a chamfered
-/// weighted-conic seed.
+/// Apply round then miter erosions to a chamfered quadratic and cubic Bézier loop.
 ///
 /// The miter offset's band Boolean pairs a band connector chord with a
 /// parallel of the same source at the opposite distance. The connector's
@@ -1301,22 +1566,22 @@ fn chamfered_conic_round_then_miter_inward_offset_completes() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
+/// Feed each quarter-unit offset to the next, eroding, dilating and eroding again.
 fn miter_bevel_bevel_offsets(seed: Seed) -> Result<(), TestCaseError> {
     let steps = [
         Step::Offset(0, -1, 2),
         Step::Offset(1, 1, 1),
         Step::Offset(2, -1, 1),
     ];
-    run_sequence(&[seed], &steps, false)
+    run_sequence(&[seed], &steps, false).map(|_| ())
 }
 
-/// An inward miter, outward bevel and inward bevel offset of a weighted
-/// conic seed. The final band Boolean classifies a chord sample against a
+/// Apply miter, bevel and bevel offsets to a cubic and quadratic Bézier loop.
+/// The final band Boolean classifies a chord sample against a
 /// band whose parallel sides are two left-normal offsets of one base chord.
 /// Treating one sibling offset as the base certified the two sides collinear,
 /// put the sample on the boundary and blocked the offset. The separation is
-/// now the difference of their displacements; the operation completes but
-/// takes about a minute.
+/// now the difference of their displacements.
 #[test]
 #[ignore = "slow: about a minute in the final bevel offset"]
 fn weighted_conic_miter_bevel_bevel_offsets_complete() {
@@ -1333,7 +1598,7 @@ fn weighted_conic_miter_bevel_bevel_offsets_complete() {
     .unwrap();
 }
 
-/// The same miter, bevel and bevel offsets of a wider weighted conic seed.
+/// Repeat the three offsets on a wider B-spline and NURBS loop.
 /// The final band Boolean's chord-pair side test signs a two-radical dense
 /// expression through a Sturm-based tensor image without completing.
 #[test]
@@ -1354,7 +1619,7 @@ fn wide_weighted_conic_miter_bevel_bevel_offsets_complete() {
 
 /// Translating a twice round-eroded conic seed. The second erosion's band
 /// connectors end at chord-pair points whose defining supports have
-/// procedural parallel endpoints; transforming such a pair point must keep
+/// procedural parallel endpoints. Transforming such a pair point must keep
 /// the retained similarity, which those endpoints require, rather than
 /// asking for an affine coordinate image that is unsupported.
 #[test]
@@ -1377,7 +1642,7 @@ fn twice_round_eroded_conic_translates() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// An outward bevel offset of a chamfered weighted-conic seed round-trips
+/// A bevel dilation of a chamfered circular-arc seed round-trips
 /// through boundary export. The offset retained chords between rational
 /// points, which reimport publishes as native lines, so the rebuilt region
 /// differed only in that representation. Without identity, the Xor met a
@@ -1399,7 +1664,7 @@ fn chamfered_conic_bevel_dilation_round_trips() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// The difference between a chamfered weighted-conic seed and its fillet.
+/// Subtract a fillet from its chamfered NURBS and rational cubic source.
 ///
 /// The fillet arc touches the other operand's untrimmed chamfer chord at a
 /// point inside that chord. The arc's authored neighbor shares the chord's
@@ -1426,10 +1691,10 @@ fn chamfered_conic_minus_its_fillet_completes() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// An outward miter offset of the Xor of a weighted-conic seed with the
+/// Miter-dilate the XOR of a rational cubic and quadratic seed with the
 /// nested island/hole region. Regularizing the offset boundary walk isolates
 /// a degree-14 squared chord/parallel enumerator over a recursive tower for
-/// a band connector that starts on the opposite parallel sheet; the incidence
+/// a band connector that starts on the opposite parallel sheet. The incidence
 /// parts are coprime, so no common sheet root explains the stall, and local
 /// Bernstein subdivision does not complete.
 #[test]
@@ -1449,12 +1714,12 @@ fn nested_xor_miter_dilation_completes() {
     run_sequence(&seeds, &steps, true).unwrap();
 }
 
-/// An outward miter dilation of the union of a weighted-conic seed with a
+/// Miter-dilate the union of a rational cubic and conic seed with a
 /// fillet of another seed. At the offset of a fillet's tangent junction an
 /// offset chord is tangent to the adjacent parallel. Regularization no longer
 /// orders that two-edge vertex, so the offset completes, but the boundary
 /// round trip still certifies the adjacent tangent chord/parallel pair
-/// through recursive point promotion without completing: monotonicity cannot
+/// through recursive point promotion. Monotonicity cannot
 /// succeed where the relation vanishes at the shared endpoint, and the
 /// junction's construction tangency is not carried into reconstruction.
 #[test]
@@ -1490,10 +1755,10 @@ fn filleted_union_miter_dilation_completes() {
     run_sequence(&seeds, &steps, false).unwrap();
 }
 
-/// An inward miter offset of the ring left by Xor-ing a weighted-conic seed
+/// Miter-erode the ring left by XOR of a polynomial and rational cubic seed
 /// with its own inward miter offset. The second offset's band arrangement
 /// projects a chord/parallel incidence over the first offset's recursive
-/// fields through dense tensor resultants without completing; this is the
+/// fields through dense tensor resultants without completing. This is the
 /// repeated-miter class of `repeated_inward_miter_offset_of_a_weighted_quadratic_completes`.
 #[test]
 #[ignore = "open: repeated miter chord/parallel projection over recursive fields"]
@@ -1513,10 +1778,14 @@ fn miter_eroded_ring_miter_erosion_completes() {
         Step::Boolean(1, 0, 3),
         Step::Offset(2, -1, 2),
     ];
-    run_sequence(&seeds, &steps, false).unwrap();
+    // The last erosion can remove material as thin as its diameter.
+    let pool = exercise(&seeds, &steps, false).unwrap();
+    assert_eq!(pool.len(), 4);
+    assert!(!pool[1].is_empty() && !pool[2].is_empty());
 }
 
-/// A miter erosion after a fillet and a Boolean over a nested pool. The
+/// Miter-erode the fillet of the second seed. Its XOR with the nested
+/// operand enters slot five, leaving the fillet in slot four. The
 /// erosion's band arrangement isolates a selected-fiber equation of degree
 /// 40 over a degree-14 algebraic parameter. The incidence polynomial is
 /// square-free over the rationals and the diagonal is not a root, yet the
@@ -1606,7 +1875,7 @@ fn bevel_round_dilations_then_round_erosion_reconstructs() {
 
 /// A nested pool, two Booleans and two round erosions by 1/2. The second
 /// erosion compares offset-of-offset corners whose coordinates combine more
-/// than six distinct square roots; the iterated square-root tower sign
+/// than six distinct square roots. The iterated square-root tower sign
 /// decides their equality once it admits that many generators. The sequence
 /// takes about seventy-five seconds.
 #[test]
@@ -1657,10 +1926,12 @@ fn booleans_then_double_round_erosion_completes() {
     .unwrap();
 }
 
-/// A bevel erosion then a round erosion by 1/2 of a weight-6 nested pool.
+/// Apply two half-unit erosions to the second seed, first bevel then round.
+/// Selector 13 wraps to the NURBS pair with weight 4/3. The weight code
+/// six belongs to the first seed and does not select the erosion operand.
 /// The second offset refines recursive projective parameters whose defining
 /// signs square dense two-root tensor expressions in a recursive quadratic
-/// tower; it did not finish within forty minutes.
+/// tower. A historical run exceeded forty minutes.
 #[test]
 #[ignore = "open: recursive quadratic tower signs of a twice-eroded weight-6 conic are too slow"]
 fn bevel_then_round_erosion_of_a_weight_six_conic_completes() {
@@ -1695,7 +1966,7 @@ fn bevel_then_round_erosion_of_a_weight_six_conic_completes() {
 }
 
 /// The unit disk scaled by 2 along x is dilated by 1/2, a nonrational
-/// ellipse offset; it is cut by `x <= 1`, the corner where the cut starts is
+/// ellipse offset. It is cut by `x <= 1`, the corner where the cut starts is
 /// chamfered with setbacks 1/8, and the result is closed by a round dilation
 /// and erosion of 1/16. Every stage is convex, so the closing returns the
 /// chamfered region exactly.
@@ -1709,11 +1980,8 @@ fn bevel_then_round_erosion_of_a_weight_six_conic_completes() {
 #[test]
 #[ignore = "slow: closing the chamfered ellipse offset takes about four minutes in release mode"]
 fn chamfered_ellipse_offset_closing_returns_the_input() {
-    use hypercurve::{Axis2, CurveCornerSolutions2, CurveFamily2};
+    use hypercurve::{Axis2, CurveFamily2};
 
-    let under = |operation: &dyn Fn() -> hypercurve::ExactCurveResult<CurveRegion2>| {
-        support::under(&STRICT, operation).unwrap().into_value()
-    };
     let circle = CurvePath2::try_new(vec![
         Curve2::from(
             CircularArc2::try_from_center(point(1, 0), point(-1, 0), point(0, 0), false).unwrap(),
@@ -1723,10 +1991,10 @@ fn chamfered_ellipse_offset_closing_returns_the_input() {
         ),
     ])
     .unwrap();
-    let disk = under(&|| {
+    let disk = certified_region(|| {
         CurveRegion2::try_from_boundary_paths(std::slice::from_ref(&circle), FillRule::NonZero)
     });
-    let ellipse = under(&|| {
+    let ellipse = certified_region(|| {
         disk.transform_affine(
             &integer(2),
             &Real::zero(),
@@ -1737,7 +2005,7 @@ fn chamfered_ellipse_offset_closing_returns_the_input() {
         )
     });
     let round = OffsetCornerStyle2::Round;
-    let dilated = under(&|| ellipse.offset(fraction(1, 2), &round));
+    let dilated = certified_region(|| ellipse.offset(fraction(1, 2), &round));
     let half_plane = CurvePath2::try_new(
         [(-10, -10), (1, -10), (1, 10), (-10, 10)]
             .iter()
@@ -1748,10 +2016,10 @@ fn chamfered_ellipse_offset_closing_returns_the_input() {
             .collect(),
     )
     .unwrap();
-    let half_plane = under(&|| {
+    let half_plane = certified_region(|| {
         CurveRegion2::try_from_boundary_paths(std::slice::from_ref(&half_plane), FillRule::NonZero)
     });
-    let cut = under(&|| dilated.boolean_region(&half_plane, BooleanOp::Intersection));
+    let cut = certified_region(|| dilated.boolean_region(&half_plane, BooleanOp::Intersection));
 
     // The cut is the only line whose endpoints both lie on x = 1.
     let on_cut = |q: &CurvePoint2| {
@@ -1759,7 +2027,7 @@ fn chamfered_ellipse_offset_closing_returns_the_input() {
             q.compare_coordinate(&CurvePoint2::from(point(1, 0)), Axis2::X)
         })
         .unwrap()
-        .into_value()
+        .into_certified()
             == std::cmp::Ordering::Equal
     };
     let curves = cut.boundary_loops()[0].curves();
@@ -1782,19 +2050,19 @@ fn chamfered_ellipse_offset_closing_returns_the_input() {
         )
     })
     .unwrap()
-    .into_value()
+    .into_certified()
     {
         CurveCornerSolutions2::Unique(region) => region,
         other => panic!("chamfer: {} solutions", other.solutions().len()),
     };
 
-    let closed = under(&|| {
+    let closed = certified_region(|| {
         chamfered
             .offset(fraction(1, 16), &round)?
             .offset(fraction(-1, 16), &round)
     });
     assert!(
-        under(&|| closed.boolean_region(&chamfered, BooleanOp::Xor)).is_empty(),
+        certified_region(|| closed.boolean_region(&chamfered, BooleanOp::Xor)).is_empty(),
         "the closing of a convex region is the region"
     );
 }
