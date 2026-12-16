@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC Gerber metadata (2026-12-16)
+
+The public types and entry points keep their names. Consumers of
+[the report](../crates/hyperdrc/src/gerber_metadata.rs) should expect
+different counts and warnings on these inputs.
+
+- Count contour segments in `coordinate_operations`. A `D01` inside
+  `G36`/`G37` adds a segment without using an aperture, as specified in
+  [Ucamco Gerber 2024.05, section 4.8](https://www.ucamco.com/files/downloads/file_en/456/gerber-layer-format-specification-revision-2024-05_en.pdf).
+  In the manifest fixture the only aperture use is now the `D10`
+  selection on line 16. The arc on line 20 remains a draw with its
+  original center offset. Strokes outside regions still require a selection.
+- Commands take effect in source order through `M02*`. A later format or
+  definition cannot change earlier evidence. An undefined selection
+  clears the previous aperture. Legacy `G54Dnn` selections, combined
+  mode prefixes and current-point flashes are recorded. Omitted axes
+  remain absent. Standardized comments contribute only attributes.
+- Macro bodies can span lines. Their statements stay inside the macro.
+  The count excludes comments and includes variable assignments. A
+  declared macro named `CX1` takes precedence over compact circle syntax.
+  Repeated invalid step fields cannot be repaired by a second field.
+  Empty positions in attribute values remain visible to validators.
+
+Check `issues` when reviewing file intent. The convenience projection
+discards diagnostics. The independent geometry loader still determines
+whether the design can be loaded.
+
 ## HyperDRC boundary distances (2026-12-16)
 
 Board checks that use native boundary distances can now resolve a

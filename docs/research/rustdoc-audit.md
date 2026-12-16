@@ -47835,6 +47835,73 @@ Local evidence branch `rustdoc-boundary-distances-20261216` at
 with 34 files and 214,744 bytes. The manifest digest is
 `cf4f06d3cb18cbb77fa52e30f5e18608eb100e44bd2fe693ee6f0a1af5eff97b`.
 
+## HyperDRC Gerber metadata (16 December 2026)
+
+Reviewed `crates/hyperdrc/src/gerber_metadata.rs` line by line, including
+the code now in `crates/hyperdrc/src/gerber_metadata/stream.rs`,
+`crates/hyperdrc/src/gerber_metadata/declarations.rs` and
+`crates/hyperdrc/src/gerber_metadata/tests.rs`. Updated
+`crates/hyperdrc/README.md` and `crates/hyperdrc/src/README.md`.
+Partial review of crates/hyperdrc/src/app.rs covered layer loading, grid
+aggregation, file attributes, warning propagation and the two affected
+application tests. Traced the aperture check in `src/io/gerber.rs` and
+the metadata assertions in `crates/hyperdrc/src/gerber_overlay.rs`.
+Added the triangle CLI case to `crates/hyperdrc/tests/layer_sanity.rs`.
+
+### Evidence and decisions
+
+P6, P8, P9, P19, P30 and P35–P37 apply. On `2b2a3bb1f`, 29 existing
+tests passed and ten added cases failed. The original 29 bodies match
+after removing documentation and normalizing indentation and formatting.
+
+- The two passes over each line could let later declarations affect
+  earlier operations and miss commands following a percent delimiter.
+  A packed case checks an undefined selection, a move with unknown grid,
+  a later accepted format and definition and a flash on the million-tick
+  grid. Another case varies all 512 line-break patterns across ten
+  commands, checking line numbers separately. Ordinary comments cannot
+  supply declarations. The legacy attribute marker cannot inject setup.
+  `M02` finalizes pending scopes even if later bytes contain closers.
+- A triangle previously produced three false missing-aperture warnings
+  at lines 6–8. The same CLI input now has none. An appended stroke
+  without selection fails geometry loading on both revisions. In the
+  unchanged manifest fixture, the corrected assertion checks the exact
+  selection on line 16 and separate arc operation and I field on line 20.
+  See the [event migration](../MIGRATIONS.md#hyperdrc-gerber-metadata-2026-12-16).
+- A failed selection no longer supplies a stale aperture to a flash.
+  Tests cover bare flashes, G54 selection, combined modes, signed arc
+  offsets, multiline and truncated macros, comment exclusion, template
+  names containing X and repeated malformed counts or step distances.
+  Positional holes remain visible in attribute diagnostics. Independent
+  expectations check 10⁻²¹ and 2⁵³ + 1 for source scalar preservation.
+  A damaged byte between axis markers tests lossy decoding, repeated
+  axes and a blank first field in the single-pass field scan.
+
+The metadata projection decodes UTF-8 lossily, preserves raw fields
+without reconstructing modal coordinates, and records separate event
+lists. It cannot reconstruct interleaving within one line across lists,
+certify attribute lifetimes, validate every macro expression or establish
+the represented region. File-role heuristics can still interpret values
+accompanied by diagnostics. There is no total parser work budget.
+See the [completed report measurements](feature-tradeoffs.md#hyperdrc-gerber-metadata-16-december-2026).
+
+All-feature Rustdoc JSON in the reviewed files moved from 221/294 to
+292/292 named library items and 221/295 to 293/293 in test configuration.
+The 110 derived members are separate. Expanded tests moved from 0/29
+to 43/43 in the module and 1,790/2,156 to 1,835/2,170 in the HyperDRC
+library. These are documentation presence checks. The remaining crate
+and repository reviews are open.
+
+Passed workspace formatting, warning-denied HyperDRC library and tests
+Clippy, public and private all-feature Rustdoc with warnings denied,
+rendered-page checks, 4 doctests, 43 metadata tests, 66 related
+library tests and 23 tests across six integration targets.
+The owner waived full workflow replay. Local evidence branch
+`rustdoc-gerber-stream-20261216` at `8b3d6cecb5cf45fce6cad430740c11a1823ca35c` retains
+`docs/evidence/2026-12-16-gerber-stream` (38 files, 304,507 bytes,
+digest `f282391a3b4a8f3fdf56f9ef06dc29346264cae500b5d87bcdf84e8b9bf3d258`), including commands, patches, logs, inventory and
+measurement scripts.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47895,8 +47962,9 @@ Follow the file applicability inventory through explicit pair assignments and mi
 unrecognized artwork. Continue the embedded board test review.
 Continue the remaining HyperDRC board tests. Follow assembly defaults
 from the three resolved base thresholds through explicit replacements.
-Review the Gerber metadata parser, including its coordinate and operation
-records, then the production artifact checks and diagnostics.
+Review the production artifact checks and diagnostics. Trace the remaining
+Gerber file-role heuristics on malformed positional fields and the limits
+of the two-field pin projection through manifest and sidecar consumers.
 Review duplicate and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

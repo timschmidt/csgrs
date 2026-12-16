@@ -1,4 +1,4 @@
-//! Exercise the grouped layer sanity command through KiCad loading and JSON.
+//! Exercise the grouped layer sanity command through KiCad and Gerber loading and JSON.
 
 use serde_json::{Value, json};
 use std::process::Command;
@@ -110,4 +110,42 @@ fn gerber_range_failure_preserves_the_previous_file() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("X125000Y250000D03*"));
     assert!(text.ends_with("M02*\n"));
+}
+
+/// Closing a triangular region requires no aperture. An ordinary stroke after
+/// the same region still fails in the geometry loader before reporting.
+#[test]
+fn region_edges_do_not_emit_missing_aperture_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("triangle.gbr");
+    let render = |extra: &str| {
+        std::fs::write(&path,format!("%MOMM*%\n%FSLAX46Y46*%\nG01*\nG36*\nX0Y0D02*\nX1000000Y0D01*\nX1000000Y1000000D01*\nX0Y0D01*\nG37*\n{extra}M02*\n")).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_hyperdrc"))
+            .current_dir(dir.path())
+            .arg(&path)
+            .args([
+                "--check",
+                "layer-sanity",
+                "--format",
+                "json",
+                "--allow-findings",
+            ])
+            .output()
+            .unwrap()
+    };
+    let triangle = render("");
+    assert!(
+        triangle.status.success(),
+        "{}",
+        String::from_utf8_lossy(&triangle.stderr)
+    );
+    let report: Value = serde_json::from_slice(&triangle.stdout).unwrap();
+    assert_eq!(report["violation_count"], 0);
+    assert!(report.get("diagnostics").is_none_or(|d| d == &json!([])));
+    let stroke = render("X2000000Y0D01*\n");
+    assert!(!stroke.status.success());
+    assert!(
+        String::from_utf8_lossy(&stroke.stderr)
+            .contains("Gerber interpolation has no selected aperture")
+    );
 }

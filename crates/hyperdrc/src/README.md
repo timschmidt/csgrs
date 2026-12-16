@@ -95,26 +95,21 @@ The source tree follows a few explicit boundaries:
   common package sidecars in the same directory, including Excellon, IPC-D-356,
   BOM, centroid, netlist, README, fabrication drawing, assembly drawing, and
   rout/panel drawing files.
-- [`gerber_metadata.rs`](gerber_metadata.rs) extracts Gerber image setup
-  commands such as `%MO...*%` units and `%FS...*%` coordinate format, plus the
-  `%LP...*%` dark/clear image polarity stream, `%LM/%LR/%LS` image
-  transform stream, `G01`/`G02`/`G03`
-  interpolation modes, `G74`/`G75` quadrant modes, `G36*`/`G37*` region-mode
-  transitions, `%SR...*%` step-and-repeat transitions, `%AM...*%` aperture
-  macros, `%ADD...*%` aperture definitions, `D01`/`D02`/`D03` coordinate
-  operations, `%TD...*%` attribute deletes, and `Dnn` aperture-use commands needed for parser diagnostics, and the
-  file-level Gerber X2 attributes consumed by manifest checks, currently `.FileFunction`,
-  `.Part`, `.FilePolarity`, `.SameCoordinates`, `.CreationDate`, and
-  `.GenerationSoftware`, `.ProjectId`, and `.MD5`, plus aperture-level
-  `.AperFunction` and object-level `.N`, `.C`, and `.P` intent for structured
-  parser diagnostics, without duplicating the geometry parser. Missing,
-  duplicate, or conflicting metadata attributes are reported as structured
-  parser diagnostics, along with structurally invalid consumed `.FileFunction`
-  role forms and non-standard `.Part`, `.FilePolarity`, `.CreationDate`,
-  `.GenerationSoftware`, `.ProjectId`, and `.MD5` values, plus malformed common
-  image-setup, image-polarity, region-mode, step-and-repeat, aperture-macro,
-  aperture-definition/use,
-  `.AperFunction`, net, component-refdes, and component-pin forms.
+- [`gerber_metadata.rs`](gerber_metadata.rs) exposes the metadata report and
+  its file-level projection. [The scanner](gerber_metadata/stream.rs) follows
+  commands through `M02*`, recording source lines, coordinate grids, raw
+  `D01`/`D02`/`D03` fields, interpolation and quadrant modes, region boundaries
+  and aperture use. A region segment has coordinate evidence even when there
+  is no aperture. A failed selection clears the previous aperture.
+- [Declaration handling](gerber_metadata/declarations.rs) checks units,
+  coordinate format, polarity, transforms, step-and-repeat blocks, macros,
+  aperture definitions, attribute deletes and selected X2/X3 attributes.
+  Manifest checks receive `.FileFunction`, `.Part`, `.FilePolarity`,
+  `.SameCoordinates`, `.CreationDate`, `.GenerationSoftware`, `.ProjectId`
+  and `.MD5`. The report also records `.AperFunction` and object-level
+  `.N`, `.C` and `.P`. The first supplied file value can carry a warning.
+  Use [the parser tests](gerber_metadata/tests.rs) for examples of the
+  supported forms and diagnostics. Geometry loading is independent.
 - Production manifest-sidecar flags are now tracked through the same provenance model:
   `--bom`, `--centroid`, `--netlist`, `--fab-drawing`, `--assembly-drawing`,
   `--readme`, and `--rout-drawing` are surfaced in the report input list and

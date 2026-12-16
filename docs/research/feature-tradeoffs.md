@@ -14,6 +14,44 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC Gerber metadata (16 December 2026)
+
+Keep the [source-order parser](rustdoc-audit.md#hyperdrc-gerber-metadata-16-december-2026).
+A single scan now associates an operation with the definitions and
+coordinate format available at its position. It borrows multiline macro
+bodies from the decoded input until storing the declaration. Definition
+lookups can still be quadratic with many distinct names.
+
+An initial version rescanned raw fields and took 88.479 ms per five
+reports against 70.929 ms on the parent. Scanning ASCII delimiters
+and taking the first spelling of each axis in one backward pass removed
+that slowdown on this fixture. A separate regression covers an empty
+first axis, a repeated axis and an invalid UTF-8 byte.
+
+The Linux development probe compared `2b2a3bb1f` with the change.
+Each report on the common supported input contained 1,000 moves, 1,000
+linear strokes and 1,000 flashes using a single aperture. Checks cover
+units, part, absence of issues, lines, raw axes, grid, operation kinds,
+aperture codes and the interpolation event count.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Median ms per five sequences | 71.441 | 47.695 |
+| Allocations / reallocations | 9,019 / 27 | 9,018 / 27 |
+| Requested bytes with growth | 652,098 | 652,090 |
+| Peak live bytes | 627,762 | 627,762 |
+| Held / after drop, bytes | 627,754 / 280 | 627,754 / 280 |
+| Maximum process RSS, KiB | 12,584 | 12,584 |
+| Probe executable, bytes | 9,957,032 | 9,918,248 |
+
+The Xeon E5-2680 v2 ran one warmup pair and seven alternating pairs of
+fresh processes. Each sequence parses, checks and drops one report.
+The time excludes input generation. Peak RSS includes startup.
+Allocation measurements cover one separate sequence through drop.
+The paired sample does not establish a general speed change.
+The sample excludes geometry loading, malformed streams, large macro
+libraries and shipped release images.
+
 ### HyperDRC boundary distances (16 December 2026)
 
 Keep the [boundary search changes](rustdoc-audit.md#hyperdrc-boundary-distances-16-december-2026).

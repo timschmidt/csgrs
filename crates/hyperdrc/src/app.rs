@@ -10767,6 +10767,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Check that Gerber metadata problems reach the parser diagnostics with their source evidence.
     #[test]
     fn parser_diagnostics_collect_gerber_metadata_issues() {
         let mut layer = make_layer("board.gbr");
@@ -11753,6 +11754,7 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(workspace);
     }
 
+    /// Trace a region arc from its source grid into the layer while preserving X2 manifest fields.
     #[test]
     fn load_layers_preserves_gerber_x2_file_metadata_for_manifest() {
         let process_id = process::id();
@@ -11802,8 +11804,23 @@ pub(crate) mod tests {
         assert_eq!(layers[0].gerber_aperture_definitions.len(), 1);
         assert_eq!(layers[0].gerber_aperture_macros.len(), 1);
         assert_eq!(layers[0].gerber_aperture_definitions[0].d_code, 10);
-        assert_eq!(layers[0].gerber_aperture_uses.len(), 2);
+        assert_eq!(
+            layers[0].gerber_aperture_uses,
+            [crate::gerber_metadata::GerberApertureUse {
+                line: 16,
+                d_code: 10,
+                kind: crate::gerber_metadata::GerberApertureUseKind::Select,
+            }]
+        );
         assert_eq!(layers[0].gerber_coordinate_operations.len(), 2);
+        let arc = &layers[0].gerber_coordinate_operations[1];
+        assert_eq!(arc.line, 20);
+        assert_eq!(
+            arc.kind,
+            crate::gerber_metadata::GerberCoordinateOperationKind::Draw
+        );
+        assert_eq!(arc.i.as_deref(), Some("2000000"));
+        assert!(layers[0].gerber_metadata_issues.is_empty());
         assert_eq!(layers[0].gerber_polarity_changes.len(), 1);
         assert_eq!(layers[0].gerber_region_events.len(), 2);
         assert_eq!(layers[0].gerber_step_repeat_events.len(), 2);

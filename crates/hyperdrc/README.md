@@ -353,7 +353,10 @@ evidence can name the exact policy it used.
 
 - `gerber_metadata` parses image setup, units, coordinate grids, aperture
   macros/uses, interpolation, polarity, transforms, regions,
-  step-and-repeat, and X2/X3 attributes;
+  step-and-repeat, and selected X2/X3 attributes. The report preserves
+  source lines and raw coordinate fields through `M02*`. Region contours
+  contribute coordinates without consuming an aperture. Consult `issues` for
+  metadata warnings and use the geometry loader for the actual image.
 - `kicad::load_kicad_pcb` returns `BoardModel` with copper and drill features;
 - `excellon` and `ipc356` parse drill and test data;
 - `io`: `SourceRecord`, `DiscoveredFile`, `discover_gerber_dir`,
