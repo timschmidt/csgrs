@@ -14,6 +14,47 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Cancellable rational arithmetic (16 December 2026)
+
+Keep the [protected-owner repair](rustdoc-audit.md#cancellable-rational-arithmetic-and-protected-owners-16-december-2026)
+for cancellation correctness. Compare `47d8e8a73` and the repair on
+native Linux with optimized all-feature Hypercurve. All nine final
+processes passed six one-second cancellations of the same stalled
+filleted elliptic stroke. Of 18 warm attempts, 17 retained
+24 bytes and one retained 664 bytes. Each peak was 1,322,944 bytes
+above the corresponding attempt's baseline.
+Earlier runs could retain over one percent. Incremental warm peaks
+were often about 1.08 MB before the repair, after the earlier attempts
+had already increased the baseline by several hundred kilobytes.
+
+A separate single-threaded client clips two joined lines through a
+rectangle with a hole and checks both connected groups, provenance,
+contacts, exact endpoints and certified receipts. Each mode ran seven
+alternating pairs, with a fresh process per mode and revision. The
+table reports parent / repaired median milliseconds per 100 warm
+completions. The first series ran alongside other work.
+
+| Mode | Policy | Concurrent load | Second series |
+| --- | --- | ---: | ---: |
+| Ordinary | Strict | 54.18 / 54.29 | 40.96 / 40.49 |
+| Ordinary | Approximate | 46.32 / 48.74 | 36.75 / 36.59 |
+| Cancellable | Strict | 46.88 / 51.80 | 37.03 / 41.00 |
+| Cancellable | Approximate | 47.06 / 52.72 | 37.16 / 41.02 |
+
+For both policies a separate fresh process per case measured the
+cancellable lifetime from before fixture construction through dropping
+all inputs. Peak requested heap fell from 62,888 to 55,120 bytes and
+remaining heap from 20,896 to 8,328 bytes. The extra peak above the
+warmed baseline rose from 31,576 to 35,224 bytes. Per 100 warm calls,
+requests rose from 97,700 to 125,100 and requested bytes from
+13,694,400 to 15,401,600. Warm dispatch events rose from 3,315 to
+3,438 per call because protected slots no longer keep new arithmetic
+results. Ordinary counts and heap measurements matched. Development
+executables measured 25,241,976 and 25,245,680 bytes. This probe
+measures requested heap, excluding allocator overhead. It gives no
+shipped size or general memory guarantee. Revisit temporary reuse
+without publishing partial work at the next release review.
+
 ### HyperDRC production artifacts (16 December 2026)
 
 Keep the [artifact review changes](rustdoc-audit.md#hyperdrc-production-artifacts-16-december-2026).

@@ -49106,6 +49106,68 @@ Local evidence branch `rustdoc-region-trim-20261216` at
 (44 files, 409,190 bytes, digest `1927324e491f7b1565dded2b2c023fd553558a7e73660a12eaac00a64e44fa5e`).
 It includes the patches, test logs, inventories and replay steps.
 
+## Cancellable rational arithmetic and protected owners (16 December 2026)
+
+On `47d8e8a73`, cancelling after negating an interned 61 left
+the temporary negative reachable from a process-lifetime operand.
+A subsequent ordinary negation reused that exact allocation. The
+solver discarded the callback result but the arithmetic cache still
+owned a copy. The allocation comparison checks retention. A separate
+value assertion requires −61. The previous clipping entry records
+the intermittent timed failure and the unchanged-parent repetitions.
+
+Reviewed the persistent arithmetic gate and its callers for P4, P5,
+P10 and P35–P37. `crates/hyperreal/src/rational/arithmetic/representation.rs`
+now exposes `Rational::with_transient_arithmetic`. It restricts publication
+by this thread for the dynamic extent of a synchronous operation.
+In `crates/hyperreal/src/rational/arithmetic/construction.rs` a cold
+small integer, dyadic or general fraction slot stays empty and the
+normal exact fallback constructs the value. A populated slot remains
+readable. `crates/hyperreal/src/rational/arithmetic/aggregate_products.rs`
+distinguishes this small integer fallback in its dispatch trace.
+Zero and the two units may still initialize. Local arithmetic caches,
+scalar fact bits, allocations explicitly held by the client and work
+on other threads have separate lifetimes. The scope imposes no total
+memory limit. Reviewed these sections and the changed cancellation
+entry in `crates/hypersolve/src/work_budget.rs`. A caller opting into
+cancellation needs this behavior from entry, before the first poll.
+
+The three additions in
+`crates/hyperreal/src/rational/arithmetic/retention_tests.rs` cover
+products, sums, differences, reciprocals, negations, square factors,
+nested unwinding and cold and warm slots. The fresh-process regression
+in `crates/hypersolve/tests/cancellation_retention.rs` failed against
+the previous solver and passed after repair. A subsequent ordinary
+retry installs and reuses its own result. All four new tests have
+expanded descriptions. The test inventories found prose on 932/1,135
+Hyperreal and 709/709 Hypersolve registrations. The four affected
+Hyperreal files have 238/238, 44/44, 97/97 and 4/4 declarations in
+aggregate products, construction, representation and retention tests
+respectively. The budget module has 58/58 and the standalone test
+crate has 1/1. These are automated counts. The line review in the
+larger sources is limited to the affected behavior.
+
+Default retention and work tests passed 38 cases.
+All-feature selections passed 17 Hyperreal and
+27 Hypersolve cases. Seven optimized solver targets passed
+97 tests. Hypercurve passed 51 focused library cases,
+84 optimized tests across six targets and 8 selected
+checks across eight more targets. Downstream name filters
+passed 9 default and 14 feature-enabled cases across
+HyperBREP, Hypercircuit, HyperDRC, Hyperpack and Hyperphysics.
+Two matching tests cover numerical cancellation. The second selection
+includes layout, panel and stitching cancellation and two named inverse
+and native replay denial tests. Counts overlap.
+Verified eight private HTML pages or methods and checked formatting,
+all-feature library and test Clippy, and private Rustdoc for Hyperreal,
+Hypersolve and Hypercurve. Full workflows were waived.
+
+The [tradeoff record](feature-tradeoffs.md#cancellable-rational-arithmetic-16-december-2026)
+covers both cancellation and completed work. Local evidence branch
+`rustdoc-cancellable-rationals-20261216` at `4f8345977f9a72249d7d244ee6a4650f462cc08f`
+retains `docs/evidence/2026-12-16-cancellable-rationals` (30 files,
+117,800 bytes, digest `c71d1970418bb1ba786edf7cc50c47f07f8154a9fae0fec0c482e3a81f5369d5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

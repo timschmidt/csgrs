@@ -2440,7 +2440,8 @@ impl Rational {
             #[cfg(feature = "dispatch-trace")]
             {
                 let path = match magnitude {
-                    0..=127 => "uncached-integer-65-127",
+                    0..=64 => "transient-small-integer",
+                    65..=127 => "uncached-integer-65-127",
                     128..=255 => "uncached-integer-128-255",
                     256..=1023 => "uncached-integer-256-1023",
                     1024..=4095 => "uncached-integer-1024-4095",

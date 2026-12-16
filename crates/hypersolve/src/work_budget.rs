@@ -570,6 +570,11 @@ pub fn with_budget<T>(budget: WorkBudget, operation: impl FnOnce() -> T) -> Budg
 /// made during work that did not reach an instrumented unit. An earlier resource
 /// failure keeps precedence over a later cancellation request.
 ///
+/// During the callback, [transient rational arithmetic](hyperreal::Rational::with_transient_arithmetic)
+/// keeps temporary arithmetic results out of protected process-lifetime
+/// caches on this thread, even if cancellation comes after the last unit.
+/// Existing cache entries remain readable.
+///
 /// This check does not preempt the callback or undo its side effects. A request
 /// arriving after the final check may race with successful publication. Use
 /// [`WorkBudget::UNLIMITED`] to select cancellation without unit limits; it does
@@ -579,7 +584,9 @@ pub fn with_cancellable_budget<T>(
     cancellation: &CancellationToken,
     operation: impl FnOnce() -> T,
 ) -> BudgetOutcome<T> {
-    enter::<true, T>(budget, Some(cancellation.clone()), None, operation)
+    hyperreal::Rational::with_transient_arithmetic(|| {
+        enter::<true, T>(budget, Some(cancellation.clone()), None, operation)
+    })
 }
 
 /// Evaluate one synchronous operation whose instrumented exact coefficients

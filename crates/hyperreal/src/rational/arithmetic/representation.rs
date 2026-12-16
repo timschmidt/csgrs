@@ -556,6 +556,42 @@ static SMALL_POSITIVE_GENERAL_RATIONALS: [OnceLock<Rational>; SMALL_GENERAL_CACH
 static SMALL_NEGATIVE_GENERAL_RATIONALS: [OnceLock<Rational>; SMALL_GENERAL_CACHE_LEN] =
     [const { OnceLock::new() }; SMALL_GENERAL_CACHE_LEN];
 
+std::thread_local! {
+    /// Suppress new persistent arithmetic links on this thread while a
+    /// cancellable computation owns its temporary values.
+    static TRANSIENT_ARITHMETIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl Rational {
+    /// Run `operation` without filling shared small integer and fraction slots or
+    /// adding arithmetic results to protected rational owners on this thread.
+    ///
+    /// Existing entries remain readable. Zero and the two units can still
+    /// initialize, scalar fact bits can be learned, and ordinary operands
+    /// retain their local arithmetic caches. Returned values remain exact.
+    /// This does not bound allocation or undo the callback's side effects.
+    ///
+    /// Nested calls and unwinding restore the previous setting. A spawned
+    /// worker must select its own scope.
+    pub fn with_transient_arithmetic<T>(operation: impl FnOnce() -> T) -> T {
+        /// Enclosing thread-local mode, restored even during unwinding.
+        struct Restore(
+            /// Previous mode for this thread.
+            bool,
+        );
+
+        impl Drop for Restore {
+            /// Resume the mode active at entry to this scope.
+            fn drop(&mut self) {
+                TRANSIENT_ARITHMETIC.set(self.0);
+            }
+        }
+
+        let _restore = Restore(TRANSIENT_ARITHMETIC.replace(true));
+        operation()
+    }
+}
+
 /// Read and monotonically accumulate object-local bit evidence.
 ///
 /// Relaxed atomics are sufficient for these self-contained bits; they do not
@@ -576,7 +612,10 @@ impl Rational {
 
     /// Gate strong-result retention using the process-lifetime protection flag.
     ///
-    /// Ordinary owners and already-protected results pass immediately. A protected
+    /// Ordinary owners pass immediately. In transient arithmetic a protected
+    /// owner must decline even a protected result, since a new slot may also
+    /// keep a weak operand allocation alive. Outside that scope an already
+    /// protected result is eligible without a size check. A protected
     /// owner can also retain a result whose stored numerator and denominator each
     /// use at most 64 bits; this check marks the result protected before returning
     /// true. Larger unprotected results are declined without changing their value.
@@ -596,7 +635,13 @@ impl Rational {
     /// a future caller accepting one would need a different ownership protocol.
     #[inline]
     pub(super) fn may_retain(owner: &Self, result: &Self) -> bool {
-        if !owner.retained_fact(RETAINED_CACHE_PROTECTED) || result.retained_fact(RETAINED_CACHE_PROTECTED) {
+        if !owner.retained_fact(RETAINED_CACHE_PROTECTED) {
+            return true;
+        }
+        if TRANSIENT_ARITHMETIC.get() {
+            return false;
+        }
+        if result.retained_fact(RETAINED_CACHE_PROTECTED) {
             return true;
         }
         if result.numerator.bits() <= 64 && result.denominator.bits() <= 64 {

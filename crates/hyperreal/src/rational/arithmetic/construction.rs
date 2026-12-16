@@ -305,13 +305,31 @@ impl Rational {
         RATIONAL_MINUS_ONE.clone()
     }
 
+    /// Reuse an initialized slot in either mode. A cold transient lookup
+    /// leaves publication to an ordinary caller and uses the constructor's
+    /// exact fallback. Only an ordinary miss constructs a protected owner.
+    #[inline]
+    fn small_pool_entry(
+        slot: &OnceLock<Self>,
+        initialize: impl FnOnce() -> Self,
+    ) -> Option<Self> {
+        let value = match slot.get() {
+            Some(value) => value,
+            None if TRANSIENT_ARITHMETIC.get() => return None,
+            None => slot.get_or_init(initialize),
+        };
+        trace_rational_temporary!();
+        Some(value.clone())
+    }
+
     /// Look up signed magnitudes 2 through 64 in lazy process-lifetime intern slots.
     ///
     /// Requires magnitude >= 2 (debug-asserted); larger than 64 returns None. Index
-    /// is magnitude minus two. Eligible Plus/Minus values initialize or clone their
-    /// separate slot and emit a temporary event; NoSign returns canonical zero.
+    /// is magnitude minus two. Each sign uses a separate pool. A hit or
+    /// insertion emits a temporary event. NoSign returns canonical zero.
     /// Out-of-domain small magnitudes can underflow index arithmetic when assertions
     /// are disabled. Slots and their retained arithmetic evidence have no eviction.
+    /// A cold slot in transient arithmetic returns `None` for exact fallback.
     fn small_integer(sign: Sign, magnitude: u128) -> Option<Self> {
         debug_assert!(magnitude >= 2);
         if magnitude > 64 {
@@ -323,15 +341,13 @@ impl Rational {
             Minus => &SMALL_NEGATIVE_RATIONALS,
             NoSign => return Some(Self::zero()),
         };
-        let value = values.get(index)?.get_or_init(|| {
+        Self::small_pool_entry(values.get(index)?, || {
             Self::with_protected_cache(
                 sign,
                 BigUint::from((index + 2) as u8),
                 BigUint::one(),
             )
-        });
-        trace_rational_temporary!();
-        Some(value.clone())
+        })
     }
 
     /// Intern eligible reduced fractions with odd numerator <=63 and denominator 2^s.
@@ -342,6 +358,7 @@ impl Rational {
     /// NoSign maps to zero. A hit clones the static handle and emits a temporary
     /// event. These unchecked representation assumptions are essential to cache-key
     /// correctness; arbitrary invalid denominators must not reach this helper.
+    /// A cold slot in transient arithmetic returns `None` for exact fallback.
     fn small_reduced_dyadic(sign: Sign, magnitude: u128, denominator: u128) -> Option<Self> {
         debug_assert_ne!(magnitude, 0);
         debug_assert!(denominator > 1 && denominator.is_power_of_two());
@@ -359,15 +376,13 @@ impl Rational {
             Minus => &SMALL_NEGATIVE_DYADICS,
             NoSign => return Some(Self::zero()),
         };
-        let value = values.get(index)?.get_or_init(|| {
+        Self::small_pool_entry(values.get(index)?, || {
             Self::with_protected_cache(
                 sign,
                 BigUint::from(magnitude),
                 BigUint::from(denominator),
             )
-        });
-        trace_rational_temporary!();
-        Some(value.clone())
+        })
     }
 
     /// Intern an already reduced, nonzero non-dyadic fraction within the 63 by 63 grid.
@@ -378,6 +393,7 @@ impl Rational {
     /// (denominator-1)*63 + magnitude-1; signs select separate static pools, and
     /// eligible NoSign returns zero. Successful lookup emits a temporary event.
     /// There is no eviction, and invalid zero components can underflow indexing.
+    /// A cold slot in transient arithmetic returns `None` for exact fallback.
     fn small_reduced_general_fraction(
         sign: Sign,
         magnitude: u128,
@@ -398,15 +414,13 @@ impl Rational {
             Minus => &SMALL_NEGATIVE_GENERAL_RATIONALS,
             NoSign => return Some(Self::zero()),
         };
-        let value = values[index].get_or_init(|| {
+        Self::small_pool_entry(&values[index], || {
             Self::with_protected_cache(
                 sign,
                 BigUint::from(magnitude),
                 BigUint::from(denominator),
             )
-        });
-        trace_rational_temporary!();
-        Some(value.clone())
+        })
     }
 
     /// Construct the exact signed integer n, including the full i64 range.

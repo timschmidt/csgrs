@@ -520,3 +520,93 @@ fn protected_small_product_chains_stop_at_the_first_wide_component() {
         assert!(last_accepted.upgrade().is_none());
     }
 }
+
+/// Exercise the same protected owners as the process pools without depending
+/// on test order. Even a one-word result must expire with the transient
+/// operation. Both eligible operands remain alive during the lifetime check.
+#[test]
+fn transient_arithmetic_does_not_pin_cancelled_results() {
+    for op in 0..6 {
+        let owner = Rational::with_protected_cache(Plus, 97_u8.into(), 89_u8.into());
+        let other = Rational::with_protected_cache(Plus, 103_u8.into(), 101_u8.into());
+        let a = exact_reference(&owner);
+        let b = exact_reference(&other);
+        let weak = Rational::with_transient_arithmetic(|| {
+            let outputs = match op {
+                0 => vec![(&owner * &other, &a * &b)],
+                1 => vec![(&owner + &other, &a + &b)],
+                2 => vec![(&owner - &other, &a - &b)],
+                3 => vec![(owner.clone().inverse().unwrap(), a.recip())],
+                4 => vec![(-&owner, -a)],
+                5 => {
+                    let (square, rest) = owner.clone().extract_square_reduced_retained();
+                    vec![
+                        (square, num::BigRational::new(1.into(), 89.into())),
+                        (rest, num::BigRational::from_integer(8633.into())),
+                    ]
+                }
+                _ => unreachable!(),
+            };
+            outputs
+                .into_iter()
+                .map(|(result, expected)| {
+                    assert_eq!(exact_reference(&result), expected);
+                    Arc::downgrade(&result.0)
+                })
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            weak.iter().all(|value| value.upgrade().is_none()),
+            "operation {op}"
+        );
+        for operand in [&owner, &other] {
+            assert!(operand.product_cache.get().is_none());
+            assert!(operand.linear_cache.get().is_none());
+        }
+    }
+}
+
+/// Warm evidence stays usable. A nested unwind must preserve the outer
+/// restriction, and an outer unwind must restore ordinary publication.
+#[test]
+fn transient_arithmetic_restores_nested_modes() {
+    let warm = Rational::with_protected_cache(Plus, 97_u8.into(), 89_u8.into());
+    let cold = Rational::with_protected_cache(Plus, 103_u8.into(), 101_u8.into());
+    let negative = -&warm;
+    let outer = std::panic::catch_unwind(|| {
+        Rational::with_transient_arithmetic(|| {
+            let inner = std::panic::catch_unwind(|| {
+                Rational::with_transient_arithmetic(|| panic!("inner cancellation"))
+            });
+            assert!(inner.is_err());
+            assert!(Arc::ptr_eq(&negative.0, &(-&warm).0));
+            drop(-&cold);
+            panic!("outer cancellation")
+        })
+    });
+    assert_eq!(
+        outer.unwrap_err().downcast_ref::<&str>(),
+        Some(&"outer cancellation")
+    );
+    assert!(cold.linear_cache.get().is_none());
+    let negative = -&cold;
+    assert!(Arc::ptr_eq(&negative.0, &(-&cold).0));
+}
+
+/// A private cold slot makes the no-publication check independent of
+/// unrelated pool activity. A later ordinary lookup can populate it and
+/// subsequent transient lookups can reuse the same allocation.
+#[test]
+fn transient_arithmetic_keeps_cold_slots_empty() {
+    let slot = OnceLock::new();
+    let read = || {
+        Rational::small_pool_entry(&slot, || {
+            Rational::with_protected_cache(Plus, 5_u8.into(), 7_u8.into())
+        })
+    };
+    assert!(Rational::with_transient_arithmetic(read).is_none());
+    assert!(slot.get().is_none());
+    let normal = read().unwrap();
+    let warm = Rational::with_transient_arithmetic(read).unwrap();
+    assert!(Arc::ptr_eq(&warm.0, &normal.0));
+}
