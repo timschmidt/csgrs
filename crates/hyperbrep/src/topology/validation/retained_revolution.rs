@@ -6,6 +6,9 @@
 use crate::topology::*;
 use std::cmp::Ordering;
 
+/// Insert one exact angular or meridian grid coordinate in increasing
+/// order. Equal values share the existing cut even across representations.
+/// An undecided comparison leaves the grid unchanged.
 fn insert_parameter(values: &mut Vec<Parameter>, value: &Parameter) -> Result<(), BuildError> {
     for (index, existing) in values.iter().enumerate() {
         match value.compare(existing)? {
@@ -21,6 +24,8 @@ fn insert_parameter(values: &mut Vec<Parameter>, value: &Parameter) -> Result<()
     Ok(())
 }
 
+/// Recover a previously inserted coordinate by exact value. A missing
+/// cut invalidates the domain instead of extending the grid during replay.
 fn parameter_index(values: &[Parameter], value: &Parameter) -> Result<usize, BuildError> {
     for (index, existing) in values.iter().enumerate() {
         if value.compare(existing)? == Ordering::Equal {
@@ -102,6 +107,13 @@ impl ArenaModelBuilder {
         Ok(Some(bounds))
     }
 
+    /// Recognize complete planar-image meridians sharing one oriented axis
+    /// and angular origin. Each surface needs a single cover of its whole
+    /// parameter domain over one turn. Reconstruct the loop in increasing
+    /// spatial parameter order, accounting for reversed source charts.
+    /// Require a simple counterclockwise profile at positive radius.
+    /// An incompatible layout returns `None`. Comparison, projection, cover
+    /// and curve errors propagate. Cavity ownership is checked separately.
     pub(in crate::topology) fn certified_retained_revolution_shell(
         &self,
         shell: ShellId,
@@ -299,13 +311,10 @@ impl ArenaModelBuilder {
         {
             return Ok(None);
         }
-        if decided_model_order(compare_reals(
-            path.bounds().map_err(GeometryError::from)?.min_x(),
-            &Real::zero(),
-            crate::STRICT_PREDICATES,
-        ))? != Ordering::Greater
-        {
-            return Ok(None);
+        for curve in path.curves() {
+            if !positive_radius(curve)? {
+                return Ok(None);
+            }
         }
         Ok(Some(CertifiedRevolutionShell {
             axis_origin: common_origin.expect("nonempty revolution groups"),
@@ -317,10 +326,13 @@ impl ArenaModelBuilder {
 }
 
 #[cfg(test)]
+/// Replay controls for the retained shell's angular and meridian grid.
 mod tests {
     use super::*;
 
     #[test]
+    /// Duplicate one quarter in an otherwise valid sixteen-face shell.
+    /// An unchanged face count must not hide the missing quarter.
     fn retained_shell_cover_rejects_a_gap_hidden_by_a_duplicate_face() {
         let p = |x, y| CurvePoint2::from_values(x, y);
         let parallel = QuadraticBezier2::new(p(2, 0), p(3, 0), p(4, 0))

@@ -1,17 +1,23 @@
+//! Retained orbits with a selected endpoint on a quadratic normal parallel.
+
 use hyperbrep::*;
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
     BezierParameterPolynomial, BezierParameterRange2, Curve2, QuadraticBezier2,
 };
 
+/// Form exact rational isolator endpoints and sample coordinates.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Shift the parallel by three in radius and end at the positive root of 2t³ = 1.
 fn selected_profile() -> Curve3 {
     profile_ending_at(2, 3.into(), q(3, 4), q(7, 8))
 }
 
+/// Restrict the unit left parallel of (4t, 4t(1 − t)) from 1/4 to the
+/// isolated root of coefficient × t³ = 1, then lift it into the xz plane.
 fn profile_ending_at(coefficient: i32, shift: Real, lower: Real, upper: Real) -> Curve3 {
     let root = BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![
@@ -48,6 +54,7 @@ fn profile_ending_at(coefficient: i32, shift: Real, lower: Real, upper: Real) ->
     .unwrap()
 }
 
+/// Check quarter-turn endpoint images with a selected upper meridian parameter.
 pub fn selected_meridian_patch_retains_latitudes_and_replays() {
     let profile = selected_profile();
     assert!(profile.domain().end().try_real().is_none());
@@ -99,6 +106,7 @@ pub fn selected_meridian_patch_retains_latitudes_and_replays() {
     replay(model);
 }
 
+/// Perform three fresh validations. Check the complete serialized model after each.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     record_archive(&json);
@@ -113,11 +121,13 @@ fn replay(model: &Model) -> Model {
     cold
 }
 
+/// Optionally retain the incoming JSON on native hosts with an artifact directory.
 fn record_archive(text: &str) {
     let _ = text;
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(folder) = std::env::var("HYPERBREP_SELECTED_REVOLUTION_ARTIFACT_DIR") {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        /// Assign distinct archive names within this test process.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let index = NEXT.fetch_add(1, Ordering::Relaxed);
         let folder = std::path::PathBuf::from(folder);
@@ -126,10 +136,12 @@ fn record_archive(text: &str) {
     }
 }
 
+/// One positive right angle in the signed rotation chart.
 fn quarter() -> Real {
     (Real::pi() / Real::from(2)).unwrap()
 }
 
+/// Reflect x, scale lengths by two and translate by (7, −3, 5).
 fn reflected_similarity() -> Matrix4 {
     Matrix4::from_row_major([
         (-2).into(),
@@ -151,6 +163,7 @@ fn reflected_similarity() -> Matrix4 {
     ])
 }
 
+/// Contrast exact coordinate comparisons with the derivative limits of a selected orbit.
 pub fn selected_rotation_retains_points_and_angular_charts() {
     use std::cmp::Ordering;
     let source = selected_profile();
@@ -286,6 +299,8 @@ pub fn selected_rotation_retains_points_and_angular_charts() {
     assert_eq!(bounds.maxs, Point3::new(5.into(), 5.into(), 2.into()));
 }
 
+/// Compare two independent midpoint images in the transformed parameter
+/// chart and certify endpoint incidence for every resulting edge.
 fn check_patch_samples(model: &Model, reversed: bool, reflected: bool) {
     let surface = model.faces().next().unwrap().surface();
     let v = if reversed { -q(1, 2) } else { q(1, 2) };
@@ -338,6 +353,7 @@ fn check_patch_samples(model: &Model, reversed: bool, reflected: bool) {
     }
 }
 
+/// Replay both traversal directions and split the reflected meridian and latitude.
 pub fn selected_revolution_supports_reversal_reflection_and_subdivision() {
     for reversed in [false, true] {
         let profile = selected_profile();
@@ -391,6 +407,7 @@ pub fn selected_revolution_supports_reversal_reflection_and_subdivision() {
     }
 }
 
+/// Reject an interior crossing, a zero axis, invalid sweeps and a collapsed orbit.
 pub fn selected_revolution_rejects_axis_contacts_and_invalid_domains() {
     let crossing = profile_ending_at(2, (-2).into(), q(3, 4), q(7, 8));
     // At t=1/2 this full nonlinear parallel has radius zero, despite its
@@ -451,6 +468,7 @@ pub fn selected_revolution_rejects_axis_contacts_and_invalid_domains() {
     ));
 }
 
+/// Reject invalid orbit or parameter maps, then replay the unchanged sheet.
 pub fn selected_revolution_archives_reject_wrong_images_and_recover() {
     let sheet = builder::revolution_patch(
         selected_profile(),
@@ -499,6 +517,7 @@ pub fn selected_revolution_archives_reject_wrong_images_and_recover() {
     }
 }
 
+/// Test record and work limits, certified retries and refusal of anisotropic scaling.
 pub fn selected_revolution_preserves_certainty_and_budget_recovery() {
     let sheet = builder::revolution_patch(
         selected_profile(),
@@ -582,6 +601,7 @@ pub fn selected_revolution_preserves_certainty_and_budget_recovery() {
     }
 }
 
+/// Split a complete retained orbit at π and verify reflected endpoint incidence.
 pub fn retained_rotation_closed_edges_split_and_replay() {
     let source = selected_profile();
     let point = source.point_at(source.domain().end()).unwrap();
@@ -624,6 +644,7 @@ pub fn retained_rotation_closed_edges_split_and_replay() {
     }
 }
 
+/// Check an oblique quarter turn, an exact tangency and a positive 10⁻¹² radius.
 pub fn selected_revolution_oblique_axes_tangencies_and_exact_gaps() {
     use std::cmp::Ordering;
     let source = selected_profile();

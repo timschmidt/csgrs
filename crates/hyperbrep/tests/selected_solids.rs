@@ -5,14 +5,18 @@ use hyperbrep::{
     SolidPointLocation, builder,
 };
 
+/// An integral model-space point for the independent classification probes.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Create an exact ratio for a Bézier control or a later edge split.
 fn rational(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Isolate the unique unit-interval zero of 32t⁵ − 2t − 1 as the parameter
+/// where a quintic on the x axis reaches the origin. Require a selected value.
 fn root() -> Parameter {
     let curve = Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145]
@@ -32,6 +36,8 @@ fn root() -> Parameter {
     parameter
 }
 
+/// Reload untrusted bytes and compare entity counts, the number of
+/// non-coordinate vertices and deterministic serialization.
 fn reload(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let loaded = RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default())
@@ -53,6 +59,8 @@ fn reload(model: &Model) -> Model {
     loaded
 }
 
+/// Check the first solid twice with transformed sample points and an
+/// independent volume, exercising fresh and reused proofs.
 fn check_solid(
     model: &Model,
     transform: &Matrix4,
@@ -73,6 +81,7 @@ fn check_solid(
     }
 }
 
+/// Supply interior, exterior, face and vertex probes for the 2 × 3 × 4 box.
 fn cuboid_samples() -> Vec<(Point3, SolidPointLocation)> {
     vec![
         (point(1, 1, 1), SolidPointLocation::Inside),
@@ -82,6 +91,7 @@ fn cuboid_samples() -> Vec<(Point3, SolidPointLocation)> {
     ]
 }
 
+/// Select each box edge in isolation, replay it and split the first piece again at 1/2.
 #[test]
 fn each_cuboid_edge_replays_then_splits_again() {
     let source = builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
@@ -110,6 +120,8 @@ fn each_cuboid_edge_replays_then_splits_again() {
     }
 }
 
+/// Record original curve indices, then resolve each one in the latest
+/// revision before splitting its edge at the same selected parameter.
 fn split_all(model: &Model, kind: Curve3Kind) -> Model {
     let sources = model
         .edges()
@@ -130,6 +142,8 @@ fn split_all(model: &Model, kind: Curve3Kind) -> Model {
     model
 }
 
+/// Split all twelve edges, then check the volume and another edit after
+/// identity, shear with doubled height and orientation reversal.
 #[test]
 fn all_cuboid_edges_replay_without_native_prism_bridges_and_preserve_affine_volume() {
     let source = builder::cuboid(point(0, 0, 0), point(2, 3, 4)).unwrap();
@@ -160,6 +174,8 @@ fn all_cuboid_edges_replay_without_native_prism_bridges_and_preserve_affine_volu
     }
 }
 
+/// Reload one or all split generators of a radius-two cylinder. Verify
+/// volume 12π and cap and side classification through another split.
 #[test]
 fn selected_cylinder_axial_boundaries_rebuild_the_analytic_certificate() {
     let source = builder::cylinder(Real::from(2), Real::from(3)).unwrap();
@@ -201,6 +217,8 @@ fn selected_cylinder_axial_boundaries_rebuild_the_analytic_certificate() {
     }
 }
 
+/// Reject a missing face, a reversed face and an altered selected vertex
+/// independently, then query the unmodified box.
 #[test]
 fn selected_solid_import_rejects_broken_shell_incidence_orientation_and_geometry() {
     use serde_json::{Value, json};

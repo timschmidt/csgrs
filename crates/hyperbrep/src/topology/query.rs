@@ -1851,6 +1851,8 @@ impl ArenaModel {
             })
     }
 
+    /// Borrow the solid's cached proof to clone its axis and complete set
+    /// of boundary definitions. A missing or out-of-range entry returns `None`.
     pub(crate) fn certified_revolution_profile(
         &self,
         solid: SolidId,

@@ -3,6 +3,10 @@
 use super::*;
 use crate::Parameter;
 
+/// Build all material components in one strict arena. Hypercurve supplies
+/// the outer loop and hole ownership, including the native contour view
+/// when available. Preflight each loop before building its shell. Empty
+/// material yields no solids. Any failure discards the unpublished arena.
 pub(crate) fn revolve_curve_region(
     region: &CurveRegion2,
 ) -> Result<(ArenaModel, Vec<SolidId>), ConstructionError> {
@@ -46,6 +50,9 @@ pub(crate) fn revolve_curve_region(
     })
 }
 
+/// Turn counterclockwise, positive-radius paths into one outward shell and
+/// one inward shell per cavity. Solid admission verifies their nesting.
+/// The caller owns the unfinished builder if a later shell fails.
 pub(super) fn add_normalized_region(
     builder: &mut ArenaModelBuilder,
     outer: &CurvePath2,
@@ -62,6 +69,12 @@ pub(super) fn add_normalized_region(
     Ok(builder.solid(shell, voids)?)
 }
 
+/// Embed each supported meridian chart in the xz plane and share its
+/// four quarter-turn latitudes and four meridian edges with adjacent
+/// faces. Selected source parameters survive as the v coordinates of
+/// the face trims. Inward shells reverse both the wire and face senses.
+/// A missing scalar chart, invalid correspondence or failed incidence
+/// check stops construction before the caller publishes a solid.
 pub(super) fn add_retained_revolution_shell(
     builder: &mut ArenaModelBuilder,
     profile: &CurvePath2,

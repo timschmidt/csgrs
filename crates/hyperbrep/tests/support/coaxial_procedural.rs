@@ -1,14 +1,19 @@
+//! Strict Boolean continuation for whole and clipped radial profiles.
+
 use hyperbrep::*;
 use hypercurve::{CurveRegion2, Similarity2};
 
+/// Source caps shared with the independent construction and replay fixtures.
 #[allow(dead_code)]
 #[path = "selected_procedural_profiles.rs"]
 mod selected;
 
+/// Return an exact ratio for a nonzero fixture denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Translate the full or clipped cap three units radially before revolving it.
 fn cap(clipped: bool) -> BodySet {
     let region = if clipped {
         selected::clipped_parallel_cap()
@@ -28,6 +33,7 @@ fn cap(clipped: bool) -> BodySet {
     builder::revolve_curve_region(&shifted).unwrap()
 }
 
+/// Revolve the rectangle between the given positive radii at heights −3 to 3.
 fn radial_band(min: Real, max: Real) -> BodySet {
     builder::revolve(&[
         Point2::new(min.clone(), (-3).into()),
@@ -38,6 +44,8 @@ fn radial_band(min: Real, max: Real) -> BodySet {
     .unwrap()
 }
 
+/// Probe the positive x meridian. Inside takes priority over a boundary
+/// hit on another component of this fixture model.
 fn location(model: &Model, radius: Real, height: Real) -> SolidPointLocation {
     let point = Point3::new(radius, Real::zero(), height);
     let mut boundary = false;
@@ -55,6 +63,8 @@ fn location(model: &Model, radius: Real, height: Real) -> SolidPointLocation {
     }
 }
 
+/// Revalidate native JSON before testing geometry. Optionally save accepted
+/// inputs on native hosts, numbering them within this process.
 fn replay(bodies: &BodySet) -> Model {
     let text = bodies.model().to_json().unwrap();
     let cold = RawModel::from_json(&text, &ArchiveLimits::default())
@@ -65,6 +75,7 @@ fn replay(bodies: &BodySet) -> Model {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(folder) = std::env::var_os("HYPERBREP_COAXIAL_PROCEDURAL_ARTIFACT_DIR") {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        /// Number native artifacts across concurrent tests in this process.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let folder = std::path::PathBuf::from(folder);
         std::fs::create_dir_all(&folder).unwrap();
@@ -80,6 +91,8 @@ fn replay(bodies: &BodySet) -> Model {
     cold
 }
 
+/// Require the original parallel in a radial slice, reload the two remaining
+/// components and prove reassembly by both directed differences.
 fn verify_cut(clipped: bool) {
     let original = cap(clipped);
     let (min, max, middle, left, right) = if clipped {
@@ -142,14 +155,18 @@ fn verify_cut(clipped: bool) {
     assert!(boolean::difference(&original, &filled).unwrap().is_empty());
 }
 
+/// Cut the entire offset cap between radii four and six.
 pub fn full_parallel_revolution_boolean_continues() {
     verify_cut(false);
 }
 
+/// Cut the restricted offset cap between radii 13/4 and 15/4.
 pub fn selected_parallel_revolution_boolean_continues() {
     verify_cut(true);
 }
 
+/// Verify both union orders and the four regularized XOR components.
+/// Restore the intersection and compare both set differences.
 pub fn coaxial_parallel_union_and_xor_overlap() {
     let original = cap(false);
     let tool = radial_band(4.into(), 6.into());
@@ -195,6 +212,7 @@ pub fn coaxial_parallel_union_and_xor_overlap() {
     assert!(boolean::difference(&left, &filled).unwrap().is_empty());
 }
 
+/// Probe every solid at an arbitrary spatial point after a change of axis frame.
 fn location_at(model: &Model, point: &Point3) -> SolidPointLocation {
     let mut boundary = false;
     for solid in model.solids() {
@@ -211,6 +229,8 @@ fn location_at(model: &Model, point: &Point3) -> SolidPointLocation {
     }
 }
 
+/// Reassemble a revolved disk and a quadratic spline profile from separate
+/// radial cuts, consuming the reloaded common part.
 pub fn coaxial_native_arc_and_nurbs_profiles_continue() {
     use hypercurve::{CircularArc2, Contour2, Curve2, CurvePath2, LineSeg2, Segment2};
     let p = |x, y| hypercurve::Point2::from_values(x, y);
@@ -297,6 +317,8 @@ pub fn coaxial_native_arc_and_nurbs_profiles_continue() {
     }
 }
 
+/// Reverse and shift one axis, then move both frames by a similarity.
+/// Probe 10⁻¹² to either side of the cuts in the original frame.
 pub fn coaxial_selected_axes_similarities_and_exact_gaps() {
     let original = cap(true);
     let tool = radial_band(q(13, 4), q(15, 4));
@@ -368,6 +390,8 @@ pub fn coaxial_selected_axes_similarities_and_exact_gaps() {
     }
 }
 
+/// Check the same cavity under difference and XOR, then refill it and
+/// exercise operations with a proved empty result.
 pub fn coaxial_procedural_cavities_xor_and_empty_recover() {
     let original = cap(false);
     let cavity = builder::revolve(&[
@@ -425,6 +449,8 @@ pub fn coaxial_procedural_cavities_xor_and_empty_recover() {
     }
 }
 
+/// Split the positive x meridian at the selected radius-7/2 contact and
+/// intersect the reloaded result with the same band.
 pub fn coaxial_selected_split_output_continues() {
     let original = cap(true);
     let tool = radial_band(q(13, 4), q(15, 4));
@@ -469,6 +495,8 @@ pub fn coaxial_selected_split_output_continues() {
     assert!(boolean::difference(&common, &result).unwrap().is_empty());
 }
 
+/// Require a certified retry after exhaustion and a separate fallback
+/// error for parallel axes displaced by 10⁻¹².
 pub fn coaxial_procedural_certainty_budget_and_axis_rejection() {
     let original = cap(false);
     let tool = radial_band(4.into(), 6.into());

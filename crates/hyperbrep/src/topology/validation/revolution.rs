@@ -1,4 +1,6 @@
-//! Validated construction: validation revolution.
+//! Reconstruct full-turn shell certificates from the actual face trims.
+//! A positive signed area alone establishes neither simplicity nor
+//! clearance from the rotation axis.
 
 use crate::topology::*;
 
@@ -32,6 +34,7 @@ impl ArenaModelBuilder {
         Ok(())
     }
 
+    /// Look for an outward full-turn shell before trying other solid families.
     pub(in crate::topology) fn certified_revolution_shell(
         &self,
         shell: ShellId,
@@ -39,6 +42,9 @@ impl ArenaModelBuilder {
         self.certified_oriented_revolution_shell(shell, Orientation::Forward)
     }
 
+    /// Collect the admitted outer profile and inward cavity profiles.
+    /// All must use the same axis origin and direction. This recovers the
+    /// query certificate after the builder has checked containment.
     pub(in crate::topology) fn certified_revolution_solid(
         &self,
         solid: &Solid,
@@ -64,6 +70,12 @@ impl ArenaModelBuilder {
         Ok(Some(certificate))
     }
 
+    /// Recover a simple positive-radius meridian cycle from the oriented
+    /// shell. Native surfaces must tile four quarters over their represented
+    /// trims. Planar-image meridians use the retained grid proof instead.
+    /// Order by surface index before joining the exact projected endpoints.
+    /// An unrecognized layout declines the certificate. Singular native
+    /// trims, witnessed spline contacts and predicate errors fail admission.
     pub(in crate::topology) fn certified_oriented_revolution_shell(
         &self,
         shell: ShellId,
@@ -380,6 +392,12 @@ impl ArenaModelBuilder {
                 }
                 _ => return Ok(None),
             };
+            // Both endpoints project onto the positive ray. That proves
+            // clearance for a line. A curved meridian can still touch or
+            // cross the axis between them. Check only the represented trim.
+            if represented_profile.kind() != Curve3Kind::Line && !positive_radius(&profile_curve)? {
+                return Err(GeometryError::SingularSurfaceParameter.into());
+            }
             profile_curves.push(profile_curve);
         }
         if planar_faces > 0 {
@@ -464,6 +482,15 @@ impl ArenaModelBuilder {
             CertifiedRevolutionBoundary::Native(contour)
         } else {
             let path = CurvePath2::try_new(ordered).map_err(GeometryError::from)?;
+            // The area integral gives orientation only after simplicity
+            // is established. An archive need not come from a constructor.
+            match check_native_loop(&path)? {
+                NativeLoopCheck::Simple => {}
+                NativeLoopCheck::SelfContact => {
+                    return Err(BuildError::SelfIntersectingSolidShell(shell));
+                }
+                NativeLoopCheck::TooSmall | NativeLoopCheck::Unsupported => return Ok(None),
+            }
             let area = crate::error::classified(
                 path.boundary_loop()
                     .map_err(GeometryError::from)?
@@ -490,6 +517,10 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Recover a radial side from each connected planar annular cap.
+    /// Require two distinct full concentric circles at the same height.
+    /// The effective normal selects the direction of the profile segment.
+    /// Incompatible trims decline the proof and unresolved comparisons fail.
     pub(in crate::topology) fn certified_revolution_planar_profile_segments(
         &self,
         faces: &[FaceId],
@@ -628,10 +659,13 @@ impl ArenaModelBuilder {
 }
 
 #[cfg(test)]
+/// Replay invariants needed by later coaxial Boolean operations.
 mod tests {
     use super::*;
 
     #[test]
+    /// Compare the entire ordered polygon or spline profile across fresh
+    /// imports, independently of deterministic archive bytes.
     fn cold_revolution_admission_preserves_profile_source_order() {
         let p = |x, y| CurvePoint2::from_values(x, y);
         let polygon = crate::construction::revolve(

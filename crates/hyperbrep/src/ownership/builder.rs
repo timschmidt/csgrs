@@ -317,13 +317,17 @@ pub fn revolve_contour(profile: &Contour2) -> Result<BodySet, ConstructionError>
 
 /// Revolves one exact closed curved path around the z axis.
 ///
-/// Profile `x` is radius and must remain strictly positive. Every authored
-/// line, circular arc, Bézier, polynomial B-spline, finite NURBS, or supported
-/// procedural carrier is retained in four periodic revolution faces. Selected
-/// endpoints retain source-bound meridians and rotation latitudes. The preflight
-/// requires a complete exact simple-loop and orientation certificate; it never
-/// flattens the path to manufacture one. Retained procedural profiles use a
-/// product-shell proof independent of optional area and volume measurements.
+/// In the profile plane, `x` is strictly positive radius and `y` is height.
+/// Clockwise loops are reversed. A periodic spline can split into several
+/// nonperiodic spans. Each resulting meridian carries four angular faces.
+/// Selected trims retain the source parameters of the rotation latitudes.
+///
+/// A positive radial bound suffices. If the bound reaches the axis, a
+/// positive start and complete exclusion of axis contacts can still prove
+/// clearance. An incomplete intersection cannot establish a valid solid.
+/// Native span pairs must meet only at their designated seams. Retained
+/// procedural profiles can pass the topology checks even when a volume
+/// integral is unavailable.
 pub fn revolve_path(profile: &CurvePath2) -> Result<BodySet, ConstructionError> {
     let (model, solids) = crate::construction::revolve_path(profile)?;
     Ok(BodySet::from_parts(model, vec![solids]))
@@ -346,10 +350,9 @@ pub fn revolve_path_region(
 ///
 /// Winding and hole ownership come from Hypercurve. Each material component
 /// becomes a solid, and canonical empty input returns an empty body set.
-/// Every nonempty loop needs a certified simple boundary and strictly positive
-/// radial bounds. Procedural parallels and selected endpoints retain their
-/// exact carriers and source charts; no area formula is required for admission.
-/// Unavailable volume integrals remain a typed measurement failure.
+/// Each loop must pass the simplicity and radius checks of [`revolve_path`].
+/// A retained procedural loop can be admitted without an area formula.
+/// A missing volume integral is reported separately at measurement time.
 pub fn revolve_curve_region(region: &CurveRegion2) -> Result<BodySet, ConstructionError> {
     let (model, solids) = crate::construction::revolve_curve_region(region)?;
     Ok(BodySet::from_parts(model, solids))

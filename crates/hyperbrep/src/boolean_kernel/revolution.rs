@@ -6,6 +6,12 @@
 
 use super::*;
 
+/// Reduce two certified full turns to a regularized operation in the first
+/// solid's radius and height coordinates. An absent certificate or different
+/// axis line declines this specialization. A proved empty region succeeds.
+/// Rebuild every component and cavity in the first frame, keeping polygonal
+/// profiles on the native path. Unresolved comparisons, planar failures and
+/// invalid output shells propagate to the caller.
 pub(super) fn coaxial_revolution_boolean(
     first_model: &ArenaModel,
     first_solid: SolidId,
@@ -125,6 +131,9 @@ pub(super) fn coaxial_revolution_boolean(
     }))
 }
 
+/// Translate polygon heights between coaxial frames. An opposite axis
+/// also reflects height, so reverse edge order and direction to preserve
+/// winding. Arcs require the general region transformation.
 fn remap_revolution_profile(
     profile: &Contour2,
     axial_offset: &Real,
@@ -163,6 +172,8 @@ fn remap_revolution_profile(
         .map_err(BooleanError::from)
 }
 
+/// Recover one vertex per directed side of a closed polygon. The last
+/// side ends at the first vertex. Refuse to replace arcs with chords.
 fn line_profile_points(contour: &Contour2) -> Result<Vec<crate::Point2>, BooleanError> {
     contour
         .segments()
@@ -177,6 +188,8 @@ fn line_profile_points(contour: &Contour2) -> Result<Vec<crate::Point2>, Boolean
         .collect()
 }
 
+/// Revolve one polygon and its owned cavities about z, then move that
+/// solid into the requested frame without changing its arena index.
 fn oriented_revolution_region(
     outer: &[crate::Point2],
     holes: &[Vec<crate::Point2>],
@@ -187,6 +200,9 @@ fn oriented_revolution_region(
     Ok((orient_revolution_model(model, origin, axis)?, solid))
 }
 
+/// Place a full turn about a certified unit axis. Any orthonormal pair in
+/// its normal plane gives the same solid. Basis or transform errors abort
+/// placement of the entire model.
 fn orient_revolution_model(
     model: ArenaModel,
     origin: &Point3,

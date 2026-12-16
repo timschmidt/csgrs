@@ -44452,7 +44452,112 @@ Verified 83 files (639,437 bytes) on local evidence branch
 The record digest is
 `05166387984d783fb4017db3f98fca70786fed6fd25a9207defba00dde1ed233`.
 
+## Full-turn meridian admission and replay (15 December 2026)
+
+HyperBREP owns shell admission and Hypercurve owns the planar predicates.
+P6, P15, P17–P20, P35 and P37. Parent `ae480a380` and tested Rust tree
+`aeefe571dbfe3453e379da0143f0698f6f45e407`. No public signature or archive layout changed.
+
+### Reproduced failures and exact expectations
+
+A quadratic inner meridian has r = 2 + 2(b − 2)t(1 − t) and z = 2 − 2t.
+The outer radius is 4. At mid-height the inner radius is 1 + b/2.
+Changing the middle control on all four spatial copies and the surface
+keeps the endpoints, edge images on their surfaces and pcurves consistent.
+Parent validation accepted b = −2 and −3 (tangency and crossing at the
+axis) and b = 6 and 7 (tangency and crossing at the outer wall). The last
+case still has positive signed area. Replay now rejects the former pair
+as singular and the latter as self-intersecting. Native shell validation
+checks the represented trim, including its interior, before certification.
+
+Conversely the parent constructor rejected b = −2 + 2 × 10⁻¹² on the
+basis of a control hull. A positive starting radius and a complete empty
+intersection with an axis segment spanning the axial bounds now suffice.
+Continuity keeps the whole curve on the positive side. An incomplete
+report remains an error. For d = 2 − b the independent volume is
+2π(12 + 4d/3 − 2d²/15). Both near-axis and near-wall controls retain the
+expected volume and locations. Cutting the reloaded annulus at radius 3
+gives an outer ring of volume 14π. Reassembly has empty symmetric
+difference with the original.
+
+### Review scope
+
+Whole-file reads covered the following production and test sources.
+
+- `crates/hyperbrep/src/topology/profile.rs`, exact parameter comparisons,
+  injective coordinates, contact filtering and strict radial clearance.
+- `crates/hyperbrep/src/topology/validation/revolution.rs` and
+  `crates/hyperbrep/src/topology/validation/retained_revolution.rs`,
+  angular tiling, represented trims, axial caps, ordered meridians,
+  selected parameter grids and local replay controls.
+- `crates/hyperbrep/src/construction/revolution.rs`, periodic seams,
+  coordinate maps, directed shell assembly and region components.
+- `crates/hyperbrep/src/boolean_kernel/revolution.rs` and
+  `crates/hyperbrep/src/boolean_kernel/sets.rs`, coaxial pullback,
+  orientation, strict set operations and normalization. Reviewed the
+  delegations in `crates/hyperbrep/src/ownership/builder.rs` throughout.
+  The detailed constructor review here concerns revolution paths.
+- `crates/hyperbrep/tests/native_revolution.rs` and
+  `crates/hyperbrep/tests/selected_solids.rs`, malformed archives,
+  independent volume checks, later splits and continued Booleans.
+- `crates/hyperbrep/tests/procedural_revolution.rs`,
+  `crates/hyperbrep/tests/support/procedural_revolution.rs`,
+  `crates/hyperbrep/tests/selected_revolution.rs`,
+  `crates/hyperbrep/tests/support/selected_revolution.rs`,
+  `crates/hyperbrep/tests/coaxial_procedural.rs` and
+  `crates/hyperbrep/tests/support/coaxial_procedural.rs`, including
+  selected angular charts, exact gaps, archive outputs and recovery.
+
+Scoped reads covered `crates/hyperbrep/src/construction.rs` (profile
+preflight, lift, periodic topology and higher-degree volume tests),
+`crates/hyperbrep/src/topology/mod.rs` (certificates),
+`crates/hyperbrep/src/topology/query.rs` (profile lookup),
+`crates/hyperbrep/src/topology/measure.rs` (first moments) and
+`crates/hyperbrep/src/topology/builder.rs` (solid admission and reuse).
+Updated the [matrix](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md#full-turn-profile-admission)
+and [implementation record](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json).
+The former cubic-weight exclusion contradicted the measured test cases.
+
+### Checks and limits
+
+- All-feature private Rustdoc JSON found prose on 75/75 named items in
+  the seven whole production files and 78/78 under test configuration.
+  One-item omission controls detected all deletions. Inspected eleven
+  rendered passages. The partial files still include gaps, for example
+  63/340 in the topology root and 94/179 in construction.
+- Matched 35 documented tests across five integration binaries and
+  three targeted library tests to expanded functions. Source checks
+  covered 83 top-level functions in seven test and support files.
+  The six existing edited files differed only in documentation and
+  whitespace. These checks do not prove complete coverage elsewhere.
+- `cargo test --locked --release -p hyperbrep --all-features` passed
+  53 filtered library tests and 56 tests in eight integration targets.
+  The added trace case then passed alongside all five native cases.
+  The regular profile requires two exact box comparisons while building
+  and one during reload. Default debug passed all five applicable tests.
+  HyperBREP IO passed ten release tests covering cone exchange, coplanar
+  export and procedural revolution. Public and private all-feature docs,
+  default private docs, targeted Clippy with warnings denied and workspace
+  formatting passed. The owner's workflow waiver applies. WASM and
+  deployed binaries were outside this review.
+- A first test expected work exhaustion for rational replay. This path
+  completed with zero charged refinements and promotions. The permanent
+  controls verify that success, cancellation before publication and
+  certified retry under both policies. The existing selected profile
+  still requires actual zero-budget denial and recovery. See the
+  [matched cost review](feature-tradeoffs.md#hyperbrep-full-turn-meridian-checks-15-december-2026).
+
+Verified 108 files (480,960 bytes) on local evidence branch
+`rustdoc-hyperbrep-meridian-20261215` at `7f8047eb8636af8a9511876585b60cf7c7e8d680`.
+Commands, probe sources, samples and comparisons have record digest
+`105d375415003c7d1c9eb5b95361cf6706c82d85e3f109134669d55100c66da3`.
+
 ## Next work
+
+Continue the HyperBREP topology builder, certificate storage, queries and
+measurements. Check coverage of profiles without a certified injective
+coordinate and unresolved pair reports. Examine the cost of repeated
+native span validation on larger profiles.
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
 tests, including the line and Bézier schedules. Check repeated order

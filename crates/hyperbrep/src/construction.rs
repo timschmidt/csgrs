@@ -11,7 +11,7 @@ use hyperlattice::{Point2, Point3, Real, Vector2, Vector3};
 use hyperlimit::{PredicateOutcome, compare_reals, point3_equal};
 
 use crate::geometry::{Curve3ExactData, resolve_planar_classification};
-use crate::topology::CertifiedSpherePairKind;
+use crate::topology::{CertifiedSpherePairKind, NativeLoopCheck, check_native_loop};
 use crate::{
     ArenaModel, ArenaModelBuilder, Axis, BuildError, Curve3, Direction, EdgeId, FaceId,
     GeometryError, Orientation, ParameterCorrespondence, ParameterDomain, Pcurve, SolidId, Surface,
@@ -2658,13 +2658,17 @@ pub fn revolve_contour(profile: &Contour2) -> Result<(ArenaModel, SolidId), Cons
 
 /// Revolves one exact closed curved path around the z axis.
 ///
-/// Profile `x` is radius and must remain strictly positive. Every authored
-/// line, circular arc, Bézier, polynomial B-spline, finite NURBS, or supported
-/// procedural carrier is retained in four periodic revolution faces. Selected
-/// endpoints retain source-bound meridians and rotation latitudes. The preflight
-/// requires a complete exact simple-loop and orientation certificate; it never
-/// flattens the path to manufacture one. Retained procedural profiles use a
-/// product-shell proof independent of optional area and volume measurements.
+/// In the profile plane, `x` is strictly positive radius and `y` is height.
+/// Clockwise loops are reversed. A periodic spline can split into several
+/// nonperiodic spans. Each resulting meridian carries four angular faces.
+/// Selected trims retain the source parameters of the rotation latitudes.
+///
+/// A positive radial bound suffices. If the bound reaches the axis, a
+/// positive start and complete exclusion of axis contacts can still prove
+/// clearance. An incomplete intersection cannot establish a valid solid.
+/// Native span pairs must meet only at their designated seams. Retained
+/// procedural profiles can pass the topology checks even when a volume
+/// integral is unavailable.
 pub fn revolve_path(profile: &CurvePath2) -> Result<(ArenaModel, SolidId), ConstructionError> {
     crate::context::strict(|| {
         let profile = normalize_revolution_path(profile)?;
@@ -3744,19 +3748,6 @@ fn normalize_revolution_contour(contour: &Contour2) -> Result<Contour2, Construc
     }
 }
 
-fn curve_location_is(
-    location: &hypercurve::CurveLocation2,
-    expected: &hypercurve::CurveParameter2,
-) -> Result<bool, ConstructionError> {
-    let parameter = resolve_planar_classification(
-        crate::error::classified(location.parameter()).map_err(GeometryError::from)?,
-    )?;
-    Ok(resolve_planar_classification(
-        crate::error::classified(parameter.compare(expected)).map_err(GeometryError::from)?,
-    )?
-    .is_eq())
-}
-
 fn optional_curve_path_signed_area(path: &CurvePath2) -> Result<Option<Real>, ConstructionError> {
     Ok(resolve_planar_classification(
         crate::error::classified(
@@ -4202,6 +4193,8 @@ fn add_planar_path_wire(
     Ok(builder.wire(uses)?)
 }
 
+/// Check the closed profile before choosing a spatial representation.
+/// Preserve the caller's error for an unavailable native proof.
 fn validate_simple_curve_path(
     profile: &CurvePath2,
     unsupported: ConstructionError,
@@ -4218,65 +4211,16 @@ fn validate_simple_curve_path(
             .map_err(GeometryError::from)?;
         return Ok(());
     }
-    let fragments = profile
-        .native_bezier_fragments()
-        .map_err(GeometryError::from)?;
-    if fragments.len() < 2 {
-        return Err(ConstructionError::ProfileTooSmall);
+    match check_native_loop(profile)? {
+        NativeLoopCheck::Simple => Ok(()),
+        NativeLoopCheck::TooSmall => Err(ConstructionError::ProfileTooSmall),
+        NativeLoopCheck::Unsupported => Err(unsupported),
+        NativeLoopCheck::SelfContact => Err(ConstructionError::SelfIntersectingProfile),
     }
-    for fragment in fragments {
-        if !fragment
-            .has_certified_injective_axis()
-            .map_err(GeometryError::from)?
-        {
-            return Err(unsupported.clone());
-        }
-    }
-    let curves = fragments
-        .iter()
-        .cloned()
-        .map(|fragment| fragment.into_curve())
-        .collect::<Vec<_>>();
-    for first_index in 0..curves.len() {
-        for second_index in first_index + 1..curves.len() {
-            let result = curves[first_index]
-                .intersect_curve(&curves[second_index])
-                .map_err(GeometryError::from)?;
-            if !result.blockers().is_empty() {
-                return Err(unsupported.clone());
-            }
-            if !result.overlaps().is_empty() {
-                return Err(ConstructionError::SelfIntersectingProfile);
-            }
-            for contact in result.contacts() {
-                let forward_seam = second_index == first_index + 1
-                    && curve_location_is(
-                        contact.first(),
-                        curves[first_index].parameter_domain().end(),
-                    )?
-                    && curve_location_is(
-                        contact.second(),
-                        curves[second_index].parameter_domain().start(),
-                    )?;
-                let closing_seam = first_index == 0
-                    && second_index + 1 == curves.len()
-                    && curve_location_is(
-                        contact.first(),
-                        curves[first_index].parameter_domain().start(),
-                    )?
-                    && curve_location_is(
-                        contact.second(),
-                        curves[second_index].parameter_domain().end(),
-                    )?;
-                if !forward_seam && !closing_seam {
-                    return Err(ConstructionError::SelfIntersectingProfile);
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
+/// Keep nonperiodic paths intact. Split a lone periodic carrier into
+/// nonperiodic native fragments, refusing mixed or unresolved cycles.
 fn partition_periodic_curve_path(
     profile: &CurvePath2,
     unsupported: ConstructionError,
@@ -4314,6 +4258,9 @@ fn partition_periodic_curve_path(
         .map_err(Into::into)
 }
 
+/// Certify simplicity and positive radius before choosing counterclockwise
+/// traversal. Prefer the signed integral when available and fall back to
+/// the planar arrangement for orientation when no formula is available.
 fn normalize_revolution_path(profile: &CurvePath2) -> Result<CurvePath2, ConstructionError> {
     let profile =
         partition_periodic_curve_path(profile, ConstructionError::UnsupportedRevolutionProfile)?;
@@ -4325,7 +4272,13 @@ fn normalize_revolution_path(profile: &CurvePath2) -> Result<CurvePath2, Constru
             ..
         } => {}
         PredicateOutcome::Decided { .. } => {
-            return Err(ConstructionError::ProfileCrossesRevolutionAxis);
+            // A control hull can cross the axis even for a strictly
+            // positive curve. Replay uses the same radial contact test.
+            for curve in profile.curves() {
+                if !crate::topology::positive_radius(curve)? {
+                    return Err(ConstructionError::ProfileCrossesRevolutionAxis);
+                }
+            }
         }
         PredicateOutcome::Unknown { needed, stage } => {
             return Err(
@@ -4394,6 +4347,9 @@ fn positive_projective_weights(weights: &[Real]) -> Result<Vec<Real>, Constructi
     })
 }
 
+/// Lift a native nonperiodic meridian into the radial plane at `angle`.
+/// Preserve circular arcs, represent polynomial weights by ones, and
+/// normalize common negative weight signs before spatial admission.
 fn spatial_revolution_curve(
     curve: &Curve2,
     angle: &Real,
@@ -4529,6 +4485,9 @@ fn spatial_revolution_segment(
     }
 }
 
+/// Build four angular cells per normalized meridian. One retained source
+/// selects coordinate correspondences for the whole shell. Native images
+/// use axial circles and affine parameter correspondences.
 fn add_normalized_curve_path_revolution_shell(
     builder: &mut ArenaModelBuilder,
     profile: &CurvePath2,

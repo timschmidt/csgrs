@@ -13,6 +13,9 @@ type Component = (ArenaModel, SolidId);
 /// Apply a regularized operation to two finite solid selections. Validate both
 /// selections before applying empty identities. A pairwise kernel error aborts
 /// the operation before any partial union or difference can be returned.
+/// Intersection tests every input pair. Successive differences can split
+/// each surviving component again. The strict scope inherits solver limits
+/// but places no separate cap on pair count or intermediate solids.
 pub(crate) fn boolean(
     first: &ArenaModel,
     first_solids: &[SolidId],
@@ -115,8 +118,9 @@ fn pack(mut components: Vec<Component>) -> Result<ArenaBooleanResult, BooleanErr
 }
 
 /// Accumulate the union into separate connected components. Retain originals
-/// when identical, strictly separated, or proved separate by the pair kernel.
-/// A connected pair union replaces the two components for subsequent tests.
+/// when strictly separated or proved separate by the pair kernel. Drop a
+/// duplicate only on matching revision and index. A connected pair union
+/// replaces both components for subsequent tests.
 fn normalize(components: Vec<Component>) -> Result<Vec<Component>, BooleanError> {
     let mut separate: Vec<Component> = Vec::new();
     for mut candidate in components {

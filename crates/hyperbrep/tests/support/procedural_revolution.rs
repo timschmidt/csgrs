@@ -1,15 +1,20 @@
+//! Construction, replay and classification of full-turn procedural solids.
+
 use hyperbrep::*;
 use hypercurve::{CurvePath2, CurveRegion2};
 
+/// Shared cap definitions including the algebraic cuts on the offset curve.
 #[allow(dead_code)]
 #[path = "selected_procedural_profiles.rs"]
 pub(super) mod selected;
 use selected::original;
 
+/// Construct an exact fixture ratio with a nonzero denominator.
 fn q(n: i32, d: i32) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
 
+/// Translate the first boundary three units radially, carrying all selected trims.
 fn radial_path(region: &CurveRegion2) -> CurvePath2 {
     let shift = hypercurve::Similarity2::try_from_real_affine(
         1.into(),
@@ -30,6 +35,8 @@ fn radial_path(region: &CurveRegion2) -> CurvePath2 {
     .unwrap()
 }
 
+/// Validate a fresh native archive and check deterministic reserialization.
+/// On native hosts the artifact directory can retain each accepted example.
 fn replay(model: &Model) -> Model {
     let json = model.to_json().unwrap();
     let restored = RawModel::from_json(&json, &ArchiveLimits::default())
@@ -40,6 +47,7 @@ fn replay(model: &Model) -> Model {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(folder) = std::env::var_os("HYPERBREP_PROCEDURAL_REVOLUTION_ARTIFACT_DIR") {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        /// Assign distinct archive names within this test process.
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let folder = std::path::PathBuf::from(folder);
         std::fs::create_dir_all(&folder).unwrap();
@@ -55,6 +63,7 @@ fn replay(model: &Model) -> Model {
     restored
 }
 
+/// Locate the crest of the unit parallel and verify that the axis stays outside.
 pub fn full_parallel_cap_revolves_and_replays() {
     let profile = radial_path(&original::original_parallel_cap());
     let bodies = builder::revolve_path(&profile)
@@ -94,6 +103,7 @@ pub fn full_parallel_cap_revolves_and_replays() {
     }
 }
 
+/// Check both radial limits of the clipped cap and retain non-scalar vertices.
 pub fn selected_parallel_cap_revolves_and_replays() {
     let profile = radial_path(&selected::clipped_parallel_cap());
     assert!(
@@ -140,6 +150,8 @@ pub fn selected_parallel_cap_revolves_and_replays() {
     }
 }
 
+/// Probe both radial walls and the floor in two azimuths. Map the probes
+/// with the model and require the separate volume query to decline.
 fn check_selected(model: &Model, transform: Option<&Matrix4>) {
     let tiny = (Real::one() / Real::from(1_000_000_000_000_i64)).unwrap();
     let solid = model.solids().next().unwrap();
@@ -185,6 +197,7 @@ fn check_selected(model: &Model, transform: Option<&Matrix4>) {
     ));
 }
 
+/// Classify both sides of narrow radial gaps after reversing and reflecting the profile.
 pub fn procedural_revolution_reflection_reversal_and_exact_gaps() {
     let profile = radial_path(&selected::clipped_parallel_cap());
     for path in [profile.clone(), profile.reversed().unwrap()] {
@@ -217,6 +230,7 @@ pub fn procedural_revolution_reflection_reversal_and_exact_gaps() {
     }
 }
 
+/// Split a latitude and then a selected meridian, preserving both adjacent uses.
 pub fn procedural_revolution_subdivision_keeps_shared_incidence() {
     let bodies = builder::revolve_path(&radial_path(&selected::clipped_parallel_cap())).unwrap();
     let cold = replay(bodies.model());
@@ -257,6 +271,7 @@ pub fn procedural_revolution_subdivision_keeps_shared_incidence() {
     check_selected(&replay(split.model()), None);
 }
 
+/// Trace the four sides of an ordered radius-height box counterclockwise.
 fn rectangle(x0: Real, x1: Real, y0: Real, y1: Real) -> CurvePath2 {
     let p = [
         hypercurve::Point2::new(x0.clone(), y0.clone()),
@@ -276,6 +291,7 @@ fn rectangle(x0: Real, x1: Real, y0: Real, y1: Real) -> CurvePath2 {
     .unwrap()
 }
 
+/// Check one rectangular and one selected inward shell before and after reload.
 pub fn procedural_revolution_retains_native_and_selected_cavities() {
     let outer = radial_path(&selected::clipped_parallel_cap());
     let hole = rectangle(q(13, 4), q(15, 4), q(-1, 2), q(1, 2));
@@ -327,6 +343,7 @@ pub fn procedural_revolution_retains_native_and_selected_cavities() {
     }
 }
 
+/// Reject axis contact, exterior or crossing cavities and nested voids.
 pub fn procedural_revolution_rejects_invalid_profiles_and_cavities() {
     let profile = selected::clipped_parallel_cap();
     let path = CurvePath2::try_new(profile.boundary_loops()[0].curves().to_vec()).unwrap();
@@ -346,6 +363,7 @@ pub fn procedural_revolution_rejects_invalid_profiles_and_cavities() {
     assert!(builder::revolve_path_region(&shifted, &[first, second]).is_err());
 }
 
+/// Retry strict replay after exhaustion and after four independent archive edits.
 pub fn procedural_revolution_certainty_budget_and_archive_recovery() {
     let bodies = builder::revolve_path(&radial_path(&selected::clipped_parallel_cap())).unwrap();
     let json = bodies.model().to_json().unwrap();
@@ -388,6 +406,7 @@ pub fn procedural_revolution_certainty_budget_and_archive_recovery() {
     }
 }
 
+/// Recover both holed components and exercise the empty solid as a later operand.
 pub fn procedural_revolution_consumes_regions_holes_components_and_empty() {
     use hypercurve::{BooleanOp, CurveRegionLoopRole, FillRule};
     let outer = radial_path(&selected::clipped_parallel_cap());
@@ -443,6 +462,7 @@ pub fn procedural_revolution_consumes_regions_holes_components_and_empty() {
     }
 }
 
+/// Verify native edge families and the 24π volume of a cylindrical annulus.
 pub fn unified_revolution_preserves_native_images_and_exact_volume() {
     let region = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
         &[rectangle(2.into(), 4.into(), 0.into(), 2.into())],

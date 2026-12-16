@@ -14,6 +14,80 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP full-turn meridian checks (15 December 2026)
+
+Keep the [shared native profile checks](../../crates/hyperbrep/src/topology/profile.rs).
+The [archive regressions](rustdoc-audit.md#full-turn-meridian-admission-and-replay-15-december-2026)
+cover two axis contacts and two self-contacts missed on `ae480a380`,
+and a positive clearance incorrectly rejected by the constructor.
+Revisit repeated span checks if the builder can transport a proof for
+the exact same spatial trims. Preserve independent admission on reload.
+
+#### Quadratic annulus cost
+
+One Linux x86-64 all-feature release consumer builds the four-sided
+profile with middle radius control 1, saves the solid, validates it
+from bytes, checks exact volume and point locations and serializes
+it again. Both policies produced the same certified 101,471 bytes
+on both builds. Each row summarizes 60 warm timings in alternating
+process order with allocation counting active and concurrent builds.
+The process also retained its first reference output for comparison.
+The measurements do not establish a general speed change.
+
+| Ambient policy | Parent median (ms) | New median (ms) | New range (ms) |
+| --- | ---: | ---: | ---: |
+| `STRICT` | 10.935 | 11.139 | 10.072–11.314 |
+| `APPROXIMATE_512` | 10.988 | 10.708 | 10.069–13.971 |
+
+The same probe executable grew by 1,940 bytes of text, lost 56 bytes
+of data and gained 2,184 bytes of BSS. Its file size fell from 31,653,920
+to 31,651,232 bytes. This development probe measures no shipped binary.
+Exact rational box comparisons rose from one to three as the builder
+and archive validator checked span pairs again.
+
+#### Memory review
+
+The separate memory probe used one 2 MiB thread. Three fresh processes
+per policy and workload each completed eight iterations, including
+cleanup. Track requested bytes and allocator usable size separately.
+The Linux stack probe marks the worker stack below its entry frame,
+then scans touched bytes after return. It includes the Rust thread
+entry, operation, output and cleanup, excludes the launching thread
+and leaves the top 4 KiB below the wrapper's stack pointer unpainted.
+Resolution is one byte. No scan reached a censoring boundary.
+
+Use a 64 MiB resident review budget with 16 MiB free. Cap both heap
+peaks at 1 MiB and both post-drop totals and stack at 256 KiB each.
+The new checks can hold temporary curves and a pair report and nest
+one more solver call. They add no persistent model field. Limit
+individual and cumulative growth to the tighter of 16 KiB or 2% of
+1 MiB per heap peak, 2 KiB or 0.25% of 1 MiB at each retention point,
+16 KiB or 1% of one stack and 4 MiB or 6.25% of process capacity for
+RSS. First charge for this workload against `ae480a380`, in bytes.
+Output and cleanup rows measure live memory after serialization and
+after dropping the returned text respectively.
+
+| Measure | Strict added / total / left | Approximate added / total / left |
+| --- | ---: | ---: |
+| Requested peak | 1,856 / 1,856 / 14,528 | 1,856 / 1,856 / 14,528 |
+| Usable peak | 1,768 / 1,768 / 14,616 | 1,784 / 1,784 / 14,600 |
+| Requested after output | 0 / 0 / 2,048 | 0 / 0 / 2,048 |
+| Usable after output | 0 / 0 / 2,048 | 0 / 0 / 2,048 |
+| Requested after cleanup | 0 / 0 / 2,048 | 0 / 0 / 2,048 |
+| Usable after cleanup | 0 / 0 / 2,048 | 0 / 0 / 2,048 |
+| Touched stack | 5,880 / 5,880 / 10,504 | 5,880 / 5,880 / 10,504 |
+| Peak RSS | 573,440 / 573,440 / 3,620,864 | 204,800 / 204,800 / 3,989,504 |
+
+Maxima across policies follow in bytes. Counts refer to the busiest
+iteration. The new 10⁻¹² clearance workload has no completed parent
+baseline. Apply the same total caps. Its 101,602-byte output is included.
+
+| Workload | Requested peak | Usable peak | Requested after cleanup | Stack | Peak RSS | Allocations / resizes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Regular parent | 661,907 | 685,568 | 18,858 | 41,072 | 17,461,248 | 25,555 / 168 |
+| Regular current | 663,763 | 687,352 | 18,858 | 46,952 | 18,026,496 | 25,853 / 168 |
+| Near-axis current | 673,864 | 700,248 | 17,535 | 56,312 | 17,731,584 | 27,485 / 178 |
+
 ### Hypercurve selected contacts (15 December 2026)
 
 Keep the exact [support root count](../../crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs)

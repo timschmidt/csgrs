@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-12-13",
+  "updated_on": "2026-12-15",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -5771,6 +5771,32 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#angular-charts-for-axial-lines-and-conical-revolutions-2026-12-13",
       "limits": "The native test and benchmark exercise layout checks and completed allocations. They do not induce allocator refusal or measure total retained memory."
+    },
+    {
+      "id": "full-turn-meridian-admission",
+      "source_base_revision": "ae480a380",
+      "properties": [
+        "P6",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P37"
+      ],
+      "change": "Share native span validation between construction and full-turn shell replay. Check curved trim interiors for axis contact. Allow a certified positive path even if the control hull crosses the axis.",
+      "source": "../src/topology/profile.rs",
+      "regressions": [
+        "native_revolution_replay_checks_an_interior_self_contact",
+        "native_revolution_replay_checks_interior_axis_contact",
+        "native_revolution_distinguishes_clearance_from_control_hull",
+        "native_revolution_replay_recovers_after_denial",
+        "native_revolution_after_clearance_proof_accepts_a_coaxial_cut",
+        "native_revolution_replays_span_separation"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#full-turn-meridian-admission-and-replay-15-december-2026",
+      "limits": "The supported native span path requires an injective coordinate per fragment and complete intersection reports. The pair count is quadratic. Solver work units do not bound all validation work. No new exchange, measurement or general embedding guarantee."
     }
   ],
   "work_packages": [

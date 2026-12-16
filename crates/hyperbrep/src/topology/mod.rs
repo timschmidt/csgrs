@@ -35,6 +35,8 @@ mod helpers;
 mod ids;
 mod measure;
 mod model;
+mod profile;
+pub(crate) use profile::{NativeLoopCheck, check_native_loop, positive_radius};
 mod query;
 mod records;
 mod transfer;
@@ -146,6 +148,7 @@ struct ModelData {
     /// Admitted ring-torus frames and radii.
     certified_tori: Vec<Option<CertifiedTorusShell>>,
     /// Revolution profiles and axes retained by exact solid operations.
+    /// Profile and cavity proofs by solid index, absent for other families.
     certified_revolutions: Vec<Option<CertifiedRevolutionShell>>,
     /// Section and wall data for recognized loft solids.
     certified_lofts: Vec<Option<CertifiedLoftShell>>,
@@ -170,6 +173,7 @@ struct CertifiedSolid {
     sphere_pair: Option<CertifiedSpherePairShell>,
     cone_frustum: Option<CertifiedConeFrustumShell>,
     torus: Option<CertifiedTorusShell>,
+    /// Reusable full-turn proof for the builder's outer shell.
     revolution: Option<CertifiedRevolutionShell>,
     loft: Option<CertifiedLoftShell>,
     curve_sweep: Option<CertifiedCurveSweepShell>,
@@ -429,20 +433,32 @@ enum CertifiedTorusRegion {
 }
 
 #[derive(Clone, Debug)]
+/// Meridian and axis recovered from oriented, closed face records.
+/// The outer and cavity loops use positive radial coordinates.
 struct CertifiedRevolutionShell {
+    /// Reference point for axial heights.
     axis_origin: Point3,
+    /// Unit vector defining increasing height.
     axis: Vector3,
+    /// Boundary of the outer material profile.
     profile: CertifiedRevolutionBoundary,
+    /// Cavity profiles to remove from the outer interior.
     voids: Vec<CertifiedRevolutionBoundary>,
 }
 
 #[derive(Clone, Debug)]
+/// One oriented profile loop in radius and signed axial height.
 enum CertifiedRevolutionBoundary {
+    /// Native line and arc segments with direct contour predicates.
     Native(Contour2),
+    /// A path retaining spline spans or procedural source charts.
     Curved(CurvePath2),
 }
 
 impl CertifiedRevolutionBoundary {
+    /// Return the signed integral of radius over the profile interior.
+    /// The volume consumer multiplies by a full turn. A missing integral
+    /// is distinct from an unresolved geometric decision.
     fn signed_x_first_moment(&self) -> Result<Option<Real>, GeometryError> {
         match self {
             Self::Native(contour) => contour.signed_x_first_moment().map_err(GeometryError::from),
@@ -457,6 +473,7 @@ impl CertifiedRevolutionBoundary {
         }
     }
 
+    /// Locate a represented radius and height using this loop’s native predicates.
     fn classify_point(
         &self,
         point: &CurvePoint2,
@@ -472,6 +489,7 @@ impl CertifiedRevolutionBoundary {
         }
     }
 
+    /// Use the first directed endpoint as a witness after contact exclusion.
     fn start(&self) -> hypercurve::CurvePoint2 {
         match self {
             Self::Native(contour) => contour.segments()[0].start().clone().into(),
@@ -479,6 +497,8 @@ impl CertifiedRevolutionBoundary {
         }
     }
 
+    /// Use represented coordinates when available and otherwise preserve
+    /// the selected point for exact curve-path membership.
     fn classify_retained_point(
         &self,
         point: &hypercurve::CurvePoint2,
@@ -490,6 +510,7 @@ impl CertifiedRevolutionBoundary {
             .map_err(GeometryError::from)
     }
 
+    /// Promote each native segment in order or share the existing path.
     fn as_curve_path(&self) -> Result<CurvePath2, GeometryError> {
         match self {
             Self::Native(contour) => CurvePath2::try_new(
@@ -505,6 +526,8 @@ impl CertifiedRevolutionBoundary {
         }
     }
 
+    /// Detect point contacts or common spans between admitted loops.
+    /// An incomplete path intersection cannot certify disjointness.
     fn intersects(&self, other: &Self) -> Result<bool, GeometryError> {
         if let (Self::Native(first), Self::Native(second)) = (self, other) {
             return first
@@ -522,6 +545,7 @@ impl CertifiedRevolutionBoundary {
         Ok(!result.contacts().is_empty() || !result.overlaps().is_empty())
     }
 
+    /// Borrow only an already stored line/arc contour.
     const fn native_contour(&self) -> Option<&Contour2> {
         match self {
             Self::Native(contour) => Some(contour),
@@ -705,6 +729,7 @@ pub(crate) struct CertifiedConeFrustumProfile {
 }
 
 #[derive(Clone, Debug)]
+/// Owned view of a validated solid's full turn for pairwise operations.
 pub(crate) struct CertifiedRevolutionProfile {
     pub(crate) axis_origin: Point3,
     pub(crate) axis: Vector3,
@@ -713,6 +738,7 @@ pub(crate) struct CertifiedRevolutionProfile {
 }
 
 impl CertifiedRevolutionProfile {
+    /// Clone the native loops only if every cavity also has a native contour.
     fn native_contours(&self) -> Option<(Contour2, Vec<Contour2>)> {
         Some((
             self.profile.native_contour()?.clone(),
