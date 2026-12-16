@@ -1280,6 +1280,16 @@ pub(crate) fn classification_after_work<T>(value: Classification<T>) -> Classifi
     }
 }
 
+/// Check for denied work before invoking a classification and again before
+/// publishing its result. The callback can still poll inside a long loop.
+/// Neither check charges units or changes predicate policy.
+pub(crate) fn classify_with_work<T>(
+    classify: impl FnOnce() -> Classification<T>,
+) -> Classification<T> {
+    decided!(decided_after_work(()));
+    classification_after_work(classify())
+}
+
 /// Publish a value from a non-classifying proof only while its shared work scope
 /// permits completion. This also applies to an optional proof that found no witness.
 pub(crate) fn decided_after_work<T>(value: T) -> Classification<T> {

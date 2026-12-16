@@ -98,8 +98,11 @@ pub enum CurveFamily2 {
 /// Exact derivative vector of a planar curve with respect to its public parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveDerivative2 {
+    /// Horizontal rate in the public parameter.
     dx: Real,
+    /// Vertical rate in the public parameter.
     dy: Real,
+    /// Structural evidence at construction time, before any subsequent refinement.
     zero_status: hyperreal::ZeroKnowledge,
 }
 
@@ -352,7 +355,7 @@ impl<T> CurveCornerSolutions2<T> {
 impl CurveDerivative2 {
     /// Constructs an exact derivative vector.
     pub fn new(dx: Real, dy: Real) -> Self {
-        let zero_status = (&dx * &dx + &dy * &dy).zero_status();
+        let zero_status = crate::facts::vector_zero_status(&dx, &dy);
         Self {
             dx,
             dy,
@@ -370,7 +373,8 @@ impl CurveDerivative2 {
         &self.dy
     }
 
-    /// Returns whether the derivative is structurally zero.
+    /// Return the stored squared-length evidence. A proved nonzero
+    /// component also certifies a nonzero vector when the norm is unresolved.
     pub const fn zero_status(&self) -> hyperreal::ZeroKnowledge {
         self.zero_status
     }

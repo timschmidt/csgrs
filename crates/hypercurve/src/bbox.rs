@@ -51,38 +51,46 @@ impl Aabb2 {
     ///
     /// Empty input is reported as unsupported because there is no neutral finite
     /// bounding box for an empty point set in this crate's Real model.
+    /// Ordering uses strict comparisons. An undecided comparison or a denied
+    /// work scope stops the scan without publishing partial bounds. The work
+    /// checks cannot interrupt an iterator while it produces the next point.
     pub fn from_points<'a, I>(points: I) -> Classification<Self>
     where
         I: IntoIterator<Item = &'a Point2>,
     {
-        let mut points = points.into_iter();
-        let Some(first) = points.next() else {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        };
+        crate::policy::classify_with_work(|| {
+            let mut points = points.into_iter();
+            let Some(first) = points.next() else {
+                return Classification::Uncertain(UncertaintyReason::Unsupported);
+            };
 
-        let Some(second) = points.next() else {
-            return Classification::Decided(Self::from_point(first.clone()));
-        };
-        // The initial bounds coincide. One certified comparison per axis
-        // establishes both extrema; comparing the same pair twice adds no proof.
-        let Some((mut min_x, mut max_x)) = ordered_coordinate_pair(first.x(), second.x()) else {
-            return Classification::Uncertain(UncertaintyReason::Ordering);
-        };
-        let Some((mut min_y, mut max_y)) = ordered_coordinate_pair(first.y(), second.y()) else {
-            return Classification::Uncertain(UncertaintyReason::Ordering);
-        };
-
-        for point in points {
-            if include_coordinate(&mut min_x, &mut max_x, point.x()).is_none()
-                || include_coordinate(&mut min_y, &mut max_y, point.y()).is_none()
-            {
+            let Some(second) = points.next() else {
+                return Classification::Decided(Self::from_point(first.clone()));
+            };
+            // The initial bounds coincide. One certified comparison per axis
+            // establishes both extrema; comparing the same pair twice adds no proof.
+            let Some((mut min_x, mut max_x)) = ordered_coordinate_pair(first.x(), second.x())
+            else {
                 return Classification::Uncertain(UncertaintyReason::Ordering);
-            }
-        }
+            };
+            let Some((mut min_y, mut max_y)) = ordered_coordinate_pair(first.y(), second.y())
+            else {
+                return Classification::Uncertain(UncertaintyReason::Ordering);
+            };
 
-        Classification::Decided(Self {
-            min: Point2::new(min_x, min_y),
-            max: Point2::new(max_x, max_y),
+            for point in points {
+                decided!(crate::policy::decided_after_work(()));
+                if include_coordinate(&mut min_x, &mut max_x, point.x()).is_none()
+                    || include_coordinate(&mut min_y, &mut max_y, point.y()).is_none()
+                {
+                    return Classification::Uncertain(UncertaintyReason::Ordering);
+                }
+            }
+
+            Classification::Decided(Self {
+                min: Point2::new(min_x, min_y),
+                max: Point2::new(max_x, max_y),
+            })
         })
     }
 

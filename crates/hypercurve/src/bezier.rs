@@ -1,10 +1,10 @@
 //! Polynomial Bezier curve primitives.
 //!
-//! The types in this module are exact object carriers: control points are stored
-//! as [`Real`], evaluation is algebraic, and topology-sensitive
-//! predicates are intentionally added separately. This follows the exactness model's exact
-//! geometric computation split between exact representations, certified
-//! predicates, and explicit approximate output adapters.
+//! The stored controls define a polynomial for all real parameters. A
+//! segment uses the unit interval. Evaluation can extrapolate without
+//! admitting the extrapolated point to the segment. Direct arithmetic
+//! does not enforce a total resource limit. Fallible predicate queries
+//! preserve denials from the shared work scope.
 
 use hyperreal::{Real, RealSign, ZeroKnowledge};
 
@@ -35,16 +35,18 @@ pub enum BezierEndpoint {
 /// mirrors the endpoint-derivative treatment in the Bernstein and de Casteljau curve model.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EndpointTangent2 {
+    /// Horizontal derivative in increasing parameter order.
     dx: Real,
+    /// Vertical derivative in increasing parameter order.
     dy: Real,
+    /// Evidence recorded at construction, independent of later scalar refinements.
     zero_status: ZeroKnowledge,
 }
 
 impl EndpointTangent2 {
     /// Constructs endpoint derivative information from an exact vector.
     pub fn new(dx: Real, dy: Real) -> Self {
-        let length_squared = &dx * &dx + &dy * &dy;
-        let zero_status = length_squared.zero_status();
+        let zero_status = crate::facts::vector_zero_status(&dx, &dy);
         Self {
             dx,
             dy,
@@ -62,11 +64,13 @@ impl EndpointTangent2 {
         &self.dy
     }
 
-    /// Returns whether the derivative vector is structurally zero.
+    /// Return stored zero evidence. A proved nonzero component suffices
+    /// even when the other component leaves the squared norm unresolved.
     pub const fn zero_status(&self) -> ZeroKnowledge {
         self.zero_status
     }
 
+    /// Transfer the vector and its evidence to the arrangement's tangent ordering.
     pub(crate) fn into_components(self) -> (Real, Real, ZeroKnowledge) {
         (self.dx, self.dy, self.zero_status)
     }
@@ -74,21 +78,27 @@ impl EndpointTangent2 {
 
 /// A polynomial quadratic Bezier segment with three exact control points.
 ///
-/// The segment is represented by `(start, control, end)` and evaluated with
-/// de Casteljau subdivision. De Casteljau's algorithm preserves affine
-/// structure and is the standard numerically stable geometric construction for
-/// Bezier curves using de Casteljau subdivision.
+/// The controls have Bernstein order. Repeated points and lower-degree
+/// images are valid. Promotion from a line can also retain its support
+/// and construction evidence. Equality compares only the three points.
 #[derive(Clone, Debug)]
 pub struct QuadraticBezier2 {
+    /// Value at zero.
     start: Point2,
+    /// Middle Bernstein coefficient, generally off the curve.
     control: Point2,
+    /// Value at one.
     end: Point2,
+    /// Optional proof of an affine line parameterization, independent of point equality.
     exact_line_image: Option<Arc<ExactQuadraticLineImage2>>,
 }
 
+/// Evidence retained when an affine line is promoted or restricted.
 #[derive(Clone, Debug)]
 struct ExactQuadraticLineImage2 {
+    /// Directed image with any supporting line and offset provenance.
     line: LineSeg2,
+    /// Nonempty set of certified endpoint contacts when available.
     parallel_tangent_contacts: Option<Arc<[BezierParallelLineTangentContact2]>>,
 }
 
@@ -101,13 +111,18 @@ struct ExactQuadraticLineImage2 {
 /// radical equality from materialized endpoint coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierParallelLineTangentContact2 {
+    /// Exact normal parallel whose limiting tangent supports the promoted line.
     parallel: crate::BezierParallel2,
+    /// Contact parameter in the parallel's source chart.
     parameter: Real,
+    /// Incident end in the current line traversal.
     line_endpoint: BezierEndpoint,
+    /// Whether the incident fragment runs opposite the stored parallel.
     parallel_fragment_reversed: bool,
 }
 
 impl BezierParallelLineTangentContact2 {
+    /// Record a caller-proved contact. No tangency predicate is rerun.
     pub(crate) fn new(
         parallel: crate::BezierParallel2,
         parameter: Real,
@@ -122,22 +137,27 @@ impl BezierParallelLineTangentContact2 {
         }
     }
 
+    /// Borrow the parallel used to prove tangency.
     pub(crate) const fn parallel(&self) -> &crate::BezierParallel2 {
         &self.parallel
     }
 
+    /// Borrow the original contact parameter, unchanged by traversal reversal.
     pub(crate) const fn parameter(&self) -> &Real {
         &self.parameter
     }
 
+    /// Identify the line end at which this contact can be consumed.
     pub(crate) const fn line_endpoint(&self) -> BezierEndpoint {
         self.line_endpoint
     }
 
+    /// Read the traversal flag used to orient the parallel tangent.
     pub(crate) const fn parallel_fragment_reversed(&self) -> bool {
         self.parallel_fragment_reversed
     }
 
+    /// Exchange line ends and reverse fragment traversal while keeping the same contact point.
     pub(crate) fn reversed(&self) -> Self {
         Self {
             parallel: self.parallel.clone(),
@@ -150,6 +170,7 @@ impl BezierParallelLineTangentContact2 {
         }
     }
 
+    /// Map the parallel while preserving its parameter and both traversal choices. Propagate transform errors.
     pub(crate) fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         Ok(Self {
             parallel: self.parallel.transform_similarity(transform)?,
@@ -171,7 +192,9 @@ impl QuadraticBezier2 {
         }
     }
 
-    /// Promotes an exact line segment to its degree-two Bernstein form.
+    /// Promote a line to its degree-two Bernstein form with the midpoint
+    /// as control. Preserve the original line, including any attached support.
+    /// This does not validate an unchecked line.
     pub fn from_line_segment(line: LineSeg2) -> Self {
         let half = (Real::one() / Real::from(2_i8)).expect("two is a nonzero exact denominator");
         let control = line.point_at(half);
@@ -186,6 +209,7 @@ impl QuadraticBezier2 {
         }
     }
 
+    /// Promote a line with a nonempty list of caller-certified contacts at its endpoints.
     pub(crate) fn from_line_segment_with_parallel_tangent_contacts(
         line: LineSeg2,
         parallel_tangent_contacts: Vec<BezierParallelLineTangentContact2>,
@@ -204,6 +228,7 @@ impl QuadraticBezier2 {
         }
     }
 
+    /// Borrow a retained affine line, without attempting a new collinearity proof.
     pub(crate) fn retained_exact_line_image(&self) -> Option<&LineSeg2> {
         self.exact_line_image
             .as_deref()
@@ -239,6 +264,10 @@ impl QuadraticBezier2 {
         })
     }
 
+    /// Build an affine child from caller-supplied subdivision controls and surviving endpoint contacts.
+    /// The signed parameter scale selects support orientation. Zero rejects
+    /// the line. An unresolved direction drops oriented evidence and requires
+    /// a new line through the supplied endpoints.
     pub(crate) fn with_retained_line_fragment(
         &self,
         start: Point2,
@@ -288,6 +317,7 @@ impl QuadraticBezier2 {
         })
     }
 
+    /// Return the retained incidence records or an empty slice when none are available.
     pub(crate) fn retained_parallel_line_tangent_contacts(
         &self,
     ) -> &[BezierParallelLineTangentContact2] {
@@ -297,6 +327,7 @@ impl QuadraticBezier2 {
             .unwrap_or_default()
     }
 
+    /// Reverse controls, directed support and endpoint incidences. This operation currently always succeeds.
     pub(crate) fn reversed_with_retained_provenance(&self) -> CurveResult<Self> {
         let Some(evidence) = self.exact_line_image.as_deref() else {
             return Ok(Self::new(
@@ -327,6 +358,8 @@ impl QuadraticBezier2 {
         })
     }
 
+    /// Map controls, support and all retained contacts through the same similarity.
+    /// Failure to map the line or a parallel aborts the whole transformation.
     pub(crate) fn transform_similarity_with_retained_provenance(
         &self,
         transform: &Similarity2,
@@ -367,8 +400,10 @@ impl QuadraticBezier2 {
         })
     }
 
-    /// Applies an exact planar affine transform while retaining a certified
-    /// degree-elevated line image when one is present.
+    /// Apply the supplied two matrix rows and translation to all controls.
+    /// A singular map can collapse the image to a point. Keep any promoted
+    /// line only if its mapped segment can be constructed. Drop parallel
+    /// tangency records because a general affine map changes normal distances.
     #[allow(clippy::too_many_arguments)]
     pub fn transform_affine(
         &self,
@@ -413,52 +448,63 @@ impl QuadraticBezier2 {
         }
     }
 
-    /// Constructs the exact quadratic Bezier span through `point` at parameter `t`.
+    /// Solve the quadratic Bernstein equation through `point` at `t`.
     ///
-    /// The parameter must be certified strictly inside `(0, 1)`. Endpoint and
-    /// out-of-domain parameters are returned as explicit boundary blockers
-    /// because the single interior control point is not determined there.
+    /// The interpolation constraint must be interior to the segment.
+    /// Endpoints do not determine the middle control. Exterior parameters
+    /// are also excluded, although [`Self::point_at`] can extrapolate.
+    /// A proved domain violation gives a boundary blocker. An unresolved
+    /// order, unavailable nonzero denominator proof or denied work scope
+    /// can block interpolation. The returned curve stores the controls
+    /// without retaining a separate interpolation constraint.
+    ///
+    /// ```
+    /// use hypercurve::{Point2, QuadraticBezier2, Real};
+    /// let p = Point2::from_values;
+    /// let half = (Real::one() / Real::from(2))?;
+    /// let curve = QuadraticBezier2::interpolate_point_at_parameter(
+    ///     p(0, 0), half.clone(), p(1, 1), p(2, 0),
+    /// )?;
+    /// assert_eq!(curve.control(), &p(1, 2));
+    /// assert!(curve.contains_point_at_parameter(&p(1, 1), half)?);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn interpolate_point_at_parameter(
         start: Point2,
         t: Real,
         point: Point2,
         end: Point2,
     ) -> crate::ExactCurveResult<Self> {
-        Self::interpolate_point_at_parameter_with_policy(
-            start,
-            t,
-            point,
-            end,
-            &crate::policy::principal_context(),
-        )
-        .map_err(|cause| {
-            crate::ExactCurveError::invalid(
-                crate::CurveOperation2::Evaluation,
-                crate::CurveFamily2::QuadraticBezier,
-                cause,
-            )
-        })
-        .and_then(|value| {
-            crate::ExactCurveError::decided_for(
-                crate::CurveOperation2::Evaluation,
-                crate::CurveFamily2::QuadraticBezier,
-                value,
-            )
-        })
+        use crate::{CurveFamily2, CurveOperation2, ExactCurveError};
+        let operation = CurveOperation2::Interpolation;
+        let family = CurveFamily2::QuadraticBezier;
+        let result = crate::policy::classify_with_work(|| {
+            if let Some(reason) =
+                quadratic_interpolation_parameter_blocker(&t, &crate::policy::principal_context())
+            {
+                return Classification::Uncertain(reason);
+            }
+            decided!(crate::policy::decided_after_work(()));
+            match Self::solve_interior_control(start, t, point, end) {
+                Err(crate::CurveError::Scalar(hyperreal::Problem::UnknownZero)) => {
+                    Classification::Uncertain(UncertaintyReason::RealSign)
+                }
+                result => Classification::Decided(result),
+            }
+        });
+        ExactCurveError::decided_for(operation, family, result)?
+            .map_err(|cause| ExactCurveError::invalid(operation, family, cause))
     }
 
-    /// [`Self::interpolate_point_at_parameter`] under an explicit predicate policy.
-    pub(crate) fn interpolate_point_at_parameter_with_policy(
+    /// Solve each coordinate for the single unknown control with divisor
+    /// `2(1−t)t`. The caller establishes the interior parameter. Scalar
+    /// division must still accept the denominator representation.
+    fn solve_interior_control(
         start: Point2,
         t: Real,
         point: Point2,
         end: Point2,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Self>> {
-        if let Some(blocker) = quadratic_interpolation_parameter_blocker(&t, policy) {
-            return Ok(Classification::Uncertain(blocker));
-        }
-
+    ) -> CurveResult<Self> {
         let one_minus_t = Real::one() - &t;
         let start_weight = &one_minus_t * &one_minus_t;
         let end_weight = &t * &t;
@@ -470,32 +516,15 @@ impl QuadraticBezier2 {
             / denominator.clone())?;
         let control_y =
             (((point_y - &(start.y() * &start_weight)) - &(end.y() * &end_weight)) / denominator)?;
-        Ok(Classification::Decided(Self::new(
-            start,
-            Point2::new(control_x, control_y),
-            end,
-        )))
+        Ok(Self::new(start, Point2::new(control_x, control_y), end))
     }
 
-    /// Constructs the exact quadratic Bezier span through `midpoint` at `t = 1/2`.
-    ///
-    /// This solves the Bernstein equation
-    /// `B(1/2) = (start + 2 * control + end) / 4` exactly over [`Real`], then
-    /// replays the retained midpoint constraint against the materialized curve.
+    /// Solve `B(1/2) = (start + 2 control + end) / 4` using the exact
+    /// constant parameter. This arithmetic constructor performs no
+    /// parameter classification or independent replay. Scalar errors propagate.
     pub fn interpolate_midpoint(start: Point2, midpoint: Point2, end: Point2) -> CurveResult<Self> {
-        let two = Real::from(2_i8);
-        let half = (Real::one() / two.clone())?;
-        let Classification::Decided(curve) = Self::interpolate_point_at_parameter_with_policy(
-            start,
-            half,
-            midpoint,
-            end,
-            &CurveContext::STRICT,
-        )?
-        else {
-            unreachable!("the exact half parameter is strictly interior")
-        };
-        Ok(curve)
+        let half = (Real::one() / Real::from(2_i8))?;
+        Self::solve_interior_control(start, half, midpoint, end)
     }
 
     /// Returns the start point.
@@ -518,7 +547,7 @@ impl QuadraticBezier2 {
         [&self.start, &self.control, &self.end]
     }
 
-    /// Evaluates the curve at affine parameter `t`.
+    /// Evaluate at any real `t`, extrapolating outside `[0, 1]`.
     ///
     /// Exact-rational parameters use the quadratic polynomial in Horner form,
     /// reducing multiplication count without introducing an approximate
@@ -547,11 +576,9 @@ impl QuadraticBezier2 {
 
     /// Classifies whether `point` equals this curve at parameter `t`.
     ///
-    /// This is a parameterized point-on-curve predicate, not an existential
-    /// root solve. It is useful when another exact kernel has already produced
-    /// a candidate parameter and the curve layer must certify the point before
-    /// branching. The zero test is delegated to the same policy boundary as
-    /// the rest of `hypercurve`, following the exactness model's exact predicate model.
+    /// Compare the exact squared distance to zero at the supplied parameter,
+    /// including outside the unit interval. This does not search for a
+    /// parameter. An unresolved zero test or denied work returns a blocker.
     pub fn contains_point_at_parameter(
         &self,
         point: &Point2,
@@ -575,14 +602,15 @@ impl QuadraticBezier2 {
         t: Real,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        point_equals_at_parameter(self.point_at(t), point, policy)
+        crate::policy::classify_with_work(|| {
+            point_equals_at_parameter(self.point_at(t), point, policy)
+        })
     }
 
     /// Returns a conservative convex-hull box for the control polygon.
     ///
-    /// A Bezier segment lies inside the convex hull of its control polygon.
-    /// The box is therefore a broad-phase envelope, not a topology decision.
-    /// Predicate code must still certify actual intersections or containment.
+    /// The box encloses the unit-interval image and can be loose. An
+    /// unresolved strict comparison or a denied work scope leaves it uncertain.
     pub fn control_hull_box(&self) -> Classification<Aabb2> {
         Aabb2::from_points(self.control_points())
     }
@@ -609,6 +637,8 @@ impl QuadraticBezier2 {
 }
 
 impl PartialEq for QuadraticBezier2 {
+    /// Compare ordered points without consulting support or contact records.
+    /// False includes unresolved coordinate equality.
     fn eq(&self, other: &Self) -> bool {
         self.start == other.start && self.control == other.control && self.end == other.end
     }
@@ -616,15 +646,17 @@ impl PartialEq for QuadraticBezier2 {
 
 /// A polynomial cubic Bezier segment with four exact control points.
 ///
-/// Cubics are the first general free-form curve family in `hypercurve`. This
-/// type deliberately stores only exact control geometry and cheap structural
-/// facts; monotone splitting, inflection handling, and curve/curve predicates
-/// are separate exact-kernel work items.
+/// Only the four Bernstein controls are stored. They can coincide or
+/// describe a lower-degree image. Equality compares them in order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CubicBezier2 {
+    /// Value at parameter zero.
     start: Point2,
+    /// Start plus one third of the initial derivative.
     control1: Point2,
+    /// End minus one third of the final derivative.
     control2: Point2,
+    /// Value at parameter one.
     end: Point2,
 }
 
@@ -639,11 +671,11 @@ impl CubicBezier2 {
         }
     }
 
-    /// Constructs the exact cubic Bezier span with retained endpoint derivatives.
-    ///
-    /// This is the standard cubic Hermite-to-Bezier conversion. The derivative
-    /// constraints are exact endpoint derivative vectors, not normalized tangent
-    /// directions, so no length fitting or approximate tangent scaling is used.
+    /// Convert Hermite data to four Bernstein controls. Divide the two
+    /// parameter derivatives by three, add the first to the start and
+    /// subtract the second from the end. Zero derivatives are allowed.
+    /// Scalar errors propagate. No unit normalization or derivative
+    /// record is stored separately from the controls.
     pub fn interpolate_hermite(
         start: Point2,
         start_tangent: EndpointTangent2,
@@ -685,7 +717,7 @@ impl CubicBezier2 {
         [&self.start, &self.control1, &self.control2, &self.end]
     }
 
-    /// Evaluates the curve at affine parameter `t`.
+    /// Evaluate at any real `t`, extrapolating outside `[0, 1]`.
     ///
     /// Exact-rational parameters evaluate shared Bernstein weights across both
     /// coordinates. Other parameters retain the de Casteljau expression graph
@@ -755,7 +787,9 @@ impl CubicBezier2 {
         )
     }
 
-    /// Classifies whether `point` equals this curve at parameter `t`.
+    /// Test equality at the supplied parameter, including extrapolation.
+    /// An unresolved squared-distance zero test or denied work returns a
+    /// blocker. This does not search the segment for another parameter.
     pub fn contains_point_at_parameter(
         &self,
         point: &Point2,
@@ -779,10 +813,13 @@ impl CubicBezier2 {
         t: Real,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        point_equals_at_parameter(self.point_at(t), point, policy)
+        crate::policy::classify_with_work(|| {
+            point_equals_at_parameter(self.point_at(t), point, policy)
+        })
     }
 
-    /// Returns a conservative convex-hull box for the control polygon.
+    /// Enclose the control polygon and unit-interval image. An unresolved
+    /// strict comparison or denied work can block the bound.
     pub fn control_hull_box(&self) -> Classification<Aabb2> {
         Aabb2::from_points(self.control_points())
     }
@@ -808,7 +845,10 @@ impl CubicBezier2 {
     }
 }
 
-fn point_equals_at_parameter(
+/// Test a polynomial or projected rational point against the query
+/// using squared separation. The caller guards the work scope and owns
+/// parameter validation or extrapolation.
+pub(crate) fn point_equals_at_parameter(
     curve_point: Point2,
     point: &Point2,
     policy: &CurveContext,
@@ -816,11 +856,11 @@ fn point_equals_at_parameter(
     let distance_squared = curve_point.distance_squared(point);
     is_zero(&distance_squared, policy)
         .map(Classification::Decided)
-        .unwrap_or(Classification::Uncertain(
-            crate::UncertaintyReason::Ordering,
-        ))
+        .unwrap_or(Classification::Uncertain(UncertaintyReason::RealSign))
 }
 
+/// Compare to zero and then one. Only strict interior membership admits
+/// the interpolation solve. Preserve an unresolved ordering separately.
 fn quadratic_interpolation_parameter_blocker(
     t: &Real,
     policy: &CurveContext,
@@ -839,6 +879,7 @@ fn quadratic_interpolation_parameter_blocker(
     None
 }
 
+/// Exercise directed support and parameter evidence through downstream consumers.
 #[cfg(test)]
 mod reversal_tests {
     use super::*;
@@ -886,6 +927,7 @@ mod reversal_tests {
         }
     }
 
+    /// Check both traversal choices under direct and reflected similarities and a shear.
     #[test]
     fn transforming_a_straight_fragment_keeps_its_exact_line_support() {
         let point = |x: i64, y: i64| Point2::new(Real::from(x), Real::from(y));
@@ -952,6 +994,7 @@ mod reversal_tests {
         }
     }
 
+    /// A reversed subsegment still exposes the long source's opposite direction.
     #[test]
     fn reversing_a_straight_fragment_keeps_its_exact_line_support() {
         // A fragment cut from a longer line keeps that line as its exact

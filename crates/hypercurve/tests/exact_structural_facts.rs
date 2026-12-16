@@ -4,10 +4,31 @@
 #[macro_use]
 mod support;
 use hypercurve::{
-    BulgeVertex2, Contour2, CurveRegion2, CurveString2, EndpointTangent2, FillRule,
-    LineLineIntersection, LineSeg2, Point2, PredicatePolicy, Real, Segment2, SegmentKind,
-    SymbolicDependencyMask, ZeroKnowledge,
+    Aabb2, BezierEndpoint, BulgeVertex2, CancellationToken, CircularArc2, Classification, Contour2,
+    CubicBezier2, CurveFamily2, CurveOperation2, CurveRegion2, CurveString2, EndpointTangent2,
+    ExactCurveError, FillRule, LineLineIntersection, LineSeg2, Point2, PredicatePolicy,
+    QuadraticBezier2, RationalQuadraticBezier2, Real, Segment2, SegmentKind,
+    SymbolicDependencyMask, UncertaintyReason, WorkBudget, WorkKind, ZeroKnowledge,
 };
+
+use hypersolve::work_budget::{consume, with_budget};
+
+/// Check the complete single-operand diagnostic at the public boundary.
+#[track_caller]
+fn assert_blocked<T: std::fmt::Debug>(
+    result: hypercurve::ExactCurveResult<T>,
+    operation: CurveOperation2,
+    family: Option<CurveFamily2>,
+    reason: UncertaintyReason,
+) {
+    let Err(ExactCurveError::Blocked(blocker)) = result else {
+        panic!("expected a blocker, got {result:?}");
+    };
+    assert_eq!(blocker.operation(), operation);
+    assert_eq!(blocker.family(), family);
+    assert_eq!(blocker.counterpart_family(), None);
+    assert_eq!(blocker.reason(), reason);
+}
 
 /// Lift an integer without rounding.
 fn r(value: i32) -> Real {
@@ -244,4 +265,312 @@ fn certified_line_parameters_retain_exact_endpoint_touch() {
     assert_eq!(point, p(1, 0));
     assert_eq!(a_param, Real::one());
     assert_eq!(b_param, Real::zero());
+}
+
+/// Only a zero component paired with a proved nonzero one defines an axis direction.
+#[test]
+fn axis_alignment_requires_a_direction() {
+    let collapsed = LineSeg2::new_unchecked(p(4, 5), p(4, 5));
+    let uncertain =
+        LineSeg2::try_new(p(0, 0), pt!(support::terminally_unresolved_zero(), 0)).unwrap();
+    for (line, zero, unknown) in [(collapsed, 3, 0), (uncertain, 2, 1)] {
+        let facts = line.structural_facts();
+        assert_eq!(facts.delta_known_zero_mask, zero);
+        assert_eq!(facts.delta_unknown_zero_mask, unknown);
+        assert!(!facts.is_axis_aligned(), "{facts:?}");
+        assert!(!Segment2::Line(line).structural_facts().axis_aligned_line);
+    }
+}
+
+/// Either proved nonzero component suffices even when the other square is unresolved.
+#[test]
+fn tangent_component_evidence_survives_an_opaque_coordinate() {
+    let unknown = support::terminally_unresolved_zero();
+    assert_eq!(unknown.zero_status(), ZeroKnowledge::Unknown);
+    for (dx, dy) in [(unknown.clone(), r(1)), (r(-1), unknown)] {
+        assert_eq!(
+            EndpointTangent2::new(dx, dy).zero_status(),
+            ZeroKnowledge::NonZero
+        );
+    }
+}
+
+/// Each polynomial interpolation refusal names the operation and family.
+#[test]
+fn quadratic_fit_reports_the_interpolation_operation() {
+    for t in [r(-1), r(0), r(1), r(2)] {
+        let fit = QuadraticBezier2::interpolate_point_at_parameter(p(0, 0), t, p(1, 1), p(2, 0));
+        assert_blocked(
+            fit,
+            CurveOperation2::Interpolation,
+            Some(CurveFamily2::QuadraticBezier),
+            UncertaintyReason::Boundary,
+        );
+    }
+}
+
+/// A cancelled fit cannot publish the computed control. Retry without any refinement.
+#[test]
+fn cancelled_quadratic_fit_retains_the_work_error() {
+    let fit =
+        || QuadraticBezier2::interpolate_point_at_parameter(p(0, 0), r!(1 / 2), p(1, 1), p(2, 0));
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let token = CancellationToken::new();
+        let run = hypercurve::evaluate_with_cancellable_budget(
+            policy,
+            WorkBudget::UNLIMITED,
+            &token,
+            || {
+                token.cancel();
+                assert_blocked(
+                    fit(),
+                    CurveOperation2::Interpolation,
+                    Some(CurveFamily2::QuadraticBezier),
+                    UncertaintyReason::BudgetExhausted,
+                );
+            },
+        );
+        assert_eq!(run.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let retry = hypercurve::evaluate_with_budget(policy, WorkBudget::ZERO, fit)
+            .result
+            .unwrap()
+            .certified()
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.control(), &p(1, 2));
+        assert_eq!(retry.point_at(r!(1 / 2)), p(1, 1));
+    }
+}
+
+/// A denial must stop a cheap point comparison even for an exact endpoint.
+#[test]
+fn denied_parameter_queries_are_retryable() {
+    let q = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
+    let c = CubicBezier2::new(p(0, 0), p(1, 1), p(2, 1), p(3, 0));
+    let conic =
+        RationalQuadraticBezier2::try_new(p(0, 0), p(1, 1), p(2, 0), r(1), r(-1), r(1)).unwrap();
+    let queries = || {
+        [
+            (
+                CurveFamily2::QuadraticBezier,
+                q.contains_point_at_parameter(&p(0, 0), r(0)),
+            ),
+            (
+                CurveFamily2::CubicBezier,
+                c.contains_point_at_parameter(&p(0, 0), r(0)),
+            ),
+            (
+                CurveFamily2::RationalQuadraticBezier,
+                conic.contains_point_at_parameter(&p(0, 0), r(0)),
+            ),
+        ]
+    };
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = with_budget(WorkBudget::ZERO, || {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            let result = hypercurve::evaluate_under(policy, queries)
+                .certified()
+                .unwrap();
+            for (family, value) in result {
+                assert_blocked(
+                    value,
+                    CurveOperation2::Classification,
+                    Some(family),
+                    UncertaintyReason::BudgetExhausted,
+                );
+            }
+            assert_blocked(
+                conic.point_at(r(0)),
+                CurveOperation2::Evaluation,
+                Some(CurveFamily2::RationalQuadraticBezier),
+                UncertaintyReason::BudgetExhausted,
+            );
+        });
+        assert_eq!(run.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let retry = hypercurve::evaluate_with_budget(policy, WorkBudget::ZERO, queries)
+            .result
+            .unwrap()
+            .certified()
+            .unwrap();
+        for (_, result) in retry {
+            assert!(result.unwrap());
+        }
+        assert_eq!(conic.point_at(r(0)).unwrap(), p(0, 0));
+        assert_blocked(
+            conic.contains_point_at_parameter(&p(0, 0), r!(1 / 2)),
+            CurveOperation2::Classification,
+            Some(CurveFamily2::RationalQuadraticBezier),
+            UncertaintyReason::Boundary,
+        );
+    }
+}
+
+/// Control hulls and native region facts are attempted classifications even with warm bounds.
+#[test]
+fn denied_broad_phase_queries_preserve_the_work_error() {
+    let q = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
+    let c = CubicBezier2::new(p(0, 0), p(1, 1), p(2, 1), p(3, 0));
+    let empty = CurveRegion2::empty();
+    let facts = empty.structural_facts().unwrap();
+    let run = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::AlgebraicPromotion, 1).unwrap_err();
+        for hull in [q.control_hull_box(), c.control_hull_box()] {
+            assert_eq!(
+                hull,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        }
+        assert_blocked(
+            empty.structural_facts(),
+            CurveOperation2::Classification,
+            None,
+            UncertaintyReason::BudgetExhausted,
+        );
+    });
+    assert_eq!(run.result.unwrap_err().kind(), WorkKind::AlgebraicPromotion);
+    assert_eq!(empty.structural_facts().unwrap(), facts);
+    assert!(matches!(q.control_hull_box(), Classification::Decided(_)));
+    assert!(matches!(c.control_hull_box(), Classification::Decided(_)));
+}
+
+/// Derivative scaling must retain the same component evidence as polynomial endpoints.
+#[test]
+fn derivative_scaling_preserves_a_proved_nonzero_component() {
+    let v = hypercurve::CurveDerivative2::new(r(3), support::terminally_unresolved_zero());
+    assert_eq!(v.zero_status(), ZeroKnowledge::NonZero);
+    assert_eq!(v.scaled(&r(-2)).zero_status(), ZeroKnowledge::NonZero);
+    assert_eq!(v.scaled(&r(0)).zero_status(), ZeroKnowledge::Zero);
+}
+
+/// Iteration can revoke the operation after the entry check, even for a singleton.
+#[test]
+fn point_box_checks_work_before_publishing_the_last_bound() {
+    let token = CancellationToken::new();
+    let point = p(1, 2);
+    let run =
+        hypersolve::work_budget::with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            let bbox = Aabb2::from_points(std::iter::once_with(|| {
+                token.cancel();
+                &point
+            }));
+            assert_eq!(
+                bbox,
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+    assert_eq!(run.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert_eq!(
+        Aabb2::from_points([&point]),
+        Classification::Decided(Aabb2::from_point(point))
+    );
+}
+
+/// A rational squared radius can describe an irrational radius, with no stored bulge.
+#[test]
+fn arc_snapshot_counts_squared_radius_and_optional_bulge() {
+    let arc = CircularArc2::try_from_center(p(1, 1), p(-1, 1), p(0, 0), false).unwrap();
+    let facts = arc.structural_facts();
+    assert_eq!(arc.radius_squared(), r(2));
+    assert!(facts.radius_squared_exact_rational);
+    assert_eq!(facts.scalar_exact.len, 7);
+    assert!(!facts.has_source_bulge);
+    assert_eq!(arc.clone().structural_facts(), facts);
+    assert!(
+        Segment2::Arc(arc)
+            .structural_facts()
+            .exact_rational_arc_radius
+    );
+    let semicircle = Segment2::from_bulge(p(0, 0), p(2, 0), r(1)).unwrap();
+    assert_eq!(semicircle.structural_facts().scalar_exact.len, 8);
+    let mixed = pt!(0, r!(1 / 2)).structural_facts();
+    assert!(mixed.all_exact_rational());
+    assert!(!mixed.has_shared_denominator_schedule());
+}
+
+/// Three edges (1,0), (0,2), (3,0) have just the outer pair parallel.
+#[test]
+fn control_masks_are_indexed_in_bernstein_order() {
+    let cubic = CubicBezier2::new(p(0, 0), p(1, 0), p(1, 2), p(4, 2));
+    let facts = cubic.structural_facts();
+    assert_eq!(facts.coordinate_exact.len, 8);
+    assert_eq!(facts.derivative_known_zero_mask, 0b10_01_10);
+    assert_eq!(facts.derivative_known_nonzero_mask, 0b01_10_01);
+    assert_eq!(facts.derivative_unknown_zero_mask, 0);
+    assert_eq!(facts.second_difference_known_nonzero_mask, 15);
+    assert_eq!(facts.curvature_known_zero_mask, 0b010);
+    assert_eq!(facts.curvature_known_nonzero_mask, 0b101);
+    assert_eq!(facts.curvature_unknown_zero_mask, 0);
+    let folded = QuadraticBezier2::new(p(0, 3), p(2, 3), p(0, 3));
+    let facts = folded.structural_facts();
+    assert!(facts.derivative_y_components_known_zero());
+    assert!(facts.endpoints_known_coincident());
+    assert_eq!(folded.point_at(r!(1 / 2)), p(1, 3));
+    assert_eq!(folded.endpoint_tangent(BezierEndpoint::End).dx(), &r(-4));
+}
+
+/// Quadratic interpolation and cubic Hermite control recovery preserve
+/// derivatives, extrapolation and a second evaluation after subdivision.
+#[test]
+fn polynomial_constraints_replay_at_exact_parameters() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let run = hypercurve::evaluate_under(policy, || {
+            let q = QuadraticBezier2::interpolate_point_at_parameter(
+                p(0, 0),
+                r!(1 / 3),
+                p(2, 4),
+                p(6, 0),
+            )
+            .unwrap();
+            assert_eq!(q.control(), &p(3, 9));
+            assert_eq!(q.point_at(r!(1 / 3)), p(2, 4));
+            assert!(q.contains_point_at_parameter(&p(12, -36), r(2)).unwrap());
+            let midpoint = pt!(3, r!(9 / 2));
+            let fitted =
+                QuadraticBezier2::interpolate_midpoint(p(0, 0), midpoint.clone(), p(6, 0)).unwrap();
+            assert_eq!(fitted.point_at(r!(1 / 2)), midpoint);
+            assert_eq!(fitted, q);
+            let (left, right) = q.split_at_exact(r!(1 / 3));
+            assert_eq!(left.end(), &p(2, 4));
+            assert_eq!(right.start(), left.end());
+            assert_eq!(right.point_at(r!(1 / 4)), midpoint);
+            let a = EndpointTangent2::new(r(3), r(6));
+            let b = EndpointTangent2::new(r(3), r(-6));
+            let c =
+                CubicBezier2::interpolate_hermite(p(0, 0), a.clone(), p(3, 0), b.clone()).unwrap();
+            assert_eq!(c.control1(), &p(1, 2));
+            assert_eq!(c.control2(), &p(2, 2));
+            assert_eq!(c.endpoint_tangent(BezierEndpoint::Start), a);
+            assert_eq!(c.endpoint_tangent(BezierEndpoint::End), b);
+            assert!(c.contains_point_at_parameter(&p(6, -12), r(2)).unwrap());
+        });
+        assert!(run.is_certified());
+    }
+}
+
+/// An unresolved comparison with the lower endpoint differs from a proved domain violation.
+#[test]
+fn unresolved_interpolation_order_is_policy_scoped() {
+    let t = support::terminally_unresolved_zero();
+    let fit =
+        || QuadraticBezier2::interpolate_point_at_parameter(p(0, 0), t.clone(), p(1, 1), p(2, 0));
+    assert_blocked(
+        fit(),
+        CurveOperation2::Interpolation,
+        Some(CurveFamily2::QuadraticBezier),
+        UncertaintyReason::Ordering,
+    );
+    let provisional = hypercurve::provisional(fit);
+    assert!(!provisional.is_certified());
+    assert_blocked(
+        provisional.into_unverified(),
+        CurveOperation2::Interpolation,
+        Some(CurveFamily2::QuadraticBezier),
+        UncertaintyReason::Boundary,
+    );
+    assert_blocked(
+        fit(),
+        CurveOperation2::Interpolation,
+        Some(CurveFamily2::QuadraticBezier),
+        UncertaintyReason::Ordering,
+    );
 }

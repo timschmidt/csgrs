@@ -634,11 +634,14 @@ impl RationalQuadraticBezier2 {
     /// Evaluation also accepts parameters outside the unit interval. A proved
     /// zero denominator yields a boundary blocker. An undecided denominator
     /// sign can prevent projection even when the parameter is in the segment.
+    /// A denied work scope blocks even a direct endpoint lookup.
     pub fn point_at(&self, t: Real) -> crate::ExactCurveResult<Point2> {
         crate::ExactCurveError::decided_for(
             crate::CurveOperation2::Evaluation,
             crate::CurveFamily2::RationalQuadraticBezier,
-            self.point_at_with_policy(t, &crate::policy::principal_context()),
+            crate::policy::classify_with_work(|| {
+                self.point_at_with_policy(t, &crate::policy::principal_context())
+            }),
         )
     }
 
@@ -732,7 +735,8 @@ impl RationalQuadraticBezier2 {
     /// Classifies whether `point` equals this conic at parameter `t`.
     ///
     /// Evaluate at the supplied parameter and test the squared distance to
-    /// the query point. Projection and sign blockers propagate to the caller.
+    /// the query point. As with [`Self::point_at`], parameters may extrapolate.
+    /// Projection, sign and work blockers retain classification context.
     pub fn contains_point_at_parameter(
         &self,
         point: &Point2,
@@ -756,10 +760,10 @@ impl RationalQuadraticBezier2 {
         t: Real,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        let curve_point = decided!(self.point_at_with_policy(t, policy));
-        is_zero(&curve_point.distance_squared(point), policy)
-            .map(Classification::Decided)
-            .unwrap_or(Classification::Uncertain(UncertaintyReason::RealSign))
+        crate::policy::classify_with_work(|| {
+            let curve_point = decided!(self.point_at_with_policy(t, policy));
+            crate::bezier::point_equals_at_parameter(curve_point, point, policy)
+        })
     }
 
     /// Returns the distinct parameters in `[0, 1]` mapping to `point` in ascending order.

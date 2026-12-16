@@ -1,12 +1,16 @@
 //! Structural facts for exact curve scheduling.
 //!
-//! These fact packages are not topology certificates. They are conservative
-//! summaries that let higher curve algorithms choose cheaper exact kernels,
-//! broad-phase layouts, or retained predicate batches without probing each
-//! [`Real`] repeatedly. This follows the exact-geometric-
-//! computation model: carry object-level numerical structure forward and select
-//! arithmetic packages from that structure, while certified predicates still
-//! decide topology.
+//! Snapshots describe the scanned representation. The same value in a
+//! different expression can have different rational eligibility or zero
+//! evidence. Counts include repeated coordinates. A shared denominator
+//! requires identical reduced denominators, so an integer and a half do
+//! not qualify. Public fields are trusted on read. Keep each snapshot
+//! with its original geometry and policy receipt.
+//!
+//! Bit zero denotes x and bit one y for two-component masks. A missing
+//! zero proof does not certify a nonzero coordinate. These hints do not
+//! decide topology. Scalar operations can allocate or reuse certified
+//! facts. There is no total work or storage bound on collecting a summary.
 
 use hyperreal::{Real, RealExactSetFacts, SymbolicDependencyMask, ZeroKnowledge};
 
@@ -32,7 +36,7 @@ pub struct Point2Facts {
 }
 
 impl Point2Facts {
-    /// Returns whether both coordinates can use one shared exact-rational scale.
+    /// Whether both coordinates are stored rationals with the same reduced denominator.
     pub const fn has_shared_denominator_schedule(self) -> bool {
         self.coordinate_exact.shared_denominator
     }
@@ -52,7 +56,9 @@ pub enum SegmentKind {
     Arc,
 }
 
-/// Structural facts for a [`LineSeg2`].
+/// Structural facts for the two stored [`LineSeg2`] endpoints.
+/// Differences use end minus start, even for a fragment with a separately
+/// retained supporting direction. This snapshot does not validate the segment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LineSeg2Facts {
     /// Exact-rational facts for endpoint coordinates.
@@ -68,26 +74,33 @@ pub struct LineSeg2Facts {
 }
 
 impl LineSeg2Facts {
-    /// Returns whether the supporting line is certified horizontal or vertical.
+    /// True only for a proved horizontal or vertical displacement.
+    /// A collapsed segment has no direction. With an unresolved component,
+    /// `false` can mean that no axis has been certified.
     pub const fn is_axis_aligned(self) -> bool {
-        self.delta_known_zero_mask != 0
+        matches!(
+            (self.delta_known_zero_mask, self.delta_known_nonzero_mask),
+            (1, 2) | (2, 1)
+        )
     }
 }
 
-/// Structural facts for a [`CircularArc2`].
+/// Structural facts cached by a [`CircularArc2`] and shared by its clones.
+/// The snapshot describes seven scalars plus an optional bulge. It
+/// cannot establish endpoint incidence, traversal or sweep membership.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CircularArc2Facts {
-    /// Exact-rational facts for endpoint, center, radius, and optional bulge scalars.
+    /// Exact-rational facts for endpoint, center, squared radius and optional bulge scalars.
     pub scalar_exact: RealExactSetFacts,
     /// Coarse symbolic dependency families present in arc scalars.
     pub symbolic_dependencies: SymbolicDependencyMask,
-    /// Whether the source bulge, when present, is structurally known.
+    /// Whether the stored representation includes a bulge scalar, regardless of its sign evidence.
     pub has_source_bulge: bool,
     /// Whether the stored radius-squared scalar is exact rational.
     pub radius_squared_exact_rational: bool,
 }
 
-/// Polynomial Bezier curve degree.
+/// Stored polynomial Bézier degree. Collinear or repeated controls do not lower this tag.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BezierDegree {
     /// A quadratic Bezier with three control points.
@@ -106,15 +119,13 @@ impl BezierDegree {
     }
 }
 
-/// Structural facts for polynomial Bezier curves.
+/// Structural evidence from the polynomial Bernstein control polygon.
 ///
-/// These facts describe cheap exact algebra visible from the control polygon:
-/// coordinate scale, symbolic dependencies, endpoint equality, derivative
-/// control-vector zero status, second differences, and curvature witnesses.
-/// They are scheduling facts only. Curve topology must still be decided by
-/// certified predicates in the exactness model's sense. The derivative and
-/// curvature witnesses correspond to the standard Bezier derivative control
-/// polygon used by the Bernstein and de Casteljau curve model.
+/// Write `Dᵢ = Pᵢ₊₁ − Pᵢ`. The derivative masks inspect `Dᵢ`, omitting
+/// the positive degree factor. The second differences are `Dᵢ₊₁ − Dᵢ`.
+/// Cross products are hints about collinearity. A single witness cannot
+/// determine regularity, monotonicity or inflections along the curve.
+/// Only controls contribute to `coordinate_exact` and `symbolic_dependencies`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Bezier2Facts {
     /// Polynomial degree family.
@@ -152,8 +163,7 @@ pub struct Bezier2Facts {
     /// Bit mask for scalar curvature witnesses structurally known zero.
     ///
     /// Quadratics use the cross product of the two derivative edges. Cubics use
-    /// the three pairwise cross products of derivative edges, which are cheap
-    /// candidates for later inflection and degeneracy classifiers.
+    /// pairs (0, 1), (0, 2), (1, 2) in bit positions 0, 1, 2 respectively.
     pub curvature_known_zero_mask: u8,
     /// Bit mask for scalar curvature witnesses structurally known nonzero.
     pub curvature_known_nonzero_mask: u8,
@@ -167,7 +177,7 @@ impl Bezier2Facts {
         self.coordinate_exact.all_exact_rational
     }
 
-    /// Returns whether exact-rational control coordinates share one scale.
+    /// Whether all control coordinates are stored rationals with identical reduced denominators.
     pub const fn has_shared_denominator_schedule(self) -> bool {
         self.coordinate_exact.shared_denominator
     }
@@ -179,9 +189,8 @@ impl Bezier2Facts {
 
     /// Returns whether all derivative control vectors have known zero y components.
     ///
-    /// This is a cheap candidate for a horizontal-monotone or horizontal-line
-    /// specialization. It is not a proof that all later curve predicates can
-    /// skip exact checks.
+    /// This certifies constant y. The x coordinate can reverse direction
+    /// or also be constant.
     pub const fn derivative_y_components_known_zero(self) -> bool {
         match self.degree {
             BezierDegree::Quadratic => self.derivative_known_zero_mask & 0b1010 == 0b1010,
@@ -190,14 +199,12 @@ impl Bezier2Facts {
     }
 }
 
-/// Structural facts for rational quadratic Bezier/conic segments.
-///
-/// The facts retain affine control coordinates and homogeneous weights so
-/// conic predicates can dispatch on exact-rational/common-scale schedules
-/// without normalizing away projective structure. This follows the exactness model's
-/// object-layer guidance for exact geometric computation, while the weight
-/// discriminant is the standard rational-quadratic conic classifier described
-/// by the Bernstein and de Casteljau curve model.
+/// Summary of the six Cartesian coordinates and three Bernstein weights.
+/// Weight bits follow start, control and end. The discriminant reports
+/// zero knowledge only. Classifying a nondegenerate conic also requires
+/// noncollinearity, and projection requires a nonzero denominator. For
+/// example, weights (1, −1, 1) have zero discriminant and a pole or
+/// removable singularity at the midpoint.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RationalQuadraticBezier2Facts {
     /// Exact-rational facts for all control coordinates and weights.
@@ -222,7 +229,7 @@ impl RationalQuadraticBezier2Facts {
         self.scalar_exact.all_exact_rational
     }
 
-    /// Returns whether all exact rationals share one denominator schedule.
+    /// Whether every coordinate and weight is stored rationally with the same reduced denominator.
     pub const fn has_shared_denominator_schedule(self) -> bool {
         self.scalar_exact.shared_denominator
     }
@@ -237,9 +244,10 @@ pub struct Segment2Facts {
     pub scalar_exact: RealExactSetFacts,
     /// Coarse symbolic dependency families present in carried scalars.
     pub symbolic_dependencies: SymbolicDependencyMask,
-    /// Whether the segment is a certified axis-aligned line.
+    /// Whether the line endpoints have one proved zero and one proved nonzero displacement component.
     pub axis_aligned_line: bool,
-    /// Whether the segment is an arc with an exact-rational radius-squared scalar.
+    /// Whether an arc stores a rational **squared** radius. For example,
+    /// radius √2 qualifies. A line always reports `false`.
     pub exact_rational_arc_radius: bool,
 }
 
@@ -253,23 +261,26 @@ pub struct SegmentKindCounts {
 }
 
 impl SegmentKindCounts {
-    /// Returns the total number of counted segments.
+    /// Sum the two counts. Manually constructed counts must sum within `usize`.
     pub const fn total(self) -> usize {
         self.lines + self.arcs
     }
 
-    /// Returns true when every counted segment is a line.
+    /// True for a nonempty sequence containing only lines.
     pub const fn all_lines(self) -> bool {
         self.total() > 0 && self.arcs == 0
     }
 
-    /// Returns true when every counted segment is a circular arc.
+    /// True for a nonempty sequence containing only arcs.
     pub const fn all_arcs(self) -> bool {
         self.total() > 0 && self.lines == 0
     }
 }
 
 /// Structural facts for a curve string or contour segment list.
+/// Each line contributes four coordinates. An arc contributes endpoints,
+/// center, squared radius and any bulge. Shared endpoints count on both
+/// incident segments. An unavailable box does not imply empty geometry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CurveStringFacts {
     /// Segment family counts.
@@ -285,18 +296,21 @@ pub struct CurveStringFacts {
 }
 
 impl CurveStringFacts {
-    /// Returns whether all carried scalars can use exact rational kernels.
+    /// Whether this nonempty scan found only represented rational scalars.
     pub const fn all_exact_rational(&self) -> bool {
         self.scalar_exact.all_exact_rational
     }
 
-    /// Returns whether all carried exact rationals have one shared denominator.
+    /// Whether the scan is nonempty and all scalars are rational with identical reduced denominators.
     pub const fn has_shared_denominator_schedule(&self) -> bool {
         self.scalar_exact.shared_denominator
     }
 }
 
-/// Structural facts for a region query over material and hole contours.
+/// Summary of a native region view. Both material and hole contours
+/// contribute to the scalar counts. An empty region has no decided box.
+/// Larger curve families require successful native lowering before this
+/// summary is available. This value alone carries no lowering receipt.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegionFacts {
     /// Number of material contours.
@@ -313,7 +327,21 @@ pub struct RegionFacts {
     pub has_decided_region_box: bool,
 }
 
-/// Collect structural facts for a point.
+/// Preserve a squared-norm proof, then use component evidence when a
+/// symbolic sum obscures a nonzero term. Neither step refines a scalar.
+pub(crate) fn vector_zero_status(dx: &Real, dy: &Real) -> ZeroKnowledge {
+    match (dx * dx + dy * dy).zero_status() {
+        ZeroKnowledge::Unknown
+            if dx.zero_status() == ZeroKnowledge::NonZero
+                || dy.zero_status() == ZeroKnowledge::NonZero =>
+        {
+            ZeroKnowledge::NonZero
+        }
+        status => status,
+    }
+}
+
+/// Summarize the two coordinates and pack x before y in the zero masks.
 pub fn point2_facts(point: &Point2) -> Point2Facts {
     let coordinates = [point.x(), point.y()];
     let coordinate_exact = Real::exact_set_facts(coordinates);
@@ -333,6 +361,7 @@ pub fn line_segment_facts(line: &LineSeg2) -> LineSeg2Facts {
     line.structural_facts()
 }
 
+/// Scan both endpoint pairs and classify the two directed differences independently.
 pub(crate) fn compute_line_segment_facts(line: &LineSeg2) -> LineSeg2Facts {
     let scalars = [
         line.start().x(),
@@ -357,6 +386,7 @@ pub fn circular_arc_facts(arc: &CircularArc2) -> CircularArc2Facts {
     arc.structural_facts()
 }
 
+/// Build the arc snapshot from the stored circle and endpoints, including a bulge only when present.
 pub(crate) fn compute_circular_arc_facts(arc: &CircularArc2) -> CircularArc2Facts {
     let mut scalars = vec![
         arc.start().x(),
@@ -462,6 +492,7 @@ pub fn segment_facts(segment: &Segment2) -> Segment2Facts {
     }
 }
 
+/// Combine the source string with the box counts supplied by its query pass.
 pub(crate) fn curve_string_facts(
     curve: &CurveString2,
     decided_segment_box_count: usize,
@@ -474,6 +505,7 @@ pub(crate) fn curve_string_facts(
     )
 }
 
+/// Count a closed traversal as supplied, without repeating its first segment or checking closure.
 pub(crate) fn contour_facts(
     contour: &Contour2,
     decided_segment_box_count: usize,
@@ -486,6 +518,7 @@ pub(crate) fn contour_facts(
     )
 }
 
+/// Scan material then hole segments, keeping the two role counts and the supplied union-box result.
 pub(crate) fn region_view_facts(
     region: &RegionView2<'_>,
     has_decided_region_box: bool,
@@ -507,6 +540,7 @@ pub(crate) fn region_view_facts(
     }
 }
 
+/// Associate the ordered segment scan with the caller’s box evidence. The booleans do not validate the bounds.
 fn segment_slice_facts(
     segments: &[Segment2],
     decided_segment_box_count: usize,
@@ -522,6 +556,7 @@ fn segment_slice_facts(
     }
 }
 
+/// Count each segment occurrence and retain a linear buffer of borrowed scalars for the two summary scans.
 fn collect_segment_slice_facts<'a, I>(
     segments: I,
 ) -> (SegmentKindCounts, Vec<&'a Real>, SymbolicDependencyMask)
@@ -548,6 +583,7 @@ where
     (kinds, scalars, dependencies)
 }
 
+/// Append start and end coordinates in traversal order, excluding any retained support.
 fn append_line_scalars<'a>(scalars: &mut Vec<&'a Real>, line: &'a LineSeg2) {
     scalars.extend([
         line.start().x(),
@@ -557,6 +593,7 @@ fn append_line_scalars<'a>(scalars: &mut Vec<&'a Real>, line: &'a LineSeg2) {
     ]);
 }
 
+/// Append both endpoints, center, squared radius and any stored bulge in the same order as the arc snapshot.
 fn append_arc_scalars<'a>(scalars: &mut Vec<&'a Real>, arc: &'a CircularArc2) {
     scalars.extend([
         arc.start().x(),
@@ -572,6 +609,7 @@ fn append_arc_scalars<'a>(scalars: &mut Vec<&'a Real>, arc: &'a CircularArc2) {
     }
 }
 
+/// Require the three or four controls of the given degree. Compute separate masks for derived expressions.
 fn bezier_facts(degree: BezierDegree, points: &[&Point2]) -> Bezier2Facts {
     debug_assert_eq!(degree.control_point_count(), points.len());
 
@@ -621,6 +659,7 @@ fn bezier_facts(degree: BezierDegree, points: &[&Point2]) -> Bezier2Facts {
     }
 }
 
+/// Borrow x then y from each control, counting coincident controls separately.
 fn bezier_scalars<'a>(points: &[&'a Point2]) -> Vec<&'a Real> {
     let mut scalars = Vec::with_capacity(points.len() * 2);
     for point in points {
@@ -630,6 +669,7 @@ fn bezier_scalars<'a>(points: &[&'a Point2]) -> Vec<&'a Real> {
     scalars
 }
 
+/// Return successive control differences before multiplication by the polynomial degree.
 fn derivative_edges(points: &[&Point2]) -> Vec<(Real, Real)> {
     points
         .windows(2)
@@ -637,6 +677,7 @@ fn derivative_edges(points: &[&Point2]) -> Vec<(Real, Real)> {
         .collect()
 }
 
+/// Compute the unscaled second derivative controls from consecutive triples.
 fn second_differences(points: &[&Point2]) -> Vec<(Real, Real)> {
     points
         .windows(3)
@@ -650,6 +691,7 @@ fn second_differences(points: &[&Point2]) -> Vec<(Real, Real)> {
         .collect()
 }
 
+/// Take the determinant of each increasing pair of edges in lexicographic index order.
 fn curvature_witnesses(derivative_edges: &[(Real, Real)]) -> Vec<Real> {
     let mut witnesses = Vec::new();
     for left in 0..derivative_edges.len() {
@@ -660,10 +702,12 @@ fn curvature_witnesses(derivative_edges: &[(Real, Real)]) -> Vec<Real> {
     witnesses
 }
 
+/// Form the signed planar determinant. Only its structural zero evidence is consumed here.
 fn cross(left: &(Real, Real), right: &(Real, Real)) -> Real {
     (&left.0 * &right.1) - (&left.1 * &right.0)
 }
 
+/// Union the scalar dependency masks, starting from no dependencies for an empty sequence.
 fn symbolic_dependencies<'a, I>(values: I) -> SymbolicDependencyMask
 where
     I: IntoIterator<Item = &'a Real>,
@@ -675,6 +719,7 @@ where
     mask
 }
 
+/// Partition at most eight scalars by structural zero status. The first input occupies bit zero.
 fn zero_status_masks<const N: usize>(values: [&Real; N]) -> (u8, u8, u8) {
     let mut known_zero_mask = 0_u8;
     let mut known_nonzero_mask = 0_u8;
@@ -690,6 +735,7 @@ fn zero_status_masks<const N: usize>(values: [&Real; N]) -> (u8, u8, u8) {
     (known_zero_mask, known_nonzero_mask, unknown_zero_mask)
 }
 
+/// Pack up to eight vectors into disjoint zero, nonzero and unknown masks with x in each even bit.
 fn packed_coordinate_zero_masks(values: &[(Real, Real)]) -> (u16, u16, u16) {
     let mut known_zero_mask = 0_u16;
     let mut known_nonzero_mask = 0_u16;
@@ -707,6 +753,7 @@ fn packed_coordinate_zero_masks(values: &[(Real, Real)]) -> (u16, u16, u16) {
     (known_zero_mask, known_nonzero_mask, unknown_zero_mask)
 }
 
+/// Pack up to eight determinant witnesses in order. Quadratics use one and cubics use three.
 fn packed_scalar_zero_masks(values: &[Real]) -> (u8, u8, u8) {
     let mut known_zero_mask = 0_u8;
     let mut known_nonzero_mask = 0_u8;

@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve structural facts and interpolation (16 December 2026)
+
+Retain the direction proofs and denied-work checks described in the
+[audit](rustdoc-audit.md#hypercurve-structural-facts-and-interpolation-16-december-2026).
+Compare `1ec5be846` with the corrected build on the common certified
+case. Each iteration checks a vertical line, constructs a quadratic
+through a midpoint at a supplied parameter and a Hermite cubic, then
+checks controls, tangent evidence, masks, polynomial and conic point
+queries and both polynomial boxes. Line and conic inputs are reused.
+Timing includes the certainty check and output drop.
+
+Seven fresh process pairs alternated build order after one warmup
+pair on a Xeon E5-2680 v2 running x86-64 Linux. Median milliseconds for
+250 iterations in the unoptimized development profile rose from 64.151
+to 65.061 under `STRICT` and 62.139 to 63.685 under `APPROXIMATE_512`.
+The probe grew from 7,461,040 to 7,491,208 bytes. The 12,468 KiB RSS
+peak in both builds may reflect the launcher.
+
+A separate one-iteration allocation probe matched across revisions.
+Both policies ran in one process, strict first. The strict run made
+92 allocations requesting 6,544 bytes with 3,944 peak, 2,728 live at
+return and 1,944 remaining after drop. The second run made 59 allocations
+requesting 4,600 bytes with 2,000 peak, 784 live and zero remaining.
+Neither reallocated. Cache state differs between policies. Recheck
+release timings and shipped sizes before drawing broader conclusions,
+especially for repeated cheap queries where polling may dominate.
+
 ### Hypercurve translation obstacles and Hyperpack replay (16 December 2026)
 
 Keep the [vertex sources and work checks](rustdoc-audit.md#hypercurve-translation-obstacles-and-hyperpack-replay-16-december-2026).

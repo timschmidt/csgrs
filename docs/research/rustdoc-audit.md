@@ -46907,6 +46907,67 @@ Local evidence branch `rustdoc-translation-obstacle-20261216` at
 geometry and resource probes, results and the
 [comparison samples](feature-tradeoffs.md#hypercurve-translation-obstacles-and-hyperpack-replay-16-december-2026).
 
+## Hypercurve structural facts and interpolation (16 December 2026)
+
+Reviewed `crates/hypercurve/src/facts.rs` and
+`crates/hypercurve/src/bezier.rs` in full against `1ec5be846` and the
+revised code. Cross-checked the exact scalar inventory, native segments,
+prepared boxes, Bézier splitting and arrangement, line and parallel
+contacts and Boolean consumers. Reviewed the affected derivative,
+projection, blocker, work and point-box paths in
+`crates/hypercurve/src/curve.rs`,
+`crates/hypercurve/src/rational_bezier.rs`,
+`crates/hypercurve/src/error.rs`,
+`crates/hypercurve/src/policy.rs` and
+`crates/hypercurve/src/bbox.rs`. Scope covers P4, P6, P10, P14–P19
+and P35–P37 for these paths.
+
+Structural facts summarize stored values and may guide dispatch.
+They cannot certify topology or carry a policy receipt. Documented
+multiplicity, reduced denominators, component and cross-product bit
+order, squared radii, weight tests and the difference between fresh
+line data and shared arc snapshots. A direction now requires a proved
+nonzero component to qualify as axis aligned. Tangents and derivatives
+keep that component proof if the norm is unresolved. Documented
+retained line support and when splitting or transforming a quadratic
+can lose contact evidence. Equality of controls ignores that evidence.
+
+The quadratic solve uses the interior Bernstein coefficient. Midpoint
+construction supplies the known half directly. Neither it nor the
+Hermite constructor independently replays constraints or meters the
+arithmetic. The general fit, parameter membership tests, public conic
+evaluation and point-set bounds check denied work before entry and
+publication. These checks cannot interrupt an iterator step or impose
+a total allocation limit. No claim extends to every internal evaluation
+or box operation. See the [caller changes](../MIGRATIONS.md#hypercurve-structural-facts-and-interpolation-2026-12-16).
+
+Reviewed `crates/hypercurve/tests/exact_structural_facts.rs` and added
+12 tests. Eight failed on the parent alongside nine passing controls.
+They exposed collapsed or unresolved alignment, lost component proofs,
+incorrect interpolation context and decisions escaping denial. Additional
+checks cover exact control recovery, subdivision and extrapolation,
+policy transitions, mask order and the √2 radius case. All 21 passed
+both with all features and without defaults. Passed 80 focused library
+tests, 134 tests across nine related integration targets including
+dispatch tracing, nine doctests, workspace formatting and all-feature
+Hypercurve library and test Clippy. Built all-feature public and private
+docs with warnings denied and checked rendered pages. Full workflows
+were waived.
+
+The two modules improved from 137/191 to 192/192 documented non-derived
+items in all-feature private and hidden Rustdoc JSON, 137/192 to 193/193
+in test mode and 1/3 to 3/3 expanded tests. Counted 59 derived members
+separately. The integration source covers 6/6 named items and 21/21
+expanded tests. Hypercurve library coverage remains incomplete at
+9,755/13,249 normally, 10,225/14,146 in test mode and 921/2,199
+expanded tests.
+
+Local evidence branch `rustdoc-bezier-facts-20261216` at
+`3a1ff52090a3bed43b6db7cc8263e910a7512c16` retains `docs/evidence/2026-12-16-bezier-facts`,
+33 files, 138,371 bytes, manifest digest
+`e728c88d7b5b342ec8536847f9dea9cd95419185074a418b6554742092f96575`. It contains the patches, commands, inventories, test results,
+probes and [measurements](feature-tradeoffs.md#hypercurve-structural-facts-and-interpolation-16-december-2026).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve structural facts and interpolation (2026-12-16)
+
+`LineSeg2Facts::is_axis_aligned` and `Segment2Facts::axis_aligned_line`
+require one known zero delta and a known nonzero delta on the other
+axis. A collapsed or unresolved direction no longer qualifies. Treat
+`false` as absence of this shortcut. Derivatives and endpoint tangents
+can now report `NonZero` when a component proves it even if the squared
+norm remains unresolved. Structural equality includes the stored status.
+The existing `exact_rational_arc_radius` field describes the **squared**
+radius. A circle of radius √2 can set it.
+
+Match quadratic parameter interpolation errors on
+`CurveOperation2::Interpolation` instead of `Evaluation`. Endpoints and
+exterior parameters give `Boundary`, unresolved placement gives
+`Ordering` and an unresolved divisor gives `RealSign`. An undecided
+squared separation in a polynomial `contains_point_at_parameter` now
+gives `RealSign`, consistent with rational quadratics.
+
+Handle `BudgetExhausted` even on simple inputs to these queries,
+rational quadratic `point_at` and `Aabb2::from_points` (including
+polynomial control hulls). A denied scope can block a singleton or
+endpoint result. Inspect the outer receipt for the cause and retry
+with a fresh scope. Public signatures are unchanged.
+
 ## Hypercurve translation obstacles and Hyperpack replay (2026-12-16)
 
 Use `TranslationObstacle2::vertex_sources()` to trace each counterclockwise

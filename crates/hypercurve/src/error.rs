@@ -39,7 +39,7 @@ pub enum CurveOperation2 {
     KnotRemoval,
     /// Elevate a curve's polynomial degree without changing its parameterized image.
     DegreeElevation,
-    /// Interpolate exact point constraints into a spline carrier.
+    /// Interpolate exact point constraints into a Bézier or spline carrier.
     Interpolation,
     /// Split or trim an exact curve in its public parameter domain.
     Subdivision,
