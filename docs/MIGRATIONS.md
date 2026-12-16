@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC sidecar tables (2026-12-16)
+
+Review message-based waivers and stored expectations for package checks.
+Row diagnostics and warnings now count physical lines in the supplied
+`TextArtifact` including comments and blanks. For converted inputs, these
+are lines in the generated table. Leading and trailing empty TSV fields
+keep their positions. Quoted header punctuation no longer selects the
+separator.
+
+Prefer distinct reference, X, Y, rotation and side columns. The parser
+tries exact normalized aliases in priority order before partial matches.
+Use standalone axis names or recognized forms such as `Mid X` and
+`Center-Y(mm)`. Letters inside `Index`, `Qty` or `Layer` cannot stand
+in for coordinates. Provide the manufacturer name separately from
+the part number. A dedicated MPN takes priority over a generic value.
+
+Separate `TAL`, `IAg` and `OSP` from adjacent letters and digits in
+release notes. Text such as “digital” or “wire bond diagram” no longer
+satisfies these handoff checks. The warnings remain heuristic.
+
 ## Hypercurve retained boundary bounds (2026-12-16)
 
 Treat `CurveRegion2::bounds` as an outer enclosure. The per-curve

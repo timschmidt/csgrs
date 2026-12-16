@@ -1,91 +1,95 @@
-//! Package-profile and manifest requirement policy.
+//! Select missing-deliverable warnings for [`crate::checks::file_manifest_readiness`].
 //!
-//! Production handoffs vary: a fab-only quote package should not need centroid
-//! data, while an assembly release normally should. These profiles provide
-//! conservative defaults that can still be overridden field-by-field in the rule
-//! deck.
+//! The rule deck starts from [`PackageProfile`] and applies explicit overrides
+//! for each file and layer. Disabling a requirement leaves other checks active,
+//! including duplicate sidecars and the error for no recognized copper.
+//! A profile describes what to look for. It cannot establish that a file is
+//! readable, current or geometrically correct.
 
 use serde::Deserialize;
 
-#[derive(Copy, Clone, Debug, Deserialize, Eq, PartialEq)]
+/// Default sets for a package handoff. Rule decks use kebab-case names,
+/// for example `"fabrication-only"`. Every profile requests a README.
+#[derive(Copy, Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-/// Public enumeration for `PackageProfile`.
-#[derive(Default)]
 pub enum PackageProfile {
-    /// Variant `FullProduction`.
+    /// Default to every listed sidecar and layer, including the rout drawing.
     #[default]
     FullProduction,
-    /// Variant `FabricationOnly`.
+    /// Request the fabrication drawing, outline, drill data and both solder masks.
     FabricationOnly,
-    /// Variant `AssemblyOnly`.
+    /// Request the BOM, centroid table, assembly drawing, paste and silkscreen on both sides.
     AssemblyOnly,
-    /// Variant `ElectricalTest`.
+    /// Request the netlist with no optional layer requirements.
     ElectricalTest,
 }
 
+/// Per-sidecar overrides for [`ArtifactRequirements::resolve`]. Missing or null entries
+/// inherit the profile. Explicit `false` disables the missing-item warning.
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
-/// Public data model for `ArtifactRequirementsConfig`.
 pub struct ArtifactRequirementsConfig {
-    /// Field `bom`.
+    /// Override the requirement for the bill of materials.
     pub bom: Option<bool>,
-    /// Field `centroid`.
+    /// Override the requirement for the component placement table.
     pub centroid: Option<bool>,
-    /// Field `netlist`.
+    /// Override the requirement for the electrical netlist.
     pub netlist: Option<bool>,
-    /// Field `fab_drawing`.
+    /// Override the requirement for the fabrication drawing.
     pub fab_drawing: Option<bool>,
-    /// Field `assembly_drawing`.
+    /// Override the requirement for the assembly drawing.
     pub assembly_drawing: Option<bool>,
-    /// Field `readme`.
+    /// Override the requirement for the package README or release notes.
     pub readme: Option<bool>,
-    /// Field `rout_drawing`.
+    /// Override the requirement for the routing drawing.
     pub rout_drawing: Option<bool>,
 }
 
+/// Per-layer overrides for [`LayerRequirements::resolve`]. Missing or null entries
+/// inherit the profile. Explicit `false` disables the missing-item warning.
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
-/// Public data model for `LayerRequirementsConfig`.
 pub struct LayerRequirementsConfig {
-    /// Field `board_outline`.
+    /// Override the requirement for an outline layer or separately supplied board outline.
     pub board_outline: Option<bool>,
-    /// Field `drill_data`.
+    /// Override the requirement for Excellon or KiCad drill data.
     pub drill_data: Option<bool>,
-    /// Field `top_mask`.
+    /// Override the requirement for top solder mask openings when top copper is present.
     pub top_mask: Option<bool>,
-    /// Field `bottom_mask`.
+    /// Override the requirement for bottom solder mask openings when bottom copper is present.
     pub bottom_mask: Option<bool>,
-    /// Field `top_paste`.
+    /// Override the requirement for top paste when top copper is present.
     pub top_paste: Option<bool>,
-    /// Field `bottom_paste`.
+    /// Override the requirement for bottom paste when bottom copper is present.
     pub bottom_paste: Option<bool>,
-    /// Field `top_silkscreen`.
+    /// Override the requirement for top silkscreen when top copper is present.
     pub top_silkscreen: Option<bool>,
-    /// Field `bottom_silkscreen`.
+    /// Override the requirement for bottom silkscreen when bottom copper is present.
     pub bottom_silkscreen: Option<bool>,
 }
 
+/// Resolved sidecar requirements for the manifest review.
+/// A false flag permits absence. Multiple files of the same role still trigger review.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-/// Public data model for `ArtifactRequirements`.
 pub struct ArtifactRequirements {
-    /// Field `bom`.
+    /// Warn when the package lacks the bill of materials.
     pub bom: bool,
-    /// Field `centroid`.
+    /// Warn when the package lacks the component placement table.
     pub centroid: bool,
-    /// Field `netlist`.
+    /// Warn when the package lacks the electrical netlist.
     pub netlist: bool,
-    /// Field `fab_drawing`.
+    /// Warn when the package lacks the fabrication drawing.
     pub fab_drawing: bool,
-    /// Field `assembly_drawing`.
+    /// Warn when the package lacks the assembly drawing.
     pub assembly_drawing: bool,
-    /// Field `readme`.
+    /// Warn when the package lacks the package README or release notes.
     pub readme: bool,
-    /// Field `rout_drawing`.
+    /// Warn when the package lacks the routing drawing.
     pub rout_drawing: bool,
 }
 
 impl ArtifactRequirements {
-    /// Run or compute `resolve`.
+    /// Apply each explicit sidecar override independently to the selected profile.
     pub fn resolve(profile: PackageProfile, config: &ArtifactRequirementsConfig) -> Self {
         let defaults = Self::for_profile(profile);
         Self {
@@ -99,6 +103,7 @@ impl ArtifactRequirements {
         }
     }
 
+    /// Determine which missing files to flag before any overrides.
     fn for_profile(profile: PackageProfile) -> Self {
         match profile {
             PackageProfile::FullProduction => Self {
@@ -142,34 +147,36 @@ impl ArtifactRequirements {
 }
 
 impl Default for ArtifactRequirements {
+    /// Use full production requirements without any overrides.
     fn default() -> Self {
         Self::for_profile(PackageProfile::FullProduction)
     }
 }
 
+/// Resolved layer requirements for the manifest review.
+/// Side-specific checks apply only when the manifest recognizes copper on that side.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-/// Public data model for `LayerRequirements`.
 pub struct LayerRequirements {
-    /// Field `board_outline`.
+    /// Warn when the package lacks an outline layer or separately supplied board outline.
     pub board_outline: bool,
-    /// Field `drill_data`.
+    /// Warn when the package lacks Excellon or KiCad drill data.
     pub drill_data: bool,
-    /// Field `top_mask`.
+    /// Warn when the package lacks top solder mask openings when top copper is present.
     pub top_mask: bool,
-    /// Field `bottom_mask`.
+    /// Warn when the package lacks bottom solder mask openings when bottom copper is present.
     pub bottom_mask: bool,
-    /// Field `top_paste`.
+    /// Warn when the package lacks top paste when top copper is present.
     pub top_paste: bool,
-    /// Field `bottom_paste`.
+    /// Warn when the package lacks bottom paste when bottom copper is present.
     pub bottom_paste: bool,
-    /// Field `top_silkscreen`.
+    /// Warn when the package lacks top silkscreen when top copper is present.
     pub top_silkscreen: bool,
-    /// Field `bottom_silkscreen`.
+    /// Warn when the package lacks bottom silkscreen when bottom copper is present.
     pub bottom_silkscreen: bool,
 }
 
 impl LayerRequirements {
-    /// Run or compute `resolve`.
+    /// Apply each explicit layer override independently to the selected profile.
     pub fn resolve(profile: PackageProfile, config: &LayerRequirementsConfig) -> Self {
         let defaults = Self::for_profile(profile);
         Self {
@@ -186,6 +193,7 @@ impl LayerRequirements {
         }
     }
 
+    /// Select the outline, drill and side-specific defaults before any overrides.
     fn for_profile(profile: PackageProfile) -> Self {
         match profile {
             PackageProfile::FullProduction => Self {
@@ -233,11 +241,13 @@ impl LayerRequirements {
 }
 
 impl Default for LayerRequirements {
+    /// Use full production requirements without any overrides.
     fn default() -> Self {
         Self::for_profile(PackageProfile::FullProduction)
     }
 }
 
+/// Verify profile separation and the precedence of explicit rule-deck fields.
 #[cfg(test)]
 mod tests {
     use super::{
@@ -245,6 +255,7 @@ mod tests {
         LayerRequirementsConfig, PackageProfile,
     };
 
+    /// Check that a fabrication handoff omits assembly documents and artwork.
     #[test]
     fn fabrication_profile_requires_fab_not_assembly_outputs() {
         let artifacts =
@@ -262,6 +273,7 @@ mod tests {
         assert!(!layers.top_silkscreen);
     }
 
+    /// Enable individual files and layers while preserving unrelated defaults.
     #[test]
     fn package_profile_can_be_overridden_field_by_field() {
         let artifacts = ArtifactRequirements::resolve(

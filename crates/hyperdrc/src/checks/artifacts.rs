@@ -20,8 +20,8 @@ use std::fmt;
 use hyperreal::{Problem, Rational};
 
 use super::artifact_handoff::{
-    TALL_COMPONENT_HEIGHT_MM, mentions_fabrication_marking_zone_handoff, mentions_height_handoff,
-    mentions_low_standoff_cleanliness_handoff, mentions_press_fit_handoff,
+    TALL_COMPONENT_HEIGHT_MM, has_any, mentions_fabrication_marking_zone_handoff,
+    mentions_height_handoff, mentions_low_standoff_cleanliness_handoff, mentions_press_fit_handoff,
     mentions_reflow_profile_handoff, mentions_thermal_validation_handoff,
     mentions_wire_bond_handoff,
 };
@@ -31,25 +31,25 @@ use crate::Scalar;
 use crate::report::{Diagnostic, Severity, Violation};
 
 #[derive(Clone, Debug)]
-/// Public data model for `TextArtifact`.
+/// Named text supplied to package checks, including tables converted from other formats.
 pub struct TextArtifact {
-    /// Field `path`.
+    /// Source label for diagnostics, extension checks and filename heuristics.
     pub path: String,
-    /// Field `text`.
+    /// Sidecar content. Diagnostic line numbers refer to this text, starting at one.
     pub text: String,
 }
 
 #[derive(Clone, Debug)]
-/// Public data model for `FileArtifact`.
+/// Drawing metadata used for package naming and size checks without decoding the drawing.
 pub struct FileArtifact {
-    /// Field `path`.
+    /// Source label for diagnostics, extension checks and filename heuristics.
     pub path: String,
-    /// Field `byte_len`.
+    /// Reported size in bytes for detecting empty or unusually small files.
     pub byte_len: u64,
 }
 
 #[derive(Copy, Clone, Debug)]
-/// Public enumeration for `TextArtifactParserKind`.
+/// Select the expected columns and diagnostic code prefix for a sidecar table.
 pub enum TextArtifactParserKind {
     /// BOM or component list sidecar.
     Bom,
@@ -59,7 +59,10 @@ pub enum TextArtifactParserKind {
     Netlist,
 }
 
-/// Return non-fatal parser diagnostics for structured text sidecars.
+/// Report header, row-width and centroid numeric issues without rejecting
+/// the package. Line numbers count physical lines in [`TextArtifact::text`],
+/// including comments and empty records. Table-wide warnings omit the line.
+/// Empty numeric cells are left to [`production_artifact_readiness`].
 pub fn text_artifact_parser_diagnostics(
     artifact: &TextArtifact,
     kind: TextArtifactParserKind,
@@ -87,7 +90,8 @@ pub fn text_artifact_parser_diagnostics(
     }
 
     let mut seen_headers = BTreeSet::new();
-    for header in &table.headers {
+    for column in &table.headers {
+        let header = &column.key;
         if !header.is_empty() && !seen_headers.insert(header) {
             diagnostics.push(text_artifact_diagnostic(
                 artifact,
@@ -118,11 +122,11 @@ pub fn text_artifact_parser_diagnostics(
         }
     }
 
-    for (row_index, row) in table.rows.iter().enumerate() {
+    for (line, row) in &table.rows {
         if row.len() != table.headers.len() {
             diagnostics.push(text_artifact_diagnostic(
                 artifact,
-                Some(row_index + 2),
+                Some(*line),
                 kind,
                 "ragged-row",
                 format!(
@@ -142,7 +146,12 @@ pub fn text_artifact_parser_diagnostics(
     diagnostics
 }
 
-/// Run the `production_artifact_readiness` design-readiness check or report helper.
+/// Review the supplied part, placement and net tables together with README
+/// notes and drawing metadata. Returns package warnings, including mismatched
+/// references and conflicts between exact numeric placement keys. Missing or
+/// unparseable numbers cannot establish equality. See [`text_artifact_parser_diagnostics`]
+/// for structural and numeric diagnostics tied to individual source lines.
+/// Package completeness under a chosen profile is checked by the manifest.
 pub fn production_artifact_readiness(
     bom_files: &[TextArtifact],
     centroid_files: &[TextArtifact],
@@ -819,6 +828,18 @@ struct RequiredTextColumn {
     candidates: &'static [&'static str],
 }
 
+/// Use a dedicated part identifier before a generic value, whatever the file order.
+/// The manufacturer name alone is shared across distinct parts.
+const BOM_PART_COLUMNS: &[&str] = &[
+    "mpn",
+    "manufacturerpartnumber",
+    "manufacturerpart",
+    "partnumber",
+    "partno",
+    "part",
+    "value",
+];
+
 const CENTROID_REFERENCE_COLUMNS: &[&str] = &[
     "ref",
     "reference",
@@ -902,7 +923,7 @@ impl TextArtifactParserKind {
                 },
                 RequiredTextColumn {
                     label: "part/value",
-                    candidates: &["mpn", "manufacturer", "part", "partnumber", "value"],
+                    candidates: BOM_PART_COLUMNS,
                 },
             ],
             TextArtifactParserKind::Centroid => &[
@@ -984,7 +1005,7 @@ fn centroid_numeric_diagnostics(
         let Some(column) = column else {
             continue;
         };
-        for (row_index, row) in table.rows.iter().enumerate() {
+        for (line, row) in &table.rows {
             let value = cell(row, column).trim();
             if value.is_empty() {
                 continue;
@@ -993,7 +1014,7 @@ fn centroid_numeric_diagnostics(
                 let unavailable = problem == Problem::Exhausted;
                 diagnostics.push(text_artifact_diagnostic(
                     artifact,
-                    Some(row_index + 2),
+                    Some(*line),
                     kind,
                     if unavailable {
                         "number-unavailable"
@@ -1369,11 +1390,12 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
     }
 
     let ref_col = find_column(&table.headers, &["ref", "reference", "designator"]);
-    let part_col = find_column(
-        &table.headers,
-        &["mpn", "manufacturer", "part", "partnumber", "value"],
-    );
-    let manufacturer_col = find_column(&table.headers, &["manufacturer", "mfr", "maker"]);
+    let part_col = find_column(&table.headers, BOM_PART_COLUMNS);
+    // A "Manufacturer Part Number" header alone supplies no manufacturer name.
+    let manufacturer_col =
+        find_column(&table.headers, &["manufacturer", "mfr", "maker"]).filter(|&index| {
+            Some(index) != part_col && !table.headers[index].key.contains("manufacturerpart")
+        });
     let supplier_col = find_column(
         &table.headers,
         &[
@@ -1598,7 +1620,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
     let mut mpn_lifecycle = BTreeMap::<String, BTreeSet<String>>::new();
     let mut supplier_parts = BTreeMap::<String, BTreeSet<String>>::new();
     let mut row_sides = BTreeMap::<String, BTreeSet<String>>::new();
-    for (row_index, row) in table.rows.iter().enumerate() {
+    for (line, row) in &table.rows {
         let not_populated = is_not_populated_row(row)
             || population_col
                 .is_some_and(|column| is_not_populated_population_cell(cell(row, column)));
@@ -1608,10 +1630,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
         if ref_col.is_some() && references.is_empty() && !not_populated {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
-                Some(format!(
-                    "BOM row {} has no reference designator",
-                    row_index + 2
-                )),
+                Some(format!("BOM row {line} has no reference designator")),
             ));
         }
         if ref_col.is_some() {
@@ -1627,8 +1646,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                         &artifact.path,
                         Some(format!(
                             "BOM row {} has unusual reference designator {:?}",
-                            row_index + 2,
-                            reference
+                            line, reference
                         )),
                     ));
                 }
@@ -1670,7 +1688,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                         &artifact.path,
                         Some(format!(
                             "BOM row {} has invalid assembly side value {:?}",
-                            row_index + 2,
+                            line,
                             cell(row, column)
                         )),
                     ));
@@ -1683,10 +1701,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
         {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
-                Some(format!(
-                    "BOM row {} has no populated part identifier",
-                    row_index + 2
-                )),
+                Some(format!("BOM row {line} has no populated part identifier")),
             ));
         }
         if let Some(column) = manufacturer_col
@@ -1695,10 +1710,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
         {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
-                Some(format!(
-                    "BOM row {} has no populated manufacturer",
-                    row_index + 2
-                )),
+                Some(format!("BOM row {line} has no populated manufacturer")),
             ));
         }
         if let Some(column) = supplier_col
@@ -1708,8 +1720,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
                 Some(format!(
-                    "BOM row {} has no populated supplier/distributor/SKU",
-                    row_index + 2
+                    "BOM row {line} has no populated supplier/distributor/SKU"
                 )),
             ));
         }
@@ -1720,18 +1731,14 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
             if is_unreleased_cell(lifecycle) {
                 analysis.violations.push(artifact_violation(
                     &artifact.path,
-                    Some(format!(
-                        "BOM row {} has no populated lifecycle/status",
-                        row_index + 2
-                    )),
+                    Some(format!("BOM row {line} has no populated lifecycle/status")),
                 ));
             } else if is_risky_lifecycle(lifecycle) {
                 analysis.violations.push(artifact_violation(
                     &artifact.path,
                     Some(format!(
                         "BOM row {} lifecycle/status {:?} requires procurement review",
-                        row_index + 2,
-                        lifecycle
+                        line, lifecycle
                     )),
                 ));
             }
@@ -1743,8 +1750,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
                 Some(format!(
-                    "BOM row {} has no approved alternate/substitute",
-                    row_index + 2
+                    "BOM row {line} has no approved alternate/substitute"
                 )),
             ));
         }
@@ -1759,8 +1765,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                 analysis.violations.push(artifact_violation(
                     &artifact.path,
                     Some(format!(
-                        "BOM row {} approved alternate/substitute is the same as the primary part",
-                        row_index + 2
+                        "BOM row {line} approved alternate/substitute is the same as the primary part"
                     )),
                 ));
             }
@@ -1771,10 +1776,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
         {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
-                Some(format!(
-                    "BOM row {} has no populated value/description",
-                    row_index + 2
-                )),
+                Some(format!("BOM row {line} has no populated value/description")),
             ));
         }
         if let Some(column) = package_col
@@ -1783,10 +1785,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
         {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
-                Some(format!(
-                    "BOM row {} has no populated footprint/package",
-                    row_index + 2
-                )),
+                Some(format!("BOM row {line} has no populated footprint/package")),
             ));
         }
         if !not_populated
@@ -1859,15 +1858,13 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     Some(_) => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely contains polarized or pin-1-sensitive parts but has no populated polarity/orientation note",
-                            row_index + 2
+                            "BOM row {line} likely contains polarized or pin-1-sensitive parts but has no populated polarity/orientation note"
                         )),
                     )),
                     None => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely contains polarized or pin-1-sensitive parts but BOM has no polarity/orientation column",
-                            row_index + 2
+                            "BOM row {line} likely contains polarized or pin-1-sensitive parts but BOM has no polarity/orientation column"
                         )),
                     )),
                 }
@@ -1881,15 +1878,13 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     Some(_) => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely uses an MSL-sensitive package but has no populated moisture/MSL handling note",
-                            row_index + 2
+                            "BOM row {line} likely uses an MSL-sensitive package but has no populated moisture/MSL handling note"
                         )),
                     )),
                     None => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely uses an MSL-sensitive package but BOM has no moisture/MSL column",
-                            row_index + 2
+                            "BOM row {line} likely uses an MSL-sensitive package but BOM has no moisture/MSL column"
                         )),
                     )),
                 }
@@ -1933,15 +1928,13 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     Some(_) => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely needs lot/date-code or certificate traceability but has no populated traceability note",
-                            row_index + 2
+                            "BOM row {line} likely needs lot/date-code or certificate traceability but has no populated traceability note"
                         )),
                     )),
                     None => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely needs lot/date-code or certificate traceability but BOM has no traceability column",
-                            row_index + 2
+                            "BOM row {line} likely needs lot/date-code or certificate traceability but BOM has no traceability column"
                         )),
                     )),
                 }
@@ -1952,15 +1945,13 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     Some(_) => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely needs RoHS/REACH/lead-free compliance evidence but has no populated compliance note",
-                            row_index + 2
+                            "BOM row {line} likely needs RoHS/REACH/lead-free compliance evidence but has no populated compliance note"
                         )),
                     )),
                     None => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely needs RoHS/REACH/lead-free compliance evidence but BOM has no compliance column",
-                            row_index + 2
+                            "BOM row {line} likely needs RoHS/REACH/lead-free compliance evidence but BOM has no compliance column"
                         )),
                     )),
                 }
@@ -1971,15 +1962,13 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     Some(_) => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely needs approved-vendor/source-control evidence but has no populated source-control note",
-                            row_index + 2
+                            "BOM row {line} likely needs approved-vendor/source-control evidence but has no populated source-control note"
                         )),
                     )),
                     None => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely needs approved-vendor/source-control evidence but BOM has no source-control column",
-                            row_index + 2
+                            "BOM row {line} likely needs approved-vendor/source-control evidence but BOM has no source-control column"
                         )),
                     )),
                 }
@@ -2003,15 +1992,13 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     Some(_) => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely needs component-height review but has no valid populated height",
-                            row_index + 2
+                            "BOM row {line} likely needs component-height review but has no valid populated height"
                         )),
                     )),
                     None => analysis.violations.push(artifact_violation(
                         &artifact.path,
                         Some(format!(
-                            "BOM row {} likely needs component-height review but BOM has no component-height column",
-                            row_index + 2
+                            "BOM row {line} likely needs component-height review but BOM has no component-height column"
                         )),
                     )),
                 }
@@ -2033,7 +2020,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                             &artifact.path,
                             Some(format!(
                                 "BOM row {} has {} rotation/orientation value {:?}: {problem:?}",
-                                row_index + 2,
+                                line,
                                 numeric_failure_kind(problem),
                                 rotation_text
                             )),
@@ -2074,8 +2061,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     &artifact.path,
                     Some(format!(
                         "BOM row {} has invalid quantity {:?}",
-                        row_index + 2,
-                        quantity_text
+                        line, quantity_text
                     )),
                 ));
             }
@@ -2087,7 +2073,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     &artifact.path,
                     Some(format!(
                         "BOM row {} quantity {} does not match {} reference designator(s)",
-                        row_index + 2,
+                        line,
                         quantity,
                         references.len()
                     )),
@@ -2101,8 +2087,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     &artifact.path,
                     Some(format!(
                         "BOM row {} is marked DNP/DNI but has nonzero quantity {}",
-                        row_index + 2,
-                        quantity
+                        line, quantity
                     )),
                 ));
             }
@@ -2112,8 +2097,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                 analysis.violations.push(artifact_violation(
                     &artifact.path,
                     Some(format!(
-                        "BOM row {} has zero quantity but is not marked DNP/DNI or not fitted",
-                        row_index + 2
+                        "BOM row {line} has zero quantity but is not marked DNP/DNI or not fitted"
                     )),
                 ));
             }
@@ -2126,8 +2110,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                 analysis.violations.push(artifact_violation(
                     &artifact.path,
                     Some(format!(
-                        "BOM row {} has no populated unit cost or price",
-                        row_index + 2
+                        "BOM row {line} has no populated unit cost or price"
                     )),
                 ));
             } else if parse_non_negative_money(cost_text).is_none() {
@@ -2135,8 +2118,7 @@ fn analyze_bom(artifact: &TextArtifact) -> ArtifactAnalysis {
                     &artifact.path,
                     Some(format!(
                         "BOM row {} has invalid unit cost/price {:?}",
-                        row_index + 2,
-                        cost_text
+                        line, cost_text
                     )),
                 ));
             }
@@ -2342,14 +2324,14 @@ fn analyze_centroid(artifact: &TextArtifact) -> ArtifactAnalysis {
         reason = "Rational caches preserve the exact value and ordering"
     )]
     let mut placements = BTreeMap::<(ArtifactNumber, ArtifactNumber, String), Vec<String>>::new();
-    for (row_index, row) in table.rows.iter().enumerate() {
+    for (line, row) in &table.rows {
         let mut row_reference = None;
         if let Some(column) = ref_col {
             let reference = cell(row, column).trim();
             if is_unreleased_cell(reference) {
                 analysis.violations.push(artifact_violation(
                     &artifact.path,
-                    Some(format!("centroid row {} has no reference", row_index + 2)),
+                    Some(format!("centroid row {line} has no reference")),
                 ));
             } else {
                 let reference = normalize_reference(reference);
@@ -2361,8 +2343,7 @@ fn analyze_centroid(artifact: &TextArtifact) -> ArtifactAnalysis {
                         &artifact.path,
                         Some(format!(
                             "centroid row {} has unusual reference designator {:?}",
-                            row_index + 2,
-                            reference
+                            line, reference
                         )),
                     ));
                 }
@@ -2380,7 +2361,7 @@ fn analyze_centroid(artifact: &TextArtifact) -> ArtifactAnalysis {
                             &artifact.path,
                             Some(format!(
                                 "centroid row {} has {} {label} value {:?}: {problem:?}",
-                                row_index + 2,
+                                line,
                                 numeric_failure_kind(problem),
                                 cell(row, column)
                             )),
@@ -2395,7 +2376,7 @@ fn analyze_centroid(artifact: &TextArtifact) -> ArtifactAnalysis {
                         &artifact.path,
                         Some(format!(
                             "centroid row {} {label} coordinate {:?} is unusually large; review placement units and origin",
-                            row_index + 2,
+                            line,
                             cell(row, column)
                         )),
                     ));
@@ -2407,7 +2388,7 @@ fn analyze_centroid(artifact: &TextArtifact) -> ArtifactAnalysis {
                         &artifact.path,
                         Some(format!(
                             "centroid row {} rotation {:?} is outside the expected -360..360 degree range",
-                            row_index + 2,
+                            line,
                             cell(row, column)
                         )),
                     ));
@@ -2446,7 +2427,7 @@ fn analyze_centroid(artifact: &TextArtifact) -> ArtifactAnalysis {
                     &artifact.path,
                     Some(format!(
                         "centroid row {} has invalid side value {:?}",
-                        row_index + 2,
+                        line,
                         cell(row, column)
                     )),
                 ));
@@ -2580,7 +2561,7 @@ fn analyze_netlist(artifact: &TextArtifact) -> ArtifactAnalysis {
     let mut pin_nets = BTreeMap::<(String, String), BTreeSet<String>>::new();
     let mut pin_rows = BTreeMap::<(String, String, String), usize>::new();
     let mut net_pins = BTreeMap::<String, BTreeSet<(String, String)>>::new();
-    for (row_index, row) in table.rows.iter().enumerate() {
+    for (line, row) in &table.rows {
         let net = net_col.map(|column| cell(row, column).trim()).unwrap_or("");
         let reference = ref_col.map(|column| cell(row, column).trim()).unwrap_or("");
         let pin = pin_col.map(|column| cell(row, column).trim()).unwrap_or("");
@@ -2590,13 +2571,13 @@ fn analyze_netlist(artifact: &TextArtifact) -> ArtifactAnalysis {
         if is_unreleased_cell(net) {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
-                Some(format!("netlist row {} has no net name", row_index + 2)),
+                Some(format!("netlist row {line} has no net name")),
             ));
         }
         if is_unreleased_cell(reference) {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
-                Some(format!("netlist row {} has no reference", row_index + 2)),
+                Some(format!("netlist row {line} has no reference")),
             ));
         } else if let Some(reference) = &normalized_reference {
             analysis.refs.insert(reference.clone());
@@ -2605,8 +2586,7 @@ fn analyze_netlist(artifact: &TextArtifact) -> ArtifactAnalysis {
                     &artifact.path,
                     Some(format!(
                         "netlist row {} has unusual reference designator {:?}",
-                        row_index + 2,
-                        reference
+                        line, reference
                     )),
                 ));
             }
@@ -2614,7 +2594,7 @@ fn analyze_netlist(artifact: &TextArtifact) -> ArtifactAnalysis {
         if is_unreleased_cell(pin) {
             analysis.violations.push(artifact_violation(
                 &artifact.path,
-                Some(format!("netlist row {} has no pin/pad", row_index + 2)),
+                Some(format!("netlist row {line} has no pin/pad")),
             ));
         }
 
@@ -3121,7 +3101,7 @@ fn release_tokens(text: &str) -> Vec<String> {
 fn distinct_present_tokens(text: &str, tokens: &[&str]) -> Vec<String> {
     tokens
         .iter()
-        .filter(|token| text.contains(**token))
+        .filter(|token| has_any(text, &[*token]))
         .map(|token| (*token).to_string())
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -4377,10 +4357,6 @@ fn has_revision_marker(text: &str) -> bool {
                     suffix.chars().next().is_some_and(|ch| ch.is_ascii_digit())
                 })
         })
-}
-
-fn has_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| haystack.contains(needle))
 }
 
 fn path_extension(path: &str) -> String {
@@ -6670,6 +6646,55 @@ mod tests {
                     .any(|message| message.contains("contradictory") && message.contains(label)),
                 "missing contradiction for {label}"
             );
+        }
+    }
+
+    /// Digital notes cannot stand in for time above liquidus on a dense package.
+    #[test]
+    fn reflow_handoff_requires_separate_tal() {
+        for (note, missing) in [
+            ("Digital controller", true),
+            ("Digital controller (TAL: 45s)", false),
+        ] {
+            let bom = artifact("bom.csv", "Ref,Qty,MPN,Footprint\nU1,1,MCU,QFN32\n");
+            let readme = artifact("README.md", note);
+            let findings =
+                production_artifact_readiness(&[bom], &[], &[], &[readme], &[], &[], &[]);
+            assert_eq!(
+                messages(&findings)
+                    .iter()
+                    .any(|m| m.contains("README does not mention reflow profile")),
+                missing,
+                "{note}"
+            );
+        }
+    }
+
+    /// A diagram supplies no silver finish and aerospace supplies no coating specification.
+    #[test]
+    fn finish_handoff_requires_separate_iag_and_osp() {
+        for (note, wire, press, absent) in [
+            ("Wire bond diagram", true, false, true),
+            ("Wire bond diagram, finish: IAg", false, false, false),
+            ("Aerospace press-fit", false, false, true),
+            ("Aerospace press-fit (OSP)", false, true, false),
+            ("Aerospace press-fit (ENIG)", false, false, false),
+        ] {
+            let readme = artifact("README.md", note);
+            let findings = production_artifact_readiness(&[], &[], &[], &[readme], &[], &[], &[]);
+            let warnings = messages(&findings);
+            for (phrase, expected) in [
+                ("README mentions wire bonding", wire),
+                ("README mentions press-fit hardware", press),
+                ("does not mention surface finish order intent", absent),
+                ("contradictory surface finish", false),
+            ] {
+                assert_eq!(
+                    warnings.iter().any(|m| m.contains(phrase)),
+                    expected,
+                    "{note}: {phrase}"
+                );
+            }
         }
     }
 

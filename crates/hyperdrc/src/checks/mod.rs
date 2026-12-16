@@ -69,6 +69,14 @@ pub mod stencil;
 mod surface_finish;
 pub mod thermal;
 
+/// Match a whole ASCII alphanumeric token at the caller's chosen case.
+/// Punctuation separates layer-side abbreviations and package process codes.
+fn has_ascii_token(text: &str, tokens: &[&str]) -> bool {
+    text.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .any(|token| tokens.contains(&token))
+}
+
 pub use artifacts::*;
 pub use assembly::*;
 pub use board::*;

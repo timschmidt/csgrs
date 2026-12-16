@@ -1,8 +1,11 @@
+//! Check exact sidecar keys, column identity and source lines through the public package review.
+
 use hyperdrc::checks::{
     TextArtifact, TextArtifactParserKind, production_artifact_readiness,
     text_artifact_parser_diagnostics,
 };
 
+/// Pair the original sidecar name with text without pre-parsing numbers.
 fn artifact(path: &str, text: String) -> TextArtifact {
     TextArtifact {
         path: path.to_owned(),
@@ -10,6 +13,7 @@ fn artifact(path: &str, text: String) -> TextArtifact {
     }
 }
 
+/// Supply uniform placement metadata and a fixed seven-column header for the given rows.
 fn centroid(rows: &str) -> TextArtifact {
     artifact(
         "centroid.csv",
@@ -20,6 +24,7 @@ fn centroid(rows: &str) -> TextArtifact {
     )
 }
 
+/// Collect warning text after the package has compared the supplied BOM and placement tables.
 fn messages(bom: &[TextArtifact], centroid: &[TextArtifact]) -> Vec<String> {
     production_artifact_readiness(bom, centroid, &[], &[], &[], &[], &[])
         .into_iter()
@@ -27,6 +32,7 @@ fn messages(bom: &[TextArtifact], centroid: &[TextArtifact]) -> Vec<String> {
         .collect()
 }
 
+/// Vary one axis and side at a time. Exact aliases collide only on the same normalized side.
 #[test]
 fn placement_identity_preserves_small_differences_and_numeric_aliases() {
     for (left, right, equal) in [
@@ -63,6 +69,7 @@ fn placement_identity_preserves_small_differences_and_numeric_aliases() {
     }
 }
 
+/// Compare BOM and placement angles modulo a full turn, including negative and fractional inputs.
 #[test]
 fn rotation_parity_uses_exact_euclidean_remainders() {
     for (left, right, equal) in [
@@ -93,6 +100,7 @@ fn rotation_parity_uses_exact_euclidean_remainders() {
     }
 }
 
+/// Keep close but unequal angles distinct for repeated references and polarized packages.
 #[test]
 fn distinct_close_rotations_reach_duplicate_and_polarized_checks() {
     let messages = messages(
@@ -126,6 +134,7 @@ fn distinct_close_rotations_reach_duplicate_and_polarized_checks() {
     );
 }
 
+/// Report exhausted exponents at both boundaries and exclude them from duplicate and parity keys.
 #[test]
 fn exhausted_numbers_are_visible_and_cannot_form_false_matches() {
     for token in ["1e1000000000", "1e-1000000000"] {
@@ -157,6 +166,7 @@ fn exhausted_numbers_are_visible_and_cannot_form_false_matches() {
     }
 }
 
+/// Check that malformed numbers and supported unit suffixes agree across both consumers.
 #[test]
 fn parser_and_readiness_share_numeric_syntax_and_failure_classes() {
     let placements = centroid("R1,0.5mm,1/2,90deg,Top,10k,0603\nR2,NaN,1/0,bad,Top,10k,0603\n");
@@ -177,4 +187,196 @@ fn parser_and_readiness_share_numeric_syntax_and_failure_classes() {
         3,
         "{messages:?}"
     );
+}
+
+/// The reported line includes metadata, blank lines and empty data records.
+#[test]
+fn table_diagnostics_preserve_physical_lines() {
+    let placements = centroid("R1,1,2,0,Top,10k,0603\n\n  # skipped\n,,,,,,\nR2,bad,3,0,Top\n");
+    let diagnostics =
+        text_artifact_parser_diagnostics(&placements, TextArtifactParserKind::Centroid);
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    for suffix in ["ragged-row", "invalid-number"] {
+        assert!(
+            diagnostics.iter().any(|d| d.code.ends_with(suffix)
+                && d.source == "centroid.csv"
+                && d.line == Some(7)),
+            "{diagnostics:?}"
+        );
+    }
+    let bom = artifact(
+        "bom.csv",
+        "# batch\r\nRef,Qty,MPN\r\n\r\n,1,ABC\r\n".to_owned(),
+    );
+    let nets = artifact("nets.csv", "Net,Ref,Pin\n# note\n,R2,1\n".to_owned());
+    let findings =
+        production_artifact_readiness(&[bom], &[placements], &[nets], &[], &[], &[], &[]);
+    for expected in [
+        "BOM row 4 has no reference",
+        "centroid row 7 has invalid x",
+        "netlist row 3 has no net",
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|v| v.message.as_ref().is_some_and(|m| m.contains(expected))),
+            "{expected}"
+        );
+    }
+}
+
+/// Neither the leading empty designator nor the trailing empty footprint shifts coordinates.
+#[test]
+fn tabular_empty_fields_keep_their_columns() {
+    let placements = artifact(
+        "centroid.tsv",
+        "Ref\tX\tY\tRotation\tSide\tValue\tFootprint\n\t1\t2\t90\tTop\t10k\t\n".to_owned(),
+    );
+    let diagnostics =
+        text_artifact_parser_diagnostics(&placements, TextArtifactParserKind::Centroid);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let warnings = messages(&[], &[placements]);
+    assert!(
+        warnings
+            .iter()
+            .any(|m| m.contains("centroid row 2 has no reference"))
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|m| m.contains("invalid rotation") || m.contains("invalid side"))
+    );
+}
+
+/// Quoted punctuation belongs to the header or value, including a doubled quote.
+#[test]
+fn quoted_header_does_not_choose_the_separator() {
+    let placements = artifact("centroid.csv", "Ref;X;Y;Rotation;Side;\"Description, part\"\nR1;1;2;90;Top;\"a;\"\"b\"\"\"\nR2;1;2;0;Top;C\n".to_owned());
+    let diagnostics =
+        text_artifact_parser_diagnostics(&placements, TextArtifactParserKind::Centroid);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        messages(&[], &[placements])
+            .iter()
+            .any(|m| m.contains("places multiple references"))
+    );
+}
+
+/// A numeric index and a layer label must never supply missing position data.
+#[test]
+fn centroid_requires_independent_axis_columns() {
+    let missing = artifact(
+        "centroid.csv",
+        "Ref,Index,Layer,Rotation\nU1,1,Top,0\n".to_owned(),
+    );
+    let diagnostics = text_artifact_parser_diagnostics(&missing, TextArtifactParserKind::Centroid);
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    let warnings = messages(&[], &[missing]);
+    for axis in ["x", "y"] {
+        let expected = format!("no {axis} coordinate column");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code.ends_with("missing-column") && d.message.contains(&expected))
+        );
+        assert!(warnings.iter().any(|m| m.contains(&expected)));
+    }
+}
+
+/// Recover exact placement collisions even with earlier metadata and annotated coordinates.
+#[test]
+fn centroid_uses_coordinates_before_incidental_letters() {
+    for axes in [
+        "X,Y",
+        "X (mm),Y (mm)",
+        "Mid X,Mid Y",
+        "Center-X(mm),Center-Y(mm)",
+    ] {
+        let placements = artifact(
+            "centroid.csv",
+            format!(
+                "Ref,Index,Qty,Layer,{axes},Rotation\nR1,1,3,Top,0.1,2,0\nR2,2,4,Top,1/10,2,90\n"
+            ),
+        );
+        let diagnostics =
+            text_artifact_parser_diagnostics(&placements, TextArtifactParserKind::Centroid);
+        assert!(diagnostics.is_empty(), "{axes}: {diagnostics:?}");
+        let warnings = messages(&[], &[placements]);
+        assert!(
+            warnings
+                .iter()
+                .any(|m| m.contains("places multiple references")),
+            "{axes}: {warnings:?}"
+        );
+    }
+}
+
+/// A manufacturer's name is shared by different parts and cannot identify an MPN.
+#[test]
+fn part_identity_does_not_follow_the_first_manufacturer_or_value_column() {
+    for (columns, first, second) in [
+        ("Manufacturer,MPN,Value", "Acme,RC01,10k", "Acme,RC01,1k"),
+        (
+            "Value,Manufacturer Part Number,Manufacturer",
+            "10k,RC01,Acme",
+            "1k,RC01,Acme",
+        ),
+    ] {
+        let bom = artifact(
+            "bom.csv",
+            format!("Ref,Qty,Footprint,{columns}\nR1,1,0603,{first}\nR2,1,0603,{second}\n"),
+        );
+        let warnings = messages(&[bom], &[]);
+        assert!(
+            warnings
+                .iter()
+                .any(|m| m.contains("BOM part RC01 is used with multiple values")),
+            "{columns}: {warnings:?}"
+        );
+    }
+}
+
+/// The two procurement roles must be independently available.
+#[test]
+fn procurement_columns_do_not_supply_each_other() {
+    for (column, value, warning, missing_part) in [
+        ("Manufacturer", "Acme", "no part number", true),
+        (
+            "Manufacturer Part Number",
+            "RC01",
+            "no manufacturer column",
+            false,
+        ),
+    ] {
+        let bom = artifact("bom.csv", format!("Ref,Qty,{column}\nR1,1,{value}\n"));
+        let diagnostics = text_artifact_parser_diagnostics(&bom, TextArtifactParserKind::Bom);
+        assert_eq!(
+            diagnostics
+                .iter()
+                .any(|d| d.code.ends_with("missing-column") && d.message.contains("part/value")),
+            missing_part
+        );
+        let warnings = messages(&[bom], &[]);
+        assert!(
+            warnings.iter().any(|m| m.contains(warning)),
+            "{column}: {warnings:?}"
+        );
+    }
+}
+
+/// Preserve separated axis words in annotated placement headings.
+#[test]
+fn coordinate_words_survive_vendor_annotations() {
+    for axes in [
+        "Placement X,Placement Y",
+        "X Coordinate (mm),Y Coordinate (mm)",
+    ] {
+        let placements = artifact(
+            "centroid.csv",
+            format!("Ref,{axes},Rotation,Side\nR1,1,2,0,Top\n"),
+        );
+        let diagnostics =
+            text_artifact_parser_diagnostics(&placements, TextArtifactParserKind::Centroid);
+        assert!(diagnostics.is_empty(), "{axes}: {diagnostics:?}");
+    }
 }

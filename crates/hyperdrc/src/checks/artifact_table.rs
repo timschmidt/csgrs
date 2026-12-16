@@ -1,78 +1,146 @@
-//! Lightweight table parsing for pre-production sidecar artifacts.
-//!
-//! The production artifact checks need enough structure to validate common BOM,
-//! centroid, and netlist exports without becoming a spreadsheet engine. This
-//! parser keeps to RFC-4180-style quoted fields for comma/semicolon/tab data and
-//! a whitespace fallback for simple text exports.
+//! Read one physical line per sidecar record. The header selects a delimiter.
+//! Quoted fields may contain separators and doubled quotes. This lightweight
+//! reader does not validate quote balance or join multiline fields.
+//! Coordinates stay as text until the numeric checks parse them.
 
-/// Parsed text table with normalized headers and raw cell values.
+/// Decoded header cells and nonempty rows in source order.
 pub(super) struct Table {
-    pub(super) headers: Vec<String>,
-    pub(super) rows: Vec<Vec<String>>,
+    /// Column identities in the order exported, including duplicates.
+    pub(super) headers: Vec<Header>,
+    /// One-based lines in the supplied text paired with trimmed, unescaped cells.
+    /// For a converted workbook the lines refer to the generated table.
+    pub(super) rows: Vec<(usize, Box<[String]>)>,
 }
 
+/// Keep standalone coordinate words before normalization removes separators.
+pub(super) struct Header {
+    /// Lowercase ASCII letters and digits used for aliases and duplicate detection.
+    pub(super) key: Box<str>,
+    /// A single named axis, if any. A combined X/Y label cannot establish either.
+    axis: Option<char>,
+}
+
+impl Header {
+    /// Preserve the axis in "Placement X" and compact forms such as "Ymm".
+    fn parse(text: &str) -> Self {
+        let key = normalize_header(text);
+        let axis = match (
+            super::has_ascii_token(text, &["x", "X"]),
+            super::has_ascii_token(text, &["y", "Y"]),
+        ) {
+            (true, false) => Some('x'),
+            (false, true) => Some('y'),
+            (true, true) => None,
+            (false, false) => {
+                let mut chars = key.chars();
+                let first = chars.next();
+                match chars.as_str() {
+                    "mm" | "cm" | "um" | "in" | "inch" | "inches" | "mil" | "mils"
+                    | "coordinate" | "coord" => first.filter(|&c| c == 'x' || c == 'y'),
+                    _ => None,
+                }
+            }
+        };
+        Self {
+            key: key.into_boxed_str(),
+            axis,
+        }
+    }
+}
+
+/// One separator convention applies to both header and data.
 #[derive(Copy, Clone)]
 enum TableDelimiter {
+    /// Separate CSV fields, preserving empty cells.
     Comma,
+    /// Keep leading and trailing empty fields in tabular exports.
     Tab,
+    /// Allow commas inside semicolon-separated values.
     Semicolon,
+    /// Collapse runs of ASCII spacing in a simple column listing.
     Whitespace,
 }
 
-/// Parse a delimited text artifact into headers and data rows.
+/// Ignore blank lines and hash comments without renumbering later records.
+/// Return no table without a header. A header alone produces an empty table
+/// so callers can distinguish missing data from an absent table.
 pub(super) fn parse_table(text: &str) -> Option<Table> {
-    let lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .collect::<Vec<_>>();
-    let header = lines.first()?;
+    let mut lines = text.lines().enumerate().filter(|(_, line)| {
+        let trimmed = line.trim_start();
+        !trimmed.is_empty() && !trimmed.starts_with('#')
+    });
+    let (_, header) = lines.next()?;
     let delimiter = detect_table_delimiter(header);
     let headers = split_row(header, delimiter)
         .into_iter()
-        .map(|header| normalize_header(&header))
-        .collect::<Vec<_>>();
+        .map(|header| Header::parse(&header))
+        .collect();
     let rows = lines
-        .iter()
-        .skip(1)
-        .map(|line| split_row(line, delimiter))
-        .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
-        .collect::<Vec<_>>();
-
-    Some(Table { headers, rows }).filter(|table| !table.headers.is_empty())
+        .filter_map(|(index, line)| {
+            let row = split_row(line, delimiter);
+            row.iter()
+                .any(|cell| !cell.is_empty())
+                .then(|| (index + 1, row.into_boxed_slice()))
+        })
+        .collect();
+    Some(Table { headers, rows })
 }
 
-/// Find the first header whose normalized name equals or contains a candidate.
-pub(super) fn find_column(headers: &[String], candidates: &[&str]) -> Option<usize> {
-    let candidates = candidates
-        .iter()
-        .map(|candidate| normalize_header(candidate))
-        .collect::<Vec<_>>();
-    headers.iter().position(|header| {
-        candidates
+/// Try whole normalized aliases in the caller’s priority order, then
+/// partial matches in file order. Require a distinct axis for single-letter
+/// names so "Index" and "Layer" cannot supply placement coordinates.
+pub(super) fn find_column(headers: &[Header], candidates: &[&str]) -> Option<usize> {
+    let mut partial = None;
+    for candidate in candidates {
+        let key = normalize_header(candidate);
+        if let Some(index) = headers.iter().position(|header| header.key.as_ref() == key) {
+            return Some(index);
+        }
+        let limit = partial.unwrap_or(headers.len());
+        if let Some(index) = headers[..limit]
             .iter()
-            .any(|candidate| header == candidate || header.contains(candidate))
-    })
+            .position(|header| match key.as_str() {
+                "x" => header.axis == Some('x'),
+                "y" => header.axis == Some('y'),
+                _ => header.key.contains(&key),
+            })
+        {
+            partial = Some(index);
+        }
+    }
+    partial
 }
 
-/// Return a cell or an empty string when the row is short.
+/// Treat an absent cell in a short row as empty for field validation.
+/// The parser diagnostic separately reports the width mismatch.
 pub(super) fn cell(row: &[String], column: usize) -> &str {
     row.get(column).map(String::as_str).unwrap_or("")
 }
 
+/// Prefer tabs, then commas, then semicolons outside quoted header fields.
+/// Each quote toggles the state, so doubled quotes have no net effect.
 fn detect_table_delimiter(header: &str) -> TableDelimiter {
-    if header.contains('\t') {
-        TableDelimiter::Tab
-    } else if header.contains(',') {
-        TableDelimiter::Comma
-    } else if header.contains(';') {
-        TableDelimiter::Semicolon
-    } else {
-        TableDelimiter::Whitespace
+    let mut delimiter = TableDelimiter::Whitespace;
+    for field in header.split('"').step_by(2) {
+        if field.contains('\t') {
+            return TableDelimiter::Tab;
+        }
+        if field.contains(',') {
+            delimiter = TableDelimiter::Comma;
+        } else if matches!(delimiter, TableDelimiter::Whitespace) && field.contains(';') {
+            delimiter = TableDelimiter::Semicolon;
+        }
     }
+    delimiter
 }
 
+/// Decode one record, trimming cell padding after splitting. Only the
+/// whitespace fallback may discard separators at the ends of a line.
 fn split_row(line: &str, delimiter: TableDelimiter) -> Vec<String> {
+    let line = match delimiter {
+        TableDelimiter::Whitespace => line.trim(),
+        _ => line,
+    };
     let mut cells = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
@@ -104,6 +172,7 @@ fn split_row(line: &str, delimiter: TableDelimiter) -> Vec<String> {
 }
 
 impl TableDelimiter {
+    /// Test a single character outside quotes before collapsing any whitespace run.
     fn matches(self, ch: char) -> bool {
         match self {
             TableDelimiter::Comma => ch == ',',
@@ -114,11 +183,12 @@ impl TableDelimiter {
     }
 }
 
+/// Ignore punctuation, case and spacing so "Mid X" and "mid-x" share a key.
 fn normalize_header(header: &str) -> String {
     header
         .trim_matches('"')
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_ascii_lowercase()
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
 }

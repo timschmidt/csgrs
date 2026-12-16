@@ -1,13 +1,14 @@
 //! Package-level handoff language detectors for sidecar artifact checks.
 //!
-//! `artifacts.rs` owns table parsing and cross-file parity. This module keeps
-//! release-note vocabulary that describes assembly package handoffs separate
-//! from CSV/TSV parsing mechanics.
+//! Search the combined ASCII-lowercase README texts for follow-up evidence.
+//! A vocabulary match can suppress a missing-handoff warning. It does not
+//! validate a process or interpret negation, scope or contradictory notes.
 
-/// Height above which a populated BOM row needs explicit mechanical-height
-/// handoff language rather than only row-local metadata.
+/// A populated height-sensitive row above this many millimeters needs
+/// package-level clearance notes. Exactly five does not trigger the rule.
 pub(super) const TALL_COMPONENT_HEIGHT_MM: &str = "5";
 
+/// Look for oven settings, profiling or time above liquidus for dense packages.
 pub(super) fn mentions_reflow_profile_handoff(text: &str) -> bool {
     has_any(
         text,
@@ -29,6 +30,7 @@ pub(super) fn mentions_reflow_profile_handoff(text: &str) -> bool {
     )
 }
 
+/// Find a component height limit or mechanical clearance instruction for tall parts.
 pub(super) fn mentions_height_handoff(text: &str) -> bool {
     has_any(
         text,
@@ -51,6 +53,7 @@ pub(super) fn mentions_height_handoff(text: &str) -> bool {
     )
 }
 
+/// Recognize review, cooling or heat-transfer notes for thermally sensitive parts.
 pub(super) fn mentions_thermal_validation_handoff(text: &str) -> bool {
     has_any(
         text,
@@ -83,6 +86,7 @@ pub(super) fn mentions_thermal_validation_handoff(text: &str) -> bool {
     )
 }
 
+/// Check for flux, washing or residue guidance where access under parts is limited.
 pub(super) fn mentions_low_standoff_cleanliness_handoff(text: &str) -> bool {
     has_any(
         text,
@@ -104,6 +108,7 @@ pub(super) fn mentions_low_standoff_cleanliness_handoff(text: &str) -> bool {
     )
 }
 
+/// Find tooling, force or finished-hole guidance for compliant connections.
 pub(super) fn mentions_press_fit_handoff(text: &str) -> bool {
     has_any(
         text,
@@ -128,6 +133,7 @@ pub(super) fn mentions_press_fit_handoff(text: &str) -> bool {
     )
 }
 
+/// Recognize bonding, die attachment, inspection or bondable finish notes.
 pub(super) fn mentions_wire_bond_handoff(text: &str) -> bool {
     has_any(
         text,
@@ -155,6 +161,7 @@ pub(super) fn mentions_wire_bond_handoff(text: &str) -> bool {
     )
 }
 
+/// Look for placement instructions for fabrication marks, labels or codes.
 pub(super) fn mentions_fabrication_marking_zone_handoff(text: &str) -> bool {
     has_any(
         text,
@@ -182,6 +189,11 @@ pub(super) fn mentions_fabrication_marking_zone_handoff(text: &str) -> bool {
     )
 }
 
-fn has_any(text: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| text.contains(needle))
+/// Match phrases and stems as substrings. Three short process abbreviations
+/// need token boundaries to distinguish "digital", "diagram" and "aerospace".
+pub(super) fn has_any(text: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|&needle| match needle {
+        "tal" | "iag" | "osp" => super::has_ascii_token(text, &[needle]),
+        _ => text.contains(needle),
+    })
 }

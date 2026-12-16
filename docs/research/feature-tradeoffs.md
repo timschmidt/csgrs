@@ -14,6 +14,40 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC sidecar tables (16 December 2026)
+
+Keep the source lines and column disambiguation described in the
+[audit](rustdoc-audit.md#hyperdrc-sidecar-tables-16-december-2026).
+A development probe compared `ced9f5c2e`, the corrected parser
+with growable rows, and the retained parser with fixed-length rows
+and header keys. Each call parsed a 257-row table through both
+diagnostics and readiness and required no parser issues and exactly
+one placement warning for R1 and R257. The two placements use integer
+and ratio spellings. Timing includes constructing and dropping the
+results. The separate CLI witness exercises the additional cases.
+
+| Measurement | Parent | Growable | Retained |
+| --- | ---: | ---: | ---: |
+| Median ms for ten calls | 173.366 | 172.557 | 171.985 |
+| Allocations per cold call | 20,977 | 20,732 | 20,699 |
+| Reallocations | 604 | 536 | 1,062 |
+| Requested bytes | 1,278,801 | 1,265,689 | 1,256,919 |
+| Peak requested bytes | 534,807 | 538,935 | 528,639 |
+| Development probe bytes | 11,511,840 | 11,523,592 | 11,538,024 |
+
+All three held 10,620 bytes at return and 9,480 after drop.
+Fixed-length storage costs additional reallocations but recovered
+the peak increase from keeping source lines on this input. The
+retained build also avoids a second lowercase string during header
+normalization. Measurements cover each complete build. They do not
+isolate the effect of individual changes.
+
+Seven fresh process sets alternated order after one warmup set on
+x86-64 Linux, Xeon E5-2680 v2, debug information off. Maximum RSS
+was 12,768 KiB in each group and may reflect the launcher. The
+small timing spread does not establish a speed change. Recheck
+wide and ragged inputs before generalizing the allocation result.
+
 ### Hypercurve retained boundary bounds (16 December 2026)
 
 Retain the denominator proof on the selected range and the checks for

@@ -47169,6 +47169,75 @@ retains `docs/evidence/2026-12-16-fixture-workspaces`, 17 files,
 36,798 bytes, manifest digest
 `69d1814171035399c50abf855bdd65eefd1e002e58b89ce5400e21b2bb976f25`.
 
+## HyperDRC sidecar tables (16 December 2026)
+
+Reviewed the following five files in full on `ced9f5c2e` and through
+their changes. This batch covers P6, P30 and P35–P37.
+
+- `crates/hyperdrc/src/package_policy.rs` defines four profile defaults
+  and independent overrides. Checked both directions of boolean
+  override, missing and null fields, and the manifest mapping. Side
+  checks depend on recognized copper. Disabling a missing-file warning
+  leaves duplicate checks active.
+- `crates/hyperdrc/src/checks/artifact_table.rs` owns header lookup,
+  delimiter selection and one-line records. Keep empty tab fields and
+  original line numbers through comment, blank and empty-row filtering.
+  Prefer normalized whole aliases before substrings. Retain standalone
+  axis words before removing punctuation. This reader does not validate
+  balanced quotes, handle embedded newlines or infer units.
+- `crates/hyperdrc/src/checks/artifact_handoff.rs` and
+  `crates/hyperdrc/src/checks/surface_finish.rs` inspect release notes.
+  Reflow and mechanical context can span notes. Compatibility warnings
+  belong to individual README paths. The abbreviated forms TAL, IAg
+  and OSP require ASCII token boundaries. Other stems and phrases
+  still use substring tests and cannot interpret negation.
+- `crates/hyperdrc/tests/artifact_numeric_keys.rs` verifies placement
+  and rotation keys, unavailable numbers, procurement roles, line
+  references and the effects of column identity on exact collisions.
+
+Partial review of crates/hyperdrc/src/checks/artifacts.rs covered
+the public carriers, table diagnostics, BOM part selection, physical
+line propagation in all three table consumers, selected handoff and
+finish checks, and their relevant tests. Continue the line-by-line
+review of that file. Checked the shared token matcher in
+`crates/hyperdrc/src/checks/mod.rs`, public inventory types, defaults,
+side and presence rules, date thresholds and the token consumers in
+`crates/hyperdrc/src/checks/manifest.rs`. Traced the CLI inputs and
+report consumers. See the [caller changes](../MIGRATIONS.md#hyperdrc-sidecar-tables-2026-12-16).
+
+Seven integration regressions failed on the parent. They exposed
+source line drift, tab shifts, quoted header separators, missing
+axes read from Index and Layer, a placement collision hidden by
+Index and Qty, and two ways to confuse manufacturers with parts.
+Two more tests failed on the parent when “digital” and “diagram”
+silently supplied handoff evidence. The final suite also distinguishes
+“aerospace” from OSP. An intermediate axis filter lost annotated
+coordinate words. Preserved that passing parent case as a tenth new
+test. The CLI JSON probe checked the physical line, numeric diagnosis,
+exact collision, part conflict and README warnings together.
+
+All-feature Rustdoc JSON including private and hidden items went
+from 51/78 to 81/81 non-derived declarations in the four library
+files, and from 51/79 to 82/82 in test mode. Counted 22 derived
+members separately. The two expanded profile tests went from zero
+to two documented. The integration file went from 0/4 to 4/4 and
+from 0/5 to 13/13 expanded tests. Repository coverage remains open.
+HyperDRC has 3,646/4,416 library items, 4,074/4,944 in test mode
+and 1,445/2,050 expanded library tests documented in this inventory.
+
+Passed 13 integration cases, 141 library checks and 81 downstream
+library checks with one overlap, three other integration cases and
+three doctests. Clippy with warnings denied, public and private builds
+and rendered checks passed. Formatting passed after the temporary
+probe was removed. The first concurrent attempt saw its file disappear.
+The owner waived complete workflow checks.
+
+Local evidence branch `rustdoc-sidecar-tables-20261216` at
+`19dabb3bfde038978b8a30ebf30a07d168fa0370` retains `docs/evidence/2026-12-16-sidecar-tables`, 44 files,
+273,828 bytes, manifest digest
+`c1e4cfb7c96c087ac3054e299f1c5dd80591d3def2d30cc4e506a8fde4e97fdb`. The archive includes regression patches, CLI checks and
+[three-build measurements](feature-tradeoffs.md#hyperdrc-sidecar-tables-16-december-2026).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

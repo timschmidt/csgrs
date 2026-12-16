@@ -47,83 +47,89 @@ pub struct ManifestGerberLayer {
 }
 
 #[derive(Clone, Debug, Default)]
-/// Public data model for `ManifestInput`.
+/// Evidence for [`file_manifest_readiness`]. Supply file counts along with
+/// their paths. Counts drive presence and duplicate checks independently
+/// of the filename heuristics. The default requests every deliverable.
 pub struct ManifestInput {
-    /// Field `gerber_layers`.
+    /// One entry per Gerber input. Recognized roles determine the artwork counts.
     pub gerber_layers: Vec<ManifestGerberLayer>,
-    /// Field `artifact_paths`.
+    /// Additional board and sidecar paths for naming, revision and date checks.
     pub artifact_paths: Vec<String>,
-    /// Field `bom_file_count`.
+    /// Number of files supplied for bill of materials.
     pub bom_file_count: usize,
-    /// Field `centroid_file_count`.
+    /// Number of files supplied for component placements.
     pub centroid_file_count: usize,
-    /// Field `netlist_file_count`.
+    /// Number of files supplied for netlist.
     pub netlist_file_count: usize,
-    /// Field `fab_drawing_file_count`.
+    /// Number of files supplied for fabrication drawings.
     pub fab_drawing_file_count: usize,
-    /// Field `assembly_drawing_file_count`.
+    /// Number of files supplied for assembly drawings.
     pub assembly_drawing_file_count: usize,
-    /// Field `readme_file_count`.
+    /// Number of files supplied for release notes.
     pub readme_file_count: usize,
-    /// Field `rout_drawing_file_count`.
+    /// Number of files supplied for routing drawings.
     pub rout_drawing_file_count: usize,
-    /// Field `required_artifacts`.
+    /// Which absent sidecars to flag. File counts are supplied separately.
     pub required_artifacts: ManifestRequirements,
-    /// Field `required_layers`.
+    /// Which absent layers to flag in addition to the unconditional copper check.
     pub required_layers: ManifestLayerRequirements,
-    /// Field `declared_copper_layer_count`.
+    /// Optional expected number of Gerber copper layers from the release declaration.
     pub declared_copper_layer_count: Option<usize>,
-    /// Field `generated_date_stale_days`.
+    /// Warn about filename and X2 dates older than this many days. Absent, zero
+    /// or out-of-range values for `i64` select 90 days.
     pub generated_date_stale_days: Option<usize>,
-    /// Field `kicad_copper_layer_count`.
+    /// Optional copper count from the board, compared independently with the Gerbers.
     pub kicad_copper_layer_count: Option<usize>,
-    /// Field `has_board_outline`.
+    /// A board outline is available even if Gerber role detection finds no profile.
     pub has_board_outline: bool,
-    /// Field `has_drill_data`.
+    /// The package provides a drill source, such as Excellon or KiCad holes.
     pub has_drill_data: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-/// Public data model for `ManifestRequirements`.
+/// Resolved sidecar policy, normally copied from [`crate::package_policy::ArtifactRequirements`].
+/// Each flag gates the missing-file warning. Duplicate files still trigger review.
 pub struct ManifestRequirements {
-    /// Field `bom`.
+    /// Warn when no file is supplied for bill of materials.
     pub bom: bool,
-    /// Field `centroid`.
+    /// Warn when no file is supplied for component placements.
     pub centroid: bool,
-    /// Field `netlist`.
+    /// Warn when no file is supplied for netlist.
     pub netlist: bool,
-    /// Field `fab_drawing`.
+    /// Warn when no file is supplied for fabrication drawings.
     pub fab_drawing: bool,
-    /// Field `assembly_drawing`.
+    /// Warn when no file is supplied for assembly drawings.
     pub assembly_drawing: bool,
-    /// Field `readme`.
+    /// Warn when no file is supplied for release notes.
     pub readme: bool,
-    /// Field `rout_drawing`.
+    /// Warn when no file is supplied for routing drawings.
     pub rout_drawing: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-/// Public data model for `ManifestLayerRequirements`.
+/// Layer policy supplied by [`crate::package_policy::LayerRequirements`].
+/// A side-specific check requires recognized copper on that side.
 pub struct ManifestLayerRequirements {
-    /// Field `board_outline`.
+    /// Warn when neither Gerber nor board data supplies an outline.
     pub board_outline: bool,
-    /// Field `drill_data`.
+    /// Warn when the package supplies no drill data.
     pub drill_data: bool,
-    /// Field `top_mask`.
+    /// Warn when top copper lacks matching solder mask openings.
     pub top_mask: bool,
-    /// Field `bottom_mask`.
+    /// Warn when bottom copper lacks matching solder mask openings.
     pub bottom_mask: bool,
-    /// Field `top_paste`.
+    /// Warn when top copper lacks matching paste artwork.
     pub top_paste: bool,
-    /// Field `bottom_paste`.
+    /// Warn when bottom copper lacks matching paste artwork.
     pub bottom_paste: bool,
-    /// Field `top_silkscreen`.
+    /// Warn when top copper lacks matching silkscreen artwork.
     pub top_silkscreen: bool,
-    /// Field `bottom_silkscreen`.
+    /// Warn when bottom copper lacks matching silkscreen artwork.
     pub bottom_silkscreen: bool,
 }
 
 impl Default for ManifestLayerRequirements {
+    /// Enable all layer requirements for a full production handoff.
     fn default() -> Self {
         Self {
             board_outline: true,
@@ -139,6 +145,7 @@ impl Default for ManifestLayerRequirements {
 }
 
 impl Default for ManifestRequirements {
+    /// Enable all sidecar requirements for a full production handoff.
     fn default() -> Self {
         Self {
             bom: true,
@@ -180,7 +187,10 @@ enum GerberRole {
     Other,
 }
 
-/// Run the `file_manifest_readiness` design-readiness check or report helper.
+/// Compare the supplied package inventory, names and parsed metadata with
+/// the requested deliverables. Missing copper is an error even when all
+/// optional requirements are disabled. Date-age checks require a current day.
+/// An empty finding list does not verify the contents or geometry of the files.
 pub fn file_manifest_readiness(input: &ManifestInput) -> Vec<Violation> {
     let classified = input
         .gerber_layers
@@ -2244,17 +2254,11 @@ fn gerber_role_side(role: GerberRole) -> Option<GerberSide> {
 }
 
 fn has_top_side_marker(text: &str) -> bool {
-    has_side_token(text, &["top", "front", "f"]) || text.contains("f.cu")
+    super::has_ascii_token(text, &["top", "front", "f"]) || text.contains("f.cu")
 }
 
 fn has_bottom_side_marker(text: &str) -> bool {
-    has_side_token(text, &["bottom", "bot", "back", "b"]) || text.contains("b.cu")
-}
-
-fn has_side_token(text: &str, tokens: &[&str]) -> bool {
-    text.split(|ch: char| !ch.is_ascii_alphanumeric())
-        .filter(|token| !token.is_empty())
-        .any(|token| tokens.contains(&token))
+    super::has_ascii_token(text, &["bottom", "bot", "back", "b"]) || text.contains("b.cu")
 }
 
 fn package_violation(slug: &str, severity: Severity, message: &str) -> Violation {

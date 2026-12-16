@@ -4,10 +4,14 @@
 //! geometry. They intentionally report review warnings: the authoritative finish
 //! callout should still live in the fabrication drawing or purchase order.
 
+use super::artifact_handoff::has_any;
 use crate::report::{Severity, Violation};
 
-/// Run the `readme_surface_finish_compatibility` design-readiness check or report helper.
-pub fn readme_surface_finish_compatibility(path: &str, normalized: &str) -> Vec<Violation> {
+/// Inspect one ASCII-lowercase README for contact plating, HASL planarity,
+/// press-fit and wire-bond risks. Each rule can emit one warning tagged
+/// with the path. Explicit lead-free HASL skips only the planarity rule.
+/// A finish anywhere in the text may satisfy a rule regardless of context.
+pub(super) fn readme_surface_finish_compatibility(path: &str, normalized: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
 
     // IPC-4552B and IPC-4556 describe ENIG/ENEPIG as multifunctional finishes
@@ -64,6 +68,7 @@ pub fn readme_surface_finish_compatibility(path: &str, normalized: &str) -> Vec<
     violations
 }
 
+/// Recognize exposed contact uses that warrant checking the plating callout.
 fn mentions_edge_contact_use(text: &str) -> bool {
     has_any(
         text,
@@ -82,6 +87,7 @@ fn mentions_edge_contact_use(text: &str) -> bool {
     )
 }
 
+/// Match assembly pitch or package terms that trigger the HASL planarity review.
 fn mentions_fine_pitch_or_array_package(text: &str) -> bool {
     has_any(
         text,
@@ -100,10 +106,7 @@ fn mentions_fine_pitch_or_array_package(text: &str) -> bool {
     )
 }
 
-fn has_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| haystack.contains(needle))
-}
-
+/// Attach a package warning to the source path without inventing a board location.
 fn surface_finish_violation(layer: &str, message: &str) -> Violation {
     Violation::new(
         "production-artifact-readiness",
