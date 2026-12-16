@@ -1,4 +1,7 @@
-//! Validated construction: validation cylinder.
+//! Finite cylindrical solids from exact chart rectangles and oriented cap groups.
+//! Local face admission supplies edge images and wire winding. Shell admission
+//! supplies paired edges and vertex links. A failed family match returns `None`
+//! or `false`, while necessary undecided comparisons and geometry errors propagate.
 
 use crate::topology::*;
 
@@ -35,6 +38,12 @@ impl ArenaModelBuilder {
             .collect())
     }
 
+    /// Check a nonempty wall of the requested orientation in the first
+    /// face's frame. Coincident cylinders can differ by a longitude phase,
+    /// axial translation and simultaneous reversal of both coordinates.
+    /// Reduce independent turns only for coverage. The indexed sweep must
+    /// give multiplicity one over a full turn and the entire height range.
+    /// No cap, nesting or subtraction proof is implied by the wall alone.
     pub(in crate::topology) fn certified_cylinder_side_faces(
         &self,
         _shell: ShellId,
@@ -45,18 +54,13 @@ impl ArenaModelBuilder {
             return Ok(None);
         }
         let cylinder_surface_id = self.face_ref(side_faces[0])?.surface;
-        if side_faces
-            .iter()
-            .any(|face| self.face_ref(*face).map(|face| face.surface) != Ok(cylinder_surface_id))
-        {
-            return Ok(None);
-        }
+        let reference = self.surface_ref(cylinder_surface_id)?;
         let SurfaceExactData::Cylinder {
             origin,
             axis,
             radius,
             ..
-        } = self.surface_ref(cylinder_surface_id)?.exact_data()
+        } = reference.exact_data()
         else {
             return Ok(None);
         };
@@ -72,19 +76,49 @@ impl ArenaModelBuilder {
             let Some((u_min, u_max, v_min, v_max)) = self.cylinder_face_rectangle(*face_id)? else {
                 return Ok(None);
             };
+            // Both coordinates change sign together in an opposed frame.
+            // Transport only the coverage evidence, keeping each stored
+            // face and its pcurves in their authored coordinates.
+            let [u_min, u_max, v_min, v_max] = if face.surface == cylinder_surface_id {
+                [u_min, u_max, v_min, v_max]
+            } else {
+                let Some((sign, phase, height)) = self
+                    .surface_ref(face.surface)?
+                    .coincident_cylinder_chart(reference)?
+                else {
+                    return Ok(None);
+                };
+                if real_values_equal(&sign, &Real::one())? {
+                    [
+                        u_min + &phase,
+                        u_max + phase,
+                        v_min + &height,
+                        v_max + height,
+                    ]
+                } else {
+                    [
+                        &phase - u_max,
+                        phase - u_min,
+                        &height - v_max,
+                        height - v_min,
+                    ]
+                }
+            };
             insert_sorted_real(&mut u_values, &u_min)?;
             insert_sorted_real(&mut u_values, &u_max)?;
             insert_sorted_real(&mut v_values, &v_min)?;
             insert_sorted_real(&mut v_values, &v_max)?;
-            face_coordinates.push((u_min, u_max, v_min, v_max));
+            face_coordinates.push([u_min, u_max, v_min, v_max]);
         }
         if u_values.len() < 2 || v_values.len() < 2 {
             return Ok(None);
         }
-        if !real_values_equal(
-            &(u_values.last().expect("cylinder has angular values") - &u_values[0]),
-            &Real::tau(),
-        )? {
+        if !super::periodic_rectangles::fit_longitudes(&mut u_values, &mut face_coordinates)?
+            || !real_values_equal(
+                &(u_values.last().expect("cylinder has angular values") - &u_values[0]),
+                &Real::tau(),
+            )?
+        {
             return Ok(None);
         }
         let v_min = v_values[0].clone();
@@ -99,7 +133,7 @@ impl ArenaModelBuilder {
         rectangles
             .try_reserve_exact(face_coordinates.len())
             .map_err(|_| GeometryError::Numeric(hyperreal::Problem::Exhausted))?;
-        for (u_min, u_max, face_v_min, face_v_max) in face_coordinates {
+        for [u_min, u_max, face_v_min, face_v_max] in face_coordinates {
             let u_start = exact_real_index(&u_values, &u_min)?;
             let u_end = exact_real_index(&u_values, &u_max)?;
             let v_start = exact_real_index(&v_values, &face_v_min)?;
@@ -163,6 +197,9 @@ impl ArenaModelBuilder {
         Ok(Some((u_min, u_max, v_min, v_max)))
     }
 
+    /// Find the least and greatest authored heights on a linear outer
+    /// wire for sorting candidate wall faces above or below a sphere.
+    /// Leave rectangularity, holes and exact cover to wall certification.
     pub(in crate::topology) fn cylinder_face_v_bounds(
         &self,
         face_id: FaceId,
@@ -184,6 +221,10 @@ impl ArenaModelBuilder {
         exact_real_min_max(&values).map(Some)
     }
 
+    /// After cancelling interior uses, require one circle at the given
+    /// axial parameter with total angular span τ. Every planar piece must
+    /// lie at that height with its oriented normal pointing in the given
+    /// axial direction. Shared images and closed incidence are prerequisites.
     pub(in crate::topology) fn certified_cylinder_cap_group(
         &self,
         faces: &[FaceId],
@@ -254,6 +295,10 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Recognize one end of a cylinder after subtracting a larger coaxial
+    /// sphere. A reversed polar cap meets the full outward wall at the
+    /// corresponding latitude. The far disk must lie beyond that pole.
+    /// Return the side and sphere needed to reproduce the curved cut.
     pub(in crate::topology) fn certified_cylinder_sphere_component_shell(
         &self,
         shell: ShellId,
@@ -365,6 +410,10 @@ impl ArenaModelBuilder {
         Ok(Some(cylinder))
     }
 
+    /// Require an unperforated wall and two distinct disk groups with
+    /// opposite axial normals adjusted for shell orientation. An outward
+    /// shell can instead have one inward spherical end. Reject other
+    /// surface families and faces with inner wires before grouping.
     pub(in crate::topology) fn certified_oriented_cylinder_shell(
         &self,
         shell: ShellId,
@@ -496,6 +545,8 @@ impl ArenaModelBuilder {
         Ok(Some(cylinder))
     }
 
+    /// Recognize an exterior cylinder, including an end cut by a sphere.
+    /// Cavity shells are handled separately at solid admission.
     pub(in crate::topology) fn certified_cylinder_shell(
         &self,
         shell: ShellId,
@@ -503,6 +554,9 @@ impl ArenaModelBuilder {
         self.certified_oriented_cylinder_shell(shell, Orientation::Forward)
     }
 
+    /// Retain the exterior proof alone or add one reversed whole sphere
+    /// strictly inside an intact cylinder. A cylinder with a spherical end
+    /// cannot receive a second subtraction through this representation.
     pub(in crate::topology) fn certified_cylinder_solid(
         &self,
         solid: &Solid,

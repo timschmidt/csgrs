@@ -1,9 +1,19 @@
-//! Validated construction: validation torus.
+//! Ring torus shell certificates in the longitude and tube-angle chart.
+//! Use complete edge images and closed shell incidence from the builder.
+//! A family mismatch gives `None`. Unresolved required predicates and
+//! arithmetic failures propagate.
 
 use super::sector::certified_sector_coverage;
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Check forward rectangular patches on one parameterization,
+    /// splitting coverage at either periodic seam as needed. Each selected
+    /// cell must occur exactly once. Quarter-turn tube cuts make height
+    /// monotone between cuts. Planar groups can restrict axial height,
+    /// longitude or both. Without caps the entire grid must be filled,
+    /// even when one face supplies both pairs of seams. Storage for the
+    /// occupied grid can grow as the product of the two cut counts.
     pub(in crate::topology) fn certified_torus_shell(
         &self,
         shell: ShellId,
@@ -161,17 +171,34 @@ impl ArenaModelBuilder {
             insert_sorted_real(&mut u_values, &u_max)?;
             insert_sorted_real(&mut v_values, &v_min)?;
             insert_sorted_real(&mut v_values, &v_max)?;
-            face_coordinates.push((u_min, u_max, v_min, v_max));
+            face_coordinates.push([u_min, u_max, v_min, v_max]);
+        }
+        if !super::periodic_rectangles::fit_longitudes(&mut u_values, &mut face_coordinates)? {
+            return Ok(None);
         }
         let zero = Real::zero();
         let tau = Real::tau();
-        for (_, _, v_min, v_max) in &face_coordinates {
+        for [_, _, v_min, v_max] in &face_coordinates {
             if decided_model_order(compare_reals(v_min, &zero, crate::STRICT_PREDICATES))?
                 == std::cmp::Ordering::Less
                 || decided_model_order(compare_reals(v_max, &tau, crate::STRICT_PREDICATES))?
                     == std::cmp::Ordering::Greater
             {
-                return Ok(None);
+                let Some(rebased) =
+                    super::periodic_rectangles::rebase(&face_coordinates, SurfaceIsoAxis::V)?
+                else {
+                    return Ok(None);
+                };
+                face_coordinates = rebased;
+                // The original grid may include several turns. Reinsert
+                // the quarter cuts needed for monotone height tests.
+                v_values.clear();
+                v_values.extend((0..=4).map(|index| &quarter * Real::from(index)));
+                for [_, _, v0, v1] in &face_coordinates {
+                    insert_sorted_real(&mut v_values, v0)?;
+                    insert_sorted_real(&mut v_values, v1)?;
+                }
+                break;
             }
         }
         let SurfaceExactData::Torus {
@@ -189,7 +216,7 @@ impl ArenaModelBuilder {
             unreachable!("torus kind carries torus exact data");
         };
         let mut cells = HashSet::new();
-        for (u_min, u_max, v_min, v_max) in &face_coordinates {
+        for [u_min, u_max, v_min, v_max] in &face_coordinates {
             let u_start = exact_real_index(&u_values, u_min)?;
             let u_end = exact_real_index(&u_values, u_max)?;
             let v_start = exact_real_index(&v_values, v_min)?;
@@ -310,7 +337,7 @@ impl ArenaModelBuilder {
         }
 
         if cap_groups.len() > 2
-            || u_values.len() < 5
+            || u_values.len() < 2
             || !real_values_equal(
                 &(u_values.last().expect("torus u grid") - &u_values[0]),
                 &Real::tau(),
@@ -400,6 +427,9 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Find two complete minor circles with opposite centers on the
+    /// major circle. Require every cap piece to lie in one oriented
+    /// plane through the axis and return its inward unit normal.
     pub(in crate::topology) fn certified_torus_longitudinal_cap_group(
         &self,
         faces: &[FaceId],
@@ -495,6 +525,10 @@ impl ArenaModelBuilder {
         Ok(outward.map(|outward| -outward))
     }
 
+    /// Recognize an annular cut strictly between the tube extrema.
+    /// Require one full turn at each of the two predicted latitude radii
+    /// and a common axial plane and normal sign for every cap piece.
+    /// Return the signed height and outward direction.
     pub(in crate::topology) fn certified_torus_cap_group(
         &self,
         faces: &[FaceId],

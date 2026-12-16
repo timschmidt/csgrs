@@ -1,4 +1,8 @@
 //! The solid proof must depend on the covered domain, not the author's patch count.
+
+// Rustdoc follows the fixture builder through nested geometry for auto traits.
+#![cfg_attr(doc, recursion_limit = "256")]
+
 #[path = "support/periodic_cylinder.rs"]
 mod fixture;
 use hyperbrep::*;
@@ -95,5 +99,109 @@ fn invalid_side_coverage_and_archived_orientation_are_rejected() {
                 .validate()
                 .is_err()
         );
+    }
+}
+
+/// Independent chart turns on the two axial bands leave both seam uses
+/// on their original spatial edges. Recheck a split on the shared rim.
+#[test]
+fn independently_lifted_cylinder_bands() {
+    let model = fixture::build_in_charts(&[[0, 4, 0, 1], [0, 4, 1, 2]], 2, |i| {
+        (if i == 0 { -101 } else { 307 }, false)
+    })
+    .unwrap();
+    let cold = fixture::replay(&model);
+    fixture::check(&cold);
+    let rim = cold
+        .edges()
+        .find(|edge| {
+            edge.curve().kind() == Curve3Kind::CircleArc
+                && edge.start().point().try_coordinates().unwrap().z == Real::from(2)
+        })
+        .unwrap();
+    let split = rim
+        .split(
+            (rim.domain().start().try_real().unwrap() + (Real::pi() / Real::from(4)).unwrap())
+                .into(),
+        )
+        .unwrap()
+        .into_model();
+    fixture::check(&fixture::replay(&split));
+}
+
+/// Transport the full rectangle through a quarter-turn phase and a
+/// reversed, translated height chart at the axial T-junction.
+#[test]
+fn cylinder_wall_uses_coincident_frames() {
+    let rectangles = [[0, 1, 0, 2], [1, 4, 0, 1], [1, 4, 1, 2]];
+    for first in [false, true] {
+        let model = fixture::build_in_charts(&rectangles, 2, |i| (i as i32 - 1, (i == 0) == first))
+            .unwrap();
+        let cold = fixture::replay(&model);
+        fixture::check(&cold);
+        let cylinder = builder::cylinder(2.into(), 4.into()).unwrap();
+        let body = BodySet::from_solid(cold.solids().next().unwrap());
+        fixture::check(boolean::intersection(&body, &cylinder).unwrap().model());
+        assert_eq!(
+            boolean::difference(&body, &cylinder)
+                .unwrap()
+                .bodies()
+                .count(),
+            0
+        );
+    }
+}
+
+/// A unit sphere centered halfway up the cylinder removes 4π/3.
+/// The Boolean needs a complete cylinder proof even after reloading
+/// the differently charted wall.
+fn check_cavity(model: &Model) {
+    let ball = builder::sphere(1.into())
+        .unwrap()
+        .transformed(&Matrix4::affine_translation([0.into(), 0.into(), 2.into()]))
+        .unwrap();
+    let body = BodySet::from_solid(model.solids().next().unwrap());
+    let hollow = boolean::difference(&body, &ball).unwrap();
+    let replay = fixture::replay(hollow.model());
+    let solid = replay.solids().next().unwrap();
+    assert_eq!(
+        solid.volume().unwrap(),
+        (Real::from(44) * Real::pi() / Real::from(3)).unwrap()
+    );
+    for (z, expected) in [
+        (1, SolidPointLocation::Boundary),
+        (2, SolidPointLocation::Outside),
+    ] {
+        assert_eq!(
+            solid
+                .classify_point(&Point3::new(0.into(), 0.into(), z.into()))
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+/// Compare the same cavity on a common chart and on two axial bands
+/// separated by 408 complete turns in the authored coordinates.
+#[test]
+fn independently_lifted_cylinder_cavity() {
+    for turns in [[0, 0], [-101, 307]] {
+        let model =
+            fixture::build_in_charts(&[[0, 4, 0, 1], [0, 4, 1, 2]], 2, |i| (turns[i], false))
+                .unwrap();
+        check_cavity(&fixture::replay(&model));
+    }
+}
+
+/// A reversed height axis and a phase shift on part of the wall
+/// must not hide a strictly contained void.
+#[test]
+fn reoriented_cylinder_cavity() {
+    for first in [false, true] {
+        let model = fixture::build_in_charts(&[[0, 1, 0, 2], [1, 4, 0, 1], [1, 4, 1, 2]], 2, |i| {
+            (0, (i == 0) == first)
+        })
+        .unwrap();
+        check_cavity(&fixture::replay(&model));
     }
 }

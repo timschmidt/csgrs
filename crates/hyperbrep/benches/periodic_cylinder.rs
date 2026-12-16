@@ -1,4 +1,8 @@
 //! Indexed rectangle coverage costs and native cylinder replay costs are separate.
+
+// Rustdoc follows the fixture builder through nested geometry for auto traits.
+#![cfg_attr(doc, recursion_limit = "256")]
+
 use hyperbrep::{ArchiveLimits, BuildError, GeometryError, GeometryResult, RawModel};
 #[path = "../tests/support/periodic_cylinder.rs"]
 mod fixture;

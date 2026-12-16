@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP periodic shell validation (16 December 2026)
+
+Keep the [shell checks](rustdoc-audit.md#hyperbrep-periodic-shell-validation-16-december-2026).
+A spherical cap requires the entire trim. Revisit reuse of its validated
+direction at phase close. The lens costs six additional allocation requests
+and 240 cumulative bytes per call. Its warm median increased by 0.9%.
+
+| Completed workflow | First call µs before → after | Warm µs before → after | Requests per six warm calls | Requested bytes per six warm calls |
+| --- | ---: | ---: | ---: | ---: |
+| Cylinder with spherical cavity | 5,415 → 5,378 | 3,878 → 3,868 | 54,301 | 9,144,098 |
+| Four-column ring torus | 3,583 → 3,535 | 2,782 → 2,779 | 54,264 | 5,697,300 |
+| Lens of two unit spheres | 2,587 → 2,582 | 1,788 → 1,804 | 33,024 → 33,060 | 3,788,334 → 3,789,774 |
+
+The same x86-64 Linux release client ran fifteen alternating process pairs
+per fixture against `03c7dc2cb` and the change on CPU 8. Medians include
+construction, result materialization, native round trip and volume check.
+The three archives matched byte for byte in separate runs. Times overlap
+across builds. The development client fell from 33,683,040 to 33,673,128
+file bytes. GNU `size` reported 2,220 fewer text bytes, 728 fewer data
+bytes and 2,952 more BSS bytes. Peak memory and shipped size are unmeasured.
+
+Four workflows previously failed. Warm medians for successful completion
+were 6,099 µs for the shifted cylinder cavity, 5,993 µs for the opposed
+frame cavity, 758 µs for the one-face ring and 1,885 µs for the two-column
+ring with both periods shifted. Revisit grid storage as partition counts
+grow. A split at both seams can quadruple the rectangle count.
+
 ### HyperBREP revolution and sphere sections (16 December 2026)
 
 Keep the [additional section results](rustdoc-audit.md#hyperbrep-revolution-and-sphere-sections-16-december-2026).

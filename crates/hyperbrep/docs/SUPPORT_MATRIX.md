@@ -17,6 +17,18 @@ The [integration record](https://github.com/timschmidt/csgrs-evidence/blob/b2000
 retains current checks and open composition/delivery gates; no whole-stack or
 released-package qualification is inferred from the carrier inventory.
 
+## Periodic shell validation
+
+| Geometry | Certified cases | Limits |
+| --- | --- | --- |
+| Finite cylinder | Independently shifted longitude bands and coincident wall frames, including an opposed axis, translated origin and T-junction. Subtract a strictly interior sphere and replay the cavity. | The separate mixed proof for a spherical cap, wall and end disk still needs one cylinder surface. |
+| Ring torus | One face with two closed seam edges, unequal columns and independent whole turns on either axis. A half ring can use one 180° column and two disks. | Rectangular patches in the same parameterization. Gaps and repeated coverage fail. The constructor still produces its usual grid. |
+| Spherical cap | One complete, consistently directed latitude loop strictly between the poles. | A regular spherical chart rectangle remains a patch. Its first edge cannot certify a cap. |
+
+The [coverage proof](ARCHITECTURE.md#coverage-in-periodic-charts) preserves
+the stored charts and shared edges. See the [regressions and limits](../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-shell-validation-16-december-2026)
+for the tested partitions, replay and downstream operations.
+
 ## Circular revolution patch area
 
 A circular profile whose closed bounding ball misses the axis is

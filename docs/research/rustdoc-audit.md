@@ -45863,9 +45863,107 @@ Local evidence branch `rustdoc-hyperbrep-revolution-sections-20261216` at
 `52b1680fa3bce41bb7d0cffdeb5219db0f55e712` retains 141 files (321,698 bytes).
 Verified digest `1436b78d2bec162ec321ce6e1b4f88b7741d2ec4b1b0972a018d9f331efdd061`.
 
+## HyperBREP periodic shell validation (16 December 2026)
+
+Reviewed the shell recognizers against face admission, certified edge
+images, shell incidence, solid orientation, measures, point queries,
+Boolean reuse and native reload on `03c7dc2cb`. P6, P17–P20, P30 and
+P35–P37 apply. The [support matrix](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md#periodic-shell-validation)
+records the demonstrated cases. The [cost record](feature-tradeoffs.md#hyperbrep-periodic-shell-validation-16-december-2026)
+compares completed results separately from newly admitted shapes.
+
+### Trim and coverage evidence
+
+- Reviewed `crates/hyperbrep/src/topology/validation/sphere.rs` and
+  `crates/hyperbrep/src/topology/validation/sphere_cylinder.rs`. The
+  previous cap recognizer accepted the first edge of a regular chart
+  rectangle as evidence for a whole latitude. A unit sphere patch of
+  longitude width π/2 and latitude 0 through π/6 has area π/4. Test all
+  four choices of first edge. The failure was local to recognition.
+  The experiment did not establish admission of an invalid solid.
+  Reuse the entire trim check in
+  `crates/hyperbrep/src/topology/validation/wire.rs` and update its caller in
+  `crates/hyperbrep/src/topology/builder.rs`. Reviewed the changed routines
+  there. The single-cap mixed recognizer still requires one cylinder ID.
+- Reviewed `crates/hyperbrep/src/topology/validation/cylinder.rs` and
+  `crates/hyperbrep/src/topology/validation/periodic_rectangles.rs`.
+  Reuse the signed frame map in `crates/hyperbrep/src/geometry/periodic_charts.rs`.
+  The parent could measure the shifted wall and intersect an opposed
+  frame wall with a canonical cylinder. Removing an interior unit ball
+  from either returned `FallbackFailed` with `UnsupportedSolidShell`.
+  `crates/hyperbrep/tests/periodic_cylinder.rs` and
+  `crates/hyperbrep/tests/support/periodic_cylinder.rs` check bands
+  408 turns apart, a split shared rim, both reference frames at a
+  T-junction, the exact remaining volume 44π/3 and replayed membership.
+  The split parameter includes the chosen arc's actual domain origin.
+- Reviewed `crates/hyperbrep/src/topology/validation/torus.rs`.
+  Four positive cases in `crates/hyperbrep/tests/periodic_torus.rs`
+  returned `DegenerateShellVolume` on the parent. Two longitude cuts
+  suffice for a whole turn. Split rectangles across each relevant
+  seam, preserve duplicates and restore the tube-angle quarter cuts for
+  monotone height tests. One seam vertex and two closed edges now give
+  area 12π² and volume 6π² for radii 3 and 1. Split either edge and
+  check the result again. Independently shifted columns survive reload.
+  A connected double cover still reaches the generic volume rejection.
+  This diagnostic does not identify the repeated surface.
+- Reviewed `crates/hyperbrep/src/topology/validation/cone.rs`,
+  `crates/hyperbrep/src/topology/validation/convex_groups.rs` and
+  `crates/hyperbrep/src/topology/validation/sector.rs`. After fixing the
+  full ring, two quarter columns succeeded for a half ring while a single
+  semicircle failed. Checked the shared half-coverage predicate in
+  `crates/hyperbrep/src/topology/helpers.rs`. A sinusoidal projection
+  with nonnegative endpoints and strictly positive midpoint stays on
+  the selected side for width at most π. Require the full transverse
+  extent, total selected width π and complementary side. Exercise the
+  wrong side and missing and extra rows. The disk-capped half ring now
+  gives 3π² with the expected sides and boundary after replay. The
+  single-column public fixture exercises the torus. Cone coverage
+  includes the existing closed frustum and sector suites.
+
+### Documentation and checks
+
+Private and hidden all-feature JSON contained 44 documented named
+items in the eight validator files, 50 with test configuration. Checked
+43 documented functions in the expanded tests, including eight test
+bodies, and ten rendered excerpts. The library inventory rose from
+4,693 of 4,963 to 4,724 of 4,964. With test configuration it reached
+4,854 of 5,115. These counts exclude imports, impl records, associated
+types and generated derives. They do not measure prose quality.
+
+Checked private HTML, JSON and expanded functions for the cylinder,
+torus and closed cone integration targets on native and WASI builds
+(27 documented items plus 18 test functions each). The native
+`crates/hyperbrep/benches/periodic_cylinder.rs` view contained 51
+documented items and three generated derive members. Both cylinder
+targets needed a documentation-only recursion limit for the fixture's
+auto traits. Run `python3 scripts/test-hyperbrep-fixture-rustdoc.py`
+from the root. `scripts/test-hyperbrep-fixture-rustdoc.py` renders each
+target independently. Removing each setting in a temporary copy
+reproduced E0275 in both.
+
+Passed all 422 native unit tests and 65 integration tests across ten
+targets in release mode with all features, 15 periodic cases without
+defaults, 35 HyperBREP I/O tests and ten doctests. WASI passed 18
+integration cases and five focused unit tests under Node. Passed
+the WASI test build, workspace formatting, warning-denied Clippy on the
+library, tests and periodic cylinder bench, both warning-denied library
+doc builds, HTML checks and the new fixture check. Repeated the cylinder
+tests on native and WASI after the docs-only changes. Verbose Cargo
+logs contain third-party dependency warnings. The periodic cylinder
+benchmark preserved allocation totals and checksums. The new replay
+fixtures run in process. Full workflow verification was waived.
+
+Local evidence branch `rustdoc-hyperbrep-periodic-shells-20261216` at
+`14ec6fb4024d7f659cabb1d1b57691eb4d1805e1` retains 111 files (465,935 bytes).
+Verified digest `3fa9829954e82993a6dec5ba1bf40b3e06272aa85d2dd9786f4aba1a6ac1cec7`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
+The named library inventory has 180 gaps in `boolean_kernel.rs` and
+60 in `construction.rs`. With tests there are 192 and 61 respectively
+and eight in `topology/tests.rs`. Investigate the generic volume error
+for multiple covers and mixed spherical cap walls in distinct frames.
 Check how trimmed revolution faces consume axis contacts and coplanar
 containment. Review distinct chart lifts on coincident extrusion generators.
 Trace non-scalar clipping cuts and the

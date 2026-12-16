@@ -16,13 +16,22 @@
 
 use crate::topology::*;
 
+/// Signed axial limits and longitudinal halfspaces relative to the carrier frame.
 pub(in crate::topology) struct SectorPlaneBounds {
+    /// Lower height relative to the apex or torus center.
     pub min: Real,
+    /// Upper height, strictly greater than the lower height.
     pub max: Real,
+    /// One or two inward unit normals perpendicular to the axis.
     pub normals: Vec<Vector3>,
 }
 
 impl ArenaModelBuilder {
+    /// Recover one or two inward angular normals and the axial slab
+    /// from at most four coplanar face groups. Frusta require both end
+    /// caps at the limits. A torus uses its natural extrema where a cap
+    /// is absent and requires any supplied axial cut strictly inside.
+    /// Reject inconsistent orientations and nonpositive height ranges.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::topology) fn certified_sector_plane_bounds(
         &self,
@@ -230,10 +239,13 @@ pub(super) fn certified_sector_coverage(
     }))
 }
 
+/// Convex sector occupancy and halfspace orientation witnesses.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Check a quarter and a half sector with disconnected active rows,
+    /// including tiny angular gaps, excessive spans and invalid normals.
     #[test]
     fn sector_coverage_rejects_gaps_wrong_sides_and_partial_columns() {
         let quarter = (Real::pi() / Real::from(2)).unwrap();
@@ -273,5 +285,33 @@ mod tests {
         }
         let half = HashSet::from([(0, 0), (0, 2), (1, 0), (1, 2)]);
         assert!(certify(&angles, &half, vec![Vector3::y()]).is_some());
+    }
+
+    /// Antipodal endpoints agree on the plane. The intervening longitude
+    /// selects a unique side, and every height must have the same coverage.
+    #[test]
+    fn antipodal_columns_require_the_correct_side_and_all_rows() {
+        let u = [Real::zero(), Real::pi(), Real::tau()];
+        let v = [Real::zero(), Real::one(), Real::from(2)];
+        let cells = HashSet::from([(0, 0), (0, 1)]);
+        let certify = |cells: &HashSet<(usize, usize)>, normal: &Vector3| {
+            certified_periodic_longitudinal_half_coverage(
+                &u,
+                &v,
+                cells,
+                &Vector3::x(),
+                &Vector3::y(),
+                normal,
+            )
+            .unwrap()
+        };
+        assert!(certify(&cells, &Vector3::y()));
+        assert!(!certify(&cells, &-Vector3::y()));
+        assert!(!certify(&cells, &Vector3::x()));
+        assert!(!certify(&HashSet::from([(0, 0)]), &Vector3::y()));
+        assert!(!certify(
+            &HashSet::from([(0, 0), (0, 1), (1, 0), (1, 1)]),
+            &Vector3::y()
+        ));
     }
 }

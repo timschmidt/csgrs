@@ -1994,7 +1994,8 @@ pub(super) fn exact_real_index(values: &[Real], value: &Real) -> Result<usize, B
 /// Check coverage of a periodic half surface on an ordered parameter
 /// grid. Each angular column must cover every transverse cell or none.
 /// Use endpoint and midpoint signs of the sinusoidal radial projection
-/// with width at most π/2 for selected and π for omitted columns. Require
+/// with width at most π for each column. At antipodal endpoints the
+/// strict midpoint sign distinguishes the two semicircles. Require
 /// selected width π and check any remaining seam gap on the other side.
 /// Unknown signs or arithmetic failures propagate.
 pub(super) fn certified_periodic_longitudinal_half_coverage(
@@ -2018,7 +2019,6 @@ pub(super) fn certified_periodic_longitudinal_half_coverage(
         return Ok(false);
     }
 
-    let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
     let signed_radial = |angle: &Real| {
         let radial = x.clone() * angle.clone().cos() + y.clone() * angle.clone().sin();
         radial.dot(interior_normal)
@@ -2057,7 +2057,7 @@ pub(super) fn certified_periodic_longitudinal_half_coverage(
             crate::STRICT_PREDICATES,
         ))?;
         if complete {
-            if decided_model_order(compare_reals(&width, &quarter, crate::STRICT_PREDICATES))?
+            if decided_model_order(compare_reals(&width, &Real::pi(), crate::STRICT_PREDICATES))?
                 == std::cmp::Ordering::Greater
                 || start_order == std::cmp::Ordering::Less
                 || midpoint_order != std::cmp::Ordering::Greater

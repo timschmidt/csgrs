@@ -77,12 +77,13 @@ impl ArenaModelBuilder {
 
     /// Require one constant latitude strictly between the poles. The directed
     /// linear pieces must join continuously in longitude and advance exactly
-    /// one signed turn without reversing direction.
+    /// one signed turn without reversing direction. Return the latitude
+    /// and longitude order in the wire's traversal. The face orientation
+    /// determines which pole, if any, belongs to the retained portion.
     pub(in crate::topology) fn validate_spherical_trim(
         &self,
         wire: WireId,
-        _orientation: Orientation,
-    ) -> Result<(), BuildError> {
+    ) -> Result<(Real, std::cmp::Ordering), BuildError> {
         let wire_record = self.wire_ref(wire)?;
         let mut first_u = None;
         let mut previous_u = None;
@@ -139,7 +140,8 @@ impl ArenaModelBuilder {
             return Err(BuildError::InvalidSphericalTrim(wire));
         }
         let total = previous_u.expect("nonempty wire") - first_u.expect("nonempty wire");
-        let expected = match direction.expect("nonempty wire") {
+        let direction = direction.expect("nonempty wire");
+        let expected = match direction {
             std::cmp::Ordering::Greater => Real::tau(),
             std::cmp::Ordering::Less => -Real::tau(),
             std::cmp::Ordering::Equal => unreachable!("zero spans rejected"),
@@ -147,7 +149,7 @@ impl ArenaModelBuilder {
         if !real_values_equal(&total, &expected)? {
             return Err(BuildError::InvalidSphericalTrim(wire));
         }
-        Ok(())
+        Ok((latitude, direction))
     }
 
     /// Read the first latitude and net longitude direction from the first and

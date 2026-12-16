@@ -55,7 +55,7 @@ impl Surface {
     /// `(sign * u + phase, sign * v + height)`, where the right-handed
     /// frames make the same sign apply to both coordinates. Distinct
     /// carriers and other families yield `None`. Undecided tests propagate.
-    fn coincident_cylinder_chart(
+    pub(crate) fn coincident_cylinder_chart(
         &self,
         target: &Self,
     ) -> GeometryResult<Option<(Real, Real, Real)>> {

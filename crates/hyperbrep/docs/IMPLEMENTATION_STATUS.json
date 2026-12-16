@@ -6127,6 +6127,40 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-revolution-and-sphere-sections-16-december-2026",
       "limits": "Plane cuts require a normal parallel to the revolution axis. Isolated circles require represented profile data and distinct radii. Partial profile overlaps remain unsupported. Tilted sphere poles give spatial circles without operand pcurves."
+    },
+    {
+      "id": "periodic-shell-validation",
+      "source_base_revision": "03c7dc2cb",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Certify complete periodic wall coverage in coincident cylinder frames and ring tori with independent turns on either axis. Check the side of a half turn and the complete trim of a spherical cap.",
+      "source": "../src/topology/validation/torus.rs",
+      "regressions": [
+        "spherical_rectangle_is_not_a_cap",
+        "both_periods_preserve_seam_crossings",
+        "antipodal_columns_require_the_correct_side_and_all_rows",
+        "independently_lifted_cylinder_bands",
+        "cylinder_wall_uses_coincident_frames",
+        "independently_lifted_cylinder_cavity",
+        "reoriented_cylinder_cavity",
+        "one_patch_torus_survives_seam_splits",
+        "independent_turns_on_both_torus_axes",
+        "independent_major_circle_turns",
+        "independent_minor_circle_turns",
+        "reject_double_torus_cover",
+        "half_torus_accepts_one_antipodal_column"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-periodic-shell-validation-16-december-2026",
+      "limits": "The torus requires one analytic parameterization. Cone and torus grids can grow quadratically. The mixed spherical cap and cylinder proof retains its shared cylinder surface restriction. Double torus coverage reaches the generic shell volume error."
     }
   ],
   "work_packages": [

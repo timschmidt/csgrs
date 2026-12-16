@@ -1,8 +1,15 @@
-//! Validated construction: validation sphere.
+//! Spherical solids from whole surfaces, polar caps and latitude bands.
+//! These proofs consume validated faces and closed oriented incidence.
+//! A family mismatch gives `None`. Numeric failures and unresolved required
+//! predicates stop admission. Strict nesting is a separate solid check.
 
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Require a hole-free spherical face bounded by one complete
+    /// latitude circuit. Increasing longitude keeps the upper pole on a
+    /// forward face, and reversal exchanges the poles. Closed UV polygons
+    /// remain ordinary trims even when their first edge follows a latitude.
     pub(in crate::topology) fn certified_spherical_cap_face(
         &self,
         face_id: FaceId,
@@ -23,19 +30,14 @@ impl ArenaModelBuilder {
         else {
             return Ok(None);
         };
-        let wire = self.wire_ref(outer)?;
-        let Some(first_use) = wire.edge_uses.first() else {
-            return Ok(None);
+        // A spherical face can also carry a closed chart polygon. Its
+        // first edge alone does not establish a full latitude circuit.
+        let (latitude, direction) = match self.validate_spherical_trim(outer) {
+            Ok(trim) => trim,
+            Err(BuildError::UnsupportedSphericalTrim(_)) => return Ok(None),
+            Err(error) => return Err(error),
         };
-        let pcurve = self.pcurve_ref(self.edge_use_ref(*first_use)?.pcurve)?;
-        let Some(line) = pcurve.line_segment() else {
-            return Ok(None);
-        };
-        let increasing = decided_model_order(compare_reals(
-            line.end().x(),
-            line.start().x(),
-            crate::STRICT_PREDICATES,
-        ))? == std::cmp::Ordering::Greater;
+        let increasing = direction == std::cmp::Ordering::Greater;
         let upper = match face.orientation {
             Orientation::Forward => increasing,
             Orientation::Reversed => !increasing,
@@ -44,12 +46,16 @@ impl ArenaModelBuilder {
             center,
             axis,
             radius,
-            latitude: line.start().y().clone(),
+            latitude,
             upper,
             orientation: face.orientation,
         }))
     }
 
+    /// Check two caps joined along a shared rim on strictly intersecting
+    /// spheres. Each selected pole's membership in the other ball identifies
+    /// a lens, union or oriented difference. For a difference store the
+    /// outward sphere first regardless of the supplied face order.
     pub(in crate::topology) fn certified_sphere_pair_shell(
         &self,
         shell: ShellId,
@@ -152,6 +158,10 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Collect a whole outward sphere with reversed spherical cavities or
+    /// one strictly contained cylindrical cavity. The solid builder checks
+    /// spherical nesting and pairwise separation separately. With no voids
+    /// also try the axial and cylindrical clipping certificates.
     pub(in crate::topology) fn certified_sphere_solid(
         &self,
         solid: &Solid,
@@ -204,6 +214,8 @@ impl ArenaModelBuilder {
         self.certified_sphere_segment_shell(solid.outer)
     }
 
+    /// Check strict clearance of both farthest rim points from the sphere
+    /// boundary via the analytic profiles. Decline cut cylinders and contact.
     pub(in crate::topology) fn sphere_strictly_contains_cylinder(
         &self,
         sphere_center: &Point3,
@@ -227,6 +239,8 @@ impl ArenaModelBuilder {
         .map_err(BuildError::from)
     }
 
+    /// Require strict clearance from both caps and the radial wall of an
+    /// intact cylinder. Decline a cylinder already cut by a sphere.
     pub(in crate::topology) fn cylinder_strictly_contains_sphere(
         &self,
         cylinder: &CertifiedCylinderShell,
@@ -250,6 +264,10 @@ impl ArenaModelBuilder {
         .map_err(BuildError::from)
     }
 
+    /// Dispatch coaxial cylindrical trims by the presence of planes.
+    /// For a single spherical face with planes, recognize a band or
+    /// a polar cap closed by one disk at the exact latitude height.
+    /// The returned axial limits are relative to the sphere center.
     pub(in crate::topology) fn certified_sphere_segment_shell(
         &self,
         shell: ShellId,
@@ -381,6 +399,9 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Match the two ordered latitudes of a forward spherical band
+    /// to two planar disk groups. Their normals must point out of
+    /// the retained slab at its lower and upper heights respectively.
     pub(in crate::topology) fn certified_sphere_band_shell(
         &self,
         shell: ShellId,
@@ -450,6 +471,10 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Recover a disk's axial height from its boundary center and
+    /// require a full turn of radius `sqrt(r² − height²)`. Every plane
+    /// must have that height and the same oriented axial sign. An
+    /// invalid square root propagates as a numeric error.
     pub(in crate::topology) fn certified_sphere_planar_cap_group(
         &self,
         faces: &[FaceId],
@@ -538,6 +563,11 @@ impl ArenaModelBuilder {
         Ok(outward.map(|outward| (height, outward)))
     }
 
+    /// Recognize coaxial radial clipping without planar ends. Two
+    /// opposite caps plus an outward wall retain the inner cylinder.
+    /// One band with a reversed wall retains the material outside it.
+    /// Require symmetric nonzero intersection heights and a complete
+    /// wall between them with the exact latitude radius.
     pub(in crate::topology) fn certified_sphere_cylinder_shell(
         &self,
         shell: ShellId,
@@ -675,6 +705,10 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Check a central spherical band between two disjoint outward
+    /// cylinder walls on a single surface ID. Each wall must run from
+    /// its intersection latitude past the corresponding pole to an
+    /// outward disk. Store the full interval for union classification.
     pub(in crate::topology) fn certified_sphere_cylinder_union_shell(
         &self,
         shell: ShellId,
@@ -861,6 +895,10 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Recognize a sphere with the requested orientation as one whole
+    /// face, two complementary caps on the same surface, or caps joined
+    /// by bands. For the two-cap case, closed shell incidence and the
+    /// validated boundary images already establish the common rim.
     pub(in crate::topology) fn certified_oriented_sphere_shell(
         &self,
         shell: ShellId,
@@ -908,6 +946,9 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Require one cap at each pole and at least one band on the same
+    /// oriented support. Order bands by lower latitude and require exact
+    /// adjacency from cap to cap. Insertion can take quadratic work.
     pub(in crate::topology) fn certified_subdivided_sphere_shell(
         &self,
         shell: ShellId,
@@ -989,5 +1030,109 @@ impl ArenaModelBuilder {
             }
         }
         Ok(Some((lower_cap.center, lower_cap.radius)))
+    }
+}
+
+/// A closed UV rectangle on the unit sphere has a latitude along its
+/// first edge but covers only one eighth of the northern hemisphere.
+/// Rotating the first use must never turn it into a polar cap.
+#[test]
+fn spherical_rectangle_is_not_a_cap() {
+    let quarter = (Real::pi() / Real::from(2)).unwrap();
+    let latitude = (Real::pi() / Real::from(6)).unwrap();
+    let corners = [
+        CurvePoint2::new(Real::zero(), Real::zero()),
+        CurvePoint2::new(quarter.clone(), Real::zero()),
+        CurvePoint2::new(quarter.clone(), latitude.clone()),
+        CurvePoint2::new(Real::zero(), latitude.clone()),
+    ];
+    let parallel = |v: Real| {
+        Curve3::circle_arc(
+            Point3::origin() + Vector3::z() * v.clone().sin(),
+            Vector3::x(),
+            Vector3::y(),
+            v.cos(),
+            Real::zero(),
+            quarter.clone(),
+        )
+        .unwrap()
+    };
+    let meridian = |direction| {
+        Curve3::circle_arc(
+            Point3::origin(),
+            direction,
+            Vector3::z(),
+            Real::one(),
+            Real::zero(),
+            latitude.clone(),
+        )
+        .unwrap()
+    };
+    let arcs = [
+        parallel(Real::zero()),
+        meridian(Vector3::y()),
+        parallel(latitude.clone()).reversed().unwrap(),
+        meridian(Vector3::x()).reversed().unwrap(),
+    ];
+    for first in 0..4 {
+        let mut builder = ArenaModelBuilder::new();
+        let sphere = builder
+            .surface(
+                Surface::sphere(
+                    Point3::origin(),
+                    Vector3::x(),
+                    Vector3::y(),
+                    Vector3::z(),
+                    Real::one(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let vertices = arcs
+            .iter()
+            .map(|curve| builder.vertex(curve.start().unwrap().into()).unwrap())
+            .collect::<Vec<_>>();
+        let mut uses = Vec::new();
+        for (i, curve) in arcs.iter().enumerate() {
+            let j = (i + 1) % 4;
+            let id = builder.curve(curve.clone()).unwrap();
+            let edge = builder
+                .edge(vertices[i], vertices[j], id, curve.domain().clone())
+                .unwrap();
+            let line = LineSeg2::try_new(corners[i].clone(), corners[j].clone()).unwrap();
+            let pcurve = builder.pcurve(Pcurve::new(Curve2::from(line))).unwrap();
+            let scale = if i % 2 == 0 {
+                quarter.clone()
+            } else {
+                latitude.clone()
+            };
+            uses.push(
+                builder
+                    .edge_use(
+                        edge,
+                        Direction::Forward,
+                        pcurve,
+                        ParameterCorrespondence::affine(scale, Real::zero()).unwrap(),
+                    )
+                    .unwrap(),
+            );
+        }
+        uses.rotate_left(first);
+        let wire = builder.wire(uses).unwrap();
+        let face = builder
+            .face(sphere, Orientation::Forward, wire, vec![])
+            .unwrap();
+        assert!(
+            builder
+                .certified_spherical_cap_face(face)
+                .unwrap()
+                .is_none()
+        );
+        builder.shell(vec![face]).unwrap();
+        let model = builder.finish().unwrap();
+        assert_eq!(
+            model.face_area(face).unwrap(),
+            (Real::pi() / Real::from(4)).unwrap()
+        );
     }
 }

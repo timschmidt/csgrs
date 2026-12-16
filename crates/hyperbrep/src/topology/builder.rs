@@ -299,8 +299,8 @@ impl ArenaModelBuilder {
                     return Err(BuildError::UnsupportedSphericalTrim(outer));
                 }
                 if let Some(upper_wire) = inner.first() {
-                    self.validate_spherical_trim(outer, orientation)?;
-                    self.validate_spherical_trim(*upper_wire, orientation)?;
+                    self.validate_spherical_trim(outer)?;
+                    self.validate_spherical_trim(*upper_wire)?;
                     let (lower_latitude, lower_direction) =
                         self.spherical_trim_coordinates(outer)?;
                     let (upper_latitude, upper_direction) =
@@ -320,8 +320,8 @@ impl ArenaModelBuilder {
                         return Err(BuildError::InvalidSphericalTrim(outer));
                     }
                 } else {
-                    match self.validate_spherical_trim(outer, orientation) {
-                        Ok(()) => {}
+                    match self.validate_spherical_trim(outer) {
+                        Ok(_) => {}
                         Err(BuildError::UnsupportedSphericalTrim(_)) => {
                             self.validate_wire_simplicity(outer)?;
                             self.validate_wire_orientation(outer, orientation, true, surface)?;

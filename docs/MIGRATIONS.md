@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP periodic shell validation (2026-12-16)
+
+Callers can keep the original [periodic face charts](../crates/hyperbrep/docs/SUPPORT_MATRIX.md#periodic-shell-validation)
+when validating a ring torus or cutting a spherical void from a cylinder.
+A single torus face can own both seam pairs. Iterate over edge uses when
+working with a face, since one edge can occur twice. A spherical cap requires
+a complete latitude circuit. Public signatures and archive records are
+unchanged. Loading an archive rechecks the geometry.
+
 ## HyperBREP revolution and sphere sections (2026-12-16)
 
 Callers of `Surface::intersect_surface` can now receive additional exact

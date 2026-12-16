@@ -1,9 +1,16 @@
-//! Validated construction: validation cone.
+//! Outward conical frusta with rectangular side partitions and planar ends.
+//! The shell owner has checked opposite edge uses and circular vertex links.
 
 use super::sector::certified_sector_coverage;
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Verify positive slant limits and a single conical chart up to
+    /// whole longitude turns. Tile each face boundary and reject repeated
+    /// grid cells. Two planar groups require a complete revolution, three
+    /// a longitudinal half and four a convex sector. The cell set can grow
+    /// as the product of the cut counts. Mismatches return `None` and
+    /// undecided predicates and arithmetic failures propagate.
     pub(in crate::topology) fn certified_cone_frustum_shell(
         &self,
         shell: ShellId,
@@ -102,22 +109,8 @@ impl ArenaModelBuilder {
         // Independently authored charts can use different integral U lifts.
         // Keep the original topology and maps; reduce only the coverage
         // evidence when it cannot already fit in one common period.
-        if let (Some(first), Some(last)) = (u_values.first(), u_values.last())
-            && decided_model_order(compare_reals(
-                &(last - first),
-                &Real::tau(),
-                crate::STRICT_PREDICATES,
-            ))? == std::cmp::Ordering::Greater
-        {
-            let Some(rebased) = super::periodic_rectangles::rebase(&face_coordinates)? else {
-                return Ok(None);
-            };
-            face_coordinates = rebased;
-            u_values.clear();
-            for [u0, u1, _, _] in &face_coordinates {
-                insert_sorted_real(&mut u_values, u0)?;
-                insert_sorted_real(&mut u_values, u1)?;
-            }
+        if !super::periodic_rectangles::fit_longitudes(&mut u_values, &mut face_coordinates)? {
+            return Ok(None);
         }
         let cap_groups = self.planar_face_groups(faces)?;
         if !matches!(cap_groups.len(), 2..=4)
@@ -241,6 +234,10 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Identify one oriented plane through the axis and the outward
+    /// end planes at the two slant limits. Require a single residual
+    /// boundary on each group. Return the inward halfspace normal for
+    /// the independent angular occupancy test.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::topology) fn certified_cone_longitudinal_cap_groups(
         &self,

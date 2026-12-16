@@ -112,10 +112,13 @@ impl ArenaModelBuilder {
     }
 }
 
+/// Admission and mutation tests for partitioned box shells.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Partition the second operand's box faces with a radius-five cylinder,
+    /// retaining the original material and curved subdivision edges.
     fn partitioned_box() -> ArenaModel {
         let p = |x: i32, y: i32, z: i32| Point3::new(x.into(), y.into(), z.into());
         let (cylinder, cylinder_id) = crate::construction::cylinder(5.into(), 6.into()).unwrap();
@@ -127,8 +130,8 @@ mod tests {
             .0
     }
 
-    // Test-only extraction: keep all admitted local faces but remove the solid
-    // so ordinary shell admission must run, without transferred solid proofs.
+    /// Drop solid ownership and import the locally admitted shell into
+    /// a fresh builder so no prior solid certificate can decide the test.
     fn shell_builder(mut model: ArenaModel) -> ArenaModelBuilder {
         Arc::make_mut(&mut model.data).solids.clear();
         let mut builder = ArenaModelBuilder::new();
@@ -136,6 +139,8 @@ mod tests {
         builder
     }
 
+    /// Require the grouped convex proof and the original box volume after
+    /// the unsplit convex recognizer declines the partitioned faces.
     #[test]
     fn axial_partitioned_caps_admit_by_complete_oriented_cover() {
         let model = partitioned_box();
@@ -160,6 +165,8 @@ mod tests {
         );
     }
 
+    /// Break one cap group three ways and distinguish failed edge
+    /// multiplicity from inconsistent oriented planar coverage.
     #[test]
     fn axial_partitioned_cover_rejects_missing_duplicate_and_opposed_faces() {
         let model = partitioned_box();

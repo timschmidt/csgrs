@@ -1,8 +1,15 @@
-//! Validated construction: validation sphere_cylinder.
+//! One spherical cap joined to a finite wall and one planar end disk.
 
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Verify a forward spherical cap and a single-chart coaxial wall.
+    /// An outward wall toward the center gives intersection and one away
+    /// from it gives union. An inward wall toward the center gives difference.
+    /// The disk must be beyond the pole for union or strictly between the
+    /// two potential sphere intersections otherwise. In the latter cases
+    /// extend the hidden cylinder end beyond the sphere for point queries.
+    /// Unmatched configurations return `None` and numeric errors propagate.
     pub(in crate::topology) fn certified_sphere_cylinder_capped_shell(
         &self,
         shell: ShellId,

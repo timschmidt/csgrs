@@ -84,12 +84,12 @@ impl Grid {
         u: usize,
         v: usize,
         forward: bool,
-        shift: &Real,
+        chart: &impl Fn(Real, Real) -> CurvePoint,
     ) -> EdgeUseKey {
         let edge = self.edge(horizontal, u, v);
-        let a = CurvePoint::new(Self::angle(u) + shift, self.height(v));
-        let b = CurvePoint::new(
-            Self::angle(u + usize::from(horizontal)) + shift,
+        let a = chart(Self::angle(u), self.height(v));
+        let b = chart(
+            Self::angle(u + usize::from(horizontal)),
             self.height(v + usize::from(!horizontal)),
         );
         let (a, b, direction) = if forward {
@@ -187,6 +187,16 @@ impl Grid {
 /// This fixture deliberately permits bad rectangle lists for rejection tests;
 /// local edge/face construction is exact before shell/solid validation runs.
 pub fn build(rectangles: &[[usize; 4]], levels: usize, turns: i32) -> Result<Model, BuildError> {
+    build_in_charts(rectangles, levels, |_| (turns, false))
+}
+
+/// Give each rectangle its own longitude lift and optionally a second
+/// frame at z = 9 with swapped equatorial axes and reversed height.
+pub fn build_in_charts(
+    rectangles: &[[usize; 4]],
+    levels: usize,
+    chart_for: impl Fn(usize) -> (i32, bool),
+) -> Result<Model, BuildError> {
     let mut grid = Grid {
         builder: ModelBuilder::new(),
         vertices: BTreeMap::new(),
@@ -207,20 +217,42 @@ pub fn build(rectangles: &[[usize; 4]], levels: usize, turns: i32) -> Result<Mod
             .unwrap(),
         )
         .unwrap();
-    let shift = Real::tau() * Real::from(turns);
-    for &[a, b, c, d] in rectangles {
+    for (index, &[a, b, c, d]) in rectangles.iter().enumerate() {
+        let (turns, reversed) = chart_for(index);
+        let shift = Real::tau() * Real::from(turns);
+        let surface = if reversed {
+            grid.builder.surface(
+                Surface::cylinder(
+                    Point3::new(0.into(), 0.into(), 9.into()),
+                    Vector3::y(),
+                    Vector3::x(),
+                    -Vector3::z(),
+                    2.into(),
+                )
+                .unwrap(),
+            )?
+        } else {
+            surface.clone()
+        };
+        let chart = |u: Real, v: Real| {
+            if reversed {
+                CurvePoint::new(Grid::angle(1) - u + &shift, Real::from(9) - v)
+            } else {
+                CurvePoint::new(u + &shift, v)
+            }
+        };
         let mut uses = Vec::new();
         for u in a..b {
-            uses.push(grid.side_use(true, u, c, true, &shift));
+            uses.push(grid.side_use(true, u, c, true, &chart));
         }
         for v in c..d {
-            uses.push(grid.side_use(false, b, v, true, &shift));
+            uses.push(grid.side_use(false, b, v, true, &chart));
         }
         for u in (a..b).rev() {
-            uses.push(grid.side_use(true, u, d, false, &shift));
+            uses.push(grid.side_use(true, u, d, false, &chart));
         }
         for v in (c..d).rev() {
-            uses.push(grid.side_use(false, a, v, false, &shift));
+            uses.push(grid.side_use(false, a, v, false, &chart));
         }
         let wire = grid.builder.wire(&uses)?;
         faces.push(

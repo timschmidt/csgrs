@@ -171,6 +171,29 @@ curves: each Cartesian coordinate is affine along axial lines that reach the
 trim boundary. This supplies the existing disjoint Boolean path with a per-face
 proof, preserving selected closed edges without transferring unselected bodies.
 
+### Coverage in periodic charts
+
+The [shell validators](../src/topology/validation/periodic_rectangles.rs)
+work on a copy of the trim bounds. A coincident cylinder can use a
+different frame. Its rectangle maps into the first face's chart by
+`(u,v) ↦ (s u + phase, s v + height)`. Opposite axes give `s = −1`,
+so both intervals exchange their lower and upper endpoints. This preserves
+orientation. The cylinder sweep still requires one layer over the full wall.
+
+Cylinders, frusta and ring tori keep a common longitude lift if it fits
+in one turn. Otherwise they split at multiples of τ. On a torus the
+tube angle also wraps and the height tests need quarter-turn cuts.
+Reducing both axes can produce four rectangles from one. Each retains
+its multiplicity. Torus and cone coverage can occupy the product of the
+cut counts. A longitudinal half needs every row of each selected column.
+For a column of width π, the boundary rays alone cannot distinguish
+the two halves. The radial projection onto the inward normal must be
+strictly positive at the midpoint and nonnegative at both ends.
+
+The spherical cap proof uses every edge of the latitude wire to
+establish the signed turn. A closed chart polygon can have a latitude
+as its first edge. It does not select a pole on that evidence alone.
+
 ## Retained inverse parameters
 
 [`Parameter`](../src/parameter.rs) holds an authored `Real` or a certified
