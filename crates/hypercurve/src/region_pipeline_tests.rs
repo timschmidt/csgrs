@@ -1,3 +1,6 @@
+//! Exact region admission, retained boundaries, measurements and downstream replay.
+//! Numerical checks on conic area projections complement the exact topology assertions.
+
 use crate::FillRule;
 use crate::bezier_retained_measure::BezierRetainedCurveEnvelope2;
 use crate::{
@@ -10,39 +13,48 @@ use crate::{
 };
 use proptest::prelude::*;
 
+/// Lift a signed integer exactly for scalar and coefficient fixtures.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Construct a fixture ratio by exact division. A zero denominator fails the test.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Build a fixture point from two exact integers.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Use strict predicates unless the case explicitly compares both policies.
 fn policy() -> CurveContext {
     CurveContext::STRICT
 }
 
+/// Adapt raw decisions and observed operations to the same assertion helper.
 trait IntoCertifiedClassification<T> {
+    /// Require certainty when an operation supplied a receipt.
     fn into_certified_classification(self) -> Classification<T>;
 }
 
 impl<T> IntoCertifiedClassification<T> for Classification<T> {
+    /// Preserve a raw classification unchanged.
     fn into_certified_classification(self) -> Classification<T> {
         self
     }
 }
 
 impl<T> IntoCertifiedClassification<T> for CurveOutcome<Classification<T>> {
+    /// Check the operation receipt before extracting the classification.
     fn into_certified_classification(self) -> Classification<T> {
         assert_eq!(self.certainty, CurveCertainty::Certified);
         self.value
     }
 }
 
+/// Extract a decision, rejecting uncertainty and any observed terminal use.
 fn decided<T>(classification: impl IntoCertifiedClassification<T>) -> T {
     match classification.into_certified_classification() {
         Classification::Decided(value) => value,
@@ -50,10 +62,13 @@ fn decided<T>(classification: impl IntoCertifiedClassification<T>) -> T {
     }
 }
 
+/// Require the bounded scalar comparison to prove equality, including across representations.
 fn assert_real_eq(left: &Real, right: &Real) {
     assert_eq!(left.partial_cmp(right), Some(std::cmp::Ordering::Equal));
 }
 
+/// Check a numerical reference after binary64 projection. This cannot establish symbolic
+/// equality.
 fn assert_real_close(left: &Real, right: &Real, tolerance: f64) {
     let left = left.to_f64_lossy().expect("left Real is approximable");
     let right = right.to_f64_lossy().expect("right Real is approximable");
@@ -63,14 +78,18 @@ fn assert_real_close(left: &Real, right: &Real, tolerance: f64) {
     );
 }
 
+/// Distinguish rejected boundary evidence from arithmetic or geometric blockers.
 fn assert_topology_error<T>(result: Result<T, CurveError>) {
     assert!(matches!(result, Err(CurveError::Topology(_))));
 }
 
+/// Wrap prevalidated fragment labels for traversal tests without rediscovering intersections.
 fn graph(fragments: Vec<BezierArrangementFragment2>) -> BezierArrangementGraph2 {
     BezierArrangementGraph2::from_certified_fragments(fragments)
 }
 
+/// Preserve source and local fragment indices while concatenating split outputs for
+/// traversal.
 fn split_graph(
     splits: &[crate::bezier_split::BezierSplitMaterialization2],
 ) -> BezierArrangementGraph2 {
@@ -113,6 +132,8 @@ fn region_from_traversal(
     CurveRegion2::try_from_boundary_paths_with_policy(&paths, FillRule::EvenOdd, policy)
 }
 
+/// Measure one admitted loop directly, bypassing the optional native line and arc
+/// representation.
 fn loop_envelope(boundary: &CurveRegionBoundaryLoop2) -> BezierRetainedCurveEnvelope2 {
     let region = CurveRegion2::new(vec![boundary.clone()]).unwrap();
     decided(BezierRetainedCurveEnvelope2::from_region(
@@ -121,10 +142,13 @@ fn loop_envelope(boundary: &CurveRegionBoundaryLoop2) -> BezierRetainedCurveEnve
     ))
 }
 
+/// Require a connected cycle with replayable fragment evidence under strict predicates.
 fn retained_loop(fragments: Vec<BezierSplitFragment2>) -> CurveRegionBoundaryLoop2 {
     CurveRegionBoundaryLoop2::new(fragments, &policy()).unwrap()
 }
 
+/// Reverse traversal while preserving the selected source range. Refuse materialized
+/// fixtures.
 fn reversed_algebraic_fragment(fragment: &BezierSplitFragment2) -> BezierSplitFragment2 {
     assert!(matches!(
         fragment,
@@ -133,6 +157,7 @@ fn reversed_algebraic_fragment(fragment: &BezierSplitFragment2) -> BezierSplitFr
     fragment.reversed().unwrap()
 }
 
+/// Select one half by the root of 2t − 1 in (2/5, 3/5) for endpoint provenance tests.
 fn algebraic_midpoint_parameter() -> BezierAlgebraicParameter2 {
     let polynomial = decided(
         BezierParameterPolynomial::try_new_power_basis_with_policy(vec![r(-1), r(2)], &policy())
@@ -146,6 +171,7 @@ fn algebraic_midpoint_parameter() -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Isolate the positive root of 2t² − 1 between 2/3 and 3/4.
 fn algebraic_sqrt_half_parameter() -> BezierAlgebraicParameter2 {
     let polynomial = decided(
         BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -162,6 +188,7 @@ fn algebraic_sqrt_half_parameter() -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Isolate the positive root of 8t² − 1 between 1/3 and 2/5.
 fn algebraic_sqrt_eighth_parameter() -> BezierAlgebraicParameter2 {
     let polynomial = decided(
         BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -178,6 +205,7 @@ fn algebraic_sqrt_eighth_parameter() -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Require the quadratic's endpoint image at the selected linear root t = 1/2.
 fn algebraic_image(curve: &QuadraticBezier2) -> BezierAlgebraicEndpointImage2 {
     decided(
         BezierAlgebraicEndpointImage2::quadratic(curve, &algebraic_midpoint_parameter(), &policy())
@@ -185,6 +213,8 @@ fn algebraic_image(curve: &QuadraticBezier2) -> BezierAlgebraicEndpointImage2 {
     )
 }
 
+/// Double the chord and restrict its affine quadratic to its first half using a selected
+/// endpoint.
 fn algebraic_endpoint_line(start: Point2, end: Point2) -> Curve2 {
     let far = Point2::new(
         end.x() + (end.x() - start.x()),
@@ -200,10 +230,12 @@ fn algebraic_endpoint_line(start: Point2, end: Point2) -> Curve2 {
         .into_value()
 }
 
+/// Place three horizontal controls on the x axis in the supplied order.
 fn line_midpoint_curve(start_x: i32, mid_x: i32, end_x: i32) -> QuadraticBezier2 {
     QuadraticBezier2::new(p(start_x, 0), p(mid_x, 0), p(end_x, 0))
 }
 
+/// Label a full quadratic as the first fragment of the source edge.
 fn materialized_line_fragment(
     source_curve_index: usize,
     start: Point2,
@@ -213,6 +245,8 @@ fn materialized_line_fragment(
     materialized_line_fragment_at(source_curve_index, 0, start, midpoint, end)
 }
 
+/// Supply both arrangement indices and a unit parameter chart for a straight quadratic
+/// fixture.
 fn materialized_line_fragment_at(
     source_curve_index: usize,
     source_fragment_index: usize,
@@ -231,6 +265,7 @@ fn materialized_line_fragment_at(
     )
 }
 
+/// Close the vertex list cyclically with affine quadratics at the exact chord midpoints.
 fn quadratic_polygon_path(vertices: &[Point2]) -> CurvePath2 {
     CurvePath2::try_new(
         (0..vertices.len())
@@ -244,6 +279,7 @@ fn quadratic_polygon_path(vertices: &[Point2]) -> CurvePath2 {
     .unwrap()
 }
 
+/// The two bisected lens arcs must close as four fragments with exact signed area 32/3.
 #[test]
 fn closed_polynomial_arrangement_materializes_retained_region_with_exact_area() {
     let upper = QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0));
@@ -272,6 +308,7 @@ fn closed_polynomial_arrangement_materializes_retained_region_with_exact_area() 
     );
 }
 
+/// Joining two consecutive arches still leaves an open path, a domain error on admission.
 #[test]
 fn open_arrangement_chain_does_not_materialize_region() {
     let first = QuadraticBezier2::new(p(0, 0), p(1, 1), p(2, 0));
@@ -291,6 +328,8 @@ fn open_arrangement_chain_does_not_materialize_region() {
     ));
 }
 
+/// Require a supported conic contribution and check its projection against the sector area
+/// π/4.
 #[test]
 fn quarter_circle_rational_conic_area_is_exact_symbolic_sector() {
     let sqrt_two = Real::from(2_i8).sqrt().unwrap();
@@ -305,6 +344,8 @@ fn quarter_circle_rational_conic_area_is_exact_symbolic_sector() {
     assert_real_close(&area, &(Real::pi() / Real::from(4_i8)).unwrap(), 1.0e-12);
 }
 
+/// At a one-third split require two projectable conic directions and check their signed
+/// totals numerically.
 #[test]
 fn exact_conic_splits_and_reversal_retain_denominator_and_area_facts() {
     let weight = (Real::from(2_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
@@ -338,6 +379,7 @@ fn exact_conic_splits_and_reversal_retain_denominator_and_area_facts() {
     assert_real_close(&reversed_area, &(-expected), 1.0e-12);
 }
 
+/// The constant homogeneous denominator preserves the polynomial Green integral.
 #[test]
 fn equal_weight_rational_quadratic_area_matches_polynomial_exactly() {
     let conic =
@@ -354,6 +396,7 @@ fn equal_weight_rational_quadratic_area_matches_polynomial_exactly() {
     );
 }
 
+/// Negating every weight preserves the affine curve and its oriented area contribution.
 #[test]
 fn rational_quadratic_area_is_invariant_under_negative_projective_scale() {
     let positive =
@@ -374,6 +417,8 @@ fn rational_quadratic_area_is_invariant_under_negative_projective_scale() {
     );
 }
 
+/// Admit both halves of each conic arc and compare the region area numerically with the
+/// sector formula.
 #[test]
 fn conic_region_boundary_materializes_with_exact_area() {
     let upper =
@@ -406,6 +451,7 @@ fn conic_region_boundary_materializes_with_exact_area() {
     assert_real_close(&area, &expected, 1.0e-12);
 }
 
+/// The double denominator zero at one half precludes the finite integral shortcut.
 #[test]
 fn conic_area_rejects_uncertified_projective_denominator() {
     let conic =
@@ -414,6 +460,8 @@ fn conic_area_rejects_uncertified_projective_denominator() {
     assert_eq!(conic.signed_area_contribution().unwrap(), None);
 }
 
+/// The opposed edges of adjacent squares cancel, leaving their former shared interior inside
+/// the rectangle.
 #[test]
 fn reversed_internal_overlap_traversal_materializes_union_boundary() {
     let graph = graph(vec![
@@ -458,6 +506,7 @@ fn reversed_internal_overlap_traversal_materializes_union_boundary() {
     }
 }
 
+/// Even-odd admission makes the equally oriented inner square a hole and removes its area.
 #[test]
 fn retained_exact_line_images_assign_nested_material_and_hole() {
     let outer = quadratic_polygon_path(&[p(0, 0), p(6, 0), p(6, 6), p(0, 6)]);
@@ -484,6 +533,8 @@ fn retained_exact_line_images_assign_nested_material_and_hole() {
     );
 }
 
+/// Check the two exclusive parts of crossing squares with selected endpoints and replay
+/// normalization.
 #[test]
 fn retained_algebraic_line_images_normalize_crossing_loops_under_both_policies() {
     let exact_path = |points: &[(Point2, Point2)]| {
@@ -561,6 +612,7 @@ fn retained_algebraic_line_images_normalize_crossing_loops_under_both_policies()
     }
 }
 
+/// A gap between represented edges cannot establish loop connectivity.
 #[test]
 fn retained_boundary_loop_constructor_rejects_open_fragment_cycle() {
     assert_topology_error(CurveRegionBoundaryLoop2::new(
@@ -588,6 +640,7 @@ fn retained_boundary_loop_constructor_rejects_open_fragment_cycle() {
     ));
 }
 
+/// A closed image cannot license a reversed source range on a materialized fragment.
 #[test]
 fn retained_boundary_loop_constructor_rejects_forged_materialized_range_order() {
     assert_topology_error(CurveRegionBoundaryLoop2::new(
@@ -604,6 +657,8 @@ fn retained_boundary_loop_constructor_rejects_forged_materialized_range_order() 
     ));
 }
 
+/// An endpoint image at the right root on a translated source must fail provenance
+/// validation.
 #[test]
 fn retained_boundary_loop_constructor_rejects_forged_source_endpoint_image() {
     let parameter = BezierParameter2::Algebraic(algebraic_midpoint_parameter());
@@ -623,6 +678,8 @@ fn retained_boundary_loop_constructor_rejects_forged_source_endpoint_image() {
     ));
 }
 
+/// Replay nested selected edges through native recognition, area, membership and a cloned
+/// region.
 #[test]
 fn retained_exact_algebraic_endpoint_line_images_assign_roles() {
     let outer = CurvePath2::try_new_with_policy(
@@ -713,6 +770,8 @@ fn retained_exact_algebraic_endpoint_line_images_assign_roles() {
     }
 }
 
+/// Keep both selected endpoint views and classify the lens without requiring scalar
+/// coordinates.
 #[test]
 fn retained_nonlinear_algebraic_carriers_classify_without_materialization() {
     let policy = policy();
@@ -779,6 +838,8 @@ fn retained_nonlinear_algebraic_carriers_classify_without_materialization() {
     );
 }
 
+/// Nonuniform horizontal speed preserves the square's native boundary, material role and
+/// area.
 #[test]
 fn retained_certified_nonlinear_line_image_uses_authoritative_roles() {
     let path = CurvePath2::try_new(vec![
@@ -816,6 +877,8 @@ fn retained_certified_nonlinear_line_image_uses_authoritative_roles() {
     );
 }
 
+/// Join opposite parabolic arcs using the integer midpoint abscissa of the even-width
+/// fixture.
 fn quadratic_lens_path(left_x: i32, right_x: i32, height: i32) -> CurvePath2 {
     CurvePath2::try_new(vec![
         QuadraticBezier2::new(
@@ -834,6 +897,8 @@ fn quadratic_lens_path(left_x: i32, right_x: i32, height: i32) -> CurvePath2 {
     .unwrap()
 }
 
+/// Nested lenses must retain hole ownership, opposite signed areas and a source record per
+/// fragment.
 #[test]
 fn regularized_nonlinear_boundary_retains_roles_area_and_provenance() {
     let material = quadratic_lens_path(0, 8, 4);
@@ -865,6 +930,7 @@ fn regularized_nonlinear_boundary_retains_roles_area_and_provenance() {
     }
 }
 
+/// The lens reaches y = ±2 between endpoints, halfway to the control ordinates.
 #[test]
 fn retained_curve_envelope_includes_native_bezier_interior_extrema() {
     let upper = QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0));
@@ -883,6 +949,7 @@ fn retained_curve_envelope_includes_native_bezier_interior_extrema() {
     assert_eq!(envelope.max(), &p(4, 2));
 }
 
+/// Closing a split arch with a line must preserve its full interior maximum.
 #[test]
 fn retained_curve_envelope_uses_source_bounds_for_algebraic_split_fragments() {
     let curve = QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0));
@@ -914,6 +981,8 @@ fn retained_curve_envelope_uses_source_bounds_for_algebraic_split_fragments() {
     assert_eq!(curve_envelope.envelope().max(), &p(4, 2));
 }
 
+/// The forward and reversed restriction share an enclosure extending through the isolator's x
+/// = 3 edge.
 #[test]
 fn retained_curve_envelope_uses_algebraic_parameter_interval_hull() {
     let curve = QuadraticBezier2::new(p(0, 0), p(2, 4), p(4, 0));
@@ -937,6 +1006,8 @@ fn retained_curve_envelope_uses_algebraic_parameter_interval_hull() {
     assert_eq!(envelope.envelope().max(), &Point2::new(q(3, 1), q(2, 1)));
 }
 
+/// The selected relation 8t² = 1 supplies an exact endpoint even though the isolator is
+/// wider.
 #[test]
 fn retained_curve_envelope_uses_algebraic_endpoint_image_before_interval_hull() {
     let curve = QuadraticBezier2::new(p(0, 0), p(0, 0), p(8, 0));
@@ -962,6 +1033,7 @@ fn retained_curve_envelope_uses_algebraic_endpoint_image_before_interval_hull() 
     assert_eq!(envelope.envelope().max(), &p(1, 0));
 }
 
+/// Reject the half-span on [−1, 1] when its selected end lacks image evidence.
 #[test]
 fn retained_boundary_loop_constructor_rejects_incomplete_algebraic_endpoint_evidence() {
     let parameter = BezierParameter2::Algebraic(algebraic_midpoint_parameter());
@@ -978,6 +1050,7 @@ fn retained_boundary_loop_constructor_rejects_incomplete_algebraic_endpoint_evid
     assert_topology_error(CurveRegionBoundaryLoop2::new(vec![partial], &policy()));
 }
 
+/// A source on [0, 2] and a selected parameter alone cannot certify the fragment cycle.
 #[test]
 fn retained_boundary_loop_constructor_rejects_source_only_algebraic_endpoint_evidence() {
     let parameter = BezierParameter2::Algebraic(algebraic_midpoint_parameter());
@@ -996,6 +1069,8 @@ fn retained_boundary_loop_constructor_rejects_source_only_algebraic_endpoint_evi
 }
 
 proptest! {
+    /// For positive integer control heights, the split lens has area eight thirds times the
+    /// height.
     #[test]
     fn symmetric_quadratic_lens_area_scales_exactly(
         height in 1_i32..=12,
@@ -1017,6 +1092,8 @@ proptest! {
     }
 }
 
+/// Exercise overlaps, a self-crossing and duplicate loops under even-odd fill, replay and
+/// self-difference.
 #[test]
 fn arrangement_admission_regularizes_crossings_and_canceled_seams() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1117,6 +1194,8 @@ fn arrangement_admission_regularizes_crossings_and_canceled_seams() {
     }
 }
 
+/// Reverse and rebuild a selected lens, then unite it with a translation and replay each
+/// component.
 #[test]
 fn arrangement_admission_retains_selected_curve_evidence_for_reentry() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1209,8 +1288,11 @@ fn arrangement_admission_retains_selected_curve_evidence_for_reentry() {
     }
 }
 
+/// Check recursive nesting, disjointness, exact recomposition and removal of internal filled
+/// seams.
 #[test]
 fn material_components_keep_recursive_hole_ownership_and_recompose_exactly() {
+    /// Connect the corners of [a, b]² counterclockwise with exact line segments.
     fn square(a: i32, b: i32) -> crate::CurvePath2 {
         let points = [p(a, a), p(b, a), p(b, b), p(a, b)];
         crate::CurvePath2::try_new(

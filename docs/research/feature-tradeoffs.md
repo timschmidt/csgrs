@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve retained boundary bounds (16 December 2026)
+
+Retain the denominator proof on the selected range and the checks for
+refused work. If merging boxes consumes a terminal comparison, form
+the exact extremum with the absolute difference. This can retain
+larger expressions on repeated near-coincidences. The [audit](rustdoc-audit.md#hypercurve-retained-boundary-bounds-16-december-2026)
+separates that case from the ordinary workload.
+
+Compared `af0ddc6bc` with the corrected build. Each iteration checks
+empty bounds and the exact corners (0, −2) and (4, 2) of a two-arc
+quadratic lens, verifies the certainty receipt and drops the result.
+Region construction is outside the measurement. Both policies share
+the region, strict first. These inputs exercise neither a projective
+pole nor a terminal comparison.
+
+On x86-64 Linux (Xeon E5-2680 v2), seven fresh process pairs
+alternated order after a warmup pair. Development builds had debug
+information disabled. Median milliseconds per 250 iterations changed
+from 18.293 to 18.304 under `STRICT` and from 18.084 to 17.984 under
+`APPROXIMATE_512`. These small differences do not establish a speed
+change. The probe executable grew from 46,012,800 to 46,023,320 bytes.
+Maximum process RSS rose from 17,616 to 17,704 KiB and can include
+the launcher footprint.
+
+The one-iteration allocation probe gave identical counts and requested
+bytes on both revisions. Strict used 30 allocations and two reallocations,
+2,896 bytes in total, 1,264 at peak, 696 at return and 472 after drop.
+The second policy used 17 allocations and two reallocations, 1,672 bytes
+in total, 792 at peak, 224 at return and zero after drop. These local
+measurements leave expression growth on repeated terminal comparisons
+and mixed-weight denominator proof costs unmeasured.
+
 ### Hypercurve polynomial arc length (16 December 2026)
 
 Keep the reachability proof, checked leaf count and cooperative work

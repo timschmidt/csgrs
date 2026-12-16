@@ -47036,6 +47036,93 @@ Local evidence branch `rustdoc-bezier-metric-20261216` at
 `ffce8af93bbf9384da8088ac39fdb488d0aa5e653011588633ab718df38c7a1d`. It contains patches, commands, checks, inventories,
 the exact sweep and the [measurement and cancellation probes](feature-tradeoffs.md#hypercurve-polynomial-arc-length-16-december-2026).
 
+## Hypercurve retained boundary bounds (16 December 2026)
+
+Reviewed `crates/hypercurve/src/bezier_retained_measure.rs` and
+`crates/hypercurve/src/region_pipeline_tests.rs` in full on `af0ddc6bc`
+and the correction. Cross-checked the native line and arc accelerator,
+retained loop admission, parameter ordering, rational denominator
+authority, algebraic coordinate projection, curve boxes and the SVG
+consumer. Scope covers P6, P10–P12, P14–P20 and P35–P37. The region
+query encloses all stored loops, including holes. A box cannot certify
+membership or a tight extremum. See the [caller changes](../MIGRATIONS.md#hypercurve-retained-boundary-bounds-2026-12-16).
+
+Four new regressions failed alongside 28 passing controls on the
+parent. Keep the following changes and witnesses.
+
+- A retained conic with numerator `(t², −4t(1−t))` and denominator
+  `1 − 6t + 6t²` yielded a finite box across two poles. Neither pole is
+  a stationary point. Before using endpoint and derivative evidence
+  for a unit-chart restriction, prove a common weight sign or query
+  the denominator on the selected range. Both traversals reject the
+  crossing and bound `[0, 1/6]` through the exact corner coordinates
+  `1/6` and `−10/3`.
+- The provisional merge dropped the smaller minimum on two disjoint
+  arches with a gap of `2⁻⁶⁴⁰` combined with an unresolved angle
+  identity. When a comparison consumed the terminal, construct the
+  minimum or maximum from half the sum minus or plus half the absolute
+  difference. Preserve qualification. Check both extremes with rational
+  enclosures at 700 fractional bits.
+- Denied work yielded `Ok(None)` on the empty region. A cancelled
+  curve-box lookup yielded `Unsupported`. Guard empty and nonempty
+  publication and preserve resource blockers through fallback. After
+  retry the control hull reaches ±4 and the primary query reaches ±2.
+  An initial test mistakenly expected the tighter extrema from both
+  paths. The final assertions check each contract.
+
+Reused the parameter polynomial reducer for constant coordinate images.
+Its division removes a leading term per step. The former local loop
+depended on recognizing the cancelled coefficient as zero. No hang
+was reproduced. A fifth test checks constant, zero, nonconstant and
+unresolved cases. The pipeline review distinguishes numerical checks
+of conic Green integrals from exact order, topology, provenance,
+regularization and component recomposition checks.
+
+All-feature private and hidden Rustdoc JSON went from 18/59 to 56/56
+documented non-derived declarations in the measurement module, and
+from 19/88 to 86/86 across both modules in test mode. Counted 13
+derived members separately. Expanded tests improved from 0/28 to
+33/33 including the generated lens test. Hypercurve still has gaps
+at 9,808/13,243 normally, 10,312/14,141 in test mode and 973/2,214
+expanded tests.
+
+Reviewed `crates/hypercurve/src/svg/exact/graph/parallel_circle_tests.rs`
+in full. Traced definition references, depth and byte limits, signed
+radii, strict frame reconstruction and contact location checks. The
+distance-1/2 parallel of `(t,t²)` stalls at the origin while the source
+normal remains defined. The replay witnesses check the center and
+three image points separately from graph bytes, including traversal
+reversal on the straight source. Local test-mode declarations improved
+from 1/3 to 3/3 and expanded tests from 0/5 to 5/5. These five and six
+related retained Bézier graph tests passed with all features. All five
+also passed with only SVG enabled.
+
+Reviewed `crates/hypercurve/tests/hypercurve_svg.rs` in full, including
+the distinction between shape admission, paint decisions, finite SVG
+commands and exact extension replay. The new filled quadratic lens
+checks the exported viewport against `±8t(1−t)`, both exact boxes
+and the empty symmetric difference after import. The SVG target has
+7/7 local non-derived declarations documented and 21/21 expanded
+tests. All 21 passed with all features and with only SVG enabled.
+
+Both all-feature and no-default builds passed the 33 focused library
+tests. Another 68 related library tests passed with all features.
+A separate matrix certified 18 lenses per policy over two traversals,
+three heights on each side, exact boundary queries, translation,
+union, disjoint intersection and reuse of the empty result.
+All 235 downstream tests across 12 targets passed in release mode.
+Eleven debug targets passed 127 tests. Stopped the remaining duplicate
+debug run after all 108 promotion tests passed in release mode.
+All nine doctests passed. Formatting, all-feature library and test
+Clippy with warnings denied, public and private documentation builds
+and rendered-page checks passed. The owner waived the full workflows.
+
+Local evidence branch `rustdoc-retained-bounds-20261216` at
+`8bfce58d5fc78a09ca74b68c87f3c7c0acf23d98` retains `docs/evidence/2026-12-16-retained-bounds`,
+45 files, 198,876 bytes, manifest digest
+`88e465aa8ab67ed9de9d6e08e0445066e1b28dd88c3ec64993794c53844c66bd`. It contains the patches, commands, inventories, test results,
+composition checks and [measurements](feature-tradeoffs.md#hypercurve-retained-boundary-bounds-16-december-2026).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

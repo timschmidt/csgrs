@@ -5,12 +5,14 @@ use crate::bezier_offset::{
 use crate::test_support::decided_ok;
 use crate::{CurvePoint2, Point2, QuadraticBezier2};
 
+/// Prefix the raw definitions with their big-endian count, omitting the SVG wrapper.
 fn graph_bytes(writer: GraphWriter) -> Vec<u8> {
     let mut bytes = writer.count.to_be_bytes().to_vec();
     bytes.extend_from_slice(&writer.writer.bytes);
     bytes
 }
 
+/// Replay every definition with the requested point depth and require a final circle and no tail.
 fn decoded_circle(bytes: &[u8], depth: usize) -> SvgResult<BezierAlgebraicCuspSemicircle2> {
     let mut reader = ExactReader::new(bytes, 1_048_576);
     let definitions = read_definitions(&mut reader, depth, 64)?;
@@ -21,6 +23,8 @@ fn decoded_circle(bytes: &[u8], depth: usize) -> SvgResult<BezierAlgebraicCuspSe
     }
 }
 
+/// Separate malformed references and tags from false contact claims. The valid contact
+/// lies halfway around the unit semicircle and must survive a retry at depth one.
 #[test]
 fn replay_parallel_contact_checks_untrusted_graph_records_before_publishing() {
     let record = |bad_reference: Option<(usize, u8)>, radius: Real, location: u8, value: Real| {
@@ -112,6 +116,9 @@ fn replay_parallel_contact_checks_untrusted_graph_records_before_publishing() {
     );
 }
 
+/// At the positive root of 2t² − 1, the selected center is (√2, 3). Check both signed
+/// radii and orientations. Reversal swaps traversal endpoints while evaluation keeps
+/// the support parameter. Verify graph bytes separately from the three exact points.
 #[test]
 fn replay_parallel_normal_frame_preserves_selected_center_and_oriented_image() {
     let parameter = BezierParameter2::Algebraic(
@@ -230,6 +237,8 @@ fn replay_parallel_normal_frame_preserves_selected_center_and_oriented_image() {
     }
 }
 
+/// Bypass the constructor to test strict replay. Zero radius is invalid, stationary
+/// source and pole block the normal, and bad graph references are malformed.
 #[test]
 fn replay_parallel_normal_frame_rechecks_radius_stationary_source_and_references() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0));
@@ -305,6 +314,8 @@ fn replay_parallel_normal_frame_rechecks_radius_stationary_source_and_references
     }
 }
 
+/// Retry with fresh readers and writers after depth or byte refusal. A frame built
+/// after consuming a terminal decision must remain ineligible for exact export.
 #[test]
 fn parallel_normal_frame_depth_failure_does_not_poison_retry_or_policy() {
     let build = |policy: &CurveContext| {
@@ -364,6 +375,8 @@ fn parallel_normal_frame_depth_failure_does_not_poison_retry_or_policy() {
     ));
 }
 
+/// At the origin of (t, t²), the half-unit parallel stalls but the source normal
+/// still points up. Recover the center, three exact points and the same graph bytes.
 #[test]
 fn parallel_normal_frame_replay_accepts_a_regular_source_at_a_center_locus_cusp() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

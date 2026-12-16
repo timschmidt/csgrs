@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve retained boundary bounds (2026-12-16)
+
+Treat `CurveRegion2::bounds` as an outer enclosure. The per-curve
+fallback can include Bézier controls beyond the actual extrema. When
+a terminal comparison cannot distinguish corners, the merge now
+constructs their exact minimum or maximum. Keep the provisional
+receipt even if the resulting coordinates simplify.
+
+For a retained rational quadratic, finite endpoints and stationary
+points alone no longer justify a box. A zero of the denominator
+within the selected range blocks the extrema path with `Boundary`.
+A finite restriction can still succeed when poles lie outside it.
+
+Handle `BudgetExhausted` even for an empty region. The empty answer
+`Ok(None)` requires permitted work and compatible topology replay.
+A per-curve blocker keeps its reason during the ordering fallback.
+Inspect the enclosing receipt and retry in a fresh scope after
+cancellation. Public signatures are unchanged.
+
 ## Hypercurve polynomial arc length (2026-12-16)
 
 Quadratic and cubic `inverse_length_parameter_region` now require

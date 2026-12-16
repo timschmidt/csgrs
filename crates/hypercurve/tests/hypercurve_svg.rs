@@ -1,3 +1,4 @@
+//! Exercise SVG fill and stroke semantics, finite display commands and exact path replay.
 #![cfg(feature = "svg")]
 
 mod support;
@@ -9,14 +10,17 @@ use hypercurve::{
     parse_svg_path_data,
 };
 
+/// Construct an exact ratio for fixtures with nonzero denominators.
 fn rational(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Lift integer SVG coordinates into the exact plane.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Isolate one path from all fill and wire contributions to the exported document.
 fn single_curve_geometry(curve: Curve2) -> SvgGeometry2 {
     SvgGeometry2::new(
         hypercurve::CurveRegion2::empty(),
@@ -25,6 +29,7 @@ fn single_curve_geometry(curve: Curve2) -> SvgGeometry2 {
     )
 }
 
+/// Extract one curve from either native wire or path storage and reject unexpected splits.
 fn single_imported_curve(geometry: &SvgGeometry2) -> Curve2 {
     match (geometry.wires(), geometry.paths()) {
         ([wire], []) => match wire.segments() {
@@ -44,6 +49,7 @@ fn single_imported_curve(geometry: &SvgGeometry2) -> Curve2 {
     }
 }
 
+/// Keep zero-weight controls at infinity through replay and check three affine image points.
 #[test]
 fn exact_extension_round_trips_infinite_homogeneous_controls() {
     let controls = vec![
@@ -96,6 +102,7 @@ fn exact_extension_round_trips_infinite_homogeneous_controls() {
     }
 }
 
+/// Remove the first exact payload so replay must read the ordinary display commands.
 fn remove_exact_path_attribute(mut document: String) -> String {
     let marker = " data-hypercurve-path=\"";
     let start = document.find(marker).expect("exact path attribute");
@@ -108,6 +115,7 @@ fn remove_exact_path_attribute(mut document: String) -> String {
     document
 }
 
+/// Exercise repeated coordinates, smooth commands, radius correction and degenerate arcs.
 #[test]
 fn path_parser_covers_every_svg_path_command_family() {
     let paths = parse_svg_path_data(
@@ -160,6 +168,7 @@ fn path_parser_covers_every_svg_path_command_family() {
     );
 }
 
+/// Check that a closed cubic fill and a separate cubic stroke keep their roles.
 #[test]
 fn document_import_preserves_cubic_fills_and_strokes() {
     let geometry = import_svg_document(
@@ -197,6 +206,7 @@ fn document_import_preserves_cubic_fills_and_strokes() {
     );
 }
 
+/// Count the five filled primitives and the line stroke after shape conversion.
 #[test]
 fn document_import_supports_all_csgrs_shape_elements() {
     for document in [
@@ -218,6 +228,7 @@ fn document_import_supports_all_csgrs_shape_elements() {
     assert_eq!(line.wires().len(), 1);
 }
 
+/// Check which shapes survive nested styles and transform parsing, without testing coordinates.
 #[test]
 fn document_import_applies_inherited_styles_and_all_affine_transform_forms() {
     let geometry = import_svg_document(
@@ -243,6 +254,7 @@ fn document_import_applies_inherited_styles_and_all_affine_transform_forms() {
     );
 }
 
+/// Keep disjoint opaque rectangles and exclude a fully transparent circle.
 #[test]
 fn document_import_unions_filled_shapes_and_skips_transparent_geometry() {
     let geometry = import_svg_document(
@@ -264,6 +276,7 @@ fn document_import_unions_filled_shapes_and_skips_transparent_geometry() {
     );
 }
 
+/// Close a polyline for fill while leaving its stroked traversal open.
 #[test]
 fn polyline_fill_closes_while_stroke_remains_open() {
     let geometry = import_svg_document(
@@ -276,6 +289,7 @@ fn polyline_fill_closes_while_stroke_remains_open() {
     assert_ne!(geometry.wires()[0].start(), geometry.wires()[0].end());
 }
 
+/// Recover a filled rectangle and one open stroke from the same exported document.
 #[test]
 fn export_round_trips_filled_and_open_topology() {
     let source = import_svg_document(
@@ -294,6 +308,7 @@ fn export_round_trips_filled_and_open_topology() {
     assert!(document.contains("fill-rule=\"evenodd\""));
 }
 
+/// Require version-three payloads to restore the original eight authored curve fixtures.
 #[test]
 fn exact_extension_round_trips_every_curve_family() {
     let one_third = rational(1, 3);
@@ -374,6 +389,7 @@ fn exact_extension_round_trips_every_curve_family() {
     }
 }
 
+/// Preserve periodic spline representation and period across native extension replay.
 #[test]
 fn exact_extension_retains_periodic_spline_semantics() {
     let control_points = vec![point(0, 0), point(2, 0), point(2, 2), point(0, 2)];
@@ -403,6 +419,7 @@ fn exact_extension_retains_periodic_spline_semantics() {
     }
 }
 
+/// Recover four connected segments in order with their individual families intact.
 #[test]
 fn exact_extension_round_trips_a_connected_mixed_family_path() {
     let curves = vec![
@@ -437,6 +454,7 @@ fn exact_extension_round_trips_a_connected_mixed_family_path() {
     assert_eq!(imported.paths(), &[source]);
 }
 
+/// Apply a translation to the exact rational curve while retaining its family.
 #[test]
 fn exact_extension_obeys_svg_transforms_without_family_demotion() {
     let source = Curve2::from(
@@ -466,6 +484,7 @@ fn exact_extension_obeys_svg_transforms_without_family_demotion() {
     assert_eq!(imported_curve.family(), CurveFamily2::RationalBezier);
 }
 
+/// Replay line, arc and polynomial Bézier commands after removing exact metadata.
 #[test]
 fn native_svg_commands_round_trip_natively_representable_families() {
     let curves = [
@@ -509,6 +528,7 @@ fn native_svg_commands_round_trip_natively_representable_families() {
     }
 }
 
+/// Split a full turn for display while replaying its exact single-curve definition.
 #[test]
 fn full_circle_uses_two_native_arcs_and_exactly_round_trips_as_one_curve() {
     let source = Curve2::from(
@@ -522,6 +542,7 @@ fn full_circle_uses_two_native_arcs_and_exactly_round_trips_as_one_curve() {
     );
 }
 
+/// Enforce the byte cap in both directions and reject malformed payloads across versions.
 #[test]
 fn exact_extension_is_bounded_and_strictly_validated() {
     let geometry = single_curve_geometry(Curve2::from(CubicBezier2::new(
@@ -556,6 +577,7 @@ fn exact_extension_is_bounded_and_strictly_validated() {
     ));
 }
 
+/// Reject malformed shapes and unsupported elements, and require a typed refusal for an ellipse arc.
 #[test]
 fn strict_import_rejects_unrepresentable_features_and_invalid_dimensions() {
     for document in [
@@ -575,6 +597,46 @@ fn strict_import_rejects_unrepresentable_features_and_invalid_dimensions() {
     ));
 }
 
+/// Read all emitted viewBox coordinates so an extra or missing value fails comparison.
+fn viewport(document: &str) -> Vec<f64> {
+    let viewport = document
+        .split("viewBox=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    viewport
+        .split_whitespace()
+        .map(|value| value.parse::<f64>().unwrap())
+        .collect::<Vec<_>>()
+}
+
+/// The quadratic extrema set the viewport. The exact payload must restore the filled set.
+#[test]
+fn quadratic_fill_exports_extrema_and_replays_exactly() {
+    let source = import_svg_document(
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0 Q2 4 4 0 Q2 -4 0 0 Z"/></svg>"#,
+    )
+    .unwrap();
+    let document = export_svg_document(&source).unwrap();
+    // The ordinates ±8t(1−t) reach ±2 at t = 1/2, halfway to the controls.
+    assert_eq!(viewport(&document), [0.0, -2.0, 4.0, 4.0]);
+    assert!(document.contains("data-hypercurve-path=\""));
+    let replay = import_svg_document(&document).unwrap();
+    for geometry in [&source, &replay] {
+        let bounds = geometry.region().bounds().unwrap().unwrap();
+        assert_eq!(bounds.min(), &point(0, -2));
+        assert_eq!(bounds.max(), &point(4, 2));
+    }
+    let difference = source
+        .region()
+        .boolean_region(replay.region(), hypercurve::BooleanOp::Xor)
+        .unwrap();
+    assert!(difference.is_empty());
+}
+
+/// Exercise the sampling limit and check the deterministic empty document and unit viewport.
 #[test]
 fn options_bound_import_sampling_and_export_projection() {
     let tight = SvgOptions {
@@ -594,17 +656,7 @@ fn options_bound_import_sampling_and_export_projection() {
     // Empty native documents are valid successful geometry. The unit viewBox
     // supplies display dimensions without adding a geometric boundary.
     let empty = SvgGeometry2::empty().to_svg().unwrap();
-    let viewport = empty
-        .split("viewBox=\"")
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap();
-    let coordinates = viewport
-        .split_whitespace()
-        .map(|value| value.parse::<f64>().unwrap())
-        .collect::<Vec<_>>();
+    let coordinates = viewport(&empty);
     assert_eq!(coordinates, [0.0, 0.0, 1.0, 1.0]);
     assert!(empty.contains("data-hypercurve-path=\"5:"));
     let replayed = import_svg_document(&empty).unwrap();
@@ -613,6 +665,7 @@ fn options_bound_import_sampling_and_export_projection() {
     assert_eq!(replayed.to_svg().unwrap(), empty);
 }
 
+/// Resolve two same-direction laps by winding or parity before removing duplicate traversal.
 #[test]
 fn document_import_applies_fill_rule_before_normalizing_repeated_traversal() {
     for (fill_rule, expected) in [
@@ -633,6 +686,7 @@ fn document_import_applies_fill_rule_before_normalizing_repeated_traversal() {
     }
 }
 
+/// Vary order, orientation and fill rule for nested and overlapping contours.
 #[test]
 fn compound_fill_uses_global_winding_before_nesting_and_overlap_selection() {
     use hypercurve::{
@@ -703,6 +757,7 @@ fn compound_fill_uses_global_winding_before_nesting_and_overlap_selection() {
     }
 }
 
+/// Check material inside a hole and cancellation of opposite traversals.
 #[test]
 fn compound_fill_preserves_recursive_islands_and_cancels_opposed_traversals() {
     use hypercurve::RegionPointLocation::{Boundary, Inside, Outside};
