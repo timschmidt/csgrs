@@ -1186,3 +1186,44 @@ fn polynomial_graph_overlap_retains_irrational_curved_boundary() {
     assert_eq!(overlap.second_range().end().scalar(), Some(&Real::one()));
     assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Same);
 }
+
+/// Direct clients lack the prepared pair's affine-line check. A warmed
+/// circle must still invert y = u², even if discovery used the opposite
+/// operand order. Consume the exact source root under both policies.
+#[test]
+fn direct_circle_replay_inverts_the_line_chart() {
+    use crate::rational_bezier_general::RationalBezierIntersectionContext;
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = RationalBezier2::try_new(
+            vec![pt!(1, 0), pt!(1, 1), pt!(0, 1)],
+            vec![r!(1), r!(1), r!(2)],
+        )
+        .unwrap();
+        let line = RationalBezier2::try_new(
+            vec![pt!(r!(3 / 5), 0), pt!(r!(3 / 5), 0), pt!(r!(3 / 5), 1)],
+            vec![r!(1); 3],
+        )
+        .unwrap();
+        let prepared = RationalBezierIntersectionContext::try_new(&circle, &line, &policy).unwrap();
+        assert!(circle.retained_circular_conic().is_some());
+        for (evidence, swapped) in [
+            (prepared.try_contacts().unwrap(), false),
+            (line.intersection_contacts(&circle, &policy).unwrap(), true),
+            (circle.intersection_contacts(&line, &policy).unwrap(), false),
+        ] {
+            let RationalBezierIntersectionContacts2::Contacts(contacts) = evidence else {
+                panic!("one isolated crossing required");
+            };
+            assert_eq!(contacts.len(), 1);
+            let mut parameters = [
+                contacts[0].first_parameter(),
+                contacts[0].second_parameter(),
+            ];
+            if swapped {
+                parameters.reverse();
+            }
+            assert_parameter_order(parameters[0], r!(1 / 2), Ordering::Equal);
+            assert_parameter_order(parameters[1], r!(4 / 5).sqrt().unwrap(), Ordering::Equal);
+        }
+    }
+}

@@ -48352,6 +48352,75 @@ Local evidence branch `rustdoc-corner-publication-20261216` at
 It includes the patches, mutations, test and inventory results, cost
 samples, traces and reproduction instructions.
 
+## Hypercurve rational circle contacts and work refusals (16 December 2026)
+
+Reviewed `crates/hypercurve/src/rational_bezier_general/intersections.rs`
+line by line. Traced the callers that prepare a pair, request direct contacts
+or consume a projection, including self-contact and offset replay. Covered
+the bounds and lineage shortcuts, shared components, circle and line fits,
+conic substitution, selected parameters, elimination and replay. Reviewed
+the new direct-client case in `crates/hypercurve/src/rational_bezier_tests.rs`
+and all of `crates/hypercurve/tests/rational_circle_line.rs`.
+
+Two defects reproduced on `0dd230789c4c0d25110ec4fea5e2ade651197947`.
+
+- P8–P11 and P15–P19. A fitted segment establishes a straight image.
+  The circular shortcut also needs proof that a segment fraction is the
+  authored parameter. On the unit quarter at x = 3/5 it returned 4/5
+  for both y = u² and y = 2u/(1+u). These evaluate to 16/25 and 8/9.
+  A degree-five net tracing a folded cubic lost two of three visits.
+  Retained the shortcut for certified affine charts. Other charts can use
+  graph inversion, conic substitution or general projection and replay.
+  Both policies now certify the positive square root of 4/5, 2/3 and
+  the three visits 1/4, 1/2, 3/4 respectively. The regressions check
+  operand exchange, reversal, both point evaluations, transversality and
+  the resulting split endpoints after circle recognition.
+- P14 and P20. A disjoint-only refusal test passed on the parent.
+  Warmed identities and reversals still returned decisions after a denied
+  root refinement. The public context wrapper already polled before
+  publication. Added checks for internal preparation, direct contact,
+  candidate and self-contact clients. Preserve explicit work and storage
+  failures at optional solver boundaries while allowing other geometric
+  proofs after ordinary declines. All 24 outcomes in the six-pair probe
+  reported exhaustion on replay. Both policies recover in a fresh scope.
+  The storage checks inject a reason at the fallback boundary. They do
+  not simulate allocator failure or bound total work.
+
+All 31 named declarations in the three private JSON source selections,
+29 expanded library tests in the two source files and three integration
+tests had documentation. Checked rendered blocks for 18 non-test methods.
+The all-feature Hypercurve library inventory still found documentation
+on only 1,050 of 2,230 expanded tests. No repository-wide coverage claim.
+
+The focused library selections passed 113 tests each with default and
+all features. Six downstream offset and Boolean tests passed. The public
+intersection, rational, self-contact, work-budget and new circle suites
+passed 110 tests with all features. The default selection passed the
+45 outside the main intersection harness. Release passed 102 across
+the four suites excluding self-contact. The last edit moved a unit test
+and added private preparation assertions. Repeated both library selections,
+the 45 focused integration cases with all features, formatting, private
+Rustdoc and all-feature library and test Clippy with warnings denied.
+
+For P35–P37, rejected repeating affine recognition during preparation.
+It added 160 dispatches per trace and 200 requests per ten-run affine
+sample. Reusing the pair's two checks preserved all 59 dispatch entries
+under each policy (14,161 strict and 14,158 approximate) and 21,430
+requests for 2,545,600 bytes per sample. Median debug times across
+seven alternating pairs moved from 76.97 to 76.91 ms and 77.96 to
+77.99 ms respectively. A repeat after the unit test move kept the same
+traces and allocation counts. Medians went from 84.47 to 84.29 ms and
+85.62 to 85.46 ms. The instrumented executable grew from 39,660,776
+to 39,673,248 bytes. These measurements cover certified affine contacts
+and topology on a shared host. They do not establish nonlinear throughput,
+release size or peak memory.
+
+Local evidence branch `rustdoc-rational-circle-line-20261216` at
+`db05be7727e0eb9a38862ef1b27b951aa15e9891` retains `docs/evidence/2026-12-16-rational-circle-line`
+(44 files, 384,451 bytes, digest `a68b4b8eb6058c38385d66ed577ab7f9c02c7b13a58634651e128607e9d8b2b0`).
+It includes the patches, refusal probes, test and inventory results, cost
+samples, traces and reproduction instructions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
