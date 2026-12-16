@@ -49359,6 +49359,62 @@ Local evidence branch `rustdoc-regularization-plotting-20261216` at
 `b859decadd5bb2e73ca0e8c586b773b15644fb9f` retains `docs/evidence/2026-12-16-regularization-plotting`
 (69 files, 251,774 bytes, digest `776e67e3e959edacac36803611398db6b59774908e283a5df045162a6a2cc9cf`).
 
+## Comparative benchmark completion and selection (16 December 2026)
+
+Reviewed all of `crates/hypercurve/benches/comparative.rs`,
+`crates/hypercurve/benches/common/comparative_runner.rs`,
+`crates/hypercurve/tests/comparative_benchmark.rs` and
+`crates/hypercurve/COMPARATIVE_BENCHMARKS.md`. Traced the receipt
+adapters in `crates/hypercurve/tests/support/mod.rs`, the projected
+cells and the distinction between contact evidence and filled regions.
+This is a development harness change (P8, P9, P35–P37).
+
+On `937895dd3`, selecting star64 with the documented
+`hypercurve_contours` label exited successfully with no measurements.
+The runner now requires an emitted row. A zero checksum is permitted.
+Algebraic rows had chosen success or rejection labels in advance.
+Several then converted any error into zero. No rejection was observed
+in the baseline. The same completed workloads are required on replay.
+Exact callbacks check their predicate receipts, region evidence must
+be complete and failed operations stop measurement. The cubic parallel
+remains a verified approximation. The two capsule adapters also check
+that every outgoing edge has one bulge.
+
+The runner tests cover obsolete selectors, valid zero results, a
+refusal after warm-up and a qualified receipt during calibration.
+Three isolated mutations each failed only the corresponding test.
+They allowed empty selections, discarded certainty or swallowed
+operation errors. The unmodified control passed all four.
+
+Private HTML and Rustdoc JSON passed with the comparison feature
+alone and with all features. Cargo's benchmark Rustdoc invocation
+omitted the library and Geo. Supplied the matching Cargo metadata
+and dependency directories explicitly, with the same bootstrap
+setting for metadata and JSON. Both inventories found prose on all
+36 benchmark and 17 runner declarations. The derived enum clone
+has no separate prose. All four expanded test registrations have prose.
+
+The optimized all-feature smoke run preserved all 74 group, label
+and checksum tuples including 34 algebraic rows. The capped 100 MiB
+tier ran all 16 projected rows on one cell. A calibrated rectangle
+control ran four rows. The stale selector exited 101, and the corrected
+selector printed one row. With only the comparison feature, both guide
+examples and the algebraic groups matched 51 all-feature rows.
+The smoke comparisons used one sample of one iteration. These counts
+do not certify equal geometry or support a performance claim.
+
+Formatting and targeted Clippy passed in the workspace and the two
+benchmark configurations respectively. The four runner regressions
+passed with default and all features in debug and with all features
+in release. All five optimized mixed-family fixture tests passed,
+including the uncapped 67 native pairs and 268 Boolean selections.
+Stopped the duplicate debug tier after four other fixture passes.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-comparative-20261216` at
+`fe8d9be7c2e3cd1ad4ccec53215861221a7236ba` retains `docs/evidence/2026-12-16-comparative`
+(28 files, 196,000 bytes, digest `2c222b03d9062fed6708d2aa713d685c5d11163006238a9599d717940bace10f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -1,12 +1,23 @@
+//! Compare public geometry calls on shared fixtures. Rows retain each
+//! implementation's own numeric model, output representation and guarantees.
+//! See COMPARATIVE_BENCHMARKS.md for selection, checks and interpretation.
+
+/// Shared timing and completion checks, also exercised by integration tests.
+#[path = "common/comparative_runner.rs"]
+mod comparative_runner;
+use crate::support::IntoCertified;
+use comparative_runner::{Runner, completed};
+
+/// Observe predicate receipts on the principal API under the requested policy.
 #[path = "../tests/support/mod.rs"]
 mod support;
 use hypercurve::CurveFamily2;
+/// Native mixed-family cells and their common finite projections.
 #[path = "common/pathological.rs"]
 mod pathological_fixture;
 
 use std::env;
 use std::hint::black_box;
-use std::time::{Duration, Instant};
 
 use cavalier_contours::polyline::{
     BooleanOp as CavalierBooleanOp, PlineSource, PlineSourceMut, Polyline,
@@ -21,10 +32,9 @@ use hypercurve::{
     Similarity2,
 };
 use hypercurve::{
-    BezierParallelVerificationOptions, BooleanOp, BulgeVertex2, Classification, Contour2,
-    CubicBezier2, Curve2, CurveIntersectionResult2, CurvePath2, CurveRegion2, CurveRegionLoopRole,
-    FillRule, LineSeg2, NurbsCurve2, OffsetCornerStyle2, Point2, PredicatePolicy, RationalBezier2,
-    Real,
+    BezierParallelVerificationOptions, BooleanOp, BulgeVertex2, Contour2, CubicBezier2, Curve2,
+    CurveIntersectionResult2, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2,
+    NurbsCurve2, OffsetCornerStyle2, Point2, PredicatePolicy, RationalBezier2, Real,
 };
 use i_overlay::core::fill_rule::FillRule as OverlayFillRule;
 use i_overlay::core::overlay_rule::OverlayRule;
@@ -33,19 +43,22 @@ use nalgebra::{Point2 as NalgebraPoint2, Point3};
 
 use pathological_fixture::{CrossSuiteDataset, MemoryTier, selected_tiers};
 
-const DEFAULT_SAMPLES: usize = 7;
-const DEFAULT_SAMPLE_MILLIS: u64 = 75;
-const MAX_CALIBRATED_ITERATIONS: u64 = 1 << 20;
-
+/// Set selections shared by the adapters. Each engine retains its own
+/// fill, precision and output normalization conventions.
 #[derive(Clone, Copy)]
 enum CommonBooleanOp {
+    /// Keep material from either operand.
     Union,
+    /// Keep material common to both operands.
     Intersection,
+    /// Remove the second operand from the first.
     Difference,
+    /// Keep material belonging to exactly one operand.
     Xor,
 }
 
 impl CommonBooleanOp {
+    /// Preserve operand order when selecting the native region operation.
     const fn hypercurve(self) -> BooleanOp {
         match self {
             Self::Union => BooleanOp::Union,
@@ -56,125 +69,13 @@ impl CommonBooleanOp {
     }
 }
 
-struct Runner {
-    samples: usize,
-    sample_target: Duration,
-    fixed_iterations: Option<u64>,
-    group_filter: Option<String>,
-    implementation_filter: Option<String>,
-}
-
-impl Runner {
-    fn from_environment() -> Self {
-        let samples = parse_env("HYPERCURVE_COMPARE_SAMPLES").unwrap_or(DEFAULT_SAMPLES);
-        let sample_millis =
-            parse_env("HYPERCURVE_COMPARE_SAMPLE_MS").unwrap_or(DEFAULT_SAMPLE_MILLIS);
-        let fixed_iterations = parse_env("HYPERCURVE_COMPARE_ITERS");
-        let group_filter = env::var("HYPERCURVE_COMPARE_GROUP").ok();
-        let implementation_filter = env::var("HYPERCURVE_COMPARE_IMPL").ok();
-        assert!(samples > 0, "HYPERCURVE_COMPARE_SAMPLES must be nonzero");
-        assert!(
-            fixed_iterations != Some(0),
-            "HYPERCURVE_COMPARE_ITERS must be nonzero",
-        );
-        Self {
-            samples,
-            sample_target: Duration::from_millis(sample_millis),
-            fixed_iterations,
-            group_filter,
-            implementation_filter,
-        }
-    }
-
-    fn group_enabled(&self, group: &str) -> bool {
-        self.group_filter
-            .as_ref()
-            .is_none_or(|filter| group.contains(filter))
-    }
-
-    fn measure<F>(&self, group: &str, implementation: &str, mut operation: F)
-    where
-        F: FnMut() -> usize,
-    {
-        if self
-            .implementation_filter
-            .as_ref()
-            .is_some_and(|filter| implementation != filter)
-        {
-            return;
-        }
-        if !self.group_enabled(group) {
-            return;
-        }
-        black_box(operation());
-        let iterations = self
-            .fixed_iterations
-            .unwrap_or_else(|| self.calibrate(&mut operation));
-        let mut nanoseconds_per_iteration = Vec::with_capacity(self.samples);
-        let mut checksum = 0_usize;
-
-        for _ in 0..self.samples {
-            let started = Instant::now();
-            for _ in 0..iterations {
-                checksum ^= black_box(operation());
-            }
-            let elapsed = started.elapsed();
-            nanoseconds_per_iteration.push(elapsed.as_secs_f64() * 1.0e9 / iterations as f64);
-        }
-
-        nanoseconds_per_iteration.sort_by(f64::total_cmp);
-        let median = nanoseconds_per_iteration[nanoseconds_per_iteration.len() / 2];
-        let minimum = nanoseconds_per_iteration[0];
-        let maximum = *nanoseconds_per_iteration.last().unwrap();
-        println!(
-            "{group:<42} {implementation:<20} median={median:>12.1} ns/iter  min={minimum:>12.1}  max={maximum:>12.1}  iterations/sample={iterations:<8} checksum={checksum}",
-        );
-    }
-
-    fn calibrate<F>(&self, operation: &mut F) -> u64
-    where
-        F: FnMut() -> usize,
-    {
-        let mut iterations = 1_u64;
-        loop {
-            let started = Instant::now();
-            let mut checksum = 0_usize;
-            for _ in 0..iterations {
-                checksum ^= black_box(operation());
-            }
-            black_box(checksum);
-            let elapsed = started.elapsed();
-            if elapsed >= self.sample_target || iterations >= MAX_CALIBRATED_ITERATIONS {
-                return iterations;
-            }
-
-            let elapsed_seconds = elapsed.as_secs_f64().max(1.0e-9);
-            let multiplier = (self.sample_target.as_secs_f64() / elapsed_seconds)
-                .ceil()
-                .clamp(2.0, 16.0) as u64;
-            iterations = iterations
-                .saturating_mul(multiplier)
-                .min(MAX_CALIBRATED_ITERATIONS);
-        }
-    }
-}
-
-fn parse_env<T>(name: &str) -> Option<T>
-where
-    T: std::str::FromStr,
-    T::Err: std::fmt::Display,
-{
-    env::var(name).ok().map(|value| {
-        value
-            .parse()
-            .unwrap_or_else(|error| panic!("invalid {name}={value:?}: {error}"))
-    })
-}
-
+/// Embed a finite binary64 fixture coordinate exactly. Nonfinite input panics.
 fn real(value: f64) -> Real {
     Real::try_from(value).expect("finite benchmark coordinate")
 }
 
+/// Connect the supplied vertices cyclically with zero bulges. Invalid
+/// line contours fail during fixture setup.
 fn hypercurve_contour(points: &[[f64; 2]]) -> Contour2 {
     let vertices = points
         .iter()
@@ -188,7 +89,10 @@ fn hypercurve_contour(points: &[[f64; 2]]) -> Contour2 {
     Contour2::from_bulge_vertices(&vertices).expect("valid hypercurve benchmark contour")
 }
 
+/// Assign one signed bulge to each outgoing edge, including the closing
+/// edge. Reject mismatched lengths and invalid circular or linear spans.
 fn hypercurve_line_arc_contour(points: &[[f64; 2]], bulges: &[f64]) -> Contour2 {
+    assert_eq!(points.len(), bulges.len());
     let vertices = points
         .iter()
         .zip(bulges)
@@ -199,12 +103,19 @@ fn hypercurve_line_arc_contour(points: &[[f64; 2]], bulges: &[f64]) -> Contour2 
     Contour2::from_bulge_vertices(&vertices).expect("valid line/arc benchmark contour")
 }
 
+/// Admit a single straight-sided material contour for the Boolean fixture.
+/// Invalid geometry aborts setup before a row can be timed.
 fn hypercurve_region(points: &[[f64; 2]]) -> CurveRegion2 {
     CurveRegion2::try_from_native_material_contours(vec![hypercurve_contour(points)])
         .expect("valid unified hypercurve benchmark region")
 }
 
+/// Build a closed binary64 peer contour with one bulge per outgoing edge.
+/// Omitting bulges makes every edge straight.
 fn cavalier_polyline(points: &[[f64; 2]], bulges: Option<&[f64]>) -> Polyline<f64> {
+    if let Some(values) = bulges {
+        assert_eq!(points.len(), values.len());
+    }
     let mut polyline = Polyline::new_closed();
     for (index, point) in points.iter().enumerate() {
         polyline.add(
@@ -216,6 +127,8 @@ fn cavalier_polyline(points: &[[f64; 2]], bulges: Option<&[f64]>) -> Polyline<f6
     polyline
 }
 
+/// Close a nonempty binary64 ring by repeating its first vertex. These
+/// fixtures have no authored holes and omit the closing copy on input.
 fn geo_polygon(points: &[[f64; 2]]) -> Polygon<f64> {
     let mut coordinates = points
         .iter()
@@ -228,6 +141,8 @@ fn geo_polygon(points: &[[f64; 2]]) -> Polygon<f64> {
     Polygon::new(LineString::new(coordinates), Vec::new())
 }
 
+/// Run one certified region selection and count all retained fragments.
+/// The count can be zero on a successful empty result.
 fn hypercurve_boolean_result_size(
     first: &CurveRegion2,
     second: &CurveRegion2,
@@ -237,14 +152,11 @@ fn hypercurve_boolean_result_size(
     let operation = operation.hypercurve();
     let result = crate::support::under(policy, || first.boolean_region(second, operation))
         .expect("hypercurve boolean benchmark completes")
-        .into_value();
-    result
-        .boundary_loops()
-        .iter()
-        .map(|boundary| boundary.len())
-        .sum()
+        .into_certified();
+    region_weight(&result)
 }
 
+/// Count all vertices on both positive and negative output polylines.
 fn cavalier_boolean_result_size(
     first: &Polyline<f64>,
     second: &Polyline<f64>,
@@ -265,6 +177,8 @@ fn cavalier_boolean_result_size(
         .sum()
 }
 
+/// Apply even-odd clipping directly to binary64 rings and count vertices
+/// across every returned shape and contour.
 fn ioverlay_boolean_result_size(
     first: &Vec<[f64; 2]>,
     second: &Vec<[f64; 2]>,
@@ -284,6 +198,7 @@ fn ioverlay_boolean_result_size(
         .sum()
 }
 
+/// Count exterior and interior coordinates, including Geo’s closing copies.
 fn geo_boolean_result_size(
     first: &Polygon<f64>,
     second: &Polygon<f64>,
@@ -308,8 +223,10 @@ fn geo_boolean_result_size(
         .sum()
 }
 
+/// Prepare a pair of simple rings and check for a boundary in all four
+/// adapters before timing selected rows. Counts can differ across adapters.
 fn benchmark_boolean_case(
-    runner: &Runner,
+    runner: &mut Runner,
     name: &str,
     first_points: Vec<[f64; 2]>,
     second_points: Vec<[f64; 2]>,
@@ -375,6 +292,8 @@ fn benchmark_boolean_case(
     });
 }
 
+/// Alternate outer and inner radii around an even number of binary64 angles.
+/// The open vertex list omits the duplicate closing point. Odd counts panic.
 fn star_polygon(
     vertex_count: usize,
     center_x: f64,
@@ -400,7 +319,9 @@ fn star_polygon(
         .collect()
 }
 
-fn benchmark_polygon_booleans(runner: &Runner) {
+/// Union overlapping rectangles and intersect three sizes of star pairs.
+/// All adapters receive the same finite coordinates at each size.
+fn benchmark_polygon_booleans(runner: &mut Runner) {
     benchmark_boolean_case(
         runner,
         "polygon_boolean/rectangles_union",
@@ -436,7 +357,9 @@ fn benchmark_polygon_booleans(runner: &Runner) {
     );
 }
 
-fn benchmark_line_arc_boolean(runner: &Runner) {
+/// Compare one four-result region batch with four separate binary64 calls
+/// on horizontally shifted capsules with two semicircular ends.
+fn benchmark_line_arc_boolean(runner: &mut Runner) {
     let name = "line_arc_boolean/capsules_all_four";
     if !runner.group_enabled(name) {
         return;
@@ -452,7 +375,7 @@ fn benchmark_line_arc_boolean(runner: &Runner) {
         )])
     })
     .expect("valid first exact capsule")
-    .into_value();
+    .into_certified();
     let second = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_material_contours(vec![hypercurve_line_arc_contour(
             &second_points,
@@ -460,7 +383,7 @@ fn benchmark_line_arc_boolean(runner: &Runner) {
         )])
     })
     .expect("valid second exact capsule")
-    .into_value();
+    .into_certified();
     let cavalier_first = cavalier_polyline(&first_points, Some(&bulges));
     let cavalier_second = cavalier_polyline(&second_points, Some(&bulges));
     let operations = [
@@ -471,19 +394,7 @@ fn benchmark_line_arc_boolean(runner: &Runner) {
     ];
 
     runner.measure(name, "hypercurve_exact_batch", || {
-        let results = crate::support::under(&policy, || first.boolean_regions(black_box(&second)))
-            .expect("exact capsule batch completes")
-            .into_value();
-        [
-            results.union(),
-            results.intersection(),
-            results.difference(),
-            results.xor(),
-        ]
-        .into_iter()
-        .flat_map(|region| region.boundary_loops())
-        .map(|boundary| boundary.len())
-        .sum()
+        batch_weight(&first, black_box(&second))
     });
     runner.measure(name, "cavalier_four_calls", || {
         operations
@@ -499,21 +410,15 @@ fn benchmark_line_arc_boolean(runner: &Runner) {
     });
 }
 
-fn benchmark_contour_offset(runner: &Runner) {
+/// Erode a capsule by five units. The oriented polyline uses the opposite
+/// distance sign to the filled region. Both must survive the inward offset.
+fn benchmark_contour_offset(runner: &mut Runner) {
     if !runner.group_enabled("line_arc_offset/capsule_inward") {
         return;
     }
     let points = vec![[-50.0, -20.0], [50.0, -20.0], [50.0, 20.0], [-50.0, 20.0]];
     let bulges = vec![0.0, 1.0, 0.0, 1.0];
-    let hypercurve_vertices = points
-        .iter()
-        .zip(&bulges)
-        .map(|(point, bulge)| {
-            BulgeVertex2::new(Point2::new(real(point[0]), real(point[1])), real(*bulge))
-        })
-        .collect::<Vec<_>>();
-    let hypercurve_contour = Contour2::from_bulge_vertices(&hypercurve_vertices)
-        .expect("valid hypercurve capsule contour");
+    let hypercurve_contour = hypercurve_line_arc_contour(&points, &bulges);
     let cavalier_contour = cavalier_polyline(&points, Some(&bulges));
     let policy = PredicatePolicy::STRICT;
     let distance = -real(5.0);
@@ -521,13 +426,13 @@ fn benchmark_contour_offset(runner: &Runner) {
         CurveRegion2::try_from_native_material_contours(vec![hypercurve_contour])
     })
     .expect("valid hypercurve capsule region")
-    .into_value();
+    .into_certified();
 
     let hypercurve_offset = crate::support::under(&policy, || {
         hypercurve_region.offset(distance.clone(), &OffsetCornerStyle2::Round)
     })
     .expect("hypercurve capsule offset completes");
-    assert!(!hypercurve_offset.value.is_empty());
+    assert!(!hypercurve_offset.into_certified().is_empty());
     assert!(!cavalier_contour.parallel_offset(5.0).is_empty());
 
     let name = "line_arc_offset/capsule_inward";
@@ -537,7 +442,7 @@ fn benchmark_contour_offset(runner: &Runner) {
         })
         .expect("hypercurve capsule offset completes");
         result
-            .value
+            .into_certified()
             .boundary_loops()
             .iter()
             .map(|boundary| boundary.len())
@@ -552,7 +457,52 @@ fn benchmark_contour_offset(runner: &Runner) {
     });
 }
 
-fn benchmark_algebraic_round_offset(runner: &Runner) {
+/// Sum retained boundary fragments across all components and holes.
+/// An empty regularized region contributes zero.
+fn region_weight(region: &CurveRegion2) -> usize {
+    region
+        .boundary_loops()
+        .iter()
+        .map(|boundary| boundary.len())
+        .sum()
+}
+
+/// Consume every output of one shared Boolean arrangement.
+fn batch_weight(first: &CurveRegion2, second: &CurveRegion2) -> usize {
+    let results = completed(crate::support::under(&PredicatePolicy::STRICT, || {
+        first.boolean_regions(second)
+    }));
+    [
+        results.union(),
+        results.intersection(),
+        results.difference(),
+        results.xor(),
+    ]
+    .into_iter()
+    .map(region_weight)
+    .sum()
+}
+
+/// Require complete intersection evidence even on a timed replay.
+/// The extra unit distinguishes complete disjointness from no work in one call.
+fn evidence_weight(first: &CurveRegion2, second: &CurveRegion2) -> usize {
+    let result = completed(crate::support::under(&PredicatePolicy::STRICT, || {
+        first.intersect_region(second)
+    }));
+    assert!(
+        result.is_complete(),
+        "incomplete region intersection: {:?}",
+        result.blockers()
+    );
+    result.contacts().len() + result.overlaps().len() + 1
+}
+
+/// Share the positive root of x² = 1/2 between the right endpoints of
+/// a unit-height rectangle. Reuse its selected chords through offsets,
+/// contact queries, Boolean batches, transforms and further clipping.
+/// Cavalier starts from a binary64 width and uses its own join convention.
+/// The oblique pair has a rigidly equivalent unrotated floating counterpart.
+fn benchmark_algebraic_round_offset(runner: &mut Runner) {
     let offset_name = "algebraic_round_offset/rectangle";
     let reoffset_name = "algebraic_round_offset/retained_circle_reentry";
     let cusp_chord_reoffset_name = "algebraic_round_offset/cusp_chord_boundary_bevel_reoffset";
@@ -579,30 +529,21 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
     }
     let policy = PredicatePolicy::STRICT;
     let half = (Real::one() / Real::from(2_u8)).expect("exact benchmark half");
-    let polynomial = match crate::support::under_classified_result(&policy, || {
+    let polynomial = crate::support::under(&policy, || {
         BezierParameterPolynomial::try_new_power_basis(vec![-half, Real::zero(), Real::one()])
     })
     .expect("valid benchmark parameter polynomial")
-    {
-        Classification::Decided(polynomial) => polynomial,
-        Classification::Uncertain(reason) => panic!("benchmark polynomial: {reason:?}"),
-    };
-    let interval = match crate::support::under_classified_result(&policy, || {
+    .into_certified();
+    let interval = crate::support::under(&policy, || {
         BezierParameterInterval::try_new(Real::zero(), Real::one())
     })
     .expect("valid benchmark parameter interval")
-    {
-        Classification::Decided(interval) => interval,
-        Classification::Uncertain(reason) => panic!("benchmark interval: {reason:?}"),
-    };
-    let parameter = match crate::support::under_classified_result(&policy, || {
+    .into_certified();
+    let parameter = crate::support::under(&policy, || {
         BezierAlgebraicParameter2::try_isolate(polynomial, interval)
     })
     .expect("valid benchmark parameter isolator")
-    {
-        Classification::Decided(parameter) => parameter,
-        Classification::Uncertain(reason) => panic!("benchmark parameter: {reason:?}"),
-    };
+    .into_certified();
     let horizontal = |height: Real| {
         RationalBezier2::try_new(
             vec![
@@ -620,7 +561,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             ))
         })
         .expect("selected benchmark endpoint")
-        .into_value()
+        .into_certified()
     };
     let bottom_right = selected(horizontal(Real::zero()));
     let top_right = selected(horizontal(Real::one()));
@@ -629,7 +570,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
     let chord = |start, end| {
         crate::support::under(&policy, || Curve2::try_line(start, end))
             .expect("valid benchmark chord")
-            .into_value()
+            .into_certified()
     };
     let boundary = crate::support::under(&policy, || {
         CurvePath2::try_new(vec![
@@ -640,7 +581,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         ])
     })
     .expect("closed benchmark boundary")
-    .into_value();
+    .into_certified();
     let hypercurve = crate::support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
             &[boundary],
@@ -649,7 +590,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         )
     })
     .expect("valid benchmark region")
-    .into_value();
+    .into_certified();
     let cavalier = cavalier_polyline(
         &[
             [0.0, 0.0],
@@ -667,7 +608,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
     assert_eq!(
         crate::support::under(&policy, || hypercurve.offset(distance.clone(), &round))
             .expect("exact algebraic round offset completes")
-            .into_value()
+            .into_certified()
             .boundary_loops()
             .len(),
         1,
@@ -678,7 +619,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         runner.measure(offset_name, "hypercurve_exact_round", || {
             crate::support::under(&policy, || hypercurve.offset(distance.clone(), &round))
                 .expect("exact algebraic round offset completes")
-                .into_value()
+                .into_certified()
                 .boundary_loops()
                 .iter()
                 .map(|boundary| boundary.len())
@@ -687,7 +628,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         runner.measure(offset_name, "hypercurve_exact_miter", || {
             crate::support::under(&policy, || hypercurve.offset(distance.clone(), &miter))
                 .expect("exact algebraic miter offset completes")
-                .into_value()
+                .into_certified()
                 .boundary_loops()
                 .iter()
                 .map(|boundary| boundary.len())
@@ -706,40 +647,29 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         let rounded =
             crate::support::under(&policy, || hypercurve.offset(distance.clone(), &round))
                 .expect("selected-circle benchmark source completes")
-                .into_value();
+                .into_certified();
         let expansion =
             (Real::one() / Real::from(20_u8)).expect("exact re-offset expansion distance");
         let past_collapse =
             -(Real::from(3_u8) / Real::from(20_u8)).expect("exact past-collapse distance");
-        let result_weight = |region: &CurveRegion2| {
-            region
-                .boundary_loops()
-                .iter()
-                .map(|boundary| boundary.len())
-                .sum::<usize>()
+        let expand = || {
+            region_weight(&completed(crate::support::under(&policy, || {
+                rounded.offset(expansion.clone(), &round)
+            })))
         };
-        let expansion_complete =
-            crate::support::under(&policy, || rounded.offset(expansion.clone(), &round)).is_ok();
-        let past_collapse_complete =
-            crate::support::under(&policy, || rounded.offset(past_collapse.clone(), &round))
-                .is_ok();
+        let erode = || {
+            region_weight(&completed(crate::support::under(&policy, || {
+                rounded.offset(past_collapse.clone(), &round)
+            })))
+        };
+        expand();
+        erode();
 
         let mut cavalier_rounded = cavalier.parallel_offset(-0.1);
         assert_eq!(cavalier_rounded.len(), 1);
         let cavalier_rounded = cavalier_rounded.pop().unwrap();
 
-        runner.measure(
-            reoffset_name,
-            if expansion_complete {
-                "hypercurve_exact_expand"
-            } else {
-                "hypercurve_rejected_expand"
-            },
-            || {
-                crate::support::under(&policy, || rounded.offset(expansion.clone(), &round))
-                    .map_or(0, |result| result_weight(&result.value))
-            },
-        );
+        runner.measure(reoffset_name, "hypercurve_exact_expand", expand);
         runner.measure(reoffset_name, "cavalier_f64_expand", || {
             cavalier_rounded
                 .parallel_offset(black_box(-0.05))
@@ -747,18 +677,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
                 .map(PlineSource::vertex_count)
                 .sum()
         });
-        runner.measure(
-            reoffset_name,
-            if past_collapse_complete {
-                "hypercurve_exact_past_collapse"
-            } else {
-                "hypercurve_rejected_past_collapse"
-            },
-            || {
-                crate::support::under(&policy, || rounded.offset(past_collapse.clone(), &round))
-                    .map_or(0, |result| result_weight(&result.value))
-            },
-        );
+        runner.measure(reoffset_name, "hypercurve_exact_past_collapse", erode);
         runner.measure(reoffset_name, "cavalier_f64_past_collapse", || {
             cavalier_rounded
                 .parallel_offset(black_box(0.15))
@@ -772,7 +691,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         let radius = (Real::one() / Real::from(20_u8)).expect("exact cusp/chord benchmark radius");
         let first = crate::support::under(&policy, || hypercurve.offset(radius.clone(), &round))
             .expect("first cusp/chord benchmark round offset completes")
-            .into_value();
+            .into_certified();
         let translation = Similarity2::try_from_real_affine(
             Real::one(),
             Real::zero(),
@@ -784,26 +703,21 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         .expect("valid cusp/chord benchmark translation");
         let second = crate::support::under(&policy, || first.transform_similarity(&translation))
             .expect("translated cusp/chord benchmark region remains exact")
-            .into_value();
+            .into_certified();
         let intersection = crate::support::under(&policy, || first.boolean_regions(&second))
             .expect("cusp/chord benchmark Boolean completes")
-            .into_value()
+            .into_certified()
             .intersection()
             .clone();
         let reoffset_distance =
             (Real::one() / Real::from(100_u8)).expect("exact cusp/chord re-offset distance");
         let bevel = OffsetCornerStyle2::Bevel;
-        let reoffset_complete = crate::support::under(&policy, || {
-            intersection.offset(reoffset_distance.clone(), &bevel)
-        })
-        .is_ok();
-        let region_weight = |region: &CurveRegion2| {
-            region
-                .boundary_loops()
-                .iter()
-                .map(|boundary| boundary.len())
-                .sum::<usize>()
+        let reoffset = || {
+            region_weight(&completed(crate::support::under(&policy, || {
+                intersection.offset(reoffset_distance.clone(), &bevel)
+            })))
         };
+        reoffset();
 
         let mut cavalier_first = cavalier.parallel_offset(-0.05);
         assert_eq!(cavalier_first.len(), 1);
@@ -818,17 +732,8 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
 
         runner.measure(
             cusp_chord_reoffset_name,
-            if reoffset_complete {
-                "hypercurve_exact_reoffset"
-            } else {
-                "hypercurve_rejected_reoffset"
-            },
-            || {
-                crate::support::under(&policy, || {
-                    intersection.offset(reoffset_distance.clone(), &bevel)
-                })
-                .map_or(0, |result| region_weight(&result.value))
-            },
+            "hypercurve_exact_reoffset",
+            reoffset,
         );
         runner.measure(cusp_chord_reoffset_name, "cavalier_f64_reoffset", || {
             cavalier_intersection
@@ -843,7 +748,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         let radius = (Real::one() / Real::from(20_u8)).expect("exact oblique benchmark radius");
         let rounded = crate::support::under(&policy, || hypercurve.offset(radius, &round))
             .expect("oblique benchmark round offset completes")
-            .into_value();
+            .into_certified();
         let rotation = Similarity2::try_from_real_affine(
             (Real::from(3_u8) / Real::from(5_u8)).expect("exact rotation cosine"),
             -(Real::from(4_u8) / Real::from(5_u8)).expect("exact rotation sine"),
@@ -855,7 +760,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         .expect("valid exact oblique benchmark rotation");
         let first = crate::support::under(&policy, || rounded.transform_similarity(&rotation))
             .expect("oblique benchmark rotation remains exact")
-            .into_value();
+            .into_certified();
         let translated_in_rotated_frame = Similarity2::try_from_real_affine(
             Real::one(),
             Real::zero(),
@@ -869,31 +774,25 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             first.transform_similarity(&translated_in_rotated_frame)
         })
         .expect("translated oblique benchmark operand remains exact")
-        .into_value();
+        .into_certified();
         let reoffset_distance =
             (Real::one() / Real::from(500_u16)).expect("exact oblique re-offset distance");
         let bevel = OffsetCornerStyle2::Bevel;
-        let region_weight = |region: &CurveRegion2| {
-            region
-                .boundary_loops()
-                .iter()
-                .map(|boundary| boundary.len())
-                .sum::<usize>()
+        let evidence = || evidence_weight(&first, &second);
+        let batch = || batch_weight(&first, &second);
+        let reoffset = || {
+            let result = completed(crate::support::under(&policy, || {
+                first.boolean_regions(&second)
+            }));
+            region_weight(&completed(crate::support::under(&policy, || {
+                result
+                    .intersection()
+                    .offset(reoffset_distance.clone(), &bevel)
+            })))
         };
-        let evidence_complete = crate::support::under(&policy, || first.intersect_region(&second))
-            .is_ok_and(|result| result.value.is_complete());
-        let boolean_complete =
-            crate::support::under(&policy, || first.boolean_regions(&second)).is_ok();
-        let reoffset_complete = crate::support::under(&policy, || first.boolean_regions(&second))
-            .is_ok_and(|result| {
-                crate::support::under(&policy, || {
-                    result
-                        .value
-                        .intersection()
-                        .offset(reoffset_distance.clone(), &bevel)
-                })
-                .is_ok()
-            });
+        evidence();
+        batch();
+        reoffset();
 
         let mut cavalier_first = cavalier.parallel_offset(-0.05);
         assert_eq!(cavalier_first.len(), 1);
@@ -910,60 +809,18 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
 
         runner.measure(
             oblique_cusp_chord_name,
-            if evidence_complete {
-                "hypercurve_exact_evidence"
-            } else {
-                "hypercurve_rejected_evidence"
-            },
-            || {
-                crate::support::under(&policy, || first.intersect_region(&second)).map_or(
-                    0,
-                    |result| {
-                        result.value.contacts().len() + usize::from(result.value.is_complete())
-                    },
-                )
-            },
+            "hypercurve_exact_evidence",
+            evidence,
         );
         runner.measure(
             oblique_cusp_chord_name,
-            if boolean_complete {
-                "hypercurve_exact_four_booleans"
-            } else {
-                "hypercurve_rejected_four_booleans"
-            },
-            || {
-                crate::support::under(&policy, || first.boolean_regions(&second)).map_or(
-                    0,
-                    |result| {
-                        region_weight(result.value.union())
-                            + region_weight(result.value.intersection())
-                            + region_weight(result.value.difference())
-                            + region_weight(result.value.xor())
-                    },
-                )
-            },
+            "hypercurve_exact_four_booleans",
+            batch,
         );
         runner.measure(
             oblique_cusp_chord_name,
-            if reoffset_complete {
-                "hypercurve_exact_boolean_reoffset"
-            } else {
-                "hypercurve_rejected_boolean_reoffset"
-            },
-            || {
-                crate::support::under(&policy, || first.boolean_regions(&second)).map_or(
-                    0,
-                    |result| {
-                        crate::support::under(&policy, || {
-                            result
-                                .value
-                                .intersection()
-                                .offset(reoffset_distance.clone(), &bevel)
-                        })
-                        .map_or(0, |reoffset| region_weight(&reoffset.value))
-                    },
-                )
-            },
+            "hypercurve_exact_boolean_reoffset",
+            reoffset,
         );
         runner.measure(oblique_cusp_chord_name, "cavalier_f64_intersection", || {
             cavalier_boolean_result_size(
@@ -1018,11 +875,11 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             )
         })
         .expect("translated chord-pair benchmark operand remains exact")
-        .into_value();
+        .into_certified();
         let exact_intersection =
             crate::support::under(&policy, || hypercurve.boolean_regions(&shifted))
                 .expect("chord-pair benchmark intersection completes")
-                .into_value()
+                .into_certified()
                 .intersection()
                 .clone();
         let selected_endpoint_count = exact_intersection
@@ -1050,24 +907,19 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
                 )
             })
         };
-        let region_weight = |region: &CurveRegion2| {
-            region
-                .boundary_loops()
-                .iter()
-                .map(|boundary| boundary.len())
-                .sum::<usize>()
-        };
-        let transform_complete = transformed_region().is_ok();
-        let transform_offset_complete = transformed_region().is_ok_and(|transformed| {
-            crate::support::under(&policy, || {
-                transformed.value.offset(
+        let transform = || region_weight(&completed(transformed_region()));
+        let transform_offset = || {
+            let transformed = completed(transformed_region());
+            region_weight(&completed(crate::support::under(&policy, || {
+                transformed.offset(
                     (Real::one() / Real::from(20_u8))
                         .expect("exact transformed chord-pair offset distance"),
                     &miter,
                 )
-            })
-            .is_ok()
-        });
+            })))
+        };
+        transform();
+        transform_offset();
 
         let mut cavalier_shifted = cavalier.clone();
         cavalier_shifted.translate_mut(0.25, 0.25);
@@ -1079,32 +931,13 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
 
         runner.measure(
             chord_pair_transform_name,
-            if transform_complete {
-                "hypercurve_exact_transform"
-            } else {
-                "hypercurve_rejected_transform"
-            },
-            || transformed_region().map_or(0, |result| region_weight(&result.value)),
+            "hypercurve_exact_transform",
+            transform,
         );
         runner.measure(
             chord_pair_transform_name,
-            if transform_offset_complete {
-                "hypercurve_exact_transform_offset"
-            } else {
-                "hypercurve_rejected_transform_offset"
-            },
-            || {
-                transformed_region().map_or(0, |transformed| {
-                    crate::support::under(&policy, || {
-                        transformed.value.offset(
-                            (Real::one() / Real::from(20_u8))
-                                .expect("exact transformed chord-pair offset distance"),
-                            &miter,
-                        )
-                    })
-                    .map_or(0, |result| region_weight(&result.value))
-                })
-            },
+            "hypercurve_exact_transform_offset",
+            transform_offset,
         );
         runner.measure(
             chord_pair_transform_name,
@@ -1135,7 +968,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             )
         })
         .expect("shared-chord round offset completes")
-        .into_value();
+        .into_certified();
         let tall = crate::support::under(&policy, || {
             hypercurve.transform_affine(
                 &Real::one(),
@@ -1147,7 +980,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             )
         })
         .expect("shared-chord cutter transform completes")
-        .into_value();
+        .into_certified();
         let cutter = crate::support::under(&policy, || {
             tall.offset(
                 (Real::one() / Real::from(40_u8)).expect("exact shared-chord distance"),
@@ -1155,12 +988,11 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             )
         })
         .expect("shared-chord cutter offset completes")
-        .into_value();
-        let evidence_complete =
-            crate::support::under(&policy, || rounded.intersect_region(&cutter))
-                .is_ok_and(|result| result.value.is_complete());
-        let all_four_complete =
-            crate::support::under(&policy, || rounded.boolean_regions(&cutter)).is_ok();
+        .into_certified();
+        let evidence = || evidence_weight(&rounded, &cutter);
+        let batch = || batch_weight(&rounded, &cutter);
+        evidence();
+        batch();
 
         let mut cavalier_rounded = cavalier.parallel_offset(-0.05);
         assert_eq!(cavalier_rounded.len(), 1);
@@ -1184,44 +1016,8 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             CommonBooleanOp::Xor,
         ];
 
-        runner.measure(
-            shared_chord_name,
-            if evidence_complete {
-                "hypercurve_exact_evidence"
-            } else {
-                "hypercurve_rejected_evidence"
-            },
-            || match crate::support::under(&policy, || rounded.intersect_region(&cutter)) {
-                Ok(result) => {
-                    result.value.contacts().len()
-                        + result.value.overlaps().len()
-                        + result.value.blockers().len()
-                        + usize::from(result.value.is_complete())
-                }
-                Err(_) => 0,
-            },
-        );
-        runner.measure(
-            shared_chord_name,
-            if all_four_complete {
-                "hypercurve_exact_all_four"
-            } else {
-                "hypercurve_rejected_all_four"
-            },
-            || match crate::support::under(&policy, || rounded.boolean_regions(&cutter)) {
-                Ok(result) => [
-                    result.value.union(),
-                    result.value.intersection(),
-                    result.value.difference(),
-                    result.value.xor(),
-                ]
-                .into_iter()
-                .flat_map(CurveRegion2::boundary_loops)
-                .map(|boundary| boundary.len())
-                .sum(),
-                Err(_) => 0,
-            },
-        );
+        runner.measure(shared_chord_name, "hypercurve_exact_evidence", evidence);
+        runner.measure(shared_chord_name, "hypercurve_exact_all_four", batch);
         runner.measure(shared_chord_name, "cavalier_f64_four_calls", || {
             operations
                 .into_iter()
@@ -1239,7 +1035,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             let exact_intersection =
                 crate::support::under(&policy, || rounded.boolean_regions(&cutter))
                     .expect("shared-chord Boolean batch completes before re-entry")
-                    .into_value()
+                    .into_certified()
                     .intersection()
                     .clone();
             let replay_clip = crate::support::under(&policy, || {
@@ -1251,14 +1047,11 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
                 ])])
             })
             .expect("valid exact shared-chord replay clip")
-            .into_value();
-            let evidence_complete = crate::support::under(&policy, || {
-                exact_intersection.intersect_region(&replay_clip)
-            })
-            .is_ok_and(|result| result.value.is_complete());
-            let all_four_complete =
-                crate::support::under(&policy, || exact_intersection.boolean_regions(&replay_clip))
-                    .is_ok();
+            .into_certified();
+            let evidence = || evidence_weight(&exact_intersection, &replay_clip);
+            let batch = || batch_weight(&exact_intersection, &replay_clip);
+            evidence();
+            batch();
 
             let cavalier_intersection_result =
                 cavalier_rounded.boolean(&cavalier_cutter, CavalierBooleanOp::And);
@@ -1270,45 +1063,13 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
 
             runner.measure(
                 shared_chord_reentry_name,
-                if evidence_complete {
-                    "hypercurve_exact_evidence"
-                } else {
-                    "hypercurve_rejected_evidence"
-                },
-                || match crate::support::under(&policy, || {
-                    exact_intersection.intersect_region(&replay_clip)
-                }) {
-                    Ok(result) => {
-                        result.value.contacts().len()
-                            + result.value.overlaps().len()
-                            + result.value.blockers().len()
-                            + usize::from(result.value.is_complete())
-                    }
-                    Err(_) => 0,
-                },
+                "hypercurve_exact_evidence",
+                evidence,
             );
             runner.measure(
                 shared_chord_reentry_name,
-                if all_four_complete {
-                    "hypercurve_exact_all_four"
-                } else {
-                    "hypercurve_rejected_all_four"
-                },
-                || match crate::support::under(&policy, || {
-                    exact_intersection.boolean_regions(&replay_clip)
-                }) {
-                    Ok(result) => [
-                        result.value.union(),
-                        result.value.intersection(),
-                        result.value.difference(),
-                        result.value.xor(),
-                    ]
-                    .into_iter()
-                    .flat_map(CurveRegion2::boundary_loops)
-                    .map(|boundary| boundary.len())
-                    .sum(),
-                    Err(_) => 0,
-                },
+                "hypercurve_exact_all_four",
+                batch,
             );
             runner.measure(shared_chord_reentry_name, "cavalier_f64_four_calls", || {
                 operations
@@ -1337,7 +1098,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
                 )
             })
             .expect("exact wide-cutter transform completes")
-            .into_value();
+            .into_certified();
             let wide_cutter = crate::support::under(&policy, || {
                 wide.offset(
                     (Real::one() / Real::from(40_u8)).expect("exact wide-cutter offset distance"),
@@ -1345,11 +1106,11 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
                 )
             })
             .expect("exact wide-cutter offset completes")
-            .into_value();
+            .into_certified();
             let exact_intersection =
                 crate::support::under(&policy, || rounded.boolean_regions(&wide_cutter))
                     .expect("exact-support cutter Boolean completes before collinear re-entry")
-                    .into_value()
+                    .into_certified()
                     .intersection()
                     .clone();
             let zero = Real::zero();
@@ -1368,14 +1129,11 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
                 CurveRegion2::try_from_native_material_contours(vec![collinear_clip_contour])
             })
             .expect("valid exact shared-chord collinear replay clip")
-            .into_value();
-            let evidence_complete = crate::support::under(&policy, || {
-                exact_intersection.intersect_region(&replay_clip)
-            })
-            .is_ok_and(|result| result.value.is_complete());
-            let all_four_complete =
-                crate::support::under(&policy, || exact_intersection.boolean_regions(&replay_clip))
-                    .is_ok();
+            .into_certified();
+            let evidence = || evidence_weight(&exact_intersection, &replay_clip);
+            let batch = || batch_weight(&exact_intersection, &replay_clip);
+            evidence();
+            batch();
 
             let cavalier_wide = cavalier_polyline(
                 &[
@@ -1401,45 +1159,13 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
 
             runner.measure(
                 shared_chord_collinear_reentry_name,
-                if evidence_complete {
-                    "hypercurve_exact_evidence"
-                } else {
-                    "hypercurve_rejected_evidence"
-                },
-                || match crate::support::under(&policy, || {
-                    exact_intersection.intersect_region(&replay_clip)
-                }) {
-                    Ok(result) => {
-                        result.value.contacts().len()
-                            + result.value.overlaps().len()
-                            + result.value.blockers().len()
-                            + usize::from(result.value.is_complete())
-                    }
-                    Err(_) => 0,
-                },
+                "hypercurve_exact_evidence",
+                evidence,
             );
             runner.measure(
                 shared_chord_collinear_reentry_name,
-                if all_four_complete {
-                    "hypercurve_exact_all_four"
-                } else {
-                    "hypercurve_rejected_all_four"
-                },
-                || match crate::support::under(&policy, || {
-                    exact_intersection.boolean_regions(&replay_clip)
-                }) {
-                    Ok(result) => [
-                        result.value.union(),
-                        result.value.intersection(),
-                        result.value.difference(),
-                        result.value.xor(),
-                    ]
-                    .into_iter()
-                    .flat_map(CurveRegion2::boundary_loops)
-                    .map(|boundary| boundary.len())
-                    .sum(),
-                    Err(_) => 0,
-                },
+                "hypercurve_exact_all_four",
+                batch,
             );
             runner.measure(
                 shared_chord_collinear_reentry_name,
@@ -1463,7 +1189,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
     if runner.group_enabled(boolean_name) || runner.group_enabled(reentry_name) {
         let exact_first = crate::support::under(&policy, || hypercurve.offset(distance, &round))
             .expect("exact algebraic round offset completes")
-            .into_value();
+            .into_certified();
         let translation = Similarity2::try_from_real_affine(
             Real::one(),
             Real::zero(),
@@ -1476,7 +1202,7 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         let exact_second =
             crate::support::under(&policy, || exact_first.transform_similarity(&translation))
                 .expect("selected round region translation completes")
-                .into_value();
+                .into_certified();
 
         let mut cavalier_offset = cavalier.parallel_offset(-0.1);
         assert_eq!(cavalier_offset.len(), 1);
@@ -1491,49 +1217,11 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
         ];
 
         if runner.group_enabled(boolean_name) {
-            let intersection_complete =
-                crate::support::under(&policy, || exact_first.intersect_region(&exact_second))
-                    .expect("selected round intersection evaluates")
-                    .into_value()
-                    .is_complete();
-            runner.measure(
-                boolean_name,
-                if intersection_complete {
-                    "hypercurve_exact_intersection"
-                } else {
-                    "hypercurve_rejected_intersection"
-                },
-                || {
-                    let result = crate::support::under(&policy, || {
-                        exact_first.intersect_region(&exact_second)
-                    })
-                    .expect("selected round intersection evaluates")
-                    .into_value();
-                    result.contacts().len()
-                        + result.overlaps().len()
-                        + result.blockers().len()
-                        + usize::from(result.is_complete())
-                },
-            );
-            if intersection_complete {
-                runner.measure(boolean_name, "hypercurve_exact_all_four", || {
-                    let result = crate::support::under(&policy, || {
-                        exact_first.boolean_regions(&exact_second)
-                    })
-                    .expect("selected round Boolean batch completes")
-                    .into_value();
-                    [
-                        result.union(),
-                        result.intersection(),
-                        result.difference(),
-                        result.xor(),
-                    ]
-                    .into_iter()
-                    .flat_map(CurveRegion2::boundary_loops)
-                    .map(|boundary| boundary.len())
-                    .sum()
-                });
-            }
+            let evidence = || evidence_weight(&exact_first, &exact_second);
+            let batch = || batch_weight(&exact_first, &exact_second);
+            evidence();
+            runner.measure(boolean_name, "hypercurve_exact_intersection", evidence);
+            runner.measure(boolean_name, "hypercurve_exact_all_four", batch);
             runner.measure(boolean_name, "cavalier_f64_four_calls", || {
                 operations
                     .into_iter()
@@ -1554,33 +1242,32 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             let reentry_first =
                 crate::support::under(&policy, || hypercurve.offset(reentry_distance, &round))
                     .expect("first re-entry round offset completes")
-                    .into_value();
+                    .into_certified();
             let reentry_second =
                 crate::support::under(&policy, || reentry_first.transform_similarity(&translation))
                     .expect("second re-entry round region translation completes")
-                    .into_value();
+                    .into_certified();
             let exact_intersection =
                 crate::support::under(&policy, || reentry_first.boolean_regions(&reentry_second))
                     .expect("first selected round Boolean batch completes")
-                    .into_value()
+                    .into_certified()
                     .intersection()
                     .clone();
             let exact_third = crate::support::under(&policy, || {
                 reentry_second.transform_similarity(&translation)
             })
             .expect("third selected round region translation completes")
-            .into_value();
-            let reentry_complete =
-                crate::support::under(&policy, || exact_intersection.boolean_regions(&exact_third))
-                    .is_ok();
-            let evidence_complete = crate::support::under(&policy, || {
-                exact_intersection.intersect_region(&exact_third)
-            })
-            .is_ok_and(|result| result.value.is_complete());
-            let single_intersection_complete = crate::support::under(&policy, || {
-                exact_intersection.boolean_region(&exact_third, BooleanOp::Intersection)
-            })
-            .is_ok();
+            .into_certified();
+            let evidence = || evidence_weight(&exact_intersection, &exact_third);
+            let batch = || batch_weight(&exact_intersection, &exact_third);
+            let intersection = || {
+                region_weight(&completed(crate::support::under(&policy, || {
+                    exact_intersection.boolean_region(&exact_third, BooleanOp::Intersection)
+                })))
+            };
+            batch();
+            evidence();
+            intersection();
             let mut cavalier_reentry_offset = cavalier.parallel_offset(-0.05);
             assert_eq!(cavalier_reentry_offset.len(), 1);
             let cavalier_reentry_first = cavalier_reentry_offset.pop().unwrap();
@@ -1594,69 +1281,9 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
             let mut cavalier_third = cavalier_reentry_second.clone();
             cavalier_third.translate_mut(0.05, 0.025);
 
-            runner.measure(
-                reentry_name,
-                if evidence_complete {
-                    "hypercurve_exact_evidence"
-                } else {
-                    "hypercurve_rejected_evidence"
-                },
-                || match crate::support::under(&policy, || {
-                    exact_intersection.intersect_region(&exact_third)
-                }) {
-                    Ok(result) => {
-                        result.value.contacts().len()
-                            + result.value.overlaps().len()
-                            + result.value.blockers().len()
-                            + usize::from(result.value.is_complete())
-                    }
-                    Err(_) => 0,
-                },
-            );
-            runner.measure(
-                reentry_name,
-                if single_intersection_complete {
-                    "hypercurve_exact_intersection"
-                } else {
-                    "hypercurve_rejected_intersection"
-                },
-                || {
-                    crate::support::under(&policy, || {
-                        exact_intersection.boolean_region(&exact_third, BooleanOp::Intersection)
-                    })
-                    .map_or(0, |result| {
-                        result
-                            .value
-                            .boundary_loops()
-                            .iter()
-                            .map(|boundary| boundary.len())
-                            .sum()
-                    })
-                },
-            );
-            runner.measure(
-                reentry_name,
-                if reentry_complete {
-                    "hypercurve_exact_all_four"
-                } else {
-                    "hypercurve_rejected_all_four"
-                },
-                || match crate::support::under(&policy, || {
-                    exact_intersection.boolean_regions(&exact_third)
-                }) {
-                    Ok(result) => [
-                        result.value.union(),
-                        result.value.intersection(),
-                        result.value.difference(),
-                        result.value.xor(),
-                    ]
-                    .into_iter()
-                    .flat_map(CurveRegion2::boundary_loops)
-                    .map(|boundary| boundary.len())
-                    .sum(),
-                    Err(_) => 0,
-                },
-            );
+            runner.measure(reentry_name, "hypercurve_exact_evidence", evidence);
+            runner.measure(reentry_name, "hypercurve_exact_intersection", intersection);
+            runner.measure(reentry_name, "hypercurve_exact_all_four", batch);
             runner.measure(reentry_name, "cavalier_f64_four_calls", || {
                 operations
                     .into_iter()
@@ -1673,7 +1300,9 @@ fn benchmark_algebraic_round_offset(runner: &Runner) {
     }
 }
 
-fn benchmark_orthogonal_neck_split(runner: &Runner) {
+/// Erode a two-unit neck by 1.5 units per side. Before timing require two
+/// loops from the mitered region offset and two peer polylines.
+fn benchmark_orthogonal_neck_split(runner: &mut Runner) {
     let name = "orthogonal_offset/neck_split";
     if !runner.group_enabled(name) {
         return;
@@ -1697,7 +1326,7 @@ fn benchmark_orthogonal_neck_split(runner: &Runner) {
         CurveRegion2::try_from_native_material_contours(vec![hypercurve_contour(&points)])
     })
     .expect("hypercurve dumbbell fixture must remain exact")
-    .into_value();
+    .into_certified();
     let style = OffsetCornerStyle2::Miter {
         limit: Real::from(2_u8),
     };
@@ -1705,7 +1334,7 @@ fn benchmark_orthogonal_neck_split(runner: &Runner) {
     assert_eq!(
         crate::support::under(&policy, || hypercurve.offset(real(-1.5), &style))
             .expect("hypercurve dumbbell erosion must split")
-            .into_value()
+            .into_certified()
             .boundary_loops()
             .len(),
         2,
@@ -1715,7 +1344,7 @@ fn benchmark_orthogonal_neck_split(runner: &Runner) {
     runner.measure(name, "hypercurve_curve_region", || {
         crate::support::under(&policy, || hypercurve.offset(real(-1.5), black_box(&style)))
             .expect("hypercurve dumbbell erosion must split")
-            .into_value()
+            .into_certified()
             .boundary_loops()
             .iter()
             .map(|boundary| boundary.len())
@@ -1730,7 +1359,10 @@ fn benchmark_orthogonal_neck_split(runner: &Runner) {
     });
 }
 
-fn benchmark_bezier_offset(runner: &Runner) {
+/// Compare a verified approximation of the open cubic parallel with a
+/// heuristic peer offset. Hypercurve checks the binary64 tolerance 0.05
+/// with depth limit 14. Certification concerns the approximation bound.
+fn benchmark_bezier_offset(runner: &mut Runner) {
     if !runner.group_enabled("bezier_offset/open_cubic") {
         return;
     }
@@ -1742,10 +1374,9 @@ fn benchmark_bezier_offset(runner: &Runner) {
         Point2::new(real(2.0), real(1.0)),
         Point2::new(real(4.0), real(0.0)),
     );
-    let verification = crate::support::under_value(&policy, || {
+    let verification = completed(crate::support::under(&policy, || {
         BezierParallelVerificationOptions::try_new(real(0.05), 14)
-    })
-    .expect("valid parallel verification options");
+    }));
     let distance = real(0.1);
     let curvo_curve = CurvoNurbsCurve2D::<f64>::try_new(
         3,
@@ -1761,25 +1392,16 @@ fn benchmark_bezier_offset(runner: &Runner) {
         .with_normal_tolerance(0.05)
         .with_knot_tolerance(0.05);
 
-    assert!(matches!(
-        crate::support::under_classified_result(&policy, || source
-            .approximate_parallel_blend2d_certified(distance.clone(), &verification)),
-        Ok(Classification::Decided(_))
-    ));
+    let parallel = || {
+        completed(crate::support::under(&policy, || {
+            source.approximate_parallel_blend2d_certified(distance.clone(), &verification)
+        }))
+    };
+    parallel();
     assert!(curvo_curve.offset(curvo_options.clone()).is_ok());
 
     let name = "bezier_offset/open_cubic";
-    runner.measure(name, "hypercurve_certified", || {
-        let Classification::Decided(path) =
-            crate::support::under_classified_result(&policy, || {
-                source.approximate_parallel_blend2d_certified(distance.clone(), &verification)
-            })
-            .expect("hypercurve certified cubic offset completes")
-        else {
-            panic!("hypercurve certified cubic offset became uncertain");
-        };
-        path.spans().len()
-    });
+    runner.measure(name, "hypercurve_certified", || parallel().spans().len());
     runner.measure(name, "curvo_heuristic", || {
         curvo_curve
             .offset(curvo_options.clone())
@@ -1790,8 +1412,10 @@ fn benchmark_bezier_offset(runner: &Runner) {
     });
 }
 
+/// Return the number of isolated contacts only for complete certified
+/// evidence. Any overlap or blocker invalidates this fixture.
 fn exact_curve_contact_count(result: crate::support::Outcome<CurveIntersectionResult2>) -> usize {
-    let result = result.value;
+    let result = result.into_certified();
     assert!(
         result.is_complete() && result.overlaps().is_empty(),
         "isolated-loop benchmark did not produce a complete contact set"
@@ -1799,8 +1423,11 @@ fn exact_curve_contact_count(result: crate::support::Outcome<CurveIntersectionRe
     result.contacts().len()
 }
 
+/// Check a single crossing on a weighted cubic and on its disjoint outer
+/// pieces cut at binary64 0.49 and 0.51. Only the pair has a peer row.
+/// Closing by a line must give two loops after region regularization.
 fn benchmark_rational_bezier_self_contact_case(
-    runner: &Runner,
+    runner: &mut Runner,
     name: &str,
     controls: &[[f64; 2]; 4],
     weights: &[f64; 4],
@@ -1846,7 +1473,7 @@ fn benchmark_rational_bezier_self_contact_case(
         )
     })
     .expect("self-contact benchmark region is valid")
-    .into_value();
+    .into_certified();
 
     // Curvo has no whole-carrier self-contact operation. Give both pairwise
     // solvers the same disjoint outer parameter ranges, which retain the loop
@@ -1855,22 +1482,12 @@ fn benchmark_rational_bezier_self_contact_case(
     let lower_cut = real(0.49);
     let upper_cut = real(0.51);
     let hypercurve_carrier = Curve2::from(hypercurve_curve.clone());
-    let Classification::Decided((hypercurve_left, _)) =
-        crate::support::under_classified_result(&policy, || {
-            hypercurve_curve.split_at_exact(&lower_cut)
-        })
-        .expect("exact lower benchmark split completes")
-    else {
-        panic!("exact lower benchmark split became uncertain");
-    };
-    let Classification::Decided((_, hypercurve_right)) =
-        crate::support::under_classified_result(&policy, || {
-            hypercurve_curve.split_at_exact(&upper_cut)
-        })
-        .expect("exact upper benchmark split completes")
-    else {
-        panic!("exact upper benchmark split became uncertain");
-    };
+    let (hypercurve_left, _) = completed(crate::support::under(&policy, || {
+        hypercurve_curve.split_at_exact(&lower_cut)
+    }));
+    let (_, hypercurve_right) = completed(crate::support::under(&policy, || {
+        hypercurve_curve.split_at_exact(&upper_cut)
+    }));
     let (hypercurve_left, hypercurve_right) = (
         Curve2::from(hypercurve_left),
         Curve2::from(hypercurve_right),
@@ -1907,7 +1524,7 @@ fn benchmark_rational_bezier_self_contact_case(
     assert_eq!(
         crate::support::under(&policy, || raw_region.regularized_region())
             .expect("exact region regularization completes")
-            .into_value()
+            .into_certified()
             .boundary_loops()
             .len(),
         2,
@@ -1932,7 +1549,7 @@ fn benchmark_rational_bezier_self_contact_case(
     runner.measure(name, "hypercurve_exact_region", || {
         crate::support::under(black_box(&policy), || raw_region.regularized_region())
             .expect("exact region regularization replays")
-            .into_value()
+            .into_certified()
             .boundary_loops()
             .iter()
             .map(|boundary| boundary.len())
@@ -1946,7 +1563,9 @@ fn benchmark_rational_bezier_self_contact_case(
     });
 }
 
-fn benchmark_rational_bezier_self_contacts(runner: &Runner) {
+/// Replay the same cubic image with unit weights and the projective
+/// weight progression 1, 2, 4, 8. The parameterizations differ.
+fn benchmark_rational_bezier_self_contacts(runner: &mut Runner) {
     let controls = [[9.0, 0.0], [-7.0, 3.0], [-7.0, -10.0], [9.0, 9.0]];
     benchmark_rational_bezier_self_contact_case(
         runner,
@@ -1962,7 +1581,10 @@ fn benchmark_rational_bezier_self_contacts(runner: &Runner) {
     );
 }
 
-fn benchmark_nurbs_evaluation(runner: &Runner) {
+/// Compare finite projections at three parameters to within 1e-12 per
+/// coordinate. Each call consumes a point and returns its cycling index.
+/// Warm-up and calibration advance the index too.
+fn benchmark_nurbs_evaluation(runner: &mut Runner) {
     if !runner.group_enabled("nurbs_evaluation/rational_cubic_three_parameters") {
         return;
     }
@@ -2027,7 +1649,9 @@ fn benchmark_nurbs_evaluation(runner: &Runner) {
     });
 }
 
-fn benchmark_nurbs_interpolation(runner: &Runner) {
+/// Solve a degree-two chord-length interpolation through four collinear
+/// points. Setup compares control counts only. The peer solve is numeric.
+fn benchmark_nurbs_interpolation(runner: &mut Runner) {
     let name = "nurbs_interpolation/chord_length_collinear_degree_2";
     if !runner.group_enabled(name) {
         return;
@@ -2073,7 +1697,9 @@ fn benchmark_nurbs_interpolation(runner: &Runner) {
     });
 }
 
-fn benchmark_nurbs_editing(runner: &Runner) {
+/// Replay retained refinement at 0.5 and 1.5 and elevation to degree six.
+/// The floating peer recomputes edits, cloning the curve for knot insertion.
+fn benchmark_nurbs_editing(runner: &mut Runner) {
     let refinement_name = "nurbs_editing/retained_batch_refinement";
     let elevation_name = "nurbs_editing/retained_degree_elevation";
     if !runner.group_enabled(refinement_name) && !runner.group_enabled(elevation_name) {
@@ -2153,7 +1779,7 @@ fn benchmark_nurbs_editing(runner: &Runner) {
 
 /// Run selected polygon implementations on binary64 samples of the same cell
 /// pairs as the native tier, applying the benchmark's optional cell cap.
-fn benchmark_pathological_cross_suite(runner: &Runner) {
+fn benchmark_pathological_cross_suite(runner: &mut Runner) {
     if env::var_os("HYPERCURVE_COMPARE_PATHOLOGICAL_TIERS").is_none() {
         println!(
             "pathological cross-suite tiers disabled; set HYPERCURVE_COMPARE_PATHOLOGICAL_TIERS=100mb,500mb,1gb or all"
@@ -2254,28 +1880,23 @@ fn benchmark_pathological_cross_suite(runner: &Runner) {
     }
 }
 
+/// Run the serial suite, ignoring missing or non-Unicode environment values.
+/// The optional tier selector is read separately by the pathological fixture.
 fn main() {
-    let runner = Runner::from_environment();
-    println!(
-        "hypercurve comparative benchmarks: samples={}, target/sample={:?}, fixed iterations={:?}, group filter={:?}, implementation filter={:?}",
-        runner.samples,
-        runner.sample_target,
-        runner.fixed_iterations,
-        runner.group_filter,
-        runner.implementation_filter,
+    Runner::run(
+        |name| env::var(name).ok(),
+        |runner| {
+            benchmark_polygon_booleans(runner);
+            benchmark_line_arc_boolean(runner);
+            benchmark_contour_offset(runner);
+            benchmark_algebraic_round_offset(runner);
+            benchmark_orthogonal_neck_split(runner);
+            benchmark_bezier_offset(runner);
+            benchmark_rational_bezier_self_contacts(runner);
+            benchmark_nurbs_evaluation(runner);
+            benchmark_nurbs_interpolation(runner);
+            benchmark_nurbs_editing(runner);
+            benchmark_pathological_cross_suite(runner);
+        },
     );
-    println!(
-        "timed operations exclude fixture construction; results use each crate's native numeric and topology model"
-    );
-    benchmark_polygon_booleans(&runner);
-    benchmark_line_arc_boolean(&runner);
-    benchmark_contour_offset(&runner);
-    benchmark_algebraic_round_offset(&runner);
-    benchmark_orthogonal_neck_split(&runner);
-    benchmark_bezier_offset(&runner);
-    benchmark_rational_bezier_self_contacts(&runner);
-    benchmark_nurbs_evaluation(&runner);
-    benchmark_nurbs_interpolation(&runner);
-    benchmark_nurbs_editing(&runner);
-    benchmark_pathological_cross_suite(&runner);
 }
