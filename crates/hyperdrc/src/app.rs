@@ -90,7 +90,8 @@ pub struct RunOutcome {
 /// any waiver audit. A check without applicable inputs is recorded as
 /// inapplicable. Unresolved pairings, required missing outlines and
 /// requested KiCad copper names without features on a supplied board can
-/// leave coverage uncertain even with no active findings. Inspect the
+/// leave coverage uncertain even with no active findings. Checks reading
+/// partial Excellon data also retain that uncertainty. Inspect the
 /// ordered [`Report::coverage`] alongside the findings.
 ///
 /// Prints progress to standard error and the selected
@@ -832,6 +833,11 @@ fn run_checks(
         })
     };
 
+    let incomplete_drills = std::cell::LazyCell::new(|| {
+        excellon_reports
+            .iter()
+            .any(excellon::ExcellonReport::has_incomplete_geometry)
+    });
     let runner = ReadinessRunner::new(selected_checks.iter().copied());
     let coverage = runner.run(&mut violations, |check, violations| {
         let check_name = check.slug();
@@ -845,6 +851,12 @@ fn run_checks(
         let mut selected_copper = || {
             missing_input = missing_copper.as_deref();
             kicad_copper_layers
+        };
+        // Track actual reads so a partial sidecar cannot taint an unrelated check.
+        let mut reads_drills = check == Check::ExcellonReadiness;
+        let mut selected_drills = || {
+            reads_drills = true;
+            excellon_drills
         };
         let check_result: Result<()> = (|| {
             match check {
@@ -1774,7 +1786,7 @@ fn run_checks(
                         );
                         results.record(checks::drill_to_copper_clearance_with_grid(
                             board,
-                            excellon_drills,
+                            selected_drills(),
                             excellon_drill_grid,
                             &rules.drill_clearance,
                             selected_copper(),
@@ -1788,7 +1800,7 @@ fn run_checks(
                         .flat_map(|board| board.drills.iter().cloned())
                         .collect();
                     let has_board_drills = !board_drills.is_empty();
-                    let has_excellon_drills = !excellon_drills.is_empty();
+                    let has_excellon_drills = !selected_drills().is_empty();
                     if cli.board_outline.is_none()
                         && (boards
                             .iter()
@@ -1818,7 +1830,7 @@ fn run_checks(
                                 &layer_name(outline),
                                 &outline.region,
                                 &board_drills,
-                                excellon_drills,
+                                selected_drills(),
                                 &rules.drill_clearance,
                                 &rules.min_area,
                                 outline.gerber_coordinate_grid.combine(excellon_drill_grid),
@@ -1835,7 +1847,7 @@ fn run_checks(
                                     "KiCad Edge.Cuts",
                                     outline,
                                     &board.drills,
-                                    excellon_drills,
+                                    selected_drills(),
                                     &rules.drill_clearance,
                                     &rules.min_area,
                                     SourceGridFacts::primitive_float_edge(SourceUnit::KiCadMillimeter)
@@ -1848,16 +1860,16 @@ fn run_checks(
                 Check::DrillSpacing => {
                     if boards.is_empty() {
                         results.record_batch(
-                            excellon_drills.len() >= 2,
-                            checks::drill_spacing(&[], excellon_drills, &rules.drill_clearance),
+                            selected_drills().len() >= 2,
+                            checks::drill_spacing(&[], selected_drills(), &rules.drill_clearance),
                         );
                     } else {
                         for board in boards {
                             results.record_batch(
-                                board.drills.len() + excellon_drills.len() >= 2,
+                                board.drills.len() + selected_drills().len() >= 2,
                                 checks::drill_spacing(
                                     &board.drills,
-                                    excellon_drills,
+                                    selected_drills(),
                                     &rules.drill_clearance,
                                 ),
                             );
@@ -1876,10 +1888,10 @@ fn run_checks(
                             ),
                         );
                     }
-                    if !excellon_drills.is_empty() {
+                    if !selected_drills().is_empty() {
                         results.record(checks::drill_aspect_ratio(
                             "Excellon drills",
-                            excellon_drills,
+                            selected_drills(),
                             &rules.board_thickness,
                             &rules.max_drill_aspect_ratio,
                         ));
@@ -1888,10 +1900,10 @@ fn run_checks(
                 Check::DrillTableConsistency => {
                     if boards.is_empty() {
                         results.record_batch(
-                            !excellon_drills.is_empty() && *has_ipc_diameter,
+                            !selected_drills().is_empty() && *has_ipc_diameter,
                             checks::drill_table_consistency(
                                 &[],
-                                excellon_drills,
+                                selected_drills(),
                                 ipc356_points,
                                 &rules.ipc356_tolerance,
                             ),
@@ -1899,11 +1911,11 @@ fn run_checks(
                     } else {
                         for board in boards {
                             results.record_batch(
-                                !excellon_drills.is_empty()
+                                !selected_drills().is_empty()
                                     && (!board.drills.is_empty() || *has_ipc_diameter),
                                 checks::drill_table_consistency(
                                     &board.drills,
-                                    excellon_drills,
+                                    selected_drills(),
                                     ipc356_points,
                                     &rules.ipc356_tolerance,
                                 ),
@@ -2150,7 +2162,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::same_net_drill_break_readiness(
                             board,
-                            excellon_drills,
+                            selected_drills(),
                             selected_copper(),
                             &rules.min_area,
                         ));
@@ -2395,7 +2407,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::gold_finger_drill_keepout_readiness(
                             board,
-                            excellon_drills,
+                            selected_drills(),
                             selected_copper(),
                             &(&rules.clearance * crate::scalar::scalar("2")),
                             &rules.min_area,
@@ -2415,7 +2427,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::component_hole_clearance_readiness(
                             board,
-                            excellon_drills,
+                            selected_drills(),
                             selected_copper(),
                             &rules.assembly.component_hole_clearance,
                             &rules.min_area,
@@ -2556,7 +2568,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::tooling_hole_readiness(
                             board,
-                            excellon_drills,
+                            selected_drills(),
                             &rules.assembly.tooling_min_diameter,
                             &rules.assembly.tooling_max_diameter,
                             &rules.assembly.tooling_edge_clearance,
@@ -2567,7 +2579,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::mouse_bite_readiness(
                             board,
-                            excellon_drills,
+                            selected_drills(),
                             &rules.assembly.mouse_bite_min_diameter,
                             &rules.assembly.mouse_bite_max_diameter,
                             &rules.assembly.mouse_bite_min_spacing,
@@ -2706,7 +2718,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::thermal_mechanical_keepout_readiness(
                             board,
-                            excellon_drills,
+                            selected_drills(),
                             selected_copper(),
                             &(&rules.clearance * crate::scalar::scalar("3")),
                             &rules.min_area,
@@ -2823,7 +2835,7 @@ fn run_checks(
                     for board in boards {
                         results.record(checks::panelization_clearance(
                             board,
-                            excellon_drills,
+                            selected_drills(),
                             &rules.panel_clearance,
                             &rules.min_area,
                         ));
@@ -2939,6 +2951,11 @@ fn run_checks(
             Ok(())
         })();
 
+        if reads_drills && *incomplete_drills && results.missing_input.is_none() {
+            results.missing_input = Some(
+                "incomplete Excellon drill geometry. Review the parser diagnostics",
+            );
+        }
         let elapsed = check_started.elapsed();
         let added_count = results.finding_count();
         match check_result {
@@ -8392,6 +8409,13 @@ fn excellon_issue_code(kind: &excellon::ExcellonIssueKind) -> &'static str {
         excellon::ExcellonIssueKind::UnsupportedUnitDeclaration { .. } => {
             "excellon::unsupported-unit"
         }
+        excellon::ExcellonIssueKind::InferredCoordinateFormat => {
+            "excellon::inferred-coordinate-format"
+        }
+        excellon::ExcellonIssueKind::InvalidCoordinateFormat { .. } => {
+            "excellon::invalid-coordinate-format"
+        }
+        excellon::ExcellonIssueKind::UnsupportedCommand { .. } => "excellon::unsupported-command",
         excellon::ExcellonIssueKind::InvalidToolDefinition { .. } => {
             "excellon::invalid-tool-definition"
         }
@@ -8871,6 +8895,39 @@ pub(crate) mod tests {
             assert_eq!(report.coverage.checks[2].status, NotApplicable);
             assert_eq!(report.coverage.checks[3].status, Uncertain);
         }
+    }
+
+    /// A partial sidecar cannot earn a passing spacing or aspect-ratio
+    /// verdict. Keep diagnostics and avoid tainting unrelated checks.
+    #[test]
+    fn file_coverage_marks_incomplete_drill_data() {
+        use crate::CheckExecutionStatus::{NotApplicable, Uncertain};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("holes.drl");
+        let mut cli = Cli::parse_from(["hyperdrc", "--excellon", path.to_str().unwrap()]);
+        cli.checks = vec![
+            Check::DrillSpacing,
+            Check::DrillAspectRatio,
+            Check::ExcellonReadiness,
+            Check::CopperWidthReadiness,
+        ];
+        fs::write(&path, "METRIC\nT1C0.6\nT1\nX0Y0\nXbadY2\nX5Y6\n").unwrap();
+        let report = run(cli).unwrap().report;
+        assert_eq!(
+            report
+                .coverage
+                .checks
+                .iter()
+                .map(|c| c.status)
+                .collect::<Vec<_>>(),
+            [Uncertain, Uncertain, Uncertain, NotApplicable]
+        );
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "excellon::invalid-coordinate" && d.line == Some(5))
+        );
     }
 
     /// A missing outline prevents inspection even when the board's copper is usable.

@@ -14,6 +14,24 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC Excellon import and comparisons (16 December 2026)
+
+Keep the [drill import and comparison fixes](rustdoc-audit.md#hyperdrc-excellon-import-and-comparisons-16-december-2026).
+Sorting borrowed hits under STRICT and assigning equal holes a shared
+rank costs more on this workload. It preserves multiplicity and separates
+nearby holes even when a rounded key would collide. The importer also
+recovers five previously mis-scaled KiCad cases.
+
+On Linux x86-64 the development CLI with debug info disabled went from
+116,186,600 to 116,177,576 bytes. Two metric files with the same 1,000
+hits in opposite order produced the same duplicate warning ID and
+coverage. Seven alternating fresh-process pairs after one warm-up per
+binary took a median 88.89 and 98.93 ms including startup, parsing,
+readiness and JSON output. Median peak RSS rose from 29,148 to 29,756 KiB
+and the largest observations were 29,660 and 30,108 KiB. These figures
+apply only to this development workload. Recheck larger packages and
+symbolic comparison failures before optimizing the sort or retry.
+
 ### HyperDRC KiCad rule precedence (16 December 2026)
 
 Keep the [project rule priority and ownership checks](rustdoc-audit.md#hyperdrc-kicad-rule-precedence-16-december-2026).

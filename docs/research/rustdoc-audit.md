@@ -46745,6 +46745,83 @@ Local evidence branch `rustdoc-hyperdrc-rule-priority-20261216` at
 patches, commands, probes, compiler inventories, results and the
 [1,000-rule comparison](feature-tradeoffs.md#hyperdrc-kicad-rule-precedence-16-december-2026).
 
+## HyperDRC Excellon import and comparisons (16 December 2026)
+
+Reviewed the following paths against `dea0edbe5` for P6, P19, P30 and
+P35–P37. The domain is round drill hits recovered from common Excellon
+files and exact values supplied directly to readiness checks. See the
+[caller changes](../MIGRATIONS.md#hyperdrc-excellon-import-and-comparisons-2026-12-16).
+
+- Read `crates/hyperdrc/src/excellon.rs` including tests. Traced tool
+  definitions and selection, format precedence, signed fields, units,
+  source grids, omitted axes, position mode and recovery. A short
+  integer field can represent a fraction of a unit. KiCad width comments,
+  `FILE_FORMAT` and unit masks now govern fixed coordinates. The
+  [CNC-7 programming guide](https://static1.squarespace.com/static/54982a02e4b02e9f5e5d9ca7/t/577e77209f74568b965f785e/1467905825798/Excellon%2BAutomation%2BCo.pdf)
+  describes retained leading or trailing zeros, work zero and positioning
+  modes. A missing width still permits the legacy integer convention
+  with a warning on first nonzero use. Integer tool sizes retain that
+  convention independently. An invalid width blocks integer coordinates
+  while explicit decimals remain usable.
+- Numeric tool aliases share the first definition. Malformed definitions
+  no longer select a prior tool. Tool zero releases it. An invalid move
+  or routed segment breaks position continuity until a complete absolute
+  point is available. `M95` ends the header and `M30` ends import. The
+  parser can ignore unknown metadata and does not construct routed slots.
+  Plating evidence comes from filename tokens. Unknown intent can still
+  produce a false plating flag. Check the separate intent before treating
+  that flag as evidence of a non-plated hole.
+- Read `crates/hyperdrc/src/checks/excellon.rs` including tests. Replaced
+  rounded and saturating keys with STRICT ordering of centers and diameters.
+  A duplicate requires equal nonempty multisets including plating, with
+  matching declared units. Opposite plating tokens conflict on a positive
+  common hole after conversion to millimeters. Diagnostic decimal formatting
+  can conceal differences and never decides identity. The outlier test
+  takes the upper median of at least four positive hits. It requires a
+  strict factor beyond eight as well as the inclusive size threshold.
+  An undecided order now reports geometry uncertainty. After a symbolic
+  batch failure, wholly rational files can retain independent findings
+  unless shared work was exhausted. A denied comparison can be retried.
+  The sort uses linear auxiliary storage. There is no total parser or
+  arithmetic resource bound.
+- Reviewed the affected parts of `crates/hyperdrc/src/app.rs` and
+  `crates/hyperdrc/src/kicad/model.rs`. Traced file diagnostics through
+  check selection and report coverage, and the last diameter projection
+  to a test in `crates/hyperdrc/src/checks/outline.rs`. Partial geometry
+  now makes drill consumers uncertain. On two good hits around a bad
+  line 5, spacing and aspect ratio previously passed and readiness failed.
+  All three now report uncertainty, copper width stays inapplicable
+  and the CLI retains the line number.
+
+Exported two vias with KiCad 9.0.2 in inch and metric units with decimal,
+kept, leading-suppressed and trailing-suppressed fields. Checked both
+centers against (0.254, −1.27) and (2.54, −12.7) mm and both diameters
+against 0.508 mm. The parent matched three of eight exports. In the inch
+leading-suppressed case `X100` became 2,540 mm. All eight now match.
+This exercises a single exporter and board.
+
+Eleven regressions failed on the parent, including a diameter ordering
+panic. The final patch adds fifteen tests. Passed 197 focused library
+tests, 27 HyperDRC integration tests, three doctests and HyperCircuit's
+25 fabrication and nine release workflow tests with `drc,interchange`.
+Passed workspace formatting, HyperDRC all-feature all-target Clippy and
+public `docsrs` and private builds with warnings denied. Checked rendered
+pages for both builds. Full workflow checks were waived.
+
+The two Excellon modules went from 112/150 to 146/146 documented
+non-derived items normally and 112/155 to 151/151 in test mode. The
+compiler inventory includes private and hidden declarations and lists
+48 derived members separately. Expanded tests went from 0/35 to 49/49.
+HyperDRC library totals remain 3,612/4,413 normally, 4,039/4,941 in test
+mode and 1,441/2,048 expanded tests.
+
+Local evidence branch `rustdoc-hyperdrc-excellon-20261216` at
+`ddb615641bbdb03d2e59fddab6921d3785527573` retains `docs/evidence/2026-12-16-hyperdrc-excellon`,
+32 files, 192,842 bytes, manifest digest
+`a7b28d0ab218a123ae30d8981c2de4dca57df069d38473e7cae0c792efb481a4`. It includes both patches, commands, compiler inventories,
+fixture generator, probes, results and the
+[duplicate-file measurements](feature-tradeoffs.md#hyperdrc-excellon-import-and-comparisons-16-december-2026).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

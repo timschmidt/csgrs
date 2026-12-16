@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC Excellon import and comparisons (2026-12-16)
+
+Update exhaustive matches on `ExcellonIssueKind` for three new variants
+in unreleased HyperDRC 0.3. Handle `InferredCoordinateFormat`,
+`InvalidCoordinateFormat { declaration }` and `UnsupportedCommand { command }`.
+Use `parse_excellon_report` or `load_excellon_report` to retain diagnostics
+and inspect `has_incomplete_geometry()`. The geometry-only entry points
+discard these warnings. Checks that consume partial drill data can now
+have uncertain CLI coverage even when some hits were recovered.
+
+Reimport drill files and review findings and waivers. Supply explicit
+decimals or a consistent coordinate width and zero mode. KiCad suppressed
+zeros, incremental moves and omitted axes can now yield different positions.
+A malformed or conflicting width blocks integer coordinates. Split programs
+at `M30` and review routed features separately. Keep plating tokens in the
+filename itself. Duplicate and plating checks now compare exact millimeter
+values, so nearby distinct holes can stop matching. See the
+[drill review](research/rustdoc-audit.md#hyperdrc-excellon-import-and-comparisons-16-december-2026).
+
 ## HyperDRC KiCad rule precedence (2026-12-16)
 
 Regenerate merged `.kicad_dru` decks with `merge_rules_into_kicad_dru`

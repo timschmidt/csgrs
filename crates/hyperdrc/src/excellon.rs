@@ -9,7 +9,7 @@
 //! checked against the fabrication drill report before release.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 
@@ -18,15 +18,15 @@ use crate::geometry::{SourceGridFacts, SourceScalar, SourceUnit};
 use crate::kicad::DrillFeature;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-/// Public enumeration for `ExcellonUnits`.
+/// Source units applied to newly read coordinates and diameter definitions.
 pub enum ExcellonUnits {
-    /// Variant `Metric`.
+    /// One source unit equals one millimeter.
     Metric,
-    /// Variant `Inch`.
+    /// One source unit equals exactly 25.4 millimeters.
     Inch,
 }
 
-/// Fixed coordinate field width declared by a `FILE_FORMAT=i:d` comment.
+/// Positive integer and fractional widths of an unsigned coordinate magnitude.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExcellonCoordinateFormat {
     /// Digits before the implied decimal point.
@@ -52,9 +52,9 @@ pub enum ExcellonPlatingIntent {
 /// Excellon program-structure evidence recovered from common CNC headers.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExcellonProgramInfo {
-    /// Line where the `M48` tool-table header starts, if present.
+    /// First `M48` tool-table header line, if present.
     pub header_start_line: Option<usize>,
-    /// Line where the `%` header terminator appears, if present.
+    /// First `%` or `M95` header terminator, if present.
     pub header_end_line: Option<usize>,
     /// Line where the `M30` end-of-program marker appears, if present.
     pub end_of_program_line: Option<usize>,
@@ -83,23 +83,23 @@ pub struct ExcellonUnitSummary {
     pub zero_suppression_declarations: usize,
     /// Whether a missing-unit diagnostic was emitted for parsed drill data.
     pub missing_unit_diagnostic: bool,
-    /// Explicit fixed-coordinate format recovered from a `FILE_FORMAT=i:d`
-    /// header comment.
+    /// First valid fixed format from `FILE_FORMAT`, KiCad `FORMAT` or a unit zero mask.
+    /// Inspect issues for later conflicts before relying on it.
     pub coordinate_format: Option<ExcellonCoordinateFormat>,
 }
 
 /// Summary of Excellon tool-table evidence.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExcellonToolTableSummary {
-    /// Number of unique tool definitions kept by the parser.
+    /// Number of distinct nonzero numeric tool IDs with an accepted definition.
     pub defined_tools: usize,
     /// Number of repeated definitions with the same diameter.
     pub duplicate_definitions: usize,
     /// Number of repeated definitions with a different diameter.
     pub redefinitions: usize,
-    /// Number of unique tool definitions with non-positive diameter.
+    /// First definitions with a zero or negative millimeter diameter.
     pub non_positive_definitions: usize,
-    /// Number of malformed tool-definition-like records emitted as diagnostics.
+    /// Malformed tool records plus unrecognized G/M instructions counted for compatibility.
     pub invalid_definitions: usize,
 }
 
@@ -111,7 +111,7 @@ pub struct ExcellonToolTableSummary {
 /// package/readiness checks without requiring consumers to rescan issue text.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExcellonRoutingSummary {
-    /// Total recognized routing commands.
+    /// Recognized route records, including circular moves without a separate counter.
     pub commands: usize,
     /// Rapid-position route commands such as `G00` or `G0`.
     pub rapid_moves: usize,
@@ -135,7 +135,7 @@ pub struct ExcellonRoutingSummary {
 pub struct ExcellonHitSummary {
     /// Drill hits emitted as geometry.
     pub parsed_hits: usize,
-    /// Parsed coordinate hits that used the current active tool.
+    /// Accepted hits without an inline tool prefix.
     pub active_tool_hits: usize,
     /// Parsed coordinate hits that selected the tool inline.
     pub inline_tool_hits: usize,
@@ -162,9 +162,9 @@ pub struct ExcellonDrillSummary {
     pub parsed_drills: usize,
     /// Parsed drills marked plated from filename/package evidence.
     pub plated_drills: usize,
-    /// Parsed drills marked non-plated from filename/package evidence.
+    /// Hits without a positive plating flag, including unknown filename intent.
     pub non_plated_drills: usize,
-    /// Count of distinct parsed drill diameters after micron-level quantization.
+    /// Number of distinct exact millimeter diameters among accepted hits.
     pub unique_diameters: usize,
     /// Smallest parsed drill diameter in millimeters.
     pub min_diameter: Option<Scalar>,
@@ -179,29 +179,29 @@ pub struct ExcellonDrillSummary {
 }
 
 #[derive(Clone, Debug)]
-/// Public data model for `ExcellonIssue`.
+/// A recoverable source diagnostic retained alongside successfully parsed hits.
 pub struct ExcellonIssue {
-    /// Field `line`.
+    /// One-based input line, or zero for a program-wide missing-unit warning.
     pub line: usize,
-    /// Field `kind`.
+    /// Structured reason, including the affected token or value when available.
     pub kind: ExcellonIssueKind,
-    /// Field `detail`.
+    /// Trimmed record or declaration, or the source label for a program-wide issue.
     pub detail: String,
 }
 
 #[derive(Clone, Debug)]
-/// Public enumeration for `ExcellonIssueKind`.
+/// Evidence of ambiguous units, rejected hits, tool conflicts or unsupported operations.
 pub enum ExcellonIssueKind {
-    /// Variant `MissingUnitDeclaration`.
+    /// At least one accepted tool definition preceded a supported unit declaration.
     MissingUnitDeclaration,
     /// Conflicting unit declarations appeared in one file.
     UnitConflict {
-        /// Previously declared units.
+        /// First supported declaration in this program.
         existing: ExcellonUnits,
         /// Later conflicting units.
         incoming: ExcellonUnits,
     },
-    /// The file declared a zero-suppression mode that the parser does not fully model.
+    /// The unit line specified which zeros are retained. Integer fields need width evidence.
     ZeroSuppressionDeclaration {
         /// Raw zero-suppression token such as `TZ` or `LZ`.
         mode: String,
@@ -210,6 +210,19 @@ pub enum ExcellonIssueKind {
     UnsupportedUnitDeclaration {
         /// Raw unit token such as `MM` or `MILS`.
         token: String,
+    },
+    /// The first nonzero integer position used the fallback scale with no
+    /// field widths. Its interpretation needs source confirmation.
+    InferredCoordinateFormat,
+    /// Conflicting or malformed fixed-field metadata prevents integer decoding.
+    InvalidCoordinateFormat {
+        /// Trimmed declaration or comment that failed validation.
+        declaration: String,
+    },
+    /// An unmodeled machine instruction might change the next hit's meaning.
+    UnsupportedCommand {
+        /// Command text before the first semicolon.
+        command: String,
     },
     /// A tool definition could not be parsed.
     InvalidToolDefinition {
@@ -238,15 +251,15 @@ pub enum ExcellonIssueKind {
         tool: String,
         /// First diameter definition.
         previous: Scalar,
-        /// Later diameter definition.
+        /// Conflicting millimeter value, recorded but never substituted.
         replacement: Scalar,
     },
-    /// A selected tool had no definition.
+    /// A standalone selection changed to a tool with no definition at that line.
     UnknownToolSelection {
         /// Tool identifier.
         tool: String,
     },
-    /// Variant `DrillHitWithoutActiveTool`.
+    /// A position was read without a selected tool, including after a tool release.
     DrillHitWithoutActiveTool,
     /// A coordinate hit referenced an undefined tool.
     DrillHitWithUnknownTool {
@@ -258,7 +271,7 @@ pub enum ExcellonIssueKind {
         /// Tool identifier.
         tool: String,
     },
-    /// A coordinate record could not be parsed.
+    /// A malformed coordinate, missing reference point or lowered router prevented a hit.
     InvalidCoordinate {
         /// Raw line text.
         raw_line: String,
@@ -273,17 +286,18 @@ pub enum ExcellonIssueKind {
 }
 
 #[derive(Clone, Debug)]
-/// Public data model for `ExcellonReport`.
+/// Recovered round holes, parse issues and snapshots of the input evidence.
+/// Editing public fields does not recompute summaries or revalidate geometry.
 pub struct ExcellonReport {
-    /// Field `source`.
+    /// Display form of the path passed to the parser, potentially lossy for non-UTF-8 paths.
     pub source: String,
-    /// Field `drills`.
+    /// Accepted round hits in source order with centers and diameters in millimeters.
     pub drills: Vec<DrillFeature>,
-    /// Field `issues`.
+    /// Diagnostics in scan order followed by any file-wide missing-unit warning.
     pub issues: Vec<ExcellonIssue>,
-    /// Field `has_units`.
+    /// Whether any supported unit declaration occurred before program end.
     pub has_units: bool,
-    /// Field `declared_unit`.
+    /// First supported units, even if later declarations changed the active scale.
     pub declared_unit: Option<ExcellonUnits>,
     /// Excellon unit-declaration summary evidence.
     pub unit_summary: ExcellonUnitSummary,
@@ -299,7 +313,25 @@ pub struct ExcellonReport {
     pub drill_summary: ExcellonDrillSummary,
 }
 
+impl ExcellonReport {
+    /// Whether the file adapter saw evidence of missing or ambiguous geometry.
+    /// Duplicate definitions preserve the first value. A zero mode alone
+    /// does not imply ambiguity, since explicit decimal coordinates take
+    /// precedence. A missing width on a nonzero integer has its own issue.
+    /// This is a diagnostic filter, not proof of complete dialect support.
+    pub fn has_incomplete_geometry(&self) -> bool {
+        self.issues.iter().any(|issue| {
+            !matches!(
+                issue.kind,
+                ExcellonIssueKind::DuplicateToolDefinition { .. }
+                    | ExcellonIssueKind::ZeroSuppressionDeclaration { .. }
+            )
+        })
+    }
+}
+
 impl ExcellonIssueKind {
+    /// Render one diagnostic using its original line number and retained operands.
     fn message(&self, line: usize) -> String {
         match self {
             Self::MissingUnitDeclaration => {
@@ -311,11 +343,20 @@ impl ExcellonIssueKind {
                 )
             }
             Self::ZeroSuppressionDeclaration { mode } => format!(
-                "line {line}: zero-suppression declaration {mode:?} is present; parser uses conservative fixed-decimal coordinate inference"
+                "line {line}: zero-suppression declaration {mode:?} is present. Verify the fixed field widths for integer coordinates"
             ),
             Self::UnsupportedUnitDeclaration { token } => format!(
                 "line {line}: unsupported Excellon unit declaration {token:?}; parser supports METRIC/INCH and M71/M72 unit commands"
             ),
+            Self::InferredCoordinateFormat => format!(
+                "line {line}: nonzero integer coordinate without field widths. Check the inferred Excellon scale"
+            ),
+            Self::InvalidCoordinateFormat { declaration } => format!(
+                "line {line}: invalid or conflicting Excellon coordinate format {declaration:?}"
+            ),
+            Self::UnsupportedCommand { command } => {
+                format!("line {line}: unsupported Excellon instruction {command:?}")
+            }
             Self::InvalidToolDefinition { tool, raw_diameter } => {
                 format!("line {line}: tool {tool} has invalid diameter token {raw_diameter:?}")
             }
@@ -331,7 +372,7 @@ impl ExcellonIssueKind {
                 replacement,
             } => format!("line {line}: tool {tool} is redefined from {previous} to {replacement}"),
             Self::UnknownToolSelection { tool } => {
-                format!("line {line}: selected tool {tool} was never defined")
+                format!("line {line}: selected tool {tool} has no definition yet")
             }
             Self::DrillHitWithoutActiveTool => {
                 format!("line {line}: drill hit encountered before any tool selection")
@@ -355,32 +396,66 @@ impl ExcellonIssueKind {
 }
 
 impl ExcellonIssue {
-    /// Run or compute `message`.
+    /// Format the line and structured reason, omitting the separate source detail.
     pub fn message(&self) -> String {
         self.kind.message(self.line)
     }
 }
 
-/// Run or compute `load_excellon_report`.
+/// Read a UTF-8 program and retain the path as the report label and source of plating intent.
+/// File access and decoding failures return an error with path context. Recoverable
+/// syntax or geometry problems appear in [`ExcellonReport::issues`].
 pub fn load_excellon_report(path: &Path) -> Result<ExcellonReport> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
     Ok(parse_excellon_report(&text, path))
 }
 
-/// Run or compute `load_excellon`.
+/// Read just the recovered round hits. File and UTF-8 errors propagate. This
+/// convenience discards parse diagnostics, so empty or partial output cannot
+/// establish absence of holes. Use [`load_excellon_report`] to check the import.
 pub fn load_excellon(path: &Path) -> Result<Vec<DrillFeature>> {
     Ok(load_excellon_report(path)?.drills)
 }
 
-/// Run or compute `parse_excellon`.
+/// Recover round hits from inline text with no filename plating evidence.
+/// This discards issues and can return partial geometry. Use
+/// [`parse_excellon_report`] to distinguish rejected records from absent hits.
 pub fn parse_excellon(input: &str) -> Vec<DrillFeature> {
-    parse_excellon_report(input, &PathBuf::from("<inline-excellon>")).drills
+    parse_excellon_report(input, Path::new("<inline-excellon>")).drills
 }
 
-/// Run or compute `parse_excellon_report`.
+/// Parse one program through the first `M30`. Only the path label is used.
+/// Uppercase T records define or select a tool, optionally with an inline
+/// position. Leading zeros in tool numbers are insignificant. The first
+/// definition wins. Unit changes affect new coordinates and definitions
+/// only. Before a supported declaration the provisional scale is 1 mm.
+///
+/// Positions start at work zero. `G90` selects absolute input and `G91`
+/// incremental input. Omitted axes retain their coordinates. Unresolved or
+/// routed moves invalidate the point until a complete absolute pair arrives.
+/// Route records are diagnostics and do not produce slot geometry.
+///
+/// Read explicit decimals as exact rationals. For integer coordinates,
+/// `FILE_FORMAT=i:d`, KiCad `FORMAT={i:d/…}` and unit zero masks supply
+/// widths. With `LZ` fill omitted trailing zeros. Otherwise fill leading
+/// zeros. Invalid or conflicting widths reject later integer fields. In
+/// the absence of a format, and for tool diameters, integers of up to
+/// three digits are whole units and longer fields have three implied places.
+/// The first nonzero coordinate using this convention raises
+/// [`ExcellonIssueKind::InferredCoordinateFormat`].
+///
+/// The parser handles a subset of machine records. Unknown metadata may be
+/// ignored. Inspect issues and check the source dialect before using the
+/// result. Stored hits and issues grow with input and exact arithmetic has
+/// no parser-wide work or memory bound.
 pub fn parse_excellon_report(input: &str, source: &Path) -> ExcellonReport {
     let mut tool_diameter = HashMap::<String, Scalar>::new();
+    let mut position = Position::default();
+    let mut invalid_format = false;
+    let mut inferred_format = false;
+    let mut leading_zeros = false;
+    let mut routing_down = false;
     let mut current_tool: Option<String> = None;
     let mut drills = Vec::new();
     let mut issues = Vec::new();
@@ -404,8 +479,17 @@ pub fn parse_excellon_report(input: &str, source: &Path) -> ExcellonReport {
     for (index, raw_line) in input.lines().enumerate() {
         let line_number = index + 1;
         let stripped = raw_line.trim();
-        if let Some(format) = parse_coordinate_format_comment(stripped) {
-            unit_summary.coordinate_format.get_or_insert(format);
+        if let Some(width) = coordinate_format_comment(stripped) {
+            if !register_format(&mut unit_summary, width) {
+                invalid_format = true;
+                issues.push(ExcellonIssue {
+                    line: line_number,
+                    kind: ExcellonIssueKind::InvalidCoordinateFormat {
+                        declaration: stripped.to_owned(),
+                    },
+                    detail: stripped.to_owned(),
+                });
+            }
             continue;
         }
         if stripped.is_empty() || stripped.starts_with(';') {
@@ -427,30 +511,51 @@ pub fn parse_excellon_report(input: &str, source: &Path) -> ExcellonReport {
             continue;
         }
 
-        if normalized == "%" {
+        if matches!(normalized, "%" | "M95") {
             program.header_end_line = program.header_end_line.or(Some(line_number));
             continue;
         }
 
         if normalized == "M30" {
-            program.end_of_program_line = program.end_of_program_line.or(Some(line_number));
-            continue;
+            program.end_of_program_line = Some(line_number);
+            break;
         }
 
-        if matches!(normalized, "M47" | "M95" | "G90" | "G91" | "G05" | "G5") {
-            continue;
+        match normalized {
+            "M47" | "FMAT,2" => continue,
+            "G90" | "ICI,OFF" => {
+                position.incremental = false;
+                continue;
+            }
+            "G91" | "ICI,ON" => {
+                position.incremental = true;
+                continue;
+            }
+            "G05" | "G5" => {
+                routing_down = false;
+                continue;
+            }
+            _ => {}
         }
 
         if let Some(command) = parse_routed_slot_command(normalized) {
+            position.point = None;
+            match command {
+                "M15" => routing_down = true,
+                "M16" | "G85" => routing_down = false,
+                _ => {}
+            }
             // IPC-NC-349 defines CNC data for both drilling and routing. When a
             // nominal Excellon sidecar contains route commands, HyperDRC keeps
             // later drill-hit parsing deterministic but emits a readiness
             // diagnostic because slot width/end-radius/slot-to-copper checks
             // need exact routed-path geometry rather than isolated hole hits.
-            routing.count(&command);
+            routing.count(command);
             issues.push(ExcellonIssue {
                 line: line_number,
-                kind: ExcellonIssueKind::RoutedSlotCommand { command },
+                kind: ExcellonIssueKind::RoutedSlotCommand {
+                    command: command.to_owned(),
+                },
                 detail: normalized.to_string(),
             });
             continue;
@@ -473,7 +578,20 @@ pub fn parse_excellon_report(input: &str, source: &Path) -> ExcellonReport {
                     continue;
                 }
             };
+            for field in normalized.split(',').skip(1).map(str::trim) {
+                if field.starts_with('0') && !register_format(&mut unit_summary, field) {
+                    invalid_format = true;
+                    issues.push(ExcellonIssue {
+                        line: line_number,
+                        kind: ExcellonIssueKind::InvalidCoordinateFormat {
+                            declaration: normalized.to_owned(),
+                        },
+                        detail: normalized.to_owned(),
+                    });
+                }
+            }
             if let Some(mode) = parse_zero_suppression(normalized) {
+                leading_zeros = matches!(mode.as_str(), "LZ" | "LEADING");
                 // Excellon zero suppression and coordinate-format declarations
                 // affect how integer hit records are decoded. HyperDRC keeps a
                 // deterministic fixed-decimal fallback for geometry continuity,
@@ -518,8 +636,11 @@ pub fn parse_excellon_report(input: &str, source: &Path) -> ExcellonReport {
         }
 
         if let Some((tool, diameter)) = parse_tool_definition(normalized, &units_scale) {
-            let raw_tool = tool.clone();
-            match tool_diameter.get(&tool) {
+            if !has_units {
+                unit_summary.missing_unit_diagnostic = true;
+            }
+            let raw_tool = tool_key(&tool).to_owned();
+            match tool_diameter.get(&raw_tool) {
                 Some(previous) if crate::scalar::eq(previous, &diameter) => {
                     tool_table.duplicate_definitions += 1;
                     issues.push(ExcellonIssue {
@@ -565,164 +686,151 @@ pub fn parse_excellon_report(input: &str, source: &Path) -> ExcellonReport {
             continue;
         }
 
-        if let Some((line_tool, has_coordinate)) = parse_tool_with_optional_hit(normalized) {
-            if has_coordinate {
-                match parse_coordinate_source(
-                    normalized,
-                    unit_summary
-                        .coordinate_format
-                        .map(|format| format.decimal_digits),
-                ) {
-                    Some(coordinate) => {
-                        let Some(diameter) = tool_diameter.get(&line_tool) else {
-                            hits.hits_with_unknown_tool += 1;
-                            issues.push(ExcellonIssue {
-                                line: line_number,
-                                kind: ExcellonIssueKind::DrillHitWithUnknownTool {
-                                    tool: line_tool.clone(),
-                                },
-                                detail: normalized.to_string(),
-                            });
-                            current_tool = Some(line_tool);
-                            continue;
-                        };
-
-                        if crate::scalar::le(diameter, &Scalar::zero()) {
-                            hits.hits_without_diameter += 1;
-                            issues.push(ExcellonIssue {
-                                line: line_number,
-                                kind: ExcellonIssueKind::DrillHitWithoutDiameter {
-                                    tool: line_tool.clone(),
-                                },
-                                detail: normalized.to_string(),
-                            });
-                            current_tool = Some(line_tool);
-                            continue;
-                        }
-
-                        current_tool = Some(line_tool.clone());
-                        let drill =
-                            exact_drill_feature(&coordinate, &units_scale, diameter, plated);
-                        hits.inline_tool_hits += 1;
-                        hits.parsed_hits += 1;
-                        record_drill(
-                            &mut drills,
-                            &mut drill_summary,
-                            &mut unique_diameters,
-                            drill,
-                            diameter,
-                            coordinate.grid,
-                        );
-                        continue;
-                    }
-                    None => {
-                        hits.invalid_coordinate_records += 1;
-                        issues.push(ExcellonIssue {
-                            line: line_number,
-                            kind: ExcellonIssueKind::InvalidCoordinate {
-                                raw_line: normalized.to_string(),
-                                reason: "tool hit is missing valid X/Y coordinates".to_string(),
-                            },
-                            detail: normalized.to_string(),
-                        });
-                        current_tool = Some(line_tool);
-                        continue;
-                    }
-                }
-            }
-
-            if let Some(previous_tool) = current_tool.clone()
-                && previous_tool == line_tool
-            {
-                continue;
-            }
-
-            if !tool_diameter.contains_key(&line_tool) {
+        // A rejected definition must never silently change the active tool.
+        let (fields, inline) = if normalized.starts_with('T') {
+            let (tool, tail) = tool_prefix(normalized);
+            if tool == "T" || !(tail.is_empty() || tail.starts_with(['X', 'Y'])) {
+                tool_table.invalid_definitions += 1;
                 issues.push(ExcellonIssue {
                     line: line_number,
-                    kind: ExcellonIssueKind::UnknownToolSelection {
-                        tool: line_tool.clone(),
+                    kind: ExcellonIssueKind::InvalidToolDefinition {
+                        tool: tool.to_owned(),
+                        raw_diameter: tail.strip_prefix('C').unwrap_or(tail).to_owned(),
                     },
-                    detail: normalized.to_string(),
+                    detail: normalized.to_owned(),
                 });
-            }
-            current_tool = Some(line_tool);
-            continue;
-        }
-
-        if let Some(coordinate) = parse_coordinate_source(
-            normalized,
-            unit_summary
-                .coordinate_format
-                .map(|format| format.decimal_digits),
-        ) {
-            let Some(tool) = current_tool.clone() else {
-                hits.hits_without_active_tool += 1;
-                issues.push(ExcellonIssue {
-                    line: line_number,
-                    kind: ExcellonIssueKind::DrillHitWithoutActiveTool,
-                    detail: normalized.to_string(),
-                });
-                continue;
-            };
-            let Some(diameter) = tool_diameter.get(&tool) else {
-                hits.hits_with_unknown_tool += 1;
-                issues.push(ExcellonIssue {
-                    line: line_number,
-                    kind: ExcellonIssueKind::DrillHitWithUnknownTool { tool },
-                    detail: normalized.to_string(),
-                });
-                continue;
-            };
-            if crate::scalar::le(diameter, &Scalar::zero()) {
-                hits.hits_without_diameter += 1;
-                issues.push(ExcellonIssue {
-                    line: line_number,
-                    kind: ExcellonIssueKind::DrillHitWithoutDiameter { tool },
-                    detail: normalized.to_string(),
-                });
+                if tail.contains(['X', 'Y']) {
+                    hits.invalid_coordinate_records += 1;
+                    position.point = None;
+                }
                 continue;
             }
-
-            let drill = exact_drill_feature(&coordinate, &units_scale, diameter, plated);
-            hits.active_tool_hits += 1;
-            hits.parsed_hits += 1;
-            record_drill(
-                &mut drills,
-                &mut drill_summary,
-                &mut unique_diameters,
-                drill,
-                diameter,
-                coordinate.grid,
-            );
+            let key = tool_key(tool);
+            let changed = current_tool.as_deref().map(tool_key) != Some(key);
+            current_tool = (!key.is_empty()).then(|| tool.to_owned());
+            if tail.is_empty() {
+                if changed
+                    && let Some(active) = &current_tool
+                    && !tool_diameter.contains_key(tool_key(active))
+                {
+                    issues.push(ExcellonIssue {
+                        line: line_number,
+                        kind: ExcellonIssueKind::UnknownToolSelection {
+                            tool: tool.to_owned(),
+                        },
+                        detail: normalized.to_owned(),
+                    });
+                }
+                continue;
+            }
+            (tail, true)
+        } else if normalized.contains(['X', 'Y']) {
+            (normalized, false)
+        } else {
+            if normalized.starts_with(['G', 'M', 'R']) || normalized.starts_with("ICI,") {
+                // Preserve the historical counter for unrecognized G/M records.
+                tool_table.invalid_definitions += usize::from(normalized.starts_with(['G', 'M']));
+                position.point = None;
+                issues.push(ExcellonIssue {
+                    line: line_number,
+                    kind: ExcellonIssueKind::UnsupportedCommand {
+                        command: normalized.to_owned(),
+                    },
+                    detail: normalized.to_owned(),
+                });
+            }
             continue;
-        } else if normalized.contains('X') && normalized.contains('Y') {
+        };
+
+        let coordinate = if routing_down {
+            None
+        } else {
+            position.resolve(
+                fields,
+                &units_scale,
+                unit_summary.coordinate_format,
+                leading_zeros,
+                invalid_format,
+            )
+        };
+        let Some(coordinate) = coordinate else {
+            position.point = None;
             hits.invalid_coordinate_records += 1;
             issues.push(ExcellonIssue {
                 line: line_number,
                 kind: ExcellonIssueKind::InvalidCoordinate {
-                    raw_line: normalized.to_string(),
-                    reason: "tool hit is missing valid X/Y coordinates".to_string(),
+                    raw_line: normalized.to_owned(),
+                    reason: if routing_down {
+                        "router is down"
+                    } else {
+                        "invalid or unresolved X/Y position"
+                    }
+                    .to_owned(),
                 },
-                detail: normalized.to_string(),
+                detail: normalized.to_owned(),
             });
-        }
-
-        if is_supported_axis_line(normalized) {
-            tool_table.invalid_definitions += 1;
+            continue;
+        };
+        if !inferred_format
+            && unit_summary.coordinate_format.is_none()
+            && fields.split(['X', 'Y']).any(|field| {
+                !field.contains('.') && field.bytes().any(|byte| matches!(byte, b'1'..=b'9'))
+            })
+        {
+            inferred_format = true;
             issues.push(ExcellonIssue {
                 line: line_number,
-                kind: ExcellonIssueKind::InvalidToolDefinition {
-                    tool: "Txx".to_string(),
-                    raw_diameter: normalized.to_string(),
-                },
-                detail: normalized.to_string(),
+                kind: ExcellonIssueKind::InferredCoordinateFormat,
+                detail: normalized.to_owned(),
             });
         }
+        let rejected = match &current_tool {
+            None => {
+                hits.hits_without_active_tool += 1;
+                ExcellonIssueKind::DrillHitWithoutActiveTool
+            }
+            Some(tool) => match tool_diameter.get(tool_key(tool)) {
+                None => {
+                    hits.hits_with_unknown_tool += 1;
+                    ExcellonIssueKind::DrillHitWithUnknownTool { tool: tool.clone() }
+                }
+                Some(diameter) if crate::scalar::le(diameter, &Scalar::zero()) => {
+                    hits.hits_without_diameter += 1;
+                    ExcellonIssueKind::DrillHitWithoutDiameter { tool: tool.clone() }
+                }
+                Some(diameter) => {
+                    if inline {
+                        hits.inline_tool_hits += 1;
+                    } else {
+                        hits.active_tool_hits += 1;
+                    }
+                    hits.parsed_hits += 1;
+                    let drill = DrillFeature {
+                        location: coordinate.value,
+                        diameter: diameter.clone(),
+                        net: None,
+                        plated,
+                    };
+                    record_drill(
+                        &mut drills,
+                        &mut drill_summary,
+                        &mut unique_diameters,
+                        drill,
+                        diameter,
+                        coordinate.grid,
+                    );
+                    continue;
+                }
+            },
+        };
+        issues.push(ExcellonIssue {
+            line: line_number,
+            kind: rejected,
+            detail: normalized.to_owned(),
+        });
     }
 
-    if !has_units && (!tool_diameter.is_empty() || !drills.is_empty()) {
-        unit_summary.missing_unit_diagnostic = true;
+    if unit_summary.missing_unit_diagnostic {
         issues.push(ExcellonIssue {
             line: 0,
             kind: ExcellonIssueKind::MissingUnitDeclaration,
@@ -787,6 +895,8 @@ pub fn parse_excellon_report(input: &str, source: &Path) -> ExcellonReport {
     }
 }
 
+/// Append an accepted hit, combine its grid with earlier evidence and
+/// update extrema and distinct values. Parsed diameters are exact rationals.
 fn record_drill(
     drills: &mut Vec<DrillFeature>,
     summary: &mut ExcellonDrillSummary,
@@ -833,25 +943,8 @@ fn record_drill(
     drills.push(drill);
 }
 
-/// Build a drill feature while retaining exact Excellon coordinate and diameter data.
-fn exact_drill_feature(
-    coordinate: &ExcellonCoordinate,
-    units_scale: &Scalar,
-    diameter: &Scalar,
-    plated: bool,
-) -> DrillFeature {
-    DrillFeature {
-        location: [
-            &coordinate.value[0] * units_scale,
-            &coordinate.value[1] * units_scale,
-        ],
-        diameter: diameter.clone(),
-        net: None,
-        plated,
-    }
-}
-
 impl ExcellonRoutingSummary {
+    /// Count each recognized record once and update a subcounter where available.
     fn count(&mut self, command: &str) {
         self.commands += 1;
         match command {
@@ -867,11 +960,11 @@ impl ExcellonRoutingSummary {
 
 /// Infer plated/non-plated intent from a drill sidecar path.
 ///
-/// This intentionally recognizes conservative whole-token forms (`PTH`,
-/// `NPTH`, `non-plated`, and close variants) so ordinary words containing
-/// `pt` or `pth` do not silently affect parsed drill semantics.
+/// Inspect the final filename only. Match ASCII tokens such as `PTH`,
+/// `NPTH`, `non-plated` and `plated` ignoring case. Non-plated evidence
+/// wins conflicts. No recognized token yields `None`.
 pub fn infer_excellon_plating_intent(source: &Path) -> Option<ExcellonPlatingIntent> {
-    let normalized = source.display().to_string().to_ascii_lowercase();
+    let normalized = source.file_name()?.to_string_lossy().to_ascii_lowercase();
     let tokens = normalized
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -882,8 +975,7 @@ pub fn infer_excellon_plating_intent(source: &Path) -> Option<ExcellonPlatingInt
             *token,
             "npth" | "npt" | "nonplated" | "nonplatedthrough" | "unplated"
         )
-    }) || normalized.contains("non-plated")
-        || normalized.contains("non_plated")
+    }) || tokens.windows(2).any(|pair| pair == ["non", "plated"])
     {
         return Some(ExcellonPlatingIntent::NonPlated);
     }
@@ -898,11 +990,22 @@ pub fn infer_excellon_plating_intent(source: &Path) -> Option<ExcellonPlatingInt
     None
 }
 
+/// Separate recognized scale changes from unit-like text needing review.
 enum UnitDirective {
-    Supported(ExcellonUnits),
-    Unsupported(String),
+    /// Apply this scale to subsequent dimensional inputs.
+    Supported(
+        /// Source measurement system selected by the record.
+        ExcellonUnits,
+    ),
+    /// Keep the current scale and warn about this declaration.
+    Unsupported(
+        /// Uppercase spelling before any comma.
+        String,
+    ),
 }
 
+/// Classify the first comma-separated field without guessing a scale
+/// for nonstandard unit labels. Return `None` for unrelated records.
 fn parse_unit_directive(line: &str) -> Option<UnitDirective> {
     let token = line.split(',').next()?.trim().to_ascii_uppercase();
     match token.as_str() {
@@ -915,6 +1018,7 @@ fn parse_unit_directive(line: &str) -> Option<UnitDirective> {
     }
 }
 
+/// Find the first recognized zero mode after the unit keyword.
 fn parse_zero_suppression(line: &str) -> Option<String> {
     line.split(',')
         .skip(1)
@@ -923,190 +1027,229 @@ fn parse_zero_suppression(line: &str) -> Option<String> {
         .find(|token| matches!(token.as_str(), "TZ" | "LZ" | "TRAILING" | "LEADING"))
 }
 
-fn parse_routed_slot_command(line: &str) -> Option<String> {
+/// Identify motion and cutter records, including a G85 between slot endpoints.
+fn parse_routed_slot_command(line: &str) -> Option<&str> {
     if matches!(line, "M15" | "M16") {
-        return Some(line.to_string());
+        return Some(line);
     }
-    let mut chars = line.chars();
-    if chars.next()? != 'G' {
-        return None;
-    }
-    let digits = chars
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect::<String>();
-    let command = format!("G{digits}").to_ascii_uppercase();
-    if matches!(command.as_str(), "G00" | "G0" | "G01" | "G1" | "G85") {
-        Some(command)
-    } else {
-        None
+    let start = line.find('G')?;
+    let tail = &line[start + 1..];
+    let len = tail.bytes().take_while(u8::is_ascii_digit).count();
+    let command = &line[start..start + 1 + len];
+    match command {
+        "G85" => Some(command),
+        "G0" | "G00" | "G1" | "G01" | "G2" | "G02" | "G3" | "G03" if start == 0 => Some(command),
+        _ => None,
     }
 }
 
+/// Split a T record at the end of its ASCII tool number.
+fn tool_prefix(line: &str) -> (&str, &str) {
+    let end = 1 + line[1..].bytes().take_while(u8::is_ascii_digit).count();
+    let (tool, tail) = line.split_at(end);
+    (tool, tail.trim_start())
+}
+
+/// Canonical lookup key for a numeric tool identifier. Zero releases the tool.
+fn tool_key(tool: &str) -> &str {
+    tool[1..].trim_start_matches('0')
+}
+
+/// Read a T-number and C-diameter, allowing numeric F and S machine
+/// settings after the dimension. Only the diameter enters the geometry.
 fn parse_tool_definition(line: &str, units_scale: &Scalar) -> Option<(String, Scalar)> {
-    if !line.starts_with('T') || !line.contains('C') {
-        return None;
-    }
-
-    let c_index = line.find('C')?;
-    let tool = line[..c_index].trim().to_string();
-    if tool.len() < 2 {
-        return None;
-    }
-    if !tool[1..].chars().all(|ch| ch.is_ascii_digit()) {
-        return None;
-    }
-
-    let diameter_text = line[c_index + 1..].trim();
-    parse_number(diameter_text).map(|diameter| (tool, diameter * units_scale))
-}
-
-fn parse_tool_with_optional_hit(line: &str) -> Option<(String, bool)> {
     if !line.starts_with('T') {
         return None;
     }
-
-    let first_non_digit = line
-        .char_indices()
-        .skip(1)
-        .find_map(|(index, ch)| (!ch.is_ascii_digit()).then_some(index))
-        .unwrap_or(line.len());
-    if first_non_digit == 1 {
+    let (tool, tail) = tool_prefix(line);
+    if tool.len() < 2 || tool_key(tool).is_empty() {
         return None;
     }
-
-    let tool = line[..first_non_digit].to_string();
-    let has_coordinate =
-        line[first_non_digit..].contains('X') && line[first_non_digit..].contains('Y');
-    Some((tool, has_coordinate))
+    let mut parts = tail.strip_prefix('C')?.split(['F', 'S']);
+    let diameter = parse_number_source(parts.next()?, None, false, false)?.value;
+    for field in parts {
+        if field.is_empty() || !field.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+    }
+    Some((tool.to_owned(), diameter * units_scale))
 }
 
+/// Absolute millimeter center and all source denominators used to derive it.
 #[derive(Clone, Debug, PartialEq)]
 struct ExcellonCoordinate {
+    /// Board X and Y in millimeters.
     value: [Scalar; 2],
+    /// Grid of the original fields before unit conversion.
     grid: SourceGridFacts,
 }
 
-fn parse_coordinate_source(
-    line: &str,
-    declared_decimal_digits: Option<u8>,
-) -> Option<ExcellonCoordinate> {
-    let x_index = line.find('X')?;
-    let y_index = line.find('Y')?;
-    let x_end = if x_index < y_index {
-        y_index
-    } else {
-        line.len()
-    };
-    let y_end = if y_index < x_index {
-        x_index
-    } else {
-        line.len()
-    };
-
-    let parse_axis = |raw| match declared_decimal_digits {
-        Some(decimal_digits) => parse_fixed_coordinate_source(raw, decimal_digits),
-        None => parse_number_source(raw),
-    };
-    let x = parse_axis(&line[x_index + 1..x_end])?;
-    let y = parse_axis(&line[y_index + 1..y_end])?;
-    Some(ExcellonCoordinate {
-        value: [x.value, y.value],
-        grid: x.grid.combine(y.grid),
-    })
+/// Current machine point. A malformed or routed position breaks the chain
+/// until the next complete absolute pair.
+struct Position {
+    /// G91 or ICI,ON adds both deltas to the current point.
+    incremental: bool,
+    /// Absent when a previous move left the position unknown.
+    point: Option<ExcellonCoordinate>,
 }
 
-fn parse_number(raw: &str) -> Option<Scalar> {
-    Some(parse_number_source(raw)?.value)
+impl Default for Position {
+    /// Start at program zero in absolute mode.
+    fn default() -> Self {
+        Self {
+            incremental: false,
+            point: Some(ExcellonCoordinate {
+                value: [Scalar::zero(), Scalar::zero()],
+                grid: SourceGridFacts::source_grid(SourceUnit::Excellon, 1),
+            }),
+        }
+    }
 }
 
-fn parse_number_source(raw: &str) -> Option<SourceScalar> {
-    let trimmed = raw.trim();
-    if !trimmed
-        .chars()
-        .all(|ch| ch.is_ascii_digit() || ch == '+' || ch == '-' || ch == '.')
+impl Position {
+    /// Parse one or two distinct axes in either order. Scale only new
+    /// fields, preserving previously established millimeter coordinates.
+    fn resolve(
+        &mut self,
+        line: &str,
+        scale: &Scalar,
+        format: Option<ExcellonCoordinateFormat>,
+        leading_zeros: bool,
+        invalid_format: bool,
+    ) -> Option<ExcellonCoordinate> {
+        let mut rest = line;
+        let mut axes = [None, None];
+        while !rest.is_empty() {
+            let axis = match rest.as_bytes()[0] {
+                b'X' => 0,
+                b'Y' => 1,
+                _ => return None,
+            };
+            if axes[axis].is_some() {
+                return None;
+            }
+            rest = &rest[1..];
+            let end = rest.find(['X', 'Y']).unwrap_or(rest.len());
+            axes[axis] = Some(parse_number_source(
+                &rest[..end],
+                format,
+                leading_zeros,
+                invalid_format,
+            )?);
+            rest = &rest[end..];
+        }
+        let point = if !self.incremental
+            && let [Some(x), Some(y)] = &axes
+        {
+            ExcellonCoordinate {
+                value: [&x.value * scale, &y.value * scale],
+                grid: x.grid.combine(y.grid),
+            }
+        } else {
+            let mut previous = self.point.clone()?;
+            for (axis, coordinate) in axes.into_iter().enumerate() {
+                if let Some(c) = coordinate {
+                    let mm = c.value * scale;
+                    previous.value[axis] = if self.incremental {
+                        &previous.value[axis] + mm
+                    } else {
+                        mm
+                    };
+                    previous.grid = previous.grid.combine(c.grid);
+                }
+            }
+            previous
+        };
+        self.point = Some(point.clone());
+        Some(point)
+    }
+}
+
+/// Read a signed decimal or fixed field with a single optional sign.
+/// A decimal point overrides the grid. Leading zeros retained (LZ)
+/// requires right padding. Without width evidence, retain the historic
+/// convention of three implied places for four or more digits.
+fn parse_number_source(
+    raw: &str,
+    format: Option<ExcellonCoordinateFormat>,
+    leading_zeros: bool,
+    invalid_format: bool,
+) -> Option<SourceScalar> {
+    let raw = raw.trim();
+    let digits = raw.strip_prefix(['+', '-']).unwrap_or(raw);
+    if !digits.bytes().any(|b| b.is_ascii_digit())
+        || !digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
     {
         return None;
     }
-
-    if trimmed.contains('.') {
-        return SourceScalar::parse(SourceUnit::Excellon, trimmed);
+    if digits.contains('.') {
+        return SourceScalar::parse(SourceUnit::Excellon, raw);
     }
-
-    let sign = trimmed.starts_with('-');
-    let digits = trimmed.trim_start_matches(['+', '-']);
-    if !digits.chars().all(|ch| ch.is_ascii_digit()) {
+    if invalid_format {
         return None;
     }
-    if digits.len() <= 3 {
-        return SourceScalar::parse(SourceUnit::Excellon, trimmed);
-    }
-
-    let split = digits.len().saturating_sub(3);
-    let mut normalized = String::new();
-    if sign {
-        normalized.push('-');
-    }
-    normalized.push_str(&digits[..split]);
-    normalized.push('.');
-    normalized.push_str(&digits[split..]);
-    SourceScalar::parse(SourceUnit::Excellon, &normalized)
-}
-
-fn parse_fixed_coordinate_source(raw: &str, decimal_digits: u8) -> Option<SourceScalar> {
-    let trimmed = raw.trim();
-    if trimmed.contains('.') {
-        return SourceScalar::parse(SourceUnit::Excellon, trimmed);
-    }
-    let sign = trimmed.starts_with('-');
-    let digits = trimmed.trim_start_matches(['+', '-']);
-    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
-        return None;
-    }
-    let decimal_digits = usize::from(decimal_digits);
-    let mut normalized = String::new();
-    if sign {
-        normalized.push('-');
-    }
-    if digits.len() <= decimal_digits {
-        normalized.push_str("0.");
-        normalized.extend(std::iter::repeat_n('0', decimal_digits - digits.len()));
-        normalized.push_str(digits);
+    let mut normalized = digits.to_owned();
+    let decimals = if let Some(format) = format {
+        let width = usize::from(format.integer_digits) + usize::from(format.decimal_digits);
+        if digits.len() > width {
+            return None;
+        }
+        if leading_zeros {
+            normalized.extend(std::iter::repeat_n('0', width - digits.len()));
+        }
+        usize::from(format.decimal_digits)
+    } else if digits.len() <= 3 {
+        return SourceScalar::parse(SourceUnit::Excellon, raw);
     } else {
-        let split = digits.len() - decimal_digits;
-        normalized.push_str(&digits[..split]);
-        normalized.push('.');
-        normalized.push_str(&digits[split..]);
+        3
+    };
+    if normalized.len() <= decimals {
+        normalized = format!("{normalized:0>width$}", width = decimals + 1);
+    }
+    normalized.insert(normalized.len() - decimals, '.');
+    if raw.starts_with('-') {
+        normalized.insert(0, '-');
     }
     SourceScalar::parse(SourceUnit::Excellon, &normalized)
 }
 
-fn parse_coordinate_format_comment(line: &str) -> Option<ExcellonCoordinateFormat> {
-    let value = line
-        .strip_prefix(';')?
-        .trim()
-        .strip_prefix("FILE_FORMAT=")?;
-    let (integer_digits, decimal_digits) = value.split_once(':')?;
-    let integer_digits = integer_digits.trim().parse::<u8>().ok()?;
-    let decimal_digits = decimal_digits.trim().parse::<u8>().ok()?;
-    if integer_digits == 0 || decimal_digits == 0 {
-        return None;
+/// Extract HyperCircuit or KiCad fixed widths. KiCad's `-:-` denotes
+/// explicit decimals, so it supplies no implied grid.
+fn coordinate_format_comment(line: &str) -> Option<&str> {
+    let body = line.strip_prefix(';')?.trim();
+    if let Some(value) = body.strip_prefix("FILE_FORMAT=") {
+        return Some(value.trim());
     }
-    Some(ExcellonCoordinateFormat {
+    let value = body.strip_prefix("FORMAT={")?.split('/').next()?.trim();
+    (value != "-:-").then_some(value)
+}
+
+/// Keep the first valid width pair. Reject inconsistent repetitions,
+/// malformed zero masks and fields outside the positive u8 range.
+fn register_format(summary: &mut ExcellonUnitSummary, raw: &str) -> bool {
+    let parsed = if let Some((i, d)) = raw.split_once(':') {
+        i.trim().parse::<u8>().ok().zip(d.trim().parse::<u8>().ok())
+    } else if let Some((i, d)) = raw.split_once('.')
+        && i.bytes().chain(d.bytes()).all(|b| b == b'0')
+    {
+        u8::try_from(i.len()).ok().zip(u8::try_from(d.len()).ok())
+    } else {
+        None
+    };
+    let Some((integer_digits, decimal_digits)) = parsed else {
+        return false;
+    };
+    if integer_digits == 0 || decimal_digits == 0 {
+        return false;
+    }
+    let width = ExcellonCoordinateFormat {
         integer_digits,
         decimal_digits,
-    })
+    };
+    *summary.coordinate_format.get_or_insert(width) == width
 }
 
-fn is_supported_axis_line(line: &str) -> bool {
-    if line.starts_with('G') {
-        return true;
-    }
-    if line.starts_with('M') {
-        return true;
-    }
-    false
-}
-
+/// Exercise exact unit conversion, positioning, tool state and partial recovery.
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -1119,6 +1262,7 @@ mod tests {
         parse_excellon_report,
     };
 
+    /// Recover a metric center and the thousandth-unit grid from six-digit fields.
     #[test]
     fn parses_metric_tool_hits() {
         let report = parse_excellon_report(
@@ -1146,6 +1290,7 @@ mod tests {
         );
     }
 
+    /// Respect the declared six-place grid even when a shorter scale looks plausible.
     #[test]
     fn declared_six_decimal_coordinate_format_controls_integer_hit_scaling() {
         let report = parse_excellon_report(
@@ -1179,6 +1324,7 @@ mod tests {
         );
     }
 
+    /// Recognize a HyperCircuit route without turning motion records into invalid tools.
     #[test]
     fn hypercircuit_style_routed_slot_program_retains_structure_without_false_tool_errors() {
         let report = parse_excellon_report(
@@ -1211,6 +1357,7 @@ mod tests {
         }));
     }
 
+    /// Keep hit geometry and the explicit leading-zero mode warning together.
     #[test]
     fn reports_zero_suppression_declarations_without_dropping_geometry() {
         let report = parse_excellon_report(
@@ -1235,6 +1382,7 @@ mod tests {
         }));
     }
 
+    /// Record original one-based structure lines, including blank lines.
     #[test]
     fn preserves_program_structure_markers_without_diagnostics() {
         let report = parse_excellon_report(
@@ -1263,6 +1411,7 @@ mod tests {
         );
     }
 
+    /// Distinguish a missing selection from a selection with no tool definition.
     #[test]
     fn ignores_hits_before_tool_selection_or_definition() {
         let report = parse_excellon_report(
@@ -1286,6 +1435,7 @@ mod tests {
         );
     }
 
+    /// Scale both diameter and center by the exact inch ratio.
     #[test]
     fn parses_inches_as_millimeters() {
         let drills = parse_excellon(
@@ -1303,6 +1453,7 @@ mod tests {
         assert_eq!(drills[0].location[1], crate::scalar::scalar("50.8"));
     }
 
+    /// Apply the M-code scale changes and count them as supported declarations.
     #[test]
     fn parses_m71_and_m72_unit_commands() {
         let metric_report = parse_excellon_report(
@@ -1352,6 +1503,7 @@ mod tests {
         );
     }
 
+    /// Keep unsupported unit evidence separate from the absence of a supported scale.
     #[test]
     fn unsupported_unit_declarations_are_reported_without_guessing_units() {
         let report = parse_excellon_report(
@@ -1385,6 +1537,7 @@ mod tests {
         assert!(report.unit_summary.missing_unit_diagnostic);
     }
 
+    /// Record a conflicting scale and retain the hit under the later declaration.
     #[test]
     fn reports_unit_conflict() {
         let report = parse_excellon_report(
@@ -1412,6 +1565,7 @@ mod tests {
         assert_eq!(report.drills.len(), 1);
     }
 
+    /// Distinguish repeated values, replacements, zero tools and unknown machine codes.
     #[test]
     fn reports_tool_definition_conflicts() {
         let report = parse_excellon_report(
@@ -1454,6 +1608,7 @@ mod tests {
         assert_eq!(report.tool_table.invalid_definitions, 1);
     }
 
+    /// Reject alphabetic material in a coordinate and count one malformed hit.
     #[test]
     fn parse_rejects_non_numeric_coordinates_and_reports_issues() {
         let report = parse_excellon_report(
@@ -1476,6 +1631,7 @@ mod tests {
         );
     }
 
+    /// Count positioning, linear routing and slots independently of the following hit.
     #[test]
     fn routed_slot_commands_are_reported_without_creating_fake_drill_hits() {
         let report = parse_excellon_report(
@@ -1514,6 +1670,7 @@ mod tests {
         assert_eq!(report.routing.slot_commands, 1);
     }
 
+    /// Balance inline and modal hit counts against rejected tools and coordinates.
     #[test]
     fn summarizes_inline_active_and_rejected_drill_hits() {
         let report = parse_excellon_report(
@@ -1551,6 +1708,7 @@ mod tests {
         );
     }
 
+    /// Check that positive, negative and missing plating hints reach drill summaries.
     #[test]
     fn filename_plating_intent_marks_sidecar_drills() {
         let text = r#"
@@ -1587,6 +1745,7 @@ mod tests {
         assert_eq!(unknown_report.drill_summary.unique_diameters, 1);
     }
 
+    /// Count a repeated diameter only once while preserving all hits and both extrema.
     #[test]
     fn summarizes_drill_diameter_range_and_unique_diameters() {
         let report = parse_excellon_report(
@@ -1620,6 +1779,7 @@ mod tests {
         );
     }
 
+    /// Record an undefined selection separately from its later rejected hit.
     #[test]
     fn unknown_tool_selection_is_reported() {
         let report = parse_excellon_report(
@@ -1639,6 +1799,7 @@ mod tests {
         );
     }
 
+    /// Expose missing unit evidence even when a tool was never selected.
     #[test]
     fn report_without_units_warns_when_geometry_is_present() {
         let report = parse_excellon_report(
@@ -1657,12 +1818,228 @@ mod tests {
         );
     }
 
+    /// KiCad exports of the same two vias in both units and all four
+    /// zero modes must agree in millimeters, including short fields.
+    #[test]
+    fn kicad_fixed_width_exports_match_decimal_geometry() {
+        for (unit, grid, tool, mode, records) in [
+            ("INCH", "-:-", "0.0200", "", "X0.01Y-0.05\nX0.1Y-0.5"),
+            (
+                "INCH",
+                "2:4",
+                "0.0200",
+                "",
+                "X000100Y-000500\nX001000Y-005000",
+            ),
+            ("INCH", "2:4", "0.0200", ",TZ", "X100Y-500\nX1000Y-5000"),
+            ("INCH", "2:4", "0.0200", ",LZ", "X0001Y-0005\nX001Y-005"),
+            ("METRIC", "-:-", "0.508", "", "X0.254Y-1.27\nX2.54Y-12.7"),
+            (
+                "METRIC",
+                "3:3",
+                "0.508",
+                "",
+                "X000254Y-001270\nX002540Y-012700",
+            ),
+            ("METRIC", "3:3", "0.508", ",TZ", "X254Y-1270\nX2540Y-12700"),
+            (
+                "METRIC",
+                "3:3",
+                "0.508",
+                ",LZ",
+                "X000254Y-00127\nX00254Y-0127",
+            ),
+        ] {
+            let text = format!(
+                "M48\n; FORMAT={{{grid}/ absolute / {} / test}}\nFMAT,2\n{unit}{mode}\nT1C{tool}\n%\nG90\nG05\nT1\n{records}\nM30\n",
+                unit.to_ascii_lowercase()
+            );
+            let drills = parse_excellon(&text);
+            assert_eq!(drills.len(), 2, "{text}");
+            for (drill, xy) in drills.iter().zip([["0.254", "-1.27"], ["2.54", "-12.7"]]) {
+                assert_eq!(drill.location, xy.map(crate::scalar::scalar), "{text}");
+                assert_eq!(drill.diameter, crate::scalar::scalar("0.508"));
+            }
+        }
+    }
+
+    /// A change of positioning mode affects both inline and subsequent
+    /// hits. Missing axes and incremental steps use the last exact point.
+    #[test]
+    fn positioning_modes_retain_the_exact_current_point() {
+        let text =
+            "METRIC\nT1C0.25\nT1X1.01Y2.02\nG91\nX0.001Y-0.002\nT1X-0.01\nG90\nY3.0\nX4.0Y5.0\n";
+        let drills = parse_excellon(text);
+        assert_eq!(drills.len(), 5);
+        for (d, xy) in drills.iter().zip([
+            ["1.01", "2.02"],
+            ["1.011", "2.018"],
+            ["1.001", "2.018"],
+            ["1.001", "3"],
+            ["4", "5"],
+        ]) {
+            assert_eq!(d.location, xy.map(crate::scalar::scalar));
+        }
+    }
+
+    /// A malformed definition cannot select a previously defined tool or
+    /// turn its coordinate suffix into a new hit.
+    #[test]
+    fn malformed_tool_definitions_are_not_selections() {
+        let report = parse_excellon_report(
+            "METRIC\nT1C0.5\nT2C0.8\nT1\nT2CbadX4Y5\nX6Y7\nT3Cbad\nX8Y9\n",
+            std::path::Path::new("tools.drl"),
+        );
+        assert_eq!(report.tool_table.invalid_definitions, 2);
+        assert_eq!(report.drills.len(), 2);
+        assert!(
+            report
+                .drills
+                .iter()
+                .all(|d| d.diameter == crate::scalar::scalar("0.5"))
+        );
+        assert_eq!(report.issues.len(), 3);
+        assert!(matches!(&report.issues[0].kind,
+            ExcellonIssueKind::InvalidToolDefinition { tool, raw_diameter }
+                if tool == "T2" && raw_diameter == "badX4Y5"));
+        assert_eq!(report.issues[1].line, 6);
+        assert!(matches!(
+            report.issues[1].kind,
+            ExcellonIssueKind::InferredCoordinateFormat
+        ));
+        assert!(matches!(&report.issues[2].kind,
+            ExcellonIssueKind::InvalidToolDefinition { tool, raw_diameter }
+                if tool == "T3" && raw_diameter == "bad"));
+    }
+
+    /// Reject invalid signs, unknown prefixes and dependent positions
+    /// after a corrupt record. A fresh absolute pair restores the anchor.
+    #[test]
+    fn malformed_hits_cannot_supply_position_evidence() {
+        for format in ["", ";FILE_FORMAT=3:3\n"] {
+            let text = format!(
+                "{format}METRIC\nT1C0.5\nT1\nX--1000Y2000\nX+-1000Y2000\nBADX1Y2\nT1junkX1Y2\nXbadY1\nG91\nX1Y1\nG90\nX1.0Y2.0\n"
+            );
+            let report = parse_excellon_report(&text, std::path::Path::new("bad.drl"));
+            assert_eq!(report.hits.invalid_coordinate_records, 6, "{report:?}");
+            assert_eq!(report.drills.len(), 1);
+        }
+    }
+
+    /// Slot records can place G85 between two points. Neither the endpoints
+    /// nor data after the end of the program are round drill hits.
+    #[test]
+    fn inline_slot_and_post_program_data_are_not_hits() {
+        let report = parse_excellon_report(
+            "METRIC\nT1C0.5\nT1\nX1Y2G85X3Y4\nG02X4Y5\nG05\nX6Y7\nM30\nX8Y9\n",
+            std::path::Path::new("slot.drl"),
+        );
+        assert_eq!(report.routing.slot_commands, 1);
+        assert_eq!(report.routing.commands, 2);
+        assert_eq!(report.drills.len(), 1);
+        assert_eq!(report.drills[0].location, [6.0, 7.0]);
+    }
+
+    /// Directory labels and substrings must not reverse filename evidence.
+    #[test]
+    fn plating_intent_uses_only_complete_basename_tokens() {
+        let intent = |name: &str| infer_excellon_plating_intent(std::path::Path::new(name));
+        assert_eq!(
+            intent("NPTH/board-PTH.drl"),
+            Some(ExcellonPlatingIntent::Plated)
+        );
+        assert_eq!(intent("PTH/board.drl"), None);
+        assert_eq!(intent("xnon-platedsuffix.drl"), None);
+        assert_eq!(
+            intent("board-non plated.drl"),
+            Some(ExcellonPlatingIntent::NonPlated)
+        );
+    }
+
+    /// A late declaration cannot retroactively resolve earlier tool units.
+    #[test]
+    fn late_units_and_invalid_formats_remain_visible() {
+        let report = parse_excellon_report(
+            "T1C0.5\nMETRIC\nT1\n;FILE_FORMAT=2:4\n;FILE_FORMAT=2:3\nX100Y200\nX1.0Y2.0\n",
+            std::path::Path::new("ambiguous.drl"),
+        );
+        assert!(report.unit_summary.missing_unit_diagnostic);
+        assert_eq!(report.drills.len(), 1);
+        assert!(report.issues.iter().any(|i| i.line == 5));
+    }
+
+    /// Warn once for the fallback grid, including a short integer, while
+    /// explicit decimal values and zero never need a missing field width.
+    #[test]
+    fn only_ambiguous_coordinates_qualify_the_file() {
+        let source = std::path::Path::new("grid.drl");
+        let preamble = "METRIC,TZ\nT1C0.5\nT1\nX0Y0\nX1.0Y-2.5\n";
+        assert!(!parse_excellon_report(preamble, source).has_incomplete_geometry());
+        let report = parse_excellon_report(&format!("{preamble}X5Y0\nX1200Y10\n"), source);
+        assert!(report.has_incomplete_geometry());
+        assert_eq!(
+            report
+                .issues
+                .iter()
+                .filter(|i| matches!(i.kind, ExcellonIssueKind::InferredCoordinateFormat))
+                .map(|i| i.line)
+                .collect::<Vec<_>>(),
+            [6]
+        );
+        assert_eq!(report.drills[2].location, [5.0, 0.0]);
+        assert_eq!(report.drills[3].location[0], crate::scalar::scalar("1.2"));
+    }
+
+    /// A unit mask and numeric tool aliases survive feed and speed fields.
+    /// Modal routes must not generate extra round holes with the cutter down.
+    #[test]
+    fn masked_positions_and_router_state() {
+        let report = parse_excellon_report(
+            "M48\nMETRIC,LZ,000.000\nT01C.5F100S40\nM95\nT1\nX0025Y004\nM15\nX003Y006\nM16\nG05\nX0001Y001\nT00\nX004Y000\n",
+            std::path::Path::new("modals.drl"),
+        );
+        assert_eq!(report.program.header_end_line, Some(4));
+        assert_eq!(report.hits.invalid_coordinate_records, 1);
+        assert_eq!(report.hits.hits_without_active_tool, 1);
+        assert_eq!(report.drills.len(), 2);
+        assert_eq!(report.drills[0].diameter, crate::scalar::scalar("0.5"));
+        assert_eq!(report.drills[0].location, [2.5, 4.0]);
+        assert_eq!(report.drills[1].location[0], crate::scalar::scalar("0.1"));
+        assert_eq!(
+            report.drill_summary.coordinate_grid,
+            SourceGridFacts::source_grid(SourceUnit::Excellon, 1000)
+        );
+    }
+
+    /// Invalid widths and overlong fixed fields must leave later decimal
+    /// pairs usable and avoid treating the offending integers as whole units.
+    #[test]
+    fn reject_unknown_and_overfull_fixed_grids() {
+        for format in [
+            ";FILE_FORMAT=2:3",
+            ";FILE_FORMAT=0:4",
+            ";FILE_FORMAT=?",
+            ";FILE_FORMAT=1:2550",
+        ] {
+            let report = parse_excellon_report(
+                &format!("{format}\nMETRIC\nT1C0.25\nT1\nX123456Y1\nX1.5Y1.75\n"),
+                std::path::Path::new("format.drl"),
+            );
+            assert_eq!(report.hits.invalid_coordinate_records, 1);
+            assert!(report.has_incomplete_geometry());
+            assert_eq!(report.drills.len(), 1);
+            assert_eq!(report.drills[0].location, [1.5, 1.75]);
+        }
+    }
+
     proptest! {
+        /// Scan generated non-control text without unwinding.
         #[test]
         fn arbitrary_excellon_text_never_panics(input in "\\PC*") {
             let _ = parse_excellon_report(&input, std::path::Path::new("fuzz.drl"));
         }
 
+        /// Check generated six-digit metric coordinates and positive diameters.
         #[test]
         fn generated_metric_hits_are_finite(x in 0u32..999_999, y in 0u32..999_999, diameter in 1u32..5000) {
             let text = format!(

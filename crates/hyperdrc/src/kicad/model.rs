@@ -121,7 +121,9 @@ impl DrillFeature {
         })
     }
 
-    /// Round the supplied diameter for finite report consumers. This conversion does not validate its sign.
+    /// Project a diameter for the test-only rectangular keepout comparison.
+    /// Return `None` on failed or nonfinite conversion without checking the sign.
+    #[cfg(test)]
     pub(crate) fn diameter_f64_compatibility(&self) -> Option<f64> {
         self.diameter
             .to_f64_lossy()
