@@ -521,12 +521,6 @@ impl ArenaModelBuilder {
             } else {
                 None
             };
-            // Both sweep proofs require positive progress from the reversed
-            // lower cap and a positive section determinant throughout.
-            // Chord fans across curved walls can reverse the volume sign.
-            if !analytic_closed && axial.is_none() && curve_sweep.is_none() {
-                self.validate_outer_shell_orientation(outer, loft.as_ref())?;
-            }
             let tensor_graph = if analytic_closed
                 || simple_prism
                 || line_arc_prism
@@ -541,8 +535,19 @@ impl ArenaModelBuilder {
             {
                 None
             } else {
-                self.certified_tensor_graph_shell(outer)?
+                self.certified_tensor_graph_shell(outer, Orientation::Forward)?
             };
+            // A sweep advances from its reversed base with positive
+            // section determinant. A graph rises from its base and
+            // every top faces away from it. Both proofs establish
+            // orientation even when all edges lie in one plane.
+            if !analytic_closed
+                && axial.is_none()
+                && curve_sweep.is_none()
+                && tensor_graph.is_none()
+            {
+                self.validate_outer_shell_orientation(outer, loft.as_ref())?;
+            }
             if !analytic_closed
                 && !simple_prism
                 && !line_arc_prism
@@ -949,7 +954,7 @@ impl ArenaModelBuilder {
                     {
                         Ok(certificate)
                     } else if eligible {
-                        self.certified_tensor_graph_shell(solid.outer)
+                        self.certified_tensor_graph_shell(solid.outer, Orientation::Forward)
                     } else {
                         Ok(None)
                     }

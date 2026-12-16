@@ -2,20 +2,25 @@
 //!
 //! A closed shell of a tensor top, a planar base and planar walls parallel to
 //! the base normal is admitted when the top is certified as a graph strictly
-//! above the base; points are classified exactly against it.
+//! above the profile interior. A graph can meet the base along its
+//! rim. Point classification uses the exact height at the projected point.
 
 use hyperbrep::*;
 use hypercurve::{Curve2, LineSeg2, Point2 as Uv, RationalBezier2};
 
+/// Construct an exact ratio. The fixtures use nonzero denominators.
 fn q(n: i64, d: i64) -> Real {
     (Real::from(n) / Real::from(d)).unwrap()
 }
+/// Place a spatial fixture point at integer coordinates.
 fn pi(x: i64, y: i64, z: i64) -> Point3 {
     Point3::new(x.into(), y.into(), z.into())
 }
+/// Specify an integer point in the current face chart.
 fn uv(u: i64, v: i64) -> Uv {
     Uv::from_values(u, v)
 }
+/// Join two distinct chart points in traversal order on the unit interval.
 fn line2(a: Uv, b: Uv) -> Pcurve {
     Pcurve::new(Curve2::from(LineSeg2::try_new(a, b).unwrap()))
 }
@@ -43,10 +48,12 @@ fn slab_cut_volume() -> Real {
     q(91, 12) + q(25, 32) * Real::pi() - q(25, 8) * angle
 }
 
+/// Construct a polynomial quadratic in a rational Bézier carrier from integer controls.
 fn quad2(p: [(i64, i64); 3]) -> Pcurve {
     quad2_over(p.map(|(a, b)| (Real::from(a), b)))
 }
 
+/// Allow exact nonintegral abscissas while keeping all three weights equal to one.
 fn quad2_over(p: [(Real, i64); 3]) -> Pcurve {
     Pcurve::new(Curve2::from(
         RationalBezier2::try_new(
@@ -385,6 +392,7 @@ fn expected_locations() -> Vec<(Point3, SolidPointLocation)> {
     ]
 }
 
+/// Check the paraboloid, base and walls against exact locations and integrated volume.
 #[test]
 fn tensor_graph_solids_are_admitted_and_classified_exactly() {
     let model = bump();
@@ -397,6 +405,7 @@ fn tensor_graph_solids_are_admitted_and_classified_exactly() {
     assert_eq!(solid.volume().unwrap(), q(20, 3));
 }
 
+/// Recheck archive bytes and probe locations, then scale, rotate and translate the graph.
 #[test]
 fn tensor_graph_solids_replay_cold_and_transform() {
     let model = bump();
@@ -1665,6 +1674,7 @@ fn nonlinear_tensor_cap_sections_replay_exactly() {
 /// Full next-operation target retained alongside the admitted cap/replay case.
 #[test]
 fn nonlinear_tensor_caps_support_transverse_recuts() {
+    /// Check the selected vertices, paired incidence and both sides of the capped roof.
     fn verify(cut: &BodySet) {
         assert_eq!(cut.len(), 1);
         let solid = cut.bodies().next().unwrap();
@@ -1709,6 +1719,7 @@ fn nonlinear_tensor_caps_support_transverse_recuts() {
                 .any(|vertex| vertex.point().try_coordinates().is_none())
         );
     }
+    /// Recover a known lower box by recutting, then check both set differences and empty reuse.
     fn continue_after_replay(cut: &BodySet) {
         let slab =
             builder::cuboid(pi(-2, -2, -2), Point3::new(2.into(), 2.into(), q(-1, 2))).unwrap();
@@ -1731,6 +1742,7 @@ fn nonlinear_tensor_caps_support_transverse_recuts() {
         assert!(empty.is_empty());
         assert_eq!(boolean::union(&empty, &lower).unwrap().len(), 1);
     }
+    /// Environment key passing the capped body archive to a fresh reader.
     const INPUT: &str = "HYPERBREP_NONLINEAR_RECUT_REPLAY";
     if let Some(path) = std::env::var_os(INPUT) {
         let text = std::fs::read_to_string(path).unwrap();
@@ -1810,10 +1822,14 @@ fn nonlinear_tensor_caps_support_transverse_recuts() {
     );
 }
 
+/// Preserve the two separated material intervals on a cut across a cap with a hole.
 #[test]
 fn nonlinear_cap_line_trims_keep_selected_endpoints_and_replay() {
+    /// Environment key for the two selected planar traces in a fresh reader.
     const INPUT: &str = "HYPERBREP_SELECTED_CAP_LINE_REPLAY";
+    /// Environment key for the face partition archive read in a child process.
     const PARTITION_INPUT: &str = "HYPERBREP_SELECTED_CAP_PARTITION_REPLAY";
+    /// Check each trace against the cutting planes and distinguish the two inner and outer ends.
     fn verify(curves: &[&Curve3]) {
         assert_eq!(curves.len(), 2);
         let mut inner_signs = Vec::new();
@@ -1946,6 +1962,7 @@ fn nonlinear_cap_line_trims_keep_selected_endpoints_and_replay() {
         );
         assert_eq!(outer_signs, inner_signs);
     }
+    /// Rebuild both cap regions and check their opposite interiors and shared material intervals.
     fn verify_partition(model: &Model) {
         use hypercurve::{CurvePath2, CurveRegion2, FillRule, RegionPointLocation};
         let faces = model.faces().filter(|face| {
@@ -2145,8 +2162,10 @@ fn nonlinear_cap_line_trims_keep_selected_endpoints_and_replay() {
     );
 }
 
+/// Recover the selected section on x = 0 and reuse both charts across native replay.
 #[test]
 fn nonuniform_tensor_sections_retain_both_charts_on_folding_plane_projections() {
+    /// Validate both full edge images against the same retained spatial trace.
     fn validate_images(
         surface: &Surface,
         plane: &Surface,
@@ -2182,6 +2201,7 @@ fn nonuniform_tensor_sections_retain_both_charts_on_folding_plane_projections() 
         }
         builder.finish().unwrap();
     }
+    /// Check the chosen algebraic height branch and its two contacts with the next plane.
     fn verify(surface: &Surface, plane: &Surface, curve: &Curve3, first: &Curve2, second: &Curve2) {
         assert_eq!(curve.kind(), Curve3Kind::TensorImage);
         validate_images(surface, plane, curve, first, second);
@@ -2385,4 +2405,235 @@ fn elevated_interior_block_is_not_disjoint_from_tensor_graph() {
             .unwrap(),
         SolidPointLocation::Inside
     );
+}
+
+/// Build a quadratic tensor over the unit square with one raised
+/// control and a planar base sharing all four boundary edges.
+fn rim_graph(height: i64, reverse: bool, bezier: bool, skew: bool) -> Result<Model, BuildError> {
+    let mut b = ModelBuilder::new();
+    let points = [(0, 0), (1, 0), (1, 1), (0, 1)];
+    let vertex = points.map(|(x, y)| b.vertex(pi(x, y, 0).into()).unwrap());
+    let edges = [0, 1, 2, 3].map(|i| {
+        let j = (i + 1) % 4;
+        let ((x, y), (u, v)) = (points[i], points[j]);
+        let c = if bezier {
+            Curve3::rational_bezier(
+                vec![
+                    pi(x, y, 0),
+                    Point3::new(q(x + u, 2), q(y + v, 2), Real::zero()),
+                    pi(u, v, 0),
+                ],
+                vec![Real::one(); 3],
+            )
+            .unwrap()
+        } else {
+            Curve3::line(pi(x, y, 0), pi(u, v, 0)).unwrap()
+        };
+        let id = b.curve(c.clone()).unwrap();
+        b.edge(&vertex[i], &vertex[j], &id, c.domain().clone())
+            .unwrap()
+    });
+    let controls = [0, 1, 2]
+        .map(|j| {
+            [0, 1, 2]
+                .map(|i| {
+                    // Moving only the first row's middle control changes its speed
+                    // without changing either endpoint or the straight image.
+                    let x = if skew && i == 1 && j == 0 {
+                        q(1, 4)
+                    } else {
+                        q(i, 2)
+                    };
+                    Point3::new(
+                        x,
+                        q(j, 2),
+                        Real::from(if i == 1 && j == 1 { height } else { 0 }),
+                    )
+                })
+                .to_vec()
+        })
+        .to_vec();
+    let tensor = Surface::rational_bezier(controls, vec![vec![Real::one(); 3]; 3]).unwrap();
+    let base = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    let mut face = |surface: Surface, backward: bool| -> Result<FaceKey, BuildError> {
+        let planar = surface.kind() == SurfaceKind::Plane;
+        let s = b.surface(surface)?;
+        let mut uses = Vec::new();
+        for k in 0..4 {
+            let i = if backward { 3 - k } else { k };
+            let j = (i + 1) % 4;
+            let ((x, y), (u, v)) = (points[i], points[j]);
+            let (a, z, d, m) = if backward {
+                (
+                    uv(u, v),
+                    uv(x, y),
+                    Direction::Reversed,
+                    ParameterCorrespondence::affine(-Real::one(), Real::one()).unwrap(),
+                )
+            } else {
+                (
+                    uv(x, y),
+                    uv(u, v),
+                    Direction::Forward,
+                    ParameterCorrespondence::identity(),
+                )
+            };
+            let p = b.pcurve(if planar && bezier {
+                Pcurve::new(
+                    RationalBezier2::try_new(
+                        vec![a, Uv::new(q(x + u, 2), q(y + v, 2)), z],
+                        vec![Real::one(); 3],
+                    )
+                    .unwrap()
+                    .into(),
+                )
+            } else {
+                line2(a, z)
+            })?;
+            uses.push(b.edge_use(&edges[i], d, &p, m)?);
+        }
+        let wire = b.wire(&uses)?;
+        b.face(
+            &s,
+            if backward {
+                Orientation::Reversed
+            } else {
+                Orientation::Forward
+            },
+            &wire,
+            &[],
+        )
+    };
+    let shell_faces = [face(tensor, reverse)?, face(base, !reverse)?];
+    let shell = b.shell(&shell_faces)?;
+    b.solid(&shell, &[])?;
+    Ok(b.finish().unwrap())
+}
+
+/// The rim lies in z = 0. The graph has height 36x(1−x)y(1−y),
+/// with integral 36/6² = 1 and maximum 9/4 at the center.
+/// A negative sign reflects the construction through the base.
+fn check_rim_graph(model: &Model, sign: i64) {
+    assert_eq!(model.faces().count(), 2);
+    let solid = model.solids().next().unwrap();
+    assert_eq!(solid.volume().unwrap(), Real::one());
+    use SolidPointLocation::{Boundary, Inside, Outside};
+    for (x, z, expected) in [
+        (2, -1, Outside),
+        (2, 0, Boundary),
+        (2, 4, Inside),
+        (2, 9, Boundary),
+        (2, 10, Outside),
+        (0, 0, Boundary),
+        (0, 1, Outside),
+        (1, 7, Outside),
+        (1, 6, Inside),
+    ] {
+        let point = Point3::new(q(x, 4), q(1, 2), q(sign * z, 4));
+        assert_eq!(solid.classify_point(&point).unwrap(), expected, "{point:?}");
+    }
+}
+
+/// Check reconstruction independently of the live builder's proofs.
+fn replay_rim(model: &Model, sign: i64) {
+    check_rim_graph(model, sign);
+    let archive = model.to_json().unwrap();
+    let cold = RawModel::from_json(&archive, &ArchiveLimits::default())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(archive, cold.to_json().unwrap());
+    check_rim_graph(&cold, sign);
+}
+
+/// A planar boundary has zero chord volume. Its representation as
+/// four lines or four degree-elevated lines must give the same solid.
+#[test]
+fn graph_rim_admits_both_straight_edge_representations() {
+    for bezier in [true, false] {
+        for sign in [1, -1] {
+            let model = rim_graph(9 * sign, sign < 0, bezier, false).unwrap();
+            replay_rim(&model, sign);
+        }
+    }
+}
+
+/// Revalidate a proper trim in each traversal after splitting a rim edge.
+#[test]
+fn graph_rim_replays_subdivided_lines() {
+    let model = rim_graph(9, false, false, false).unwrap();
+    for edge in model.edges() {
+        let split = edge.split(q(1, 3).into()).unwrap();
+        assert_eq!(split.model().edges().count(), 5);
+        replay_rim(split.model(), 1);
+    }
+}
+
+/// A line with a nonlinear parameter map cannot use affine correspondence.
+#[test]
+fn graph_rim_rejects_wrong_parameter_speed() {
+    assert!(matches!(
+        rim_graph(9, false, false, true),
+        Err(BuildError::EdgeUseSupportMismatch)
+    ));
+}
+
+/// Neither a coincident pair of faces nor a graph on the wrong side
+/// of its oriented base encloses positive material in that direction.
+#[test]
+fn graph_rim_requires_positive_oriented_height() {
+    for bezier in [true, false] {
+        assert!(matches!(
+            rim_graph(0, false, bezier, false),
+            Err(BuildError::DegenerateShellVolume(_))
+        ));
+        for (height, reverse) in [(9, true), (-9, false)] {
+            let err = rim_graph(height, reverse, bezier, false).unwrap_err();
+            assert!(matches!(err, BuildError::InwardSolidShell(_)), "{err:?}");
+        }
+    }
+}
+
+/// Reflection changes orientation together with the ambient frame.
+/// The image has the same unsigned volume on the other side of the base.
+#[test]
+fn graph_rim_replays_reflected_base() {
+    let model = rim_graph(9, false, false, false).unwrap();
+    let reflected = model
+        .transformed(&Matrix4::affine_nonuniform_scale([
+            1.into(),
+            1.into(),
+            (-1).into(),
+        ]))
+        .unwrap();
+    replay_rim(&reflected, -1);
+}
+
+/// Count strict rational comparisons across construction, validation
+/// and independent geometry checks under both caller policies.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn graph_rim_admission_dispatch() {
+    use hyperreal::dispatch_trace;
+    for policy in [
+        hypercurve::PredicatePolicy::STRICT,
+        hypercurve::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        for bezier in [false, true] {
+            dispatch_trace::reset();
+            let receipt = hypercurve::evaluate_under(policy, || {
+                dispatch_trace::with_recording(|| {
+                    let model = rim_graph(9, false, bezier, false).unwrap();
+                    replay_rim(&model, 1);
+                });
+                dispatch_trace::take_trace().path_count(
+                    "hyperlimit",
+                    "compare_reals",
+                    "exact-rational",
+                )
+            });
+            assert_eq!(receipt.certainty(), hypercurve::CurveCertainty::Certified);
+            assert_eq!(receipt.into_unverified(), if bezier { 4916 } else { 4396 });
+        }
+    }
 }

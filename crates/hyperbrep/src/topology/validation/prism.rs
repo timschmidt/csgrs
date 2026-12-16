@@ -1,8 +1,11 @@
-//! Validated construction: validation prism.
+//! Recognize translated cap profiles and recover oriented prism certificates.
 
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Filter for native planes, extrusion or cylinder walls and
+    /// supported spatial edges. At least two distinct plane IDs are
+    /// needed before looking for a translated cap pair.
     pub(in crate::topology) fn certify_curved_prism_shell(
         &self,
         shell: ShellId,
@@ -41,6 +44,9 @@ impl ArenaModelBuilder {
         self.certify_translation_shell_topology(shell)
     }
 
+    /// Try unordered pairs of canonical plane groups in a shell of at
+    /// least four faces. A compatible pair proves the required incidence
+    /// for the caller's wall family. An undecided test stops the search.
     pub(in crate::topology) fn certify_translation_shell_topology(
         &self,
         shell: ShellId,
@@ -64,6 +70,9 @@ impl ArenaModelBuilder {
         Ok(false)
     }
 
+    /// Recover the translated profile and transverse displacement.
+    /// Discard the separate sign only for consumers of the geometry
+    /// whose shell orientation is checked independently.
     pub(in crate::topology) fn certified_prism_shell(
         &self,
         shell: ShellId,
@@ -450,6 +459,9 @@ fn prism_paths_have_positive_material(
     Ok(true)
 }
 
+/// Check each control of a rectangular tensor against the supplied
+/// unit-square plane chart. The caller separately proves constant
+/// weights, so the Bernstein grid proves equality at every parameter.
 fn affine_grid_matches_frame(
     control_points: &[Vec<Point3>],
     origin: &Point3,

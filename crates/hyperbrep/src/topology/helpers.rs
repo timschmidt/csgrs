@@ -1534,9 +1534,10 @@ pub(super) fn build_error_geometry(error: BuildError) -> GeometryError {
 }
 
 /// Compare oriented control nets and weights up to a common scale.
-/// NURBS also require equal degree and knots. A line matches a two-control
-/// degree-one spline with equal weights and matching endpoints. This is
-/// a sufficient image test for the already selected edge interval.
+/// NURBS also require equal degree and knots. For a native line,
+/// require an affine parameterization of the selected spline interval
+/// with the same directed endpoints. Collinearity alone would allow
+/// different points at corresponding parameters.
 pub(super) fn tensor_curve_images_equal(
     actual: &Curve3,
     expected: &Curve3,
@@ -1556,7 +1557,11 @@ pub(super) fn tensor_curve_images_equal(
             _ => return Ok(false),
         };
         if degree != 1 || points.len() != 2 || weights.len() != 2 {
-            return Ok(false);
+            // Check endpoints before constructing a line. A collapsed
+            // iso-curve cannot match the nondegenerate spatial edge.
+            return Ok(points_equal(&line.start, &points[0])?
+                && points_equal(&line.end, &points[points.len() - 1])?
+                && expected.canonical_line()?.is_some());
         }
         return Ok(real_values_equal(&weights[0], &weights[1])?
             && points_equal(&line.start, &points[0])?
@@ -1893,11 +1898,24 @@ pub(super) fn exact_intervals_cover(
     domain_start: &Real,
     domain_end: &Real,
 ) -> Result<bool, BuildError> {
+    exact_intervals_cover_by(intervals, domain_start, domain_end, real_values_equal)
+}
+
+/// Follow a unique chain of nonempty increasing intervals using
+/// the caller's exact equality test. This also supports selected
+/// parameters without requiring scalar coordinates. Consume matches
+/// in place and propagate the first unresolved comparison.
+pub(super) fn exact_intervals_cover_by<T: Clone>(
+    intervals: &mut Vec<(T, T)>,
+    domain_start: &T,
+    domain_end: &T,
+    equal: impl Fn(&T, &T) -> Result<bool, BuildError>,
+) -> Result<bool, BuildError> {
     let mut cursor = domain_start.clone();
     while !intervals.is_empty() {
         let mut continuation = None;
         for (index, (start, _)) in intervals.iter().enumerate() {
-            if real_values_equal(start, &cursor)? {
+            if equal(start, &cursor)? {
                 if continuation.is_some() {
                     return Ok(false);
                 }
@@ -1910,7 +1928,7 @@ pub(super) fn exact_intervals_cover(
         let (_, end) = intervals.swap_remove(index);
         cursor = end;
     }
-    real_values_equal(&cursor, domain_end)
+    equal(&cursor, domain_end)
 }
 
 /// Decide whether two already congruent torus coordinates can use the

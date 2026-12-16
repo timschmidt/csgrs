@@ -10,17 +10,19 @@ impl ArenaModelBuilder {
     /// The tensor must project injectively and lie above the base in the
     /// profile interior. Its zero-height section can meet the profile boundary.
     ///
-    /// With one tensor face and no caps, the walls being parallel to `d` and
-    /// the shell being closed and oriented make the top's projection exactly
-    /// the base region. Otherwise every top face must also face along `d`
-    /// (caps by their constant normal, tensor faces by the sign of the
-    /// graph’s oriented normal against `d`, certified by its nonsingular
-    /// projection Jacobian), and each cap must lie strictly above the base: a vertical
-    /// line over the profile then leaves the solid through exactly one top
-    /// face, so the tops' regions (caps minus their holes) tile the profile.
+    /// Require each cap strictly above the base and every top facing
+    /// along `d`, including a single tensor spanning the base directly.
+    /// The projection Jacobian has constant nonzero sign. Together with
+    /// closed oriented incidence and vertical walls, this makes the top
+    /// regions tile the base. A vertical line over the profile interior
+    /// leaves through one top, establishing positive enclosed volume
+    /// even when all boundary vertices lie on the base. For an inward
+    /// orientation check, interpret every face in reverse. Only forward
+    /// certificates may be published for an exterior shell.
     pub(in crate::topology) fn certified_tensor_graph_shell(
         &self,
         shell: ShellId,
+        orientation: Orientation,
     ) -> Result<Option<CertifiedTensorGraphShell>, BuildError> {
         let faces = &self.shell_ref(shell)?.faces;
         let mut tensors = Vec::new();
@@ -60,9 +62,10 @@ impl ArenaModelBuilder {
             };
             // The base's outward normal points away from the material.
             let normal = u.cross(&v);
-            let direction = match base.orientation {
-                Orientation::Forward => -normal.clone(),
-                Orientation::Reversed => normal.clone(),
+            let direction = if base.orientation == orientation {
+                -normal.clone()
+            } else {
+                normal.clone()
             };
             let determinant = u.dot(&v.cross(&direction));
             let mut admissible = true;
@@ -89,9 +92,10 @@ impl ArenaModelBuilder {
                 // Otherwise a cap: parallel to the base, facing along `d`,
                 // strictly above the base. Retain its inner wires below.
                 let parallel = other_normal.cross(&normal);
-                let outward = match other.orientation {
-                    Orientation::Forward => other_normal,
-                    Orientation::Reversed => -other_normal,
+                let outward = if other.orientation == orientation {
+                    other_normal
+                } else {
+                    -other_normal
                 };
                 let height = ((&cap_origin - &origin).dot(&u.cross(&v)) / &determinant)
                     .map_err(GeometryError::Numeric)?;
@@ -143,9 +147,7 @@ impl ArenaModelBuilder {
             {
                 continue;
             }
-            if (tensors.len() > 1 || !caps.is_empty())
-                && !self.tensor_faces_face_along(&tensors, &top_surface, &direction)?
-            {
+            if !self.tensor_faces_face_along(&tensors, &top_surface, &direction, orientation)? {
                 continue;
             }
             return Ok(Some(CertifiedTensorGraphShell {
@@ -165,12 +167,13 @@ impl ArenaModelBuilder {
     /// Whether every tensor face's outward normal points along `direction`.
     /// The graph certificate requires a nonsingular projection Jacobian on
     /// the closed square, so the patch centre determines its sign. Apply
-    /// each face’s orientation to that common surface normal.
-    pub(in crate::topology) fn tensor_faces_face_along(
+    /// the face and requested shell orientations to that common normal.
+    fn tensor_faces_face_along(
         &self,
         tensors: &[FaceId],
         surface: &Surface,
         direction: &Vector3,
+        orientation: Orientation,
     ) -> Result<bool, BuildError> {
         let half = (Real::one() / Real::from(2)).map_err(GeometryError::Numeric)?;
         let normal = match surface.normal_at(&CurvePoint2::new(half.clone(), half).into()) {
@@ -183,9 +186,10 @@ impl ArenaModelBuilder {
             return Ok(false);
         }
         for face_id in tensors {
-            let along = match self.face_ref(*face_id)?.orientation {
-                Orientation::Forward => sign,
-                Orientation::Reversed => sign.reverse(),
+            let along = if self.face_ref(*face_id)?.orientation == orientation {
+                sign
+            } else {
+                sign.reverse()
             };
             if along != std::cmp::Ordering::Greater {
                 return Ok(false);
@@ -238,6 +242,7 @@ fn top_above_base_on_profile(
         // never meets it and has an outside point, so lies wholly outside.
         let mut on_boundary = false;
         let mut touches = false;
+        let mut pieces = Vec::new();
         for boundary in boundary_curves.iter().copied() {
             let Some(relation) = profile_evidence(trace.intersect_curve(boundary))? else {
                 return Ok(false);
@@ -252,14 +257,16 @@ fn top_above_base_on_profile(
                 && relation.contacts().is_empty()
                 && overlap.includes_start()
                 && overlap.includes_end()
-                && covers_whole_domain(overlap.first_range(), &trace)?
             {
-                on_boundary = true;
-                break;
+                if covers_whole_domain(overlap.first_range(), &trace)? {
+                    on_boundary = true;
+                    break;
+                }
+                pieces.push(overlap.first_range().clone());
             }
             touches |= !relation.is_disjoint();
         }
-        if on_boundary {
+        if on_boundary || (pieces.len() > 1 && section_tiled_by_boundary(&pieces, &trace)?) {
             continue;
         }
         if touches {
@@ -356,6 +363,33 @@ fn top_above_base_on_profile(
     Ok(false)
 }
 
+/// Check whether closed overlaps with separate profile edges tile
+/// the entire section. Compare in the section chart, including when
+/// the boundary traverses an edge backwards. A gap, duplicate span
+/// or ambiguous continuation declines the boundary proof.
+fn section_tiled_by_boundary(
+    pieces: &[hypercurve::CurveParameterRange2],
+    trace: &Curve2,
+) -> Result<bool, BuildError> {
+    let increasing = |range: &hypercurve::CurveParameterRange2| {
+        let a = crate::Parameter::from_curve(range.start())?;
+        let b = crate::Parameter::from_curve(range.end())?;
+        Ok::<_, GeometryError>(if a.compare(&b)?.is_gt() {
+            (b, a)
+        } else {
+            (a, b)
+        })
+    };
+    let (start, end) = increasing(trace.parameter_domain())?;
+    let mut intervals = pieces
+        .iter()
+        .map(increasing)
+        .collect::<Result<Vec<_>, _>>()?;
+    exact_intervals_cover_by(&mut intervals, &start, &end, |a, b| {
+        Ok(a.compare(b)?.is_eq())
+    })
+}
+
 /// Whether an overlap range spans the curve's whole parameter domain, by
 /// exact comparison of (possibly selected) parameters.
 fn covers_whole_domain(
@@ -435,6 +469,34 @@ mod tests {
             })
             .collect();
         CurvePath2::try_new(curves).unwrap()
+    }
+
+    /// Closed reversed intervals in arbitrary order may cover a section.
+    /// Even a tiny gap or overlap prevents a complete boundary witness.
+    #[test]
+    fn section_tiling_requires_exact_adjacency() {
+        let line = Curve2::from(
+            LineSeg2::try_new(
+                CurvePoint2::from_values(0, 0),
+                CurvePoint2::from_values(1, 0),
+            )
+            .unwrap(),
+        );
+        let range = |a: Real, b: Real| {
+            hypercurve::CurveParameterRange2::try_new(a.into(), b.into()).unwrap()
+        };
+        let half = (Real::one() / Real::from(2)).unwrap();
+        let tiny: Real = "1e-60".parse().unwrap();
+        let left = range(half.clone(), Real::zero());
+        let right = range(half.clone(), Real::one());
+        assert!(section_tiled_by_boundary(&[right.clone(), left.clone()], &line).unwrap());
+        assert!(!section_tiled_by_boundary(&[left.clone(), left.clone(), right], &line).unwrap());
+        for cut in [&half + &tiny, &half - &tiny] {
+            assert!(
+                !section_tiled_by_boundary(&[left.clone(), range(Real::one(), cut)], &line)
+                    .unwrap()
+            );
+        }
     }
 
     /// Classifying a quadratic cap needs a root refinement. Preserve the exact

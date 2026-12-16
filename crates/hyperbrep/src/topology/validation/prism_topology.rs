@@ -1,9 +1,13 @@
-//! Validated construction: validation prism_topology.
+//! Cap groups, wall connectivity and orientation witnesses for closed shells.
 
 use crate::topology::*;
 
+/// A nonbranching chain between the first and second cap boundaries.
+/// Intermediate vertices may split a straight generator of the prism.
 pub(in crate::topology) struct PrismCrossPath {
+    /// Edge IDs in walk order, independent of each edge's stored direction.
     pub(in crate::topology) edges: Vec<EdgeId>,
+    /// Sum of directed, trimmed displacements from the first cap to the second.
     pub(in crate::topology) displacement: Vector3,
 }
 
@@ -153,6 +157,11 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Recover a single upper contour and two vertex levels for the
+    /// vertical prism nesting test. Require represented vertices and
+    /// a horizontal upper loop. The caller needs a constant footprint
+    /// throughout the height. Two vertex levels alone do not establish
+    /// that property for oblique translations.
     pub(in crate::topology) fn certified_z_prism_shell(
         &self,
         shell: ShellId,
@@ -241,6 +250,10 @@ impl ArenaModelBuilder {
         Ok(None)
     }
 
+    /// Project a directed horizontal line or circular arc to XY.
+    /// For an arc, use the sign of the radial vector crossed with the
+    /// directed initial tangent to select traversal. Reject a displaced
+    /// center, zero turn or unsupported carrier.
     pub(in crate::topology) fn projected_cap_segment(
         &self,
         edge_use_id: EdgeUseId,
@@ -306,6 +319,9 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Group native planar faces by coincident support, irrespective
+    /// of orientation or adjacency. Return indices into `faces` in first
+    /// encounter order. Skip other families and propagate predicate errors.
     pub(in crate::topology) fn planar_face_groups(
         &self,
         faces: &[FaceId],
@@ -338,6 +354,9 @@ impl ArenaModelBuilder {
         Ok(groups)
     }
 
+    /// Use a plane directly or recover a planar support from an admitted
+    /// affine tensor grid. The plane frame need not be the original chart,
+    /// so a curved cap pcurve needs its own frame check.
     pub(in crate::topology) fn canonical_prism_plane(
         &self,
         surface: SurfaceId,
@@ -360,6 +379,9 @@ impl ArenaModelBuilder {
         }
     }
 
+    /// Group candidate caps by coincident canonical plane, skipping
+    /// other faces. Use the native plane grouping when all faces are
+    /// planar. Group entries are positions in the supplied face slice.
     pub(in crate::topology) fn canonical_prism_face_groups(
         &self,
         faces: &[FaceId],
@@ -398,6 +420,10 @@ impl ArenaModelBuilder {
         Ok(groups)
     }
 
+    /// Cancel edges used twice inside the group and follow the remaining
+    /// directed uses from the least remaining use ID. The enclosing
+    /// shell supplies opposite incidence. Decline multiplicity above two,
+    /// an empty boundary, branching, a missing successor or a repeated use.
     pub(in crate::topology) fn cap_boundary_use_loops(
         &self,
         faces: &[FaceId],
@@ -462,6 +488,8 @@ impl ArenaModelBuilder {
         Ok(Some(loops))
     }
 
+    /// Collect the directed start vertex of every use. On closed loops
+    /// this includes every endpoint, even across split cap edges.
     pub(in crate::topology) fn boundary_loop_vertex_set(
         &self,
         loops: &[Vec<EdgeUseId>],
@@ -473,6 +501,8 @@ impl ArenaModelBuilder {
             .collect()
     }
 
+    /// Collect spatial edge identities across all supplied cap loops.
+    /// Direction and repeated incidence do not affect membership.
     pub(in crate::topology) fn boundary_loop_edge_set(
         &self,
         loops: &[Vec<EdgeUseId>],
@@ -484,6 +514,13 @@ impl ArenaModelBuilder {
             .collect()
     }
 
+    /// Test two nonempty parallel cap groups for disjoint boundaries
+    /// and at least two straight connecting chains of equal displacement.
+    /// Check the axial range and angular span of cylindrical walls. Join
+    /// compatible lateral fragments across internal split edges, then
+    /// require each wall group to have one loop with two complete chains
+    /// and edges from both caps. Callers check admissible supports before
+    /// this topology test. It does not compute signed volume.
     pub(in crate::topology) fn certify_prism_cap_pair(
         &self,
         faces: &[FaceId],
@@ -705,6 +742,8 @@ impl ArenaModelBuilder {
         Ok(true)
     }
 
+    /// Collect the start vertices in wire traversal order into a set.
+    /// Closure supplies each directed end as the next start.
     pub(in crate::topology) fn wire_vertex_set(
         &self,
         wire: WireId,
@@ -716,6 +755,7 @@ impl ArenaModelBuilder {
             .collect()
     }
 
+    /// Collect distinct vertex IDs from the outer loop and every hole.
     pub(in crate::topology) fn face_boundary_vertex_set(
         &self,
         face: &Face,
@@ -727,6 +767,7 @@ impl ArenaModelBuilder {
         Ok(vertices)
     }
 
+    /// Discard traversal and multiplicity to identify shared wire edges.
     pub(in crate::topology) fn wire_edge_set(
         &self,
         wire: WireId,
@@ -738,6 +779,8 @@ impl ArenaModelBuilder {
             .collect()
     }
 
+    /// Union edge identities on all boundary wires of the supplied faces,
+    /// including edges internal to a coplanar group.
     pub(in crate::topology) fn shell_edge_set(
         &self,
         faces: &[FaceId],
@@ -752,6 +795,8 @@ impl ArenaModelBuilder {
         Ok(edges)
     }
 
+    /// Union vertex identities across shell faces without evaluating
+    /// their locations. A boundaryless shell can have an empty set.
     pub(in crate::topology) fn shell_vertex_set(
         &self,
         shell: ShellId,
@@ -763,6 +808,9 @@ impl ArenaModelBuilder {
         Ok(vertices)
     }
 
+    /// Use the least vertex ID as a deterministic boundary witness for
+    /// Boolean cavity assignment. Require scalar coordinates. Return
+    /// `EmptyShell` when no vertex is available, even on a closed surface.
     pub(crate) fn shell_representative_point(&self, shell: ShellId) -> Result<Point3, BuildError> {
         let vertex = self
             .shell_vertex_set(shell)?
@@ -772,6 +820,12 @@ impl ArenaModelBuilder {
         Ok(self.vertex_ref(vertex)?.represented_point()?.clone())
     }
 
+    /// Use a prism or oriented graph certificate for nonlinear edges
+    /// when available. Otherwise sum directed triangle fans or planar
+    /// wire integrals and compare with zero under strict predicates.
+    /// The fan sign is authoritative for planar polygonal boundaries.
+    /// Admission handles recognized lofts, sweeps and tensor graphs with
+    /// their own orientation proofs before falling back to this routine.
     pub(crate) fn shell_orientation(
         &self,
         shell: ShellId,
@@ -793,26 +847,12 @@ impl ArenaModelBuilder {
         {
             return Ok(orientation);
         }
-        if curved && let Some(graph) = self.certified_tensor_graph_shell(shell)? {
-            let tensors = self
-                .shell_ref(shell)?
-                .faces
-                .iter()
-                .copied()
-                .filter(|face| {
-                    self.surfaces[self.faces[face.index()].surface.index()].kind()
-                        == SurfaceKind::RationalBezier
-                })
-                .collect::<Vec<_>>();
-            // A closed graph shell has its base directed away from the
-            // material, every cap above it, and the graph strictly above it.
-            // Prove the tensor normal too, including the single uncapped
-            // tensor case where graph admission alone relies on orientation.
-            // This establishes positive volume without requiring its integral
-            // or materialized selected vertices.
-            if self.tensor_faces_face_along(&tensors, &graph.top, &graph.direction)? {
-                return Ok(std::cmp::Ordering::Greater);
-            }
+        if curved
+            && self
+                .certified_tensor_graph_shell(shell, Orientation::Forward)?
+                .is_some()
+        {
+            return Ok(std::cmp::Ordering::Greater);
         }
         let mut sum = Real::zero();
         for face_id in &self.shell_ref(shell)?.faces {
@@ -832,10 +872,23 @@ impl ArenaModelBuilder {
                 };
             }
         }
-        decided_model_order(compare_reals(&sum, &Real::zero(), crate::STRICT_PREDICATES))
-            .map_err(Into::into)
+        let order =
+            decided_model_order(compare_reals(&sum, &Real::zero(), crate::STRICT_PREDICATES))?;
+        // Coplanar vertices do not imply collapse of a curved graph.
+        // The builder already checks outward graphs before this fallback.
+        if order.is_eq()
+            && self
+                .certified_tensor_graph_shell(shell, Orientation::Reversed)?
+                .is_some()
+        {
+            return Ok(std::cmp::Ordering::Less);
+        }
+        Ok(order)
     }
 
+    /// Check the complete cavity assignment proposed by Boolean assembly,
+    /// including strict containment and mutual separation. Forward the
+    /// original nesting failure to the caller.
     pub(crate) fn certify_void_shell_nesting(
         &self,
         outer: ShellId,
@@ -844,6 +897,8 @@ impl ArenaModelBuilder {
         self.validate_void_shell_nesting(outer, voids)
     }
 
+    /// Test whether every supporting surface is a native plane. Faces
+    /// may lie on different planes and can have curved boundaries.
     pub(crate) fn shell_is_planar(&self, shell: ShellId) -> Result<bool, BuildError> {
         for face in &self.shell_ref(shell)?.faces {
             if self.surface_ref(self.face_ref(*face)?.surface)?.kind() != SurfaceKind::Plane {

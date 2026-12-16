@@ -5923,6 +5923,33 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#sweep-trims-and-orientation-15-december-2026",
       "limits": "Grouped sweeps require connected rational B\u00e9zier path chains and a common longitudinal wall interval. Moving axes still require positive affine plane progress. General guided sweeps and curved wall area remain outside this proof."
+    },
+    {
+      "id": "tensor-graphs-with-planar-rims",
+      "source_base_revision": "b8c00e338",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Use the tensor graph height and oriented top normals to certify the exterior. Distinguish inward graphs from coincident faces on planar rims. Admit affine spline iso-curves on straight edges and preserve exact boundary coverage after subdivision.",
+      "source": "../src/topology/validation/tensor_graph.rs",
+      "regressions": [
+        "graph_rim_admits_both_straight_edge_representations",
+        "graph_rim_replays_subdivided_lines",
+        "graph_rim_rejects_wrong_parameter_speed",
+        "graph_rim_requires_positive_oriented_height",
+        "graph_rim_replays_reflected_base",
+        "graph_rim_admission_dispatch",
+        "line_on_tensor_requires_affine_speed_across_knot_spans"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#tensor-graphs-with-planar-rims-15-december-2026",
+      "limits": "Requires a certified injective projection and a positive height proof in the profile interior. The interval proof uses complete closed overlaps. The reversed graph check diagnoses a zero fan. Other curved shell families and general nonuniform rational line parameterizations remain outside this proof."
     }
   ],
   "work_packages": [

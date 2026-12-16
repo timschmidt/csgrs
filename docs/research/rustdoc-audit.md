@@ -44980,11 +44980,119 @@ Local evidence branch `rustdoc-hyperbrep-sweep-trims-20261215`
 at `b007064933c7f4182ae1d1fc5c9148e9bfc1eedd` retains 68 files (535,619 bytes).
 Verified digest `48d439837ececea6beed8edf84ec7669491f0479ab874feba5678bb8f07c430b`.
 
+## Tensor graphs with planar rims (15 December 2026)
+
+On `b8c00e338` the two-face solid between `z = 0` and
+`z = 36x(1−x)y(1−y)` on the unit square validated with quadratic
+Bézier edges but failed with `EdgeUseSupportMismatch` on the
+identical four native lines. Each quadratic coordinate advances
+affinely. The corner fan has zero volume, but the positive interior
+height integrates to `36(1/6)² = 1` and reaches `9/4` at the center.
+
+### Admission and replay
+
+Reusing the canonical line check fixed the edge mismatch and exposed
+`DegenerateShellVolume`. Validate graph orientation from positive
+interior height and the signs of all top normals before falling back
+to the polygonal fan. For a zero fan a graph proved with every
+orientation reversed establishes `InwardSolidShell`. A flat pair of
+faces remains degenerate. Only the forward proof admits an exterior.
+
+Splitting a line at `1/3` then preserved live queries but failed
+archive validation. A single edge no longer covered the whole
+base-plane section. Closed overlaps may now tile it in its own
+parameter chart. Require a unique chain of strictly increasing
+intervals from one endpoint to the other, preserving selected
+parameters. Reversed pieces can be reordered. The controls include
+a duplicate span, a gap and an overlap of `10^−60`.
+
+### Source review
+
+- `crates/hyperbrep/src/topology/validation/prism_topology.rs`.
+  Reviewed the complete file, including connected chains, translation
+  direction and magnitude, projected arcs, canonical planes, directed
+  cap loops, lateral incidence, vertex sets and orientation fallback.
+  The two vertex levels used for cavity nesting warrant a separate
+  test of oblique translation. Traced nesting and Boolean assignment
+  in `crates/hyperbrep/src/topology/validation/shell.rs` and
+  `crates/hyperbrep/src/boolean_kernel.rs`. The ordinary straight
+  planar case uses a separate contact test.
+- `crates/hyperbrep/src/topology/validation/prism.rs`. Reviewed all
+  cap searches, chart compatibility, selected source restrictions,
+  profile material, conic integration and oriented displacement.
+  Checked the entry filters in `crates/hyperbrep/src/topology/validation/planar.rs`.
+- `crates/hyperbrep/src/topology/validation/tensor_graph.rs`.
+  Reviewed the full recognizer and its tests. Checked cap and graph
+  normals, projection, zero sections, boundary overlaps, holes and
+  the finite sign witness search. Compared with the pullback and
+  selected height queries in `crates/hyperbrep/src/geometry/tensor_graph.rs`.
+  Traced graph reuse in `crates/hyperbrep/src/topology/builder.rs`
+  and volume and material in `crates/hyperbrep/src/topology/measure.rs`
+  and `crates/hyperbrep/src/topology/query.rs`.
+- `crates/hyperbrep/src/topology/helpers.rs` and
+  `crates/hyperbrep/src/geometry.rs`. Checked directed endpoint
+  equality, constant weights, degree fractions and normalized
+  Greville abscissas in `canonical_line`. Reviewed the exact
+  interval consumer and selected comparisons in
+  `crates/hyperbrep/src/parameter.rs`. Traced chart endpoints and
+  iso-curve restrictions in `crates/hyperbrep/src/topology/validation/image.rs`
+  and `crates/hyperbrep/src/topology/validation/tensor.rs`.
+- `crates/hyperbrep/tests/tensor_graph_solids.rs`. Reviewed fixture
+  construction, base and roof probes, scaled rotation, selected cap
+  and transverse cut helpers, child readers and the new rim suite.
+  `crates/hyperbrep/tests/tensor_image_validation.rs` checks a
+  nonunit NURBS chart at a nonuniform interior knot. A proper trim
+  crossing the knot succeeds. Moving one control or changing one
+  weight retains the same straight image but fails affine agreement.
+  Reviews of larger files are scoped unless explicitly marked complete.
+
+### Checks and limits
+
+The line and quadratic cases each check both orientations, geometry
+and archive equality. Replay after reflection and independent splits
+of all four lines passed. Separate runs checked 112 subdivisions
+across the two boundary representations and both signs, plus 16
+fresh readers. Both caller policies require certified results and
+4,396 or 4,916 strict rational comparisons for the line and quadratic
+fixtures respectively. The [completed comparison](feature-tradeoffs.md#hyperbrep-tensor-graphs-with-planar-rims-15-december-2026)
+uses the quadratic boundary that succeeded on both revisions.
+
+All-feature private Rustdoc JSON found documentation on all 182
+named library items in the five edited topology files and all
+184 under test configuration. Checked individual omission controls
+and `canonical_line` separately. The library inventory rose from
+3,588/4,947 to 3,616/4,949. It excludes derived members, imports,
+unnamed items, impl containers and associated types. Checked eleven
+rendered passages. Compiler expansion checks covered
+all 53 declarations in the graph test target and 18 in the image
+validation target, including 38 integration tests. Checked five
+graph unit tests and seven production proof functions separately.
+
+Release checks passed 414 library tests, 166 integration tests in
+18 targets, five default-feature rim tests, 30 STEP tests across five
+targets and six doctests including two compile-fail cases. An earlier
+run lost its child executable during a concurrent rebuild. Reran
+all 28 graph tests and the entire 18-target suite with stable
+executables. The kernel benchmark completed, including affine cap,
+stitched patch and tensor area workloads. Workspace formatting,
+focused Clippy with warnings denied and public and private all-feature
+and private default Rustdoc passed. Verbose builds reported dependency
+warnings. The owner waived full workflows. These checks do not
+establish arbitrary curved-shell orientation, general rational
+line recognition or repository-wide coverage.
+
+Local evidence branch `rustdoc-hyperbrep-graph-rims-20261215`
+at `9b9362a9595d7856787ebb991c46e48d421324c0` retains 93 files (800,389 bytes).
+Verified digest `3ac2bd53344352d774cc991634e5e273300f3197d80cb46c1c74689ffa60e52f`.
+
 ## Next work
 
 Continue the HyperBREP construction and geometry review. Check
-orientation of other tensor graph shells with straight edges on
-curved supports. Trace exhaustion and cancellation through
+the vertical prism nesting fallback with an oblique translation
+and mixed planar and curved or tensor supports. Test whether it
+proves a constant XY footprint and whether Boolean cavity assignment
+preserves a resource refusal before trying a representative point.
+Trace exhaustion and cancellation through
 `normalize_single_span_nurbs_pcurve` when homogeneous reconstruction
 is undecided, `require_curve_point_at_parameter` when a coincidence
 check leads to inverse location, and `compare_ordered_surface_curve_traces`

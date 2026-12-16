@@ -566,3 +566,52 @@ fn restricted_bilinear_graph_keeps_its_nonplanar_support() {
         .unwrap();
     }
 }
+
+/// A quadratic NURBS with interior knot 3 and domain [2, 6] reproduces
+/// x = u at Greville controls 2, 5/2, 9/2, 6. Displacing an interior
+/// control or changing its weight keeps the endpoints and straight
+/// image but invalidates the affine parameter correspondence.
+#[test]
+fn line_on_tensor_requires_affine_speed_across_knot_spans() {
+    use hypercurve::{LineSeg2, Point2};
+    let line = Curve3::line(
+        p(2.into(), 10.into(), 0.into()),
+        p(6.into(), 10.into(), 0.into()),
+    )
+    .unwrap();
+    for (second, weight, valid) in [(q(5, 2), 1, true), (q(5, 2), 2, false), (q(8, 3), 1, false)] {
+        let xs = [2.into(), second, q(9, 2), 6.into()];
+        let surface = Surface::nurbs(
+            2,
+            1,
+            [10, 12]
+                .map(|y| {
+                    xs.iter()
+                        .map(|x| p(x.clone(), y.into(), 0.into()))
+                        .collect()
+                })
+                .to_vec(),
+            vec![vec![1.into(), weight.into(), 1.into(), 1.into()]; 2],
+            [2, 2, 2, 3, 6, 6, 6].map(Real::from).to_vec(),
+            [10, 10, 12, 12].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        let validate = |start: Real, end: Real| {
+            let at = |t: &Real| Point2::new(Real::from(2) + Real::from(4) * t, 10.into());
+            graph_agreement(
+                &surface,
+                &line,
+                LineSeg2::try_new(at(&start), at(&end)).unwrap().into(),
+                ParameterRange::new(start.clone().into(), end.clone().into()).unwrap(),
+                ParameterCorrespondence::affine(end - &start, start).unwrap(),
+            )
+        };
+        let result = validate(Real::zero(), Real::one());
+        if valid {
+            result.unwrap();
+            validate(q(1, 8), q(7, 8)).unwrap();
+        } else {
+            assert_eq!(result, Err(BuildError::EdgeUseSupportMismatch));
+        }
+    }
+}

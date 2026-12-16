@@ -775,6 +775,13 @@ impl Curve3 {
         }
     }
 
+    /// Recover the line in a unit chart when a native line or a
+    /// constant-weight spline advances affinely between its endpoints.
+    /// Compare every Bézier control at its degree fraction or every
+    /// NURBS control at its normalized Greville abscissa. This test can
+    /// decline other representations of the same straight image. A
+    /// collapsed affine net fails line construction and unresolved
+    /// scalar comparisons propagate.
     pub(crate) fn canonical_line(&self) -> GeometryResult<Option<Self>> {
         match &self.data.geometry {
             CurveGeometry3::Line(_) => Ok(Some(self.clone())),

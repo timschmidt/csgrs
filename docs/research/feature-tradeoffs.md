@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP tensor graphs with planar rims (15 December 2026)
+
+Keep the [graph orientation proof](../../crates/hyperbrep/src/topology/validation/tensor_graph.rs)
+for [straight and spline rims](rustdoc-audit.md#tensor-graphs-with-planar-rims-15-december-2026).
+The graph certificate now checks every top normal. Reuse that result
+for exterior admission, avoiding a second reconstruction.
+
+The Linux x86-64 release comparison used the quadratic Bézier rim
+supported on both revisions. Each sample built the graph, serialized
+it, revalidated it, compared bytes and checked volume and three
+centerline queries on both models. Four alternating process pairs
+per caller policy gave 60 warm samples per revision with allocation
+counters enabled. Both produced the same certified 18,444-byte archive.
+
+| Policy | Parent median ms | Current median ms | Current range ms |
+| --- | ---: | ---: | ---: |
+| `STRICT` | 28.617 | 19.786 | 19.680–21.559 |
+| `APPROXIMATE_512` | 28.613 | 19.717 | 19.554–19.931 |
+
+Recorded dispatches fell from 348,328 to 237,410 and warm allocation
+calls from 116,488 to 81,092. Peak live requested bytes fell from
+327,959 to 327,487. Maximum process RSS rose from 16,932 to 17,076
+KiB. The development executable grew 33,080 bytes including 22,080
+bytes of text. Concurrent builds limit timing and RSS comparisons.
+These observations cover one replay workload. Shipped size remains
+unmeasured. Revisit repeated comparisons on highly fragmented rims.
+
 ### HyperBREP sweep trims and orientation (15 December 2026)
 
 Keep the [connector restrictions](../../crates/hyperbrep/src/topology/validation/sweep.rs)
