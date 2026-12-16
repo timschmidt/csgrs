@@ -345,6 +345,9 @@ fn vanishes(
 /// Classify the original residual G along the source. Crossing a component
 /// of its zero set proves a simple contact only where ∇G is nonzero.
 /// An isolated zero on the chart boundary can also have nonzero gradient.
+/// At a smooth vertical event use the regular implicit tangent if the
+/// retained graph derivative is unsupported. Singular events without a
+/// certified tangent stay blocked. Other failures propagate unchanged.
 fn contact_kind(
     source: &Curve2,
     visit: &hypercurve::CurveParameter2,
@@ -354,15 +357,28 @@ fn contact_kind(
     transverse: bool,
 ) -> GeometryResult<CurveSurfaceContactKind> {
     let [gu, gv] = gradient;
-    if vanishes(gu, point)? && vanishes(gv, point)? {
-        // The chain rule requires a finite source velocity. A singular chart
-        // can have an unbounded derivative even when both partials vanish.
-        source.derivatives_at_side(visit, 1, hypercurve::CurveParameterSide2::Left)?;
-        return Ok(CurveSurfaceContactKind::Repeated);
-    }
+    let gu_zero = vanishes(gu, point)?;
     let original = source
         .source_restriction()
         .map_or(source, |(original, _, _)| original);
+    if gu_zero && vanishes(gv, point)? {
+        // The chain rule needs a finite velocity in a regular local chart.
+        // At a smooth vertical event the slab coordinate can fail this
+        // requirement even though the implicit branch has a regular tangent.
+        match source.derivatives_at_side(visit, 1, hypercurve::CurveParameterSide2::Left) {
+            Ok(_) => {}
+            Err(hypercurve::ExactCurveError::Blocked(blocker))
+                if blocker.reason() == hypercurve::UncertaintyReason::Unsupported =>
+            {
+                original
+                    .polynomial_branch()
+                    .ok_or(hypercurve::ExactCurveError::Blocked(blocker))?
+                    .tangent_direction_at(visit)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        return Ok(CurveSurfaceContactKind::Repeated);
+    }
     if transverse
         && !matches!(
             original.family(),
@@ -375,14 +391,37 @@ fn contact_kind(
         // Differentiate G(c(t)) in the original source chart, including any
         // rational image or transform retained by c. The differential owner
         // checks the fiber and its graph denominator before division.
-        let residual = original.rational_image(&hypercurve::RationalMap2::new(
-            [equation.clone(), BivariatePolynomial::new(vec![])],
-            BivariatePolynomial::new(vec![vec![Real::one()]]),
-        ))?;
-        let derivative = residual.derivatives_at(visit, 1)?;
-        return Ok(super::curve_plane::classify_derivative(
-            derivative[0].coordinate_sign(hypercurve::Axis2::X)?,
-        ));
+        let image = |second| {
+            original.rational_image(&hypercurve::RationalMap2::new(
+                [equation.clone(), second],
+                BivariatePolynomial::new(vec![vec![Real::one()]]),
+            ))
+        };
+        let residual = image(BivariatePolynomial::new(vec![]))?;
+        let sign = match residual.derivatives_at(visit, 1) {
+            Ok(derivatives) => derivatives[0].coordinate_sign(hypercurve::Axis2::X)?,
+            Err(hypercurve::ExactCurveError::Blocked(blocker))
+                if blocker.reason() == hypercurve::UncertaintyReason::Unsupported =>
+            {
+                // A vertical graph event can be smooth in another chart.
+                // Pair G with u when Gu vanishes (so Gv is nonzero), or v
+                // otherwise. The resulting Jacobian is invertible here,
+                // preserving a regular tangent even at a repeated contact.
+                let complement = if gu_zero {
+                    BivariatePolynomial::new(vec![vec![], vec![Real::one()]])
+                } else {
+                    BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()]])
+                };
+                let chart = image(complement)?;
+                chart
+                    .polynomial_branch()
+                    .ok_or(hypercurve::ExactCurveError::Blocked(blocker))?
+                    .tangent_direction_at(visit)?
+                    .coordinate_sign(hypercurve::Axis2::X)?
+            }
+            Err(error) => return Err(error.into()),
+        };
+        return Ok(super::curve_plane::classify_derivative(sign));
     }
     // A knot may have two incident velocities. A single stationary side is
     // sufficient for a repeated contact even if the other side crosses.

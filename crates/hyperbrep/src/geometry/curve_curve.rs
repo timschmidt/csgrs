@@ -60,7 +60,10 @@ impl Curve3 {
     /// curves (in either order), return isolated contacts with exact parameters
     /// on both curves. Collinear line segments can also return an overlap.
     /// Coplanar rational curves and planar images use their common plane
-    /// when both parameter charts can be lifted. Open overlaps and collapsed
+    /// when both parameter charts can be lifted. Changing frames on a planar
+    /// image requires a certified planar similarity. A solver refusal while
+    /// transforming the source retains its [planar cause](GeometryError::PlanarCurve).
+    /// Open overlaps and collapsed
     /// parameter components in that route return an unsupported result. A
     /// line crossing a planar image’s plane is located on the image.
     /// Lines against circular or elliptic arcs solve one exact quadratic
@@ -504,7 +507,9 @@ fn plane_frame(curve: &Curve3) -> GeometryResult<Option<(Point3, Vector3, Vector
 }
 
 /// The curve's exact image in the frame's plane, or `None` when it does not
-/// lie in that plane or has no admitted planar view.
+/// lie in that plane or has no admitted planar view. An alternative spatial
+/// proof can bypass an ordinary planar blocker. Invalid source data and
+/// exhausted solver work propagate before another proof can run.
 fn planar_view(
     curve: &Curve3,
     (origin, u, v): &(Point3, Vector3, Vector3),
@@ -553,10 +558,10 @@ fn planar_view(
         }
         let materialized = match image.materialize_plane_projection(origin, u, v) {
             Ok(materialized) => materialized,
-            // Frames related by a non-similarity have no exact source image.
-            Err(GeometryError::PlanarCurve(_) | GeometryError::UnsupportedIntersection) => {
+            Err(error @ GeometryError::PlanarCurve(_)) if error.allows_alternative_proof() => {
                 return Ok(None);
             }
+            Err(GeometryError::UnsupportedIntersection) => return Ok(None),
             Err(error) => return Err(error),
         };
         let Some((scale, offset)) = materialized

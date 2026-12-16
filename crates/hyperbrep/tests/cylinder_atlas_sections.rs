@@ -496,3 +496,71 @@ fn distant_sphere_tangency_keeps_its_seam_point() {
         );
     }
 }
+
+/// Each event belongs to two closed arcs. Check its two visits under
+/// each traversal by evaluating the reported parameter on each retained piece.
+fn check_turns(all: &[SurfaceIntersectionCurve], plane: &Surface, expected: [Point3; 2]) {
+    for reverse in [false, true] {
+        let mut visits = [0; 2];
+        for piece in all {
+            let curve = if reverse {
+                piece.curve().reversed().unwrap()
+            } else {
+                piece.curve().clone()
+            };
+            match plane.intersect_curve(&curve).unwrap() {
+                CurveSurfaceIntersection::None => {}
+                CurveSurfaceIntersection::Points(points) => {
+                    assert_eq!(points.len(), 1);
+                    let point = &points[0];
+                    assert_eq!(point.kind, CurveSurfaceContactKind::Repeated);
+                    assert!(
+                        point
+                            .point
+                            .coincides_with(&curve.point_at(&point.parameter).unwrap())
+                            .unwrap()
+                    );
+                    let index = expected
+                        .iter()
+                        .position(|p| point.point.coincides_with(&p.clone().into()).unwrap())
+                        .expect("one of the exact turning points");
+                    visits[index] += 1;
+                }
+                other => panic!("isolated contacts required, found {other:?}"),
+            }
+        }
+        assert_eq!(visits, [2, 2]);
+    }
+}
+
+/// On both loops z² = 1 + x². At x = 0 the cylinder normals are
+/// independent and the common tangent points along x. The graph over
+/// height turns there. A horizontal cut has a double zero in local x.
+#[test]
+fn horizontal_cuts_touch_the_cylinder_loops_at_vertical_graph_events() {
+    let all = pieces(
+        z_cylinder(1.into())
+            .intersect_surface(&x_cylinder(root(2)))
+            .unwrap(),
+    );
+    for z in [-1, 1] {
+        let plane = Surface::plane(pi(0, 0, z), Vector3::x(), Vector3::y()).unwrap();
+        check_turns(&all, &plane, [pi(0, -1, z), pi(0, 1, z)]);
+    }
+}
+
+/// At y = ±1 the plane is tangent to the unit cylinder. The residual
+/// has zero gradient in its chart. Along the loops 1 − y² = x² and
+/// the two events have z = ±1.
+#[test]
+fn cylinder_tangent_planes_keep_repeated_contacts_at_graph_turns() {
+    let all = pieces(
+        z_cylinder(1.into())
+            .intersect_surface(&x_cylinder(root(2)))
+            .unwrap(),
+    );
+    for y in [-1, 1] {
+        let plane = Surface::plane(pi(0, y, 0), Vector3::z(), Vector3::x()).unwrap();
+        check_turns(&all, &plane, [pi(0, y, -1), pi(0, y, 1)]);
+    }
+}

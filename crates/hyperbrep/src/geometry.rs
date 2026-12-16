@@ -407,107 +407,236 @@ impl Pcurve {
     }
 }
 
-/// Immutable exact spatial curve.
+/// Immutable spatial curve on a closed parameter interval.
+///
+/// Cloning shares the definition and cached bounds and projections. The
+/// [family](Self::kind) determines which exact operations apply. A planar
+/// or tensor image can retain selected endpoints without scalar coordinates.
+/// Use [point evaluation](Self::point_at) to keep that source evidence.
 #[derive(Clone, Debug)]
 pub struct Curve3 {
+    /// Shared definition, domain and lazily initialized caches.
     data: Arc<Curve3Data>,
+    /// Witness shared by restrictions that preserve the original parameter map.
     parameterization_identity: Arc<()>,
 }
 
+/// Definition shared by curve handles. Reconstructed geometry starts with fresh caches.
 #[derive(Debug)]
 struct Curve3Data {
+    /// Validated native support or retained construction.
     geometry: CurveGeometry3,
+    /// Closed spatial chart, which may differ from the source chart.
     domain: ParameterRange,
+    /// Conservative spatial enclosure initialized on the first successful bound.
     bounds: OnceLock<Aabb>,
+    /// Lazy xy and xz projections for selected coordinate comparisons.
     projections: OnceLock<Box<point::CurveProjections3>>,
 }
 
+/// Spatial evaluator and the source data needed to lift exact queries into its chart.
 #[derive(Debug)]
 enum CurveGeometry3 {
-    AffineImage(Box<AffineCurve3>),
-    Rotation(Box<RotationCurve3>),
-    Translation(Box<TranslationCurve3>),
-    PlanarImage(Box<PlanarCurve3>),
-    TensorImage(Box<TensorCurve3>),
-    Line(Line3),
-    RationalBezier(RationalBezier3),
-    Nurbs(NurbsCurve3),
-    CircleArc(EllipseArc3),
-    EllipseArc(EllipseArc3),
+    /// Invertible affine image on the unchanged source interval.
+    AffineImage(
+        /// Spatial source and the composed affine matrix.
+        Box<AffineCurve3>,
+    ),
+    /// Orbit of a retained point through a signed angle.
+    Rotation(
+        /// Point, oriented axis, domain and angular map.
+        Box<RotationCurve3>,
+    ),
+    /// Straight sweep retaining a point construction.
+    Translation(
+        /// Origin with its source evidence and the unit-interval displacement.
+        Box<TranslationCurve3>,
+    ),
+    /// Affine lift of a planar source, including its retained trims.
+    PlanarImage(
+        /// Planar curve, injective frame and parameter map.
+        Box<PlanarCurve3>,
+    ),
+    /// Surface image of a curve in a bounded UV chart.
+    TensorImage(
+        /// Patch, UV source and signed parameter map.
+        Box<TensorCurve3>,
+    ),
+    /// Segment with represented endpoints and unit domain.
+    Line(
+        /// Endpoints in traversal order.
+        Line3,
+    ),
+    /// Positive-weight Bernstein span in the unit chart.
+    RationalBezier(
+        /// Affine controls and their homogeneous weights.
+        RationalBezier3,
+    ),
+    /// Clamped rational spline evaluated in the original knot chart.
+    Nurbs(
+        /// Degree, control net and clamped knot vector.
+        NurbsCurve3,
+    ),
+    /// Circular specialization with equal radii.
+    CircleArc(
+        /// Common conic frame, phase and traversal.
+        EllipseArc3,
+    ),
+    /// Elliptic support with two independently supplied radii.
+    EllipseArc(
+        /// Center, scaled axes, phase and sign of angular progression.
+        EllipseArc3,
+    ),
 }
 
+/// Owned spatial definition for reconstruction and native interchange.
+/// Derived bounds, coordinate projections and allocation identities stay local.
 #[derive(Clone, Debug)]
 pub(crate) enum Curve3ExactData {
-    AffineImage(Box<AffineCurve3>),
-    Rotation(Box<RotationCurve3>),
-    Translation(Box<TranslationCurve3>),
-    PlanarImage(Box<PlanarCurve3>),
-    TensorImage(Box<TensorCurve3>),
-    Line(Box<Line3ExactData>),
+    /// Invertible affine image on the unchanged source interval.
+    AffineImage(
+        /// Spatial source and the composed affine matrix.
+        Box<AffineCurve3>,
+    ),
+    /// Orbit of a retained point through a signed angle.
+    Rotation(
+        /// Point, oriented axis, domain and angular map.
+        Box<RotationCurve3>,
+    ),
+    /// Straight sweep retaining a point construction.
+    Translation(
+        /// Origin with its source evidence and the unit-interval displacement.
+        Box<TranslationCurve3>,
+    ),
+    /// Affine lift of a planar source, including its retained trims.
+    PlanarImage(
+        /// Planar curve, injective frame and parameter map.
+        Box<PlanarCurve3>,
+    ),
+    /// Surface image of a curve in a bounded UV chart.
+    TensorImage(
+        /// Patch, UV source and signed parameter map.
+        Box<TensorCurve3>,
+    ),
+    /// Segment with represented endpoints and unit domain.
+    Line(
+        /// Endpoints in traversal order.
+        Box<Line3ExactData>,
+    ),
+    /// Positive-weight Bernstein span in the unit chart.
     RationalBezier {
+        /// Affine controls in basis order.
         control_points: Vec<Point3>,
+        /// One strictly positive weight per affine control.
         weights: Vec<Real>,
     },
+    /// Clamped rational spline evaluated in the original knot chart.
     Nurbs {
+        /// Positive basis degree, strictly below the control count.
         degree: usize,
+        /// Affine controls in basis order.
         control_points: Vec<Point3>,
+        /// One strictly positive weight per affine control.
         weights: Vec<Real>,
+        /// Nondecreasing knots including both clamped endpoint runs.
         knots: Vec<Real>,
     },
-    EllipseArc(Box<EllipseArcExactData>),
+    /// Angular chart for either native conic family.
+    EllipseArc(
+        /// The circle tag requires certified equal radii on reconstruction.
+        Box<EllipseArcExactData>,
+    ),
 }
 
+/// Segment definition checked for coincident endpoints on reconstruction.
 #[derive(Clone, Debug)]
 pub(crate) struct Line3ExactData {
+    /// Position at parameter zero.
     pub(crate) start: Point3,
+    /// Position at parameter one.
     pub(crate) end: Point3,
 }
 
+/// Finite conic chart with independent parameter bounds and phase.
+/// The angle is `angle_at_start + direction * (t - domain_start)`.
 #[derive(Clone, Debug)]
 pub(crate) struct EllipseArcExactData {
+    /// Whether to reconstitute the circular specialization.
     pub(crate) circle: bool,
+    /// Center of the supporting conic.
     pub(crate) center: Point3,
+    /// Unit direction of the cosine term.
     pub(crate) x: Vector3,
+    /// Perpendicular unit direction of the sine term.
     pub(crate) y: Vector3,
+    /// Positive semiaxis length in the cosine direction.
     pub(crate) x_radius: Real,
+    /// Positive semiaxis length in the sine direction.
     pub(crate) y_radius: Real,
+    /// Lower parameter bound, independent of the initial phase.
     pub(crate) domain_start: Real,
+    /// Upper bound, strictly later by at most one turn.
     pub(crate) domain_end: Real,
+    /// Phase in radians at the lower parameter bound.
     pub(crate) angle_at_start: Real,
+    /// Angular change per parameter unit, either +1 or −1.
     pub(crate) direction: i8,
 }
 
+/// Two distinct represented points with affine interpolation on the unit interval.
 #[derive(Debug)]
 struct Line3 {
+    /// Position at parameter zero.
     start: Point3,
+    /// Position at parameter one.
     end: Point3,
 }
 
+/// Finite rational span with positive denominator on its complete unit interval.
 #[derive(Debug)]
 struct RationalBezier3 {
+    /// Affine Bernstein controls in increasing index order.
     control_points: Vec<Point3>,
+    /// Positive weights sharing the control indices.
     weights: Vec<Real>,
+    /// Common control value on each axis where strict equality was proved.
     constant_coordinates: [Option<Real>; 3],
+    /// Weighted spatial controls and denominators shared across evaluations and splits.
     homogeneous_controls: OnceLock<Vec<HomogeneousPoint3>>,
 }
 
+/// Clamped spline whose interior knot multiplicities do not exceed its degree.
 #[derive(Debug)]
 struct NurbsCurve3 {
+    /// Degree of the local polynomial basis before projection.
     degree: usize,
+    /// Affine control polygon in spline basis order.
     control_points: Vec<Point3>,
+    /// Positive weight of each control.
     weights: Vec<Real>,
+    /// Nondecreasing knot sequence including endpoint multiplicities.
     knots: Vec<Real>,
+    /// Weighted spatial controls and denominators shared across evaluations and splits.
     homogeneous_controls: OnceLock<Vec<HomogeneousPoint3>>,
 }
 
+/// Orthonormal conic frame evaluated with signed unit angular speed.
+/// The enclosing curve supplies the finite parameter domain.
 #[derive(Clone, Debug)]
 struct EllipseArc3 {
+    /// Center of the supporting conic.
     center: Point3,
+    /// Unit direction of the cosine term.
     x: Vector3,
+    /// Perpendicular unit direction of the sine term.
     y: Vector3,
+    /// Positive semiaxis length in the cosine direction.
     x_radius: Real,
+    /// Positive semiaxis length in the sine direction.
     y_radius: Real,
+    /// Phase in radians at the lower parameter bound.
     angle_at_start: Real,
+    /// Angular change per parameter unit, either +1 or −1.
     direction: i8,
 }
 
@@ -535,15 +664,20 @@ type HomogeneousNurbsSplit = (
 );
 
 impl Curve3 {
+    /// Recognize handles to one definition. Independent but equal curves can return false.
     pub(crate) fn shares_identity(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
 
+    /// Key the live definition in a local source table. The address can be reused
+    /// after the last handle drops and has no meaning in a saved model.
     pub(crate) fn identity_address(&self) -> usize {
         Arc::as_ptr(&self.data) as usize
     }
 
-    /// Constructs a finite exact line segment.
+    /// Construct a segment from parameter zero to one. Equal endpoints
+    /// fail with [`GeometryError::DegenerateLine`]. An unresolved strict
+    /// comparison preserves the predicate stage.
     pub fn line(start: Point3, end: Point3) -> GeometryResult<Self> {
         crate::context::strict(|| {
             // Line restrictions repeatedly consume these exact coordinates.
@@ -574,7 +708,10 @@ impl Curve3 {
         })
     }
 
-    /// Constructs an exact circular arc parameterized directly by angle.
+    /// Construct a positive-radius circle arc on an increasing radian interval
+    /// of at most one turn. The unit axes must be perpendicular. Angle zero
+    /// lies along `x` and positive angles turn toward `y`. A full turn keeps
+    /// both endpoint parameters even though their images coincide.
     pub fn circle_arc(
         center: Point3,
         x: Vector3,
@@ -602,7 +739,10 @@ impl Curve3 {
         })
     }
 
-    /// Constructs an exact elliptic arc parameterized directly by angle.
+    /// Construct an elliptic arc with two positive radii and perpendicular
+    /// unit axes. The increasing angle interval spans at most one turn and
+    /// uses radians. Equal radii retain the ellipse tag. Use [`Self::circle_arc`]
+    /// to request the circular specialization.
     pub fn ellipse_arc(
         center: Point3,
         x: Vector3,
@@ -632,7 +772,10 @@ impl Curve3 {
         })
     }
 
-    /// Constructs an arbitrary-degree rational Bézier curve over `[0, 1]`.
+    /// Construct a rational Bézier curve on `[0, 1]` from at least two
+    /// affine controls and one strictly positive weight per control.
+    /// The weight test certifies a nonzero denominator throughout the chart.
+    /// This constructor permits repeated controls and stationary parameters.
     pub fn rational_bezier(
         control_points: Vec<Point3>,
         weights: Vec<Real>,
@@ -653,7 +796,12 @@ impl Curve3 {
         })
     }
 
-    /// Constructs a finite, non-periodic exact NURBS curve.
+    /// Construct a clamped nonperiodic NURBS with a positive degree smaller
+    /// than the control count and one strictly positive weight per control.
+    /// Supply `control_count + degree + 1` nondecreasing knots, with distinct
+    /// ends repeated exactly `degree + 1` times and interior multiplicities
+    /// at most `degree`. The active knot interval is the public domain.
+    /// Undecided ordering and weight comparisons propagate.
     pub fn nurbs(
         degree: usize,
         control_points: Vec<Point3>,
@@ -697,6 +845,7 @@ impl Curve3 {
         })
     }
 
+    /// Install a validated evaluator and matching chart with fresh cache and identity storage.
     fn from_parts(geometry: CurveGeometry3, domain: impl Into<ParameterRange>) -> Self {
         Self {
             data: Arc::new(Curve3Data {
@@ -709,11 +858,13 @@ impl Curve3 {
         }
     }
 
+    /// Carry the source chart witness after a restriction proved to preserve parameter values.
     fn retaining_parameterization_of(mut self, source: &Self) -> Self {
         self.parameterization_identity = source.parameterization_identity.clone();
         self
     }
 
+    /// Check for a shared parameter map witness. The retained intervals may differ.
     pub(crate) fn shares_parameterization(&self, other: &Self) -> bool {
         Arc::ptr_eq(
             &self.parameterization_identity,
@@ -721,6 +872,9 @@ impl Curve3 {
         )
     }
 
+    /// Recognize a common parameter map by shared evidence or strict equality of
+    /// native conic frames, radii, signed speeds and phase intercepts. Unproved
+    /// equality declines this shortcut. Compare domains separately.
     pub(crate) fn has_certified_same_parameterization(&self, other: &Self) -> bool {
         if self.shares_parameterization(other) {
             return true;
@@ -881,6 +1035,8 @@ impl Curve3 {
         &self.data.domain
     }
 
+    /// Return the constant in `t ↦ pivot − t`. Represented intervals reflect
+    /// about their midpoint. Selected charts reverse by negating the parameter.
     pub(crate) fn reversal_pivot(&self) -> Real {
         self.domain()
             .try_real_endpoints()
@@ -1298,6 +1454,7 @@ impl Curve3 {
         })
     }
 
+    /// Borrow endpoints only for native lines. Other straight images can have different charts.
     pub(crate) fn line_endpoints(&self) -> Option<(&Point3, &Point3)> {
         match &self.data.geometry {
             CurveGeometry3::Line(line) => Some((&line.start, &line.end)),
@@ -1357,6 +1514,8 @@ impl Curve3 {
         }
     }
 
+    /// Copy the curve definition, retaining source handles and omitting derived caches.
+    /// Conics record the domain separately from phase so reversed trims replay exactly.
     pub(crate) fn exact_data(&self) -> Curve3ExactData {
         match &self.data.geometry {
             CurveGeometry3::AffineImage(image) => Curve3ExactData::AffineImage(image.clone()),
@@ -1405,6 +1564,8 @@ impl Curve3 {
         }
     }
 
+    /// Rebuild through the family constructors. Conic replay also requires signed
+    /// unit angular speed and equal radii when the circular tag is set.
     pub(crate) fn from_exact_data(data: Curve3ExactData) -> GeometryResult<Self> {
         match data {
             Curve3ExactData::AffineImage(image) => {
@@ -2257,7 +2418,9 @@ impl CurveSurfaceComponents {
 ///
 /// For isolated equation roots this distinguishes a simple zero from a repeated
 /// zero of the supporting equation; it does not report an exact integer
-/// multiplicity. At a spline joint, `Simple` requires simple zeros on every incident span, while `Repeated`
+/// multiplicity. At a smooth vertical event of an implicit graph the
+/// derivative can use a regular local coordinate even when the graph
+/// parameter itself has no finite velocity. At a spline joint, `Simple` requires simple zeros on every incident span, while `Repeated`
 /// records a repeated zero on at least one incident span. Neither establishes
 /// smoothness or the global crossing direction at a nonsmooth joint.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -4923,6 +5086,14 @@ impl Surface {
 
     /// Intersects this surface with a finite spatial curve.
     ///
+    /// Planes admit lines, elliptic and circular arcs, rational Bézier and
+    /// NURBS curves, and supported planar images. A sphere accepts circular
+    /// arcs in any plane. On cylinders and cones the circle plane must be
+    /// perpendicular to the axis. Ring tori also admit meridian planes with
+    /// the circle center off the axis. At either extreme torus height every
+    /// isolated contact of a horizontal circle is a repeated root, including
+    /// both parameter visits when the contact lies on a full-turn seam.
+    ///
     /// Lines, positive-weight rational Bézier curves and NURBS against
     /// spheres, cylinders, cones and ring tori return the complete contact set
     /// of the exact homogenized carrier equation; roots without a scalar view
@@ -5431,6 +5602,8 @@ impl Surface {
     }
 }
 
+/// Substitute the two scaled ellipse axes and center into the plane equation.
+/// The normal need not have unit length.
 fn intersect_ellipse_arc_plane(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5449,6 +5622,7 @@ fn intersect_ellipse_arc_plane(
     )
 }
 
+/// Intersect a spatial circle with the sphere's squared-distance equation.
 fn intersect_circle_arc_sphere(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5457,6 +5631,8 @@ fn intersect_circle_arc_sphere(
     intersect_circle_arc_center_radius(curve, arc, &sphere.center, &sphere.radius)
 }
 
+/// Expand squared distance from the target center. The unit orthogonal
+/// circle axes make the quadratic trigonometric terms sum to the radius squared.
 fn intersect_circle_arc_center_radius(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5477,6 +5653,8 @@ fn intersect_circle_arc_center_radius(
     )
 }
 
+/// Reduce a circle normal to the cylinder axis to a constant radial distance.
+/// Other circle planes have no reduction here.
 fn intersect_transverse_circle_arc_cylinder(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5500,6 +5678,8 @@ fn intersect_transverse_circle_arc_cylinder(
     )
 }
 
+/// Require a constant-height arc and exclude the lower nappe before solving
+/// for the radius of the cone section. At the apex that radius is zero.
 fn intersect_transverse_circle_arc_cone(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5528,6 +5708,10 @@ fn intersect_transverse_circle_arc_cone(
     intersect_transverse_circle_arc_radius(curve, arc, &cone.apex, &cone.frame.z, &cone_radius)
 }
 
+/// Intersect a constant-height circle with the radial sections of a ring torus.
+/// Merge equal parameters while preserving the multiplicity class of the
+/// torus equation and the two distinct visits at a closed chart seam.
+/// A tilted circle must instead qualify for the meridian reduction.
 fn intersect_transverse_circle_arc_torus(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5558,12 +5742,12 @@ fn intersect_transverse_circle_arc_torus(
         .sqrt()
         .map_err(GeometryError::Numeric)?;
     let mut radii = vec![&torus.major_radius + &radial_delta];
-    if decided_order(compare_reals(
+    let repeated_section = decided_order(compare_reals(
         &radial_delta,
         &Real::zero(),
         crate::STRICT_PREDICATES,
-    ))? != Ordering::Equal
-    {
+    ))? == Ordering::Equal;
+    if !repeated_section {
         radii.push(&torus.major_radius - radial_delta);
     }
     let mut combined = Vec::<CurveSurfacePoint>::new();
@@ -5577,7 +5761,12 @@ fn intersect_transverse_circle_arc_torus(
         )? {
             CurveSurfaceIntersection::None => {}
             CurveSurfaceIntersection::Points(points) => {
-                for point in points {
+                for mut point in points {
+                    // At h² = r² the torus equation is (ρ² − R²)².
+                    // Solving the single radial factor loses the outer square.
+                    if repeated_section {
+                        point.kind = CurveSurfaceContactKind::Repeated;
+                    }
                     let mut duplicate = false;
                     for existing in &combined {
                         if existing.parameter.compare(&point.parameter)? == Ordering::Equal {
@@ -5617,6 +5806,9 @@ fn intersect_transverse_circle_arc_torus(
     }
 }
 
+/// In a plane through the axis the torus cuts two disjoint minor circles.
+/// Locate their centers along the radial direction of the arc center.
+/// An on-axis center or a plane missing the axis declines this route.
 fn intersect_axial_circle_arc_torus(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5712,6 +5904,9 @@ fn intersect_axial_circle_arc_torus(
     }
 }
 
+/// Subtract the axial component of the center offset. For a transverse
+/// circle, both arc axes are already radial, so squared radial distance
+/// minus the target radius squared is linear in cosine and sine.
 fn intersect_transverse_circle_arc_radius(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5735,6 +5930,10 @@ fn intersect_transverse_circle_arc_radius(
     )
 }
 
+/// Solve `a cos θ + b sin θ + c = 0` on the finite arc chart.
+/// A constant equation gives containment or no contact. Otherwise compare
+/// `c²` with `a² + b²` to distinguish no root, a repeated root or two
+/// simple roots per period. Return every admitted lift in parameter order.
 fn intersect_ellipse_arc_scalar_equation(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -5830,6 +6029,9 @@ fn intersect_ellipse_arc_scalar_equation(
     }
 }
 
+/// Map a phase through the signed unit-speed chart and retain every lift.
+/// If direct lifting cannot settle a boundary, exact equality of both
+/// trigonometric coordinates can recover the endpoint and its seam mate.
 fn ellipse_arc_parameters_at_angle(
     curve: &Curve3,
     arc: &EllipseArc3,
@@ -8817,6 +9019,8 @@ fn intersect_plane_cone(
 /// A transverse section uses the cone's own meridian parameter and radial
 /// image. Share this representation between curve and surface intersections,
 /// so their witnesses compose with the authored cone pcurves.
+/// Convert signed axial height to slant distance and section radius.
+/// The caller selects the allowed nappe and the semi-angle has positive cosine.
 fn cone_section_parameters(
     cone: &ConeSurface,
     axial_height: &Real,
@@ -10261,12 +10465,22 @@ fn intersect_spheres(
     }
 }
 
+/// Real solution set of a scalar equation of degree at most two before domain clipping.
 enum QuadraticRoots {
+    /// The constant is nonzero or the discriminant is negative.
     None,
+    /// All three coefficients vanish.
     All,
-    Isolated(Vec<(Real, CurveSurfaceContactKind)>),
+    /// One or two distinct real roots before clipping to the curve chart.
+    Isolated(
+        /// Parameters in formula order with the derivative class of each zero.
+        Vec<(Real, CurveSurfaceContactKind)>,
+    ),
 }
 
+/// Solve `a t² + b t + c = 0`, including linear and constant cases.
+/// For a positive discriminant the minus radical comes first, so a negative
+/// leading coefficient reverses numerical order. Undecided signs propagate.
 fn quadratic_roots(a: Real, b: Real, c: Real) -> GeometryResult<QuadraticRoots> {
     if decided_order(compare_reals(&a, &Real::zero(), crate::STRICT_PREDICATES))? == Ordering::Equal
     {
@@ -10314,6 +10528,9 @@ fn quadratic_roots(a: Real, b: Real, c: Real) -> GeometryResult<QuadraticRoots> 
     }
 }
 
+/// Substitute the unit-chart line into the two-nappe quadratic, then require
+/// nonnegative axial height. Clip a coincident generator at the apex and
+/// report an isolated apex left by clipping as a boundary contact.
 fn intersect_line_cone(
     curve: &Curve3,
     start: &Point3,
@@ -10390,6 +10607,9 @@ fn intersect_line_cone(
     }
 }
 
+/// Solve `|offset + t direction|² = radius²` for the finite line.
+/// For a cylinder the supplied vectors are radial projections and a zero
+/// projected direction can give containment along an entire generator.
 fn quadratic_line_intersection(
     curve: &Curve3,
     offset: &Vector3,
@@ -10406,6 +10626,9 @@ fn quadratic_line_intersection(
     }
 }
 
+/// Keep candidates in the closed curve domain in supplied order and evaluate
+/// their spatial images. A low-degree plane pullback also uses this for
+/// rational Bézier curves. Membership and evaluation failures propagate.
 fn isolated_line_parameters(
     curve: &Curve3,
     parameters: impl IntoIterator<Item = (Real, CurveSurfaceContactKind)>,
@@ -10427,6 +10650,8 @@ fn isolated_line_parameters(
     }
 }
 
+/// Require at least two affine controls and exactly one weight per control.
+/// The constructor checks weight signs separately.
 fn validate_control_net(control_points: &[Point3], weights: &[Real]) -> GeometryResult<()> {
     if control_points.len() < 2 {
         return Err(GeometryError::TooFewControlPoints);
@@ -10437,6 +10662,9 @@ fn validate_control_net(control_points: &[Point3], weights: &[Real]) -> Geometry
     Ok(())
 }
 
+/// Raise every interior knot to degree multiplicity by homogeneous insertion.
+/// Return one positive-weight unit Bézier per nonempty span together with its
+/// original knot interval. The clamped input shares one control at each join.
 fn decompose_nurbs_into_bezier_segments(
     nurbs: &NurbsCurve3,
 ) -> GeometryResult<Vec<(Curve3, ParameterDomain)>> {
@@ -10503,6 +10731,9 @@ fn control_coordinate(point: &Point3, axis: usize) -> &Real {
     }
 }
 
+/// Record a coordinate only when every control agrees strictly with the first.
+/// Positive weights preserve this value. An undecided comparison leaves the
+/// axis for normal rational evaluation.
 fn certified_constant_coordinates(control_points: &[Point3]) -> [Option<Real>; 3] {
     std::array::from_fn(|axis| {
         let first = control_coordinate(
@@ -10530,6 +10761,7 @@ fn certified_constant_coordinates(control_points: &[Point3]) -> [Option<Real>; 3
     })
 }
 
+/// Reinstate proved axis constants after projection of an evaluated point or split control.
 fn restore_constant_coordinates(point: &mut Point3, coordinates: &[Option<Real>; 3]) {
     for (axis, coordinate) in coordinates.iter().enumerate() {
         let Some(coordinate) = coordinate else {
@@ -16847,6 +17079,7 @@ mod tests {
     }
 
     #[test]
+    /// Verify the midpoint crossing, a disjoint parallel segment and a segment in the plane.
     fn line_plane_intersection_distinguishes_point_none_and_contained() {
         let plane = Surface::plane(p(0, 0, 0), Vector3::x(), Vector3::y()).unwrap();
         let crossing = Curve3::line(p(2, 3, -5), p(2, 3, 5)).unwrap();
@@ -16883,6 +17116,7 @@ mod tests {
     }
 
     #[test]
+    /// Check diametral roots, both tangent seam visits, whole-circle containment, separation and a half-ellipse trim.
     fn ellipse_plane_intersection_retains_exact_parameters_tangency_and_seams() {
         let circle = Curve3::circle_arc(
             Point3::origin(),
@@ -16993,6 +17227,7 @@ mod tests {
     }
 
     #[test]
+    /// Distinguish two transverse visits, one repeated endpoint, containment and a circle inside the sphere.
     fn circle_sphere_intersection_retains_exact_arc_parameters_and_contact_kind() {
         let sphere = Surface::sphere(
             Point3::origin(),
@@ -17070,6 +17305,7 @@ mod tests {
     }
 
     #[test]
+    /// Check crossings and tangency at different heights, a latitude and a rejected tilted plane.
     fn transverse_circle_cylinder_intersection_reuses_exact_circle_relation() {
         let cylinder = Surface::cylinder(
             Point3::origin(),
@@ -17143,6 +17379,7 @@ mod tests {
     }
 
     #[test]
+    /// Verify two upper contacts, a whole latitude and exclusion of the reflected lower circle.
     fn transverse_circle_cone_intersection_respects_the_upper_nappe() {
         let cone = Surface::cone(
             Point3::origin(),
@@ -17198,6 +17435,7 @@ mod tests {
     }
 
     #[test]
+    /// Require both equatorial tangencies, a contained outer circle and separation above the tube.
     fn transverse_circle_torus_intersection_checks_both_radial_sections() {
         let torus = Surface::torus(
             Point3::origin(),
@@ -17260,6 +17498,7 @@ mod tests {
     }
 
     #[test]
+    /// Compare simple and repeated sphere roots with the continuous solution on a cylinder generator.
     fn line_sphere_and_cylinder_intersections_retain_contact_kind() {
         let sphere = Surface::sphere(
             Point3::origin(),
@@ -17307,6 +17546,7 @@ mod tests {
     }
 
     #[test]
+    /// Clip a generator to its upper half and check secants on both sides of the apex.
     fn line_cone_intersection_filters_the_lower_nappe_and_retains_overlap() {
         let quarter_turn = (Real::pi() / r(4)).unwrap();
         let cone = Surface::cone(

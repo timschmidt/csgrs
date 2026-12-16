@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP spatial contact derivatives (15 December 2026)
+
+Keep the [contact corrections](rustdoc-audit.md#spatial-contact-derivatives-15-december-2026).
+Reusing the torus section comparison restores a lost square. A planar
+transform now preserves resource failures. Only an unsupported graph
+derivative can request the additional implicit tangent proof on the
+changed polynomial paths. Reconsider the extra rational image if the
+differential API gains a direct residual derivative in a regular chart.
+
+The x86-64 Linux release probe crossed a selected planar trim in both
+orders, checked equatorial torus roots before and after native replay,
+and intersected generated tensor branches with transverse and tangent
+planes. Four alternating process pairs per policy produced 60 warm
+samples per revision and policy. Both revisions and policies certified
+the same expectations, the same 2,464 JSON bytes for the archived arc
+and identical counts on 194 dispatch paths (1,293,752 calls). Warm
+allocation and reallocation calls peaked at 1,411,320, requested live
+bytes at 1,067,042 and post-drop bytes at 406,810 with a reference
+retained in both builds.
+
+| Outer policy | Median warm ms before → after | Maximum process RSS KiB before → after |
+| --- | ---: | ---: |
+| `STRICT` | 189.358 → 191.156 | 18,708 → 18,684 |
+| `APPROXIMATE_512` | 188.676 → 190.363 | 18,356 → 18,728 |
+
+The development probe shrank by 8,404 text bytes and 19,600 file bytes.
+Timings include allocator instrumentation and concurrent builds.
+These measurements establish neither a speed gain nor a shipped size change.
+
+A separate cold run per policy completed the three cylinder loop tests
+at graph turns in 4.285 and 4.264 seconds respectively, including
+construction and the fixture assertions. Both needed 39,836,509 allocation
+and reallocation calls and peaked at 3,516,546 requested bytes.
+The parent failed these queries and supplies no completion timing.
+Neither probe bounds total solver work, heap use or cancellation latency.
+
 ### HyperBREP projective patch incidence (15 December 2026)
 
 Keep the [plane incidence proof](../../crates/hyperbrep/src/geometry.rs)

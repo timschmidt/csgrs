@@ -6024,6 +6024,32 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#projective-patch-incidence-15-december-2026",
       "limits": "Positive rank-one weights on a parallelogram, rational B\u00e9zier edges and single-span degree-one tensor axes. The plane test alone supplies neither UV containment nor agreement with an authored parameter map."
+    },
+    {
+      "id": "spatial-contact-derivatives",
+      "source_base_revision": "5b858ba63",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Preserve resource refusals during planar chart conversion. Keep the repeated torus factor at extreme heights. Use the regular implicit tangent at smooth projection turns of generated tensor sections.",
+      "source": "../src/geometry.rs",
+      "regressions": [
+        "planar_intersection_preserves_a_refused_source_transform",
+        "circle_at_torus_height_extrema_preserves_repeated_contacts",
+        "equatorial_circle_keeps_simple_contacts_on_both_torus_sections",
+        "plane_cut_of_the_native_loops_has_four_contacts",
+        "horizontal_cuts_touch_the_cylinder_loops_at_vertical_graph_events",
+        "cylinder_tangent_planes_keep_repeated_contacts_at_graph_turns"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#spatial-contact-derivatives-15-december-2026",
+      "limits": "A smooth implicit event needs a certified nonzero mapped tangent. Singular events and collapsed tangents lack a general limit construction. Contact kinds distinguish first-order behavior without specifying the exact multiplicity."
     }
   ],
   "work_packages": [

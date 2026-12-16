@@ -1,9 +1,7 @@
-//! Complete contacts between rational spatial curves and implicit analytic
-//! carriers: line/torus and rational Bézier/NURBS against spheres, cylinders,
-//! cones and ring tori.
+//! Complete contacts of lines and circles with ring tori and of rational
+//! Bézier and NURBS curves with spheres, cylinders, cones and ring tori.
 //!
-//! Expectations are derived independently from the defining equations in the
-//! comments below, not from the implementation's numerator construction.
+//! The fixtures derive their expectations from the defining equations below.
 
 use hyperbrep::*;
 use std::cmp::Ordering;
@@ -566,4 +564,81 @@ fn zero_budget_exhausts_and_a_later_retry_succeeds() {
         OperationContext::strict(WorkBudget::ZERO).evaluate(|| torus(3, 1).intersect_curve(&curve));
     assert_eq!(denied.result.unwrap_err().limit(), 0);
     assert_eq!(contacts(&torus(3, 1), &curve).len(), 4);
+}
+
+/// At z = ±1 the torus equation is (ρ² − 25)² = 0. On this circle
+/// ρ² = 25 − 24 sin(t), so both seam visits and the opposite point
+/// are repeated roots even though the radial equation has simple zeros.
+#[test]
+fn circle_at_torus_height_extrema_preserves_repeated_contacts() {
+    let surface = torus(5, 1);
+    for height in [-1, 1] {
+        let circle = Curve3::circle_arc(
+            pi(3, 0, height),
+            Vector3::y(),
+            -Vector3::x(),
+            4.into(),
+            Real::zero(),
+            Real::tau(),
+        )
+        .unwrap();
+        for curve in [&circle, &circle.reversed().unwrap()] {
+            let points = contacts(&surface, curve);
+            assert_parameters(
+                &points,
+                &[
+                    (Real::zero(), Repeated),
+                    (Real::pi(), Repeated),
+                    (Real::tau(), Repeated),
+                ],
+            );
+            for (point, y) in points.iter().zip([4, -4, 4]) {
+                assert!(
+                    point
+                        .point
+                        .coincides_with(&pi(3, y, height).into())
+                        .unwrap()
+                );
+            }
+        }
+        let latitude = Curve3::circle_arc(
+            pi(0, 0, height),
+            Vector3::x(),
+            Vector3::y(),
+            5.into(),
+            Real::zero(),
+            Real::tau(),
+        )
+        .unwrap();
+        assert!(matches!(
+            surface.intersect_curve(&latitude).unwrap(),
+            CurveSurfaceIntersection::Contained
+        ));
+    }
+}
+
+/// In the equator the two radial factors are distinct. The half-circle
+/// ρ² = 25 + 24 cos(t) meets radii 6 and 4 once each with nonzero slope.
+#[test]
+fn equatorial_circle_keeps_simple_contacts_on_both_torus_sections() {
+    let curve = Curve3::circle_arc(
+        pi(3, 0, 0),
+        Vector3::x(),
+        Vector3::y(),
+        4.into(),
+        Real::zero(),
+        Real::pi(),
+    )
+    .unwrap();
+    let model = reload(&edge_model(&curve));
+    for arc in [&curve, model.curves().next().unwrap().geometry()] {
+        let points = contacts(&torus(5, 1), arc);
+        assert_parameters(
+            &points,
+            &[
+                (q(11, 24).acos().unwrap(), Simple),
+                (q(-3, 8).acos().unwrap(), Simple),
+            ],
+        );
+    }
 }

@@ -669,6 +669,18 @@ the magnitude of the transported determinant.
 
 ## Intersections
 
+[Spatial contact classification](../../../docs/research/rustdoc-audit.md#spatial-contact-derivatives-15-december-2026)
+uses the original supporting equation. At a smooth turn of an implicit
+UV branch, a regular local tangent can classify a tensor-image cut even
+when the retained graph parameter has no finite velocity. For the two
+cylinders x² + y² = 1 and y² + z² = 2, x = 0 cuts both loops simply.
+The planes y = ±1 and z = ±1 touch them at repeated roots. A singular
+branch or collapsed image still needs separate evidence.
+
+A planar image needs a certified similarity between the two plane
+frames to transform its source. A solver refusal during that operation
+preserves the underlying Hypercurve blocker in `GeometryError::PlanarCurve`.
+
 | Pair | Exact outcomes |
 | --- | --- |
 | Finite line / plane | None, point, contained |
@@ -690,7 +702,7 @@ the magnitude of the transported determinant.
 | Circular arc / sphere | None, simple/tangent points with represented seam parameters, contained |
 | Transverse circular arc / cylinder | None, simple/tangent points with represented seam parameters, contained |
 | Transverse circular arc / cone | Upper-nappe none, simple/tangent points with represented seam parameters, contained |
-| Transverse circular arc / torus | Both radial sections, simple/tangent points with represented seam parameters, contained |
+| Transverse circular arc / torus | Both radial sections, simple or repeated contacts and containment. At either extreme height the radial factors coincide. All isolated contacts there are repeated, including both visits at a full-turn seam |
 | Plane / plane | None, coincident, unbounded line |
 | Finite line / sphere | None, tangent/simple points |
 | Finite line / cylinder | None, tangent/simple points |

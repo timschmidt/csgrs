@@ -204,6 +204,8 @@ fn line_meets_a_nurbs_curve_at_its_knot() {
     ));
 }
 
+/// Distinguish unsupported line–Bézier and ellipse overlaps from a
+/// certified arc miss and the isolated tangency of two distinct ellipses.
 #[test]
 fn unsupported_pairs_remain_typed() {
     // A rational curve along the line.
@@ -1250,5 +1252,60 @@ fn same_seam_spatial_overlap_maps_the_oriented_turn() {
             };
             check_paired_visit(&overlap, &a, &b, t, u);
         }
+    }
+}
+
+/// Refinement can stop while a planar image replays its selected trim in
+/// the shared frame. The inner intersection must preserve the transform
+/// blocker as well as the enclosing budget's refusal, in either order.
+#[test]
+fn planar_intersection_preserves_a_refused_source_transform() {
+    use hypercurve::{
+        BezierParameterPolynomial, Curve2, CurveFamily2, CurveOperation2, CurveParameterRange2,
+        ExactCurveError, LineSeg2, Point2 as Uv, UncertaintyReason,
+    };
+
+    // Each equation 32t⁵ − 2t = k has one positive root. At t = 5/8
+    // the left side is 1845/1024, strictly between 1 and 2.
+    let root = |k: i32| {
+        let mut roots = BezierParameterPolynomial::try_new_power_basis(
+            [-k, -2, 0, 0, 0, 32].map(Real::from).to_vec(),
+        )
+        .unwrap()
+        .isolate_unit_interval_roots()
+        .unwrap();
+        assert_eq!(roots.len(), 1);
+        roots.remove(0).into()
+    };
+    let source =
+        Curve2::from(LineSeg2::try_new(Uv::from_values(0, 0), Uv::from_values(8, 0)).unwrap())
+            .restrict_source(CurveParameterRange2::try_new(root(1), root(2)).unwrap())
+            .unwrap();
+    let image = Curve3::planar_image(source, Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    assert!(image.domain().start().try_real().is_none());
+    assert!(image.domain().end().try_real().is_none());
+    let crossing = line(pi(5, -1, 0), pi(5, 1, 0));
+    let pairs = [
+        (&image, &crossing, q(5, 8), q(1, 2)),
+        (&crossing, &image, q(1, 2), q(5, 8)),
+    ];
+    for (a, b, _, _) in &pairs {
+        let mut observed = None;
+        let denied = OperationContext::strict(WorkBudget::ZERO)
+            .evaluate(|| observed = Some(a.intersect_curve(b).unwrap_err()));
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let Some(GeometryError::PlanarCurve(ExactCurveError::Blocked(blocker))) = observed else {
+            panic!("expected the source transform blocker, got {observed:?}");
+        };
+        assert_eq!(blocker.operation(), CurveOperation2::Transformation);
+        assert_eq!(blocker.family(), Some(CurveFamily2::Line));
+        assert_eq!(blocker.reason(), UncertaintyReason::BudgetExhausted);
+    }
+    for (a, b, t, s) in pairs {
+        let found = points(a, b);
+        assert_eq!(found.len(), 1);
+        assert!(equal(&found[0].first, t));
+        assert!(equal(&found[0].second, s));
+        assert!(found[0].point.coincides_with(&pi(5, 0, 0).into()).unwrap());
     }
 }

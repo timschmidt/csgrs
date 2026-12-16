@@ -45346,14 +45346,109 @@ Local evidence branch `rustdoc-hyperbrep-patch-incidence-20261215`
 at `5231154cf106ea216626daf545707223358a7b74` retains 63 files (321,516 bytes).
 Verified digest `898fd9583eadb9aac5c31893813359c2681e4ded444cfb7814f5e885b8208192`.
 
+## Spatial contact derivatives (15 December 2026)
+
+### Failures and corrections
+
+On `5b858ba63` five public cases failed and one equatorial control
+passed. These are P6 and P17–P20 obligations of HyperBREP's
+intersection dispatch and contact classification. All six passed
+after the changes. No public signature or archive layout changed.
+
+- In `crates/hyperbrep/src/geometry/curve_curve.rs` the common-frame
+  route discarded a failed source transform. A frame rejected by
+  the similarity constructor already used a distinct construction
+  error. A transformed source instead returned a planar operation
+  error. Limit fallback from that error to causes admitted by
+  `allows_alternative_proof`. In
+  `crates/hyperbrep/tests/curve_curve_contacts.rs` a line is trimmed
+  at two quintic roots. With zero solver work the inner call had
+  returned `UnsupportedIntersection` even though the outer budget
+  reported refused refinement. Both orders now retain the line
+  transformation blocker. A retry gives the single contact
+  (5, 0, 0) at parameters 5/8 and 1/2. This tests the instrumented
+  refinement limit only.
+- In `crates/hyperbrep/src/geometry.rs` the radial equation for a
+  ring torus at height ±r is (ρ² − R²)² = 0. Solving only the
+  unsquared factor lost the repeated kind. The same comparison that
+  identifies coincident radii now preserves the square. In
+  `crates/hyperbrep/tests/implicit_contacts.rs` the circle has
+  ρ² = 25 − 24 sin(t). Both heights, both traversals and the visits
+  at 0, π and 2π require repeated contacts. A whole latitude is
+  contained. The equatorial control requires simple roots of both
+  radial factors before and after native replay.
+- The broader run exposed a pre-existing failure in
+  `crates/hyperbrep/tests/cylinder_atlas_sections.rs`. Cutting
+  x² + y² = 1 and y² + z² = 2 by x = 0 returned unsupported
+  polynomial evaluation. At (0, ±1, ±1) the two gradients are
+  independent and the tangent lies along x. Height fails as a
+  regular graph parameter. In
+  `crates/hyperbrep/src/geometry/curve_tensor_image.rs` a blocked
+  unsupported derivative can now use Hypercurve's oriented implicit
+  tangent. If the pullback G has nonzero gradient, pairing G with
+  v when Gu is nonzero or with u otherwise has an invertible
+  differential. The first tangent component classifies the original
+  residual, including tangency. For zero gradient a finite source
+  velocity or a regular tangent suffices. No fallback from budget
+  refusal or certification of a singular branch is implied. The
+  original cut again returns four simple contacts. New y and z
+  cuts exercise both gradient cases and retain both incident arcs
+  in both traversals. These are local first-order classifications,
+  with no claim of a finite derivative in the singular graph chart.
+
+### Review scope and checks
+
+Read the spatial definitions from `Curve3` through its family
+dispatch, the constructor invariants, the identity and chart
+witnesses used by restrictions, control caches and native conic
+reconstruction. Reviewed the line and arc area formulas, the
+curve/surface and surface/surface dispatch, the trigonometric
+section equations and angular lifts, the scalar quadratic solver
+through spline decomposition and constant-coordinate restoration.
+Traced planar image conversion and consumption of both parameter
+charts, plus the tensor contact path through the retained graph
+differential. Other surface section implementations and remaining
+test bodies still need their own review.
+
+All-feature private and hidden Rustdoc JSON reported 4,066/4,958
+documented production items in HyperBREP, up from 3,946, and
+4,176/5,104 with test configuration. The production geometry file
+reached 646/730. The checked ranges had 193/193 documented items
+in both inventories, including 23 tuple fields. Removing each
+documentation entry in turn reduced the count. The inventory
+excludes imports, impl containers, associated types and automatically
+derived trait methods. Checked 15 rendered passages, eight expanded
+library tests and six expanded helpers. Checked the three integration
+targets for 93 documented declarations including 49 tests after
+filling the missing `unsupported_pairs_remain_typed` description.
+These counts do not establish whole-file review.
+
+Passed 418 release library tests, 226 release integration tests over
+27 targets plus a child-process replay, 61 default-feature integration
+tests, six doctests and 30 downstream STEP tests. Repeated 35 in
+each profile after two final test documentation edits. The kernel
+benchmark, workspace formatting, all-feature library and test Clippy
+with warnings denied and public and private all-feature and private
+default-feature Rustdoc passed. The owner waived full workflow checks.
+The [cost comparison](feature-tradeoffs.md#hyperbrep-spatial-contact-derivatives-15-december-2026)
+records the matched workload and separate graph-turn measurements.
+No overall work, memory or cancellation bound follows.
+
+Local evidence branch `rustdoc-hyperbrep-spatial-contacts-20261215`
+at `1e6080b3f79b15f8360c58148e0086dc052bb0d0` retains 70 files (582,025 bytes).
+Verified digest `f264b3a33a97e15af25b75931910c85b75c27a56acbaa38452e43e8991cf10f8`.
+
 ## Next work
 
 Continue the HyperBREP construction and geometry review.
-Continue with the curve and surface intersection dispatch in
-`crates/hyperbrep/src/geometry.rs`. Check whether planar-view
-fallback in `geometry/curve_curve.rs` drops a failed similarity
-or source transform, particularly a resource refusal. Reproduce
-any missing diagnostic before changing the fallback.
+Continue with the spatial parameter and pcurve helpers before
+`Curve3` and the surface pair implementations in
+`crates/hyperbrep/src/geometry.rs`. Check whether the first
+planar blocker can hide a later resource refusal in
+`intersect_planar_views` or the tensor pullback. Check the
+projected rational contact path when a blocker or overlap
+causes scalar point location to replace planar matching.
+Reproduce each diagnostic on the target before changing it.
 Trace chart availability through atlas results and mixed components
 before claiming both operand images are usable for trimming.
 Check coverage of profiles without a certified injective
