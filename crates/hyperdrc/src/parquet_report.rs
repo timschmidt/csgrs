@@ -12,7 +12,14 @@ use parquet::arrow::ArrowWriter;
 
 use crate::report::Report;
 
-/// Write a report to a Parquet file.
+/// Create parent directories and write the same ordered rows and nullable columns as
+/// [`crate::arrow_report::write_report_arrow`]. Build the entire Arrow batch in
+/// memory before creating or truncating the file.
+///
+/// # Errors
+///
+/// Propagate nonfinite geometry, Arrow column size, serialization and file errors. A
+/// Parquet write or close failure may leave a partial file.
 pub fn write_report_parquet(report: &Report, path: &Path) -> Result<()> {
     if let Some(parent) = path
         .parent()
@@ -36,6 +43,7 @@ pub fn write_report_parquet(report: &Report, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Read back the Parquet metadata and decoded Arrow batches.
 #[cfg(test)]
 mod tests {
     use std::fs::File;
@@ -50,6 +58,8 @@ mod tests {
 
     use super::write_report_parquet;
 
+    /// Verify the physical schema and the first and last record kinds across a mixed
+    /// report.
     #[test]
     fn writes_readable_parquet_report() {
         let active = vec![Violation::new(
@@ -119,5 +129,23 @@ mod tests {
         assert_eq!(record_type.value(0), "summary");
         assert_eq!(record_type.value(4), "finding");
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Read the physical file and retain repeated findings and uncertain coverage.
+    #[test]
+    fn review_evidence_survives_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("review.parquet");
+        let report = crate::report::review_fixture();
+        write_report_parquet(&report, &path).unwrap();
+        let file = File::open(path).unwrap();
+        let batch = ParquetRecordBatchReaderBuilder::try_new(file)
+            .unwrap()
+            .build()
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        crate::arrow_report::assert_review_batch(&batch, &report);
     }
 }

@@ -2,7 +2,10 @@
 
 use crate::report::{Report, Severity, ViolationPolygon};
 
-/// Run the `report_to_svg` design-readiness check or report helper.
+/// Draw active report polygons and point markers in an SVG string. Reflect the board
+/// Y axis, round coordinates to six decimals and fill holes by parity. Use a padded
+/// default viewport without active geometry. Supply finite coordinates whose extents
+/// and view transform fit binary64. This display projection cannot certify topology.
 pub fn report_to_svg(report: &Report) -> String {
     let bounds = report_bounds(report).unwrap_or(Bounds {
         min_x: 0.0,
@@ -36,10 +39,10 @@ pub fn report_to_svg(report: &Report) -> String {
 
     for violation in &report.violations {
         let style = style_for(violation.severity);
-        let data_layers = escape_xml(&violation.layers.join("|"));
+        let data_layers = layer_attributes(&violation.layers);
         for polygon in &violation.polygons {
             out.push_str(&format!(
-                r#"<path data-layers="{}" d="{}" fill="{}" fill-opacity="0.35" stroke="{}" stroke-width="{}">"#,
+                r#"<path data-state="active" {} fill-rule="evenodd" d="{}" fill="{}" fill-opacity="0.35" stroke="{}" stroke-width="{}">"#,
                 data_layers,
                 polygon_path(polygon),
                 style.fill,
@@ -57,7 +60,7 @@ pub fn report_to_svg(report: &Report) -> String {
 
         for location in &violation.locations {
             out.push_str(&format!(
-                r#"<circle data-layers="{}" cx="{:.6}" cy="{:.6}" r="{:.6}" fill="{}" stroke="{}" stroke-width="{:.6}">"#,
+                r#"<circle data-state="active" {} cx="{:.6}" cy="{:.6}" r="{:.6}" fill="{}" stroke="{}" stroke-width="{:.6}">"#,
                 data_layers,
                 location[0],
                 location[1],
@@ -81,6 +84,19 @@ pub fn report_to_svg(report: &Report) -> String {
     out
 }
 
+/// Preserve the original layer list for standalone readers. Use JSON in the
+/// browser so a separator inside a layer name cannot split that layer.
+pub(crate) fn layer_attributes(layers: &[String]) -> String {
+    let names = serde_json::to_string(layers).expect("strings serialize as JSON");
+    format!(
+        r#"data-layers="{}" data-layers-json="{}""#,
+        escape_xml(&layers.join("|")),
+        escape_xml(&names)
+    )
+}
+
+/// Accumulate exterior, hole and point coordinates from active findings only. Return
+/// no bounds if any final extremum is nonfinite.
 fn report_bounds(report: &Report) -> Option<Bounds> {
     let mut bounds = Bounds::empty();
     for violation in &report.violations {
@@ -101,6 +117,8 @@ fn report_bounds(report: &Report) -> Option<Bounds> {
     bounds.is_valid().then_some(bounds)
 }
 
+/// Combine the exterior and each hole as separate closed subpaths for even-odd
+/// filling.
 fn polygon_path(polygon: &ViolationPolygon) -> String {
     let mut parts = Vec::new();
     append_ring(&mut parts, &polygon.exterior);
@@ -110,6 +128,8 @@ fn polygon_path(polygon: &ViolationPolygon) -> String {
     parts.join(" ")
 }
 
+/// Skip an empty ring. Move to the first vertex, append the remaining segments and
+/// close back to the start.
 fn append_ring(parts: &mut Vec<String>, ring: &[[f64; 2]]) {
     let Some(first) = ring.first() else {
         return;
@@ -121,10 +141,12 @@ fn append_ring(parts: &mut Vec<String>, ring: &[[f64; 2]]) {
     parts.push("Z".to_string());
 }
 
+/// Wrap escaped finding details in an SVG tooltip.
 fn title(value: &str) -> String {
     format!("<title>{}</title>", escape_xml(value))
 }
 
+/// Encode ampersands, markup delimiters and both quotes for XML text or attributes.
 fn escape_xml(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -134,11 +156,15 @@ fn escape_xml(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+/// Pair each marker fill with a darker edge color.
 struct Style {
+    /// Interior color for a polygon or marker.
     fill: &'static str,
+    /// Outline color for the same severity.
     stroke: &'static str,
 }
 
+/// Use red for errors and yellow for warnings.
 fn style_for(severity: Severity) -> Style {
     match severity {
         Severity::Error => Style {
@@ -152,15 +178,22 @@ fn style_for(severity: Severity) -> Style {
     }
 }
 
+/// Axis-aligned limits in unreflected board coordinates.
 #[derive(Copy, Clone)]
 struct Bounds {
+    /// Leftmost included coordinate.
     min_x: f64,
+    /// Lower board extent before reflection.
     min_y: f64,
+    /// Rightmost included coordinate.
     max_x: f64,
+    /// Upper board extent before reflection.
     max_y: f64,
 }
 
 impl Bounds {
+    /// Initialize reversed infinite extrema so the first finite point sets both
+    /// limits.
     fn empty() -> Self {
         Self {
             min_x: f64::INFINITY,
@@ -170,6 +203,8 @@ impl Bounds {
         }
     }
 
+    /// Expand each interval by componentwise minimum and maximum. These operations
+    /// can ignore NaNs.
     fn include(&mut self, point: [f64; 2]) {
         self.min_x = self.min_x.min(point[0]);
         self.min_y = self.min_y.min(point[1]);
@@ -177,6 +212,7 @@ impl Bounds {
         self.max_y = self.max_y.max(point[1]);
     }
 
+    /// Require four finite extrema before computing the viewport.
     fn is_valid(self) -> bool {
         self.min_x.is_finite()
             && self.min_y.is_finite()
@@ -185,12 +221,14 @@ impl Bounds {
     }
 }
 
+/// Inspect paths, markers, escaping and empty viewport handling in standalone SVG.
 #[cfg(test)]
 mod tests {
     use crate::report::{Report, Severity, Violation, report_summary};
 
     use super::report_to_svg;
 
+    /// Check that both marker kinds carry layer information.
     #[test]
     fn renders_polygon_and_point_overlay() {
         let violations = vec![
@@ -237,6 +275,7 @@ mod tests {
         assert!(svg.contains("data-layers=\"F.Cu\""));
     }
 
+    /// Keep finding text with XML metacharacters inside the title.
     #[test]
     fn escapes_xml_in_titles() {
         let violations = vec![Violation::new(
@@ -269,6 +308,7 @@ mod tests {
         assert!(!svg.contains("contains & < >"));
     }
 
+    /// Require an SVG root even without a point or polygon.
     #[test]
     fn empty_report_still_renders_valid_svg_root() {
         let report = Report {
@@ -287,5 +327,21 @@ mod tests {
 
         assert!(svg.contains("<svg"));
         assert!(svg.contains("</svg>"));
+    }
+
+    /// A hole with the same winding as its exterior must remain transparent.
+    #[test]
+    fn explicit_holes_use_even_odd_fill() {
+        let mut report = crate::report::review_fixture();
+        report.violations[0]
+            .polygons
+            .push(crate::report::ViolationPolygon {
+                area: 15.0,
+                exterior: vec![[0., 0.], [4., 0.], [4., 4.], [0., 4.]],
+                holes: vec![vec![[1., 1.], [2., 1.], [2., 2.], [1., 2.]]],
+            });
+        let svg = report_to_svg(&report);
+        assert!(svg.contains("fill-rule=\"evenodd\""));
+        assert!(svg.contains("Z M 1.000000 1.000000"));
     }
 }

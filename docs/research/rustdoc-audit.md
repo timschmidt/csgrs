@@ -46490,6 +46490,92 @@ Local evidence branch `rustdoc-hyperbrep-clipped-sweeps-20261216` at
 `777d30ea2de6f186376db78919107c93c70bec98` retains 43 files (163,726 bytes).
 Verified digest `750eef019c1b02ebfde8d5b2ed3cc3195f09130d3d3562c63dc69d5e0b7fbf89`.
 
+## HyperDRC report evidence (16 December 2026)
+
+Reviewed the reporting boundary at `9a6cb6f4d` for P6, P19, P30 and
+P37. The input is a completed report with ordered check coverage,
+finite display geometry, source records, diagnostics and active and
+waived occurrences. Repeated checks can produce identical display and
+evidence keys. Uncertainty can exist without an active error.
+
+### Authored review
+
+Read the following files through their tests. Traced selection and
+waiver partitioning into the application writers and checked the
+distinction between report hashes and baseline fingerprints.
+
+- `crates/hyperdrc/src/report.rs` covers summary multiplicity, manual
+  mutation, waiver and context binding, quantization, subject ordering,
+  field framing and per-feature GeoJSON projection. A v1 digest encodes
+  rounded coordinates. The absent digest marker also matches a literal
+  `<unbound>` string. Supply actual digests. Neither key proves exact
+  geometric equality or identifies a unique occurrence.
+- `crates/hyperdrc/src/sqlite_report.rs` covers legacy layouts, index
+  creation, column binding, transaction lifetime and occurrence order.
+  The old SQL indexed a missing column and overwrote rows with matching
+  display keys. The writer now migrates standard tables during run
+  replacement. Custom legacy schema checks, failed integer conversion,
+  prior run preservation, repeated writes and both waiver states have
+  direct tests.
+- `crates/hyperdrc/src/arrow_report.rs` and
+  `crates/hyperdrc/src/parquet_report.rs` share a single positional
+  batch. Checked all builders, nulls, row order and file finalization.
+  Both readers check the added metadata and repeated observations.
+  The offset test exercises arithmetic at the signed 32-bit limit
+  without allocating a multi-gigabyte string. Whole-batch allocation
+  and partial output after I/O failure remain limitations.
+- `crates/hyperdrc/src/jsonl.rs` and `crates/hyperdrc/src/sarif.rs`
+  expose coverage on the run and invocation respectively. SARIF keeps
+  active results and raw layer labels. The test checks the object shape,
+  without claiming URI or external schema validation. JSON Lines and the
+  three file writers above now reject nonfinite geometry. GeoJSON and
+  SARIF still require finite coordinates from their callers.
+- `crates/hyperdrc/src/html_report.rs` and
+  `crates/hyperdrc/src/svg_overlay.rs` cover metadata escaping, state
+  and layer selection, marker bounds, winding-independent hole display,
+  coordinate rounding and the active-only overlay. The cards also
+  include waived findings. The overlay remains a review projection.
+- `crates/hyperdrc/tests/fixture_coverage.rs` checks a real CLI run with
+  a RESET pad at `1e400` between two ordinary missing nets. The SQLite
+  check now compares all three evidence IDs in order and the complete
+  coverage including the middle projection failure with JSON.
+
+See the [schema transition](../MIGRATIONS.md#hyperdrc-report-evidence-2026-12-16)
+and [output sizes](feature-tradeoffs.md#hyperdrc-report-evidence-16-december-2026).
+
+### Checks and limits
+
+Nine new cases failed before the repairs. Replaying the original CLI
+entry point with the parent library and locked test dependencies in a
+single compilation unit emitted four
+JSON observations and retained two SQLite rows on two repetitions of the
+same cutout check. The revised CLI preserved island indices 1, 3, 1, 3,
+both distinct IDs and all four rows. A Chromium run on the generated
+report counted eight visible cards and marks, zero after clearing the sole
+state, eight after reselection, eight with
+only the layer containing a vertical bar selected and zero with all
+layers cleared.
+
+Native all-feature private JSON including hidden items recorded 171/171
+named non-derived items in the eight library files and 182/182 under
+`cfg(test)`. Separate compiler expansion found docs on 25/25 selected
+library tests. Inspected generated serialization fields, optional subject
+handling and severity spellings. Counted 42 derived trait members
+separately. Across the library the corresponding totals remain
+3,474/4,441 and 3,886/4,968, with 1,354/2,016 expanded tests documented.
+These inventories exclude other targets and do not establish full review.
+
+Passed 59 focused library tests, 11 integration tests across seven
+targets, three doctests, public docs with `docsrs`, private HTML,
+rendered page checks, all-target HyperDRC Clippy with warnings denied
+and workspace formatting. The session waiver applies to the remaining
+workflow matrix. No platform, release or performance equivalence claim.
+
+Local evidence branch `rustdoc-hyperdrc-reports-20261216` at
+`b96509210af80799a768492d8a30884f0aaeb74e` contains the patches, scripts, selected logs and fixture under
+`docs/evidence/2026-12-16-hyperdrc-reports`. Verified 32 files,
+138,172 bytes, digest `46ce1579c3f8a6c1822519c6f3a804ed3eebf315f24c0e00c262ec864847a94b`.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

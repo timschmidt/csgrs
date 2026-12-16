@@ -9,12 +9,21 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::report::{Report, Severity, Violation};
+use crate::report::{Report, Violation};
 
+/// Schema locator advertised in the serialized log.
 const SARIF_SCHEMA: &str = "https://json.schemastore.org/sarif-2.1.0.json";
+/// SARIF log format version used by the adapter.
 const SARIF_VERSION: &str = "2.1.0";
 
-/// Run the `report_to_sarif` design-readiness check or report helper.
+/// Build one SARIF run with active results in report order. Waived findings and
+/// diagnostics contribute counts only. Execution success describes production of the
+/// report. Inspect invocation coverage for uncertain or skipped checks.
+///
+/// Layer labels are copied verbatim into artifact locations. Callers needing
+/// resolvable URIs must supply suitable labels. Coordinates are finite board
+/// measurements in result properties. The adapter does not validate paths or
+/// geometry.
 pub fn report_to_sarif(report: &Report) -> Value {
     json!({
         "$schema": SARIF_SCHEMA,
@@ -33,6 +42,7 @@ pub fn report_to_sarif(report: &Report) -> Value {
                     "violationCount": report.violation_count,
                     "waivedCount": report.waived_count,
                     "diagnosticCount": report.diagnostics.len(),
+                    "coverage": report.coverage,
                     "errorCount": report.summary.errors,
                     "warningCount": report.summary.warnings,
                 }
@@ -43,6 +53,8 @@ pub fn report_to_sarif(report: &Report) -> Value {
     })
 }
 
+/// Sort and deduplicate active and summarized check names. The fixed medium precision
+/// tag is review metadata and conveys no geometric guarantee.
 fn rules(report: &Report) -> Vec<Value> {
     let mut checks = report
         .violations
@@ -75,6 +87,8 @@ fn rules(report: &Report) -> Vec<Value> {
         .collect()
 }
 
+/// List distinct nonempty file names, input paths and active layer labels in sorted
+/// order.
 fn artifacts(report: &Report) -> Vec<Value> {
     let mut uris = report
         .files
@@ -92,14 +106,18 @@ fn artifacts(report: &Report) -> Vec<Value> {
         .collect()
 }
 
+/// Emit one result for each active occurrence, retaining repeated IDs.
 fn results(report: &Report) -> Vec<Value> {
     report.violations.iter().map(result).collect()
 }
 
+/// Attach a primary artifact and all logical layers. Keep geometry and subjects in
+/// properties. Both legacy fingerprints repeat the display ID, with the evidence
+/// digest exposed separately.
 fn result(violation: &Violation) -> Value {
     json!({
         "ruleId": violation.check,
-        "level": sarif_level(violation.severity),
+        "level": violation.severity.label(),
         "message": {
             "text": violation_message(violation),
         },
@@ -122,6 +140,8 @@ fn result(violation: &Violation) -> Value {
         },
         "properties": {
             "hyperdrcId": violation.id,
+            "evidenceId": violation.evidence_id,
+            "subjects": violation.subjects,
             "geometryHash": violation.id,
             "layers": violation.layers,
             "islandIndex": violation.island_index,
@@ -132,13 +152,8 @@ fn result(violation: &Violation) -> Value {
     })
 }
 
-fn sarif_level(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-    }
-}
-
+/// Prefer the supplied message, including an empty one, and otherwise join the check
+/// and layers.
 fn violation_message(violation: &Violation) -> String {
     violation
         .message
@@ -146,6 +161,7 @@ fn violation_message(violation: &Violation) -> String {
         .unwrap_or_else(|| format!("{} on {}", violation.check, violation.layers.join(" + ")))
 }
 
+/// Use the first layer label as supplied or `hyperdrc` when there are no layers.
 fn primary_uri(violation: &Violation) -> &str {
     violation
         .layers
@@ -154,6 +170,7 @@ fn primary_uri(violation: &Violation) -> &str {
         .unwrap_or("hyperdrc")
 }
 
+/// Inspect the generated SARIF object for active results and execution metadata.
 #[cfg(test)]
 mod tests {
     use crate::io::{IoAdapter, IoRole, SourceRecord};
@@ -161,6 +178,8 @@ mod tests {
 
     use super::report_to_sarif;
 
+    /// Exercise physical and package findings, legacy fingerprints and coordinate
+    /// properties.
     #[test]
     fn sarif_report_contains_rules_results_and_geometry_properties() {
         let violations = vec![
@@ -228,5 +247,23 @@ mod tests {
                 .iter()
                 .any(|rule| rule["id"] == "file-manifest-readiness")
         );
+    }
+
+    /// Keep uncertainty independent of execution success and publish active evidence only.
+    #[test]
+    fn active_evidence_and_inconclusive_checks() {
+        let report = crate::report::review_fixture();
+        let sarif = report_to_sarif(&report);
+        let run = &sarif["runs"][0];
+        assert_eq!(run["results"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            run["invocations"][0]["properties"]["coverage"]["checks"][2]["reason"],
+            "missing stackup"
+        );
+        assert_eq!(
+            run["results"][0]["properties"]["evidenceId"],
+            report.violations[0].evidence_id
+        );
+        assert_eq!(run["results"][0]["properties"]["subjects"][0]["id"], "N1");
     }
 }

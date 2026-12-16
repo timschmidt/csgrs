@@ -14,9 +14,17 @@ use arrow_array::{ArrayRef, RecordBatch};
 use arrow_ipc::writer::FileWriter;
 use arrow_schema::{DataType, Field, Schema};
 
-use crate::report::{Diagnostic, Report, Severity, Violation};
+use crate::report::{Diagnostic, Report, Violation};
 
-/// Write a report to an Arrow IPC file.
+/// Create parent directories and write a single in-memory record batch as an Arrow
+/// IPC file. The summary carries files and ordered check coverage. Finding rows carry
+/// waiver state, subjects and both IDs. Repetitions survive.
+///
+/// # Errors
+///
+/// Reject nonfinite geometry and UTF-8 columns exceeding `i32::MAX` bytes. Propagate
+/// serialization, batch and file errors. Opening the file truncates it after batch
+/// construction. Later I/O errors may leave a partial file.
 pub fn write_report_arrow(report: &Report, path: &Path) -> Result<()> {
     if let Some(parent) = path
         .parent()
@@ -40,6 +48,8 @@ pub fn write_report_arrow(report: &Report, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Define the shared IPC and Parquet column order. Only the row discriminator is
+/// required. Nulls mark fields that do not apply or optional values that are absent.
 pub(crate) fn report_schema() -> Schema {
     Schema::new(vec![
         Field::new("record_type", DataType::Utf8, false),
@@ -59,10 +69,19 @@ pub(crate) fn report_schema() -> Schema {
         Field::new("geometry_json", DataType::Utf8, true),
         Field::new("source_json", DataType::Utf8, true),
         Field::new("summary_json", DataType::Utf8, true),
+        Field::new("files_json", DataType::Utf8, true),
+        Field::new("coverage_json", DataType::Utf8, true),
+        Field::new("evidence_id", DataType::Utf8, true),
+        Field::new("subjects_json", DataType::Utf8, true),
+        Field::new("island_index", DataType::UInt64, true),
     ])
 }
 
+/// Validate geometry and populate summary, input, diagnostic, active and waived rows
+/// in order. Use [`report_schema`] for positional column agreement. Return encoding
+/// and Arrow validation failures.
 pub(crate) fn report_batch(report: &Report, schema: Arc<Schema>) -> Result<RecordBatch> {
+    report.validate_export_geometry()?;
     let row_count = 1
         + report.inputs.len()
         + report.diagnostics.len()
@@ -75,7 +94,7 @@ pub(crate) fn report_batch(report: &Report, schema: Arc<Schema>) -> Result<Recor
         rows.push_input(input)?;
     }
     for diagnostic in &report.diagnostics {
-        rows.push_diagnostic(diagnostic);
+        rows.push_diagnostic(diagnostic)?;
     }
     for violation in &report.violations {
         rows.push_violation(violation, false)?;
@@ -87,27 +106,58 @@ pub(crate) fn report_batch(report: &Report, schema: Arc<Schema>) -> Result<Recor
     RecordBatch::try_new(schema, rows.finish()).context("failed to build Arrow report batch")
 }
 
+/// Accumulate one complete batch in memory. Each push must append one cell to every
+/// column, including nulls for inapplicable fields.
 struct Rows {
+    /// Discriminate summary, input, diagnostic and finding rows.
     record_type: StringBuilder,
+    /// Use `summary` for the run and the display key for each finding.
     id: StringBuilder,
+    /// Historical alias for the finding ID, distinct from the baseline fingerprint.
     geometry_hash: StringBuilder,
+    /// Distinguish active and suppressed finding occurrences.
     waived: BooleanBuilder,
+    /// Debug spelling of the input loader.
     adapter: StringBuilder,
+    /// Debug spelling of the input role.
     role: StringBuilder,
+    /// Input path or diagnostic source label.
     source: StringBuilder,
+    /// One-based diagnostic line when available.
     line: UInt64Builder,
+    /// Lowercase diagnostic or finding severity.
     severity: StringBuilder,
+    /// Machine-readable diagnostic code.
     code: StringBuilder,
+    /// Check responsible for a finding.
     check_name: StringBuilder,
+    /// Diagnostic explanation or optional finding detail.
     message: StringBuilder,
+    /// Ordered finding layers, preserving empty arrays.
     layers_json: StringBuilder,
+    /// Sum of the supplied polygon areas in square millimeters.
     total_area: Float64Builder,
+    /// Finding polygons and point locations in report coordinates.
     geometry_json: StringBuilder,
+    /// Complete structured input record including available unit provenance.
     source_json: StringBuilder,
+    /// Stored severity, check and waiver totals for the run.
     summary_json: StringBuilder,
+    /// Run-level file list independent of structured input records.
+    files_json: StringBuilder,
+    /// Ordered check outcomes including reasons and available provenance.
+    coverage_json: StringBuilder,
+    /// Finding digest with any release and policy context already bound.
+    evidence_id: StringBuilder,
+    /// Semantic objects and any source ranges for this occurrence.
+    subjects_json: StringBuilder,
+    /// Optional source island or profile index supplied by the check.
+    island_index: UInt64Builder,
 }
 
 impl Rows {
+    /// Reserve one slot per row and estimate initial UTF-8 buffer sizes. Run-only
+    /// fields need space for a single value.
     fn with_capacity(rows: usize) -> Self {
         Self {
             record_type: StringBuilder::with_capacity(rows, rows * 12),
@@ -126,13 +176,19 @@ impl Rows {
             total_area: Float64Builder::with_capacity(rows),
             geometry_json: StringBuilder::with_capacity(rows, rows * 64),
             source_json: StringBuilder::with_capacity(rows, rows * 64),
-            summary_json: StringBuilder::with_capacity(rows, rows * 32),
+            summary_json: StringBuilder::with_capacity(rows, 32),
+            files_json: StringBuilder::with_capacity(rows, 64),
+            coverage_json: StringBuilder::with_capacity(rows, 128),
+            evidence_id: StringBuilder::with_capacity(rows, rows * 72),
+            subjects_json: StringBuilder::with_capacity(rows, rows * 32),
+            island_index: UInt64Builder::with_capacity(rows),
         }
     }
 
+    /// Serialize the stored counts, file list and coverage on the first row.
     fn push_summary(&mut self, report: &Report) -> Result<()> {
-        self.record_type.append_value("summary");
-        self.id.append_value("summary");
+        append_string(&mut self.record_type, "summary")?;
+        append_string(&mut self.id, "summary")?;
         self.geometry_hash.append_null();
         self.waived.append_null();
         self.adapter.append_null();
@@ -147,19 +203,30 @@ impl Rows {
         self.total_area.append_null();
         self.geometry_json.append_null();
         self.source_json.append_null();
-        self.summary_json
-            .append_value(serde_json::to_string(&report.summary)?);
+        append_string(
+            &mut self.summary_json,
+            serde_json::to_string(&report.summary)?,
+        )?;
+        append_string(&mut self.files_json, serde_json::to_string(&report.files)?)?;
+        append_string(
+            &mut self.coverage_json,
+            serde_json::to_string(&report.coverage)?,
+        )?;
+        self.evidence_id.append_null();
+        self.subjects_json.append_null();
+        self.island_index.append_null();
         Ok(())
     }
 
+    /// Expose input selection columns alongside the full serialized source record.
     fn push_input(&mut self, input: &crate::io::SourceRecord) -> Result<()> {
-        self.record_type.append_value("input");
+        append_string(&mut self.record_type, "input")?;
         self.id.append_null();
         self.geometry_hash.append_null();
         self.waived.append_null();
-        self.adapter.append_value(format!("{:?}", input.adapter));
-        self.role.append_value(format!("{:?}", input.role));
-        self.source.append_value(input.path.as_str());
+        append_string(&mut self.adapter, format!("{:?}", input.adapter))?;
+        append_string(&mut self.role, format!("{:?}", input.role))?;
+        append_string(&mut self.source, input.path.as_str())?;
         self.line.append_null();
         self.severity.append_null();
         self.code.append_null();
@@ -168,59 +235,88 @@ impl Rows {
         self.layers_json.append_null();
         self.total_area.append_null();
         self.geometry_json.append_null();
-        self.source_json.append_value(serde_json::to_string(input)?);
+        append_string(&mut self.source_json, serde_json::to_string(input)?)?;
         self.summary_json.append_null();
+        self.files_json.append_null();
+        self.coverage_json.append_null();
+        self.evidence_id.append_null();
+        self.subjects_json.append_null();
+        self.island_index.append_null();
         Ok(())
     }
 
-    fn push_diagnostic(&mut self, diagnostic: &Diagnostic) {
-        self.record_type.append_value("diagnostic");
+    /// Append one attributed diagnostic, leaving an unknown source line null.
+    fn push_diagnostic(&mut self, diagnostic: &Diagnostic) -> Result<()> {
+        append_string(&mut self.record_type, "diagnostic")?;
         self.id.append_null();
         self.geometry_hash.append_null();
         self.waived.append_null();
         self.adapter.append_null();
         self.role.append_null();
-        self.source.append_value(diagnostic.source.as_str());
+        append_string(&mut self.source, diagnostic.source.as_str())?;
         append_u64(&mut self.line, diagnostic.line);
-        self.severity
-            .append_value(severity_label(diagnostic.severity));
-        self.code.append_value(diagnostic.code.as_str());
+        append_string(&mut self.severity, diagnostic.severity.label())?;
+        append_string(&mut self.code, diagnostic.code.as_str())?;
         self.check_name.append_null();
-        self.message.append_value(diagnostic.message.as_str());
+        append_string(&mut self.message, diagnostic.message.as_str())?;
         self.layers_json.append_null();
         self.total_area.append_null();
         self.geometry_json.append_null();
         self.source_json.append_null();
         self.summary_json.append_null();
+        self.files_json.append_null();
+        self.coverage_json.append_null();
+        self.evidence_id.append_null();
+        self.subjects_json.append_null();
+        self.island_index.append_null();
+        Ok(())
     }
 
+    /// Keep the occurrence and supplied waiver state even when an earlier row has
+    /// identical geometry and IDs. Serialize geometry and subjects separately.
     fn push_violation(&mut self, violation: &Violation, waived: bool) -> Result<()> {
-        self.record_type.append_value("finding");
-        self.id.append_value(violation.id.as_str());
-        self.geometry_hash.append_value(violation.id.as_str());
+        append_string(&mut self.record_type, "finding")?;
+        append_string(&mut self.id, violation.id.as_str())?;
+        append_string(&mut self.geometry_hash, violation.id.as_str())?;
         self.waived.append_value(waived);
         self.adapter.append_null();
         self.role.append_null();
         self.source.append_null();
         self.line.append_null();
-        self.severity
-            .append_value(severity_label(violation.severity));
+        append_string(&mut self.severity, violation.severity.label())?;
         self.code.append_null();
-        self.check_name.append_value(violation.check.as_str());
-        append_string(&mut self.message, violation.message.as_deref());
-        self.layers_json
-            .append_value(serde_json::to_string(&violation.layers)?);
+        append_string(&mut self.check_name, violation.check.as_str())?;
+        if let Some(message) = &violation.message {
+            append_string(&mut self.message, message)?;
+        } else {
+            self.message.append_null();
+        }
+        append_string(
+            &mut self.layers_json,
+            serde_json::to_string(&violation.layers)?,
+        )?;
         self.total_area.append_value(violation.total_area);
-        self.geometry_json
-            .append_value(serde_json::to_string(&serde_json::json!({
+        append_string(
+            &mut self.geometry_json,
+            serde_json::to_string(&serde_json::json!({
                 "polygons": violation.polygons,
                 "locations": violation.locations,
-            }))?);
+            }))?,
+        )?;
         self.source_json.append_null();
         self.summary_json.append_null();
+        self.files_json.append_null();
+        self.coverage_json.append_null();
+        append_string(&mut self.evidence_id, violation.evidence_id.as_str())?;
+        append_string(
+            &mut self.subjects_json,
+            serde_json::to_string(&violation.subjects)?,
+        )?;
+        append_u64(&mut self.island_index, violation.island_index);
         Ok(())
     }
 
+    /// Consume the builders in schema order for positional batch construction.
     fn finish(mut self) -> Vec<ArrayRef> {
         vec![
             Arc::new(self.record_type.finish()),
@@ -240,17 +336,35 @@ impl Rows {
             Arc::new(self.geometry_json.finish()),
             Arc::new(self.source_json.finish()),
             Arc::new(self.summary_json.finish()),
+            Arc::new(self.files_json.finish()),
+            Arc::new(self.coverage_json.finish()),
+            Arc::new(self.evidence_id.finish()),
+            Arc::new(self.subjects_json.finish()),
+            Arc::new(self.island_index.finish()),
         ]
     }
 }
 
-fn append_string(builder: &mut StringBuilder, value: Option<&str>) {
-    match value {
-        Some(value) => builder.append_value(value),
-        None => builder.append_null(),
-    }
+/// Arrow Utf8 uses signed 32-bit byte offsets over the whole column.
+/// Check before extending the buffer to avoid a builder panic.
+fn check_offset(current: usize, added: usize) -> Result<()> {
+    anyhow::ensure!(
+        current.saturating_add(added) <= i32::MAX as usize,
+        "Arrow report UTF-8 column exceeds the signed 32-bit offset range"
+    );
+    Ok(())
 }
 
+/// Append one non-null UTF-8 cell if its end offset fits the column format.
+fn append_string(builder: &mut StringBuilder, value: impl AsRef<str>) -> Result<()> {
+    let text = value.as_ref();
+    check_offset(builder.values_slice().len(), text.len())?;
+    builder.append_value(text);
+    Ok(())
+}
+
+/// Preserve absent line or island numbers as null and widen native indices to
+/// unsigned 64-bit values.
 fn append_u64(builder: &mut UInt64Builder, value: Option<usize>) {
     match value {
         Some(value) => builder.append_value(value as u64),
@@ -258,13 +372,48 @@ fn append_u64(builder: &mut UInt64Builder, value: Option<usize>) {
     }
 }
 
-fn severity_label(severity: Severity) -> &'static str {
-    match severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-    }
+/// Verify the same columns after independent Arrow IPC and Parquet decoding.
+#[cfg(test)]
+pub(crate) fn assert_review_batch(batch: &RecordBatch, report: &Report) {
+    use arrow_array::StringArray;
+    assert_eq!(batch.num_rows(), 4);
+    let strings = |name: &str| {
+        batch
+            .column_by_name(name)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .unwrap()
+    };
+    assert_eq!(strings("message").value(1), "first");
+    assert_eq!(strings("message").value(2), "second");
+    assert_eq!(strings("files_json").value(0), r#"["board.gbr"]"#);
+    let coverage: serde_json::Value =
+        serde_json::from_str(strings("coverage_json").value(0)).unwrap();
+    assert_eq!(coverage["checks"][2]["status"], "uncertain");
+    assert_eq!(
+        strings("evidence_id").value(1),
+        report.violations[0].evidence_id
+    );
+    assert_eq!(
+        strings("evidence_id").value(3),
+        report.waived_violations[0].evidence_id
+    );
+    assert_eq!(
+        strings("subjects_json").value(2),
+        r#"[{"kind":"net","id":"N1"}]"#
+    );
+    let islands = batch
+        .column_by_name("island_index")
+        .unwrap()
+        .as_any()
+        .downcast_ref::<arrow_array::UInt64Array>()
+        .unwrap();
+    assert_eq!(islands.value(2), 7);
+    assert!(arrow_array::Array::is_null(islands, 3));
 }
 
+/// Decode IPC files through the Arrow reader and check the column offset limit.
 #[cfg(test)]
 mod tests {
     use std::fs::File;
@@ -279,6 +428,7 @@ mod tests {
 
     use super::write_report_arrow;
 
+    /// Check all row kinds and the nullable legacy display key through IPC decoding.
     #[test]
     fn writes_readable_arrow_report() {
         let active = vec![Violation::new(
@@ -367,5 +517,30 @@ mod tests {
         assert_eq!(geometry_hash.value(3), id.value(3));
         assert_eq!(geometry_hash.value(4), id.value(4));
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Read the physical file and retain repeated findings and uncertain coverage.
+    #[test]
+    fn review_evidence_survives_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("review.arrow");
+        let report = crate::report::review_fixture();
+        write_report_arrow(&report, &path).unwrap();
+        let file = File::open(path).unwrap();
+        let batch = FileReader::try_new(file, None)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        crate::arrow_report::assert_review_batch(&batch, &report);
+    }
+
+    /// Exercise the last representable column byte without allocating two GiB.
+    #[test]
+    fn utf8_offsets_are_cumulative_and_checked() {
+        let max = i32::MAX as usize;
+        super::check_offset(max - 1, 1).unwrap();
+        assert!(super::check_offset(max - 1, 2).is_err());
+        assert!(super::check_offset(1, usize::MAX).is_err());
     }
 }

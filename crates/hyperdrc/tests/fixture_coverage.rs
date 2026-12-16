@@ -4,7 +4,8 @@ use std::process::Command;
 
 /// RESET requires a marker beyond binary64 range. Both surrounding
 /// missing nets still need warnings. The board must remain uncertain
-/// even though the first finding is an ordinary warning.
+/// even though the first finding is an ordinary warning. The SQLite
+/// report must preserve the same coverage and all three occurrences.
 #[test]
 fn missing_nets_survive_an_unreportable_neighbor() {
     let directory = tempfile::tempdir().unwrap();
@@ -19,9 +20,12 @@ fn missing_nets_survive_an_unreportable_neighbor() {
     )
     .unwrap();
     let check = "testpoint-coverage-readiness";
+    let database = directory.path().join("review.sqlite");
     let output = Command::new(env!("CARGO_BIN_EXE_hyperdrc"))
         .arg("--kicad-pcb")
         .arg(&board)
+        .arg("--sqlite-report")
+        .arg(&database)
         .args(["--check", check, "--format", "json", "--allow-findings"])
         .output()
         .unwrap();
@@ -52,4 +56,24 @@ fn missing_nets_survive_an_unreportable_neighbor() {
             .unwrap()
             .contains("point-report-projection")
     );
+
+    let db = rusqlite::Connection::open(database).unwrap();
+    let coverage: String = db
+        .query_row("SELECT coverage_json FROM run_summary", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&coverage).unwrap(),
+        report["coverage"]
+    );
+    let ids = db
+        .prepare("SELECT evidence_id FROM findings ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(ids.len(), 3);
+    for (id, hit) in ids.iter().zip(hits) {
+        assert_eq!(id, &hit["evidence_id"]);
+    }
 }

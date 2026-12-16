@@ -14,6 +14,21 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC report evidence (16 December 2026)
+
+Keep [occurrence and coverage preservation](rustdoc-audit.md#hyperdrc-report-evidence-16-december-2026).
+Reports store additional evidence and SQLite indexes a nonunique display
+key. The Arrow and Parquet writers hold the complete batch in memory.
+Revisit batching at phase close for reports near the signed UTF-8 offset
+limit. A file format change would require reader compatibility checks.
+
+For one KiCad input with two repeated cutout checks and four active
+occurrences, the x86-64 Linux CLI wrote 9,746 bytes of Arrow IPC, 9,280
+bytes of Parquet and a 40,960-byte SQLite database after migration.
+The development executable used by the integration tests was 116,078,328
+bytes. These are absolute output sizes. Earlier SQLite output omitted two
+occurrences. No matched timing, peak memory or shipped size claim.
+
 ### HyperBREP clipped sweep replay (16 December 2026)
 
 Keep the [strict retry](rustdoc-audit.md#hyperbrep-clipped-sweep-replay-16-december-2026).

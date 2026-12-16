@@ -15,19 +15,19 @@ use sha2::{Digest, Sha256};
 use crate::io::SourceRecord;
 use crate::readiness::CheckCoverage;
 
-/// Report model emitted by a completed run.
+/// Findings and evidence collected for a run. Inspect [`Self::coverage`] even
+/// when the active list is empty. An uncertain check can have no findings.
+/// Counts and digests are stored values. Mutating a public field does not
+/// synchronize the other fields or establish the validity of a report.
 #[derive(Debug, Serialize)]
-/// Public data model for `Report`.
 pub struct Report {
     /// Display paths for Gerber-like layer files that participated in the run.
     pub files: Vec<String>,
     /// Structured provenance records for every source file or generated input.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    /// Field `inputs`.
     pub inputs: Vec<SourceRecord>,
     /// Non-finding parser, loader, or readiness diagnostics.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    /// Field `diagnostics`.
     pub diagnostics: Vec<Diagnostic>,
     /// Explicit outcome for every check selected in this run.
     pub coverage: CheckCoverage,
@@ -46,13 +46,11 @@ pub struct Report {
 
 /// Parser or package diagnostic that is not tied to one geometric finding.
 #[derive(Debug, Serialize)]
-/// Public data model for `Diagnostic`.
 pub struct Diagnostic {
     /// Source file, artifact, or subsystem that produced the diagnostic.
     pub source: String,
     /// Optional one-based source line number.
     #[serde(skip_serializing_if = "Option::is_none")]
-    /// Field `line`.
     pub line: Option<usize>,
     /// Severity used by report sinks and CI integrations.
     pub severity: Severity,
@@ -64,7 +62,6 @@ pub struct Diagnostic {
 
 /// Summary counts for the active report.
 #[derive(Debug, Serialize)]
-/// Public data model for `ReportSummary`.
 pub struct ReportSummary {
     /// Number of active error findings.
     pub errors: usize,
@@ -78,7 +75,6 @@ pub struct ReportSummary {
 
 /// Per-check count in a report summary.
 #[derive(Debug, Serialize)]
-/// Public data model for `CheckSummary`.
 pub struct CheckSummary {
     /// Stable check identifier.
     pub check: String,
@@ -88,11 +84,14 @@ pub struct CheckSummary {
 
 /// A single design-readiness finding.
 #[derive(Debug, Serialize)]
-/// Public data model for `Violation`.
 pub struct Violation {
-    /// Stable hash derived from check, layers, geometry, and locations.
+    /// Display and waiver key derived from ordered layers, check, island,
+    /// quantized geometry and subjects. Repeated findings may share it.
+    /// The default Rust hash algorithm can change across releases.
     pub id: String,
-    /// Durable SHA-256 identity suitable for release evidence and comparison.
+    /// Versioned SHA-256 digest of quantized evidence and any bound release
+    /// and policy context. Excludes severity, waiver state and message.
+    /// Digest equality cannot prove exact geometry or distinguish repetitions.
     pub evidence_id: String,
     /// Stable check identifier.
     pub check: String,
@@ -102,7 +101,6 @@ pub struct Violation {
     pub layers: Vec<String>,
     /// Optional geometry island index from checks that split multi-polygons.
     #[serde(skip_serializing_if = "Option::is_none")]
-    /// Field `island_index`.
     pub island_index: Option<usize>,
     /// Sum of all polygon areas in square millimeters.
     pub total_area: f64,
@@ -110,14 +108,12 @@ pub struct Violation {
     pub polygons: Vec<ViolationPolygon>,
     /// Point geometry associated with the finding.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    /// Field `locations`.
     pub locations: Vec<[f64; 2]>,
     /// Structured semantic objects and source ranges involved in the finding.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subjects: Vec<FindingSubject>,
     /// Optional human-readable finding details.
     #[serde(skip_serializing_if = "Option::is_none")]
-    /// Field `message`.
     pub message: Option<String>,
 }
 
@@ -168,7 +164,6 @@ pub struct FindingSubject {
 
 /// Polygon geometry serialized with a violation.
 #[derive(Debug, Serialize)]
-/// Public data model for `ViolationPolygon`.
 pub struct ViolationPolygon {
     /// Polygon area in square millimeters.
     pub area: f64,
@@ -178,10 +173,34 @@ pub struct ViolationPolygon {
     pub holes: Vec<Vec<[f64; 2]>>,
 }
 
+impl Report {
+    /// Reject nonfinite geometry before opening a database or building a columnar
+    /// batch. JSON would otherwise substitute null for a coordinate or area.
+    pub(crate) fn validate_export_geometry(&self) -> anyhow::Result<()> {
+        for v in self.violations.iter().chain(&self.waived_violations) {
+            anyhow::ensure!(
+                v.total_area.is_finite()
+                    && v.locations.iter().flatten().all(|x| x.is_finite())
+                    && v.polygons.iter().all(|p| {
+                        p.area.is_finite()
+                            && p.exterior
+                                .iter()
+                                .chain(p.holes.iter().flatten())
+                                .flatten()
+                                .all(|x| x.is_finite())
+                    }),
+                "nonfinite report geometry for {} ({})",
+                v.check,
+                v.id
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Severity level used by checks and report sinks.
 #[derive(Copy, Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-/// Public enumeration for `Severity`.
 pub enum Severity {
     /// A release-blocking readiness issue.
     Error,
@@ -189,7 +208,18 @@ pub enum Severity {
     Warning,
 }
 
-/// Build aggregate counts for the active report.
+impl Severity {
+    /// Lowercase spelling used by the database, columnar files and review adapters.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warning => "warning",
+        }
+    }
+}
+
+/// Count every active occurrence by severity and check name in sorted name
+/// order. Copy the supplied waiver count independently of active findings.
 pub fn report_summary(violations: &[Violation], waived_count: usize) -> ReportSummary {
     let mut checks = std::collections::BTreeMap::<String, usize>::new();
     let mut errors = 0;
@@ -215,7 +245,11 @@ pub fn report_summary(violations: &[Violation], waived_count: usize) -> ReportSu
 }
 
 impl Violation {
-    /// Create a violation and compute its stable id and total polygon area.
+    /// Sum the supplied polygon areas and derive both keys without subjects
+    /// or release context. Use finite board coordinates and areas. This
+    /// constructor trusts rings, indices and area values without validation.
+    /// Both keys round coordinates and areas to millionths for hashing.
+    /// Bind subjects before adding release and policy digests.
     pub fn new(
         check: impl Into<String>,
         severity: Severity,
@@ -304,7 +338,10 @@ impl Violation {
     }
 }
 
-/// Convert report geometry into a GeoJSON feature collection.
+/// Emit active polygons and locations as separate GeoJSON features in board
+/// coordinates. Findings without geometry contribute no features. Use the report for
+/// diagnostics, coverage and waivers. Coordinates must be finite for numeric JSON
+/// output. No projection to geographic coordinates or topology validation occurs.
 pub fn report_to_geojson(report: &Report) -> Value {
     let features = report
         .violations
@@ -318,6 +355,7 @@ pub fn report_to_geojson(report: &Report) -> Value {
     })
 }
 
+/// Emit polygons first and then points, preserving the order within each list.
 fn violation_to_features(violation: &Violation) -> Vec<Value> {
     let mut features = Vec::new();
 
@@ -346,6 +384,8 @@ fn violation_to_features(violation: &Violation) -> Vec<Value> {
     features
 }
 
+/// Copy both keys, subjects and the whole finding area onto each of its features.
+/// Summing the area across features can count one finding repeatedly.
 fn feature_properties(violation: &Violation) -> Value {
     json!({
         "id": violation.id,
@@ -360,6 +400,7 @@ fn feature_properties(violation: &Violation) -> Value {
     })
 }
 
+/// Copy the exterior followed by each hole. Preserve supplied closure and winding.
 fn polygon_coordinates(polygon: &ViolationPolygon) -> Vec<Vec<[f64; 2]>> {
     let mut rings = Vec::with_capacity(polygon.holes.len() + 1);
     rings.push(polygon.exterior.clone());
@@ -367,6 +408,9 @@ fn polygon_coordinates(polygon: &ViolationPolygon) -> Vec<Vec<[f64; 2]>> {
     rings
 }
 
+/// Hash the ordered display fields and rounded coordinates. The ring traversal
+/// contributes successive points without boundary tags. This legacy key is unsuitable
+/// for authenticating a report.
 fn violation_id(
     check: &str,
     layers: &[String],
@@ -400,6 +444,9 @@ fn violation_id(
     format!("{:016x}", hasher.finish())
 }
 
+/// Hash versioned, length-delimited fields with sorted layers, polygon encodings,
+/// point coordinates and subjects. Keep multiplicity and bind optional context.
+/// Subject source ranges break ties after kind and ID.
 fn evidence_id(
     check: &str,
     layers: &[String],
@@ -474,6 +521,8 @@ fn evidence_id(
     format!("sha256:{:x}", hasher.finalize())
 }
 
+/// Encode area and exterior before the sorted hole encodings. Preserve the starting
+/// vertex, direction and explicit closing point of each ring.
 fn canonical_polygon_bytes(polygon: &ViolationPolygon) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&quantize(polygon.area).to_be_bytes());
@@ -495,6 +544,8 @@ fn canonical_polygon_bytes(polygon: &ViolationPolygon) -> Vec<u8> {
     bytes
 }
 
+/// Prefix the vertex count and append each rounded coordinate as a big-endian signed
+/// integer.
 fn digest_ring_bytes(bytes: &mut Vec<u8>, ring: &[[f64; 2]]) {
     bytes.extend_from_slice(&(ring.len() as u64).to_be_bytes());
     for point in ring {
@@ -504,6 +555,8 @@ fn digest_ring_bytes(bytes: &mut Vec<u8>, ring: &[[f64; 2]]) {
     }
 }
 
+/// Order by source locator and both byte and line positions. Missing sources sort as
+/// an empty locator and all zero positions.
 fn source_sort_key(source: Option<&FindingSourceSpan>) -> (&str, u64, u32, u32, u64, u32, u32) {
     source.map_or(("", 0, 0, 0, 0, 0, 0), |source| {
         (
@@ -518,6 +571,8 @@ fn source_sort_key(source: Option<&FindingSourceSpan>) -> (&str, u64, u32, u32, 
     })
 }
 
+/// Frame the name and payload separately with big-endian byte lengths to preserve
+/// boundaries across successive hash updates.
 fn digest_field(hasher: &mut Sha256, name: &[u8], value: &[u8]) {
     hasher.update((name.len() as u64).to_be_bytes());
     hasher.update(name);
@@ -525,6 +580,8 @@ fn digest_field(hasher: &mut Sha256, name: &[u8], value: &[u8]) {
     hasher.update(value);
 }
 
+/// Use the v1 literal `<unbound>` for absent digests. A caller supplying that exact
+/// string cannot distinguish it from absence.
 fn digest_optional_string(hasher: &mut Sha256, name: &[u8], value: Option<&str>) {
     match value {
         Some(value) => digest_field(hasher, name, value.as_bytes()),
@@ -532,6 +589,8 @@ fn digest_optional_string(hasher: &mut Sha256, name: &[u8], value: Option<&str>)
     }
 }
 
+/// Represent an index in eight big-endian bytes and absence with the shorter v1
+/// marker `<none>`.
 fn digest_optional_usize(hasher: &mut Sha256, name: &[u8], value: Option<usize>) {
     match value {
         Some(value) => digest_field(hasher, name, &(value as u64).to_be_bytes()),
@@ -539,14 +598,81 @@ fn digest_optional_usize(hasher: &mut Sha256, name: &[u8], value: Option<usize>)
     }
 }
 
+/// Round the two board coordinates independently for both finding keys.
 fn quantize_point(point: [f64; 2]) -> [i64; 2] {
     [quantize(point[0]), quantize(point[1])]
 }
 
+/// Scale by one million in binary64 and round ties away from zero. The integer cast
+/// saturates out of range and maps NaN to zero. Use only for legacy identity
+/// encoding.
 fn quantize(value: f64) -> i64 {
     (value * 1_000_000.0).round() as i64
 }
 
+/// Exercise repeated observations, a waived record and a separate unresolved check
+/// through each report adapter. The two active messages share both identities.
+#[cfg(test)]
+pub(crate) fn review_fixture() -> Report {
+    use crate::readiness::{CheckRunDisposition, ReadinessRunner};
+    let finding = |message: &str| {
+        Violation::new(
+            "copper-overlap",
+            Severity::Error,
+            vec!["A|B".into()],
+            Some(7),
+            vec![],
+            vec![[2.0, 3.0]],
+            Some(message.into()),
+        )
+        .with_subjects(vec![FindingSubject {
+            kind: "net".into(),
+            id: "N1".into(),
+            source: None,
+        }])
+        .with_evidence_context(&EvidenceContext {
+            release_digest: Some("sha256:test".into()),
+            policy_digest: None,
+        })
+    };
+    let mut violations = vec![];
+    let coverage = ReadinessRunner::new([
+        crate::Check::CopperOverlap,
+        crate::Check::CopperOverlap,
+        crate::Check::StackupReadiness,
+    ])
+    .run(&mut violations, |check, out| {
+        if check == crate::Check::StackupReadiness {
+            return Ok::<_, ()>(CheckRunDisposition::Uncertain("missing stackup".into()));
+        }
+        out.push(finding(if out.is_empty() { "first" } else { "second" }));
+        Ok(CheckRunDisposition::Executed)
+    })
+    .unwrap();
+    let waived = Violation::new(
+        "silk",
+        Severity::Warning,
+        vec!["A".into()],
+        None,
+        vec![],
+        vec![[1.0, 1.0]],
+        None,
+    );
+    Report {
+        files: vec!["board.gbr".into()],
+        inputs: vec![],
+        diagnostics: vec![],
+        coverage,
+        violation_count: violations.len(),
+        waived_count: 1,
+        waived_violations: vec![waived],
+        summary: report_summary(&violations, 1),
+        violations,
+    }
+}
+
+/// Exercise report summaries, identity inputs, feature projections and file export
+/// guards.
 #[cfg(test)]
 mod tests {
     use super::{
@@ -554,6 +680,7 @@ mod tests {
         report_summary, report_to_geojson,
     };
 
+    /// Check repeatability and the algorithm tag on a freshly constructed finding.
     #[test]
     fn violation_ids_are_stable_for_identical_input() {
         let left = sample_violation();
@@ -564,6 +691,7 @@ mod tests {
         assert!(left.evidence_id.starts_with("sha256:"));
     }
 
+    /// Vary only the release digest under one policy and check waiver key stability.
     #[test]
     fn durable_evidence_identity_binds_release_and_policy_context() {
         let base = sample_violation();
@@ -580,6 +708,7 @@ mod tests {
         assert_ne!(release_a.evidence_id, release_b.evidence_id);
     }
 
+    /// Separate active severity counts from the externally supplied waiver count.
     #[test]
     fn summary_counts_errors_warnings_waivers_and_checks() {
         let violations = vec![
@@ -603,6 +732,7 @@ mod tests {
         assert_eq!(summary.checks.len(), 2);
     }
 
+    /// Check feature multiplicity for a polygon and a separate point finding.
     #[test]
     fn geojson_contains_polygon_and_point_features() {
         let violations = vec![
@@ -634,6 +764,7 @@ mod tests {
         assert_eq!(geojson["features"].as_array().unwrap().len(), 2);
     }
 
+    /// Supply a closed triangle with a caller-provided area for identity tests.
     fn sample_violation() -> Violation {
         Violation::new(
             "sample-check",
@@ -650,6 +781,7 @@ mod tests {
         )
     }
 
+    /// Distinguish two instance IDs on the same geometry and the unbound case.
     #[test]
     fn structured_subjects_participate_in_stable_finding_identity() {
         let base = Violation::new(
@@ -692,5 +824,22 @@ mod tests {
 
         assert_ne!(base.id, left.id);
         assert_ne!(left.id, right.id);
+    }
+
+    /// Geometry stored in JSON must never turn a nonfinite coordinate into a null.
+    #[test]
+    fn reject_nonfinite_review_geometry() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut report = super::review_fixture();
+        report.waived_violations[0].locations[0][1] = f64::NAN;
+        for write in [
+            crate::arrow_report::write_report_arrow,
+            crate::parquet_report::write_report_parquet,
+            crate::sqlite_report::write_report_sqlite,
+        ] {
+            let path = dir.path().join("invalid");
+            assert!(write(&report, &path).is_err());
+            assert!(!path.exists());
+        }
     }
 }

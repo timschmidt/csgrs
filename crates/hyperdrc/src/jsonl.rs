@@ -13,8 +13,10 @@ use crate::report::{Report, Violation};
 /// Serialize the run header, inputs, diagnostics, active findings and waived
 /// findings, in that order. Preserve order within each collection and end
 /// every record with a newline. Builds the entire string in memory and
-/// propagates record serialization errors.
+/// rejects nonfinite geometry before serialization. The header includes ordered
+/// check coverage even when no findings were emitted.
 pub fn report_to_jsonl(report: &Report) -> Result<String> {
+    report.validate_export_geometry()?;
     let mut lines = Vec::with_capacity(
         1 + report.inputs.len()
             + report.diagnostics.len()
@@ -44,11 +46,12 @@ pub fn report_to_jsonl(report: &Report) -> Result<String> {
     Ok(format!("{}\n", lines.join("\n")))
 }
 
-/// Copy the report file list and stored summary counts into the initial run row.
+/// Copy the report file list, check coverage and stored summary counts into the initial run row.
 fn run_record(report: &Report) -> Value {
     json!({
         "kind": "run",
         "files": report.files,
+        "coverage": report.coverage,
         "violation_count": report.violation_count,
         "waived_count": report.waived_count,
         "summary": report.summary,
@@ -137,5 +140,16 @@ mod tests {
         assert_eq!(records[4]["kind"], "violation");
         assert_eq!(records[4]["waived"], true);
         assert_eq!(records[4]["geometry_hash"], records[4]["violation"]["id"]);
+    }
+
+    /// Keep coverage in the header and reject geometry that JSON would silently null.
+    #[test]
+    fn review_header_preserves_uncertainty() {
+        let mut report = crate::report::review_fixture();
+        let lines = report_to_jsonl(&report).unwrap();
+        let header: Value = serde_json::from_str(lines.lines().next().unwrap()).unwrap();
+        assert_eq!(header["coverage"]["checks"][2]["reason"], "missing stackup");
+        report.violations[0].total_area = f64::INFINITY;
+        assert!(report_to_jsonl(&report).is_err());
     }
 }

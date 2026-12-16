@@ -5,6 +5,33 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC report evidence (2026-12-16)
+
+SQLite `findings.id` is now a nonunique display and waiver key.
+A repeated check can emit the same finding twice. Count rows and use
+`rowid` to distinguish occurrences within the current snapshot. Keep
+`evidence_id` for release comparisons. It can also repeat. The historical
+`geometry_hash` alias still holds the display ID. Recreate reports from
+source to recover occurrences already overwritten by an older writer.
+
+A write replaces the run and upgrades the standard legacy tables in
+one transaction. Use a fresh database for a customized schema. SQLite
+now rejects counts and indices that exceed the signed integer range.
+SQLite, Arrow IPC, Parquet and JSON Lines reject nonfinite geometry.
+
+Select columns by name. SQLite and the two columnar files add
+`coverage_json` and `files_json` to summary rows and `evidence_id` and
+`subjects_json` to findings. Arrow and Parquet also add `island_index`.
+The JSON Lines header and SARIF invocation properties now include
+`coverage`. SARIF results expose `evidenceId` and `subjects` in properties.
+Inspect coverage even when there are no findings.
+
+The [review filters](research/rustdoc-audit.md#hyperdrc-report-evidence-16-december-2026)
+use `data-layers-json` to distinguish names containing a vertical bar.
+Standalone SVG retains `data-layers` for existing consumers. Use the JSON
+attribute for unambiguous parsing. Clearing all states hides all cards
+and overlay marks. Explicit polygon holes use even-odd fill.
+
 ## HyperBREP face charts (2026-12-16)
 
 `SurfaceIntersectionPcurve::is_available` is now public. Earlier guidance

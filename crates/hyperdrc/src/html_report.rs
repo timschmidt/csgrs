@@ -4,10 +4,13 @@
 //! creating a second drawing path. That keeps visual review consistent across
 //! `--svg-overlay` artifacts and browser-based report bundles.
 
-use crate::report::{Report, Severity, Violation};
+use crate::report::{Report, Violation};
 use crate::svg_overlay;
 
-/// Run the `report_to_html` design-readiness check or report helper.
+/// Build a self-contained browser review with stored totals, check outcomes,
+/// diagnostics, inputs, active and waived cards and an active-only SVG overlay.
+/// Filters change visibility without recomputing counts. Use the structured report to
+/// retrieve all coordinates, source ranges and coverage metadata.
 pub fn report_to_html(report: &Report) -> String {
     let mut out = String::new();
     out.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n");
@@ -40,6 +43,19 @@ pub fn report_to_html(report: &Report) -> String {
         out.push_str("<tr><td colspan=\"2\">No active findings.</td></tr>\n");
     }
     out.push_str("</tbody></table>\n</section>\n");
+
+    if !report.coverage.checks.is_empty() {
+        out.push_str("<section>\n<h2>Check coverage</h2>\n<table><thead><tr><th>Check</th><th>Status</th><th>Reason</th></tr></thead><tbody>\n");
+        for record in &report.coverage.checks {
+            out.push_str(&format!(
+                "<tr><td>{}</td><td>{:?}</td><td>{}</td></tr>\n",
+                escape_html(&record.check),
+                record.status,
+                escape_html(record.reason.as_deref().unwrap_or_default()),
+            ));
+        }
+        out.push_str("</tbody></table>\n</section>\n");
+    }
 
     out.push_str("<section>\n<h2>Parser Diagnostics</h2>\n");
     if report.diagnostics.is_empty() {
@@ -129,16 +145,15 @@ pub fn report_to_html(report: &Report) -> String {
     out
 }
 
+/// Display one active or waived occurrence, both keys and a geometry summary. The
+/// legacy geometry hash label refers to the display key.
 fn finding_card(violation: &Violation, state: &str) -> String {
-    let severity = match violation.severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-    };
+    let severity = violation.severity.label();
     let mut out = String::new();
     out.push_str(&format!(
-        "<article class=\"finding {severity} {state}\" data-state=\"{}\" data-layers=\"{}\" data-geometry-hash=\"{}\">\n",
+        "<article class=\"finding {severity} {state}\" data-state=\"{}\" {} data-geometry-hash=\"{}\">\n",
         escape_html_attr(state),
-        escape_html_attr(&violation.layers.join("|")),
+        svg_overlay::layer_attributes(&violation.layers),
         escape_html_attr(&violation.id)
     ));
     out.push_str(&format!(
@@ -151,6 +166,10 @@ fn finding_card(violation: &Violation, state: &str) -> String {
     out.push_str(&format!(
         "<p class=\"meta\">Geometry hash: <code>{}</code></p>\n",
         escape_html(&violation.id)
+    ));
+    out.push_str(&format!(
+        "<p class=\"meta\">Evidence ID: <code>{}</code></p>\n",
+        escape_html(&violation.evidence_id)
     ));
     if let Some(message) = &violation.message {
         out.push_str(&format!("<p>{}</p>\n", escape_html(message)));
@@ -172,6 +191,7 @@ fn finding_card(violation: &Violation, state: &str) -> String {
     out
 }
 
+/// Offer only states present in the report, with active findings first.
 fn finding_states(report: &Report) -> Vec<String> {
     let mut states = Vec::new();
     if !report.violations.is_empty() {
@@ -183,6 +203,7 @@ fn finding_states(report: &Report) -> Vec<String> {
     states
 }
 
+/// Collect sorted distinct nonempty layer names across both waiver states.
 fn finding_layers(report: &Report) -> Vec<String> {
     let mut layers = std::collections::BTreeSet::new();
     for violation in report
@@ -199,6 +220,7 @@ fn finding_layers(report: &Report) -> Vec<String> {
     layers.into_iter().collect()
 }
 
+/// Preview at most the first six points to six decimal places in report units.
 fn coordinates(locations: &[[f64; 2]]) -> String {
     locations
         .iter()
@@ -208,6 +230,7 @@ fn coordinates(locations: &[[f64; 2]]) -> String {
         .join(", ")
 }
 
+/// Encode markup delimiters, ampersands and both quote characters in report text.
 fn escape_html(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -217,10 +240,12 @@ fn escape_html(value: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// Apply the same escaping to values inside quoted HTML attributes.
 fn escape_html_attr(value: &str) -> String {
     escape_html(value)
 }
 
+/// Inline layout, severity accents and waiver cues for offline review.
 const STYLE: &str = r#"
 :root {
   color-scheme: light;
@@ -302,16 +327,19 @@ th {
   border-left-style: dashed;
 }
 .meta {
+  overflow-wrap: anywhere;
   color: #57606a;
   font-size: 0.92rem;
 }
 "#;
 
+/// Show cards and active overlay marks only for selected states and at least one
+/// selected layer. Layerless items depend on state alone. Read JSON names to preserve
+/// embedded separators.
 const SCRIPT: &str = r#"
 document.addEventListener("DOMContentLoaded", () => {
   const toggles = Array.from(document.querySelectorAll("[data-layer-toggle]"));
   const stateToggles = Array.from(document.querySelectorAll("[data-state-toggle]"));
-  const layerSeparator = "|";
   const activeLayers = () => new Set(
     toggles
       .filter((toggle) => toggle.checked)
@@ -322,17 +350,16 @@ document.addEventListener("DOMContentLoaded", () => {
       .filter((toggle) => toggle.checked)
       .map((toggle) => toggle.getAttribute("data-state-toggle"))
   );
-  const itemLayers = (item) => (item.getAttribute("data-layers") || "")
-    .split(layerSeparator)
+  const itemLayers = (item) => JSON.parse(item.getAttribute("data-layers-json"))
     .filter(Boolean);
   const refresh = () => {
     const active = activeLayers();
     const states = activeStates();
-    document.querySelectorAll("[data-layers]").forEach((item) => {
+    document.querySelectorAll("[data-layers-json]").forEach((item) => {
       const layers = itemLayers(item);
       const state = item.getAttribute("data-state");
       const layerVisible = layers.length === 0 || layers.some((layer) => active.has(layer));
-      const stateVisible = !state || states.size === 0 || states.has(state);
+      const stateVisible = !state || states.has(state);
       const visible = layerVisible && stateVisible;
       item.style.display = visible ? "" : "none";
     });
@@ -343,12 +370,14 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 "#;
 
+/// Check embedded SVG, report text escaping and shared filter metadata.
 #[cfg(test)]
 mod tests {
     use crate::report::{Report, Severity, Violation, report_summary};
 
     use super::report_to_html;
 
+    /// Verify both waiver states, controls, display IDs and escaped user text.
     #[test]
     fn html_report_contains_summary_overlay_and_escaped_findings() {
         let violations = vec![Violation::new(
@@ -396,5 +425,26 @@ mod tests {
         assert!(html.contains("mask&lt;sliver&gt;"));
         assert!(html.contains("opening crosses R1 &amp; C1"));
         assert!(html.contains("1 waived"));
+    }
+
+    /// Layer names can contain the legacy separator. Coverage and state must remain visible.
+    #[test]
+    fn isolated_layer_names_and_uncertain_checks() {
+        let report = crate::report::review_fixture();
+        let html = report_to_html(&report);
+        assert!(html.contains("missing stackup"));
+        assert!(html.contains(&report.violations[0].evidence_id));
+        assert_eq!(html.matches("data-state=\"active\"").count(), 4);
+        assert_eq!(
+            html.matches(r#"data-layers-json="[&quot;A|B&quot;]""#)
+                .count(),
+            4
+        );
+        assert_eq!(
+            html.matches(r#"data-layers-json="[&quot;A&quot;]""#)
+                .count(),
+            1
+        );
+        assert!(!html.contains("states.size === 0"));
     }
 }
