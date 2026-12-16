@@ -48421,6 +48421,69 @@ Local evidence branch `rustdoc-rational-circle-line-20261216` at
 It includes the patches, refusal probes, test and inventory results, cost
 samples, traces and reproduction instructions.
 
+## Hypercurve region timings and PCB Boolean witnesses (16 December 2026)
+
+Reviewed `crates/hypercurve/benches/bezier_region.rs` and
+`crates/hypercurve/tests/hypercurve_pcb_boolean_regressions.rs` end to end
+against `aa9f6ca52c2a38ce10bfea90bbe39e8bedf12b16`. Traced the policy adapters,
+optional integrals, prefix enclosures, profile indices, retained vertices,
+Boolean result accessors and consumers of the measured values. This batch
+changes development targets only.
+
+- P6, P8–P9 and P35–P37. Zero measurement iterations divided a duration
+  by zero. `crates/hypercurve/scripts/test-bezier-region-bench.sh` now
+  checks explicit skips, mode precedence and two positive samples at the
+  real Cargo entry point. Replacing the conic integral with `None` in a
+  scratch build previously produced an exact-area timing. The revised row
+  rejects missing integrals before reporting. Require certified observations
+  and propagate original errors. Check the square, lens, frame and adjacent
+  square areas, roles, interior classifications, nonempty enclosures and
+  Boolean loop counts independently of the historical checksums. Separately
+  integrated the cubic in the power basis and derived its prefix controls
+  at 3/4. The final conic value must lie strictly between 3.7823 and
+  3.7824 by certified comparison. The enclosure checks the expected scale
+  of the symbolic integral, without proving equality to the sector formula.
+- P15, P17–P19 and P35. A detached square of area 4 × 10⁻¹⁴ survived the old
+  projected-area and point checks. Require certified empty symmetric
+  difference with the direct union for each compound order and policy
+  replay. Retain the projected-area and classification assertions.
+  Shifting all 128 holes one row in the sparse fixture preserved the old
+  totals. Match all 512 exteriors by exact grid position and check owner
+  indices, hole positions and extents. Both mutations now fail for their
+  intended reasons. Rejected a draft requiring a native geometry view for
+  every retained edge and one using cached rationals as map keys. Use the
+  retained integer vertices of these square fixtures. Neither check depends
+  on the order of returned profiles.
+
+With default and all features, the benchmark's private Rustdoc inventory
+went from 1/15 to 23/23 documented declarations and the PCB source from
+8/20 to 20/20. The ten expanded PCB tests went from zero to ten documented.
+Checked private rendered pages and both library Rustdoc builds with warnings
+denied. All ten PCB tests passed in both release configurations, as did
+108 promotion, 18 polynomial admission and 13 qualified-query tests with all
+features. Both benchmark script runs, ShellCheck, formatting and focused
+Clippy with warnings denied passed. Verbose Cargo logs retained existing
+third-party dependency warnings. No kernel, release API or general coverage
+claim follows from this batch.
+
+The 18 standard rows, three positive measurement rows and two carrier-only
+rows preserved names, counts and reported checksums under each feature set.
+Instrumented three-iteration copies of the 21 distinct timed sections agreed
+per dispatch path and allocation request totals before and after. STRICT
+recorded 168,620 dispatches and 45,075 requests for 4,629,635 bytes.
+APPROXIMATE_512 recorded 167,828 and 45,165 for 4,592,195 bytes. The
+benchmark itself uses STRICT. The all-feature executable grew by 44,232
+bytes and the default one by 41,504. Across seven alternating pairs,
+default cached area moved from 79.32 to 86.29 ns and all-feature cached
+area from 104.79 to 100.23 ns. These shared-host observations do not
+establish a speed change or bound peak memory.
+
+Local evidence branch `rustdoc-region-bench-pcb-20261216` at
+`d9248df317cd359fa93a3fe605b78cc24ec2ab15` retains `docs/evidence/2026-12-16-region-bench-pcb`
+(52 files, 359,058 bytes, digest `19f7a4559b2607082fdf98f214c318ab209ac7eb82a7c2acbaa25af09cc7cb42`).
+It includes the patches, mutations, test and inventory results, cost
+samples, traces and reproduction instructions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

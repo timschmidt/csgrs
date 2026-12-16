@@ -5,15 +5,22 @@
 //! copper image. Treating the two images as one all-to-all Boolean exposed a
 //! severe performance cliff in the unified region kernel. Keep both a routine
 //! reduced case and the original Easyduino-scale topology in the corpus.
+//! The grid fixtures use subdivided squares. Separate rounded-pad fixtures
+//! exercise concurrent intersections of lines and circles.
 
+/// Policy scopes, certainty checks and exact classification assertions.
 mod support;
 use hypercurve::{BulgeVertex2, Contour2, CurveRegion2, Point2, PredicatePolicy, Real};
 use support::IntoCertified;
 
+/// Lift a grid vertex to integer coordinates without a floating-point conversion.
 fn point(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Walk a counterclockwise square with equal integer steps and zero bulges.
+/// The positive subdivision count must divide twice the positive half-extent.
+/// Fixture coordinates and intermediate products must fit in i64.
 fn subdivided_square(
     center_x: i64,
     center_y: i64,
@@ -63,6 +70,9 @@ fn subdivided_square(
         .expect("subdivided exact square forms a closed contour")
 }
 
+/// Put a smaller square inside each of the first `subject_count` cover
+/// squares on a 32-column grid. The pitch of 100 leaves 40 between covers
+/// and each aperture has clearance 2 on every side.
 fn pcb_containment_fixture(
     cover_count: usize,
     subject_count: usize,
@@ -87,22 +97,24 @@ fn pcb_containment_fixture(
             CurveRegion2::try_from_native_contours(cover, Vec::new())
         })
         .expect("disjoint cover components form an exact region")
-        .into_value(),
+        .into_certified(),
         crate::support::under(&policy, || {
             CurveRegion2::try_from_native_contours(subject, Vec::new())
         })
         .expect("disjoint subject components form an exact region")
-        .into_value(),
+        .into_certified(),
     )
 }
 
+/// Require a certified empty paste-minus-copper result and check that the
+/// first two component centers are interior. Use at least two covers.
 fn assert_exact_containment_difference_is_empty(cover_count: usize, subject_count: usize) {
     let (cover, subject) = pcb_containment_fixture(cover_count, subject_count);
     let result = crate::support::under(&PredicatePolicy::STRICT, || {
         subject.boolean_region(&cover, hypercurve::BooleanOp::Difference)
     })
     .expect("PCB containment difference must decide exactly")
-    .value;
+    .into_certified();
     assert!(result.is_empty());
 
     for point in [point(0, 0), point(100, 0)] {
@@ -110,17 +122,19 @@ fn assert_exact_containment_difference_is_empty(cover_count: usize, subject_coun
             crate::support::under(&PredicatePolicy::STRICT, || cover
                 .classify_point(&point.clone().into()))
             .expect("cover point classification must decide")
-            .into_value(),
+            .into_certified(),
             hypercurve::RegionPointLocation::Inside,
         );
     }
 }
 
+/// Run the reduced containment witness with 24 apertures and 64 covers.
 #[test]
 fn pcb_process_image_containment_regression_decides_exactly() {
     assert_exact_containment_difference_is_empty(64, 24);
 }
 
+/// Retain the Nano-scale containment workload with the full component counts.
 #[test]
 fn easyduino_scale_process_image_containment_corpus() {
     // Matches the order of magnitude observed in the Easyduino Nano release:
@@ -128,6 +142,8 @@ fn easyduino_scale_process_image_containment_corpus() {
     assert_exact_containment_difference_is_empty(479, 138);
 }
 
+/// Exercise all 1,098 material components and 455 holes. The 136 apertures
+/// start after the holed prefix so none intersects an excluded interior.
 #[test]
 fn easyduino_uno_scale_process_image_with_holes_corpus() {
     // Matches the Easyduino Uno front-copper topology that originally took
@@ -158,22 +174,25 @@ fn easyduino_uno_scale_process_image_with_holes_corpus() {
         CurveRegion2::try_from_native_contours(materials, holes)
     })
     .expect("holed front-copper corpus forms an exact region")
-    .into_value();
+    .into_certified();
     let subject = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_contours(subjects, Vec::new())
     })
     .expect("paste corpus forms an exact region")
-    .into_value();
+    .into_certified();
 
     let result = crate::support::under(&policy, || {
         subject.boolean_region(&cover, hypercurve::BooleanOp::Difference)
     })
     .expect("holed PCB containment difference must decide exactly")
-    .value;
+    .into_certified();
 
     assert!(result.is_empty());
 }
 
+/// Assign one concentric hole to each of the first 128 of 512 materials.
+/// Check each geometric owner and its source boundary indices independently
+/// of profile order. This verifies grouping, not the number of search steps.
 #[test]
 fn pcb_process_image_hole_ownership_culls_sparse_materials() {
     let centers = (0..512).map(|index| {
@@ -185,16 +204,30 @@ fn pcb_process_image_hole_ownership_culls_sparse_materials() {
         .clone()
         .map(|(x, y)| subdivided_square(x, y, 30, 15))
         .collect::<Vec<_>>();
+    let integer = |coordinate: &Real| {
+        let value = coordinate
+            .exact_rational_ref()
+            .expect("rational grid coordinate");
+        i64::try_from(value.to_big_integer().expect("integral vertex")).expect("fixture fits i64")
+    };
+    let mut expected = centers
+        .clone()
+        .enumerate()
+        .map(|(index, (x, y))| ((x - 30, y - 30), (index, x, y)))
+        .collect::<std::collections::HashMap<_, _>>();
     let holes = centers
         .take(128)
         .map(|(x, y)| subdivided_square(x, y, 10, 10))
         .collect::<Vec<_>>();
-    let region = CurveRegion2::try_from_native_contours(materials, holes)
-        .expect("sparse material and hole loops form an exact region");
-
-    let profiles = region
-        .boundary_profiles()
-        .expect("PCB profile ownership must complete exactly");
+    let policy = PredicatePolicy::STRICT;
+    let region = support::under(&policy, || {
+        CurveRegion2::try_from_native_contours(materials, holes)
+    })
+    .expect("sparse material and hole loops form an exact region")
+    .into_certified();
+    let profiles = support::under(&policy, || region.boundary_profiles())
+        .expect("PCB profile ownership must complete exactly")
+        .into_certified();
 
     assert_eq!(profiles.len(), 512);
     assert_eq!(
@@ -205,12 +238,58 @@ fn pcb_process_image_hole_ownership_culls_sparse_materials() {
         128
     );
     assert!(profiles.iter().all(|profile| profile.holes().len() <= 1));
+
+    // The square edges are straight. Their vertices determine the exact
+    // box even if the contour starts on another side or runs in reverse.
+    let bounds = |boundary: &hypercurve::CurveRegionBoundaryLoop2| {
+        let vertices = boundary
+            .curves()
+            .iter()
+            .map(|edge| {
+                edge.start()
+                    .coordinates()
+                    .expect("integer square vertex")
+                    .clone()
+            })
+            .collect::<Vec<_>>();
+        support::decided(hypercurve::Aabb2::from_points(&vertices))
+    };
+    for profile in profiles {
+        let material = profile.material();
+        assert_eq!(
+            material,
+            &region.boundary_loops()[profile.material_loop_index()]
+        );
+        let outer = bounds(material);
+        let (index, x, y) = expected
+            .remove(&(integer(outer.min_x()), integer(outer.min_y())))
+            .expect("distinct grid material");
+        assert_eq!(outer.max(), &point(x + 30, y + 30));
+        assert_eq!(
+            profile.holes().len(),
+            usize::from(index < 128),
+            "grid cell {index}"
+        );
+        assert_eq!(profile.hole_loop_indices().len(), profile.holes().len());
+        if let [hole] = profile.holes() {
+            assert_eq!(
+                *hole,
+                &region.boundary_loops()[profile.hole_loop_indices()[0]]
+            );
+            let inner = bounds(hole);
+            assert_eq!(inner.min(), &point(x - 10, y - 10));
+            assert_eq!(inner.max(), &point(x + 10, y + 10));
+        }
+    }
+    assert!(expected.is_empty());
 }
 
+/// Convert an exact board dimension or transform coefficient with nonzero denominator.
 fn ratio(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Retain both exact coordinates as a point suitable for region classification.
 fn exact_point(x: Real, y: Real) -> hypercurve::CurvePoint2 {
     Point2::new(x, y).into()
 }
@@ -232,6 +311,7 @@ fn rotated(region: &CurveRegion2, degrees: i64) -> CurveRegion2 {
         .unwrap()
 }
 
+/// Move the pad in its current frame without changing the orientation of any arc.
 fn translated(region: &CurveRegion2, x: Real, y: Real) -> CurveRegion2 {
     region
         .transform_affine(
@@ -281,7 +361,8 @@ fn rotated_rounded_pad() -> CurveRegion2 {
 }
 
 /// Builds one filled region from every loop of `regions`, keeping their
-/// roles and using the nonzero rule, as an aggregate copper image does.
+/// roles for positive operands and exchanging material and hole roles
+/// for negative ones. Propagate boundary replay and nonzero fill failures.
 fn compound(regions: &[(&CurveRegion2, bool)]) -> hypercurve::ExactCurveResult<CurveRegion2> {
     use hypercurve::{CurveRegionLoopRole, FillRule};
     let mut paths = Vec::new();
@@ -306,6 +387,7 @@ fn compound(regions: &[(&CurveRegion2, bool)]) -> hypercurve::ExactCurveResult<C
 /// An exact planar affine map `(x, y) -> (a x + b y + e, c x + d y + f)`.
 type AffineMap = [Real; 6];
 
+/// Leave board-space classification probes at their authored coordinates.
 fn identity_map() -> AffineMap {
     [
         Real::one(),
@@ -317,11 +399,14 @@ fn identity_map() -> AffineMap {
     ]
 }
 
+/// Transform the complete region independently of any shared edge source.
+/// The rotation and reflection fixtures preserve circles and absolute area.
 fn mapped_region(region: &CurveRegion2, map: &AffineMap) -> CurveRegion2 {
     let [a, b, c, d, e, f] = map;
     region.transform_affine(a, b, c, d, e, f).unwrap()
 }
 
+/// Apply the same six coefficients directly to a board-space query.
 fn mapped_point(map: &AffineMap, x: &Real, y: &Real) -> hypercurve::CurvePoint2 {
     let [a, b, c, d, e, f] = map;
     exact_point(a * x + b * y + e, c * x + d * y + f)
@@ -365,10 +450,12 @@ fn circular_zone_outline() -> CurveRegion2 {
     .unwrap()
 }
 
-fn certified_area(region: &CurveRegion2) -> f64 {
-    region
-        .filled_area()
+/// Project the certified filled area to binary64 for a secondary numerical
+/// comparison. The projection cannot establish regularized set equality.
+fn projected_filled_area(region: &CurveRegion2) -> f64 {
+    support::under(&PredicatePolicy::STRICT, || region.filled_area())
         .unwrap()
+        .into_certified()
         .expect("bounded copper has a finite area")
         .to_f64_lossy()
         .unwrap()
@@ -380,7 +467,8 @@ fn certified_area(region: &CurveRegion2) -> f64 {
 /// The zone keeps a fragment of a route edge, so wherever the pad's circle
 /// crosses that edge inside the zone the aggregate meets the crossing twice:
 /// once on the route edge and once on the fragment, each with its own
-/// square root. Returns the strict aggregate in authored order.
+/// square root. Compare every result by certified symmetric difference
+/// against the direct union before returning the strict authored order.
 fn assert_concurrent_contacts_compose(
     pad: &CurveRegion2,
     route: &CurveRegion2,
@@ -426,9 +514,15 @@ fn assert_concurrent_contacts_compose(
     })
     .unwrap()
     .into_certified();
-    let expected_area = certified_area(&union);
+    let expected_area = projected_filled_area(&union);
     for aggregate in &aggregates {
-        assert!((certified_area(aggregate) - expected_area).abs() < 1e-12);
+        let difference = support::under(&PredicatePolicy::STRICT, || {
+            aggregate.boolean_region(&union, hypercurve::BooleanOp::Xor)
+        })
+        .expect("the aggregate and direct union must support exact replay")
+        .into_certified();
+        assert!(difference.is_empty(), "aggregate differs from direct union");
+        assert!((projected_filled_area(aggregate) - expected_area).abs() < 1e-12);
         for (x, y, expected) in samples {
             assert_eq!(
                 crate::support::under(&PredicatePolicy::STRICT, || {
@@ -444,6 +538,7 @@ fn assert_concurrent_contacts_compose(
     aggregates.swap_remove(0)
 }
 
+/// Probe pad, route, zone and exterior before applying the fixture map.
 fn board_samples() -> Vec<(Real, Real, hypercurve::RegionPointLocation)> {
     use hypercurve::RegionPointLocation::{Inside, Outside};
     // Pad interior outside the zone, route interior, zone interior above
@@ -456,12 +551,14 @@ fn board_samples() -> Vec<(Real, Real, hypercurve::RegionPointLocation)> {
     ]
 }
 
+/// Check the original pad and route against a zone cut from the same
+/// support, including the shared crossing inside the outline.
 #[test]
 fn concurrent_circle_contacts_on_one_shared_line_support_decide_exactly() {
     // Easyduino STM32F103 copper layer 0. A 45-degree route edge crosses the
     // corner arc of pad U2:8 inside a zero-clearance zone cut by that route.
-    // The two contacts cannot be proved equal from their coordinates. They
-    // lie on one circle and one support line, which meet in at most two
+    // The two contacts need no coordinate equality shortcut. They lie
+    // on one circle and one support line, which meet in at most two
     // points, and the side of the circle center's projection on the line
     // selects the same one.
     let map = identity_map();
@@ -474,12 +571,14 @@ fn concurrent_circle_contacts_on_one_shared_line_support_decide_exactly() {
     );
 }
 
+/// Map inputs before cutting. Compare each aggregate to the mapped-input
+/// union exactly and check projected area against the untransformed fixture.
 #[test]
 fn concurrent_circle_contacts_survive_rational_rotation_and_reflection() {
     // Rotation by the 3-4-5 angle and a reflection, applied to the inputs
     // before the zone is cut, so the zone still borrows the route's edge
     // support. Both preserve area.
-    let reference = certified_area(
+    let reference = projected_filled_area(
         &crate::support::under(&PredicatePolicy::STRICT, || {
             rotated_rounded_pad()
                 .boolean_region(&board_route(), hypercurve::BooleanOp::Union)?
@@ -513,10 +612,12 @@ fn concurrent_circle_contacts_survive_rational_rotation_and_reflection() {
             &map,
             &board_samples(),
         );
-        assert!((certified_area(&aggregate) - reference).abs() < 1e-12);
+        assert!((projected_filled_area(&aggregate) - reference).abs() < 1e-12);
     }
 }
 
+/// Cut first, then transform the route and its borrowed fragment separately.
+/// Exact cancellation must survive independent allocations and operand orders.
 #[test]
 fn concurrent_circle_contacts_survive_independent_maps_after_cutting() {
     use hypercurve::{BooleanOp, CurveCertainty};
@@ -577,6 +678,7 @@ fn concurrent_circle_contacts_survive_independent_maps_after_cutting() {
     }
 }
 
+/// Require both branches of a secant to survive repeated contact discovery.
 #[test]
 fn distinct_crossings_of_one_shared_circle_and_line_stay_distinct() {
     // A 45-degree route whose edge `x - y = 43.66 + sqrt(2)/10` lies between
@@ -618,6 +720,7 @@ fn distinct_crossings_of_one_shared_circle_and_line_stay_distinct() {
     );
 }
 
+/// Keep both crossings of the near-tangent route even at the small separation below.
 #[test]
 fn nearly_tangent_crossings_of_one_shared_circle_and_line_stay_distinct() {
     // The route edge `x - y = c + sqrt(2)/10` misses tangency to the pad's
@@ -659,6 +762,7 @@ fn nearly_tangent_crossings_of_one_shared_circle_and_line_stay_distinct() {
     );
 }
 
+/// Exercise exact tangency where side-of-projection tests cannot separate two roots.
 #[test]
 fn tangent_contacts_of_one_shared_circle_and_line_decide_exactly() {
     // A route whose edge `x - y = c + (339/80) sqrt(2)` is exactly tangent to
