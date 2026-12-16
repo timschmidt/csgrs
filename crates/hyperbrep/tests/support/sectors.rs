@@ -1,10 +1,14 @@
 //! Original quarter/band continuations, with independent exact expectations.
 use hyperbrep::{BodySet, Matrix4, Model, Point3, Real, SolidPointLocation, boolean, builder};
+/// Shared half-solid fixtures, strict comparisons, similarity maps and native replay.
 #[allow(dead_code)]
 #[path = "seam_cuts.rs"]
 pub mod seam;
 use seam::{equal, point as p, ratio as q};
 
+/// Map the five second cuts to their initial seam cuts. Kind 0 starts with the axial torus,
+/// 1 and 3 with the longitudinal torus, 2 and 4 with the longitudinal frustum. Other indices
+/// are fixture errors.
 fn parent_kind(kind: usize) -> usize {
     match kind {
         0 => 0,
@@ -14,6 +18,8 @@ fn parent_kind(kind: usize) -> usize {
     }
 }
 
+/// Return the intersected half, a second cutter and the parent half’s volume and surface
+/// area. Kinds 0–2 keep y ≥ 0 for a quarter. Kinds 3 and 4 keep z ≥ 1 for a band.
 pub fn fixture(kind: usize) -> (BodySet, BodySet, Real, Real) {
     let (source, first_cut, volume, area) = seam::fixture(parent_kind(kind));
     let half = boolean::intersection(&source, &first_cut).unwrap();
@@ -26,6 +32,9 @@ pub fn fixture(kind: usize) -> (BodySet, BodySet, Real, Real) {
     (half, cutter, volume, area)
 }
 
+/// Return exact volume and total surface area, including the new cut faces. The two quarters
+/// of a half have equal measures. For bands, `difference` selects the lower piece. The torus
+/// has radii 5 and 2 and the frustum tapers from radius 5 to 2 over height 6.
 pub fn expected(kind: usize, difference: bool) -> (Real, Real) {
     let pi = Real::pi();
     let pi2 = &pi * &pi;
@@ -64,6 +73,8 @@ pub fn expected(kind: usize, difference: bool) -> (Real, Real) {
     }
 }
 
+/// Require one solid, strict agreement with its expected volume and summed face area, and
+/// two oppositely directed uses per edge.
 fn measures(model: &Model, volume: &Real, area: &Real) {
     assert_eq!(model.solids().count(), 1);
     equal(&model.solids().next().unwrap().volume().unwrap(), volume);
@@ -81,6 +92,9 @@ fn measures(model: &Model, volume: &Real, area: &Real) {
     }
 }
 
+/// Map independent classification probes into the fixture frame, including points 10⁻¹² from
+/// a boundary. Columns 0, 1 and 2 describe the intersection, remainder and original half
+/// respectively.
 pub fn samples(kind: usize, column: usize, map: &Matrix4) -> Vec<(Point3, SolidPointLocation)> {
     use SolidPointLocation::{Boundary as B, Inside as I, Outside as O};
     let d = q(1, 1_000_000) * q(1, 1_000_000);
@@ -187,6 +201,8 @@ pub fn samples(kind: usize, column: usize, map: &Matrix4) -> Vec<(Point3, SolidP
         .collect()
 }
 
+/// Require the first solid to classify every mapped probe as expected, reporting the failing
+/// point.
 fn locations(model: &Model, samples: &[(Point3, SolidPointLocation)]) {
     let solid = model.solids().next().unwrap();
     for (point, expected) in samples {
@@ -198,6 +214,9 @@ fn locations(model: &Model, samples: &[(Point3, SolidPointLocation)]) {
     }
 }
 
+/// Check the live result and validated replay, then split the first edge at its parameter
+/// midpoint. Recheck the split and its reflected 1/1000-scale image after replay. Return the
+/// wrapping FNV-1a hash of the original JSON.
 fn check_output(
     result: &BodySet,
     volume: &Real,
@@ -243,6 +262,9 @@ fn check_output(
         })
 }
 
+/// Apply a similarity with positive length factor `scale` to both operands. Combine hashes
+/// for both intersection orders, the difference and both unions of separately reloaded
+/// pieces. Subtract the cutter from the intersection and require canonical empty bytes.
 pub fn workflow(kind: usize, map: &Matrix4, scale: &Real) -> u64 {
     let (half, cutter, parent_volume, parent_area) = fixture(kind);
     let half = half.transformed(map).unwrap();
@@ -303,10 +325,14 @@ pub fn workflow(kind: usize, map: &Matrix4, scale: &Real) -> u64 {
     receipt
 }
 
+/// Run one quarter or band in its original coordinates and return the combined archive
+/// receipt.
 pub fn original(kind: usize) -> u64 {
     workflow(kind, &Matrix4::identity(), &Real::one())
 }
 
+/// Return the count and combined receipt for five second cuts at scales 1/1000, 127/5000 and
+/// √2, each with and without reflection.
 pub fn transforms() -> (usize, u64) {
     let mut count = 0;
     let mut receipt = 0xcbf29ce484222325_u64;
@@ -322,6 +348,9 @@ pub fn transforms() -> (usize, u64) {
     (count, receipt)
 }
 
+/// Partition the radius-2 to radius-5 annulus along the x axis. Reversing both cut order and
+/// traversal must preserve the output bytes and account for each input segment once. Check
+/// both half-areas after replay and reflected scaling, then hash the canonical JSON.
 pub fn annular_partition() -> u64 {
     use hyperbrep::{Curve3, Vector3};
     use hypercurve::{CircularArc2, Curve2, CurvePath2, Point2};
@@ -374,11 +403,15 @@ pub fn annular_partition() -> u64 {
             assert_eq!(&json, expected);
         }
         canonical = Some(json.clone());
+        let mut seen = [false; 2];
         for trace in result.details().traces() {
             assert!(trace.source_index() < cuts.len());
+            let index = trace.source_index();
+            assert!(!seen[index], "duplicate trace for cut {index}");
+            seen[index] = true;
             assert_eq!(trace.segments().len(), 1);
             let actual = &trace.segments()[0];
-            let expected = &cuts[trace.source_index()];
+            let expected = &cuts[index];
             let eq = |a, b| {
                 hyperlimit::point3_equal(&a, &b, hyperbrep::STRICT_PREDICATES).value() == Some(true)
             };
@@ -395,6 +428,7 @@ pub fn annular_partition() -> u64 {
             }
         }
         let replay = seam::reload(result.model());
+        assert_eq!(replay.faces().count(), 2);
         for face in replay.faces() {
             equal(&face.area().unwrap(), &(q(21, 2) * Real::pi()));
         }
@@ -404,6 +438,7 @@ pub fn annular_partition() -> u64 {
                 .transformed(&seam::similarity(&q(127, 5000), true))
                 .unwrap(),
         );
+        assert_eq!(transformed.faces().count(), 2);
         for face in transformed.faces() {
             equal(
                 &face.area().unwrap(),

@@ -45438,6 +45438,75 @@ Local evidence branch `rustdoc-hyperbrep-spatial-contacts-20261215`
 at `1e6080b3f79b15f8360c58148e0086dc052bb0d0` retains 70 files (582,025 bytes).
 Verified digest `f264b3a33a97e15af25b75931910c85b75c27a56acbaa38452e43e8991cf10f8`.
 
+## HyperBREP benchmark receipts and replay fixtures (15 December 2026)
+
+Reviewed the following files in full against the operations and checks
+inside each measured interval. This covers fixture and benchmark code.
+The library API and native archive format are unchanged.
+
+| Sources | Scope of review |
+| --- | --- |
+| `crates/hyperbrep/benches/prisms.rs`, `crates/hyperbrep/tests/prisms.rs`, `crates/hyperbrep/tests/support/prisms.rs` | Aligned, covering and partial slabs, through bores, annular halves, exact cap probes, component volumes, circular carrier subdivision and replay. The partial slabs run in the test suite only. |
+| `crates/hyperbrep/benches/seam_cuts.rs` | Three archive receipts, 54 transformed operations, 16 boundary traces and two traversals of a closed edge. Counts describe the completed cases. Their assertions check geometry or provenance separately. |
+| `crates/hyperbrep/benches/sectors.rs`, `crates/hyperbrep/tests/sectors.rs`, `crates/hyperbrep/tests/support/sectors.rs` | Five quarter and band cuts, 30 similarity cases, annular partition, rotated torus and frustum reconstruction, and the rotated frustum band. Checked areas including new cut faces, volumes, point probes and reuse of reloaded pieces. |
+| `crates/hyperbrep/tests/support/rotated_reconstruction.rs` | Reconstruct a torus from independently reloaded halves in either operand order. Two subdivision and recut cycles restore the interior seam and preserve the central hole. |
+| `crates/hyperbrep/tests/closed_cones.rs`, `crates/hyperbrep/tests/support/closed_cone.rs` | A single periodic side uses one spatial seam twice. Reviewed the two full-circle cap maps, integer chart shifts, reversed carriers, short, long and double spans, native replay and imported band unions. |
+| `crates/hyperbrep/benches/selected_archive.rs` | Square with 4, 5 or 21 edges. Encoding checks bytes. Replay validates the model, counts, selected vertex presence and area. The continuation cuts again at 1/2. |
+| `crates/hyperbrep/benches/selected_solids.rs` | Native, one-edge and all-line cuboids, cylinder axial splits, further subdivision and eight successive replays. Checked where the benchmark uses source counts and where it fixes independent counts, volume and point expectations. |
+| `crates/hyperbrep/benches/selected_topology.rs`, `crates/hyperbrep/tests/selected_topology.rs` | Reviewed rational and selected splits, both chart directions, affine images, endpoint rejection, arbitrary edits, angular refusal and replay of valid and forged archives. The timed topology loop checks the domain end of each edge through each use. The integration suite checks both endpoints. |
+
+### Regression checks
+
+On `ecbed14d8` three injected errors in temporary fixture copies passed.
+The same injections now fail at their respective assertions. This
+reproduces gaps in the acceptance checks under P19 and P35. The
+unmodified kernel did not produce these malformed results.
+
+- Repeating the first annular trace twice passed the count, bounds
+  and endpoint checks. Require distinct cut indices in both input
+  orders. Also require two faces before iterating over areas on the
+  replayed and transformed models.
+- Duplicating the quintic root candidate passed in both the solid
+  benchmark setup and the NURBS chart test. Require one parameter
+  without a direct `Real` representation in each. The unit polynomial
+  `32t⁵ − 2t − 1` changes sign between 1/2 and 5/8 and has one sign
+  change in its coefficients. Its unique positive zero maps to the
+  knot chart by `2 + 3t`.
+
+### Verification
+
+Across six benchmark and four integration targets, private Rustdoc
+HTML with warnings denied and private and hidden JSON passed for
+native all features, native without defaults and all features on
+`wasm32-wasip1`. Each configuration had 283/283 documented authored
+items counting repeated module inclusions, plus compiler-derived
+`Clone::clone` and `Debug::fmt` on the cone fixture's `Part`.
+Checked 27 additional documented test functions and their harness
+registrations in each expansion. The native diagnostic file write
+was absent in the WASI expansion. WASI checks covered compilation and documentation only.
+
+Passed 50 distinct release tests across nine HyperBREP targets and
+nine downstream HyperBREP-IO tests across four targets. Repeated
+the five prism and twelve selected topology tests after final edits
+to their sources. Targeted all-feature Clippy with warnings denied
+and workspace formatting passed. Verbose Cargo builds also printed
+third-party dependency warnings. Full workflow checks were waived.
+
+The six release benchmarks matched all 22 warmup receipts and 17
+accumulated checksums across revisions, along with seven archive
+metadata rows. Repeated all four prism rows after documenting the aliases.
+Allocation counts and requested bytes matched for 19/22 rows.
+The same-height, covering-cylinder and bore totals varied even
+between two runs of the same verified binary. The four prism
+receipts stayed fixed. The counters include attempted allocations
+and full replacement sizes. They cannot establish peak memory. The outcome strings come
+from the callers. The checks inside each workflow supply the evidence.
+Runs overlapped other checks and provide no speed comparison.
+
+Local evidence branch `rustdoc-hyperbrep-benchmark-receipts-20261215`
+at `83420e3a3fa35f69a017311e93806a030db8e8e4` retains 39 files (90,508 bytes).
+Verified digest `3728f326246ef7272a13ec06397531a635d7533359587263e994a9f8475dd9ab`.
+
 ## Next work
 
 Continue the HyperBREP construction and geometry review.

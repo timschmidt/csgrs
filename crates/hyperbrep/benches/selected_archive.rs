@@ -1,3 +1,7 @@
+//! Time native JSON encoding and validated replay for a square with and without a selected
+//! edge split. Source construction and root isolation precede timing. Failed operations or
+//! expectations abort the run.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -6,8 +10,11 @@ use hyperbrep::{
 };
 use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2};
 
+/// Number of complete operations accumulated in each timing row.
 const ITERATIONS: usize = 100;
 
+/// Invert the unit-weight Bézier curve at the origin to select the unique unit-interval zero
+/// of `32t⁵ − 2t − 1`. Require a single parameter without a direct `Real` representation.
 fn selected_root() -> Parameter {
     let curve = Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145]
@@ -33,6 +40,8 @@ fn selected_root() -> Parameter {
     root
 }
 
+/// Require matching edge and vertex counts, first-face area 4 and the expected presence of a
+/// vertex without explicit coordinates. Return the sum of both counts.
 fn check(model: &Model, expected_edges: usize, selected: bool) -> usize {
     assert_eq!(model.counts().edges, expected_edges);
     assert_eq!(model.counts().vertices, expected_edges);
@@ -46,6 +55,8 @@ fn check(model: &Model, expected_edges: usize, selected: bool) -> usize {
     expected_edges * 2
 }
 
+/// Time the entire loop, including the checks in each operation and checksum accumulation.
+/// Print total and mean duration with the sum of returned byte lengths or topology counts.
 fn measure(name: &str, mut operation: impl FnMut() -> usize) {
     let start = Instant::now();
     let mut checksum = 0;
@@ -59,6 +70,10 @@ fn measure(name: &str, mut operation: impl FnMut() -> usize) {
     );
 }
 
+/// Build a 2 × 2 square, split once at the quintic root, then add 16 descending rational
+/// cuts. Check selector and pcurve source counts before timing. Encoding checks reference
+/// bytes and returns byte length. Replay validates under default limits and checks topology
+/// and area. The final row also splits the reloaded five-edge model at 1/2.
 fn main() {
     let uv = |x, y| Point2::new(Real::from(x), Real::from(y));
     let points = [uv(0, 0), uv(2, 0), uv(2, 2), uv(0, 2)];

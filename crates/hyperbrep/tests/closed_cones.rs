@@ -1,9 +1,15 @@
+//! Check periodic cone charts against a full frustum and recombine separately archived bands
+//! of a longitudinal half.
+
+/// Build the same closed frustum with different seam placements and side chart spans.
 #[path = "support/closed_cone.rs"]
 mod fixture;
 use hyperbrep::*;
 use hyperlimit::compare_reals;
 use std::cmp::Ordering;
 
+/// Require a support mismatch for a side chart one trillionth of a radian short or long, or
+/// covering two turns. Check the single-turn control.
 #[test]
 fn a_closed_spatial_edge_does_not_authorize_missing_or_repeated_angular_coverage() {
     let tiny = (Real::one() / Real::from(1_000_000_000_000i64)).unwrap();
@@ -21,6 +27,8 @@ fn a_closed_spatial_edge_does_not_authorize_missing_or_repeated_angular_coverage
     check(&fixture::build(Real::zero(), 0, false).unwrap());
 }
 
+/// Require first-solid volume 78π, total area (29 + 21√5)π and opposite uses at each edge.
+/// At height 3, test the axis, the radius-7/2 boundary and points 10⁻¹² to either side.
 fn check(model: &Model) {
     let equal = |a: Real, b: Real| {
         assert_eq!(
@@ -64,6 +72,9 @@ fn check(model: &Model) {
     }
 }
 
+/// Vary seam angle, chart lift and spatial traversal. Check topology, exact measures,
+/// byte-stable replay, Boolean identities with a separately built frustum and union with
+/// empty.
 #[test]
 fn one_periodic_cone_face_preserves_complete_exact_frustum_and_replay() {
     for (angle, turns, reversed) in [
@@ -107,6 +118,9 @@ fn one_periodic_cone_face_preserves_complete_exact_frustum_and_replay() {
     }
 }
 
+/// Revalidate both imported bands, unite them in each order and reload. Require half the
+/// frustum volume and half its exterior area plus the 42-unit cut face. Probe both sides and
+/// the seam, then subtract the result from itself.
 #[test]
 fn independently_lifted_cone_bands_reunite_after_cold_archive_replay() {
     let load = |text: &str| {

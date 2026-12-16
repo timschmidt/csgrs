@@ -2,6 +2,7 @@
 use super::seam::{equal, point as p, ratio as q};
 use hyperbrep::{BodySet, Matrix4, Model, Point3, Real, SolidPointLocation, boolean, builder};
 
+/// Rotate the cutter and analytic probes about z using cosine 3/5 and sine 4/5.
 fn rotation() -> Matrix4 {
     Matrix4::from_row_major([
         q(3, 5),
@@ -23,11 +24,15 @@ fn rotation() -> Matrix4 {
     ])
 }
 
+/// Require a single solid and expose it as a Boolean operand in its own revision.
 fn body(model: &Model) -> BodySet {
     assert_eq!(model.solids().count(), 1);
     BodySet::from_solid(model.solids().next().unwrap())
 }
 
+/// Check the radius-5 torus with tube radius 2. The full solid (`part = 0`) has volume and
+/// area 40π². Each half adds two disks of total area 8π to half the curved surface. Require
+/// paired opposite uses on every edge.
 fn measures(model: &Model, part: i32) {
     let pi = Real::pi();
     let full = Real::from(40) * &pi * &pi;
@@ -53,6 +58,9 @@ fn measures(model: &Model, part: i32) {
     }
 }
 
+/// Check the rotated positive-x half (1), negative-x half (−1) or whole (0). Probe the hole,
+/// seam and tube at exact rational offsets of 10⁻¹². The shared cut becomes interior on
+/// reconstruction.
 fn locations(model: &Model, part: i32) {
     use SolidPointLocation::{Boundary as B, Inside as I, Outside as O};
     let d = q(1, 1_000_000) * q(1, 1_000_000);
@@ -94,6 +102,8 @@ fn locations(model: &Model, part: i32) {
     }
 }
 
+/// Decode with default limits, validate and require identical re-encoding. Include the
+/// operation context if proof reconstruction fails.
 fn reload(model: &Model, context: &str) -> Model {
     let json = model.to_json().unwrap();
     let replay = hyperbrep::RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default())
@@ -104,6 +114,8 @@ fn reload(model: &Model, context: &str) -> Model {
     replay
 }
 
+/// Replay before running numerical queries on the live solid. Check measures and membership
+/// in both revisions and return the FNV-1a hash of the live JSON.
 fn check(result: &BodySet, part: i32, context: &str) -> u64 {
     // Replay before numeric queries: no predicate on the live object may warm
     // the independently deserialized archive's scalar proof state.
@@ -122,6 +134,9 @@ fn check(result: &BodySet, part: i32, context: &str) -> u64 {
         })
 }
 
+/// Reunite the live torus halves and the independently reloaded halves. Repeat two cycles of
+/// midpoint subdivision, replay, recutting, reconstruction and recovery by union with empty.
+/// Reverse reconstruction operands when `swapped` and combine the checked archive hashes.
 pub fn workflow(swapped: bool) -> u64 {
     let source = builder::torus(5.into(), 2.into()).unwrap();
     let cutter = builder::cuboid(p(0, -20, -20), p(20, 20, 20))

@@ -1,3 +1,7 @@
+//! Measure native archive replay and exact solid queries after algebraic splits on straight
+//! edges. Source construction and root isolation precede timing. Failed operations or
+//! expectations abort the run.
+
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -6,12 +10,16 @@ use hyperbrep::{
     SolidPointLocation, builder,
 };
 
+/// Number of complete operations accumulated in each timing row.
 const ITERATIONS: usize = 100;
 
+/// Embed exact integer coordinates in the solid’s world frame.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Invert the unit-weight Bézier curve at the origin to select the unique unit-interval zero
+/// of `32t⁵ − 2t − 1`. Require a single parameter without a direct `Real` representation.
 fn root() -> Parameter {
     let curve = Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145]
@@ -31,9 +39,14 @@ fn root() -> Parameter {
     else {
         panic!("finite root");
     };
-    parameters.remove(0)
+    assert_eq!(parameters.len(), 1);
+    let parameter = parameters.remove(0);
+    assert!(parameter.try_real().is_none());
+    parameter
 }
 
+/// Snapshot the original line carrier indices before subdivision. Find each in the latest
+/// revision and split it at the same selected parameter, leaving circular edges intact.
 fn split_all(source: &Model) -> Model {
     let curves = source
         .edges()
@@ -55,6 +68,8 @@ fn split_all(source: &Model) -> Model {
     model
 }
 
+/// Decode untrusted native JSON under default limits and require model validation before
+/// exposing the result to queries or further edits.
 fn replay(json: &str) -> Model {
     RawModel::from_json(json, &hyperbrep::ArchiveLimits::default())
         .unwrap()
@@ -62,6 +77,8 @@ fn replay(json: &str) -> Model {
         .unwrap()
 }
 
+/// Require the supplied vertex and edge counts, exact first-solid volume, (1, 1, 1) inside
+/// and (3, 1, 1) outside. Return the sum of the two counts.
 fn check(model: &Model, vertices: usize, edges: usize, volume: &Real) -> usize {
     assert_eq!(model.counts().vertices, vertices);
     assert_eq!(model.counts().edges, edges);
@@ -78,6 +95,8 @@ fn check(model: &Model, vertices: usize, edges: usize, volume: &Real) -> usize {
     vertices + edges
 }
 
+/// Time the entire loop, including the checks in each operation and checksum accumulation.
+/// Print total and mean duration with the sum of returned topology counts.
 fn measure(name: &str, mut operation: impl FnMut() -> usize) {
     let start = Instant::now();
     let mut checksum = 0;
@@ -91,6 +110,10 @@ fn measure(name: &str, mut operation: impl FnMut() -> usize) {
     );
 }
 
+/// Compare replay of a native cuboid, one selected split and all straight edges split on the
+/// cuboid or cylinder. Report archive metadata and check byte stability before timing. Also
+/// time a further split between two replays and a chain of eight replays with exact queries
+/// and byte comparisons.
 fn main() {
     let native = builder::cuboid(point(0, 0, 0), point(2, 3, 4))
         .unwrap()

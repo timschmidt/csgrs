@@ -1,3 +1,7 @@
+//! Measure shared-edge subdivision and transformation of a cuboid with exact parameter
+//! queries. Source construction and root isolation precede timing. Failed operations or
+//! expectations abort the run.
+
 use std::cmp::Ordering;
 use std::hint::black_box;
 use std::time::Instant;
@@ -7,12 +11,16 @@ use hyperbrep::{
     builder,
 };
 
+/// Number of complete operations accumulated in each timing row.
 const ITERATIONS: usize = 200;
 
+/// Embed exact integer coordinates in the solid’s world frame.
 fn point(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Invert the unit-weight Bézier curve at the origin to select the unique unit-interval zero
+/// of `32t⁵ − 2t − 1`. Require a single parameter without a direct `Real` representation.
 fn root() -> Parameter {
     let curve = Curve3::rational_bezier(
         [-5, -7, -9, -11, -13, 145]
@@ -38,6 +46,9 @@ fn root() -> Parameter {
     parameter
 }
 
+/// Check whether any vertex lacks explicit coordinates, then require volume 24 and interior
+/// membership of (1, 1, 1). Round-trip each edge’s domain end through every incident pcurve
+/// by exact parameter comparison. Return the vertex and edge count sum.
 fn check(model: &Model, selected: bool) -> usize {
     assert_eq!(
         model
@@ -61,6 +72,8 @@ fn check(model: &Model, selected: bool) -> usize {
     model.counts().edges + model.counts().vertices
 }
 
+/// Time the entire loop, including the checks in each operation and checksum accumulation.
+/// Print total and mean duration with the sum of returned topology counts.
 fn measure(name: &str, mut operation: impl FnMut() -> usize) {
     let started = Instant::now();
     let mut checksum = 0;
@@ -74,6 +87,9 @@ fn measure(name: &str, mut operation: impl FnMut() -> usize) {
     );
 }
 
+/// Time fresh splits at 1/2 and the selected root. Starting from the selected revision,
+/// separately time 16 descending rational cuts and a translated reflection followed by its
+/// inverse. Both continuations check the resulting solid and parameter maps.
 fn main() {
     // Root isolation and source construction are outside timing. Each edit
     // starts from an immutable source revision; topology publication is timed.

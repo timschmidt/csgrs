@@ -1,5 +1,7 @@
-//! Completed seam-cut workflows; exact checks, archive materialization and replay
-//! stay inside each measured operation. New completions have absolute costs; the baseline rejects these seam cuts.
+//! Measure seam cuts and boundary provenance, including exact checks and native archive
+//! replay. A panic aborts the row before reporting its totals.
+
+/// Seam-aligned intersections, differences and boundary overlap checks.
 #[allow(dead_code)]
 #[path = "../tests/support/seam_cuts.rs"]
 mod acceptance;
@@ -8,10 +10,15 @@ use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
+/// Forward to the system allocator and count requests during timed sections.
 struct CountingAllocator;
+/// Gate accounting across all threads for the current measurement.
 static COUNTING: AtomicBool = AtomicBool::new(false);
+/// Allocation and reallocation attempts since the most recent reset.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
+/// Sum of requested sizes, independent of deallocation or peak live memory.
 static BYTES: AtomicUsize = AtomicUsize::new(0);
+/// Add the requested size and one allocation attempt while measurement is enabled.
 fn record(size: usize) {
     if COUNTING.load(Ordering::Relaxed) {
         CALLS.fetch_add(1, Ordering::Relaxed);
@@ -21,25 +28,34 @@ fn record(size: usize) {
 // SAFETY: The original pointers and layouts pass unchanged to System; the
 // independent counters neither inspect allocations nor change their lifetime.
 unsafe impl GlobalAlloc for CountingAllocator {
+    /// Count the request before forwarding the unchanged layout to the system allocator.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc(layout) }
     }
+    /// Count a zero-filled request and preserve the system allocator’s result.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
         unsafe { System.alloc_zeroed(layout) }
     }
+    /// Count the full requested replacement size, including attempts that fail.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record(size);
         unsafe { System.realloc(ptr, layout, size) }
     }
+    /// Release through the original allocator without subtracting from cumulative demand.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
     }
 }
+/// Instrument the benchmark process, including its validation dependencies.
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+/// Establish a reference receipt outside the timed loop. Count process-wide
+/// allocation requests while checking every repetition against that receipt.
+/// Emit totals including checks and replay. The caller supplies the outcome label.
+/// The wrapping counters measure requested bytes and calls, independent of peak usage.
 fn measure(name: &str, iterations: u32, outcome: &str, mut operation: impl FnMut() -> u64) {
     let expected = operation();
     CALLS.store(0, Ordering::Relaxed);
@@ -58,6 +74,10 @@ fn measure(name: &str, iterations: u32, outcome: &str, mut operation: impl FnMut
         BYTES.load(Ordering::Relaxed)
     );
 }
+
+/// Time three repetitions per original cut and boundary case, and one similarity matrix.
+/// Original cases return archive hashes. The remaining rows count transformed operations,
+/// axial boundary traces and closed-cylinder traversals respectively.
 fn main() {
     for (name, kind) in [
         ("seams/torus_axial", 0),

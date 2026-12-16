@@ -2,10 +2,19 @@
 use hyperbrep::*;
 use hypercurve::{CircularArc2, Curve2, LineSeg2, Point2 as UV};
 
+/// Place the seam at `angle` radians and shift the side chart by `turns` full periods. When
+/// `reversed`, reverse both spatial circles and compensate in their directed uses. Use
+/// exactly one turn for the side. Construction failures follow `with_span`.
 pub fn build(angle: Real, turns: i32, reversed: bool) -> Result<Model, BuildError> {
     with_span(angle, turns, reversed, Real::tau())
 }
 
+/// Keep both spatial cap circles and their affine parameter maps at one full turn while
+/// varying the angular width `span` of the conical side. Its chart starts at `−angle + turns
+/// × 2π` because the cone frame points down and negates y. The same spatial seam supplies
+/// both chart sides.
+/// Propagate construction errors, including mismatched edge images for incomplete or
+/// repeated coverage. Panic if the completed shell fails final validation.
 pub fn with_span(angle: Real, turns: i32, reversed: bool, span: Real) -> Result<Model, BuildError> {
     let mut b = ModelBuilder::new();
     let end = &angle + Real::tau();

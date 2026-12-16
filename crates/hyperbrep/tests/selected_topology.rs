@@ -240,8 +240,9 @@ fn selected_vertices_and_pcurves_survive_affine_transforms_and_reflection() {
 }
 
 #[test]
-/// Compare selected trims in a unit Bézier chart and the NURBS knot interval
-/// [2,5], then split again and validate the archived model.
+/// Select the same quintic zero in the unit Bézier chart and in the NURBS chart `[2, 5]`
+/// with knot parameter `2 + 3t`. Require a unique selector in each, split again at the chart
+/// midpoint and validate the archived incidence.
 fn selected_spline_trims_keep_their_authored_parameter_charts() {
     for nurbs in [false, true] {
         let controls = vec![point(0, 0, 0), point(1, -1, 0), point(2, 0, 0)];
@@ -261,6 +262,8 @@ fn selected_spline_trims_keep_their_authored_parameter_charts() {
             else {
                 panic!("expected finite selected knot parameter");
             };
+            assert_eq!(parameters.len(), 1);
+            assert!(parameters[0].try_real().is_none());
             (
                 Curve3::nurbs(
                     2,

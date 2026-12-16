@@ -3,11 +3,16 @@ use hyperbrep::{
     BodySet, Curve3Kind, Matrix4, Model, Point3, Real, SolidPointLocation, boolean, builder,
 };
 
+/// Shared exact fixture arithmetic, similarity transforms and archive validation.
 #[allow(dead_code)]
 #[path = "seam_cuts.rs"]
 mod seam;
+/// Use strict equality for measures, integer points for probes and exact ratios for
+/// rotations, scale factors and boundary displacements.
 pub use seam::{equal, point as p, ratio as q};
 
+/// Choose the negative-x half (0), positive-x half (1) or whole cylinder (2). Probe the cut,
+/// radius-5 wall and height-6 caps, including exact 10⁻¹² displacements.
 fn samples(column: usize) -> Vec<(Point3, SolidPointLocation)> {
     use SolidPointLocation::{Boundary as B, Inside as I, Outside as O};
     let delta = q(1, 1_000_000) * q(1, 1_000_000);
@@ -43,6 +48,9 @@ fn samples(column: usize) -> Vec<(Point3, SolidPointLocation)> {
     .collect()
 }
 
+/// Require one solid with the expected volume and area scaled by the cube and square of the
+/// length factor. Check the line and circle carriers, paired uses and mapped point
+/// classifications.
 fn verify(model: &Model, column: usize, map: &Matrix4, scale: &Real, stage: &str) {
     assert_eq!(model.solids().count(), 1);
     let volume = Real::from(if column == 2 { 150 } else { 75 }) * Real::pi();
@@ -93,6 +101,9 @@ fn verify(model: &Model, column: usize, map: &Matrix4, scale: &Real, stage: &str
     }
 }
 
+/// Validate native JSON with default limits and require byte-stable replay. On validation
+/// failure outside WASM, write the archive to `HYPERBREP_REPLAY_FAILURE` if set, then panic
+/// with the stage.
 fn reload(model: &Model, stage: &str) -> Model {
     let json = model.to_json().unwrap();
     let raw = hyperbrep::RawModel::from_json(&json, &hyperbrep::ArchiveLimits::default()).unwrap();
@@ -107,10 +118,14 @@ fn reload(model: &Model, stage: &str) -> Model {
     replay
 }
 
+/// Check a same-height cut in the original frame and return the unsplit archive hash.
 fn check(result: &BodySet, column: usize) -> u64 {
     check_in_frame(result, column, &Matrix4::identity(), "same height")
 }
 
+/// Verify the rigidly placed result and its replay before and after bisecting a circular
+/// edge in parameter space. Recheck a reflected 1/1000-scale replay. Hash only the original
+/// JSON with FNV-1a.
 fn check_in_frame(result: &BodySet, column: usize, frame: &Matrix4, context: &str) -> u64 {
     assert_eq!(result.len(), 1);
     let json = result.model().to_json().unwrap();
@@ -155,7 +170,9 @@ fn check_in_frame(result: &BodySet, column: usize, frame: &Matrix4, context: &st
     })
 }
 
-/// Same-height control: only representation preservation changes this workflow.
+/// Bisect a cylinder at x = 0 with matching cap heights. Combine receipts for the halves,
+/// swapped intersection, both unions after replay, a recut and recovery from canonical
+/// empty.
 pub fn same_height_cylinder() -> u64 {
     let source = builder::cylinder(5.into(), 6.into()).unwrap();
     let cutter = builder::cuboid(p(0, -20, 0), p(20, 20, 6)).unwrap();
@@ -184,6 +201,8 @@ pub fn same_height_cylinder() -> u64 {
     receipt
 }
 
+/// Return a z rotation for kind 0 (identity), 1 (45°) or 2 (cosine 3/5 and sine 4/5). Panic
+/// on any other fixture index.
 pub fn rotation(kind: usize) -> Matrix4 {
     let (c, s) = match kind {
         0 => (Real::one(), Real::zero()),
@@ -214,7 +233,9 @@ pub fn rotation(kind: usize) -> Matrix4 {
     ])
 }
 
-/// The original 40-unit cutters remain intact alongside exact endpoint controls.
+/// Cover the full cylinder height with a 40-unit slab, either single cap aligned, or 10⁻¹²
+/// clearance at both caps. Fold seven checks per placement across all three rotations,
+/// including reconstruction and reuse of the empty result.
 pub fn covering_cylinders() -> u64 {
     let delta = q(1, 1_000_000) * q(1, 1_000_000);
     let source = builder::cylinder(5.into(), 6.into()).unwrap();
@@ -265,6 +286,8 @@ pub fn covering_cylinders() -> u64 {
     receipt
 }
 
+/// Match component volumes as a multiset by strict comparison, check the total boundary area
+/// and require two opposing uses per edge.
 fn verify_measures(model: &Model, volumes: &[Real], area: &Real, stage: &str) {
     let mut actual = model
         .solids()
@@ -293,6 +316,8 @@ fn verify_measures(model: &Model, volumes: &[Real], area: &Real, stage: &str) {
     }
 }
 
+/// Check measures and edge uses on both revisions and return the independently validated
+/// model for subsequent operations.
 fn check_measures_and_replay(set: &BodySet, volumes: &[Real], area: &Real, stage: &str) -> Model {
     verify_measures(set.model(), volumes, area, stage);
     let model = reload(set.model(), stage);
@@ -300,7 +325,9 @@ fn check_measures_and_replay(set: &BodySet, volumes: &[Real], area: &Real, stage
     model
 }
 
-/// Through holes include a translated bore and an oppositely directed cutter.
+/// Drill concentric and unit-offset radius-2 bores in both axis directions and three frames.
+/// Check hole membership, subdivision, recutting, plug reconstruction and empty recovery.
+/// Hash the reloaded perforated models in fixture order.
 pub fn covering_bores() -> u64 {
     let mut receipt = 0xcbf29ce484222325_u64;
     let delta = q(1, 1_000_000) * q(1, 1_000_000);
@@ -444,7 +471,9 @@ pub fn covering_bores() -> u64 {
     receipt
 }
 
-/// A half annulus has two radial cut rectangles as well as both circular sides.
+/// Keep the negative-x half of the annular cylinder. Check volume 63π and area 63π + 36
+/// including two radial rectangles, then reconstruct in both orders and recut. Hash the
+/// reloaded half.
 pub fn annular_cut() -> u64 {
     let outer = builder::cylinder(5.into(), 6.into()).unwrap();
     let inner = builder::cylinder(2.into(), 6.into()).unwrap();
@@ -506,11 +535,14 @@ pub fn annular_cut() -> u64 {
         })
 }
 
-/// Partial-height slabs must not be silently treated as through cuts.
+/// Independent axial-shell expectations for cuts that leave material above or below the slab.
 #[allow(dead_code)]
 #[path = "axial_shells.rs"]
 mod axial_shells;
 
+/// Distinguish partial cuts, including 10⁻¹² caps, from touching and disjoint slabs with
+/// empty intersection. Cross-check a thin planar cap using exact measures and point
+/// locations.
 pub fn slab_boundaries() {
     let source = builder::cylinder(5.into(), 6.into()).unwrap();
     let delta = q(1, 1_000_000) * q(1, 1_000_000);
