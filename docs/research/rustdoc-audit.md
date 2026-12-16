@@ -47238,6 +47238,85 @@ Local evidence branch `rustdoc-sidecar-tables-20261216` at
 `c1e4cfb7c96c087ac3054e299f1c5dd80591d3def2d30cc4e506a8fde4e97fdb`. The archive includes regression patches, CLI checks and
 [three-build measurements](feature-tradeoffs.md#hyperdrc-sidecar-tables-16-december-2026).
 
+## HyperDRC net rules and impedance (16 December 2026)
+
+Reviewed these three files in full on `f571aeb18` and through the
+changes, including the tests, derives and field-level defaults. The
+relevant properties are P6, P8, P9, P19, P30 and P35–P37.
+
+- `crates/hyperdrc/src/constraint_policy.rs` defines JSON configuration
+  for material, layer, process and net rules. Traced scalar token handling,
+  missing fields and kebab-case enum names through the loader. Separated
+  the service, preference and quote thresholds. Reviewed same-layer zone
+  presence, via counts, local selectors and explicit impedance intent.
+- `crates/hyperdrc/src/checks/net_class.rs` owns expansion and diagnostics.
+  Class and parent names trim and match case-sensitively. The last duplicate
+  supplies defaults. Children keep their original selectors and explicit
+  false values. First parent wins among available defaults. Conflicts
+  use structural field equality, which can distinguish equal-valued scalar
+  descriptions. Previously, visiting A before B could let A inherit from B
+  in a cycle. Ignore all edges within each strongly connected component
+  and preserve external defaults for the member that names them.
+- `crates/hyperdrc/src/checks/impedance.rs` selects outer and centered
+  geometries, sums intervening dielectric thicknesses and computes
+  single-ended and coupled screening estimates. Trace-to-plane height
+  for a centered pair is half the plane spacing. Pair width and gap
+  ratios use the closed interval [0.1, 10] and Dk uses [1, 18].
+  Checked arithmetic, strict branch selection, supported limits,
+  zero work after solver denial and retry.
+
+Partial review of crates/hyperdrc/src/checks/constraints.rs covered
+the impedance intent and target passes, shared pair collection, model
+diagnostics and associated tests. Cross-checked the public stackup and
+net entry points and the consumers of configuration fields. The pair
+pass counts a positive segment once across overlapping matches and
+retains all matching rule specifications. It uses the nearest negative
+segment on the same layer. It accepts a width difference up to
+`10⁻⁶ max(w₊,w₋) + 10⁻⁹` mm and screens the mean width. Width is a
+bounding-box proxy. Adjacent copper is an assumed reference. This
+does not establish plane continuity, equal physical widths, coupling
+along a route or field accuracy.
+
+At width/height 1/2 the correction in the zero-thickness limit of
+[Eq. 2.3](https://repository.gatech.edu/server/api/core/bitstreams/ef77525d-ace8-48bd-99c3-ed6bf35307b3/content#page=39)
+shares the dielectric contrast factor. The old additive correction
+gave effective permittivities 1.01 and 3.41 for Dk 1 and 5. The
+regression bounds `60 ln(129/8) / √εeff` independently for 1 and 3.42.
+The initial 44 tests passed before six new failures reproduced the
+formula, target verdict, missing prerequisite, undecided tolerance,
+branch and cyclic inheritance issues. A seventh failure on an
+intermediate revision showed that an unprojectable anchor could erase
+a different segment's mismatch. Marker failures now stay local to
+the affected impedance finding. Unresolved settings, model comparisons
+and arithmetic keep `geometry-uncertainty` separate from unsupported
+geometry. The model remains a heuristic even when comparisons decide.
+
+The retained chain test resolves 4,096 declarations. A separate
+probe checked the actual traversal against transitive closure for
+all 65,536 directed graphs on four vertices, including self-loops.
+It checked membership, unique visits and external parent order.
+
+All-feature Rustdoc JSON with private and hidden items for the three
+files went from 122/143 to 134/134 documented non-derived library
+declarations and from 122/146 to 137/137 in test mode. Counted 49
+derived members separately. Expanded documented tests went from 0/9
+to 14/14. The HyperDRC inventory remains partial with 3,671/4,398
+library declarations, 4,103/4,927 test-mode declarations and
+1,466/2,062 expanded tests documented. This is not full review of the
+crate or repository.
+
+Passed 56 focused and 76 downstream library cases, 56 integration
+cases, three doctests and Hypercircuit's controlled-impedance material
+release test. Six CLI JSON runs covered inherited targets, air and Dk 5,
+a disabled stackup, duplicate copper labels and both cycle orders.
+Formatting, Clippy with warnings denied, public and private Rustdoc
+builds and rendered checks passed. The owner waived full workflows.
+
+Local evidence branch `rustdoc-net-impedance-20261216` at
+`5f7fe3580e5c84504da2b5c4ddfaa1ff2d020385` retains `docs/evidence/2026-12-16-net-impedance`, 37 files,
+274,636 bytes, manifest digest
+`cec89b09eafdc979e69da1ef0b3257058e5f719ca281a708cdf0297858fe65e8`. See the [inheritance measurements](feature-tradeoffs.md#hyperdrc-net-rules-and-impedance-16-december-2026).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47296,7 +47375,7 @@ under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
 unrecognized artwork. Trace via
-geometry, stackup and impedance comparisons and the separate board
+geometry, stackup process and fabrication limit comparisons and the separate board
 pair suffix parser. Check retention of independent findings on via refusal,
 clearance anchor denial and unresolved class selection. Review duplicate
 and skipped archive members, extraction limits, abrupt exit with archive

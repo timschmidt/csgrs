@@ -1,168 +1,184 @@
 //! Config structures for stackup and net-class readiness policy.
 //!
-//! These types are deserialized from the JSON rule deck and interpreted by the
-//! constraint checks. Keeping them outside `config.rs` makes the config loader
-//! easier to scan while keeping electrical/manufacturing policy fields together.
+//! Omitted configuration fields use their type defaults. Optional scalar
+//! fields accept JSON numbers or null. Raw numeric tokens retain their
+//! decimal values, while a prebuilt JSON value can supply only its stored
+//! digits. Quoted numbers and unknown enum spellings fail deserialization.
+//! Deserialization alone does not validate physical ranges or resolve
+//! inheritance. See [`crate::checks::stackup_readiness`] and
+//! [`crate::checks::net_constraint_readiness`] for the review passes.
 
 use crate::Scalar;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
-/// Public data model for `StackupConfig`.
+/// Declared board construction and release metadata. A supplied empty
+/// section still receives process checks. Missing values carry no implied
+/// electrical or fabrication approval.
 pub struct StackupConfig {
-    /// Field `copper_layer_count`.
+    /// Expected number of copper layers. Compare with nonempty configured and parsed layer sets.
     pub copper_layer_count: Option<usize>,
-    /// Field `finished_thickness`.
+    /// Finished board thickness in millimeters, checked against the selected profile.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub finished_thickness: Option<Scalar>,
-    /// Field `impedance_controlled`.
+    /// Only `Some(true)` enables trace estimates and requires Dk and loss metadata.
     pub impedance_controlled: Option<bool>,
-    /// Field `material_family`.
+    /// Laminate family for release review. Blank text triggers a warning.
     pub material_family: Option<String>,
-    /// Field `material_dielectric_constant`.
+    /// Positive relative permittivity shared by modeled layers. Pair estimates require 1 through 18.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub material_dielectric_constant: Option<Scalar>,
-    /// Field `material_loss_tangent`.
+    /// Nonnegative dissipation factor for material review. The static model omits losses.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub material_loss_tangent: Option<Scalar>,
-    /// Field `material_tg_c`.
+    /// Glass transition temperature in degrees Celsius for comparison with a profile minimum.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub material_tg_c: Option<Scalar>,
-    /// Field `surface_finish`.
+    /// Finish selection for process and planarity review.
     pub surface_finish: Option<SurfaceFinish>,
-    /// Field `soldermask_process`.
+    /// Mask application process. Missing or blank values prompt review.
     pub soldermask_process: Option<String>,
-    /// Field `soldermask_color`.
+    /// Mask color for process review. It does not affect the impedance model.
     pub soldermask_color: Option<String>,
-    /// Field `target_ipc_class`.
+    /// Free-form acceptance class. The presence check does not establish IPC compliance.
     pub target_ipc_class: Option<String>,
-    /// Field `fabricator_profile`.
+    /// Profile key, trimmed and ASCII case-folded for built-in lookup. Custom limits can stand alone.
     pub fabricator_profile: Option<String>,
-    /// Field `fabrication_capability`.
+    /// Field-by-field replacements for fabrication limits and quote thresholds.
     pub fabrication_capability: FabricationCapabilityConfig,
-    /// Field `layers`.
+    /// Physical sequence through the board. Adjacent copper entries determine the reference spacing.
     pub layers: Vec<StackupLayerConfig>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq)]
 #[serde(default)]
-/// Public data model for `FabricationCapabilityConfig`.
+/// Optional overrides for the selected fabrication profile. Each supplied
+/// field replaces its built-in counterpart. Without a recognized profile,
+/// only explicit limits apply. The stackup pass warns on strict excursions
+/// when both operands are present. Preferred and quote thresholds describe
+/// review triggers within service limits. These are screening values, not
+/// current supplier guarantees.
 pub struct FabricationCapabilityConfig {
-    /// Field `min_finished_thickness`.
+    /// Lower service limit for finished board thickness in millimeters.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_finished_thickness: Option<Scalar>,
-    /// Field `preferred_min_finished_thickness`.
+    /// Warn below this preferred finished thickness in millimeters within the lower service bound.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub preferred_min_finished_thickness: Option<Scalar>,
-    /// Field `preferred_max_finished_thickness`.
+    /// Warn above this preferred finished thickness in millimeters within the upper service bound.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub preferred_max_finished_thickness: Option<Scalar>,
-    /// Field `max_finished_thickness`.
+    /// Upper service limit for finished board thickness in millimeters.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_finished_thickness: Option<Scalar>,
-    /// Field `max_copper_layers`.
+    /// Maximum count of listed copper entries for the selected service.
     pub max_copper_layers: Option<usize>,
-    /// Field `preferred_max_copper_layers`.
+    /// Warn above this preferred copper count within the service maximum.
     pub preferred_max_copper_layers: Option<usize>,
-    /// Field `cost_escalation_copper_layers`.
+    /// Flag a quote review above this listed copper count within the service maximum.
     pub cost_escalation_copper_layers: Option<usize>,
-    /// Field `min_copper_weight_oz`.
+    /// Minimum weight per copper layer in ounces per square foot.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_copper_weight_oz: Option<Scalar>,
-    /// Field `preferred_min_copper_weight_oz`.
+    /// Preferred lower weight per copper layer in ounces per square foot.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub preferred_min_copper_weight_oz: Option<Scalar>,
-    /// Field `preferred_max_copper_weight_oz`.
+    /// Preferred upper weight per copper layer in ounces per square foot.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub preferred_max_copper_weight_oz: Option<Scalar>,
-    /// Field `cost_escalation_copper_weight_oz`.
+    /// Flag weights above this many ounces per square foot for quote review.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub cost_escalation_copper_weight_oz: Option<Scalar>,
-    /// Field `max_copper_weight_oz`.
+    /// Maximum weight per copper layer in ounces per square foot.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_copper_weight_oz: Option<Scalar>,
-    /// Field `min_dielectric_thickness`.
+    /// Minimum individual core, prepreg or dielectric thickness in millimeters.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_dielectric_thickness: Option<Scalar>,
-    /// Field `preferred_min_dielectric_thickness`.
+    /// Preferred minimum insulating layer thickness in millimeters.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub preferred_min_dielectric_thickness: Option<Scalar>,
-    /// Field `cost_escalation_min_dielectric_thickness`.
+    /// Flag individual insulating layers thinner than this many millimeters for quote review.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub cost_escalation_min_dielectric_thickness: Option<Scalar>,
-    /// Field `min_dielectric_constant`.
+    /// Lower bound on the declared relative permittivity.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_dielectric_constant: Option<Scalar>,
-    /// Field `max_dielectric_constant`.
+    /// Upper bound on the declared relative permittivity.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_dielectric_constant: Option<Scalar>,
-    /// Field `max_loss_tangent`.
+    /// Upper bound on the dimensionless dielectric loss tangent.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_loss_tangent: Option<Scalar>,
-    /// Field `min_tg_c`.
+    /// Minimum glass transition temperature in degrees Celsius.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_tg_c: Option<Scalar>,
 }
 
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
-/// Public data model for `StackupLayerConfig`.
+/// One row in stack order. Set the metadata appropriate to its kind.
+/// Copper weight does not enter the zero-thickness impedance equations.
 pub struct StackupLayerConfig {
-    /// Field `name`.
+    /// Layer label. Stackup review checks exact copper names against parsed layers.
+    /// Estimation requires a unique nonblank match after trimming.
     pub name: String,
-    /// Field `kind`.
+    /// Role used to identify conductors and sum intervening insulating thicknesses.
     pub kind: StackupLayerKind,
-    /// Field `copper_weight_oz`.
+    /// Copper weight in ounces per square foot. Missing copper weights prompt review.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub copper_weight_oz: Option<Scalar>,
-    /// Field `dielectric_thickness`.
+    /// Thickness in millimeters for a dielectric, core or prepreg. Each contributing
+    /// layer between modeled conductors needs a positive value.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub dielectric_thickness: Option<Scalar>,
 }
 
 #[derive(Copy, Clone, Debug, Deserialize, Default, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-/// Public enumeration for `StackupLayerKind`.
+/// Physical role of a stack entry, in kebab-case in JSON. An omitted
+/// kind defaults to [`Other`](Self::Other).
 pub enum StackupLayerKind {
-    /// Variant `Copper`.
+    /// Conductor that can serve as a signal or assumed reference plane.
     Copper,
-    /// Variant `Dielectric`.
+    /// General insulating layer contributing to dielectric spacing.
     Dielectric,
-    /// Variant `SolderMask`.
+    /// Protective mask excluded from the static impedance model.
     SolderMask,
-    /// Variant `Silkscreen`.
+    /// Legend layer excluded from conductor and spacing counts.
     Silkscreen,
-    /// Variant `Core`.
+    /// Rigid insulating core contributing to dielectric spacing.
     Core,
-    /// Variant `Prepreg`.
+    /// Bonding dielectric contributing to the cured stack spacing.
     Prepreg,
     #[default]
-    /// Variant `Other`.
+    /// Unclassified layer excluded from conductor and spacing counts.
     Other,
 }
 
 #[derive(Copy, Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
-/// Public enumeration for `SurfaceFinish`.
+/// Specified surface process, in kebab-case in JSON. Either HASL
+/// choice triggers planarity review on a controlled-impedance stack.
 pub enum SurfaceFinish {
-    /// Variant `Hasl`.
+    /// Hot air solder leveling.
     Hasl,
-    /// Variant `LeadFreeHasl`.
+    /// Lead-free hot air solder leveling.
     LeadFreeHasl,
-    /// Variant `Enig`.
+    /// Electroless nickel with immersion gold.
     Enig,
-    /// Variant `Enepig`.
+    /// Electroless nickel and palladium with immersion gold.
     Enepig,
-    /// Variant `Osp`.
+    /// Organic solderability preservative.
     Osp,
-    /// Variant `ImmersionSilver`.
+    /// Immersion silver coating.
     ImmersionSilver,
-    /// Variant `ImmersionTin`.
+    /// Immersion tin coating.
     ImmersionTin,
-    /// Variant `HardGold`.
+    /// Hard gold contact finish.
     HardGold,
-    /// Variant `Other`.
+    /// Explicitly specified finish outside the named processes.
     Other,
 }
 
@@ -176,7 +192,10 @@ pub enum SurfaceFinish {
 pub struct NetClassConfig {
     /// Name used by inheritance and diagnostics. For repeated nonblank names the last declaration supplies inherited values.
     pub name: String,
-    /// Parent names in precedence order. A child value overrides inherited defaults.
+    /// Case-sensitive parent names in precedence order after trimming.
+    /// Explicit values win, followed by the first available default. Missing
+    /// parents and links within a cycle warn and supply no defaults. Parents
+    /// outside the cycle remain eligible for the member that names them.
     pub extends: Vec<String>,
     /// Exact case-sensitive names. A literal or pattern match is sufficient.
     pub nets: Vec<String>,
@@ -191,9 +210,9 @@ pub struct NetClassConfig {
     /// Minimum native boundary gap in millimeters for different named nets on one layer.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_clearance: Option<Scalar>,
-    /// Field `max_layer_count`.
+    /// Maximum distinct selected layers used by each matched net in this class.
     pub max_layer_count: Option<usize>,
-    /// Field `min_via_count`.
+    /// Minimum parsed via entries per matched net when it spans multiple selected layers.
     pub min_via_count: Option<usize>,
     /// Independently warn for a positive shorter envelope span below this many millimeters.
     /// The screen does not calculate current capacity or temperature rise.
@@ -202,14 +221,16 @@ pub struct NetClassConfig {
     /// Additional lower bound on the cross-net gap. The greatest matching clearance governs.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub min_voltage_clearance: Option<Scalar>,
-    /// Field `requires_reference_plane`.
+    /// Require a reference-like zone on at least one shared selected layer.
+    /// This name and layer check does not establish a continuous return path.
     pub requires_reference_plane: Option<bool>,
-    /// Field `requires_impedance_control`.
+    /// Require target and tolerance review for matched nets. Explicit `false` overrides inheritance.
     pub requires_impedance_control: Option<bool>,
-    /// Field `target_impedance_ohms`.
+    /// Positive target in ohms for a single trace or the whole differential pair.
+    /// Member classes must agree on both settings for a coupled estimate.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub target_impedance_ohms: Option<Scalar>,
-    /// Field `impedance_tolerance_ohms`.
+    /// Positive absolute tolerance in ohms. A decided deviation equal to this limit passes.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub impedance_tolerance_ohms: Option<Scalar>,
     /// Group matching features by this exact pair label when a role is also supplied.
@@ -232,15 +253,15 @@ pub struct NetClassConfig {
     /// limit governs and a segment counts once per pair and role.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub max_pair_skew: Option<Scalar>,
-    /// Field `max_via_count`.
+    /// Maximum parsed via entries per matched net over the selected layers.
     pub max_via_count: Option<usize>,
-    /// Preferred copper land diameter for vias used by this class.
+    /// Preferred shorter land span in millimeters for a via matched to a plated drill.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub preferred_via_land_diameter: Option<Scalar>,
-    /// Preferred finished drill diameter for vias used by this class.
+    /// Preferred finished hole diameter in millimeters for that matched drill.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub preferred_via_drill_diameter: Option<Scalar>,
-    /// Source-authored name of the preferred via construction.
+    /// Style label used in diameter warnings. No construction type is inferred.
     pub preferred_via_style: Option<String>,
 }
 

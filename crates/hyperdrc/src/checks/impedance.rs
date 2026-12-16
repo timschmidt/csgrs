@@ -10,7 +10,16 @@
 
 use crate::Scalar;
 use crate::constraint_policy::{StackupConfig, StackupLayerConfig, StackupLayerKind};
-use crate::scalar::scalar;
+use crate::scalar::{scalar, try_compare, try_divide};
+
+/// Missing or out-of-model data yields `Ok(None)`. An arithmetic refusal
+/// or undecided STRICT predicate blocks the check with its diagnostic.
+type Estimate<T> = Result<Option<T>, crate::PcbGeometryUncertainty>;
+
+/// Keep the native error from a transcendental operation on the model inputs.
+fn model_error(problem: hyperreal::Problem) -> crate::PcbGeometryUncertainty {
+    crate::operations::failure("impedance-model", None, problem)
+}
 
 /// Summary of a supported trace impedance estimate.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,83 +77,74 @@ pub(super) enum DifferentialImpedanceModel {
 
 /// Estimate single-ended impedance for supported stackup/layer combinations.
 ///
-/// Returns `None` when the inputs do not describe a supported single-ended
-/// transmission-line geometry with positive dielectric data. Outer-layer
-/// estimates use the Hammerstad-Jensen quasi-static microstrip forms. Centered
-/// stripline uses a zero-thickness first-pass approximation. IPC-2221B frames
-/// impedance as a fabrication stackup and conductor-geometry constraint rather
-/// than a geometry-only universal rule.
+/// Require positive width and Dk, a unique nonblank trimmed copper name
+/// and positive dielectric spacings. Use the neighboring copper entries
+/// as assumed reference planes without checking net or plane continuity.
+/// A missing prerequisite or off-center internal trace has no estimate.
+/// Undecided comparisons and arithmetic failures propagate to the caller.
 pub(super) fn estimate_single_ended_impedance(
     stackup: &StackupConfig,
     layer_name: &str,
     trace_width: Scalar,
-) -> Option<TraceImpedanceEstimate> {
-    if crate::scalar::le(&trace_width, &Scalar::zero()) {
-        return None;
+) -> Estimate<TraceImpedanceEstimate> {
+    if try_compare(&trace_width, &Scalar::zero())?.is_le() {
+        return Ok(None);
     }
-    let dielectric_constant = stackup.material_dielectric_constant.as_ref()?;
-    if crate::scalar::le(dielectric_constant, &Scalar::zero()) {
-        return None;
+    let Some(dielectric_constant) = stackup.material_dielectric_constant.as_ref() else {
+        return Ok(None);
+    };
+    if try_compare(dielectric_constant, &Scalar::zero())?.is_le() || layer_name.trim().is_empty() {
+        return Ok(None);
     }
-
-    let copper_indexes = stackup
+    let copper = stackup
         .layers
         .iter()
         .enumerate()
         .filter_map(|(index, layer)| (layer.kind == StackupLayerKind::Copper).then_some(index))
         .collect::<Vec<_>>();
-    let signal_index = stackup.layers.iter().position(|layer| {
-        layer.kind == StackupLayerKind::Copper && layer.name.trim() == layer_name.trim()
-    })?;
-    let signal_order = copper_indexes
+    let mut matches = copper
         .iter()
-        .position(|index| *index == signal_index)?;
-
-    if signal_order == 0 || signal_order + 1 == copper_indexes.len() {
-        let reference_index = if signal_order == 0 {
-            copper_indexes.get(1).copied()
+        .enumerate()
+        .filter(|&(_, &index)| stackup.layers[index].name.trim() == layer_name.trim());
+    let Some((order, &signal)) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.next().is_some() || copper.len() < 2 {
+        return Ok(None);
+    }
+    let height = |reference| dielectric_height_between(&stackup.layers, signal, reference);
+    let (model, dielectric_height, impedance) = if order == 0 || order + 1 == copper.len() {
+        let reference = if order == 0 {
+            copper[1]
         } else {
-            copper_indexes.get(signal_order.wrapping_sub(1)).copied()
-        }?;
-
-        let dielectric_height =
-            dielectric_height_between(&stackup.layers, signal_index, reference_index)?;
-        let impedance_ohms = hammerstad_jensen_microstrip_ohms(
-            &trace_width,
-            &dielectric_height,
-            dielectric_constant,
-        )?;
-
-        return Some(TraceImpedanceEstimate {
-            impedance_ohms,
-            model: ImpedanceModel::OuterMicrostrip,
-            trace_width,
-            dielectric_height,
-            dielectric_constant: dielectric_constant.clone(),
-        });
-    }
-
-    let upper_reference_index = copper_indexes[signal_order - 1];
-    let lower_reference_index = copper_indexes[signal_order + 1];
-    let upper_height =
-        dielectric_height_between(&stackup.layers, upper_reference_index, signal_index)?;
-    let lower_height =
-        dielectric_height_between(&stackup.layers, signal_index, lower_reference_index)?;
-    if !approximately_centered_between_planes(&upper_height, &lower_height) {
-        return None;
-    }
-
-    let dielectric_height = &upper_height + &lower_height;
-    let impedance_ohms =
-        wheeler_centered_stripline_ohms(&trace_width, &dielectric_height, dielectric_constant)?;
-
-    Some(TraceImpedanceEstimate {
+            copper[order - 1]
+        };
+        let Some(h) = height(reference)? else {
+            return Ok(None);
+        };
+        let z = microstrip_ohms(&trace_width, &h, dielectric_constant)?;
+        (ImpedanceModel::OuterMicrostrip, h, z)
+    } else {
+        let Some(upper) = height(copper[order - 1])? else {
+            return Ok(None);
+        };
+        let Some(lower) = height(copper[order + 1])? else {
+            return Ok(None);
+        };
+        if !approximately_centered_between_planes(&upper, &lower)? {
+            return Ok(None);
+        }
+        let h = upper + lower;
+        let z = wheeler_centered_stripline_ohms(&trace_width, &h, dielectric_constant)?;
+        (ImpedanceModel::CenteredStripline, h, z)
+    };
+    Ok(impedance.map(|impedance_ohms| TraceImpedanceEstimate {
         impedance_ohms,
-        model: ImpedanceModel::CenteredStripline,
+        model,
         trace_width,
         dielectric_height,
         dielectric_constant: dielectric_constant.clone(),
-    })
+    }))
 }
 
 /// Estimate equal-width edge-coupled differential impedance.
@@ -161,17 +161,21 @@ pub(super) fn estimate_single_ended_impedance(
 ///
 /// This remains a static release-readiness estimate; conductor thickness,
 /// mask, roughness, frequency dispersion, weave, and fabricator tuning are
-/// intentionally not inferred.
+/// intentionally not inferred. Return no estimate for unsupported geometry
+/// and propagate failures to decide a model bound or compute the correction.
 pub(super) fn estimate_equal_width_differential_impedance(
     stackup: &StackupConfig,
     layer_name: &str,
     trace_width: Scalar,
     pair_gap: Scalar,
-) -> Option<DifferentialImpedanceEstimate> {
-    if crate::scalar::le(&pair_gap, &Scalar::zero()) {
-        return None;
+) -> Estimate<DifferentialImpedanceEstimate> {
+    if try_compare(&pair_gap, &Scalar::zero())?.is_le() {
+        return Ok(None);
     }
-    let single = estimate_single_ended_impedance(stackup, layer_name, trace_width.clone())?;
+    let Some(single) = estimate_single_ended_impedance(stackup, layer_name, trace_width.clone())?
+    else {
+        return Ok(None);
+    };
     let (model, dielectric_height, amplitude, decay) = match single.model {
         ImpedanceModel::OuterMicrostrip => (
             DifferentialImpedanceModel::EdgeCoupledOuterMicrostrip,
@@ -186,39 +190,45 @@ pub(super) fn estimate_equal_width_differential_impedance(
             scalar("2.9"),
         ),
     };
-    let width_ratio = (&trace_width / &dielectric_height).ok()?;
-    let gap_ratio = (&pair_gap / &dielectric_height).ok()?;
-    if crate::scalar::lt(&width_ratio, &scalar("0.1"))
-        || crate::scalar::gt(&width_ratio, &scalar("10"))
-        || crate::scalar::lt(&gap_ratio, &scalar("0.1"))
-        || crate::scalar::gt(&gap_ratio, &scalar("10"))
-        || crate::scalar::lt(&single.dielectric_constant, &Scalar::one())
-        || crate::scalar::gt(&single.dielectric_constant, &scalar("18"))
+    let width_ratio = try_divide(&trace_width, &dielectric_height)?;
+    let gap_ratio = try_divide(&pair_gap, &dielectric_height)?;
+    if try_compare(&width_ratio, &scalar("0.1"))?.is_lt()
+        || try_compare(&width_ratio, &scalar("10"))?.is_gt()
+        || try_compare(&gap_ratio, &scalar("0.1"))?.is_lt()
+        || try_compare(&gap_ratio, &scalar("10"))?.is_gt()
+        || try_compare(&single.dielectric_constant, &Scalar::one())?.is_lt()
+        || try_compare(&single.dielectric_constant, &scalar("18"))?.is_gt()
     {
-        return None;
+        return Ok(None);
     }
 
-    let coupling = Scalar::one() - amplitude * (-decay * gap_ratio).exp().ok()?;
-    if crate::scalar::le(&coupling, &Scalar::zero()) || crate::scalar::ge(&coupling, &Scalar::one())
+    let coupling = Scalar::one() - amplitude * (-decay * gap_ratio).exp().map_err(model_error)?;
+    if try_compare(&coupling, &Scalar::zero())?.is_le()
+        || try_compare(&coupling, &Scalar::one())?.is_ge()
     {
-        return None;
+        return Ok(None);
     }
     let impedance_ohms = scalar("2") * single.impedance_ohms * coupling;
-    crate::scalar::gt(&impedance_ohms, &Scalar::zero()).then_some(DifferentialImpedanceEstimate {
-        impedance_ohms,
-        model,
-        trace_width,
-        pair_gap,
-        dielectric_height,
-        dielectric_constant: single.dielectric_constant,
-    })
+    Ok(try_compare(&impedance_ohms, &Scalar::zero())?
+        .is_gt()
+        .then_some(DifferentialImpedanceEstimate {
+            impedance_ohms,
+            model,
+            trace_width,
+            pair_gap,
+            dielectric_height,
+            dielectric_constant: single.dielectric_constant,
+        }))
 }
 
+/// Sum positive core, prepreg and dielectric thicknesses strictly between
+/// distinct in-bounds copper indices, in either direction. Other layer kinds
+/// do not contribute. Empty or incomplete intervals have no usable height.
 fn dielectric_height_between(
     layers: &[StackupLayerConfig],
     signal_index: usize,
     reference_index: usize,
-) -> Option<Scalar> {
+) -> Estimate<Scalar> {
     let (start, end) = if signal_index < reference_index {
         (signal_index + 1, reference_index)
     } else {
@@ -232,34 +242,43 @@ fn dielectric_height_between(
         ) {
             continue;
         }
-        let thickness = layer.dielectric_thickness.as_ref()?;
-        if crate::scalar::le(thickness, &Scalar::zero()) {
-            return None;
+        let Some(thickness) = layer.dielectric_thickness.as_ref() else {
+            return Ok(None);
+        };
+        if try_compare(thickness, &Scalar::zero())?.is_le() {
+            return Ok(None);
         }
         height += thickness;
     }
 
-    crate::scalar::gt(&height, &Scalar::zero()).then_some(height)
+    Ok(try_compare(&height, &Scalar::zero())?
+        .is_gt()
+        .then_some(height))
 }
 
-fn hammerstad_jensen_microstrip_ohms(
+/// Quasi-static zero-thickness microstrip screen for positive width, plane
+/// distance and Dk. For `u = width / height < 1` the correction `0.04(1-u)²`
+/// multiplies the same dielectric contrast as the inverse square root
+/// ([Eq. 2.3](https://repository.gatech.edu/server/api/core/bitstreams/ef77525d-ace8-48bd-99c3-ed6bf35307b3/content#page=39)).
+/// Use the logarithmic branch through unity, then the wide-strip expression.
+fn microstrip_ohms(
     trace_width: &Scalar,
     dielectric_height: &Scalar,
     dielectric_constant: &Scalar,
-) -> Option<Scalar> {
-    if crate::scalar::le(trace_width, &Scalar::zero())
-        || crate::scalar::le(dielectric_height, &Scalar::zero())
-        || crate::scalar::le(dielectric_constant, &Scalar::zero())
+) -> Estimate<Scalar> {
+    if try_compare(trace_width, &Scalar::zero())?.is_le()
+        || try_compare(dielectric_height, &Scalar::zero())?.is_le()
+        || try_compare(dielectric_constant, &Scalar::zero())?.is_le()
     {
-        return None;
+        return Ok(None);
     }
 
-    let width_to_height = (trace_width / dielectric_height).ok()?;
-    if crate::scalar::le(&width_to_height, &Scalar::zero()) {
-        return None;
+    let width_to_height = try_divide(trace_width, dielectric_height)?;
+    if try_compare(&width_to_height, &Scalar::zero())?.is_le() {
+        return Ok(None);
     }
 
-    let correction = if crate::scalar::lt(&width_to_height, &Scalar::one()) {
+    let correction = if try_compare(&width_to_height, &Scalar::one())?.is_lt() {
         let difference = Scalar::one() - &width_to_height;
         scalar("0.04") * (&difference * &difference)
     } else {
@@ -267,55 +286,69 @@ fn hammerstad_jensen_microstrip_ohms(
     };
     let mean_dielectric = crate::scalar::half(&(dielectric_constant + Scalar::one()));
     let contrast = crate::scalar::half(&(dielectric_constant - Scalar::one()));
-    let reciprocal_term = (scalar("12") / &width_to_height).ok()?;
-    let root_factor = (Scalar::one() + reciprocal_term).pow(scalar("-0.5")).ok()?;
-    let effective_dielectric_constant = mean_dielectric + contrast * root_factor + correction;
-    let dielectric_root = effective_dielectric_constant.sqrt().ok()?;
+    let reciprocal_term = try_divide(&scalar("12"), &width_to_height)?;
+    let root_factor = (Scalar::one() + reciprocal_term)
+        .pow(scalar("-0.5"))
+        .map_err(model_error)?;
+    let effective_dielectric_constant = mean_dielectric + contrast * (root_factor + correction);
+    let dielectric_root = effective_dielectric_constant.sqrt().map_err(model_error)?;
 
-    let impedance = if crate::scalar::le(&width_to_height, &Scalar::one()) {
-        let scale = (scalar("60") / dielectric_root).ok()?;
-        let reciprocal_width = (scalar("8") / &width_to_height).ok()?;
+    let impedance = if try_compare(&width_to_height, &Scalar::one())?.is_le() {
+        let scale = try_divide(&scalar("60"), &dielectric_root)?;
+        let reciprocal_width = try_divide(&scalar("8"), &width_to_height)?;
         let logarithm = (reciprocal_width + scalar("0.25") * &width_to_height)
             .ln()
-            .ok()?;
+            .map_err(model_error)?;
         scale * logarithm
     } else {
-        let logarithm = (&width_to_height + scalar("1.444")).ln().ok()?;
+        let logarithm = (&width_to_height + scalar("1.444"))
+            .ln()
+            .map_err(model_error)?;
         let shape = &width_to_height + scalar("1.393") + scalar("0.667") * logarithm;
-        ((scalar("120") * Scalar::pi()) / (dielectric_root * shape)).ok()?
+        try_divide(&(scalar("120") * Scalar::pi()), &(dielectric_root * shape))?
     };
 
-    crate::scalar::gt(&impedance, &Scalar::zero()).then_some(impedance)
+    Ok(try_compare(&impedance, &Scalar::zero())?
+        .is_gt()
+        .then_some(impedance))
 }
 
-fn approximately_centered_between_planes(upper_height: &Scalar, lower_height: &Scalar) -> bool {
-    if crate::scalar::le(upper_height, &Scalar::zero())
-        || crate::scalar::le(lower_height, &Scalar::zero())
+/// Accept positive side heights differing by at most 10% of their mean.
+/// Propagate uncertainty at either the positivity or the centering boundary.
+fn approximately_centered_between_planes(
+    upper_height: &Scalar,
+    lower_height: &Scalar,
+) -> Result<bool, crate::PcbGeometryUncertainty> {
+    if try_compare(upper_height, &Scalar::zero())?.is_le()
+        || try_compare(lower_height, &Scalar::zero())?.is_le()
     {
-        return false;
+        return Ok(false);
     }
     let average = crate::scalar::half(&(upper_height + lower_height));
-    crate::scalar::le(
+    Ok(try_compare(
         &(upper_height - lower_height).abs(),
         &(average * scalar("0.10")),
-    )
+    )?
+    .is_le())
 }
 
+/// Estimate a centered, zero-thickness strip using full plane spacing `b`
+/// and `30π / (√Dk (w/b + 0.441))`. Nonpositive data has no estimate.
 fn wheeler_centered_stripline_ohms(
     trace_width: &Scalar,
     plane_spacing: &Scalar,
     dielectric_constant: &Scalar,
-) -> Option<Scalar> {
-    if crate::scalar::le(trace_width, &Scalar::zero())
-        || crate::scalar::le(plane_spacing, &Scalar::zero())
-        || crate::scalar::le(dielectric_constant, &Scalar::zero())
+) -> Estimate<Scalar> {
+    if try_compare(trace_width, &Scalar::zero())?.is_le()
+        || try_compare(plane_spacing, &Scalar::zero())?.is_le()
+        || try_compare(dielectric_constant, &Scalar::zero())?.is_le()
     {
-        return None;
+        return Ok(None);
     }
 
-    let width_to_spacing = (trace_width / plane_spacing).ok()?;
-    if crate::scalar::le(&width_to_spacing, &Scalar::zero()) {
-        return None;
+    let width_to_spacing = try_divide(trace_width, plane_spacing)?;
+    if try_compare(&width_to_spacing, &Scalar::zero())?.is_le() {
+        return Ok(None);
     }
 
     // Cohn and Wheeler give the shielded stripline foundation that later CAD
@@ -323,16 +356,20 @@ fn wheeler_centered_stripline_ohms(
     // the common zero-thickness centered-strip first-pass form used here only to
     // flag obvious net-class/stackup mismatches before fabricator field solving.
     let numerator = scalar("30") * Scalar::pi();
-    let dielectric_root = dielectric_constant.clone().sqrt().ok()?;
+    let dielectric_root = dielectric_constant.clone().sqrt().map_err(model_error)?;
     let denominator = dielectric_root * (width_to_spacing + scalar("0.441"));
-    let impedance = (numerator / denominator).ok()?;
-    crate::scalar::gt(&impedance, &Scalar::zero()).then_some(impedance)
+    let impedance = try_divide(&numerator, &denominator)?;
+    Ok(try_compare(&impedance, &Scalar::zero())?
+        .is_gt()
+        .then_some(impedance))
 }
 
+/// Model boundaries and independent numerical checks for both stack geometries.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Keep the chosen thickness and copper metadata independent in a test layer.
     fn layer(
         name: &str,
         kind: StackupLayerKind,
@@ -347,6 +384,73 @@ mod tests {
         }
     }
 
+    /// At w/h = 1/2, εeff is 1 or 3.42. Bound 60 ln(129/8) / √εeff independently.
+    #[test]
+    fn narrow_microstrip_scales_the_correction_with_dielectric_contrast() {
+        for (dk, low, high) in [
+            ("1", "166.82225176", "166.82225177"),
+            ("5", "90.20714252", "90.20714253"),
+        ] {
+            let stackup = StackupConfig {
+                material_dielectric_constant: Some(scalar(dk)),
+                layers: vec![
+                    layer("F.Cu", StackupLayerKind::Copper, None, None),
+                    layer("Core", StackupLayerKind::Core, None, Some(scalar("0.25"))),
+                    layer("B.Cu", StackupLayerKind::Copper, None, None),
+                ],
+                ..Default::default()
+            };
+            let estimate = estimate_single_ended_impedance(&stackup, "F.Cu", scalar("0.125"))
+                .unwrap()
+                .expect("supported");
+            assert!(crate::scalar::gt(&estimate.impedance_ohms, &scalar(low)));
+            assert!(crate::scalar::lt(&estimate.impedance_ohms, &scalar(high)));
+        }
+    }
+
+    /// Include exact endpoints of the gap range but reject a denied
+    /// comparison there. Budget refusal must not poison the retry.
+    #[test]
+    fn pair_gap_boundary_requires_evidence_and_allows_retry() {
+        let stackup = StackupConfig {
+            material_dielectric_constant: Some(Scalar::one()),
+            layers: vec![
+                layer("F.Cu", StackupLayerKind::Copper, None, None),
+                layer(
+                    "core",
+                    StackupLayerKind::Dielectric,
+                    None,
+                    Some(Scalar::one()),
+                ),
+                layer("B.Cu", StackupLayerKind::Copper, None, None),
+            ],
+            ..Default::default()
+        };
+        let estimate =
+            |gap| estimate_equal_width_differential_impedance(&stackup, "F.Cu", Scalar::one(), gap);
+        assert!(estimate(scalar("10")).unwrap().is_some());
+        assert!(estimate(scalar("10.01")).unwrap().is_none());
+        assert!(
+            estimate(scalar("0.1") + crate::test_support::terminal_zero(Scalar::zero())).is_err()
+        );
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                assert!(
+                    estimate(scalar("0.1"))
+                        .unwrap_err()
+                        .detail
+                        .contains("work budget exhausted")
+                );
+            },
+        );
+        assert!(denied.result.is_err());
+        assert!(estimate(scalar("0.1")).unwrap().is_some());
+    }
+
+    /// Bracket the nominal outer trace and check the reported inputs.
     #[test]
     fn outer_microstrip_estimate_matches_expected_fr4_range() {
         let stackup = StackupConfig {
@@ -365,6 +469,7 @@ mod tests {
         };
 
         let estimate = estimate_single_ended_impedance(&stackup, "F.Cu", scalar("0.32"))
+            .unwrap()
             .expect("two-layer FR-4 stackup should support outer microstrip");
 
         assert_eq!(estimate.model, ImpedanceModel::OuterMicrostrip);
@@ -378,6 +483,7 @@ mod tests {
         );
     }
 
+    /// Mirror a two-layer stack and require the same estimate from either side.
     #[test]
     fn bottom_outer_microstrip_uses_previous_copper_reference() {
         let stackup = StackupConfig {
@@ -391,8 +497,10 @@ mod tests {
         };
 
         let top = estimate_single_ended_impedance(&stackup, "F.Cu", scalar("0.32"))
+            .unwrap()
             .expect("top layer should use the next copper reference");
         let bottom = estimate_single_ended_impedance(&stackup, "B.Cu", scalar("0.32"))
+            .unwrap()
             .expect("bottom layer should use the previous copper reference");
 
         assert_eq!(top.impedance_ohms, bottom.impedance_ohms);
@@ -400,6 +508,7 @@ mod tests {
         assert_eq!(bottom.model, ImpedanceModel::OuterMicrostrip);
     }
 
+    /// Check the total reference spacing and the centered-stripline range.
     #[test]
     fn centered_stripline_estimate_matches_expected_fr4_range() {
         let stackup = StackupConfig {
@@ -425,6 +534,7 @@ mod tests {
         };
 
         let estimate = estimate_single_ended_impedance(&stackup, "In1.Cu", scalar("0.17"))
+            .unwrap()
             .expect("centered inner layer should support stripline estimate");
 
         assert_eq!(estimate.model, ImpedanceModel::CenteredStripline);
@@ -437,6 +547,7 @@ mod tests {
         );
     }
 
+    /// Reject missing reference, missing Dk and an asymmetric internal stack.
     #[test]
     fn estimate_rejects_inner_or_underdefined_stackups() {
         let missing_reference = StackupConfig {
@@ -448,7 +559,9 @@ mod tests {
             ..StackupConfig::default()
         };
         assert!(
-            estimate_single_ended_impedance(&missing_reference, "F.Cu", scalar("0.3")).is_none()
+            estimate_single_ended_impedance(&missing_reference, "F.Cu", scalar("0.3"))
+                .unwrap()
+                .is_none()
         );
 
         let missing_dielectric_constant = StackupConfig {
@@ -461,6 +574,7 @@ mod tests {
         };
         assert!(
             estimate_single_ended_impedance(&missing_dielectric_constant, "F.Cu", scalar("0.3"))
+                .unwrap()
                 .is_none()
         );
 
@@ -485,9 +599,14 @@ mod tests {
             ],
             ..StackupConfig::default()
         };
-        assert!(estimate_single_ended_impedance(&inner_layer, "In1.Cu", scalar("0.3")).is_none());
+        assert!(
+            estimate_single_ended_impedance(&inner_layer, "In1.Cu", scalar("0.3"))
+                .unwrap()
+                .is_none()
+        );
     }
 
+    /// Check ordinary coupling and rejection below the normalized gap floor.
     #[test]
     fn equal_width_outer_microstrip_pair_estimate_tracks_gap_coupling() {
         let stackup = StackupConfig {
@@ -511,6 +630,7 @@ mod tests {
             scalar("0.32"),
             scalar("0.18"),
         )
+        .unwrap()
         .expect("ordinary equal-width FR-4 pair should be supported");
         assert_eq!(
             estimate.model,
@@ -530,11 +650,13 @@ mod tests {
                 scalar("0.32"),
                 scalar("0.001"),
             )
+            .unwrap()
             .is_none(),
             "geometry outside the declared normalized model range must remain unsupported"
         );
     }
 
+    /// Normalize inner-pair coupling by half the plane spacing.
     #[test]
     fn equal_width_centered_stripline_pair_estimate_uses_trace_to_plane_height() {
         let stackup = StackupConfig {
@@ -565,6 +687,7 @@ mod tests {
             scalar("0.17"),
             scalar("0.18"),
         )
+        .unwrap()
         .expect("centered equal-width stripline pair should be supported");
         assert_eq!(
             estimate.model,

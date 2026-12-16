@@ -34,7 +34,10 @@ use crate::kicad::{BoardModel, CopperFeature, CopperKind};
 use crate::report::{Severity, Violation};
 use crate::scalar::scalar;
 
-/// Run the `stackup_readiness` design-readiness check or report helper.
+/// Compare declared copper counts and names with available layers, then
+/// check process metadata and configured fabrication limits. A missing
+/// stackup skips this pass. Findings are review warnings. Empty results
+/// do not establish manufacturability or trace impedance.
 pub fn stackup_readiness(stackup: Option<&StackupConfig>, boards: &[BoardModel]) -> Vec<Violation> {
     let Some(stackup) = stackup else {
         return Vec::new();
@@ -777,6 +780,16 @@ pub const NET_IMPEDANCE_TARGET_READINESS_CHECK: &str = "net-impedance-target-rea
 /// applicable skew limit covers both roles, including a role with no limit.
 /// Geometry uncertainty in these measurements can block coverage. These
 /// heuristics require review against actual routing and stackup intent.
+///
+/// Controlled nets require a positive target and absolute tolerance in ohms.
+/// With explicit stackup approval, screen segment widths against adjacent
+/// copper references. For a pair, use the nearest negative on the same layer
+/// for each positive and the mean of sufficiently close widths (difference
+/// at most `0.000001 × larger width + 0.000000001` mm). The bounding span
+/// can overstate width on diagonal traces. Neither plane coverage nor the
+/// electrical accuracy of this zero-thickness model is certified. Model
+/// exclusions warn under [`NET_IMPEDANCE_TARGET_READINESS_CHECK`]. Refused
+/// arithmetic and marker projections produce `geometry-uncertainty`.
 pub fn net_constraint_readiness(
     net_classes: &[NetClassConfig],
     stackup: Option<&StackupConfig>,
@@ -1321,6 +1334,9 @@ fn net_plane_intent_violations(
     })
 }
 
+/// Warn on impedance intent without a declared controlled stackup or basic
+/// thickness and copper weight metadata. The target pass separately checks
+/// whether the stackup explicitly authorizes estimates.
 fn net_impedance_constraints(
     net_classes: &[NetClassConfig],
     stackup: Option<&StackupConfig>,
@@ -1359,6 +1375,7 @@ fn net_impedance_constraints(
     )
 }
 
+/// Attach the missing stackup prerequisite to each selected controlled net.
 fn impedance_intent_violations(
     net_classes: &[NetClassConfig],
     features: &[&CopperFeature],
@@ -1401,268 +1418,252 @@ fn impedance_intent_violations(
     })
 }
 
+/// Preserve the layer and check identity for a target warning. Failure
+/// to project its anchors blocks that finding without replacing the rest
+/// of the board's report or substituting fabricated marker coordinates.
+fn impedance_warning(
+    layers: Vec<String>,
+    locations: Result<Vec<[f64; 2]>, crate::PcbGeometryUncertainty>,
+    message: String,
+) -> Violation {
+    match locations {
+        Ok(locations) => Violation::new(
+            NET_IMPEDANCE_TARGET_READINESS_CHECK,
+            Severity::Warning,
+            layers,
+            None,
+            Vec::new(),
+            locations,
+            Some(message),
+        ),
+        Err(error) => super::geometry_uncertainty_violation(
+            NET_IMPEDANCE_TARGET_READINESS_CHECK,
+            layers,
+            error,
+        ),
+    }
+}
+
+/// Check both required settings per controlled net and class, then screen
+/// single-ended segments and differential pairs separately. Warn on model
+/// exclusions and retain a blocking finding for each refused estimate.
 fn net_impedance_target_constraints(
     net_classes: &[NetClassConfig],
     stackup: Option<&StackupConfig>,
     features: &[&CopperFeature],
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(NET_IMPEDANCE_TARGET_READINESS_CHECK, &[], || {
-        let mut by_class_net = BTreeMap::<(usize, String), NetUse<'_>>::new();
-        let mut features_by_class_net = BTreeMap::<(usize, String), Vec<&CopperFeature>>::new();
-        for feature in features {
-            let Some(net) = feature.net.as_deref() else {
-                continue;
-            };
-            for class_index in matching_class_indexes_for_feature(net_classes, feature)? {
-                let key = (class_index, net.to_string());
-                let entry = by_class_net.entry(key.clone()).or_default();
-                entry.layers.insert(feature.layer.clone());
-                entry.features.push(*feature);
-                features_by_class_net.entry(key).or_default().push(*feature);
-            }
+    let mut violations = Vec::new();
+    let mut by_class_net = BTreeMap::<(usize, String), NetUse<'_>>::new();
+    for feature in features {
+        let Some(net) = feature.net.as_deref() else {
+            continue;
+        };
+        let Some(indexes) = super::geometry_result_for_check(
+            matching_class_indexes_for_feature(net_classes, feature),
+            NET_IMPEDANCE_TARGET_READINESS_CHECK,
+            &[&feature.layer],
+            &mut violations,
+        ) else {
+            continue;
+        };
+        for class_index in indexes {
+            let key = (class_index, net.to_string());
+            let entry = by_class_net.entry(key).or_default();
+            entry.layers.insert(feature.layer.clone());
+            entry.features.push(*feature);
+        }
+    }
+
+    let mut differential_target_classes = 0_usize;
+    let mut single_ended_candidates = 0_usize;
+    let mut estimated_segments = 0_usize;
+    let mut unsupported_segments = 0_usize;
+    for ((class_index, net), usage) in by_class_net {
+        let class = &net_classes[class_index];
+        if class.requires_impedance_control != Some(true) {
+            continue;
         }
 
-        let mut violations = Vec::new();
-        let mut differential_target_classes = 0_usize;
-        let mut single_ended_candidates = 0_usize;
-        let mut estimated_segments = 0_usize;
-        let mut unsupported_segments = 0_usize;
-        for ((class_index, net), usage) in by_class_net {
-            let class = &net_classes[class_index];
-            if class.requires_impedance_control != Some(true) {
-                continue;
-            }
-
-            let target_impedance_ohms = match class.target_impedance_ohms.as_ref() {
-                Some(target) if crate::scalar::gt(target, &Scalar::zero()) => Some(target.clone()),
-                Some(target) => {
-                    violations.push(Violation::new(
-                        NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                        Severity::Warning,
-                        usage.layers.iter().cloned().collect(),
-                        None,
-                        Vec::new(),
-                        usage.try_locations()?,
-                        Some(format!(
-                            "net {net} in class {} has invalid target_impedance_ohms {target:#.6}",
-                            class_name(class),
-                            target = target.diagnostic_decimal(-256),
-                        )),
-                    ));
-                    None
+        let mut validate = |field: &str, value: Option<&Scalar>| -> Option<Scalar> {
+            let reason = if let Some(value) = value {
+                match crate::scalar::try_compare(value, &Scalar::zero()) {
+                    Ok(order) if order.is_gt() => return Some(value.clone()),
+                    Ok(_) => format!("has invalid {field} {:#.6}", value.diagnostic_decimal(-256)),
+                    Err(error) => {
+                        violations.push(super::geometry_uncertainty_violation(
+                            NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                            usage.layers.iter().cloned().collect(),
+                            error,
+                        ));
+                        return None;
+                    }
                 }
-                None => {
-                    violations.push(Violation::new(
-                        NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                        Severity::Warning,
-                        usage.layers.iter().cloned().collect(),
-                        None,
-                        Vec::new(),
-                        usage.try_locations()?,
-                        Some(format!(
-                            "net {net} in class {} requires impedance-control review, but target_impedance_ohms is missing",
-                            class_name(class)
-                        )),
-                    ));
-                    None
-                }
+            } else {
+                format!("requires impedance-control review, but {field} is missing")
             };
-
-            let impedance_tolerance_ohms = match class.impedance_tolerance_ohms.as_ref() {
-                Some(tolerance) if crate::scalar::gt(tolerance, &Scalar::zero()) => {
-                    Some(tolerance.clone())
-                }
-                Some(tolerance) => {
-                    violations.push(Violation::new(
-                        NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                        Severity::Warning,
-                        usage.layers.iter().cloned().collect(),
-                        None,
-                        Vec::new(),
-                        usage.try_locations()?,
-                        Some(format!(
-                            "net {net} in class {} has invalid impedance_tolerance_ohms {tolerance:#.6}",
-                            class_name(class),
-                            tolerance = tolerance.diagnostic_decimal(-256),
-                        )),
-                    ));
-                    None
-                }
-                None => {
-                    violations.push(Violation::new(
-                        NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                        Severity::Warning,
-                        usage.layers.iter().cloned().collect(),
-                        None,
-                        Vec::new(),
-                        usage.try_locations()?,
-                        Some(format!(
-                            "net {net} in class {} requires impedance-control review, but impedance_tolerance_ohms is missing",
-                            class_name(class)
-                        )),
-                    ));
-                    None
-                }
-            };
-
-            let (Some(target_impedance_ohms), Some(impedance_tolerance_ohms)) =
-                (target_impedance_ohms, impedance_tolerance_ohms)
-            else {
-                continue;
-            };
-            if class.differential_pair.is_some() {
+            violations.push(impedance_warning(
+                usage.layers.iter().cloned().collect(),
+                usage.try_locations(),
+                format!("net {net} in class {} {reason}", class_name(class)),
+            ));
+            None
+        };
+        let target_impedance_ohms = validate(
+            "target_impedance_ohms",
+            class.target_impedance_ohms.as_ref(),
+        );
+        let impedance_tolerance_ohms = validate(
+            "impedance_tolerance_ohms",
+            class.impedance_tolerance_ohms.as_ref(),
+        );
+        let (Some(target_impedance_ohms), Some(impedance_tolerance_ohms)) =
+            (target_impedance_ohms, impedance_tolerance_ohms)
+        else {
+            continue;
+        };
+        let model_stackup = match (&class.differential_pair, class.differential_role) {
+            (Some(_), Some(_)) => {
                 differential_target_classes += 1;
                 continue;
             }
-
-            let Some(stackup) =
-                stackup.filter(|stackup| stackup.impedance_controlled == Some(true))
-            else {
+            (Some(_), None) => Err("differential_role is missing"),
+            (None, Some(_)) => Err("differential_pair is missing"),
+            (None, None) => stackup
+                .filter(|s| s.impedance_controlled == Some(true))
+                .ok_or("the stackup does not declare impedance_controlled=true"),
+        };
+        let stackup = match model_stackup {
+            Ok(stackup) => stackup,
+            Err(skip_reason) => {
+                violations.push(impedance_warning(
+                    usage.layers.iter().cloned().collect(),
+                    usage.try_locations(),
+                    format!(
+                        "net {net} in class {} cannot be estimated because {skip_reason}",
+                        class_name(class)
+                    ),
+                ));
+                continue;
+            }
+        };
+        for feature in usage.features {
+            if feature.kind != CopperKind::Segment {
+                continue;
+            }
+            single_ended_candidates += 1;
+            let Some(Some(trace_width)) = crate::checks::geometry_result_for_check(
+                minimum_bounding_dimension(&feature.region),
+                NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                &[&feature.layer],
+                &mut violations,
+            ) else {
                 continue;
             };
-            let key = (class_index, net.clone());
-            let Some(net_features) = features_by_class_net.get(&key) else {
+            let Some(estimate) = super::geometry_result_for_check(
+                estimate_single_ended_impedance(stackup, &feature.layer, trace_width.clone()),
+                NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                &[&feature.layer],
+                &mut violations,
+            ) else {
                 continue;
             };
-            for feature in net_features {
-                if feature.kind != CopperKind::Segment {
-                    continue;
-                }
-                single_ended_candidates += 1;
-                let Some(Some(trace_width)) = crate::checks::geometry_result_for_check(
-                    minimum_bounding_dimension(&feature.region),
-                    NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                    &[&feature.layer],
-                    &mut violations,
-                ) else {
-                    continue;
-                };
-                let Some(estimate) =
-                    estimate_single_ended_impedance(stackup, &feature.layer, trace_width.clone())
-                else {
-                    unsupported_segments += 1;
-                    violations.push(Violation::new(
-                        NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                        Severity::Warning,
-                        vec![feature.layer.clone()],
-                        None,
-                        Vec::new(),
-                        vec![feature.try_location_f64()?],
-                        Some(format!(
-                            "net {net} in class {} has parsed width {trace_width:#.6}, but its layer/stackup geometry is outside the supported outer-microstrip and centered-stripline analytical models",
-                            class_name(class),
-                            trace_width = trace_width.diagnostic_decimal(-256),
-                        )),
-                    ));
-                    continue;
-                };
-                estimated_segments += 1;
-                let delta = (&estimate.impedance_ohms - &target_impedance_ohms).abs();
-                if crate::scalar::gt(&delta, &impedance_tolerance_ohms) {
-                    violations.push(Violation::new(
-                        NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                        Severity::Warning,
-                        vec![feature.layer.clone()],
-                        None,
-                        Vec::new(),
-                        vec![feature.try_location_f64()?],
-                        Some(format!(
-                            "net {net} in class {} has estimated {} impedance {:#.3} ohm from parsed width {:#.6}, dielectric height/spacing {:#.6}, and Dk {:#.3}, outside target {:#.3} +/- {:#.3} ohm",
-                            class_name(class),
-                            impedance_model_label(estimate.model),
-                            (estimate.impedance_ohms).diagnostic_decimal(-256),
-                            (estimate.trace_width).diagnostic_decimal(-256),
-                            (estimate.dielectric_height).diagnostic_decimal(-256),
-                            (estimate.dielectric_constant).diagnostic_decimal(-256),
-                            (target_impedance_ohms).diagnostic_decimal(-256),
-                            (impedance_tolerance_ohms).diagnostic_decimal(-256),
-                        )),
-                    ));
-                }
+            let Some(estimate) = estimate else {
+                unsupported_segments += 1;
+                violations.push(impedance_warning(
+                    vec![feature.layer.clone()],
+                    feature.try_location_f64().map(|p| vec![p]),
+                    format!(
+                        "net {net} in class {} has parsed width {trace_width:#.6}, but its layer/stackup geometry is outside the supported outer-microstrip and centered-stripline analytical models",
+                        class_name(class),
+                        trace_width = trace_width.diagnostic_decimal(-256),
+                    ),
+                ));
+                continue;
+            };
+            estimated_segments += 1;
+            let delta = (&estimate.impedance_ohms - &target_impedance_ohms).abs();
+            let Some(order) = super::geometry_result_for_check(
+                crate::scalar::try_compare(&delta, &impedance_tolerance_ohms),
+                NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                &[&feature.layer],
+                &mut violations,
+            ) else {
+                continue;
+            };
+            if order.is_gt() {
+                violations.push(impedance_warning(
+                    vec![feature.layer.clone()],
+                    feature.try_location_f64().map(|p| vec![p]),
+                    format!(
+                        "net {net} in class {} has estimated {} impedance {:#.3} ohm from parsed width {:#.6}, dielectric height/spacing {:#.6}, and Dk {:#.3}, outside target {:#.3} +/- {:#.3} ohm",
+                        class_name(class),
+                        impedance_model_label(estimate.model),
+                        (estimate.impedance_ohms).diagnostic_decimal(-256),
+                        (estimate.trace_width).diagnostic_decimal(-256),
+                        (estimate.dielectric_height).diagnostic_decimal(-256),
+                        (estimate.dielectric_constant).diagnostic_decimal(-256),
+                        (target_impedance_ohms).diagnostic_decimal(-256),
+                        (impedance_tolerance_ohms).diagnostic_decimal(-256),
+                    ),
+                ));
             }
         }
-        let differential =
-            differential_impedance_target_violations(net_classes, stackup, features)?;
-        estimated_segments += differential.estimated_segments;
-        unsupported_segments += differential.unsupported_segments;
-        violations.extend(differential.violations);
+    }
+    let differential = differential_impedance_target_violations(net_classes, stackup, features);
+    estimated_segments += differential.estimated_segments;
+    unsupported_segments += differential.unsupported_segments;
+    violations.extend(differential.violations);
 
-        log::trace!(
-            "net-constraint impedance target readiness: features={} single_ended_candidates={} estimated_segments={} unsupported_segments={} differential_target_classes={} violations={}",
-            features.len(),
-            single_ended_candidates,
-            estimated_segments,
-            unsupported_segments,
-            differential_target_classes,
-            violations.len()
-        );
-        Ok(violations)
-    })
+    log::trace!(
+        "net-constraint impedance target readiness: features={} single_ended_candidates={} estimated_segments={} unsupported_segments={} differential_target_classes={} violations={}",
+        features.len(),
+        single_ended_candidates,
+        estimated_segments,
+        unsupported_segments,
+        differential_target_classes,
+        violations.len()
+    );
+    violations
 }
 
+/// Pair results and counts for the target check's trace summary.
 #[derive(Default)]
 struct DifferentialImpedanceTargetReport {
+    /// Model warnings and geometry refusals in pair traversal order.
     violations: Vec<Violation>,
+    /// Positive segments with a computed impedance, before tolerance comparison.
     estimated_segments: usize,
+    /// Missing pair prerequisites and positive segments outside the screen.
     unsupported_segments: usize,
 }
 
-#[derive(Default)]
-struct DifferentialImpedancePairUse<'a> {
-    positive: DifferentialImpedanceSideUse<'a>,
-    negative: DifferentialImpedanceSideUse<'a>,
-}
-
-impl<'a> DifferentialImpedancePairUse<'a> {
-    fn side_mut(&mut self, role: DifferentialRole) -> &mut DifferentialImpedanceSideUse<'a> {
-        match role {
-            DifferentialRole::Positive => &mut self.positive,
-            DifferentialRole::Negative => &mut self.negative,
-        }
-    }
-
-    fn features(&self) -> impl Iterator<Item = &&'a CopperFeature> {
-        self.positive
-            .features
-            .iter()
-            .chain(self.negative.features.iter())
-    }
-
-    fn layers(&self) -> Vec<String> {
-        self.features()
-            .map(|feature| feature.layer.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
-    }
-
-    fn locations(&self) -> Result<Vec<[f64; 2]>, crate::PcbGeometryUncertainty> {
-        self.features()
-            .map(|feature| feature.try_location_f64())
-            .collect()
-    }
-}
-
-#[derive(Default)]
-struct DifferentialImpedanceSideUse<'a> {
-    features: Vec<&'a CopperFeature>,
-    class_indexes: BTreeSet<usize>,
-}
-
+/// Compare each positive segment with its nearest same-layer negative.
+/// Repeated class matches contribute one segment but all their specifications.
+/// Use mean width when the difference is at most `1e-6 max(w₊,w₋) + 1e-9` in
+/// board units. This is an engineering screen, never an identity predicate.
 fn differential_impedance_target_violations(
     net_classes: &[NetClassConfig],
     stackup: Option<&StackupConfig>,
     features: &[&CopperFeature],
-) -> Result<DifferentialImpedanceTargetReport, crate::PcbGeometryUncertainty> {
-    let mut pairs = BTreeMap::<String, DifferentialImpedancePairUse<'_>>::new();
-    for feature in features {
+) -> DifferentialImpedanceTargetReport {
+    let mut report = DifferentialImpedanceTargetReport::default();
+    let mut pairs = BTreeMap::<String, DifferentialPairUse<'_>>::new();
+    for (ordinal, feature) in features.iter().enumerate() {
         if feature.kind != CopperKind::Segment {
             continue;
         }
         if feature.net.is_none() {
             continue;
         }
-        for class_index in matching_class_indexes_for_feature(net_classes, feature)? {
+        let Some(indexes) = super::geometry_result_for_check(
+            matching_class_indexes_for_feature(net_classes, feature),
+            NET_IMPEDANCE_TARGET_READINESS_CHECK,
+            &[&feature.layer],
+            &mut report.violations,
+        ) else {
+            continue;
+        };
+        for class_index in indexes {
             let class = &net_classes[class_index];
             let (Some(pair), Some(role)) = (&class.differential_pair, class.differential_role)
             else {
@@ -1671,44 +1672,46 @@ fn differential_impedance_target_violations(
             if class.requires_impedance_control != Some(true) {
                 continue;
             }
-            let side = pairs.entry(pair.clone()).or_default().side_mut(role);
-            side.features.push(*feature);
-            side.class_indexes.insert(class_index);
+            let usage = pairs.entry(pair.clone()).or_default();
+            usage.side_mut(role).record(ordinal, feature);
+            usage.rule_indexes.insert(class_index);
         }
     }
 
-    let mut report = DifferentialImpedanceTargetReport::default();
     for (pair, pair_use) in pairs {
         if pair_use.positive.features.is_empty() || pair_use.negative.features.is_empty() {
             report.unsupported_segments += 1;
-            report.violations.push(Violation::new(
-                NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                Severity::Warning,
+            report.violations.push(impedance_warning(
                 pair_use.layers(),
-                None,
-                Vec::new(),
-                pair_use.locations()?,
-                Some(format!(
+                pair_use.locations(),
+                format!(
                     "differential pair {pair} has target impedance intent but both routed member sides are required for coupled-line estimation"
-                )),
+                ),
             ));
             continue;
         }
 
-        let Some((target_impedance_ohms, impedance_tolerance_ohms)) =
-            consistent_differential_impedance_spec(net_classes, &pair_use)
-        else {
+        let spec = match consistent_differential_impedance_spec(net_classes, &pair_use) {
+            Ok(spec) => spec,
+            Err(error) => {
+                report
+                    .violations
+                    .push(super::geometry_uncertainty_violation(
+                        NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                        pair_use.layers(),
+                        error,
+                    ));
+                continue;
+            }
+        };
+        let Some((target_impedance_ohms, impedance_tolerance_ohms)) = spec else {
             report.unsupported_segments += 1;
-            report.violations.push(Violation::new(
-                NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                Severity::Warning,
+            report.violations.push(impedance_warning(
                 pair_use.layers(),
-                None,
-                Vec::new(),
-                pair_use.locations()?,
-                Some(format!(
+                pair_use.locations(),
+                format!(
                     "differential pair {pair} does not have one consistent positive target_impedance_ohms and impedance_tolerance_ohms across both member classes"
-                )),
+                ),
             ));
             continue;
         };
@@ -1716,16 +1719,12 @@ fn differential_impedance_target_violations(
         let Some(stackup) = stackup.filter(|stackup| stackup.impedance_controlled == Some(true))
         else {
             report.unsupported_segments += 1;
-            report.violations.push(Violation::new(
-                NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                Severity::Warning,
+            report.violations.push(impedance_warning(
                 pair_use.layers(),
-                None,
-                Vec::new(),
-                pair_use.locations()?,
-                Some(format!(
+                pair_use.locations(),
+                format!(
                     "differential pair {pair} has target impedance intent but no impedance-controlled stackup was supplied"
-                )),
+                ),
             ));
             continue;
         };
@@ -1759,17 +1758,13 @@ fn differential_impedance_target_violations(
             let Some(closest) = closest else { continue };
             let Some((negative, gap)) = closest else {
                 report.unsupported_segments += 1;
-                report.violations.push(Violation::new(
-                    NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                    Severity::Warning,
+                report.violations.push(impedance_warning(
                     vec![positive.layer.clone()],
-                    None,
-                    Vec::new(),
-                    vec![positive.try_location_f64()?],
-                    Some(format!(
+                    positive.try_location_f64().map(|p| vec![p]),
+                    format!(
                         "differential pair {pair} has no opposite-side segment on layer {} for coupled-line estimation",
                         positive.layer
-                    )),
+                    ),
                 ));
                 continue;
             };
@@ -1781,74 +1776,91 @@ fn differential_impedance_target_violations(
             ) else {
                 continue;
             };
+            let pair_locations = || {
+                [*positive, negative]
+                    .into_iter()
+                    .map(CopperFeature::try_location_f64)
+                    .collect()
+            };
             let width_delta = (&positive_width - &negative_width).abs();
-            let maximum_width = if crate::scalar::ge(&positive_width, &negative_width) {
+            let Some(order) = super::geometry_result_for_check(
+                crate::scalar::try_compare(&positive_width, &negative_width),
+                NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                &[&positive.layer],
+                &mut report.violations,
+            ) else {
+                continue;
+            };
+            let maximum_width = if order.is_ge() {
                 positive_width.clone()
             } else {
                 negative_width.clone()
             };
             let parsed_width_tolerance = maximum_width * scalar("0.000001") + scalar("0.000000001");
-            if crate::scalar::gt(&width_delta, &parsed_width_tolerance) {
+            let Some(order) = super::geometry_result_for_check(
+                crate::scalar::try_compare(&width_delta, &parsed_width_tolerance),
+                NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                &[&positive.layer],
+                &mut report.violations,
+            ) else {
+                continue;
+            };
+            if order.is_gt() {
                 report.unsupported_segments += 1;
-                report.violations.push(Violation::new(
-                    NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                    Severity::Warning,
+                report.violations.push(impedance_warning(
                     vec![positive.layer.clone()],
-                    None,
-                    Vec::new(),
-                    vec![
-                        positive.try_location_f64()?,
-                        negative.try_location_f64()?,
-                    ],
-                    Some(format!(
+                    pair_locations(),
+                    format!(
                         "differential pair {pair} has unequal parsed member widths {positive_width:#.6} and {negative_width:#.6}; the supported coupled-line screen requires equal widths",
                         positive_width = positive_width.diagnostic_decimal(-256),
                         negative_width = negative_width.diagnostic_decimal(-256),
-                    )),
+                    ),
                 ));
                 continue;
             }
             let trace_width = crate::scalar::half(&(&positive_width + &negative_width));
-            let Some(estimate) = estimate_equal_width_differential_impedance(
-                stackup,
-                &positive.layer,
-                trace_width,
-                gap.clone(),
+            let Some(estimate) = super::geometry_result_for_check(
+                estimate_equal_width_differential_impedance(
+                    stackup,
+                    &positive.layer,
+                    trace_width,
+                    gap.clone(),
+                ),
+                NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                &[&positive.layer],
+                &mut report.violations,
             ) else {
+                continue;
+            };
+            let Some(estimate) = estimate else {
                 report.unsupported_segments += 1;
-                report.violations.push(Violation::new(
-                    NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                    Severity::Warning,
+                report.violations.push(impedance_warning(
                     vec![positive.layer.clone()],
-                    None,
-                    Vec::new(),
-                    vec![
-                        positive.try_location_f64()?,
-                        negative.try_location_f64()?,
-                    ],
-                    Some(format!(
+                    pair_locations(),
+                    format!(
                         "differential pair {pair} has parsed width {positive_width:#.6} and edge gap {gap:#.6}, but its equal-width layer/stackup geometry is outside the supported edge-coupled outer-microstrip and centered-stripline analytical models",
                         positive_width = positive_width.diagnostic_decimal(-256),
                         gap = gap.diagnostic_decimal(-256),
-                    )),
+                    ),
                 ));
                 continue;
             };
             report.estimated_segments += 1;
             let delta = (&estimate.impedance_ohms - &target_impedance_ohms).abs();
-            if crate::scalar::gt(&delta, &impedance_tolerance_ohms) {
-                report.violations.push(Violation::new(
-                    NET_IMPEDANCE_TARGET_READINESS_CHECK,
-                    Severity::Warning,
+            let Some(order) = super::geometry_result_for_check(
+                crate::scalar::try_compare(&delta, &impedance_tolerance_ohms),
+                NET_IMPEDANCE_TARGET_READINESS_CHECK,
+                &[&positive.layer],
+                &mut report.violations,
+            ) else {
+                continue;
+            };
+            if order.is_gt() {
+                report.violations.push(impedance_warning(
                     vec![positive.layer.clone()],
-                    None,
-                    Vec::new(),
-                    vec![
-                        positive.try_location_f64()?,
-                        negative.try_location_f64()?,
-                    ],
-                    Some(format!(
-                        "differential pair {pair} has estimated {} impedance {:#.3} ohm from equal parsed width {:#.6}, edge gap {:#.6}, dielectric height/spacing {:#.6}, and Dk {:#.3}, outside target {:#.3} +/- {:#.3} ohm",
+                    pair_locations(),
+                    format!(
+                        "differential pair {pair} has estimated {} impedance {:#.3} ohm from mean parsed width {:#.6}, edge gap {:#.6}, dielectric height/spacing {:#.6}, and Dk {:#.3}, outside target {:#.3} +/- {:#.3} ohm",
                         differential_impedance_model_label(estimate.model),
                         (estimate.impedance_ohms).diagnostic_decimal(-256),
                         (estimate.trace_width).diagnostic_decimal(-256),
@@ -1857,44 +1869,58 @@ fn differential_impedance_target_violations(
                         (estimate.dielectric_constant).diagnostic_decimal(-256),
                         (target_impedance_ohms).diagnostic_decimal(-256),
                         (impedance_tolerance_ohms).diagnostic_decimal(-256),
-                    )),
+                    ),
                 ));
             }
         }
     }
-    Ok(report)
+    report
 }
 
+/// Require a single positive target and absolute tolerance across all matched
+/// classes. Compare positive roles first. Missing or inconsistent settings
+/// have no common specification, while unresolved orderings propagate.
 fn consistent_differential_impedance_spec(
     net_classes: &[NetClassConfig],
-    pair_use: &DifferentialImpedancePairUse<'_>,
-) -> Option<(Scalar, Scalar)> {
-    let indexes = pair_use
-        .positive
-        .class_indexes
-        .iter()
-        .chain(pair_use.negative.class_indexes.iter());
-    let mut specifications = indexes.map(|index| &net_classes[*index]).map(|class| {
-        (
-            class.target_impedance_ohms.as_ref(),
-            class.impedance_tolerance_ohms.as_ref(),
-        )
-    });
-    let (Some(target), Some(tolerance)) = specifications.next()? else {
-        return None;
+    pair_use: &DifferentialPairUse<'_>,
+) -> Result<Option<(Scalar, Scalar)>, crate::PcbGeometryUncertainty> {
+    let mut specs = [DifferentialRole::Positive, DifferentialRole::Negative]
+        .into_iter()
+        .flat_map(|role| {
+            pair_use
+                .rule_indexes
+                .iter()
+                .map(|&index| &net_classes[index])
+                .filter(move |class| class.differential_role == Some(role))
+        })
+        .map(|class| {
+            class
+                .target_impedance_ohms
+                .as_ref()
+                .zip(class.impedance_tolerance_ohms.as_ref())
+        });
+    let Some(Some((target, tolerance))) = specs.next() else {
+        return Ok(None);
     };
-    if crate::scalar::le(target, &Scalar::zero()) || crate::scalar::le(tolerance, &Scalar::zero()) {
-        return None;
+    if crate::scalar::try_compare(target, &Scalar::zero())?.is_le()
+        || crate::scalar::try_compare(tolerance, &Scalar::zero())?.is_le()
+    {
+        return Ok(None);
     }
-    if specifications.any(|(candidate_target, candidate_tolerance)| {
-        !optional_scalar_eq(candidate_target, Some(target))
-            || !optional_scalar_eq(candidate_tolerance, Some(tolerance))
-    }) {
-        return None;
+    for spec in specs {
+        let Some((other_target, other_tolerance)) = spec else {
+            return Ok(None);
+        };
+        if !crate::scalar::try_compare(other_target, target)?.is_eq()
+            || !crate::scalar::try_compare(other_tolerance, tolerance)?.is_eq()
+        {
+            return Ok(None);
+        }
     }
-    Some((target.clone(), tolerance.clone()))
+    Ok(Some((target.clone(), tolerance.clone())))
 }
 
+/// Name the assumed reference geometry for single-ended findings.
 fn impedance_model_label(model: ImpedanceModel) -> &'static str {
     match model {
         ImpedanceModel::OuterMicrostrip => "outer microstrip",
@@ -1902,6 +1928,7 @@ fn impedance_model_label(model: ImpedanceModel) -> &'static str {
     }
 }
 
+/// Name the assumed coupling and reference geometry for pair findings.
 fn differential_impedance_model_label(model: DifferentialImpedanceModel) -> &'static str {
     match model {
         DifferentialImpedanceModel::EdgeCoupledOuterMicrostrip => "edge-coupled outer microstrip",
@@ -2591,14 +2618,6 @@ fn estimated_feature_length(
     }
 }
 
-fn optional_scalar_eq(left: Option<&Scalar>, right: Option<&Scalar>) -> bool {
-    match (left, right) {
-        (Some(left), Some(right)) => crate::scalar::eq(left, right),
-        (None, None) => true,
-        (Some(_), None) | (None, Some(_)) => false,
-    }
-}
-
 #[derive(Clone, Debug)]
 /// Features on one net for one class within the current constraint pass.
 struct NetUse<'a> {
@@ -2654,6 +2673,15 @@ impl<'a> DifferentialPairUse<'a> {
         }
     }
 
+    /// Union the distinct layer labels for diagnostics covering the whole pair.
+    fn layers(&self) -> Vec<String> {
+        self.positive
+            .layers
+            .union(&self.negative.layers)
+            .cloned()
+            .collect()
+    }
+
     /// Project positive anchors followed by negative anchors, propagating failures.
     fn locations(&self) -> Result<Vec<[f64; 2]>, crate::PcbGeometryUncertainty> {
         self.positive
@@ -2666,7 +2694,7 @@ impl<'a> DifferentialPairUse<'a> {
 }
 
 #[derive(Clone, Debug)]
-/// Per-role evidence collected separately for spacing and length passes.
+/// Per-role evidence collected separately for spacing, impedance and length passes.
 struct DifferentialSideUse<'a> {
     /// Last input position on this role. Class matches for one position are contiguous.
     last_ordinal: Option<usize>,
@@ -3695,6 +3723,230 @@ mod tests {
         ]);
 
         assert!(net_constraint_readiness(&classes, Some(&stackup), &[board], &[]).is_empty());
+    }
+
+    /// One narrow segment over a quarter-unit dielectric with a near-air target.
+    fn narrow_trace_case() -> (NetClassConfig, StackupConfig, BoardModel) {
+        let class = NetClassConfig {
+            name: "rf".into(),
+            nets: vec!["RF".into()],
+            requires_impedance_control: Some(true),
+            target_impedance_ohms: Some(crate::scalar::scalar("166.82")),
+            impedance_tolerance_ohms: Some(crate::scalar::scalar("0.1")),
+            ..Default::default()
+        };
+        let mut stackup = controlled_microstrip_stackup();
+        stackup.material_dielectric_constant = Some(crate::Scalar::one());
+        stackup.layers[1].dielectric_thickness = Some(crate::scalar::scalar("0.25"));
+        let board = board_with_features(vec![feature(
+            "F.Cu",
+            "RF",
+            CopperKind::Segment,
+            [0.0, 0.0],
+            0.125,
+            1.0,
+        )]);
+        (class, stackup, board)
+    }
+
+    /// Zero dielectric contrast removes the narrow-line correction from the report.
+    #[test]
+    fn air_microstrip_meets_narrow_target() {
+        let (class, stackup, board) = narrow_trace_case();
+        let findings = net_constraint_readiness(&[class], Some(&stackup), &[board], &[]);
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    /// A refused tolerance comparison cannot produce a clean target report.
+    #[test]
+    fn impedance_tolerance_needs_a_decided_comparison() {
+        let (mut class, stackup, board) = narrow_trace_case();
+        let estimate = super::estimate_single_ended_impedance(
+            &stackup,
+            "F.Cu",
+            crate::scalar::scalar("0.125"),
+        )
+        .unwrap()
+        .expect("supported");
+        class.target_impedance_ohms = Some(crate::Scalar::one());
+        class.impedance_tolerance_ohms = Some(
+            estimate.impedance_ohms - crate::Scalar::one()
+                + crate::test_support::terminal_zero(crate::Scalar::zero()),
+        );
+        let findings = net_constraint_readiness(&[class], Some(&stackup), &[board], &[]);
+        assert!(
+            findings.iter().any(|v| v.check == "geometry-uncertainty"
+                && v.message
+                    .as_deref()
+                    .is_some_and(|m| m.contains(NET_IMPEDANCE_TARGET_READINESS_CHECK))),
+            "{findings:?}"
+        );
+    }
+
+    /// An undecided branch for one trace must preserve another trace's mismatch.
+    #[test]
+    fn undecided_microstrip_branch_preserves_other_findings() {
+        let (class, mut stackup, mut board) = narrow_trace_case();
+        stackup.layers[1].dielectric_thickness = Some(
+            crate::scalar::scalar("0.125")
+                + crate::test_support::terminal_zero(crate::Scalar::zero()),
+        );
+        board.copper.push(feature(
+            "B.Cu",
+            "RF",
+            CopperKind::Segment,
+            [2.0, 0.0],
+            0.25,
+            1.0,
+        ));
+        let findings = net_constraint_readiness(&[class], Some(&stackup), &[board], &[]);
+        assert!(
+            findings
+                .iter()
+                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["F.Cu"]),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                    && v.layers == ["B.Cu"]
+                    && v.message
+                        .as_deref()
+                        .is_some_and(|m| m.contains("outside target"))),
+            "{findings:?}"
+        );
+    }
+
+    /// Refused projection of a later anchor cannot erase a measured mismatch.
+    #[test]
+    fn impedance_projection_failure_keeps_the_other_segment() {
+        let (mut class, stackup, mut board) = narrow_trace_case();
+        class.target_impedance_ohms = Some(crate::Scalar::one());
+        let mut invalid = feature("B.Cu", "RF", CopperKind::Segment, [2.0, 0.0], 0.25, 1.0);
+        invalid.location[0] = crate::scalar::scalar("1e400");
+        board.copper.push(invalid);
+        let findings = net_constraint_readiness(&[class], Some(&stackup), &[board], &[]);
+        assert!(
+            findings
+                .iter()
+                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["B.Cu"]),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK && v.layers == ["F.Cu"]),
+            "{findings:?}"
+        );
+    }
+
+    /// Distinguish an undecided target sign from an invalid setting. A
+    /// separate omission on the same net must still produce its own finding.
+    #[test]
+    fn uncertain_target_is_not_invalid_metadata() {
+        let (mut class, stackup, board) = narrow_trace_case();
+        class.target_impedance_ohms =
+            Some(crate::test_support::terminal_zero(crate::Scalar::zero()));
+        class.impedance_tolerance_ohms = None;
+        let findings = net_constraint_readiness(&[class], Some(&stackup), &[board], &[]);
+        assert!(
+            findings
+                .iter()
+                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["F.Cu"])
+        );
+        assert!(findings.iter().any(|v| {
+            v.message
+                .as_deref()
+                .is_some_and(|m| m.contains("impedance_tolerance_ohms is missing"))
+        }));
+        assert!(!findings.iter().any(|v| {
+            v.message
+                .as_deref()
+                .is_some_and(|m| m.contains("invalid target"))
+        }));
+    }
+
+    /// Check each physical positive segment once, while keeping every
+    /// matching class in the common target and tolerance comparison.
+    #[test]
+    fn overlapping_pair_classes_require_decided_agreement() {
+        let (mut positive, stackup, mut board) = narrow_trace_case();
+        positive.differential_pair = Some("usb".into());
+        positive.differential_role = Some(DifferentialRole::Positive);
+        let mut negative = positive.clone();
+        negative.name = "other".into();
+        negative.nets = vec!["N".into()];
+        negative.differential_role = Some(DifferentialRole::Negative);
+        board.copper.push(feature(
+            "F.Cu",
+            "N",
+            CopperKind::Segment,
+            [0.375, 0.0],
+            0.125,
+            1.0,
+        ));
+        let mut duplicate = positive.clone();
+        duplicate.name = "overlay".into();
+        let mut classes = [positive, negative, duplicate];
+        let report = |deck: &[NetClassConfig]| {
+            net_constraint_readiness(deck, Some(&stackup), std::slice::from_ref(&board), &[])
+        };
+        let findings = report(&classes);
+        assert_eq!(
+            findings
+                .iter()
+                .filter(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                    && v.message
+                        .as_deref()
+                        .is_some_and(|m| m.contains("outside target")))
+                .count(),
+            1,
+            "{findings:?}"
+        );
+        classes[2].target_impedance_ohms = Some(
+            crate::scalar::scalar("166.82")
+                + crate::test_support::terminal_zero(crate::Scalar::zero()),
+        );
+        let findings = report(&classes);
+        assert!(
+            findings
+                .iter()
+                .any(|v| v.check == "geometry-uncertainty" && v.layers == ["F.Cu"]),
+            "{findings:?}"
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK),
+            "{findings:?}"
+        );
+    }
+
+    /// Incomplete intent or ambiguous layer identity must explain a skipped estimate.
+    #[test]
+    fn impedance_target_reports_missing_prerequisites() {
+        for reason in [
+            "impedance_controlled",
+            "differential_role",
+            "outside the supported",
+        ] {
+            let (mut class, mut stackup, board) = narrow_trace_case();
+            class.impedance_tolerance_ohms = Some(crate::scalar::scalar("1000"));
+            match reason {
+                "impedance_controlled" => stackup.impedance_controlled = Some(false),
+                "differential_role" => class.differential_pair = Some("usb".into()),
+                _ => stackup.layers[2].name = " F.Cu ".into(),
+            }
+            let findings = net_constraint_readiness(&[class], Some(&stackup), &[board], &[]);
+            assert!(
+                findings
+                    .iter()
+                    .any(|v| v.check == NET_IMPEDANCE_TARGET_READINESS_CHECK
+                        && v.message.as_deref().is_some_and(|m| m.contains(reason))),
+                "{reason} {findings:?}"
+            );
+        }
     }
 
     #[test]

@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC net rules and impedance (2026-12-16)
+
+Check stored baselines and message-based waivers for cycles and target
+impedance findings. The configuration keys and check identities are unchanged.
+
+- Remove cyclic `extends` links. Each cyclic group now gets one warning.
+  No member imports defaults from another member of the group. Declare
+  shared defaults on an independent parent and name it on each member.
+- Set `impedance_controlled` to true only for an approved stackup. Give each
+  signal copper layer a unique nonblank name after trimming. Specify both
+  `differential_pair` and `differential_role` for paired intent, and omit
+  both for single-ended intent. Incomplete intent and unavailable stackup
+  approval now produce target warnings.
+- Recheck narrow traces where width is less than dielectric height. The
+  corrected microstrip equation can change single-ended and pair estimates.
+  Each positive segment contributes once per pair even if several classes
+  select it. All matched target and tolerance settings must still agree.
+- Treat `geometry-uncertainty` as a blocking review finding. An unresolved
+  model choice or tolerance comparison can no longer pass silently. Other
+  measured mismatches remain visible when a marker cannot be projected.
+
+These are screening estimates. Confirm trace impedance with the fabricator
+before treating a stackup as qualified.
+
 ## HyperDRC sidecar tables (2026-12-16)
 
 Review message-based waivers and stored expectations for package checks.

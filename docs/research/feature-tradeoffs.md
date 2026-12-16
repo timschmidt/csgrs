@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC net rules and impedance (16 December 2026)
+
+Keep iterative net-class expansion and the
+[impedance corrections](rustdoc-audit.md#hyperdrc-net-rules-and-impedance-16-december-2026).
+The traversal labels cyclic groups before importing defaults, replacing
+recursive cloning and stack scans with explicit heap storage. Classes
+without parent links need no graph. This also bounds call stack depth
+on user-provided inheritance chains.
+
+The development probe compared `f571aeb18` with the retained changes.
+Each call resolved a 128-class chain in reverse dependency order plus
+a competing parent and a child. It required one `max_layer_count` conflict
+and dropped the materialized report. No board was supplied. Measurements
+cover inheritance and report construction, excluding impedance arithmetic.
+
+| Measurement | Parent | Retained |
+| --- | ---: | ---: |
+| Median ms per 100 reports | 117.047 | 72.137 |
+| Allocations per cold call | 1,966 | 811 |
+| Reallocations | 6 | 11 |
+| Requested bytes | 233,708 | 129,045 |
+| Peak requested bytes | 225,918 | 128,480 |
+| Development probe bytes | 51,215,440 | 51,147,728 |
+
+Both returned 1,221 live bytes and left zero after drop. Seven fresh
+process pairs alternated order after one warmup pair on x86-64 Linux,
+Xeon E5-2680 v2, debug information off. Maximum RSS was 12,444 KiB
+in both groups and may include launcher cost. Other builds were running
+on the host. Recheck dense graphs, cyclic groups and board workloads
+before extrapolating beyond this chain.
+
 ### HyperDRC sidecar tables (16 December 2026)
 
 Keep the source lines and column disambiguation described in the
