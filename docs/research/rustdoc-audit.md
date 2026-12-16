@@ -45507,6 +45507,80 @@ Local evidence branch `rustdoc-hyperbrep-benchmark-receipts-20261215`
 at `83420e3a3fa35f69a017311e93806a030db8e8e4` retains 39 files (90,508 bytes).
 Verified digest `3728f326246ef7272a13ec06397531a635d7533359587263e994a9f8475dd9ab`.
 
+## HyperBREP archive records and topology indices (15 December 2026)
+
+Reviewed version 17 native replay against `4159b7e50` for P6, P19,
+P20, P30 and P35–P37. Input accounting belongs to the metadata pass.
+The builder checks arena membership after conversion to compact IDs.
+
+- In `crates/hyperbrep/src/persistence/admission/shapes.rs` and
+  `crates/hyperbrep/src/persistence/limits.rs` traced record charges
+  through selected point sources, inline geometry, nested selections
+  and detached tables. A translation or rotation origin that stores a
+  curve image charged the point and visited the curve's children while
+  skipping the curve. Both parent runs admitted four records at a cap
+  of three. Charge that embedded carrier before its children. A vertex
+  referring to a table entry already pays for the curve in the table.
+- `crates/hyperbrep/tests/selected_topology.rs` selects a point on
+  the line from (2, 0, 0) to (2, 0, 4) with a root of 32t⁵ − 2t − 1.
+  Each standalone sweep requires the sweep, point, line and root.
+  Even a damaged line scalar must report `Records`, limit 3, observed
+  4 before decoding. At four records the damaged input fails decoding
+  and the intact retry validates, recovers the origin at zero and
+  reproduces the bytes. The default quota is unchanged. Formerly
+  undercounted documents can require a larger explicit allowance.
+- In `crates/hyperbrep/src/persistence.rs` reviewed record fields,
+  geometry normalization, pcurve direction, source reconstruction,
+  errors and publication. The parent turned a vertex reference of
+  18,446,744,073,709,551,615 into 4,294,967,295 on x86-64. Saturation
+  also made the last representable slot indistinguishable from an
+  overflow. Nine generated decoders now use checked conversion and
+  preserve the entity kind and supplied host index on failure.
+  `crates/hyperbrep/tests/archive_structure.rs` exercises 12 positions
+  across all nine families at `u32::MAX` and `usize::MAX`. The two
+  values coincide on 32-bit hosts. Wider input fails JSON decoding.
+- Reviewed graph interning, backward references, selector dependencies
+  and evidence reconstruction in `crates/hyperbrep/src/persistence/selection.rs`.
+  Documented the unit witnesses in `crates/hyperbrep/src/persistence/tests.rs`
+  and narrowed the round-trip test name to the families it exercises.
+  Followed `crates/hyperbrep/tests/selected_profiles.rs` and
+  `crates/hyperbrep/tests/support/selected_profiles.rs` from the parabolic
+  cap through planar set operations, affine transport, extrusion, cuts,
+  repeated slab operations, contacts and rejected archive damage.
+
+The all-feature private and hidden Rustdoc inventory counted 796/796
+documented named items under persistence and 800/800 with test configuration.
+This count omits implementation blocks, imports, associated types and
+derived members. The separate item checker covered 396 fields, 172 variants,
+seven associated types and three re-exports, tracking 178 derived members
+separately. Inspected rendered decoders and seven other HTML excerpts,
+expanded local visitors, the version header and 11 expanded unit tests.
+The three integration targets had 31 documented declarations and 29
+expanded tests in both native and WASI inventories. Across HyperBREP the
+same library count was 4,606/4,960 and 4,719/5,106 with test configuration.
+These inventories cannot establish a repository-wide semantic review.
+
+Final release runs passed 418 library tests, 128 integration tests across
+19 targets, six doctests and nine downstream HyperBREP I/O tests. Both
+regression targets also passed all 23 tests without default features.
+Workspace formatting, all-feature HyperBREP library and test Clippy,
+public and private HTML with warnings denied, and three all-feature
+`wasm32-wasip1` integration target checks passed. WASI was compile-only.
+Full workflow validation was waived for this session.
+
+The three release benches matched all 21 checksums and 16 metadata
+rows. The [timing and allocation comparison](feature-tradeoffs.md#hyperbrep-native-archive-admission-15-december-2026)
+kept the first allocation regression and its correction. Under both outer
+policies the split cuboid retained volume 24, one selected vertex and
+36,422 archive bytes. Both sweep origins matched at zero in the 3,437-byte
+archive. All checks certified and re-encoded identical bytes. The sweep
+pair took 2.1–2.2% longer on this shared host. Input quotas do not bound
+subsequent validation work.
+
+Local evidence branch `rustdoc-hyperbrep-archive-indices-20261215` at
+`4e56149a36d25fd788ee7c1045f52b75fbefe420` retains 91 files (458,414 bytes).
+Verified digest `17a87c548ece7e7d70a33742fb0662f1369248c4464ce0ab33e8d06a6022cac0`.
+
 ## Next work
 
 Continue the HyperBREP construction and geometry review.

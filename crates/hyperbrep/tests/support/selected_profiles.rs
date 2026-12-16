@@ -1,11 +1,16 @@
+//! Continue algebraically trimmed profiles through exact extrusion, edits and native replay.
+
 use hyperbrep::*;
 use hypercurve::{BooleanOp, CurvePath2, CurveRegion2, FillRule};
 
+/// Shared clipped parabola, exact area formulas and checked JSON replay.
 #[path = "selected_profile_source.rs"]
 mod source;
 use source::{line, q};
+/// Expose profile construction and byte-stable replay to consumers of this fixture.
 pub use source::{profile, replay};
 
+/// Sum all component volumes and require strict equality with the independent expectation.
 fn volume(model: &Model, expected: &Real) {
     let actual: Real = model.solids().map(|s| s.volume().unwrap()).sum();
     assert_eq!(
@@ -14,6 +19,8 @@ fn volume(model: &Model, expected: &Real) {
     );
 }
 
+/// Classify a probe against the collected solids. Interior takes precedence over boundary,
+/// and the empty collection is exterior.
 fn location(model: &Model, point: &Point3) -> SolidPointLocation {
     let mut result = SolidPointLocation::Outside;
     for solid in model.solids() {
@@ -26,6 +33,9 @@ fn location(model: &Model, point: &Point3) -> SolidPointLocation {
     result
 }
 
+/// Check one difference solid or two XOR solids, total volume for height three, and paired
+/// opposite edge uses. Map mid-height probes into the optional reflected frame and
+/// distinguish points 10⁻¹² to either side of the parabola and upper cut.
 fn verify(model: &Model, area: &Real, xor: bool, affine: bool) {
     assert_eq!(model.solids().count(), if xor { 2 } else { 1 });
     volume(model, &(area * Real::from(3)));
@@ -77,6 +87,8 @@ fn verify(model: &Model, area: &Real, xor: bool, affine: bool) {
     }
 }
 
+/// Check the analytic area and strict extrusion certainty for difference and XOR, both input
+/// orientations and both frames. Verify the live model and a byte-stable replay.
 pub fn selected_boolean_profiles_extrude_and_replay() {
     for xor in [false, true] {
         for affine in [false, true] {
@@ -101,6 +113,9 @@ pub fn selected_boolean_profiles_extrude_and_replay() {
     }
 }
 
+/// Rebuild each material component as boundary paths, optionally reversed. Verify the
+/// reloaded extrusions. For a single component also exercise both single-path builders and
+/// the planar face area.
 pub fn selected_profile_paths_share_native_image_admission() {
     for xor in [false, true] {
         for reverse in [false, true] {
@@ -149,6 +164,9 @@ pub fn selected_profile_paths_share_native_image_admission() {
     }
 }
 
+/// Split a rational edge at 1/2 and rebuild the solid set from replay. Twice remove the
+/// height-one middle slab, check the component counts and volumes, reassemble and require
+/// empty differences in both directions. Exercise the empty operand identities.
 pub fn selected_profile_edits_and_slab_booleans_preserve_exact_material() {
     for xor in [false, true] {
         for affine in [false, true] {
@@ -204,6 +222,9 @@ pub fn selected_profile_edits_and_slab_booleans_preserve_exact_material() {
     }
 }
 
+/// Cut a hole of area 1/2 in the first cap and add an uncut copy eight units to the right.
+/// Require two solids, the net volume and the expected hole, boundary and material
+/// classifications.
 pub fn selected_profiles_keep_holes_and_disconnected_components() {
     let (region, area) = profile(false, false, false);
     let points = [
@@ -249,6 +270,9 @@ pub fn selected_profiles_keep_holes_and_disconnected_components() {
     }
 }
 
+/// Allow a zero-work proof or budget refusal before retrying with explicit work limits.
+/// Verify the transformed volume and mapped probes with a determinant of −12. Alter one
+/// spatial control, require validation failure and replay the intact model.
 pub fn selected_profiles_transport_exactly_and_reject_damaged_archives() {
     let transform = Matrix4::from_row_major([
         (-2).into(),
@@ -319,6 +343,9 @@ pub fn selected_profiles_transport_exactly_and_reject_damaged_archives() {
     }
 }
 
+/// Move the second prism’s left wall from a 10⁻¹² gap through contact to a 10⁻¹² overlap.
+/// Check replayed volumes and material beside the cut. At contact, require one body with the
+/// shared face interior.
 pub fn partial_height_profile_contacts_keep_boundary_and_overlap_distinct() {
     let rectangle = |left: Real, right: Real| {
         let points = [

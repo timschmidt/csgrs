@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP native archive admission (15 December 2026)
+
+Keep the [archive corrections](rustdoc-audit.md#hyperbrep-archive-records-and-topology-indices-15-december-2026).
+Counting the curve embedded in a sweep origin enforces the record quota.
+Checked topology conversions retain the original invalid index. Reserving
+the decoded list length once removed three extra allocation requests
+(80 bytes) per split cuboid in the first fallible collection implementation.
+
+Against `4159b7e50` on x86-64 Linux, each of ten alternating release
+process pairs ran on CPU 39 with other work on the host. Each row gives
+median milliseconds per 100 certified decode, validation, re-encoding
+and geometry checks after one warmup. Both revisions requested the same
+cumulative allocation totals, including replacement sizes on reallocation.
+
+| Fixture | Outer policy | Median ms before → after | Calls | Bytes requested |
+| --- | --- | ---: | ---: | ---: |
+| Split cuboid | `STRICT` | 142.479 → 142.567 | 259,700 | 52,547,200 |
+| Split cuboid | `APPROXIMATE_512` | 142.800 → 142.796 | 259,700 | 52,547,200 |
+| Translation and rotation | `STRICT` | 18.552 → 18.943 | 47,300 | 5,814,500 |
+| Translation and rotation | `APPROXIMATE_512` | 18.445 → 18.855 | 47,300 | 5,814,500 |
+
+The two sweeps took 2.1–2.2% longer in these samples. Recheck this
+workload at phase close, preserving the quota and failure ordering.
+The development probe shrank by 12,592 file bytes and 8,956 text bytes.
+The corresponding reductions for `selected_archive`, `selected_solids`
+and `archive_limits` were 17,536/13,176, 15,088/11,736 and 12,800/10,488
+bytes. These measurements establish neither peak memory nor shipped size
+or a general timing bound.
+
 ### HyperBREP spatial contact derivatives (15 December 2026)
 
 Keep the [contact corrections](rustdoc-audit.md#spatial-contact-derivatives-15-december-2026).

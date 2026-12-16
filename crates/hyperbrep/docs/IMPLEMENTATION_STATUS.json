@@ -6050,6 +6050,27 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#spatial-contact-derivatives-15-december-2026",
       "limits": "A smooth implicit event needs a certified nonzero mapped tangent. Singular events and collapsed tangents lack a general limit construction. Contact kinds distinguish first-order behavior without specifying the exact multiplicity."
+    },
+    {
+      "id": "archive-records-and-topology-indices",
+      "source_base_revision": "4159b7e50",
+      "properties": [
+        "P6",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Charge the spatial curve embedded in a sweep origin during input admission. Reject oversized topology references without changing the reported index.",
+      "source": "../src/persistence.rs",
+      "regressions": [
+        "selected_sweep_origins_charge_their_inline_curve",
+        "topology_reference_errors_preserve_the_original_index"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-archive-records-and-topology-indices-15-december-2026",
+      "limits": "Version 17 and the record cap are unchanged. Archives that exceeded the allowance through the former undercount require a larger explicit allowance. The index diagnostic applies to values representable by the host. Input quotas do not bound validation work."
     }
   ],
   "work_packages": [

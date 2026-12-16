@@ -1849,3 +1849,12 @@ sizes, resource units and explicit version migration are in the
 displacement replay also continues through independently derived incidence,
 splitting, a second native replay and finite projection under strict and
 approximate policies without changing the exact source.
+
+### Native archive record and index checks
+
+In version 17 a translation or rotation origin can embed a spatial curve.
+The [record allowance](SELECTED_ARCHIVE.md#input-admission) includes that
+curve and its nested sources. Validation keeps the original host index
+when rejecting references too large for the compact topology slots.
+The [archive regressions](../../../docs/research/rustdoc-audit.md#hyperbrep-archive-records-and-topology-indices-15-december-2026)
+exercise both origins and all nine referenced arena families.

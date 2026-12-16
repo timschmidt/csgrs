@@ -29,8 +29,9 @@ pub struct ArchiveLimits {
     pub tokens: usize,
     /// Total topology/geometry records, selected parameters and source records.
     /// Shared point/chord definitions and their encoded reference occurrences count.
-    /// Inline extrusion/revolution profiles, rotation origins and
-    /// analytic-parallel sources count as additional geometry records.
+    /// Inline extrusion and revolution profiles, translation and rotation origins,
+    /// their embedded curve or surface definitions and analytic-parallel
+    /// sources each count as additional geometry records.
     /// Each rational image in a polynomial branch’s map chain counts as a record.
     /// Native fidelity graph definitions and each encoded reference also count.
     pub records: usize,

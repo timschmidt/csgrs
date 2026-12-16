@@ -779,3 +779,81 @@ fn selected_archive_rejects_forged_roots_sources_charts_and_incidence() {
             .is_err()
     );
 }
+
+/// A selected origin embeds its own spatial curve. Charge the outer curve, origin,
+/// embedded line and shared root before scalar decoding, then retry at the exact cap.
+#[test]
+fn selected_sweep_origins_charge_their_inline_curve() {
+    use hyperbrep::{
+        ArchiveLimitExceeded, ArchiveLimits, ArchiveResource, PersistenceError, RawModel,
+    };
+
+    let origin = Curve3::line(point(2, 0, 0), point(2, 0, 4))
+        .unwrap()
+        .point_at(&root())
+        .unwrap();
+    assert!(origin.try_coordinates().is_none());
+    let limits = ArchiveLimits {
+        records: 4,
+        ..ArchiveLimits::default()
+    };
+    let small = ArchiveLimits {
+        records: 3,
+        ..limits
+    };
+    for (tag, curve) in [
+        (
+            "Translation",
+            Curve3::translation(origin.clone(), Vector3::y()).unwrap(),
+        ),
+        (
+            "Rotation",
+            Curve3::rotation(
+                origin.clone(),
+                Point3::origin(),
+                Vector3::z(),
+                Real::zero(),
+                Real::one(),
+            )
+            .unwrap(),
+        ),
+    ] {
+        let mut builder = ModelBuilder::new();
+        builder.curve(curve).unwrap();
+        let json = builder.finish().unwrap().to_json().unwrap();
+        let mut raw: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(raw["selection"]["parameters"].as_array().unwrap().len(), 1);
+        let line = &mut raw["curves"][0][tag]["origin"]["CurveImage"]["source"]["Line"];
+        assert!(line.is_object());
+        line["start"][0] = serde_json::json!("invalid scalar");
+        let invalid = raw.to_string();
+        for input in [&json, &invalid] {
+            assert_eq!(
+                RawModel::from_json(input, &small).err(),
+                Some(PersistenceError::ResourceLimit(ArchiveLimitExceeded {
+                    resource: ArchiveResource::Records,
+                    limit: 3,
+                    observed: 4,
+                })),
+                "{tag}"
+            );
+        }
+        assert!(matches!(
+            RawModel::from_json(&invalid, &limits),
+            Err(PersistenceError::Json(_))
+        ));
+        let replay = RawModel::from_json(&json, &limits)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let start = replay
+            .curves()
+            .next()
+            .unwrap()
+            .geometry()
+            .point_at(&Real::zero().into())
+            .unwrap();
+        assert!(start.coincides_with(&origin).unwrap());
+        assert_eq!(replay.to_json().unwrap(), json);
+    }
+}

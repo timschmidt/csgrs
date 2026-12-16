@@ -18,6 +18,8 @@ use crate::{
 
 mod admission;
 mod limits;
+/// Set inclusive archive input limits and identify the resource, cap and observed
+/// count when admission stops before exact scalar reconstruction.
 pub use limits::{ArchiveLimitExceeded, ArchiveLimits, ArchiveResource};
 mod parallel;
 use parallel::{RawParallelPcurve, raw_parallel_source};
@@ -27,10 +29,9 @@ use polynomial::{RawPolynomialBranch, RawPolynomialSource};
 mod selection;
 mod spatial_points;
 
-// Selected point and parameter definitions recurse once per dependency level
-// when they are encoded or replayed. Grow the stack on demand so admitted
-// graph depth, not the caller's thread stack or the build profile's frame
-// sizes, bounds those walks.
+/// Run one recursive selection step with a 64 KiB stack margin and a 1 MiB growth segment
+/// where the platform supports stack switching. This adapter does not enforce the archive
+/// depth limit.
 fn grow_stack<T>(walk: impl FnOnce() -> T) -> T {
     stacker::maybe_grow(64 * 1024, 1024 * 1024, walk)
 }
@@ -45,19 +46,40 @@ const FORMAT_VERSION: u32 = 17;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PersistenceError {
     /// Input exceeds an explicit archive admission limit.
-    ResourceLimit(ArchiveLimitExceeded),
+    ResourceLimit(
+        /// Exceeded input resource, allowance and observed count.
+        ArchiveLimitExceeded,
+    ),
     /// JSON syntax or exact-scalar decoding failed.
-    Json(String),
+    Json(
+        /// Deserializer or encoder diagnostic, including rejected exact scalars.
+        String,
+    ),
     /// Native planar fidelity definition or its strict proof replay failed.
-    NativeCurve(hypercurve::SvgError),
+    NativeCurve(
+        /// Underlying native definition or verification error.
+        hypercurve::SvgError,
+    ),
     /// The encoded format version is not supported.
-    UnsupportedVersion(u32),
+    UnsupportedVersion(
+        /// Schema number read from the archive envelope.
+        u32,
+    ),
     /// This persistence version does not support a spatial curve family.
-    UnsupportedCurve(Curve3Kind),
+    UnsupportedCurve(
+        /// Spatial family requested for serialization.
+        Curve3Kind,
+    ),
     /// This persistence version does not support a pcurve family.
-    UnsupportedPcurve(CurveFamily2),
+    UnsupportedPcurve(
+        /// Planar family lacking a supported native encoding.
+        CurveFamily2,
+    ),
     /// This persistence version does not support a surface family.
-    UnsupportedSurface(SurfaceKind),
+    UnsupportedSurface(
+        /// Surface family requested for serialization.
+        SurfaceKind,
+    ),
     /// An archive graph reference is absent, forward, or of the wrong kind.
     InvalidReference {
         /// Referenced graph node kind.
@@ -66,12 +88,20 @@ pub enum PersistenceError {
         index: usize,
     },
     /// Staged raw data failed a local model invariant.
-    Build(BuildError),
+    Build(
+        /// Builder error, including wrapped geometric failures.
+        BuildError,
+    ),
     /// Staged raw data failed whole-model validation.
-    Validation(ValidationReport),
+    Validation(
+        /// Full validation report from finalizing the replayed arena.
+        ValidationReport,
+    ),
 }
 
 impl fmt::Display for PersistenceError {
+    /// Report the failing stage and retain the specific limit, family, index or underlying
+    /// diagnostic when present.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ResourceLimit(error) => error.fmt(formatter),
@@ -99,6 +129,8 @@ impl fmt::Display for PersistenceError {
 }
 
 impl std::error::Error for PersistenceError {
+    /// Expose typed resource, native curve, construction and validation causes. JSON errors
+    /// retain a message only.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::ResourceLimit(error) => Some(error),
@@ -111,18 +143,22 @@ impl std::error::Error for PersistenceError {
 }
 
 impl From<BuildError> for PersistenceError {
+    /// Preserve the builder’s typed cause during archive reconstruction.
     fn from(value: BuildError) -> Self {
         Self::Build(value)
     }
 }
 
 impl From<GeometryError> for PersistenceError {
+    /// Route exact geometry failures through the same build error used during model
+    /// construction.
     fn from(value: GeometryError) -> Self {
         Self::Build(BuildError::Geometry(value))
     }
 }
 
 impl From<ValidationReport> for PersistenceError {
+    /// Retain all issues found when finalizing the staged model.
     fn from(value: ValidationReport) -> Self {
         Self::Validation(value)
     }
@@ -136,6 +172,8 @@ impl From<ValidationReport> for PersistenceError {
 /// returning a trusted [`ArenaModel`].
 #[derive(Clone, Debug)]
 pub struct ImportedModel {
+    /// Decoded arena and graph records whose references and geometry still require
+    /// validation.
     data: RawModelData,
 }
 
@@ -165,7 +203,10 @@ impl ImportedModel {
         })
     }
 
-    /// Validates every local and global invariant and publishes a trusted model.
+    /// Rebuild selected definitions and geometry under strict decisions, insert topology in
+    /// dependency order and run final arena validation. Reject references outside their typed
+    /// arenas, invalid parameter relations and inner wires on a whole-surface face. No
+    /// partial model is published.
     pub fn validate(self) -> Result<ArenaModel, PersistenceError> {
         crate::context::strict(|| {
             if self.data.version != FORMAT_VERSION {
@@ -195,17 +236,17 @@ impl ImportedModel {
                 let [start, end] = edge.domain;
                 let domain = ParameterRange::new(graph.parameter(start)?, graph.parameter(end)?)?;
                 builder.edge(
-                    vertex_id(edge.start),
-                    vertex_id(edge.end),
-                    curve_id(edge.curve),
+                    vertex_id(edge.start)?,
+                    vertex_id(edge.end)?,
+                    curve_id(edge.curve)?,
                     domain,
                 )?;
             }
             for edge_use in self.data.edge_uses {
                 builder.edge_use(
-                    edge_id(edge_use.edge),
+                    edge_id(edge_use.edge)?,
                     edge_use.direction.into(),
-                    pcurve_id(edge_use.pcurve),
+                    pcurve_id(edge_use.pcurve)?,
                     match edge_use.parameter_correspondence {
                         RawParameterCorrespondence::Affine { scale, offset } => {
                             ParameterCorrespondence::affine(scale, offset)?
@@ -229,34 +270,31 @@ impl ImportedModel {
                 )?;
             }
             for wire in self.data.wires {
-                builder.wire(wire.edge_uses.into_iter().map(edge_use_id).collect())?;
+                builder.wire(archive_ids(wire.edge_uses, edge_use_id)?)?;
             }
             for face in self.data.faces {
                 match face.outer {
                     Some(outer) => {
                         builder.face(
-                            surface_id(face.surface),
+                            surface_id(face.surface)?,
                             face.orientation.into(),
-                            wire_id(outer),
-                            face.inner.into_iter().map(wire_id).collect(),
+                            wire_id(outer)?,
+                            archive_ids(face.inner, wire_id)?,
                         )?;
                     }
                     None => {
                         if !face.inner.is_empty() {
                             return Err(BuildError::WholeSurfaceHasInnerBoundaries.into());
                         }
-                        builder.whole_face(surface_id(face.surface), face.orientation.into())?;
+                        builder.whole_face(surface_id(face.surface)?, face.orientation.into())?;
                     }
                 }
             }
             for shell in self.data.shells {
-                builder.shell(shell.into_iter().map(face_id).collect())?;
+                builder.shell(archive_ids(shell, face_id)?)?;
             }
             for solid in self.data.solids {
-                builder.solid(
-                    shell_id(solid.outer),
-                    solid.voids.into_iter().map(shell_id).collect(),
-                )?;
+                builder.solid(shell_id(solid.outer)?, archive_ids(solid.voids, shell_id)?)?;
             }
             Ok(builder.finish()?)
         })
@@ -266,10 +304,14 @@ impl ImportedModel {
 impl ArenaModel {
     /// Converts this trusted model into an untrusted persistence carrier.
     ///
-    /// Every current `Curve3` and `Surface` family is retained exactly.
-    /// Pcurves retain native lines, circular arcs, rational quadratics,
-    /// general rational Béziers, and NURBS; other Hypercurve families return
-    /// an explicit unsupported-family error.
+    /// Encode selected dependencies before their uses and preserve spatial and surface
+    /// charts. Planar records include native spans, source restrictions, selected chords,
+    /// polynomial branches, analytic parallels and native parallel fidelity definitions.
+    /// Canonicalize analytic arc endpoints and eligible planar endpoints from their certified
+    /// incidence. Full-domain rational Bézier edges and matching extrusion profiles use the
+    /// corresponding vertex coordinates. Missing scalar representations, blocked comparisons
+    /// and unsupported carriers propagate as errors. Replay must still validate the encoded
+    /// model.
     pub fn to_raw(&self) -> Result<ImportedModel, PersistenceError> {
         crate::context::strict(|| {
             let mut graph = GraphEncoder::new(self);
@@ -571,149 +613,289 @@ impl ArenaModel {
     }
 }
 
+/// Versioned archive tables in encoder traversal order. A position in one table cannot
+/// identify an entity in another.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawModelData {
+    /// Schema number required by the record inspector and replay.
     version: u32,
+    /// Shared root, point, chord and carrier definitions for this model.
     selection: RawSelectionGraph,
+    /// Represented coordinates or recipes for reconstructing spatial vertices.
     vertices: Vec<RawVertex>,
+    /// Spatial supports in the order used by edge and point references.
     curves: Vec<RawCurve3>,
+    /// Planar curves in face parameter spaces.
     pcurves: Vec<RawPcurve>,
+    /// Surface supports referenced by faces.
     surfaces: Vec<RawSurface>,
+    /// Vertex incidences and trims of spatial curves.
     edges: Vec<RawEdge>,
+    /// Directed edge occurrences and their local parameter relations.
     edge_uses: Vec<RawEdgeUse>,
+    /// Ordered cycles of edge-use references.
     wires: Vec<RawWire>,
+    /// Surface orientations and optional outer and inner boundaries.
     faces: Vec<RawFace>,
+    /// Face indices grouped into shells, one list per shell.
     shells: Vec<Vec<usize>>,
+    /// Outer and cavity shell references for each solid.
     solids: Vec<RawSolid>,
 }
 
+/// Archive recipes for spatial carriers. Reconstruction checks the native constructor
+/// invariants before edges consume their domains.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 enum RawCurve3 {
-    AffineImage(Box<RawAffineCurve3>),
-    Rotation(Box<RawRotationCurve3>),
-    Translation(Box<RawTranslationCurve3>),
-    PlanarImage(Box<RawPlanarCurve3>),
-    TensorImage(Box<RawTensorCurve3>),
-    Line(Box<RawLine3>),
+    /// Apply a retained spatial affine map.
+    AffineImage(
+        /// Original carrier and transform.
+        Box<RawAffineCurve3>,
+    ),
+    /// Orbit a point about a fixed axis.
+    Rotation(
+        /// Axis, origin and signed angular chart.
+        Box<RawRotationCurve3>,
+    ),
+    /// Move a point along a straight displacement.
+    Translation(
+        /// Source point and displacement on the unit interval.
+        Box<RawTranslationCurve3>,
+    ),
+    /// Lift a planar source into an affine frame.
+    PlanarImage(
+        /// Retained source and parameter chart in the embedding plane.
+        Box<RawPlanarCurve3>,
+    ),
+    /// Lift a UV curve through a tensor patch.
+    TensorImage(
+        /// Retained UV chart and embedded rational surface.
+        Box<RawTensorCurve3>,
+    ),
+    /// Spatial segment in its unit chart.
+    Line(
+        /// Endpoints in parameter order.
+        Box<RawLine3>,
+    ),
+    /// A positive-weight rational Bézier span.
     RationalBezier {
+        /// Spatial affine controls in Bernstein order.
         control_points: Vec<[Real; 3]>,
+        /// One weight per control, checked for positivity during reconstruction.
         weights: Vec<Real>,
     },
+    /// A spatial rational spline on its native knot interval.
     Nurbs {
+        /// Polynomial degree on each knot span.
         degree: usize,
+        /// Spatial affine controls in spline order.
         control_points: Vec<[Real; 3]>,
+        /// Per-control weights validated with the knot data.
         weights: Vec<Real>,
+        /// Full knot sequence including repeated endpoints.
         knots: Vec<Real>,
     },
-    EllipseArc(Box<RawEllipseArc3>),
+    /// Circular or elliptic support with an explicit angular traversal.
+    EllipseArc(
+        /// Frame, radii, parameter limits and directed angle map.
+        Box<RawEllipseArc3>,
+    ),
 }
 
+/// Spatial image retaining the source chart and transformation for replay.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawAffineCurve3 {
+    /// Embedded carrier evaluated before the transform.
     source: RawCurve3,
+    /// Rows of the homogeneous spatial map.
     transform: [[Real; 4]; 4],
 }
 
+/// Orbit definition retaining the angular parameterization across reversal and trimming.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawRotationCurve3 {
+    /// Point at zero geometric angle, possibly a selected image.
     origin: RawSpatialPoint,
+    /// A point on the axis in model coordinates.
     axis_origin: [Real; 3],
+    /// Unit vector orienting positive angular motion.
     axis: [Real; 3],
+    /// Increasing lower and upper parameter limits.
     domain: [Real; 2],
+    /// Sign multiplying the parameter in the angle map.
     angle_direction: i8,
+    /// Additive angle in radians after applying the sign.
     angle_offset: Real,
 }
 
+/// Straight sweep of a retained point. A represented origin can replay as an ordinary line.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawTranslationCurve3 {
+    /// Point at parameter zero.
     origin: RawSpatialPoint,
+    /// Vector added at parameter one, required to be nonzero.
     displacement: [Real; 3],
 }
 
+/// Lift planar coordinates through two independent spatial directions, allowing skew and
+/// unequal lengths.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawPlanarCurve3 {
+    /// Planar curve with its exact restrictions.
     source: Box<RawPcurve>,
+    /// Spatial image of the chart origin.
     origin: [Real; 3],
+    /// Image of the planar unit x direction.
     u: [Real; 3],
+    /// Image of the planar unit y direction.
     v: [Real; 3],
+    /// Scale and offset mapping spatial parameters to source parameters.
     source_chart: [Real; 2],
 }
 
-/// A UV source on an inline positive-weight rational Bézier tensor. Curves
-/// decode before surfaces, so the tensor definition is embedded rather than
-/// referenced; replay revalidates the tensor and the complete source bounds.
+/// A UV source on a positive-weight rational Bézier tensor. Curves decode before surfaces, so
+/// replay rebuilds the embedded patch and checks the source bounds.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawTensorCurve3 {
+    /// Planar path in the tensor chart.
     source: Box<RawPcurve>,
+    /// Rectangular grid of spatial controls.
     control_points: Vec<Vec<[Real; 3]>>,
+    /// Positive weight for each grid point.
     weights: Vec<Vec<Real>>,
+    /// Scale and offset mapping spatial parameters to UV curve parameters.
     source_chart: [Real; 2],
 }
 
+/// Spatial endpoints used to rebuild a nondegenerate segment.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawLine3 {
+    /// Position at parameter zero.
     start: [Real; 3],
+    /// Position at parameter one.
     end: [Real; 3],
 }
 
+/// Spatial conic arc carrying its original chart and traversal separately from the frame.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawEllipseArc3 {
+    /// Whether reconstruction requires a circular carrier.
     circle: bool,
+    /// Common origin of the in-plane frame.
     center: [Real; 3],
+    /// Unit direction at geometric angle zero.
     x: [Real; 3],
+    /// Unit direction at the positive quarter turn.
     y: [Real; 3],
+    /// Radius along the cosine direction.
     x_radius: Real,
+    /// Radius along the sine direction.
     y_radius: Real,
+    /// Increasing parameter bounds in the retained chart.
     domain: [Real; 2],
+    /// Geometric angle at the lower bound.
     angle_at_start: Real,
+    /// Sign of the angular change with increasing parameter.
     direction: i8,
 }
 
+/// Planar carriers, source restrictions and selected constructions used by directed edge
+/// occurrences.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 enum RawPcurve {
+    /// A native definition whose geometric evidence must be replayed.
     ParallelFidelity {
+        /// Encoded source, selected dependencies and claimed correspondence.
         definition: String,
+        /// Declared verification depth checked against the caller’s solver limit.
         verification_depth: usize,
     },
-    ChordReference(usize),
-    PolynomialBranch(Box<RawPolynomialBranch>),
+    /// Resolve a selected chord without repeating its endpoints.
+    ChordReference(
+        /// Selection table index of a chord.
+        usize,
+    ),
+    /// Select a graph arc and replay its maps and traversal.
+    PolynomialBranch(
+        /// Shared source reference and branch recipe.
+        Box<RawPolynomialBranch>,
+    ),
+    /// A straight segment between two reconstructed planar points.
     Chord {
+        /// First joint planar endpoint.
         start: Box<RawPlanarPoint>,
+        /// Last joint planar endpoint.
         end: Box<RawPlanarPoint>,
     },
-    QuadraticBezier([[Real; 2]; 3]),
-    CubicBezier([[Real; 2]; 4]),
-    AnalyticParallel(Box<RawParallelPcurve>),
+    /// Polynomial span of degree at most two.
+    QuadraticBezier(
+        /// Three planar controls in Bernstein order.
+        [[Real; 2]; 3],
+    ),
+    /// Polynomial span of degree at most three.
+    CubicBezier(
+        /// Four planar controls in Bernstein order.
+        [[Real; 2]; 4],
+    ),
+    /// Retain an exact signed normal offset.
+    AnalyticParallel(
+        /// Source controls, distance, active range and traversal.
+        Box<RawParallelPcurve>,
+    ),
+    /// Restrict a shared native source before optional reversal.
     SourceRange {
+        /// Index in the selection graph’s planar carrier table.
         source: usize,
+        /// Increasing lower and upper parameters in the source chart.
         range: [RawParameter; 2],
+        /// Traverse the retained range from upper to lower when true.
         reversed: bool,
     },
+    /// A straight segment with represented endpoints.
     Line {
+        /// Planar position at the start of traversal.
         start: [Real; 2],
+        /// Planar position at the end of traversal.
         end: [Real; 2],
     },
+    /// Directed circular arc, potentially a full turn.
     CircularArc {
+        /// Initial planar position.
         start: [Real; 2],
+        /// Final planar position.
         end: [Real; 2],
+        /// Center of the supporting circle.
         center: [Real; 2],
+        /// Choose clockwise traversal in the UV plane.
         clockwise: bool,
     },
+    /// Rational span retaining interior controls at infinity.
     RationalBezier {
+        /// Weighted x, weighted y and weight in Bernstein order.
         homogeneous_controls: Vec<[Real; 3]>,
     },
+    /// Native rational quadratic with explicit affine controls.
     RationalQuadraticBezier {
+        /// Start, intermediate control and end.
         control_points: [[Real; 2]; 3],
+        /// Weights in the same order as the three controls.
         weights: [Real; 3],
     },
+    /// Rational spline retaining homogeneous controls and periodicity.
     Nurbs {
+        /// Degree on each active knot span.
         degree: usize,
+        /// Weighted coordinates and weight in spline order.
         homogeneous_controls: Vec<[Real; 3]>,
+        /// Knot sequence including multiplicities.
         knots: Vec<Real>,
+        /// Native wrap interval length for a periodic spline, absent for a nonperiodic one.
         period: Option<Real>,
     },
 }
 
+/// Replace the initial endpoint of a singly used planar line, arc or Bézier after analytic
+/// vertex canonicalization. Preserve the homogeneous weight and leave other supports intact.
 fn set_raw_pcurve_start(curve: &mut RawPcurve, start: [Real; 2]) {
     match curve {
         RawPcurve::Line {
@@ -743,6 +925,8 @@ fn set_raw_pcurve_start(curve: &mut RawPcurve, start: [Real; 2]) {
     }
 }
 
+/// Update the final endpoint of an eligible planar carrier, preserving the last weight for a
+/// rational span. Leave shared-source and spline definitions intact.
 fn set_raw_pcurve_end(curve: &mut RawPcurve, end: [Real; 2]) {
     match curve {
         RawPcurve::Line { end: curve_end, .. } | RawPcurve::CircularArc { end: curve_end, .. } => {
@@ -772,6 +956,8 @@ fn set_raw_pcurve_end(curve: &mut RawPcurve, end: [Real; 2]) {
     }
 }
 
+/// Recover the two frame coordinates of an analytic endpoint, propagating failures of the
+/// exact plane projection.
 fn project_raw_plane_point(
     point: &[Real; 3],
     origin: &Point3,
@@ -783,127 +969,214 @@ fn project_raw_plane_point(
     Ok([projected.x, projected.y])
 }
 
+/// Untrusted surface supports. Charts, profiles, weights and knot intervals must pass the
+/// same constructor checks as authored geometry.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 enum RawSurface {
+    /// Affine plane parameterized by two independent directions.
     Plane {
+        /// Spatial position at zero chart coordinates.
         origin: [Real; 3],
+        /// Direction multiplying the first coordinate.
         u: [Real; 3],
+        /// Direction multiplying the second coordinate.
         v: [Real; 3],
     },
+    /// Circular cylinder in a right-handed frame.
     Cylinder {
+        /// Point on the axis at zero height.
         origin: [Real; 3],
+        /// Radial unit vector at zero angle.
         x: [Real; 3],
+        /// Radial unit vector at a positive quarter turn.
         y: [Real; 3],
+        /// Unit vector of increasing height.
         axis: [Real; 3],
+        /// Positive distance from the axis.
         radius: Real,
     },
+    /// Spherical support with a longitude frame and polar axis.
     Sphere {
+        /// Center in model coordinates.
         center: [Real; 3],
+        /// Equatorial unit vector at zero longitude.
         x: [Real; 3],
+        /// Equatorial unit vector at a positive quarter turn.
         y: [Real; 3],
+        /// Unit vector toward the positive pole.
         axis: [Real; 3],
+        /// Positive distance from the center.
         radius: Real,
     },
+    /// One conical support with an explicit apex and axis.
     Cone {
+        /// Spatial origin of the generators.
         apex: [Real; 3],
+        /// Radial direction of the zero-angle generator.
         x: [Real; 3],
+        /// Radial direction a positive quarter turn later.
         y: [Real; 3],
+        /// Unit direction toward increasing axial distance.
         axis: [Real; 3],
+        /// Angle in radians between the axis and a generator.
         semi_angle: Real,
     },
+    /// Ring torus requiring major radius greater than positive minor radius.
     Torus {
+        /// Center of the circular spine.
         center: [Real; 3],
+        /// Unit direction of the spine at zero angle.
         x: [Real; 3],
+        /// Unit direction of the spine at a positive quarter turn.
         y: [Real; 3],
+        /// Normal orienting the spine and positive tube angle.
         axis: [Real; 3],
+        /// Distance from the axis to the spine.
         major_radius: Real,
+        /// Tube radius about the spine.
         minor_radius: Real,
     },
+    /// A spatial profile swept along a fixed direction.
     Extrusion {
+        /// Inline curve retaining the first parameter chart.
         profile: Box<RawCurve3>,
+        /// Vector multiplying the sweep parameter.
         direction: [Real; 3],
     },
+    /// A profile rotated about an oriented spatial axis.
     Revolution {
+        /// Inline meridian curve before rotation.
         profile: Box<RawCurve3>,
+        /// Point on the axis.
         axis_origin: [Real; 3],
+        /// Unit direction orienting the angular parameter.
         axis: [Real; 3],
     },
+    /// Rational tensor patch with degrees determined by the grid dimensions.
     RationalBezier {
+        /// Rectangular net of spatial controls in chart order.
         control_points: Vec<Vec<[Real; 3]>>,
+        /// Corresponding positive weight grid.
         weights: Vec<Vec<Real>>,
     },
+    /// Tensor spline retaining independent knot charts.
     Nurbs {
+        /// Degree on each first-axis span.
         u_degree: usize,
+        /// Degree on each second-axis span.
         v_degree: usize,
+        /// Rectangular spatial control net.
         control_points: Vec<Vec<[Real; 3]>>,
+        /// Positive weights aligned to the control net.
         weights: Vec<Vec<Real>>,
+        /// First chart knot sequence including multiplicity.
         u_knots: Vec<Real>,
+        /// Second chart knot sequence including multiplicity.
         v_knots: Vec<Real>,
     },
 }
 
+/// Spatial curve restriction with its two incident vertex indices.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawEdge {
+    /// Vertex at the lower parameter limit.
     start: usize,
+    /// Vertex at the upper parameter limit, possibly the same on a closed edge.
     end: usize,
+    /// Carrier in the model curve table.
     curve: usize,
+    /// Increasing trim endpoints evaluated on the carrier.
     domain: [RawParameter; 2],
 }
 
+/// One occurrence of an edge on a face boundary. The enclosing face supplies the surface for
+/// image checks.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawEdgeUse {
+    /// Shared spatial edge index.
     edge: usize,
+    /// Traversal relative to increasing edge parameter.
     direction: RawDirection,
+    /// Local UV curve index.
     pcurve: usize,
+    /// Claimed map from the pcurve to the spatial chart, rechecked on replay.
     parameter_correspondence: RawParameterCorrespondence,
 }
 
+/// A directed cycle to reconstruct from the model’s edge-use table.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawWire {
+    /// Ordered occurrence indices around the boundary.
     edge_uses: Vec<usize>,
 }
 
+/// Select one chart component for a coordinate-based parameter map.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 enum RawCoordinateAxis {
+    /// First planar coordinate.
     U,
+    /// Second planar coordinate.
     V,
 }
 
+/// Recipe relating one directed pcurve to its spatial edge without serializing any image
+/// certificate.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 enum RawParameterCorrespondence {
+    /// Use a scaled UV coordinate plus an offset as the edge parameter.
     Coordinate {
+        /// Coordinate extracted from the planar point.
         axis: RawCoordinateAxis,
+        /// Nonzero factor multiplying that coordinate.
         scale: Real,
+        /// Constant added to the scaled coordinate.
         offset: Real,
     },
+    /// Use a scaled pcurve parameter plus an offset as the edge parameter.
     Affine {
+        /// Nonzero factor multiplying the local parameter.
         scale: Real,
+        /// Constant added after scaling.
         offset: Real,
     },
+    /// Map the directed sweep fraction of a circular pcurve across the directed circular edge
+    /// domain.
     AngularSweep,
 }
 
+/// An oriented surface with boundary wire references or a request for the whole surface.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawFace {
+    /// Carrier in the model surface table.
     surface: usize,
+    /// Face normal relative to the surface orientation.
     orientation: RawOrientation,
+    /// Outer wire index, absent for a whole-surface face.
     outer: Option<usize>,
+    /// Hole wire indices. Whole-surface faces require this list to be empty.
     inner: Vec<usize>,
 }
 
+/// Shell references for one volume with optional internal cavities.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct RawSolid {
+    /// Shell enclosing the exterior boundary.
     outer: usize,
+    /// Shell indices delimiting excluded volumes.
     voids: Vec<usize>,
 }
 
+/// Traversal encoded independently for each occurrence of a spatial edge.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 enum RawDirection {
+    /// Follow the edge from its lower to upper parameter.
     Forward,
+    /// Follow the edge from its upper to lower parameter.
     Reversed,
 }
 
 impl From<RawDirection> for Direction {
+    /// Restore the encoded edge traversal without changing the spatial carrier.
     fn from(value: RawDirection) -> Self {
         match value {
             RawDirection::Forward => Self::Forward,
@@ -913,6 +1186,7 @@ impl From<RawDirection> for Direction {
 }
 
 impl From<Direction> for RawDirection {
+    /// Preserve the edge-use traversal in the archive.
     fn from(value: Direction) -> Self {
         match value {
             Direction::Forward => Self::Forward,
@@ -921,13 +1195,17 @@ impl From<Direction> for RawDirection {
     }
 }
 
+/// Direction of a face normal relative to its supporting surface.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 enum RawOrientation {
+    /// Use the surface orientation.
     Forward,
+    /// Negate the surface orientation.
     Reversed,
 }
 
 impl From<RawOrientation> for Orientation {
+    /// Restore the face normal’s alignment with its surface.
     fn from(value: RawOrientation) -> Self {
         match value {
             RawOrientation::Forward => Self::Forward,
@@ -937,6 +1215,7 @@ impl From<RawOrientation> for Orientation {
 }
 
 impl From<Orientation> for RawOrientation {
+    /// Record the face orientation independently of its boundary wires.
     fn from(value: Orientation) -> Self {
         match value {
             Orientation::Forward => Self::Forward,
@@ -945,6 +1224,8 @@ impl From<Orientation> for RawOrientation {
     }
 }
 
+/// Copy a spatial definition into its native record. Recurse through affine sources and route
+/// selected sweep origins and planar or tensor charts through the common graph encoder.
 fn raw_curve3(
     curve: Curve3ExactData,
     graph: &mut GraphEncoder,
@@ -1046,6 +1327,9 @@ fn raw_curve3(
     })
 }
 
+/// Resolve nested sources and selectors and pass the exact definition through spatial
+/// construction checks. Reject invalid charts, directions, frames or controls before
+/// attaching topology.
 fn curve3(curve: RawCurve3, graph: &SelectionGraph) -> Result<Curve3, PersistenceError> {
     let data = match curve {
         RawCurve3::AffineImage(image) => {
@@ -1166,6 +1450,8 @@ fn curve3(curve: RawCurve3, graph: &SelectionGraph) -> Result<Curve3, Persistenc
     Ok(Curve3::from_exact_data(data)?)
 }
 
+/// Encode the exact frame or control net. For a swept surface, embed its profile with the
+/// enclosing graph’s selection indices.
 fn raw_surface(
     surface: SurfaceExactData,
     graph: &mut GraphEncoder,
@@ -1274,6 +1560,8 @@ fn raw_surface(
     })
 }
 
+/// Reconstruct inline profiles and revalidate the surface definition before admitting its
+/// faces.
 fn surface3(surface: RawSurface, graph: &SelectionGraph) -> Result<Surface, PersistenceError> {
     let data = match surface {
         RawSurface::Plane { origin, u, v } => SurfaceExactData::Plane {
@@ -1380,6 +1668,8 @@ fn surface3(surface: RawSurface, graph: &SelectionGraph) -> Result<Surface, Pers
     Ok(Surface::from_exact_data(data)?)
 }
 
+/// Borrow stored coordinates for endpoint canonicalization. An image recipe alone yields
+/// `UnrepresentablePoint`.
 fn raw_vertex_coordinates(vertex: &RawVertex) -> Result<&[Real; 3], GeometryError> {
     match vertex {
         RawVertex::Coordinates(coordinates) => Ok(coordinates),
@@ -1387,14 +1677,17 @@ fn raw_vertex_coordinates(vertex: &RawVertex) -> Result<&[Real; 3], GeometryErro
     }
 }
 
+/// Copy the exact x, y and z coordinates of a spatial point in archive order.
 fn point_array(point: &Point3) -> [Real; 3] {
     [point.x.clone(), point.y.clone(), point.z.clone()]
 }
 
+/// Copy represented planar coordinates in UV order.
 fn curve_point_array(point: &CurvePoint2) -> [Real; 2] {
     [point.x().clone(), point.y().clone()]
 }
 
+/// Copy spatial vector components in basis order without normalizing the vector.
 fn vector_array(vector: &Vector3) -> [Real; 3] {
     [
         vector.0[0].clone(),
@@ -1403,11 +1696,13 @@ fn vector_array(vector: &Vector3) -> [Real; 3] {
     ]
 }
 
+/// Restore the ordered spatial coordinates without changing their scalar representation.
 fn point3(point: [Real; 3]) -> Point3 {
     let [x, y, z] = point;
     Point3::new(x, y, z)
 }
 
+/// Restore a direction or displacement, leaving length checks to the consuming geometry.
 fn vector3(vector: [Real; 3]) -> Vector3 {
     Vector3::new(vector)
 }
@@ -1425,47 +1720,52 @@ fn decode_rational_source(controls: Vec<[Real; 3]>) -> Result<RationalBezier2, G
     .map_err(GeometryError::from)
 }
 
+/// Construct a planar point from two represented archive scalars.
 fn curve_point2(point: [Real; 2]) -> CurvePoint2 {
     let [x, y] = point;
     CurvePoint2::new(x, y)
 }
 
-fn vertex_id(index: usize) -> VertexId {
-    VertexId::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
+/// Convert an archive index without aliasing an oversized input to a valid compact slot.
+/// The builder checks arena membership for indices that fit the ID representation.
+macro_rules! archive_id {
+    ($decode:ident, $id:ident, $kind:ident) => {
+        #[doc = concat!("Decode the `", stringify!($kind), "` slot or report the original out-of-range index.")]
+        fn $decode(index: usize) -> Result<$id, BuildError> {
+            $id::from_index(index).ok_or(BuildError::InvalidReference {
+                kind: crate::EntityKind::$kind,
+                index,
+            })
+        }
+    };
 }
 
-fn curve_id(index: usize) -> Curve3Id {
-    Curve3Id::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
+archive_id!(vertex_id, VertexId, Vertex);
+archive_id!(curve_id, Curve3Id, Curve3);
+archive_id!(pcurve_id, PcurveId, Pcurve);
+archive_id!(surface_id, SurfaceId, Surface);
+archive_id!(edge_id, EdgeId, Edge);
+archive_id!(edge_use_id, EdgeUseId, EdgeUse);
+archive_id!(wire_id, WireId, Wire);
+archive_id!(face_id, FaceId, Face);
+archive_id!(shell_id, ShellId, Shell);
+
+/// Convert a topology list in archive order. Reserve its known length once and
+/// return the first invalid index without publishing a partial list.
+fn archive_ids<T>(
+    indices: Vec<usize>,
+    decode: impl Fn(usize) -> Result<T, BuildError>,
+) -> Result<Vec<T>, BuildError> {
+    let mut ids = Vec::with_capacity(indices.len());
+    for index in indices {
+        ids.push(decode(index)?);
+    }
+    Ok(ids)
 }
 
-fn pcurve_id(index: usize) -> PcurveId {
-    PcurveId::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
-}
-
-fn surface_id(index: usize) -> SurfaceId {
-    SurfaceId::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
-}
-
-fn edge_id(index: usize) -> EdgeId {
-    EdgeId::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
-}
-
-fn edge_use_id(index: usize) -> EdgeUseId {
-    EdgeUseId::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
-}
-
-fn wire_id(index: usize) -> WireId {
-    WireId::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
-}
-
-fn face_id(index: usize) -> FaceId {
-    FaceId::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
-}
-
-fn shell_id(index: usize) -> ShellId {
-    ShellId::from_index(index.min(u32::MAX as usize)).expect("bounded model ID")
-}
-
+/// Rebuild a planar carrier in the validated selection graph. Recheck native fidelity under
+/// the declared verification depth. Resolve source ranges before applying traversal reversal
+/// and propagate domain and geometric failures.
 fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceError> {
     match raw {
         RawPcurve::ParallelFidelity {
@@ -1600,6 +1900,9 @@ fn pcurve(raw: RawPcurve, graph: &SelectionGraph) -> Result<Curve2, PersistenceE
     }
 }
 
+/// Prefer the native parallel fidelity definition where present. Otherwise copy the supported
+/// span, retaining homogeneous weights and spline periodicity. Report the family of an
+/// unsupported representation.
 fn raw_native_pcurve(curve: &Curve2) -> Result<RawPcurve, PersistenceError> {
     if curve.parallel_fidelity().is_some() {
         return Ok(RawPcurve::ParallelFidelity {
@@ -1670,5 +1973,6 @@ fn raw_native_pcurve(curve: &Curve2) -> Result<RawPcurve, PersistenceError> {
     }
 }
 
+/// White-box checks of the untrusted archive boundary and native geometry reconstruction.
 #[cfg(test)]
 mod tests;

@@ -1,13 +1,18 @@
+//! Exercise exact replay and typed rejection through the internal arena builder.
+
 use hyperlimit::{compare_reals, point3_equal};
 
 use super::*;
 use crate::Point2;
 use crate::construction::{self as builder, ExtrusionVoid};
 
+/// Embed three integer coordinates as an exact spatial fixture point.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(Real::from(x), Real::from(y), Real::from(z))
 }
 
+/// Check deterministic writes, equal arena counts, strict equality of cuboid volumes and
+/// byte-stable validated replay.
 #[test]
 fn cuboid_json_is_deterministic_and_revalidates_exactly() {
     let (model, solid) = builder::cuboid(p(-2, -3, -5), p(7, 11, 13)).unwrap();
@@ -30,6 +35,8 @@ fn cuboid_json_is_deterministic_and_revalidates_exactly() {
     assert_eq!(rebuilt.to_json().unwrap(), json);
 }
 
+/// Keep a semicircle’s zero-weight middle control in homogeneous form and require identical
+/// archive bytes after reconstruction.
 #[test]
 fn rational_pcurve_persistence_retains_infinite_homogeneous_controls() {
     let controls = vec![
@@ -65,6 +72,8 @@ fn rational_pcurve_persistence_retains_infinite_homogeneous_controls() {
     assert_eq!(rebuilt.to_json().unwrap(), json);
 }
 
+/// Compare homogeneous controls, knot charts and periodicity for an open quadratic and a
+/// periodic spline. Check one wrapped evaluation and deterministic replay.
 #[test]
 fn homogeneous_nurbs_pcurve_persistence_retains_controls_and_periodicity() {
     use hypercurve::{HomogeneousControl2, NurbsCurve2, SplinePeriodicity2};
@@ -132,6 +141,8 @@ fn homogeneous_nurbs_pcurve_persistence_retains_controls_and_periodicity() {
     }
 }
 
+/// Let an unknown vertex index pass decoding and require a typed reference error during model
+/// reconstruction.
 #[test]
 fn raw_import_rejects_invalid_references_during_validation() {
     let (model, _) = builder::cuboid(p(0, 0, 0), p(1, 1, 1)).unwrap();
@@ -146,6 +157,8 @@ fn raw_import_rejects_invalid_references_during_validation() {
     ));
 }
 
+/// Admit 512 nested arrays in an ignored field under the default syntax limits. This checks
+/// parsing without constructing nested geometry.
 #[test]
 fn raw_import_handles_deep_untrusted_json_on_a_growing_stack() {
     let mut json = String::from(
@@ -163,6 +176,8 @@ fn raw_import_handles_deep_untrusted_json_on_a_growing_stack() {
         .expect("deep untrusted JSON must use the growing stack adapter");
 }
 
+/// Preserve one internal shell and recover volume 98 for a side-five cube with a side-three
+/// cavity.
 #[test]
 fn void_shells_round_trip_through_untrusted_exact_persistence() {
     let outer = [
@@ -201,8 +216,10 @@ fn void_shells_round_trip_through_untrusted_exact_persistence() {
     assert_eq!(rebuilt.to_json().unwrap(), json);
 }
 
+/// Check kinds, spatial start positions and stable bytes for five spatial carriers, nine
+/// surface families and a circular pcurve.
 #[test]
-fn every_current_exact_curve_and_surface_carrier_round_trips() {
+fn spatial_primitives_splines_and_surface_families_round_trip() {
     let mut builder = ArenaModelBuilder::new();
     let line = Curve3::line(p(0, 0, 0), p(1, 2, 3)).unwrap();
     let rational = Curve3::rational_bezier(
@@ -356,6 +373,8 @@ fn every_current_exact_curve_and_surface_carrier_round_trips() {
     assert_eq!(rebuilt.to_json().unwrap(), json);
 }
 
+/// Reject a zero angular traversal sign on an archived spatial circle as an invalid parameter
+/// domain.
 #[test]
 fn raw_import_revalidates_nonplanar_geometry_fields() {
     let mut builder = ArenaModelBuilder::new();
@@ -386,6 +405,8 @@ fn raw_import_revalidates_nonplanar_geometry_fields() {
     ));
 }
 
+/// Recognize unsupported versions 14, 16 and 8 even when the rest of the model record is
+/// absent.
 #[test]
 fn format_envelope_rejects_old_versions_before_decoding_their_schema() {
     assert!(matches!(

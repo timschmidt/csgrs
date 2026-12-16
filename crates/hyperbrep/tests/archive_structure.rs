@@ -450,3 +450,48 @@ fn version_admission_is_independent_of_field_order_and_rejects_ambiguity() {
         );
     }
 }
+
+/// Reject invalid topology slots without losing their family or the supplied host index.
+/// On wide hosts an index beyond the compact ID range must never alias its last slot.
+#[test]
+fn topology_reference_errors_preserve_the_original_index() {
+    use hyperbrep::{BuildError, EntityKind};
+
+    let model =
+        builder::cuboid(Point3::origin(), Point3::new(2.into(), 3.into(), 4.into())).unwrap();
+    let source: Value = serde_json::from_str(&model.model().to_json().unwrap()).unwrap();
+    for index in [u32::MAX as usize, usize::MAX] {
+        for (path, kind) in [
+            ("/edges/0/start", EntityKind::Vertex),
+            ("/edges/0/end", EntityKind::Vertex),
+            ("/edges/0/curve", EntityKind::Curve3),
+            ("/edge_uses/0/edge", EntityKind::Edge),
+            ("/edge_uses/0/pcurve", EntityKind::Pcurve),
+            ("/wires/0/edge_uses/0", EntityKind::EdgeUse),
+            ("/faces/0/surface", EntityKind::Surface),
+            ("/faces/0/outer", EntityKind::Wire),
+            ("/faces/0/inner", EntityKind::Wire),
+            ("/shells/0/0", EntityKind::Face),
+            ("/solids/0/outer", EntityKind::Shell),
+            ("/solids/0/voids", EntityKind::Shell),
+        ] {
+            let mut raw = source.clone();
+            let slot = raw.pointer_mut(path).unwrap();
+            *slot = if slot.is_array() {
+                json!([index])
+            } else {
+                json!(index)
+            };
+            let imported =
+                RawModel::from_json(&raw.to_string(), &ArchiveLimits::default()).unwrap();
+            assert_eq!(
+                imported.validate().err(),
+                Some(PersistenceError::Build(BuildError::InvalidReference {
+                    kind,
+                    index,
+                })),
+                "{path}"
+            );
+        }
+    }
+}

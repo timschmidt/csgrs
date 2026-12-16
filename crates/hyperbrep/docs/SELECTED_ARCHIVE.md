@@ -93,7 +93,7 @@ The caller passes `ArchiveLimits` explicitly. Its defaults and units are:
 | `nesting_depth` | 1,024 | Simultaneously open JSON objects and arrays |
 | `dependency_depth` | 64 | Maximum logical depth within `selection.parameters`: leaves have depth zero; point constructions, queries and chords add one; references reuse the earlier definition's depth |
 | `tokens` | 1,000,000 | Opening containers, quoted strings (including keys), and primitive lexemes |
-| `records` | 250,000 | Topology/geometry arena entries, selected definitions and encoded point/chord reference occurrences, detached point/pcurve and polynomial sources, inline extrusion/revolution profiles, planar-image sources, rational maps and their nested point sources, translation/rotation origins, affine-form point definitions and analytic-parallel sources |
+| `records` | 250,000 | Topology/geometry arena entries, selected definitions and encoded point/chord reference occurrences, detached point/pcurve and polynomial sources, inline extrusion/revolution profiles, planar-image sources, rational maps and their nested point sources, translation/rotation origins and their embedded carriers, affine-form point definitions and analytic-parallel sources |
 | `degree` | 256 | Each declared NURBS axis degree, inferred Bezier axis degree, stored polynomial axis degree, or declared polynomial decomposition axis/projection degree limit |
 | `geometry_elements` | 1,000,000 | Aggregate controls (including polynomial parallel sources), weights, knots, root/point/branch-source and rational-map coefficients, and tensor or polynomial row headers |
 | `solver_steps` | 1,024 | Each declared polynomial-source refinement-round, fiber subdivision-depth or fiber refinement-step limit, considered individually |
@@ -110,6 +110,11 @@ or geometry. It retains one depth integer per selected definition and temporary
 reference summaries for the current record. Top-level entries are charged before their payloads are inspected;
 inline profiles and variable sizes are charged when the enclosing record's
 summary is complete. Detached sources use the same budget as model arenas.
+A standalone translation or rotation of a point selected on an inline line
+by one polynomial root consumes four records. The sweep, origin, line and
+root each count once. A curve-image vertex instead refers to a curve in
+the model or detached source table, where that curve is already counted.
+
 Successful inputs combine version and metadata admission in one pass. On a
 metadata failure, a separate header read can still diagnose an unsupported
 version regardless of field order. It never migrates an older schema. Duplicate
@@ -125,6 +130,12 @@ chart-image coefficients and fixed record references are bounded by record
 counts instead of variable-size counters. Unknown fields consume syntax limits,
 not schema counters. Full decoding and geometry validation remain responsible
 for malformed dimensions, missing fields, invalid coefficients and references.
+
+Topology indices decode as host-sized unsigned integers. Validation rejects
+an index wider than the arena’s 32-bit slot and reports its original value
+and entity kind in `BuildError::InvalidReference`. Indices that fit the slot
+still have to resolve in the correct arena. An integer that exceeds the host
+index width fails JSON decoding first.
 
 Exhaustion returns `PersistenceError::ResourceLimit(ArchiveLimitExceeded)` with
 the resource, allowance and observed amount. This is the input length, first

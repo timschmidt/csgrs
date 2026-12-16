@@ -9,76 +9,147 @@ use hypercurve::{
 use super::*;
 use crate::{GeometricPoint3, Parameter};
 
+/// Parameter payload whose graph references acquire meaning only during replay.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) enum RawParameter {
-    Scalar(Real),
-    Selected(usize),
+    /// A represented value in the carrier’s parameter chart.
+    Scalar(
+        /// Exact scalar as decoded from the archive.
+        Real,
+    ),
+    /// A definition that must reconstruct a parameter, even though points and chords share
+    /// its table.
+    Selected(
+        /// Zero-based selection index.
+        usize,
+    ),
 }
 
+/// Vertex recipe. Image variants retain both the carrier and its input for fresh evaluation.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) enum RawVertex {
-    Coordinates([Real; 3]),
-    SurfaceImage(Box<RawSurfacePoint>),
+    /// Represented world coordinates.
+    Coordinates(
+        /// Exact x, y and z in order.
+        [Real; 3],
+    ),
+    /// Evaluate a surface at a joint planar selection.
+    SurfaceImage(
+        /// Inline surface and parameter point.
+        Box<RawSurfacePoint>,
+    ),
+    /// Evaluate a spatial curve after resolving its source table and parameter.
     CurveImage {
+        /// Model curve or separately stored generating curve.
         source: RawPointSource,
+        /// Evaluation input in the referenced curve’s chart.
         parameter: RawParameter,
     },
 }
 
+/// Choose the curve table for an archived spatial point. Indices are local to that table.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) enum RawPointSource {
-    Model(usize),
-    Detached(usize),
+    /// Reuse a carrier registered in the model.
+    Model(
+        /// Position in the model curve array.
+        usize,
+    ),
+    /// Resolve a generating curve stored outside the model arena.
+    Detached(
+        /// Position in the selection graph’s point sources.
+        usize,
+    ),
 }
 
+/// One ordered graph definition. Replay resolves typed references against earlier entries and
+/// reconstructs the defining relation without trusting cached proofs.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) enum RawSelection {
-    PlanarPoint(Box<RawPlanarPoint>),
-    Chord(Box<[RawPlanarPoint; 2]>),
+    /// Share one joint planar construction between later queries.
+    PlanarPoint(
+        /// Recipe for both coordinates.
+        Box<RawPlanarPoint>,
+    ),
+    /// Construct a straight segment from two selected points.
+    Chord(
+        /// Start and end in traversal order.
+        Box<[RawPlanarPoint; 2]>,
+    ),
+    /// Recover a parameter by requiring one location of the given point on the chord.
     PointOnChord {
+        /// Earlier chord definition in this table.
         chord: usize,
+        /// Point whose incidence must be re-established.
         point: Box<RawPlanarPoint>,
     },
+    /// Evaluate a quotient over one retained planar point.
     RationalForm {
+        /// Common source for the numerator and denominator.
         point: Box<RawPlanarPoint>,
+        /// Power coefficients indexed by x degree then y degree.
         numerator: Vec<Vec<Real>>,
+        /// Original divisor table whose nonzero guard must hold at the source.
         denominator: Vec<Vec<Real>>,
     },
+    /// Recover an affine query without requiring independent Cartesian scalars.
     AffineForm {
+        /// Point supplying both coordinates.
         point: Box<RawPlanarPoint>,
+        /// Coefficients `[a, b, c]` of `a*x + b*y + c`.
         coefficients: [Real; 3],
     },
+    /// Isolate one distinct real zero strictly between the supplied bounds.
     Root {
+        /// Power coefficients in ascending order.
         polynomial: Vec<Real>,
+        /// Lower and upper isolating bounds. Neither may be a root.
         interval: [Real; 2],
     },
+    /// Apply a linear fractional map to an earlier algebraic root.
     Image {
+        /// Direct root index. References to other images are invalid.
         root: usize,
+        /// Constant and linear terms of the numerator.
         numerator: [Real; 2],
+        /// Constant and linear terms of the divisor, checked at the selected root.
         denominator: [Real; 2],
     },
 }
 
+/// Untrusted tables shared by vertex, edge and pcurve recipes in one archive.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(super) struct RawSelectionGraph {
+    /// Interleaved parameter, planar-point and chord definitions in dependency order.
     parameters: Vec<RawSelection>,
+    /// Detached spatial curves for vertices whose carriers lie outside the arena.
     point_sources: Vec<RawCurve3>,
+    /// Planar source supports for trims. A source cannot itself be a source range.
     pcurve_sources: Vec<RawPcurve>,
+    /// Equations, rectangles and solver controls used to reconstruct branch families.
     pub(super) polynomial_sources: Vec<RawPolynomialSource>,
 }
 
-/// References are inserted in traversal order; hash iteration never affects bytes.
+/// Assign indices on first traversal. Lookups reuse previously encoded dependencies without
+/// relying on hash iteration order for archive bytes.
 #[derive(Default)]
 pub(super) struct GraphEncoder {
+    /// Accumulated tables, published together when traversal finishes.
     pub(super) raw: RawSelectionGraph,
+    /// Serialized selection definitions mapped to their first slot.
     selections: HashMap<String, usize>,
+    /// Live curve identities mapped to model or detached references for this traversal.
     point_sources: HashMap<usize, RawPointSource>,
+    /// Serialized native planar supports mapped to the source slots shared by their trims.
     pcurve_sources: HashMap<String, usize>,
+    /// Serialized polynomial definitions mapped to the slots shared by their branches.
     pub(super) polynomial_sources: HashMap<String, usize>,
+    /// Previously encoded points and indices, searched from the most recent entry.
     pub(super) planar_points: Vec<(hypercurve::CurvePoint2, usize)>,
 }
 
 impl GraphEncoder {
+    /// Seed curve identities from the model arena before visiting image vertices.
     pub(super) fn new(model: &ArenaModel) -> Self {
         Self {
             point_sources: model
@@ -89,10 +160,12 @@ impl GraphEncoder {
         }
     }
 
+    /// Consume the encoder and return the ordered definitions without the live lookup tables.
     pub(super) fn finish(self) -> RawSelectionGraph {
         self.raw
     }
 
+    /// Encode a spatial parameter through its underlying planar parameter representation.
     pub(super) fn parameter(
         &mut self,
         parameter: &Parameter,
@@ -100,6 +173,7 @@ impl GraphEncoder {
         self.curve_parameter(&parameter.curve_parameter())
     }
 
+    /// Enter the stack-growth adapter before recursively encoding a parameter’s sources.
     pub(super) fn curve_parameter(
         &mut self,
         parameter: &hypercurve::CurveParameter2,
@@ -107,6 +181,9 @@ impl GraphEncoder {
         super::grow_stack(|| self.curve_parameter_unbounded(parameter))
     }
 
+    /// Emit point-ordered chord, rational and affine queries before considering Bézier
+    /// parameters. For algebraic parameters store the root first and omit a provably identity
+    /// source chart. Reject unsupported forms. The caller supplies stack growth.
     fn curve_parameter_unbounded(
         &mut self,
         parameter: &hypercurve::CurveParameter2,
@@ -172,6 +249,7 @@ impl GraphEncoder {
         }
     }
 
+    /// Intern the ascending power coefficients and the two bounds selecting this root.
     fn root(&mut self, root: &BezierAlgebraicParameter2) -> Result<usize, PersistenceError> {
         self.selection(RawSelection::Root {
             polynomial: root.polynomial().coefficients().to_vec(),
@@ -182,6 +260,8 @@ impl GraphEncoder {
         })
     }
 
+    /// Reuse a byte-identical JSON definition or append it at the next slot. Propagate
+    /// encoding errors before assigning a new index.
     pub(super) fn selection(&mut self, raw: RawSelection) -> Result<usize, PersistenceError> {
         let key = serde_json::to_string(&raw)
             .map_err(|error| PersistenceError::Json(error.to_string()))?;
@@ -194,6 +274,9 @@ impl GraphEncoder {
         Ok(index)
     }
 
+    /// Prefer represented coordinates, then a surface evaluation. For a curve image reuse a
+    /// known carrier or register a detached source. Reject a point lacking all three
+    /// representations.
     pub(super) fn point(&mut self, point: &GeometricPoint3) -> Result<RawVertex, PersistenceError> {
         if let Some(point) = point.try_coordinates() {
             return Ok(RawVertex::Coordinates(point_array(point)));
@@ -222,6 +305,9 @@ impl GraphEncoder {
         })
     }
 
+    /// Retain polynomial branches, selected chords and analytic parallels explicitly. Share
+    /// native supports between restrictions, preserving range and reversal. Propagate
+    /// unsupported native encodings.
     pub(super) fn pcurve(&mut self, curve: &Curve2) -> Result<RawPcurve, PersistenceError> {
         if let Some(branch) = curve.polynomial_branch() {
             return self.polynomial_branch(curve, branch);
@@ -272,20 +358,43 @@ impl GraphEncoder {
     }
 }
 
+/// Typed value reconstructed for one position of the shared definition table.
 enum SelectedGeometry {
-    Parameter(hypercurve::CurveParameter2),
-    Point(hypercurve::CurvePoint2),
-    Chord(Curve2),
+    /// Parameter available for curve evaluation or a later query.
+    Parameter(
+        /// Reconstructed scalar, root or retained parameter relation.
+        hypercurve::CurveParameter2,
+    ),
+    /// Joint point available to later constructions.
+    Point(
+        /// Planar point with its reconstructed dependencies.
+        hypercurve::CurvePoint2,
+    ),
+    /// Straight support used for point ordering and chord references.
+    Chord(
+        /// Validated line segment between the decoded endpoints.
+        Curve2,
+    ),
 }
 
+/// Reconstructed values available to subsequent archive records. Building this graph precedes
+/// whole-model topology validation.
 pub(super) struct SelectionGraph {
+    /// Typed values in the order of the raw selection entries.
     definitions: Vec<SelectedGeometry>,
+    /// Detached spatial carriers for curve-image vertices.
     point_sources: Vec<Curve3>,
+    /// Planar carriers available for checked source restriction.
     pub(super) pcurve_sources: Vec<Curve2>,
+    /// Reconstructed topology and branches for each shared polynomial definition.
     pub(super) polynomial_sources: Vec<hypercurve::PolynomialCurveSet2>,
 }
 
 impl SelectionGraph {
+    /// Rebuild polynomial sources, then ordered definitions, planar sources and detached
+    /// curves. Check every entry, including unused definitions. Reject forward or mistyped
+    /// references, chart chains, ambiguous chord locations and nested source ranges.
+    /// Propagate geometric refusals.
     pub(super) fn validate(raw: RawSelectionGraph) -> Result<Self, PersistenceError> {
         let mut graph = Self {
             definitions: Vec::with_capacity(raw.parameters.len()),
@@ -408,6 +517,8 @@ impl SelectionGraph {
         Ok(graph)
     }
 
+    /// Clone a previously reconstructed planar point. Missing or differently typed entries
+    /// report the requested point index.
     pub(super) fn point_reference(
         &self,
         index: usize,
@@ -421,6 +532,8 @@ impl SelectionGraph {
         }
     }
 
+    /// Resolve a previously built chord, rejecting missing entries and other definition
+    /// kinds.
     pub(super) fn chord_reference(&self, index: usize) -> Result<Curve2, PersistenceError> {
         match self.definitions.get(index) {
             Some(SelectedGeometry::Chord(curve)) => Ok(curve.clone()),
@@ -431,10 +544,14 @@ impl SelectionGraph {
         }
     }
 
+    /// Convert a decoded planar parameter to a spatial parameter, propagating unsupported
+    /// representations.
     pub(super) fn parameter(&self, raw: RawParameter) -> Result<Parameter, PersistenceError> {
         Ok(Parameter::from_curve(&self.curve_parameter(raw)?)?)
     }
 
+    /// Resolve the archived parameter inside the same stack-growth adapter used for selected
+    /// point replay.
     pub(super) fn curve_parameter(
         &self,
         raw: RawParameter,
@@ -442,6 +559,8 @@ impl SelectionGraph {
         super::grow_stack(|| self.curve_parameter_unbounded(raw))
     }
 
+    /// Wrap a scalar directly or require the selected index to hold a parameter. An invalid
+    /// index or a point or chord in its slot produces an invalid-reference error.
     fn curve_parameter_unbounded(
         &self,
         raw: RawParameter,
@@ -462,6 +581,8 @@ impl SelectionGraph {
         }
     }
 
+    /// Require a represented or algebraic Bézier parameter after lookup. Other retained query
+    /// forms return `UnrepresentableParameter`.
     pub(super) fn bezier_parameter(
         &self,
         raw: RawParameter,
@@ -472,6 +593,8 @@ impl SelectionGraph {
             .ok_or_else(|| GeometryError::UnrepresentableParameter.into())
     }
 
+    /// Rebuild a vertex from coordinates or by evaluating its surface or curve. Check curve
+    /// indices in the indicated table before resolving the parameter.
     pub(super) fn point(
         &self,
         raw: RawVertex,
@@ -497,10 +620,13 @@ impl SelectionGraph {
     }
 }
 
+/// Exercise root sharing and projective chart reconstruction in isolation.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Encode a quintic root and two uses of `(1+t)/(2+t)`. Require only two definitions,
+    /// exact comparison after replay, a retained selector and stable graph bytes.
     #[test]
     fn graph_replays_projective_images_and_interns_one_source_root() {
         let root = BezierParameter2::Algebraic(
