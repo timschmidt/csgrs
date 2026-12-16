@@ -44699,10 +44699,93 @@ Local evidence branch `rustdoc-hyperbrep-staged-charts-20261215` at
 `96f294f716aa1483a1b0fe5caff78aca1bd6bc3a` retains 106 files (831,157 bytes).
 Verified digest `0871cba1c3f8595573757b40fa788d90657be00080ba13a6d9cdc88979e2496b`.
 
+## Circular revolution area (15 December 2026)
+
+On `1d98f3b77` a horizontal circular profile gave a strictly excessive
+area. In the xy plane the profile has center (4, 0), radius one and
+parameter interval [0, π/2]. The squared radius about z falls from
+25 to 17. Each radius sweeps a quarter turn, giving area
+`(π/2)(25 − 17)/2 = 2π`. The old formula projected the entire
+profile onto its initial radial vector. This calculation also gave a
+spurious success for a profile in an offset plane parallel to the axis.
+
+For a circle perpendicular to the axis, the derivative of squared
+radius is sinusoidal. A nonzero sinusoid of this form has zeros
+π apart. On an arc spanning at most π, opposite endpoint signs
+detect an interior turn. A stationary endpoint is admissible when
+the two radii differ. This proves monotonicity without sampling.
+Longer spans, radial folds, constant-radius flat profiles and skew
+planes lack a supported integral. A meridian uses the original
+integral after checking its plane and radial direction.
+
+### Source review
+
+- `crates/hyperbrep/src/topology/measure.rs`. Reviewed the complete
+  file, including analytic patches, UV integrals, scalar fans, selected
+  planar loops, every solid certificate, void signs, graph caps,
+  source-circle pullbacks and unsupported paths. Moved the straight
+  trim explanation onto the function it describes. Caller checks
+  covered the fan and plane formulas in
+  `crates/hyperbrep/src/topology/wire_geometry.rs`.
+- `crates/hyperbrep/src/construction/patches.rs`. Checked both
+  selected rectangles, spatial edge domains, signed traversal,
+  chart coordinate maps and the direct admission test. Traced the
+  profile checks in `crates/hyperbrep/src/construction.rs` and
+  `crates/hyperbrep/src/topology/validation/revolution.rs`.
+- `crates/hyperbrep/src/geometry.rs`. Reviewed the axis-clearance
+  decision and its plane witnesses, the circle frame, angular domain
+  and relevant revolution calls. A reversed trim exposed an undecided
+  angle lift. A strictly separated bounding ball certifies the whole
+  circle. If separation fails, the retained interval still matters.
+  The complete geometry file remains open.
+- `crates/hyperbrep/src/ownership/references.rs`. Checked revision
+  identity, borrowing, ordered adjacency, parameter maps and query
+  forwarding. Verified ten generated reference families and three
+  geometry wrappers including all three `Deref::Target` declarations.
+- `crates/hyperbrep/tests/analytic_geometry.rs`. Reviewed frame and
+  parameter assertions, reversal, reflected scaling, native validation,
+  a clear short arc, a crossing, interior tangency, folded and skew
+  cases and the meridian query dispatch count.
+
+### Checks and limits
+
+The initial two public tests failed on the parent. The corrected flat
+patch measured 2π in both directions and 8π after reflection and
+doubling all lengths, including native replay. An additional probe
+verified 72 half circles with stationary endpoints on translated
+frames across three axes, both frame orientations and both traversal
+directions. The [meridian comparison](feature-tradeoffs.md#hyperbrep-circular-revolution-area-15-december-2026)
+includes the archive, dispatch changes and development binary growth.
+The meridian area query alone uses 20 exact rational comparisons under
+both ambient policies.
+
+Private Rustdoc JSON under all features found prose on 151/151 named
+items across the three fully reviewed production files, 152/152 with
+test configuration. In-memory single omissions were detected. The
+inventory excludes unnamed items, imports, impl containers, associated
+types and compiler derives. Checked the edited clearance method
+separately. The library inventory was 3,453/4,945 including only
+233/729 in `geometry.rs`. Inspected ten rendered passages, eight
+expanded tests and the integration helper. The inventory cannot
+establish full semantic coverage.
+
+Release checks passed 413 library tests, 106 integration tests in
+12 all-feature targets, 21 tests in three default targets, seven
+with tracing alone and 20 tests in six exchange targets. Nine
+similarity benchmark workloads completed. Workspace formatting,
+focused Clippy with warnings denied, public and private all-feature
+Rustdoc and default private Rustdoc passed. Verbose Cargo output
+included third-party warnings. The owner's waiver applies to full
+workflows. This pass makes no WASM or packaging claim.
+
+Local evidence branch `rustdoc-hyperbrep-circular-patch-area-20261215` at
+`64ee4709c5675c63f55771da62243c1ed63564f9` retains 59 files (314,395 bytes).
+Verified digest `7e5f42b8923c32b83ee4f6d21b049b53123a9f149a678545f6a5a8c2fb6456e6`.
+
 ## Next work
 
-Continue the HyperBREP measurement and construction review, including
-retained profiles, surface area and solid volume after transport.
+Continue the HyperBREP construction and geometry review. Trace the
+measurement helpers for lofts, tensor patches and planar shell fans.
 Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.

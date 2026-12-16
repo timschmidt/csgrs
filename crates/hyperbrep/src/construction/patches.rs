@@ -185,12 +185,16 @@ pub(super) fn retained_extrusion_patch(
 
 #[cfg(test)]
 mod tests {
+    //! Admission of retained patches independently of construction preflight.
     use super::*;
     use hypercurve::{
         BezierAlgebraicParameter2, BezierParameter2, BezierParameterInterval,
         BezierParameterPolynomial, BezierParameterRange2, QuadraticBezier2,
     };
 
+    /// Bypass the convenience preflight and require the builder to find
+    /// an interior axis crossing on a parallel trimmed at a selected cubic
+    /// root. Axis clearance at the endpoints would miss this singularity.
     #[test]
     fn selected_revolution_face_admission_rechecks_complete_axis_clearance() {
         let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();

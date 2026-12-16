@@ -320,7 +320,11 @@ impl<'a> FaceRef<'a> {
                 .expect("validated owner"),
         }
     }
-    /// Returns certified area, or a typed unsupported/unresolved result.
+    /// Return the exact area when the support and trim admit an integral.
+    /// For circular profiles on a rectangular revolution patch, the circle
+    /// plane must contain the axis or be perpendicular to it with monotone
+    /// radial distance. A valid patch can still return an unsupported
+    /// measurement or an unresolved predicate.
     pub fn area(self) -> Result<Real, QueryError> {
         self.model.inner.face_area(self.id)
     }

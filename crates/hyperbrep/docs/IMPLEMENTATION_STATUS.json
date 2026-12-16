@@ -5848,6 +5848,30 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#chart-ownership-during-edits-15-december-2026",
       "limits": "A reflection or an axial scale change needs unique owners. Prism conversion can require full admission and a compatible circular profile. No general affine closure or global cost bound."
+    },
+    {
+      "id": "circular-revolution-area",
+      "source_base_revision": "1d98f3b77",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Check the profile plane before integrating a circular revolution. Measure monotone flat patches by squared radii and use bounding ball separation to certify whole-circle axis clearance.",
+      "source": "../src/topology/measure.rs",
+      "regressions": [
+        "horizontal_circular_revolution_measures_radial_change",
+        "circular_revolution_refuses_skew_and_folded_area_formulas",
+        "circular_revolution_distinguishes_clear_trims_from_axis_contact",
+        "circular_revolution_meridian_area_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#circular-revolution-area-15-december-2026",
+      "limits": "Requires a supported rectangular trim with scalar parameters. Skew planes, flat folds and flat constant-radius profiles remain unsupported for measurement. Axis clearance alone gives no global embedding proof."
     }
   ],
   "work_packages": [

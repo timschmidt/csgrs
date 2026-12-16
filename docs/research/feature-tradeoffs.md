@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP circular revolution area (15 December 2026)
+
+Keep the [circle plane checks](../../crates/hyperbrep/src/topology/measure.rs)
+and the [axis separation proof](../../crates/hyperbrep/src/geometry.rs).
+The [horizontal arc](rustdoc-audit.md#circular-revolution-area-15-december-2026)
+formerly returned an incorrect area. Comparing costs on a meridian
+keeps completion and the measured set fixed across revisions.
+
+A Linux x86-64 release probe revolved a unit quarter circle in the
+xz plane centered at (4, 0, 0) about z by π/2. It reflected x, doubled
+all lengths, serialized and validated the image, and checked the
+original area `(π/2)(2π + 1)` and fourfold image area before and after
+replay. Four alternating process pairs per policy each yielded 60
+warm measurements per revision with allocation counters enabled.
+
+| Policy | Parent median ms | Current median ms | Current range ms |
+| --- | ---: | ---: | ---: |
+| `STRICT` | 1.385 | 1.349 | 1.341–1.389 |
+| `APPROXIMATE_512` | 1.389 | 1.353 | 1.342–1.397 |
+
+Both revisions emitted identical certified 13,125-byte archives.
+The new clearance and measurement decisions changed total dispatches
+from 11,908 to 11,679. Warm allocation calls fell from 3,908 to 3,863
+and peak live requested bytes from 129,042 to 128,898. Maximum process
+RSS was 10,868 and 10,816 KiB respectively. The development executable
+grew 13,240 bytes including 10,208 text bytes. Concurrent builds and
+uncontrolled scheduling limit the timing comparison. Revisit the
+cost of contact analysis on near-axis trims. Shipped size and general
+work bounds remain unmeasured.
+
 ### HyperBREP chart ownership during edits (15 December 2026)
 
 Keep the [staged ownership check](../../crates/hyperbrep/src/topology/edit/transaction.rs).

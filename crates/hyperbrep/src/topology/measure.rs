@@ -1,13 +1,15 @@
 //! Exact model measure operations.
 
 use crate::topology::*;
+use std::cmp::Ordering;
 
 impl ArenaModel {
-    /// Returns the exact area of a supported validated face.
+    /// Integrate a supported face on its exact carrier and retained trim.
     ///
-    /// Whole spheres and periodic latitude caps use analytic spherical area.
-    /// Other active carriers integrate their exact parameter-space boundary
-    /// and Jacobian without tessellation.
+    /// Use analytic whole-surface and latitude formulas, oriented boundary
+    /// integrals or a proved patch Jacobian. A circular revolution requires
+    /// a meridian or a flat sweep with monotone radius. Unavailable integrals,
+    /// failed arithmetic and undecided predicates propagate as query errors.
     pub fn face_area(&self, id: FaceId) -> Result<Real, QueryError> {
         crate::context::strict(|| {
             let face = self.face(id).ok_or(QueryError::InvalidReference {
@@ -220,6 +222,47 @@ impl ArenaModel {
                         let start_point =
                             profile.evaluate_real(profile.domain().represented_start()?)?;
                         let start_radial = radial_at(&start_point);
+                        let normal = data.x.cross(&data.y);
+                        let center = &data.center - &axis_origin;
+                        let alignment = normal.dot(&axis);
+                        if decided_model_order(compare_reals(
+                            &alignment,
+                            &Real::zero(),
+                            crate::STRICT_PREDICATES,
+                        ))? != Ordering::Equal
+                        {
+                            // A unit normal parallel to the unit axis gives a
+                            // flat patch. Other oblique planes need the full
+                            // surface Jacobian, including angular drift.
+                            if decided_model_order(compare_reals(
+                                &alignment.abs(),
+                                &Real::one(),
+                                crate::STRICT_PREDICATES,
+                            ))? != Ordering::Equal
+                            {
+                                return Err(GeometryError::UnsupportedMeasurement.into());
+                            }
+                            let end = profile.evaluate_real(profile.domain().represented_end()?)?;
+                            return flat_circular_revolution_area(
+                                &start_radial,
+                                &radial_at(&end),
+                                &radial_at(&data.center),
+                                &normal,
+                                &(&v_values[1] - &v_values[0]),
+                                &angular_span,
+                            );
+                        }
+                        // Parallelism with the axis does not put the axis in
+                        // the circle plane. Only a true meridian has constant
+                        // radial direction over an axis-clear trim.
+                        if decided_model_order(compare_reals(
+                            &normal.dot(&center),
+                            &Real::zero(),
+                            crate::STRICT_PREDICATES,
+                        ))? != Ordering::Equal
+                        {
+                            return Err(GeometryError::UnsupportedMeasurement.into());
+                        }
                         let start_radius = start_radial
                             .norm_squared()
                             .sqrt()
@@ -227,6 +270,15 @@ impl ArenaModel {
                         let radial_unit =
                             (start_radial / &start_radius).map_err(GeometryError::Numeric)?;
                         let center_radial = radial_unit.dot(&radial_at(&data.center));
+                        if decided_model_order(compare_reals(
+                            &center_radial,
+                            &data.x_radius,
+                            crate::STRICT_PREDICATES,
+                        ))? == Ordering::Less
+                            && !profile.is_strictly_off_axis(&axis_origin, &axis)?
+                        {
+                            return Err(GeometryError::UnsupportedMeasurement.into());
+                        }
                         let x_radial = radial_unit.dot(&data.x);
                         let y_radial = radial_unit.dot(&data.y);
                         let start_angle = &data.angle_at_start
@@ -298,6 +350,10 @@ impl ArenaModel {
         })
     }
 
+    /// Apply the constant area factor to the doubled trim area when known.
+    /// Otherwise require a hole-free parameter rectangle and a certified
+    /// monotone profile image. Its end displacement crossed with the extrusion
+    /// displacement gives the swept area. Other profiles require an integral.
     pub(in crate::topology) fn extrusion_face_area(
         &self,
         face: &Face,
@@ -344,6 +400,9 @@ impl ArenaModel {
         Ok(swept_area)
     }
 
+    /// Read the ordered u and v bounds of four nonconstant iso segments
+    /// in a validated simple wire. Other layouts give `None`. Propagate
+    /// undecided coordinate equality or ordering.
     pub(in crate::topology) fn axis_aligned_parameter_rectangle(
         &self,
         wire: WireId,
@@ -383,6 +442,10 @@ impl ArenaModel {
         )))
     }
 
+    /// Integrate lines and at least one conic by their directed spatial
+    /// area vectors. Center each closed sum near its conic and subtract
+    /// holes by magnitude. Return `None` for polygons, selected endpoints
+    /// without scalar views and other carriers so chart integration can run.
     fn analytic_planar_face_area(
         &self,
         face: &Face,
@@ -460,6 +523,9 @@ impl ArenaModel {
         ))
     }
 
+    /// Preserve traversal when computing twice the signed chart area.
+    /// Retry a contour representation failure through the retained curve
+    /// path. Propagate undecided or unavailable integrals.
     pub(in crate::topology) fn signed_model_wire_double_area(
         &self,
         wire: WireId,
@@ -482,7 +548,11 @@ impl ArenaModel {
         }
     }
 
-    /// Returns the exact volume of a validated solid.
+    /// Measure material using the admitted shell certificate and its
+    /// declared cavities. Use analytic primitives and cuts, profile moments,
+    /// tensor integrals, or Jacobian-scaled sections as applicable. Ordinary
+    /// planar shells contribute oriented boundary sums. A missing exact
+    /// integral yields a typed failure even on a valid solid.
     pub fn solid_volume(&self, id: SolidId) -> Result<Real, QueryError> {
         crate::context::strict(|| {
             let solid = self.solid(id).ok_or(QueryError::InvalidReference {
@@ -910,6 +980,8 @@ impl ArenaModel {
         })
     }
 
+    /// Double the native contour integral in traversal order. Fail if the wire
+    /// has no supported contour view or its signed area is unavailable.
     pub(in crate::topology) fn signed_wire_double_area(
         &self,
         wire: WireId,
@@ -921,6 +993,8 @@ impl ArenaModel {
             .ok_or(GeometryError::UnsupportedMeasurement)
     }
 
+    /// Integrate `u r (R + r cos v) dv` around a torus chart loop of
+    /// nonconstant iso segments. Only constant-u edges contribute.
     pub(in crate::topology) fn signed_torus_wire_area(
         &self,
         wire: WireId,
@@ -953,6 +1027,9 @@ impl ArenaModel {
         Ok(area)
     }
 
+    /// Accumulate `r² sin(v) du` for an axis-aligned spherical trim.
+    /// This sign convention is opposite the positive UV area. The caller
+    /// uses its magnitude. Reject slanted or nonlinear pcurves.
     pub(in crate::topology) fn signed_sphere_wire_area(
         &self,
         wire: WireId,
@@ -981,6 +1058,8 @@ impl ArenaModel {
         Ok(area)
     }
 
+    /// Integrate `u v sin(α) dv` along the slant coordinate of each
+    /// constant-u side. Require a closed trim of nonconstant iso segments.
     pub(in crate::topology) fn signed_cone_wire_area(
         &self,
         wire: WireId,
@@ -1010,6 +1089,10 @@ impl ArenaModel {
         (doubled_area / Real::from(2)).map_err(GeometryError::Numeric)
     }
 
+    /// Accumulate six times the oriented volume of an ordinary planar shell.
+    /// Use scalar vertex fans for representable polygons and the oriented
+    /// plane integral when a selected vertex lacks scalar coordinates.
+    /// Cavity winding supplies the sign when the caller combines shells.
     pub(in crate::topology) fn signed_shell_six_volume(
         &self,
         shell: ShellId,
@@ -1036,6 +1119,47 @@ impl ArenaModel {
     }
 }
 
+/// Measure a circular profile perpendicular to the axis on a rectangular
+/// trim. At each radius the swept angle is the same, so integrating
+/// `r dr` gives half the change in squared radius. Require a one-to-one
+/// radius map to exclude collapsed or folded sheets.
+///
+/// The derivative of squared radius is a sinusoid. Its successive zeros
+/// are π apart. On a span of at most π the endpoint signs therefore
+/// detect every interior turn, including on a reversed arc. A stationary
+/// endpoint is allowed. Reject equal radii to exclude a constant map.
+fn flat_circular_revolution_area(
+    start: &Vector3,
+    end: &Vector3,
+    center: &Vector3,
+    normal: &Vector3,
+    span: &Real,
+    sweep: &Real,
+) -> Result<Real, QueryError> {
+    let slope = |radial: &Vector3| radial.dot(&normal.cross(&(radial - center)));
+    if decided_model_order(compare_reals(span, &Real::pi(), crate::STRICT_PREDICATES))?
+        == Ordering::Greater
+        || decided_model_order(compare_reals(
+            &(slope(start) * slope(end)),
+            &Real::zero(),
+            crate::STRICT_PREDICATES,
+        ))? == Ordering::Less
+    {
+        return Err(GeometryError::UnsupportedMeasurement.into());
+    }
+    let difference = end.norm_squared() - start.norm_squared();
+    let magnitude = match decided_model_order(compare_reals(
+        &difference,
+        &Real::zero(),
+        crate::STRICT_PREDICATES,
+    ))? {
+        Ordering::Equal => return Err(GeometryError::UnsupportedMeasurement.into()),
+        Ordering::Less => -difference,
+        Ordering::Greater => difference,
+    };
+    Ok((sweep * magnitude / Real::from(2)).map_err(GeometryError::Numeric)?)
+}
+
 /// Consume a strict sign before introducing sqrt(area^2), which can obscure
 /// cancellation between small analytic patches. Compact only through the
 /// native scalar recognizer. An unavailable proof preserves the original
@@ -1059,14 +1183,10 @@ fn area_magnitude(signed: Real) -> Real {
     }
 }
 
-/// The exact endpoints of a straight pcurve: a native line segment, or a
-/// polynomial branch whose defining equation has total degree one (an exact
-/// line), with endpoints from their scalar views or certified from that
-/// equation. `None` for other curves.
 impl ArenaModel {
-    /// The oriented UV trims of a tensor face for exact Green integrals:
-    /// straight trims, circular trims (native views of circle branches) and
-    /// polynomial-graph trims; other trims are typed unsupported.
+    /// Collect each oriented boundary of a tensor face for Green integration.
+    /// Preserve native line, circle and polynomial graph images. Return an
+    /// unsupported measurement error if any segment has no such view.
     fn face_graph_trims(
         &self,
         face: &Face,
@@ -1094,6 +1214,9 @@ impl ArenaModel {
     }
 }
 
+/// Recover endpoints of a native line or an unmapped polynomial branch
+/// with a linear geometric equation. Try certified coordinates when a
+/// scalar view is absent. Return `None` if the straight view is unavailable.
 fn straight_pcurve_segment(
     curve: &Curve2,
 ) -> Result<Option<(CurvePoint2, CurvePoint2)>, GeometryError> {

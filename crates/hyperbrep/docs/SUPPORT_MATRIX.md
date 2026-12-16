@@ -17,6 +17,21 @@ The [integration record](https://github.com/timschmidt/csgrs-evidence/blob/b2000
 retains current checks and open composition/delivery gates; no whole-stack or
 released-package qualification is inferred from the carrier inventory.
 
+## Circular revolution patch area
+
+A circular profile whose closed bounding ball misses the axis is
+clear for every retained trim. If separation is unproved, contact
+analysis still covers the retained interval. A profile can be clear
+of the axis without being a meridian.
+
+On a rectangular revolution face with scalar trim bounds, the meridian
+integral requires the circle plane to contain the axis and the radial
+direction to stay fixed. For a perpendicular plane and strictly monotone
+radius, the area is half the swept angle times the absolute change in
+squared radius. Stationary endpoints are allowed. Oblique, parallel
+offset, radially folded and constant-radius flat cases lack a supported
+area formula. See the [area and clearance controls](../../../docs/research/rustdoc-audit.md#circular-revolution-area-15-december-2026).
+
 ## Transforming a staged model
 
 An edit can exchange face boundaries or wire traversals before a

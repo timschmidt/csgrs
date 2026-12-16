@@ -900,7 +900,30 @@ impl Curve3 {
         })
     }
 
-    fn is_strictly_off_axis(&self, axis_origin: &Point3, axis: &Vector3) -> GeometryResult<bool> {
+    /// Decide clearance of the entire retained interval from a line with
+    /// unit direction. A disjoint circular bounding ball or a separating
+    /// control hull suffices. Otherwise check the retained contacts with
+    /// two planes containing the axis.
+    /// Propagate unsupported intersections and unresolved predicates.
+    pub(crate) fn is_strictly_off_axis(
+        &self,
+        axis_origin: &Point3,
+        axis: &Vector3,
+    ) -> GeometryResult<bool> {
+        // A circle lies in the closed ball of its center and radius.
+        // Separation proves clearance for every trim, including reversed
+        // arcs whose initial radial frame would require a new angle lift.
+        if let CurveGeometry3::CircleArc(arc) = &self.data.geometry {
+            let offset = &arc.center - axis_origin;
+            let separation = compare_reals(
+                &axis.cross(&offset).norm_squared(),
+                &(&arc.x_radius * &arc.x_radius),
+                crate::STRICT_PREDICATES,
+            );
+            if separation.value() == Some(Ordering::Greater) {
+                return Ok(true);
+            }
+        }
         if self.domain().try_real_endpoints().is_none() {
             // An authored plane through the axis avoids materializing either
             // selected endpoint. Complete contacts, not endpoint samples,
