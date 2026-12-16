@@ -2627,6 +2627,26 @@ pub struct SurfaceIntersectionComponents {
 }
 
 impl SurfaceSurfaceIntersection {
+    /// Choose the public result for isolated spatial images and finite
+    /// traces. Callers establish isolation and remove duplicate points.
+    fn from_points_and_traces(
+        mut points: Vec<GeometricPoint3>,
+        mut curves: Vec<SurfaceIntersectionCurve>,
+    ) -> Self {
+        match (points.len(), curves.len()) {
+            (0, 0) => Self::None,
+            (1, 0) => Self::Point(Box::new(points.pop().expect("one point"))),
+            (_, 0) => Self::Points(points),
+            (0, 1) => Self::Curve(Box::new(curves.pop().expect("one curve"))),
+            (0, _) => Self::Curves(curves),
+            _ => Self::Components(Box::new(SurfaceIntersectionComponents::new(
+                points,
+                Vec::new(),
+                curves,
+            ))),
+        }
+    }
+
     /// Detect a retained trace with neither operand image certified, as
     /// produced by internal atlas sectioning. Face trimming rejects these
     /// traces. Spatial curves without chart records bypass this check.
@@ -5351,18 +5371,28 @@ impl Surface {
 
     /// Intersects this surface with another supported surface.
     ///
-    /// Rational Bézier/plane sections include complete interior loops,
+    /// On a positive-weight bilinear patch, a plane can meet one isolated
+    /// corner and a separate rational branch. [Mixed components](SurfaceSurfaceIntersection::Components)
+    /// retain both unless the branch itself visits that spatial point.
+    /// A clamped 2×2 degree-one NURBS keeps its native knot coordinates.
+    /// If the whole patch lies in the plane, containment names the patch operand.
+    ///
+    /// Higher-degree rational Bézier/plane sections include complete interior loops,
     /// isolated points and singular branches when the homogeneous pullback is
     /// admitted by Hypersolve's default finite-fiber topology controls and a
     /// whole-rectangle injectivity proof certifies its planar spatial image.
     /// A single clamped NURBS span can also retain a plane section in its
     /// authored knot rectangle when a native profile hit lacks scalar coordinates
     /// and the plane projection certifies injectivity on the whole span.
+    /// On a translated profile, a transverse cut can also have isolated
+    /// contacts on either limit of the ruling. These survive alongside
+    /// the clipped graphs unless their spatial images are already covered.
     /// On translated multi-span splines a plane parallel to the rulings can
     /// recover isolated contacts using the profile root’s enclosing knot cell.
     /// Both native knot axes and the original factor order survive this recovery.
     /// A shared interior knot has no single polynomial contact exponent.
-    /// Both pcurves keep the original source parameters. Folded images and
+    /// Both pcurves keep the original source parameters. In the general
+    /// polynomial pullback, uncertified projections and
     /// unsupported vertical, repeated or boundary components fail typed;
     /// no incomplete trace is returned as a complete section. Spheres,
     /// cylinders, cones and ring tori against such a tensor use the same
@@ -6617,6 +6647,12 @@ pub(crate) fn lift_curve_from_plane_frame(
     }
 }
 
+/// Lift an affine UV image in edge order for whole-edge comparison.
+/// A negative scale reverses traversal. NURBS knots map by `scale * t + offset`.
+/// Lines and rational Béziers use a unit chart after subdivision, so only the
+/// sign applies to them. Callers must check the corresponding edge interval.
+/// Reject zero scale or unavailable affine controls. Families without a supported
+/// native view return `None` and undecided comparisons propagate.
 pub(crate) fn lift_curve_from_plane_frame_with_affine_parameter(
     curve: &Curve2,
     origin: &Point3,
@@ -6701,6 +6737,12 @@ pub(crate) fn lift_curve_from_plane_frame_with_affine_parameter(
     }
 }
 
+/// Construct the parameter graph of a plane cut across translated rulings.
+/// Divide the signed height by the plane normal's pairing with the ruling,
+/// then map that fraction into the native ruling interval. A line gives one
+/// segment and a rational profile gives one graph per Bézier span. Preserve
+/// the map to each profile interval. Unsupported families return `None`.
+/// Scalar, subdivision and graph construction failures propagate.
 fn linear_section_pcurve_carriers(
     profile: &Curve3,
     plane_origin: &Point3,
@@ -6768,6 +6810,12 @@ fn linear_section_pcurve_carriers(
     }
 }
 
+/// Join at least two equal-degree rational Béziers at matching affine endpoints.
+/// Rescale each following span's weights to share the joint weight, retaining
+/// its rational image. The caller supplies one more boundary than spans, in
+/// increasing order. Repeat each interior boundary `degree` times for C⁰ joins.
+/// Reject missing affine controls or incompatible spans. Knot validation,
+/// scalar division and undecided endpoint comparisons propagate.
 pub(crate) fn concatenate_rational_bezier_spans_as_nurbs(
     curves: &[Curve2],
     boundaries: &[Real],
@@ -6839,6 +6887,11 @@ pub(crate) fn concatenate_rational_bezier_spans_as_nurbs(
     Curve2::try_nurbs(degree, control_points, weights, knots).map_err(GeometryError::from)
 }
 
+/// Build the expected UV graph for tensor edge validation. Treat the
+/// coefficients as one spatial coordinate in the supplied weighted knot chart,
+/// then pair each value with its profile parameter. A single span uses a unit
+/// Bézier chart. Multiple spans retain their original boundary knots.
+/// Reject mismatched weights and propagate spline and elevation failures.
 pub(crate) fn materialize_nurbs_parameter_graph(
     degree: usize,
     coefficients: &[Real],
@@ -6892,6 +6945,7 @@ pub(crate) fn materialize_nurbs_parameter_graph(
     }
 }
 
+/// Put the profile parameter on its native axis and the ruling coordinate on the other.
 fn section_parameter_point(
     profile_parameter: Real,
     coefficient: Real,
@@ -6903,6 +6957,11 @@ fn section_parameter_point(
     }
 }
 
+/// Encode the pair (profile parameter, ruling coordinate) as a rational graph.
+/// For a degree n profile with denominator W, the affine parameter times W
+/// has degree at most n+1. Elevate W and the weighted ruling numerator to
+/// that same degree. The coefficient callback must be affine on the controls.
+/// Return the unit-to-profile map and propagate degree or division failures.
 fn rational_linear_section_carrier(
     curve: &RationalBezier3,
     parameter_start: &Real,
@@ -6966,6 +7025,9 @@ fn rational_linear_section_carrier(
     })
 }
 
+/// Try translated profiles in axis order, then a bilinear graph and finally
+/// the polynomial pullback. Only an unsupported intersection advances to the
+/// next method. Preserve the plane as the first operand throughout.
 fn intersect_plane_rational_bezier_surface(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -7018,6 +7080,11 @@ fn intersect_plane_rational_bezier_surface(
     }
 }
 
+/// Classify the weighted plane residual on a positive-weight 2×2 patch.
+/// A zero hull gives containment. Boundary zeros can survive as isolated
+/// points or entire edges. Mixed signs require a bounded graph, possibly
+/// split at a denominator zero, with any isolated corner retained separately.
+/// Other net sizes decline this specialization.
 fn intersect_plane_rational_bilinear(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -7083,9 +7150,58 @@ fn intersect_plane_rational_bilinear(
         }
         return clip_rational_bilinear_parameter_graph(plane, surface, &pcurve);
     }
-    intersect_plane_bilinear_pole_branches(plane, surface, &values)
+    let result = intersect_plane_bilinear_pole_branches(plane, surface, &values)?;
+    // With mixed signs, a zero corner is isolated in UV exactly when its
+    // two edge neighbors have the same strict sign. The opposite corner
+    // then has the other sign and the remaining branch crosses both far
+    // edges. Both graph denominators change sign in this case.
+    let SurfaceSurfaceIntersection::Curve(branch) = result else {
+        return Ok(result);
+    };
+    if let Some(index) = (0..4).find(|&i| {
+        orders[i] == Ordering::Equal
+            && orders[i ^ 1] != Ordering::Equal
+            && orders[i ^ 1] == orders[i ^ 2]
+    }) {
+        let corner = bilinear_corner(surface, index);
+        if !bilinear_branch_revisits_corner(&branch, &corner)? {
+            return Ok(SurfaceSurfaceIntersection::Components(Box::new(
+                SurfaceIntersectionComponents::new(vec![corner.into()], Vec::new(), vec![*branch]),
+            )));
+        }
+    }
+    Ok(SurfaceSurfaceIntersection::Curve(branch))
 }
 
+/// Test whether the second branch also visits the isolated UV corner's
+/// spatial image C. Reflect the chart so C is at (0,0). On the other branch
+/// divide the homogeneous plane equation by uv. The ratios (1−u)/u and
+/// (1−v)/v then run along a closed segment between the two axis intercepts.
+/// In the spatial numerator relative to C the corner term vanishes, leaving
+/// an affine function of these same ratios. Its zero lies on the segment
+/// exactly when the endpoint displacements straddle zero. Positive weights
+/// preserve this test under dehomogenization. The branch itself may be curved.
+fn bilinear_branch_revisits_corner(
+    branch: &SurfaceIntersectionCurve,
+    corner: &Point3,
+) -> GeometryResult<bool> {
+    match hyperlimit::point_on_segment3(
+        &branch.curve().start()?,
+        &branch.curve().end()?,
+        corner,
+        crate::STRICT_PREDICATES,
+    ) {
+        PredicateOutcome::Decided { value, .. } => Ok(value),
+        PredicateOutcome::Unknown { needed, stage } => {
+            Err(GeometryError::PredicateUnresolved { needed, stage })
+        }
+    }
+}
+
+/// Read the zero set from the four corner signs in row order. The caller
+/// has excluded strict separation and complete containment. With one weak
+/// sign, only basis functions supported on zero controls can contribute.
+/// Mixed signs return `None` here so the caller can solve the interior.
 fn sign_definite_bilinear_boundary_intersection(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -7127,14 +7243,17 @@ fn sign_definite_bilinear_boundary_intersection(
         2 if zeros[1] && zeros[3] => Ok(Some(SurfaceSurfaceIntersection::Curve(Box::new(
             rational_bilinear_iso_section(plane, surface, SurfaceIsoAxis::V, &Real::one())?,
         )))),
-        2 => Ok(Some(SurfaceSurfaceIntersection::Points(
-            zeros
-                .iter()
-                .enumerate()
-                .filter(|(_, zero)| **zero)
-                .map(|(index, _)| bilinear_corner(surface, index).into())
-                .collect(),
-        ))),
+        2 => {
+            // Only opposite corners remain. They can coincide on a folded patch.
+            let (i, j) = if zeros[0] { (0, 3) } else { (1, 2) };
+            let first = bilinear_corner(surface, i);
+            let second = bilinear_corner(surface, j);
+            Ok(Some(if points_equal(&first, &second)? {
+                SurfaceSurfaceIntersection::Point(Box::new(first.into()))
+            } else {
+                SurfaceSurfaceIntersection::Points(vec![first.into(), second.into()])
+            }))
+        }
         3 => {
             let nonzero = zeros
                 .iter()
@@ -7162,10 +7281,14 @@ fn sign_definite_bilinear_boundary_intersection(
     }
 }
 
+/// Clone corner 2v + u of a two-row patch, with u and v each zero or one.
 fn bilinear_corner(surface: &RationalBezierSurface, index: usize) -> Point3 {
     surface.control_points[index / 2][index % 2].clone()
 }
 
+/// Compose the bounded quadratic UV graph with its patch. Attach the plane
+/// projection and the original tensor graph to the same spatial parameter.
+/// An unavailable exact composition fails explicitly.
 fn rational_bilinear_section(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -7181,6 +7304,9 @@ fn rational_bilinear_section(
     ))
 }
 
+/// Clip a pole-free graph to the unit patch before composing its spatial
+/// image. Merge consecutive fragments sharing an exact endpoint. A missing
+/// scalar cut or no retained interval blocks this construction.
 fn clip_rational_bilinear_parameter_graph(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -7230,6 +7356,8 @@ fn clip_rational_bilinear_parameter_graph(
     }
 }
 
+/// Try one full unit-interval graph using the indicated free coordinate.
+/// A denominator without a common strict endpoint sign needs another chart.
 fn bilinear_plane_parameter_graph(
     values: &[[Real; 2]; 2],
     parameter_axis: TensorAxis,
@@ -7246,13 +7374,21 @@ fn bilinear_plane_parameter_graph(
     )
 }
 
+/// Endpoint values of `offset(t) + denominator(t) * s = 0`.
+/// Both functions are affine in the free parameter t. The other coordinate
+/// s can be recovered by division only off denominator zeros.
 struct BilinearGraphCoefficients {
+    /// Residual at (t, s) = (0, 0).
     first_offset: Real,
+    /// Residual at (t, s) = (1, 0).
     second_offset: Real,
+    /// Change from s = 0 to s = 1 at t = 0.
     first_denominator: Real,
+    /// Change from s = 0 to s = 1 at t = 1.
     second_denominator: Real,
 }
 
+/// Read offsets and differences across rows for free v or columns for free u.
 fn bilinear_graph_coefficients(
     values: &[[Real; 2]; 2],
     parameter_axis: TensorAxis,
@@ -7273,6 +7409,10 @@ fn bilinear_graph_coefficients(
     }
 }
 
+/// Build the quadratic homogeneous graph over a pole-free parameter interval.
+/// The free coordinate times the denominator supplies the mixed middle
+/// control. Normalize the common sign so every weight is positive. A zero
+/// or sign change declines this chart. Arithmetic failures propagate.
 fn bilinear_parameter_graph_from_endpoints(
     first_offset: Real,
     second_offset: Real,
@@ -7331,6 +7471,10 @@ fn bilinear_parameter_graph_from_endpoints(
     )?)))
 }
 
+/// Split at the exact roots for a pole and for the solved coordinate reaching
+/// zero or one. Each open cell has constant membership, decided at its midpoint.
+/// A shared factor needs an entire ruling. Return positive-length branches
+/// here and leave isolated corner classification to the caller.
 fn intersect_plane_bilinear_pole_branches(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -7450,6 +7594,9 @@ fn intersect_plane_bilinear_pole_branches(
     Err(GeometryError::UnsupportedIntersection)
 }
 
+/// Retain the whole ruling at a common zero of both affine coefficients.
+/// Evaluate their ratio at a different endpoint to locate the second
+/// constant-coordinate line, retaining it only inside the closed square.
 fn factorized_bilinear_sections(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -7523,6 +7670,8 @@ fn factorized_bilinear_sections(
     }
 }
 
+/// Extract the exact spatial iso-curve and record its plane projection
+/// and straight unit-square pcurve. The named axis varies along the ruling.
 fn rational_bilinear_iso_section(
     plane: &PlaneSurface,
     surface: &RationalBezierSurface,
@@ -7549,6 +7698,9 @@ fn rational_bilinear_iso_section(
     ))
 }
 
+/// Solve an affine interpolation for its unique zero in the closed unit interval.
+/// Constant functions, including zero, have no unique root. Division and
+/// undecided range tests propagate.
 fn linear_root_in_unit_interval(first: &Real, second: &Real) -> GeometryResult<Option<Real>> {
     let delta = second - first;
     if decided_order(compare_reals(
@@ -7574,10 +7726,13 @@ fn linear_root_in_unit_interval(first: &Real, second: &Real) -> GeometryResult<O
     }
 }
 
+/// Evaluate the affine interpolant of the values at zero and one without clamping.
 fn linear_value(first: &Real, second: &Real, parameter: &Real) -> Real {
     first + (second - first) * parameter
 }
 
+/// Insert one graph event into ascending order, coalescing only proved
+/// equal parameters. Leave the list unchanged on an undecided comparison.
 fn insert_sorted_real_unique(values: &mut Vec<Real>, value: Real) -> GeometryResult<()> {
     let mut insertion = 0;
     while insertion < values.len() {
@@ -7595,6 +7750,9 @@ fn insert_sorted_real_unique(values: &mut Vec<Real>, value: Real) -> GeometryRes
     Ok(())
 }
 
+/// Try to certify containment of a rational Bézier from its entire bounding box.
+/// A missing box or protruding bound sends the graph to clipping. Undecided
+/// coordinate comparisons on an available box propagate.
 fn rational_curve_bounds_inside_unit_square(curve: &Curve2) -> GeometryResult<bool> {
     let Some(CurveGeometry2::RationalBezier(curve)) = curve.geometry() else {
         return Ok(false);
@@ -7622,6 +7780,11 @@ fn rational_curve_bounds_inside_unit_square(curve: &Curve2) -> GeometryResult<bo
     Ok(true)
 }
 
+/// Substitute a rational quadratic UV graph into a weighted bilinear surface.
+/// The products of U, V, W−U and W−V give four homogeneous corner factors.
+/// Their weighted sum and spatial numerator yield a rational quartic.
+/// Incompatible shapes or chart families return `None`. The caller owns
+/// parameter containment. Division and weight validation failures propagate.
 pub(crate) fn rational_bilinear_parameter_curve(
     surface_points: &[Vec<Point3>],
     surface_weights: &[Vec<Real>],
@@ -7693,6 +7856,8 @@ pub(crate) fn rational_bilinear_parameter_curve(
     )?))
 }
 
+/// Multiply two degree-two Bernstein polynomials using the quartic binomial
+/// weights. Keep all five coefficients even if the product drops degree.
 fn quadratic_bernstein_product(first: &[Real; 3], second: &[Real; 3]) -> GeometryResult<[Real; 5]> {
     Ok([
         &first[0] * &second[0],
@@ -7709,6 +7874,9 @@ fn quadratic_bernstein_product(first: &[Real; 3], second: &[Real; 3]) -> Geometr
     ])
 }
 
+/// Convolve Bernstein coefficients using the ratio of input and output
+/// binomial factors. Reject empty inputs or an overflowing degree sum and
+/// propagate coefficient arithmetic errors. No degree reduction is attempted.
 fn bernstein_product(first: &[Real], second: &[Real]) -> GeometryResult<Vec<Real>> {
     let Some(first_degree) = first.len().checked_sub(1) else {
         return Err(GeometryError::InvalidDegree);
@@ -8218,6 +8386,9 @@ fn intersect_plane_native_nurbs(
     intersect_plane_projective_bilinear_nurbs(plane, surface)
 }
 
+/// Section a single degree-one span in each axis as a unit bilinear patch.
+/// Map all tensor traces, including those alongside points, back to the native
+/// knot rectangle. Spatial points and the plane chart are already in place.
 fn intersect_plane_projective_bilinear_nurbs(
     plane: &PlaneSurface,
     surface: &NurbsSurface,
@@ -8259,10 +8430,21 @@ fn intersect_plane_projective_bilinear_nurbs(
                 .map(remap)
                 .collect::<GeometryResult<Vec<_>>>()?,
         ),
+        SurfaceSurfaceIntersection::Components(mut parts) => {
+            parts.surface_curves = parts
+                .surface_curves
+                .into_iter()
+                .map(remap)
+                .collect::<GeometryResult<Vec<_>>>()?;
+            SurfaceSurfaceIntersection::Components(parts)
+        }
         other => other,
     })
 }
 
+/// Send each retained line or rational graph to the authored knot intervals.
+/// Apply translation times the homogeneous weight to each numerator. Preserve
+/// the spatial correspondence and reject other mapping or curve families.
 fn remap_unit_tensor_pcurve(
     pcurve: SurfaceIntersectionPcurve,
     u_start: &Real,
@@ -8354,6 +8536,9 @@ pub(crate) fn linear_tensor_u_direction(
     Ok(Some(direction))
 }
 
+/// Check for two equally weighted rows differing by one nonzero translation.
+/// The caller supplies a validated rectangular net. Mismatches return `None`
+/// and undecided comparisons propagate.
 fn linear_tensor_v_direction(
     control_points: &[Vec<Point3>],
     weights: &[Vec<Real>],
@@ -8434,9 +8619,10 @@ fn intersect_plane_linear_tensor_graph(
         let plane_surface = Surface::plane(plane.origin.clone(), plane.u.clone(), plane.v.clone())?;
         return match plane_surface.intersect_curve(&profile)? {
             CurveSurfaceIntersection::None => Ok(SurfaceSurfaceIntersection::None),
-            CurveSurfaceIntersection::Contained
-            | CurveSurfaceIntersection::Overlap(_)
-            | CurveSurfaceIntersection::Components(_) => {
+            CurveSurfaceIntersection::Contained => Ok(
+                SurfaceSurfaceIntersection::ContainedSurface(SurfaceIntersectionOperand::Second),
+            ),
+            CurveSurfaceIntersection::Overlap(_) | CurveSurfaceIntersection::Components(_) => {
                 Err(GeometryError::UnsupportedIntersection)
             }
             CurveSurfaceIntersection::Points(points) => {
@@ -8539,8 +8725,8 @@ fn intersect_plane_linear_tensor_graph(
             plane,
             denominator,
             profile_axis,
-            coefficient_scale.clone(),
-            coefficient_offset.clone(),
+            coefficient_scale,
+            coefficient_offset,
         ),
     );
     // The derivative in the ruling coordinate is the nonzero plane-direction pairing.
@@ -8548,14 +8734,12 @@ fn intersect_plane_linear_tensor_graph(
     if complete {
         return Ok(SurfaceSurfaceIntersection::Curve(Box::new(section)));
     }
-    clip_linear_tensor_section(
-        &section,
-        profile_axis,
-        &coefficient_offset,
-        &(&coefficient_offset + coefficient_scale),
-    )
+    clip_linear_tensor_section(&section, plane, &direction, &coefficient_orders)
 }
 
+/// Exclude roots span by span using strict endpoint signs and compatible
+/// weak interior signs for positive-weight controls. Different spans may
+/// use different sign tests. Unsupported families decline the shortcut.
 fn curve_is_strictly_on_one_plane_side(
     curve: &Curve3,
     signed_plane_value: &impl Fn(&Point3) -> Real,
@@ -8610,20 +8794,34 @@ fn curve_is_strictly_on_one_plane_side(
     }
 }
 
+/// Clip the materialized graph in the native parameter rectangle. The
+/// planar trim keeps only positive-length intervals, so check for isolated
+/// boundary visits separately before publishing the spatial section.
+/// Missing scalar cuts still block interval restriction.
 fn clip_linear_tensor_section(
     section: &SurfaceIntersectionCurve,
-    profile_axis: TensorAxis,
-    coefficient_start: &Real,
-    coefficient_end: &Real,
+    plane: &PlaneSurface,
+    direction: &Vector3,
+    coefficient_orders: &[(Ordering, Ordering)],
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
+    let SurfaceIntersectionPcurveMapping::LinearPlaneSection {
+        profile,
+        profile_axis,
+        coefficient_offset,
+        coefficient_scale,
+        ..
+    } = &section.second_pcurve.mapping
+    else {
+        unreachable!("clipping a translated profile requires its original graph")
+    };
     let profile_start = section.curve.domain().represented_start()?;
     let profile_end = section.curve.domain().represented_end()?;
     let region = tensor_parameter_region(
-        profile_axis,
+        *profile_axis,
         profile_start,
         profile_end,
-        coefficient_start,
-        coefficient_end,
+        coefficient_offset,
+        &(coefficient_offset + coefficient_scale),
     )?;
     let materialized = section.second_pcurve.materialize()?;
     let trimmed = materialized
@@ -8656,19 +8854,97 @@ fn clip_linear_tensor_section(
             intervals.push((spatial_start, spatial_end));
         }
     }
-    let mut fragments = intervals
-        .into_iter()
-        .map(|(start, end)| section.subcurve(&start, &end))
+    let fragments = intervals
+        .iter()
+        .map(|(start, end)| section.subcurve(start, end))
         .collect::<GeometryResult<Vec<_>>>()?;
-    match fragments.len() {
-        0 => Err(GeometryError::UnsupportedIntersection),
-        1 => Ok(SurfaceSurfaceIntersection::Curve(Box::new(
-            fragments.pop().expect("one retained fragment"),
-        ))),
-        _ => Ok(SurfaceSurfaceIntersection::Curves(fragments)),
+
+    let mut points = Vec::new();
+    for upper in [false, true] {
+        if !may_have_isolated_ruling_contact(coefficient_orders, upper) {
+            continue;
+        }
+        // P(t) + r D lies in the plane at r = 0 or 1 precisely when
+        // P(t) lies in the plane translated by −r D. Keep the original
+        // profile chart even if restricting a fragment rebased its domain.
+        let origin = if upper {
+            plane.origin.clone() - direction.clone()
+        } else {
+            plane.origin.clone()
+        };
+        let boundary = Surface::plane(origin, plane.u.clone(), plane.v.clone())?;
+        let contacts = match boundary.intersect_curve(profile)? {
+            CurveSurfaceIntersection::Points(contacts) => contacts,
+            CurveSurfaceIntersection::Components(parts) => parts.points,
+            CurveSurfaceIntersection::None
+            | CurveSurfaceIntersection::Overlap(_)
+            | CurveSurfaceIntersection::Contained => continue,
+        };
+        'contact: for contact in contacts {
+            let t = contact.parameter;
+            for (start, end) in &intervals {
+                if t.compare(&start.clone().into())? != Ordering::Less
+                    && t.compare(&end.clone().into())? != Ordering::Greater
+                {
+                    continue 'contact;
+                }
+            }
+            // A folded profile can return to the same spatial point at
+            // another parameter, on a retained trace or at another contact.
+            let point = section.curve.point_at(&t)?;
+            for fragment in &fragments {
+                if !matches!(
+                    fragment.curve.parameters_of(point.clone())?,
+                    CurveParameterLocation::None
+                ) {
+                    continue 'contact;
+                }
+            }
+            for previous in &points {
+                if point.coincides_with(previous)? {
+                    continue 'contact;
+                }
+            }
+            points.push(point);
+        }
     }
+    if fragments.is_empty() && points.is_empty() {
+        // Preserve the general pullback fallback for an empty trim.
+        return Err(GeometryError::UnsupportedIntersection);
+    }
+    Ok(SurfaceSurfaceIntersection::from_points_and_traces(
+        points, fragments,
+    ))
 }
 
+/// A clamped endpoint on the boundary can be isolated if the control
+/// hull reaches outside. For an interior touch, moving the boundary
+/// slightly outward would produce at least two crossings, even at a
+/// spline knot. Controls on the old boundary then lie inside. With
+/// positive weights the variation-diminishing property requires at least
+/// two transitions between outside and inside controls in this order.
+fn may_have_isolated_ruling_contact(orders: &[(Ordering, Ordering)], upper: bool) -> bool {
+    let outside = if upper {
+        Ordering::Greater
+    } else {
+        Ordering::Less
+    };
+    let sign = |&(low, high): &(Ordering, Ordering)| if upper { high } else { low };
+    let exterior = |pair| sign(pair) == outside;
+    if orders.first().map(sign) == Some(Ordering::Equal)
+        || orders.last().map(sign) == Some(Ordering::Equal)
+    {
+        return orders.iter().any(exterior);
+    }
+    orders
+        .windows(2)
+        .filter(|pair| exterior(&pair[0]) != exterior(&pair[1]))
+        .nth(1)
+        .is_some()
+}
+
+/// Construct the closed material rectangle in UV order for the input
+/// profile and ruling intervals. Degenerate or invalid contours fail.
 fn tensor_parameter_region(
     profile_axis: TensorAxis,
     profile_start: &Real,
@@ -8706,6 +8982,9 @@ fn tensor_parameter_region(
     ])?)
 }
 
+/// Apply the affine projection along the supplied ruling using its
+/// nonzero dot product with the plane normal as denominator. Propagate
+/// division and curve transport failures.
 fn project_curve_onto_plane_along_direction(
     curve: &Curve3,
     plane: &PlaneSurface,
@@ -8741,6 +9020,10 @@ fn project_curve_onto_plane_along_direction(
     curve.transformed(&projection)
 }
 
+/// For a constant-height profile, solve for a single translated copy
+/// within the closed ruling range. Parallel rulings give containment at
+/// zero height and separation otherwise. A varying height needs the full
+/// parameter graph. The returned iso-curve uses the native v coordinate.
 fn intersect_plane_v_linear_tensor_iso(
     plane: &PlaneSurface,
     profile: Curve3,
@@ -8781,7 +9064,9 @@ fn intersect_plane_v_linear_tensor_iso(
             crate::STRICT_PREDICATES,
         ))? == Ordering::Equal
         {
-            Err(GeometryError::UnsupportedIntersection)
+            Ok(SurfaceSurfaceIntersection::ContainedSurface(
+                SurfaceIntersectionOperand::Second,
+            ))
         } else {
             Ok(SurfaceSurfaceIntersection::None)
         };

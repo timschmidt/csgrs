@@ -45665,14 +45665,125 @@ Local evidence branch `rustdoc-hyperbrep-planar-exports-20261215` at
 `1e5faf944514c3c5b238fb71f140bf07c5b93e66` retains 57 files (233,120 bytes).
 Verified digest `9098c9e9d7a794eff40e996f0fc95f595cd03e8f6078165129f40d249f1ab5ce`.
 
+## HyperBREP bilinear plane sections (16 December 2026)
+
+Reviewed the two intervals in `crates/hyperbrep/src/geometry.rs` from
+`lift_curve_from_plane_frame_with_affine_parameter` through
+`bernstein_product` and `intersect_plane_nurbs_surface` through
+`intersect_plane_v_linear_tensor_iso`. Traced the parameter maps through
+pcurve materialization, topology image validation, component trimming
+and native replay. Reviewed the common result assembly extracted from
+`crates/hyperbrep/src/geometry/plane_tensor.rs`. Documented the public
+intersection outcomes, homogeneous formulas, chart changes, restrictions,
+failure paths and shortcut preconditions. P6, P17–P20, P30 and P35–P37
+apply to these exact sections and their consumers.
+
+### Reproduced errors and permanent cases
+
+Eight of nine new tests failed with the `38bd50995` library.
+`crates/hyperbrep/tests/plane_tensor_sections.rs` and
+`crates/hyperbrep/tests/support/plane_tensor_sections.rs` retain the cases.
+
+- For `u + v − 3uv = 0` the pole split kept the branch
+  `u = v/(3v−1)` on `[1/2,1]` and lost the origin. Test all four corners,
+  unit and separable weights with opposite residual signs, both operand
+  orders, Bézier and shifted NURBS charts. Check the expected rational
+  coordinates and both operand images, including the native knot map
+  inside a mixed result.
+- A folded bilinear branch can revisit the corner at `(2/3,2/3)`.
+  After reflection and division by `uv` the branch equation is linear
+  in the two complementary parameter ratios. The spatial numerator
+  relative to the corner is affine there. This proves the special
+  endpoint straddling test for that spatial point. Keep the curved trace.
+  Also coalesce coincident opposite corners. The tests distinguish
+  coincidence from a displacement of `10⁻¹²`.
+- A plane containing both a whole translated profile and its ruling
+  contains the patch. Name the bounded operand in either order and
+  check translations along both native axes.
+- Hypercurve's planar trim returns positive-length intervals. Recover
+  isolated visits separately on each ruling boundary. Check the original
+  parameter against those intervals before testing spatial membership
+  on restricted curves. Count transitions relative to a slightly
+  displaced boundary to skip impossible contacts. An unresolved exact
+  comparison propagates. Interval cuts still require scalar parameters.
+- For `u = v((n+1)v−n)` with `n = 1,2,3` keep the isolated endpoint
+  and graph from `n/(n+1)` to one. A cubic with a squared factor
+  touches at `1/2` and reenters at `3/4`. Exercise both ruling ends,
+  transposed axes, both patch families and both operand orders. Check
+  an isolated knot at 3 with a trace starting at `9/2`, a folded
+  revisit and a tiny separation. Preserve the already correct one-
+  and two-point results.
+- Clip each of 256 linear spline profiles with four heights from
+  `{−1,0,1,2}`. Segment slopes force every cut onto an exact sixth.
+  Merge adjacent intervals and compare each point and each oriented
+  trace endpoint. The parent rejected 14 point-only inputs and lost
+  contacts in 58 mixed cases. All 256 passed after the correction.
+- For selected weighted and clipped examples, validate both whole
+  edge images and their affine parameter correspondences. Check native
+  replay, a nonsingular affine transform and another replay. Cutting
+  the restored quadratic at `y = 3/4` must yield `x = 3/8`.
+
+An independent sign and rank oracle checked all 81 corner arrays over
+`{−1,0,1}` with two weight nets and both chart families. The parent
+omitted 32 points and rejected one containment. Final component counts
+matched all 324 expectations. Twelve additional translated quadratics
+all recovered their missing points. The counts supplement the defining
+equations and image checks. See the [workload measurements](feature-tradeoffs.md#hyperbrep-bilinear-plane-sections-16-december-2026).
+
+Updated `crates/hyperbrep/docs/ARCHITECTURE.md`,
+`crates/hyperbrep/docs/SUPPORT_MATRIX.md` and
+`crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json`. Checked the existing
+coaxial sphere/cone test and corrected the stale mixed apex and circle
+entry. Isolated spatial images do not enumerate all UV preimages.
+
+### Coverage and checks
+
+All 45 named items in the reviewed intervals have prose in library and
+test configurations. The private and hidden inventory found 4,663/4,963
+and 4,776/5,109 respectively across HyperBREP, excluding imports,
+implementation blocks, associated types and derived members. There
+are still 30 and 36 gaps respectively in the geometry file. Checked
+ten rendered excerpts, the expanded test harness and both native and
+WASI integration inventories with 68 documented items and 38 expanded
+tests each. The private test build caught an interval parsed as a
+broken link. Marked it as code and reran both inventories. Public and
+private warning-denied HTML and both page checks,
+workspace formatting, all-feature library and test Clippy and the WASI
+target check passed.
+
+The broader release run passed 1,198 tests across HyperBREP and its I/O
+crate. Its test binaries predate the translated contact correction.
+On the final sources both section suites passed 38 tests with all
+features and again without defaults. The final all-feature checks also
+passed 418 library and 148 integration cases in 17 further targets,
+18 downstream I/O cases and ten doctests across both packages.
+Full workflow checks were waived for this session.
+
+All nine new cases passed on `wasm32-wasip1` with Node 24.18.0.
+The unconfigured full plane target aborted at the first request for
+the current executable. WASI cannot start that child. Captured the five
+native producer archives with a temporary copy of the replay helper,
+then supplied them to the unmodified WASI binary through the external
+fixture inputs. All five receiver confirmations were present and 26
+tests passed. WASI ignored the expected-panic missing-receiver test,
+which passed natively.
+
+Local evidence branch `rustdoc-hyperbrep-bilinear-sections-20261216` at
+`8c54a01c22d573abe1d07bcb49aa585485dce5bf` retains 241 files (1,289,790 bytes).
+Verified digest `e4175164d574c5381254de03d6a2fde26c1d3424241e8f4b6bbc711ad9af31c8`.
+
 ## Next work
 
-Continue the HyperBREP construction and geometry review.
-Continue the surface pair implementations in
-`crates/hyperbrep/src/geometry.rs` and the plane lift, section pcurve
-and tensor helpers starting at `lift_curve_from_plane_frame_with_affine_parameter`.
-Trace the isometry fallback in `TransformMetric::arc_frame` when computing
-the similarity scale encounters a resource limit.
+Continue the HyperBREP construction and geometry review. In
+`crates/hyperbrep/src/geometry.rs` review `intersect_plane_extrusion`
+through `intersect_coaxial_revolutions` and continue from
+`intersect_plane_sphere`. Trace non-scalar clipping cuts and the
+fallback when `rational_curve_bounds_inside_unit_square` cannot obtain
+a certified box. Check whether any resource failure is lost there.
+The `TransformMetric::arc_frame` scale fallback remains open. Thirty
+small positive squared norms with radical cancellations through
+`2⁻⁴⁰⁹⁶` all admitted the strict sign and square root on `38bd50995`.
+That probe did not reproduce a resource failure.
 Reproduce each diagnostic on the target before changing it.
 Trace chart availability through atlas results and mixed components
 before claiming both operand images are usable for trimming.

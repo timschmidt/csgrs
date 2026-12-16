@@ -1576,3 +1576,604 @@ pub fn piecewise_nurbs_rulings() {
         );
     }
 }
+
+/// Reflect either axis and change the sign of the height numerator
+/// u + v − 3uv. Its zeros on the unit square are the origin and the
+/// graph u = v/(3v−1) for 1/2 ≤ v ≤ 1, separated by a pole at v = 1/3.
+pub fn bilinear_corner_and_branch() {
+    let plane = plane();
+    for corner in 0..4 {
+        for weighted in [false, true] {
+            let (a, b) = if weighted { (2, 3) } else { (1, 1) };
+            let sign = if weighted { -1 } else { 1 };
+            let mut points = vec![
+                vec![
+                    Point3::origin(),
+                    Point3::new(1.into(), 0.into(), q(sign, a)),
+                ],
+                vec![
+                    Point3::new(0.into(), 1.into(), q(sign, b)),
+                    Point3::new(1.into(), 1.into(), q(-sign, a * b)),
+                ],
+            ];
+            let mut weights = vec![vec![1.into(), a.into()], vec![b.into(), (a * b).into()]];
+            if corner & 1 != 0 {
+                for row in &mut points {
+                    row.reverse();
+                }
+                for row in &mut weights {
+                    row.reverse();
+                }
+            }
+            if corner & 2 != 0 {
+                points.reverse();
+                weights.reverse();
+            }
+            for spline in [false, true] {
+                let patch = if spline {
+                    Surface::nurbs(
+                        1,
+                        1,
+                        points.clone(),
+                        weights.clone(),
+                        [2, 2, 5, 5].map(Real::from).to_vec(),
+                        [-3, -3, 7, 7].map(Real::from).to_vec(),
+                    )
+                    .unwrap()
+                } else {
+                    Surface::rational_bezier(points.clone(), weights.clone()).unwrap()
+                };
+                for swapped in [false, true] {
+                    let result = if swapped {
+                        patch.intersect_surface(&plane)
+                    } else {
+                        plane.intersect_surface(&patch)
+                    }
+                    .unwrap();
+                    let SurfaceSurfaceIntersection::Components(parts) = result else {
+                        panic!(
+                            "missing isolated corner {corner} or separate branch (weighted={weighted}, spline={spline}, swapped={swapped})"
+                        );
+                    };
+                    assert!(parts.curves().is_empty());
+                    assert_eq!(parts.points().len(), 1);
+                    assert!(
+                        parts.points()[0]
+                            .coincides_with(&Point3::origin().into())
+                            .unwrap()
+                    );
+                    assert_eq!(parts.surface_curves().len(), 1);
+                    let trace = &parts.surface_curves()[0];
+                    let (cap, chart) = if swapped {
+                        (trace.second_pcurve(), trace.first_pcurve())
+                    } else {
+                        (trace.first_pcurve(), trace.second_pcurve())
+                    };
+                    for k in 0..=2 {
+                        let t = q(k, 2).into();
+                        let v = if corner & 2 != 0 {
+                            q(4 - k, 4)
+                        } else {
+                            q(2 + k, 4)
+                        };
+                        let u = (&v / (Real::from(3) * &v - Real::one())).unwrap();
+                        // The tensor weights separate as [1,a] × [1,b].
+                        let x =
+                            (Real::from(a) * &u / (Real::one() + Real::from(a - 1) * &u)).unwrap();
+                        let y =
+                            (Real::from(b) * &v / (Real::one() + Real::from(b - 1) * &v)).unwrap();
+                        let expected = Point3::new(x, y, Real::zero()).into();
+                        let u = if corner & 1 != 0 { Real::one() - u } else { u };
+                        let v = if corner & 2 != 0 { Real::one() - v } else { v };
+                        let (u, v) = if spline {
+                            (
+                                Real::from(2) + Real::from(3) * u,
+                                Real::from(-3) + Real::from(10) * v,
+                            )
+                        } else {
+                            (u, v)
+                        };
+                        let uv = chart.point_at(&t).unwrap();
+                        assert!(
+                            uv.coincides_with(&hypercurve::Point2::new(u, v).into())
+                                .unwrap()
+                        );
+                        for actual in [
+                            trace.curve().point_at(&t).unwrap(),
+                            patch.point_at(&uv).unwrap(),
+                            plane.point_at(&cap.point_at(&t).unwrap()).unwrap(),
+                        ] {
+                            assert!(actual.coincides_with(&expected).unwrap());
+                        }
+                    }
+                    if !swapped && weighted && corner == 0 {
+                        model_and_replay(
+                            parts.surface_curves(),
+                            &patch,
+                            if spline {
+                                "mixed-bilinear-nurbs"
+                            } else {
+                                "mixed-bilinear-bezier"
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// With P11 = (−1/2,−1/2,−1) the separate UV visit (2/3,2/3)
+/// returns to the origin. A nonzero x displacement separates the images.
+pub fn folded_bilinear_corner() {
+    let plane = plane();
+    for separate in [false, true] {
+        let dx = if separate {
+            q(1, 1_000_000) * q(1, 1_000_000)
+        } else {
+            Real::zero()
+        };
+        let patch = Surface::rational_bezier(
+            vec![
+                vec![Point3::origin(), Point3::new(1.into(), 0.into(), 1.into())],
+                vec![
+                    Point3::new(0.into(), 1.into(), 1.into()),
+                    Point3::new(q(-1, 2) + &dx, q(-1, 2), (-1).into()),
+                ],
+            ],
+            vec![vec![Real::one(); 2]; 2],
+        )
+        .unwrap();
+        let section = match plane.intersect_surface(&patch).unwrap() {
+            SurfaceSurfaceIntersection::Components(parts) if separate => {
+                assert_eq!(parts.points().len(), 1);
+                assert!(
+                    parts.points()[0]
+                        .coincides_with(&Point3::origin().into())
+                        .unwrap()
+                );
+                assert_eq!(parts.surface_curves().len(), 1);
+                parts.surface_curves()[0].clone()
+            }
+            SurfaceSurfaceIntersection::Curve(curve) if !separate => *curve,
+            _ => panic!("wrong spatial isolation for separate={separate}"),
+        };
+        let point = section.curve().point_at(&q(1, 3).into()).unwrap();
+        assert!(
+            point
+                .coincides_with(&Point3::new(q(4, 9) * dx, Real::zero(), Real::zero()).into())
+                .unwrap()
+        );
+    }
+}
+
+/// Equal weights along a ruling make the patch a translation surface.
+/// In either axis the plane contains every ruling, including the boundary.
+pub fn contained_translated_nurbs() {
+    let plane = plane();
+    for (a, b) in [(1, 1), (1, 3), (2, 1)] {
+        let patch = Surface::nurbs(
+            1,
+            1,
+            vec![
+                vec![Point3::origin(), Point3::new(1.into(), 0.into(), 0.into())],
+                vec![
+                    Point3::new(0.into(), 1.into(), 0.into()),
+                    Point3::new(1.into(), 1.into(), 0.into()),
+                ],
+            ],
+            vec![vec![1.into(), a.into()], vec![b.into(), (a * b).into()]],
+            [2, 2, 5, 5].map(Real::from).to_vec(),
+            [-3, -3, 7, 7].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        assert!(matches!(
+            plane.intersect_surface(&patch).unwrap(),
+            SurfaceSurfaceIntersection::ContainedSurface(SurfaceIntersectionOperand::Second)
+        ));
+        assert!(matches!(
+            patch.intersect_surface(&plane).unwrap(),
+            SurfaceSurfaceIntersection::ContainedSurface(SurfaceIntersectionOperand::First)
+        ));
+    }
+}
+
+/// The zero controls lie at opposite corners. Their UV visits are
+/// distinct even when the two spatial positions coincide exactly.
+pub fn opposite_bilinear_corners() {
+    for same in [true, false] {
+        let delta = if same {
+            Real::zero()
+        } else {
+            q(1, 1_000_000) * q(1, 1_000_000)
+        };
+        let other = Point3::new(delta, Real::zero(), Real::zero());
+        let patch = Surface::rational_bezier(
+            vec![
+                vec![Point3::origin(), Point3::new(1.into(), 0.into(), 1.into())],
+                vec![Point3::new(0.into(), 1.into(), 1.into()), other.clone()],
+            ],
+            vec![vec![1.into(), 2.into()], vec![3.into(), 5.into()]],
+        )
+        .unwrap();
+        for result in [
+            plane().intersect_surface(&patch),
+            patch.intersect_surface(&plane()),
+        ] {
+            match result.unwrap() {
+                SurfaceSurfaceIntersection::Point(p) if same => {
+                    assert!(p.coincides_with(&Point3::origin().into()).unwrap())
+                }
+                SurfaceSurfaceIntersection::Points(points) if !same => {
+                    assert_eq!(points.len(), 2);
+                    assert!(points[0].coincides_with(&Point3::origin().into()).unwrap());
+                    assert!(points[1].coincides_with(&other.clone().into()).unwrap());
+                }
+                _ => panic!("wrong count for opposite corners (same={same})"),
+            }
+        }
+    }
+}
+
+/// Profiles translated along (1,0,1) or (1,0,−1) meet the plane when
+/// u = f(v) or u = 1−f(v). Heights store Bernstein coefficients of −f.
+/// On the first quadratic, recut a restored graph at v = 3/4 and u = 3/8.
+/// Shift both native spline axes and exchange the free and ruling axes.
+pub fn clipped_translation_contacts() {
+    let cutting = plane();
+    // f = v((n+1)v−n) has an isolated endpoint and a closed graph
+    // from n/(n+1) to 1. The cubic has an isolated double contact at 1/2.
+    for (heights, isolated, start) in [
+        (vec![0.into(), q(1, 2), (-1).into()], Real::zero(), q(1, 2)),
+        (vec![0.into(), 1.into(), (-1).into()], Real::zero(), q(2, 3)),
+        (vec![0.into(), q(3, 2), (-1).into()], Real::zero(), q(3, 4)),
+        // f(v) = (2v−1)²(4v−3).
+        (
+            vec![3.into(), q(-7, 3), q(5, 3), (-1).into()],
+            q(1, 2),
+            q(3, 4),
+        ),
+    ] {
+        let degree = heights.len() - 1;
+        for upper in [false, true] {
+            let edge = Real::from(i32::from(upper));
+            let other = Real::one() - &edge;
+            for transpose in [false, true] {
+                let (cols, rows) = if transpose {
+                    (degree + 1, 2)
+                } else {
+                    (2, degree + 1)
+                };
+                let points = (0..rows)
+                    .map(|row| {
+                        (0..cols)
+                            .map(|col| {
+                                let (i, j) = if transpose { (col, row) } else { (row, col) };
+                                Point3::new(
+                                    Real::from(j as i32),
+                                    q(i as i32, degree as i32),
+                                    &heights[i]
+                                        + Real::from((if upper { 1 - j } else { j }) as i32),
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>();
+                let weights = vec![vec![Real::one(); cols]; rows];
+                let knots =
+                    |count| [vec![Real::from(2); count], vec![Real::from(5); count]].concat();
+                for spline in [false, true] {
+                    let patch = if spline {
+                        Surface::nurbs(
+                            cols - 1,
+                            rows - 1,
+                            points.clone(),
+                            weights.clone(),
+                            knots(cols),
+                            knots(rows),
+                        )
+                        .unwrap()
+                    } else {
+                        Surface::rational_bezier(points.clone(), weights.clone()).unwrap()
+                    };
+                    for swapped in [false, true] {
+                        let result = if swapped {
+                            patch.intersect_surface(&cutting)
+                        } else {
+                            cutting.intersect_surface(&patch)
+                        }
+                        .unwrap();
+                        let SurfaceSurfaceIntersection::Components(parts) = result else {
+                            panic!(
+                                "missing isolated point or trace for degree {degree}, upper={upper}, transpose={transpose}, spline={spline}"
+                            );
+                        };
+                        assert!(parts.curves().is_empty());
+                        assert_eq!(parts.points().len(), 1);
+                        let expected =
+                            Point3::new(edge.clone(), isolated.clone(), Real::zero()).into();
+                        assert!(parts.points()[0].coincides_with(&expected).unwrap());
+                        assert_eq!(parts.surface_curves().len(), 1);
+                        if !swapped && !transpose && !upper && start == q(1, 2) {
+                            let restored = model_and_replay(
+                                parts.surface_curves(),
+                                &patch,
+                                if spline {
+                                    "clipped-graph-nurbs"
+                                } else {
+                                    "clipped-graph-bezier"
+                                },
+                            );
+                            let transverse = Surface::plane(
+                                Point3::new(0.into(), q(3, 4), 0.into()),
+                                Vector3::x(),
+                                Vector3::z(),
+                            )
+                            .unwrap();
+                            let CurveSurfaceIntersection::Points(hits) = transverse
+                                .intersect_curve(restored.curves().next().unwrap().geometry())
+                                .unwrap()
+                            else {
+                                panic!("one transverse visit required")
+                            };
+                            assert_eq!(hits.len(), 1);
+                            assert!(
+                                hits[0]
+                                    .point
+                                    .coincides_with(&Point3::new(q(3, 8), q(3, 4), 0.into()).into())
+                                    .unwrap()
+                            );
+                        }
+                        let trace = &parts.surface_curves()[0];
+                        let (cap, chart) = if swapped {
+                            (trace.second_pcurve(), trace.first_pcurve())
+                        } else {
+                            (trace.first_pcurve(), trace.second_pcurve())
+                        };
+                        for (t, x, y) in [
+                            (trace.curve().domain().start(), edge.clone(), start.clone()),
+                            (trace.curve().domain().end(), other.clone(), Real::one()),
+                        ] {
+                            let expected = Point3::new(x, y, Real::zero()).into();
+                            for actual in [
+                                trace.curve().point_at(t).unwrap(),
+                                patch.point_at(&chart.point_at(t).unwrap()).unwrap(),
+                                cutting.point_at(&cap.point_at(t).unwrap()).unwrap(),
+                            ] {
+                                assert!(actual.coincides_with(&expected).unwrap());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// For u + (2v−1)² = 0 only the point at v = 1/2 lies inside.
+/// Replacing the square by 2v(1−v) leaves two isolated endpoints.
+pub fn translated_point_sections() {
+    for (height, expected) in [([1, -1, 1], vec![1]), ([0, 1, 0], vec![0, 2])] {
+        let patch = Surface::rational_bezier(
+            height
+                .into_iter()
+                .enumerate()
+                .map(|(i, h)| {
+                    [0, 1]
+                        .map(|j| {
+                            Point3::new(Real::from(j), Real::from(i as i32), Real::from(h + j))
+                        })
+                        .to_vec()
+                })
+                .collect(),
+            vec![vec![Real::one(); 2]; 3],
+        )
+        .unwrap();
+        let pts = match plane().intersect_surface(&patch).unwrap() {
+            SurfaceSurfaceIntersection::Point(p) => vec![*p],
+            SurfaceSurfaceIntersection::Points(pts) => pts,
+            _ => panic!("only isolated contacts expected"),
+        };
+        assert_eq!(pts.len(), expected.len());
+        for y in expected {
+            let p = Point3::new(0.into(), Real::from(y), 0.into()).into();
+            assert!(pts.iter().any(|hit| hit.coincides_with(&p).unwrap()));
+        }
+    }
+}
+
+/// A folded profile revisits its isolated parameter on the retained
+/// graph at v = 1/2. Adding a tiny slope separates the two images.
+pub fn translated_contact_revisit() {
+    for separate in [false, true] {
+        let delta = if separate {
+            q(1, 1_000_000) * q(1, 1_000_000)
+        } else {
+            Real::zero()
+        };
+        // x=u, y=v(2v−1)+δv, z=u−v(2v−1). At the two roots
+        // of v(2v−1) both x and z vanish.
+        let patch = Surface::rational_bezier(
+            [Real::zero(), q(-1, 2), Real::one()]
+                .into_iter()
+                .enumerate()
+                .map(|(i, h)| {
+                    [0, 1]
+                        .map(|x| {
+                            Point3::new(
+                                Real::from(x),
+                                &h + &delta * q(i as i32, 2),
+                                Real::from(x) - &h,
+                            )
+                        })
+                        .to_vec()
+                })
+                .collect(),
+            vec![vec![Real::one(); 2]; 3],
+        )
+        .unwrap();
+        let curve = match plane().intersect_surface(&patch).unwrap() {
+            SurfaceSurfaceIntersection::Curve(c) if !separate => *c,
+            SurfaceSurfaceIntersection::Components(parts) if separate => {
+                assert_eq!(parts.points().len(), 1);
+                assert!(
+                    parts.points()[0]
+                        .coincides_with(&Point3::origin().into())
+                        .unwrap()
+                );
+                assert_eq!(parts.surface_curves().len(), 1);
+                parts.surface_curves()[0].clone()
+            }
+            _ => panic!("wrong number of spatial components (separate={separate})"),
+        };
+        assert!(
+            curve.curve().start().unwrap()
+                == Point3::new(Real::zero(), delta * q(1, 2), Real::zero())
+        );
+    }
+}
+
+/// The piecewise linear graph touches its lower bound at knot 3,
+/// lies outside on both adjacent spans, then reenters at 9/2.
+pub fn translated_knot_contact() {
+    let patch = Surface::nurbs(
+        1,
+        1,
+        [1, 0, 1, -1]
+            .into_iter()
+            .enumerate()
+            .map(|(i, h)| {
+                [0, 1]
+                    .map(|x| Point3::new(Real::from(x), Real::from(i as i32), Real::from(h + x)))
+                    .to_vec()
+            })
+            .collect(),
+        vec![vec![Real::one(); 2]; 4],
+        [-2, -2, 7, 7].map(Real::from).to_vec(),
+        [2, 2, 3, 4, 5, 5].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    let SurfaceSurfaceIntersection::Components(parts) = plane().intersect_surface(&patch).unwrap()
+    else {
+        panic!("isolated knot and separate interval required")
+    };
+    assert_eq!(parts.points().len(), 1);
+    assert!(
+        parts.points()[0]
+            .coincides_with(&Point3::new(0.into(), 1.into(), 0.into()).into())
+            .unwrap()
+    );
+    assert_eq!(parts.surface_curves().len(), 1);
+    let trace = &parts.surface_curves()[0];
+    for (t, u, y) in [(q(9, 2), -2, q(5, 2)), (Real::from(5), 7, Real::from(3))] {
+        let uv = trace.second_pcurve().point_at(&t.clone().into()).unwrap();
+        assert!(
+            uv.coincides_with(&hypercurve::Point2::new(Real::from(u), t.clone()).into())
+                .unwrap()
+        );
+        let expected = Point3::new(
+            if u == -2 { Real::zero() } else { Real::one() },
+            y,
+            Real::zero(),
+        )
+        .into();
+        assert!(
+            patch
+                .point_at(&uv)
+                .unwrap()
+                .coincides_with(&expected)
+                .unwrap()
+        );
+        assert!(
+            trace
+                .curve()
+                .point_at(&t.into())
+                .unwrap()
+                .coincides_with(&expected)
+                .unwrap()
+        );
+    }
+}
+
+/// Independently clip each segment of `x = r(y)` to `[0,1]`. With integer
+/// heights from −1 to 2 the nonzero slopes have magnitude 1, 2 or 3,
+/// so every cut is exact in sixths. Join adjacent closed intervals before
+/// separating isolated points from traces. The y coordinate is injective.
+pub fn translated_linear_profile_grid() {
+    let cutting = plane();
+    for code in 0..256 {
+        let r: [i32; 4] = std::array::from_fn(|i| ((code >> (2 * i)) & 3) - 1);
+        let patch = Surface::nurbs(
+            1,
+            1,
+            r.into_iter()
+                .enumerate()
+                .map(|(i, height)| {
+                    [0, 1]
+                        .map(|x| Point3::new(x.into(), Real::from(i as i32), (x - height).into()))
+                        .to_vec()
+                })
+                .collect(),
+            vec![vec![Real::one(); 2]; 4],
+            [-2, -2, 7, 7].map(Real::from).to_vec(),
+            [2, 2, 3, 4, 5, 5].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        let mut intervals: Vec<(Point3, Point3)> = Vec::new();
+        for (i, pair) in r.windows(2).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            if a.min(b) > 1 || a.max(b) < 0 {
+                continue;
+            }
+            let endpoint = |height: i32, offset| {
+                let x = height.clamp(0, 1);
+                let t = if a == b {
+                    offset
+                } else {
+                    6 * (x - a) / (b - a)
+                };
+                Point3::new(x.into(), q(6 * i as i32 + t, 6), Real::zero())
+            };
+            let start = endpoint(a, 0);
+            let end = endpoint(b, 6);
+            if let Some((_, previous)) = intervals.last_mut()
+                && *previous == start
+            {
+                *previous = end;
+            } else {
+                intervals.push((start, end));
+            }
+        }
+        use SurfaceSurfaceIntersection as Hit;
+        let (points, curves) = match cutting.intersect_surface(&patch) {
+            Ok(Hit::None) => (vec![], vec![]),
+            Ok(Hit::Point(p)) => (vec![*p], vec![]),
+            Ok(Hit::Points(ps)) => (ps, vec![]),
+            Ok(Hit::Curve(c)) => (vec![], vec![*c]),
+            Ok(Hit::Curves(cs)) => (vec![], cs),
+            Ok(Hit::Components(parts)) => {
+                assert!(parts.curves().is_empty());
+                (parts.points().to_vec(), parts.surface_curves().to_vec())
+            }
+            other => panic!("unexpected section for {r:?}: {other:?}"),
+        };
+        assert_eq!(points.len() + curves.len(), intervals.len(), "{r:?}");
+        for (start, end) in intervals {
+            if start == end {
+                let expected = start.into();
+                assert!(
+                    points.iter().any(|p| p.coincides_with(&expected).unwrap()),
+                    "{r:?}"
+                );
+            } else {
+                assert!(
+                    curves
+                        .iter()
+                        .any(|c| c.curve().start().unwrap() == start
+                            && c.curve().end().unwrap() == end),
+                    "{r:?}"
+                );
+            }
+        }
+    }
+}

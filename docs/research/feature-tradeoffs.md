@@ -14,6 +14,42 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP bilinear plane sections (16 December 2026)
+
+Keep the [section corrections](rustdoc-audit.md#hyperbrep-bilinear-plane-sections-16-december-2026).
+The mixed cases pay for one more spatial component and an exact
+membership test. Checking containment also avoided a failed fallback.
+Reconsider sharing boundary roots with planar trimming at phase close.
+The trim alone omits isolated contacts.
+
+Measured against `38bd50995` in release mode on x86-64 Linux, CPU 8,
+with other work on the host. Rows give totals for one query per fixture,
+averaged over five calls after warmup. Request counts include reallocations
+at their replacement sizes. Times are medians over alternating process
+pairs. The first nine bilinear pairs had wide timing ranges. The table
+uses a second run of fifteen pairs for that grid and nine pairs for
+the translated graphs. Both runs are archived.
+
+| Section group | Cases | Requests before → after | Cumulative bytes before → after | Median µs before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Opposite corners | 16 | 80 → 80 | 16,256 → 11,648 | 54.3 → 53.8 |
+| Other one-sided hulls | 104 | 2,952.4 → 2,952.4 | 942,774.4 → 942,774.4 | 1,303.3 → 1,276.6 |
+| Other mixed signs | 168 | 11,558.4 → 11,558.4 | 2,183,518.4 → 2,183,518.4 | 6,255.8 → 6,281.7 |
+| Corner and graph, previously incomplete | 32 | 3,121.8 → 3,362.4 | 409,972.8 → 448,990.4 | 1,745.8 → 1,947.4 |
+| Containment, one former failure | 4 | 61 → 51 | 17,048 → 13,984 | 42.2 → 20.6 |
+| Translated graph entering once | 4 | 6,138.4 → 6,138.4 | 734,502.4 → 734,502.4 | 2,429.3 → 2,423.0 |
+| Translated graph crossing both limits | 4 | 5,603.8 → 5,603.8 | 745,644.8 → 745,644.8 | 2,246.1 → 2,253.0 |
+| Interior control on a limit | 4 | 6,122.2 → 6,122.2 | 731,955.2 → 731,955.2 | 2,386.8 → 2,394.0 |
+
+The last row initially required 6,222 requests and 759,680 bytes.
+Counting sign transitions after an outward shift avoids that extra
+solve. Twelve quadratic cases that previously lost the origin required
+29,830 → 32,338.6 requests and 2,923,112 → 3,143,374.4 bytes. Changed
+outcomes cannot establish a speedup. On unchanged groups the largest
+observed median increase was 0.41%. The bilinear development client grew
+by 23,872 file bytes and 21,840 text bytes. These samples measure neither
+peak memory nor shipped size and give no general time bound.
+
 ### HyperBREP native archive admission (15 December 2026)
 
 Keep the [archive corrections](rustdoc-audit.md#hyperbrep-archive-records-and-topology-indices-15-december-2026).

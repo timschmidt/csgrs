@@ -855,11 +855,24 @@ translation tensor linear in either parameter axis uses the same projection
 theorem but retains the non-isoparametric tensor image as an exact rational
 graph `(u(v), v)` or `(u, v(u))`.
 Positive-weight control hulls certify complete bounded sections and
-disjointness. Mixed hulls are clipped through Hypercurve in the bounded tensor
-parameter rectangle; every `Real`-represented boundary root produces an exact
-spatial/pcurve subcurve, while non-representable algebraic boundaries remain
-explicit. This avoids sampled projection and endpoint-only
-inverse location when transferring an intersection into trimmed face topology.
+disjointness. For mixed hulls Hypercurve clips the graph to
+positive-length intervals inside the tensor parameter rectangle. The
+spatial curve and both pcurves are restricted together. A cut that
+cannot be represented as a scalar blocks that restriction.
+
+An isolated point can occur only on a ruling boundary. For
+`P(t) + r D`, intersect the original profile `P` with the plane
+translated by `−r D` at `r = 0` or `r = 1`. Skip a boundary if no
+control lies outside it. Otherwise check a clamped endpoint on the
+boundary. An isolated interior touch requires at least two transitions
+between exterior and nonexterior controls. Moving the boundary slightly
+outward would turn the touch into at least two crossings and place
+controls on the old boundary inside. Variation diminution bounds the
+crossing count by the number of transitions in that control sequence.
+Exclude visits already covered by closed intervals in the
+original profile chart. Check each remaining spatial image against
+the restricted traces and earlier points to handle folds.
+
 A positive-weight `2×2` rational Bézier tensor has a bilinear homogeneous
 plane numerator even when its affine image is not polynomial. When either
 graph denominator has one certified strict sign, HyperBREP degree-elevates the
@@ -877,15 +890,29 @@ coordinate's zero and one boundaries. Each resulting open interval has
 constant membership and denominator sign, so one exact midpoint comparison
 selects the bounded cells before local positive-weight rational quadratics are
 composed spatially. A common numerator/denominator root factors the bilinear
-relation into one or two native iso-lines instead. For a sign-definite
-Bernstein hull, the zero-control mask exactly distinguishes one corner, two
-opposite corners, one boundary edge, or two boundary edges; the public
-`Point`, `Points`, `Curve`, and `Curves` results retain those dimensions
-without a compatibility wrapper. A complete zero hull is two-dimensional
-containment rather than a curve intersection; it returns
-`ContainedSurface(operand)`, naming the complete bounded tensor domain that
-forms the intersection. This is distinct from `Coincident`, which remains
-reserved for equal complete carriers. Face-pair enumeration retains the exact
+relation into one or two native iso-lines instead.
+
+With mixed signs, a zero corner is isolated in UV if its two neighboring
+corners have the same strict sign. The diagonal corner must have the
+opposite sign. A separate rational graph crosses the two far edges.
+Reflect the parameter axes to put the isolated corner C at (0,0).
+On the graph, division of the weighted plane residual by `uv` gives a
+linear equation in `(1−u)/u` and `(1−v)/v`. Its nonnegative solutions
+form a segment. After the same division, the spatial numerator relative
+to C is affine in those two ratios because the C term vanishes.
+It reaches zero exactly when zero lies between its endpoint vectors.
+Positive denominators preserve this criterion. Hyperlimit can therefore
+test whether the graph revisits C using the closed segment between the
+spatial endpoints. This identity applies to that corner alone.
+The entire curved trace and both parameter maps remain authoritative.
+
+When C lies off the graph, `Components` retains it alongside the trace.
+A sign-definite hull with zeros selects one corner, opposite corners,
+one edge or two edges. Coincident opposite corners contribute a single
+spatial point. A complete zero hull returns `ContainedSurface` naming
+the bounded patch. The same holds for a profile in the plane translated
+along a ruling parallel to it. `Coincident` requires equal carriers.
+Face-pair enumeration retains the exact
 containment relation and projects the contained face's oriented exact spatial
 boundary into the plane operand's parameter space. Hypercurve intersects that
 mixed-family `CurveRegion2` with the bounded plane face region, so

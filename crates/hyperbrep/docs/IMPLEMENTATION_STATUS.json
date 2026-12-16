@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-12-15",
+  "updated_on": "2026-12-16",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -6071,6 +6071,36 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-archive-records-and-topology-indices-15-december-2026",
       "limits": "Version 17 and the record cap are unchanged. Archives that exceeded the allowance through the former undercount require a larger explicit allowance. The index diagnostic applies to values representable by the host. Input quotas do not bound validation work."
+    },
+    {
+      "id": "bilinear-plane-sections",
+      "source_base_revision": "38bd50995",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Retain isolated corners beside bilinear plane traces, distinguish coincident spatial images and transport mixed traces to the original knot rectangle. Report containment when the whole profile lies in the plane and its ruling is parallel. Recover isolated boundary visits alongside clipped translation graphs and check for spatial revisits.",
+      "source": "../src/geometry.rs",
+      "regressions": [
+        "bilinear_corner_and_branch",
+        "folded_bilinear_corner",
+        "opposite_bilinear_corners",
+        "contained_translated_nurbs",
+        "clipped_translation_contacts",
+        "translated_point_sections",
+        "translated_contact_revisit",
+        "translated_knot_contact",
+        "translated_linear_profile_grid"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-bilinear-plane-sections-16-december-2026",
+      "limits": "The bilinear construction uses positive weights on a single patch. Clipped translation graphs require representable interval cuts and decidable contact membership. The public mixed result retains isolated spatial images without enumerating every UV preimage of a coincident point."
     }
   ],
   "work_packages": [

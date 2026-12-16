@@ -115,3 +115,57 @@ fn multi_span_nurbs_double_ruling() {
 fn piecewise_nurbs_rulings() {
     support::piecewise_nurbs_rulings();
 }
+
+/// Keep the isolated corner alongside the rational trace in both operand charts.
+#[test]
+fn bilinear_corner_and_branch() {
+    support::bilinear_corner_and_branch();
+}
+
+/// Count a corner as isolated only if its spatial image is off the other branch.
+#[test]
+fn folded_bilinear_corner() {
+    support::folded_bilinear_corner();
+}
+
+/// Preserve bounded containment in either operand order for both translation axes.
+#[test]
+fn contained_translated_nurbs() {
+    support::contained_translated_nurbs();
+}
+
+/// Distinguish coincident spatial images from two nearby contacts at opposite corners.
+#[test]
+fn opposite_bilinear_corners() {
+    support::opposite_bilinear_corners();
+}
+
+/// Keep isolated boundary visits next to translated graphs in both tensor charts.
+#[test]
+fn clipped_translation_contacts() {
+    support::clipped_translation_contacts();
+}
+
+/// Recover isolated contacts even when the plane cuts no positive-length fragment.
+#[test]
+fn translated_point_sections() {
+    support::translated_point_sections();
+}
+
+/// Merge a spatial revisit on a folded profile and keep a nearby distinct point.
+#[test]
+fn translated_contact_revisit() {
+    support::translated_contact_revisit();
+}
+
+/// Retain a single isolated knot contact before a separate translated graph.
+#[test]
+fn translated_knot_contact() {
+    support::translated_knot_contact();
+}
+
+/// Clip all three-span linear profiles over four heights against the closed ruling interval.
+#[test]
+fn translated_linear_profile_grid() {
+    support::translated_linear_profile_grid();
+}

@@ -732,13 +732,26 @@ preserves the underlying Hypercurve blocker in `GeometryError::PlanarCurve`.
 | Coaxial cylinder / cone | One exact circle; authored-frame-aligned carriers retain cylinder height and cone slant pcurves |
 | Coaxial sphere / cylinder | None, tangent circle, or two circles; authored-frame-aligned circles retain both exact pcurves |
 | Coaxial sphere / cone | None, isolated apex point, one tangent/secant circle, or two circles; authored-frame-aligned circles retain sphere latitude and cone slant pcurves |
-| Plane / linear-extrusion rational Bézier tensor patch | None or one native rational Bézier iso-curve |
-| Plane / degree-1-v linear-extrusion NURBS tensor patch | None or one native NURBS iso-curve |
-| Plane / one-axis-linear rational Bézier translation tensor | None or one complete native non-isoparametric rational Bézier curve |
-| Plane / degree-1 translation-axis NURBS tensor | None or one complete native non-isoparametric NURBS curve |
-| Plane / positive-weight `2×2` rational Bézier tensor | None; one/multiple isolated corner points; one/two native boundary or factorized iso-lines; one/multiple exact bounded rational-quartic branches, including retained denominator poles; or exact containment of the complete bounded tensor surface |
-| Plane / positive-weight degree-one `2×2` NURBS tensor | The same complete rational-bilinear outcome matrix, with every retained line or rational pcurve mapped exactly into the authored active knot domains |
+| Plane / linear-extrusion rational Bézier tensor patch | None, one native rational Bézier iso-curve or containment of the whole translated patch |
+| Plane / degree-1-v linear-extrusion NURBS tensor patch | None, one native NURBS iso-curve or containment of the whole translated patch |
+| Plane / one-axis-linear rational Bézier translation tensor | Native rational Bézier graphs with exact parameter correspondence. Clipping can also yield isolated contacts |
+| Plane / degree-1 translation-axis NURBS tensor | Native NURBS graphs with exact parameter correspondence. Clipping can also yield isolated contacts |
+| Plane / positive-weight `2×2` rational Bézier tensor | Empty, isolated corner points, boundary or factorized iso-lines, bounded rational-quartic branches separated at poles, a branch plus an isolated corner, or complete containment |
+| Plane / positive-weight degree-one `2×2` NURBS tensor | The same bilinear outcomes, with every retained line or rational pcurve mapped exactly into the authored active knot domains |
 | Plane / general positive-weight rational Bézier tensor | Complete UV decomposition of the plane pullback, including vertical components. Vertical chords u = r are published as the tensor's exact iso-curves with native iso-segment tensor pcurves and plane pcurves projected from their weighted controls. Branches of a polynomial in v alone (exactly certified constant) whose plane projection folds keep the branch (and its repeated-factor multiplicity) as tensor pcurve and tensor-image spatial curve, with the exact projected iso-curve as plane pcurve. For other branches, when the plane's own projection is certified injective on the unit square, sections are planar images with both exact pcurves; when it folds the tensor but a coordinate-plane projection certifies the tensor injective, sections are tensor images with the tensor pcurve retained and the plane pcurve unavailable (not fitted). Otherwise typed |
+
+The [bilinear regression cases](../../../docs/research/rustdoc-audit.md#hyperbrep-bilinear-plane-sections-16-december-2026)
+include an isolated corner alongside a rational section on either patch
+family. The mixed result retains the curve's native chart. Opposite
+corners with the same spatial image contribute one isolated point.
+
+Clipping a translated profile checks both ruling boundaries for
+isolated points, including repeated roots and contacts at spline knots.
+For `S(u,v) = (u,v,u + v − 2v²)` on the unit square the plane `z = 0`
+selects the origin and the graph `u = 2v² − v` for `1/2 ≤ v ≤ 1`.
+Restricting a retained interval still requires representable scalar cuts.
+A folded trace can revisit a contact at another parameter. Only spatially
+distinct isolated points accompany the traces.
 
 The rational tensor surfaces `S(u,v)=(u,v,v)` and `S(u,v)=(u,v,v-1)` on
 `[0,1]^2` now retain their complete horizontal boundary section with `z=0`.
@@ -841,9 +854,10 @@ native nonnegative slant parameter. Matching authored frames retain
 constant-latitude sphere pcurves and constant-slant cone pcurves; a bounded
 frustum therefore clips one complete carrier into four exact quarter-circle
 fragments without inverse fitting. A sphere passing through the apex can
-produce both an isolated apex point and a positive-radius circle; that mixed
-dimensional result remains explicitly unsupported until the result enum can
-represent both components without discarding either.
+produce both an isolated apex point and a positive-radius circle.
+`SurfaceSurfaceIntersection::Components` keeps the apex and either a
+circle with its two charts or a spatial circle without them, depending
+on the frame correspondence.
 Coaxial cylinder/cone intersections use the same native cone coordinate
 directly: the unique positive slant is
 `cylinder_radius / sin(semi_angle)`. Matching authored frames retain the

@@ -210,25 +210,16 @@ fn assemble_sections(
     plane: &PlaneSurface,
     map: &RationalMap2,
     isolated: &[hypercurve::CurvePoint2],
-    mut curves: Vec<SurfaceIntersectionCurve>,
+    curves: Vec<SurfaceIntersectionCurve>,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
     let plane = Surface::plane(plane.origin.clone(), plane.u.clone(), plane.v.clone())?;
-    let mut points = isolated
+    let points = isolated
         .iter()
         .map(|uv| plane.point_at(&uv.rational_image(map)?))
         .collect::<GeometryResult<Vec<_>>>()?;
-    Ok(match (points.len(), curves.len()) {
-        (0, 0) => SurfaceSurfaceIntersection::None,
-        (1, 0) => SurfaceSurfaceIntersection::Point(Box::new(points.pop().expect("one point"))),
-        (_, 0) => SurfaceSurfaceIntersection::Points(points),
-        (0, 1) => SurfaceSurfaceIntersection::Curve(Box::new(curves.pop().expect("one curve"))),
-        (0, _) => SurfaceSurfaceIntersection::Curves(curves),
-        _ => SurfaceSurfaceIntersection::Components(Box::new(SurfaceIntersectionComponents::new(
-            points,
-            Vec::new(),
-            curves,
-        ))),
-    })
+    Ok(SurfaceSurfaceIntersection::from_points_and_traces(
+        points, curves,
+    ))
 }
 
 /// Lift a projected branch without rebasing its parameter. The section's
