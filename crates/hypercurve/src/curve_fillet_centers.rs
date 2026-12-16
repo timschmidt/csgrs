@@ -5311,6 +5311,10 @@ pub(super) fn point_on_fillet_offset(
     }
 }
 
+/// Recover the contact on the original support from a selected offset
+/// center. Keep the chosen trim or extension and its parameter evidence.
+/// Return `None` for an inapplicable placement and report a blocked
+/// center comparison with the incident family and fillet operation.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fillet_cut_from_center(
     offset: &FilletOffsetCarrier2<'_, '_>,
@@ -5831,9 +5835,13 @@ pub(super) fn fillet_cut_from_center(
             };
             let point = if let (Some(center), Some(support_center)) = (
                 center.coordinates(),
-                support_semicircle.exact_center(policy).map_err(|cause| {
-                    ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
-                })?,
+                ExactCurveError::decided_for(
+                    CurveOperation2::Fillet,
+                    family,
+                    support_semicircle.exact_center(policy).map_err(|cause| {
+                        ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+                    })?,
+                )?,
             ) {
                 // The selected offset contact and circle center already live
                 // in canonical Real. Replay the concentric radial map there

@@ -48651,6 +48651,101 @@ Local evidence branch `rustdoc-cusp-points-20261216` at
 It includes the patches, test and inventory results, cost
 samples, traces and reproduction instructions.
 
+## Hypercurve selected circle centers and polynomial queries (16 December 2026)
+
+Reviewed the two new modules line by line from parent
+`f09bc24ab40bdd54189eb3f99dd890354a2d7a73`. P4, P6, P8–P10,
+P14–P16 and P19 apply when a selected center passes into a second
+construction or intersection. A scalar witness can simplify a predicate
+without changing the construction's certainty. Absence of a scalar may
+admit another field. Refusal of work cannot authorize that fallback.
+
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/centers.rs`
+  separates retained point evidence, optional scalar coordinates and
+  circle equality. Check the frame before borrowing a point, projecting
+  it onto two scalars or disproving incidence by a radius mismatch.
+  A parallel frame keeps its original parameter. A joint polynomial
+  query can evaluate the rational source directly at zero distance.
+  For a displacement, first try a singleton projection, then replay
+  the quotient with its original denominator guard. A query still
+  outside the analytic carrier returns an explicit unsupported result.
+- `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_center.rs`
+  exercises scalar and retained centers, a second mapped radial,
+  equality, refusal and retry, polynomial parameters and three disjoint
+  intersection paths. The nine original cases all failed on the parent.
+  On (2t,0) with t = x/2 at (1,1), a valid query reached a scalar-only
+  assumption and panicked. The first projection fix still missed the
+  exact half behind a wider enclosure. The final case checks (1,0)
+  and the three oriented arc points (1,1), (0,0), (1,−1).
+
+Adjacent review covered the following paths only.
+
+- `crates/hypercurve/src/bezier_algebraic_image.rs` propagates classified
+  results through deferred resolution, parameter and axis witnesses and
+  native endpoint recovery. `crates/hypercurve/src/bezier_algebraic_image/budget_tests.rs`
+  checks a cold center with no promotions, an empty cache after
+  refusal, a one-promotion retry and reuse with no work.
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs` checks
+  retained dependencies on radial construction and endpoint reuse.
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/frames.rs`
+  shares frame admission with the center queries.
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`
+  uses the checked displacement for tangent support.
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`,
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs` and
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`
+  check work and frame certainty before disjoint rejection. The affine
+  line adapter returns an empty retained contact list. Corrected the
+  first test's expectation of a mapped list and retained the receipt check.
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`
+  carries classified results through mapped source and chamfer recovery.
+  `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`
+  propagates them in `represented_coordinates`.
+  `crates/hypercurve/src/curve_fillet_centers.rs` reports blocked
+  center queries in `fillet_cut_from_center` with the family and operation.
+  The latter two files have 49/102 and 15/129 documented declarations.
+- `crates/hypercurve/src/bezier_offset/conversion_tests.rs` checks
+  decided scalar results and registers the fixtures. They share the
+  vertical contact in `crates/hypercurve/src/bezier_offset/conversion_tests/cusp_contact.rs`.
+  The angular test in
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/incident_point.rs`
+  also failed alone on the parent. It expected a completed operation's
+  qualification in a later independent call. Check inheritance inside an
+  enclosing observation, both receipts, strict and native rejection, and
+  isolation after exit in raw and newly observed calls.
+
+Default and all-feature private test JSON covered 8/8 center and 3/3
+fixture declarations and 37 adjacent functions with changed code.
+Checked seven method descriptions in private HTML and 15 default
+and 16 all-feature expanded test descriptions. Hypercurve's library
+has 1,020/2,190 default and 1,085/2,255 all-feature documented tests.
+The 1,170 gaps in each build remain open. Continue tracing the optional
+point and coordinate views, mapped source policy consumption and
+the equality fallback when the final bounds are unavailable.
+
+Passed 39 default and 175 optimized all-feature unit cases and
+412 optimized integration tests across 28 targets including
+intersections, fillets, selected point definitions, SVG replay and work
+budgets. Hypercurve formatting, all-feature library and test Clippy
+and private all-feature Rustdoc passed with warnings denied on the
+latter two. Full workflow checks were waived for the session.
+
+A separate optimized probe checked exact centers, circle comparisons,
+radial, signed radius, recursive frame availability and certified
+receipts. Ordered dispatch traces matched the parent under both policies
+with 54 strict and 53 provisional entries, 411 dispatches each.
+Both builds requested 1,596,600 bytes in 21,500 allocations or resizes
+per 100 repetitions. In seven alternating pairs the strict median
+went from 8.241 to 8.468 ms and provisional from 8.246 to 8.446 ms.
+The instrumented test executables measured 51,508,448 and 51,704,296 bytes.
+These samples establish no speed, peak memory or shipped size bound.
+
+Local evidence branch `rustdoc-circle-centers-20261216` at
+`57c6e9f638675f406428073c4f5c0b00833fa343` retains `docs/evidence/2026-12-16-circle-centers`
+(27 files, 555,108 bytes, digest `5a4420aee711dcb604fff56e7899bb385fa2c04412bee99081d7577d022137ef`).
+It includes the patches, test and inventory results, cost
+samples, traces and reproduction instructions.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

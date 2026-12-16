@@ -5715,7 +5715,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 if let Some(source) = parameter.selected_fiber_analytic_point(policy)? {
                     source.represented_coordinates(policy)?
                 } else {
-                    let Some(source) = parameter.mapped_point_source(policy)? else {
+                    let Some(source) = decided!(parameter.mapped_point_source(policy)?, Ok) else {
                         return Ok(Classification::Decided(None));
                     };
                     source.represented_coordinates(policy)?

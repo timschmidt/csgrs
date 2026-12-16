@@ -7138,15 +7138,10 @@ impl BezierAlgebraicCuspSemicircle2 {
             ));
         }
         let target_tangent = chord.certified_unit_tangent();
-        let center = CurvePoint2::from(
-            BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-                frame.center_support.clone(),
-                &frame.center_parameter,
-                Real::zero(),
-                policy,
-            )
-            .expect("a parallel-normal frame owns a scalar parameter"),
-        );
+        let center = CurvePoint2::from(decided!(
+            frame.displaced_point(None, Real::zero(), policy)?,
+            Ok
+        ));
         for (at_end, endpoint) in [(false, chord.start()), (true, chord.end())] {
             let CurvePoint2(CurvePointData2::AlgebraicChordParallel(displaced)) = endpoint else {
                 continue;
@@ -7231,24 +7226,14 @@ impl BezierAlgebraicCuspSemicircle2 {
                 // center parameter's own carrier and compare the two retained
                 // chords directly; their shared support relations decide the
                 // exact zero before any Cartesian compositum is attempted.
-                let tangent_start = CurvePoint2::from(
-                    BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-                        frame.center_support.clone(),
-                        &frame.center_parameter,
-                        Real::zero(),
-                        policy,
-                    )
-                    .expect("a parallel-normal frame owns a scalar parameter"),
-                );
-                let tangent_end = CurvePoint2::from(
-                    BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-                        frame.center_support.clone(),
-                        &frame.center_parameter,
-                        Real::one(),
-                        policy,
-                    )
-                    .expect("a parallel-normal frame owns a scalar parameter"),
-                );
+                let tangent_start = CurvePoint2::from(decided!(
+                    frame.displaced_point(None, Real::zero(), policy)?,
+                    Ok
+                ));
+                let tangent_end = CurvePoint2::from(decided!(
+                    frame.displaced_point(None, Real::one(), policy)?,
+                    Ok
+                ));
                 let tangent = decided!(
                     BezierAlgebraicChord2::try_new_from_certified_distinct_endpoints(
                         tangent_start,
@@ -7410,6 +7395,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Intersect a finite chord or its line using the retained chart.
+    /// Prefer strict replay when possible. Only an ordinary undecided
+    /// predicate permits another attempt under the caller's policy.
     pub(in crate::bezier_offset) fn chord_intersections_in_domain_with_exact_line_preference(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -7418,48 +7406,56 @@ impl BezierAlgebraicCuspSemicircle2 {
         certified_endpoint_incidence: Option<BezierCertifiedFiniteChordEndpointIncidence2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierAlgebraicCuspSemicircleRetainedChordContact2>>> {
-        if policy.permits_approximate_512() {
-            let strict_policy = policy.strict_counterpart();
-            let can_replay_strict = self.data.frame.selected_radial().is_some_and(|frame| {
-                strict_policy.accepts_retained_policy(frame.policy)
-                    && BezierAlgebraicCuspSemicircleParameter2::Mapped(
-                        frame.center_parameter.clone(),
-                    )
-                    .validate_policy(&strict_policy)
-                    .is_ok()
-            }) && strict_policy.accepts_retained_policy(chord.policy());
-            let strict = if can_replay_strict {
-                self.chord_intersections_in_domain_once(
-                    chord,
-                    clip_to_finite_chord,
-                    prefer_exact_line,
-                    certified_endpoint_incidence,
-                    &strict_policy,
-                )
-            } else {
-                policy.strict_predicate_pass(|| {
+        crate::policy::classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            chord.validate_policy(policy)?;
+            decided!(policy.consume_retained_policy(chord.policy()), Ok);
+            if policy.permits_approximate_512() {
+                let strict_policy = policy.strict_counterpart();
+                let can_replay_strict = self.data.frame.selected_radial().is_some_and(|frame| {
+                    strict_policy.accepts_retained_policy(frame.policy)
+                        && BezierAlgebraicCuspSemicircleParameter2::Mapped(
+                            frame.center_parameter.clone(),
+                        )
+                        .validate_policy(&strict_policy)
+                        .is_ok()
+                }) && strict_policy.accepts_retained_policy(chord.policy());
+                let strict = if can_replay_strict {
                     self.chord_intersections_in_domain_once(
                         chord,
                         clip_to_finite_chord,
                         prefer_exact_line,
                         certified_endpoint_incidence,
-                        policy,
+                        &strict_policy,
                     )
-                })
-            };
-            match strict {
-                Ok(decided @ Classification::Decided(_)) => return Ok(decided),
-                Ok(Classification::Uncertain(_)) => {}
-                Err(error) => return Err(error),
+                } else {
+                    policy.strict_predicate_pass(|| {
+                        self.chord_intersections_in_domain_once(
+                            chord,
+                            clip_to_finite_chord,
+                            prefer_exact_line,
+                            certified_endpoint_incidence,
+                            policy,
+                        )
+                    })
+                };
+                match strict {
+                    Ok(decided @ Classification::Decided(_)) => return Ok(decided),
+                    Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Ok(Classification::Uncertain(_)) => {}
+                    Err(error) => return Err(error),
+                }
             }
-        }
-        self.chord_intersections_in_domain_once(
-            chord,
-            clip_to_finite_chord,
-            prefer_exact_line,
-            certified_endpoint_incidence,
-            policy,
-        )
+            self.chord_intersections_in_domain_once(
+                chord,
+                clip_to_finite_chord,
+                prefer_exact_line,
+                certified_endpoint_incidence,
+                policy,
+            )
+        })
     }
 
     /// Cancels a shared selected center before using the existing exact
@@ -7521,7 +7517,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         .map(|result| result.map(Some))
     }
 
-    pub(in crate::bezier_offset) fn chord_intersections_in_domain_once(
+    /// Try known tangent, endpoint and shared-center relations before
+    /// eliminating coordinates. The caller checks the shared work budget.
+    /// A failed specialization can yield to another proof only if its
+    /// resource limits still allow the operation to continue.
+    fn chord_intersections_in_domain_once(
         &self,
         chord: &BezierAlgebraicChord2,
         clip_to_finite_chord: bool,
@@ -7529,36 +7529,33 @@ impl BezierAlgebraicCuspSemicircle2 {
         certified_endpoint_incidence: Option<BezierCertifiedFiniteChordEndpointIncidence2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierAlgebraicCuspSemicircleRetainedChordContact2>>> {
+        use crate::policy::optional_specialization;
         chord.validate_policy(policy)?;
-        match self.radial_displaced_chord_tangent_intersections(chord, policy)? {
-            Classification::Decided(Some(intersections)) => {
-                return Ok(Classification::Decided(intersections));
-            }
-            Classification::Decided(None) | Classification::Uncertain(_) => {}
+        if let Some(contacts) = decided!(
+            optional_specialization(
+                self.radial_displaced_chord_tangent_intersections(chord, policy)?
+            ),
+            Ok
+        ) {
+            return Ok(Classification::Decided(contacts));
         }
-        match self.shared_point_incident_chord_contacts(chord, clip_to_finite_chord, policy)? {
-            Classification::Decided(Some(contacts)) => {
-                return Ok(Classification::Decided(contacts));
-            }
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
-            }
-            Classification::Decided(None) | Classification::Uncertain(_) => {}
+        if let Some(contacts) = decided!(
+            optional_specialization(self.shared_point_incident_chord_contacts(
+                chord,
+                clip_to_finite_chord,
+                policy
+            )?),
+            Ok
+        ) {
+            return Ok(Classification::Decided(contacts));
         }
-        match policy.strict_predicate_pass(|| {
-            self.shared_center_chord_contacts(chord, clip_to_finite_chord, policy)
-        })? {
-            Classification::Decided(Some(contacts)) => {
-                return Ok(Classification::Decided(contacts));
-            }
-            Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                return Ok(Classification::Uncertain(
-                    UncertaintyReason::BudgetExhausted,
-                ));
-            }
-            Classification::Decided(None) | Classification::Uncertain(_) => {}
+        if let Some(contacts) = decided!(
+            optional_specialization(policy.strict_predicate_pass(|| {
+                self.shared_center_chord_contacts(chord, clip_to_finite_chord, policy)
+            })?),
+            Ok
+        ) {
+            return Ok(Classification::Decided(contacts));
         }
         if clip_to_finite_chord {
             // Bounds only reject work; they never decide an overlapping
@@ -7660,7 +7657,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         if let (Some(frame), Some(line), Some(center)) = (
             self.data.frame.chord_normal(),
             exact_line.as_ref().or(certified_support_line.as_ref()),
-            self.exact_center(policy)?,
+            decided!(self.exact_center(policy)?, Ok),
         ) && let Some((tangent_x, tangent_y)) =
             frame.anchor.certified_unit_tangent().or_else(|| {
                 frame
@@ -8000,7 +7997,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
         if let Some(frame) = self.data.frame.rational()
             && let Some((normal_x, normal_y)) = frame.data.cardinal_normal
-            && let Some(center) = self.exact_center(policy)?
+            && let Some(center) = decided!(self.exact_center(policy)?, Ok)
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(

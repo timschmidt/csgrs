@@ -462,7 +462,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     ) -> CurveResult<Classification<Option<BezierRepresentedSelectedRadialCircleFrame2>>> {
         classify_result_with_work(|| {
             decided!(self.consume_frame_policy(policy)?, Ok);
-            let Some(center) = self.exact_center(policy)? else {
+            let Some(center) = decided!(self.exact_center(policy)?, Ok) else {
                 return Ok(Classification::Decided(None));
             };
             let Some(frame) = decided!(
@@ -497,7 +497,10 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// Admit the construction receipt even when a constant or already
     /// selected frame needs no new predicates. A strict pass inside a
     /// compatible provisional context can still decline a qualified frame.
-    fn consume_frame_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+    pub(super) fn consume_frame_policy(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<()>> {
         let Some(retained) = self.data.frame.evidence_policy() else {
             return Ok(Classification::Decided(()));
         };

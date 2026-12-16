@@ -215,13 +215,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         let frame = self.data.frame.parallel_normal().ok_or_else(|| {
             CurveError::Topology("a certified arc tangent lost its parallel-normal frame".into())
         })?;
-        let center = BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-            frame.center_support.clone(),
-            &frame.center_parameter,
-            Real::zero(),
-            &CurveContext::STRICT,
-        )
-        .expect("a parallel-normal frame owns a scalar parameter");
+        let center = decided!(
+            frame.displaced_point(None, Real::zero(), &CurveContext::STRICT)?,
+            Ok
+        );
         match center.circle_residual_sign_to_exact(
             support.center(),
             &(signed_center_radius * signed_center_radius),
@@ -3761,7 +3758,31 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))))
     }
 
+    /// Discover contacts and overlap components on a finite pole-free
+    /// envelope. Check the selected frame before even a disjoint-box exit.
+    /// Request a parameter map when the consumer must reconstruct cuts.
     pub(in crate::bezier_offset) fn rational_intersections_internal(
+        &self,
+        other: &RationalBezier2,
+        range: &CurveParameterRange2,
+        retain_parameter_map: bool,
+        policy: &CurveContext,
+    ) -> CurveResult<
+        Classification<(
+            BezierAlgebraicCuspSemicircleRationalIntersections2,
+            Option<BezierAlgebraicCuspSemicircleRationalParameterMap2>,
+        )>,
+    > {
+        crate::policy::classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            self.admitted_rational_intersections(other, range, retain_parameter_map, policy)
+        })
+    }
+
+    /// Dispatch by the center and normal representation. Replay candidate
+    /// roots against the selected half and retain coincidence as an overlap.
+    /// The consuming pair owns final clipping to the original endpoints.
+    fn admitted_rational_intersections(
         &self,
         other: &RationalBezier2,
         range: &CurveParameterRange2,
@@ -3806,9 +3827,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
         }
         if self.uses_selected_chord_normal_frame() {
-            if let Classification::Decided(Some(system)) =
-                self.chord_normal_projective_rational_system(other, range, policy)?
-            {
+            if let Some(system) = decided!(
+                crate::policy::optional_specialization(
+                    self.chord_normal_projective_rational_system(other, range, policy)?
+                ),
+                Ok
+            ) {
                 return self.chord_normal_projective_rational_intersections_internal(
                     other,
                     range,
@@ -3827,25 +3851,33 @@ impl BezierAlgebraicCuspSemicircle2 {
             );
         }
         if self.uses_selected_radial_frame() {
-            if let Classification::Decided(Some(intersections)) = self
-                .exact_line_image_selected_radial_rational_intersections(
-                    other,
-                    range,
-                    retain_parameter_map,
-                    policy,
-                )?
-            {
+            if let Some(intersections) = decided!(
+                crate::policy::optional_specialization(
+                    self.exact_line_image_selected_radial_rational_intersections(
+                        other,
+                        range,
+                        retain_parameter_map,
+                        policy,
+                    )?
+                ),
+                Ok
+            ) {
                 return Ok(Classification::Decided(intersections));
             }
             let system = match self.selected_radial_rational_system(other, range, policy)? {
                 Classification::Decided(system) => system,
                 Classification::Uncertain(UncertaintyReason::Unsupported) => {
                     if let Some(circle) = other.retained_circular_conic()
-                        && self.recursive_selected_radial_has_same_supporting_circle(
-                            &circle.center,
-                            &circle.radius_squared,
-                            policy,
-                        )? == Classification::Decided(true)
+                        && decided!(
+                            crate::policy::optional_predicate(
+                                self.recursive_selected_radial_has_same_supporting_circle(
+                                    &circle.center,
+                                    &circle.radius_squared,
+                                    policy,
+                                )?
+                            ),
+                            Ok
+                        ) == Some(true)
                     {
                         let component = decided!(
                             self.recursive_selected_radial_rational_system(other, range, policy)?,
@@ -4245,8 +4277,14 @@ impl BezierAlgebraicCuspSemicircle2 {
             )
         };
         if let Some(circle) = other.retained_circular_conic()
-            && self.has_same_supporting_circle(&circle.center, &circle.radius_squared, policy)?
-                == Classification::Decided(true)
+            && decided!(
+                crate::policy::optional_predicate(self.has_same_supporting_circle(
+                    &circle.center,
+                    &circle.radius_squared,
+                    policy
+                )?),
+                Ok
+            ) == Some(true)
         {
             let selected_half_plane = decided!(reduce(&system.selected_half_plane)?, Ok);
             let diameter_side = decided!(reduce(&system.diameter_side)?, Ok);

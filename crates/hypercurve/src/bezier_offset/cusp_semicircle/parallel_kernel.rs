@@ -1,6 +1,7 @@
 //! Selected circle/parallel systems and their exact intersections.
 
 use super::*;
+use crate::policy::{classification_after_work, optional_predicate, optional_specialization};
 
 impl BezierAlgebraicCuspSemicircle2 {
     /// Builds the exact three-root equations for a pair-radial circle against
@@ -1835,14 +1836,16 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// larger. This is a schedule, not topology evidence: the retained
     /// recursive system replays incidence, half selection, and tangency for
     /// every returned parameter.
-    pub(in crate::bezier_offset) fn represented_center_parallel_candidates(
+    fn represented_center_parallel_candidates(
         &self,
         system: &BezierRecursiveCircleTargetSystem2,
         other: &BezierParallel2,
         range: &CurveParameterRange2,
         incident: Option<&BezierParallelIncidentDomain2>,
         policy: &CurveContext,
-    ) -> CurveResult<Option<Vec<BezierParameter2>>> {
+    ) -> CurveResult<Classification<Option<Vec<BezierParameter2>>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_frame_policy(policy)?, Ok);
         let domain = CurveParameterDomain2::new(
             range,
             incident.map(BezierParallelIncidentDomain2::parameter_ray),
@@ -1850,32 +1853,34 @@ impl BezierAlgebraicCuspSemicircle2 {
         let schedule = if let Some(schedule) = system.represented_center_schedule.get() {
             schedule
         } else {
-            let center = match self.center_point_evidence(policy)? {
-                Classification::Decided(center) => center,
-                Classification::Uncertain(_) => return Ok(None),
-            };
-            let center = match represented_point_evidence_coordinates(&center, policy)? {
-                Classification::Decided(center) => center.map(|coordinate| {
+            let center = decided!(self.center_point_evidence(policy)?, Ok);
+            let center = match decided!(
+                optional_predicate(represented_point_evidence_coordinates(&center, policy)?),
+                Ok
+            ) {
+                Some(coordinates) => coordinates.map(|coordinate| {
                     hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
                         .unwrap_or(coordinate)
                 }),
-                Classification::Uncertain(_) => match self.represented_circle_frame(policy)? {
-                    Classification::Decided(frame) => frame.center,
-                    Classification::Uncertain(_) => return Ok(None),
-                },
+                None => {
+                    let Some(frame) = decided!(
+                        optional_predicate(self.represented_circle_frame(policy)?),
+                        Ok
+                    ) else {
+                        return Ok(Classification::Decided(None));
+                    };
+                    frame.center
+                }
             };
-            let common = match self.represented_center_parallel_system(other, &center)? {
-                Classification::Decided(common) => common,
-                Classification::Uncertain(_) => return Ok(None),
-            };
-            let univariate = match selected_dense_last_axis_univariate(
-                &common.projection,
-                &common.sources,
-                policy,
-            )? {
-                Classification::Decided(univariate) => univariate,
-                Classification::Uncertain(_) => return Ok(None),
-            };
+            let common = decided!(self.represented_center_parallel_system(other, &center)?, Ok);
+            let univariate = decided!(
+                classification_after_work(selected_dense_last_axis_univariate(
+                    &common.projection,
+                    &common.sources,
+                    policy,
+                )?),
+                Ok
+            );
             let _ =
                 system
                     .represented_center_schedule
@@ -1893,23 +1898,23 @@ impl BezierAlgebraicCuspSemicircle2 {
             if unit_interval && let Some(projected) = schedule.unit_interval.get() {
                 return Ok(Classification::Decided(projected.clone()));
             }
-            let projected =
-                isolate_selected_dense_last_axis_univariate(&schedule.univariate, domain, policy)?;
+            let projected = classification_after_work(isolate_selected_dense_last_axis_univariate(
+                &schedule.univariate,
+                domain,
+                policy,
+            )?);
             if unit_interval && let Classification::Decided(projected) = &projected {
                 let _ = schedule.unit_interval.set(projected.clone());
             }
             Ok(projected)
         })?;
-        Ok(match projected {
-            Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(candidates)) => {
-                Some(candidates)
-            }
-            Classification::Decided(
+        Ok(classification_after_work(projected.map(
+            |projection| match projection {
+                BezierAlgebraicFiberProjection2::Parameters(candidates) => Some(candidates),
                 BezierAlgebraicFiberProjection2::IdenticallyZero
-                | BezierAlgebraicFiberProjection2::Degenerate,
-            )
-            | Classification::Uncertain(_) => None,
-        })
+                | BezierAlgebraicFiberProjection2::Degenerate => None,
+            },
+        )))
     }
 
     /// For C=P(a)+d0*N(a), the point P(a)+d1*N(a) lies on this
@@ -2047,49 +2052,53 @@ impl BezierAlgebraicCuspSemicircle2 {
         // recursive source axes and replays the authored normal sheet before
         // returning candidates. Keep the recursive system only for angular
         // and tangent topology at those certified parameters.
-        let exact_center_candidates =
-            (|| -> CurveResult<Option<Vec<(BezierParameter2, Option<RealSign>)>>> {
-                let Some(center) = self.exact_center(policy)? else {
-                    return Ok(None);
-                };
-                let radius_squared = self.radial_distance() * self.radial_distance();
-                let mut candidates =
-                    match other.circle_incidence(&center, &radius_squared, range, &[], policy)? {
-                        Classification::Decided(candidates) => candidates,
-                        Classification::Uncertain(_) => return Ok(None),
-                    };
+        let exact_center_candidates = if let Some(center) = decided!(self.exact_center(policy)?, Ok)
+        {
+            let radius_squared = self.radial_distance() * self.radial_distance();
+            let candidates = (|| {
+                let mut candidates = decided!(
+                    other.circle_incidence(&center, &radius_squared, range, &[], policy)?,
+                    Ok
+                );
                 if let Some(incident) = incident {
-                    let exterior = match other.circle_incidence_on_incident_ray(
-                        &center,
-                        &radius_squared,
-                        incident,
-                        policy,
-                    )? {
-                        Classification::Decided(candidates) => candidates,
-                        Classification::Uncertain(_) => return Ok(None),
-                    };
+                    let exterior = decided!(
+                        other.circle_incidence_on_incident_ray(
+                            &center,
+                            &radius_squared,
+                            incident,
+                            policy,
+                        )?,
+                        Ok
+                    );
                     for (parameter, crossing) in exterior {
-                        match domain.contains_finite_parameter(&parameter.clone().into(), policy)? {
-                            Classification::Decided(true) => {}
-                            Classification::Decided(false) => {
-                                candidates.push((parameter, crossing))
-                            }
-                            Classification::Uncertain(_) => return Ok(None),
+                        if !decided!(
+                            domain.contains_finite_parameter(&parameter.clone().into(), policy)?,
+                            Ok
+                        ) {
+                            candidates.push((parameter, crossing));
                         }
                     }
                 }
-                Ok(Some(candidates))
+                Ok::<_, CurveError>(Classification::Decided(candidates))
             })()?;
-        // A chord-normal center is already retained in the imported field.
-        // The selected-radial projection schedule can instead cancel a deeper
-        // circle-pair dependency, so retain that existing optional schedule.
-        let represented_center_candidates = if exact_center_candidates.is_none()
-            && self.uses_selected_radial_frame()
-        {
-            self.represented_center_parallel_candidates(&system, other, range, incident, policy)?
+            decided!(optional_predicate(candidates), Ok)
         } else {
             None
         };
+        // A chord-normal center is already retained in the imported field.
+        // The selected-radial projection schedule can instead cancel a deeper
+        // circle-pair dependency, so retain that existing optional schedule.
+        let represented_center_candidates =
+            if exact_center_candidates.is_none() && self.uses_selected_radial_frame() {
+                decided!(
+                    optional_specialization(self.represented_center_parallel_candidates(
+                        &system, other, range, incident, policy
+                    )?),
+                    Ok
+                )
+            } else {
+                None
+            };
         let (candidates, transverse_projection, direct_pair_candidates, incidence_certified) =
             if let Some(candidates) = exact_center_candidates {
                 #[cfg(feature = "dispatch-trace")]
@@ -2872,27 +2881,30 @@ impl BezierAlgebraicCuspSemicircle2 {
         let Some(line) = curve.exact_linear_parameterization_line() else {
             return Ok(Classification::Decided(None));
         };
-        let chord = match BezierAlgebraicChord2::try_new(
-            CurvePoint2::from(line.start().clone()),
-            CurvePoint2::from(line.end().clone()),
-            policy,
-        )? {
-            Classification::Decided(chord) => chord,
-            Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
+        let Some(chord) = decided!(
+            optional_predicate(BezierAlgebraicChord2::try_new(
+                CurvePoint2::from(line.start().clone()),
+                CurvePoint2::from(line.end().clone()),
+                policy,
+            )?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        let intersections =
-            match self.chord_intersections_prefer_exact_line(&chord, false, policy)? {
-                Classification::Decided(intersections) => intersections,
-                Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
-            };
-        let contacts = intersections;
+        let Some(contacts) = decided!(
+            optional_predicate(self.chord_intersections_prefer_exact_line(&chord, false, policy)?),
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
+        };
         let mut retained = Vec::with_capacity(contacts.len());
         for contact in contacts {
-            let other_parameter =
-                match contact.chord_parameter.exact_line_curve_parameter(policy)? {
-                    Classification::Decided(parameter) => parameter,
-                    Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
-                };
+            let Some(other_parameter) = decided!(
+                optional_predicate(contact.chord_parameter.exact_line_curve_parameter(policy)?),
+                Ok
+            ) else {
+                return Ok(Classification::Decided(None));
+            };
             let in_range = CurveParameterDomain2::new(range, None)
                 .contains_finite_parameter(&other_parameter, policy)?;
             let in_incident = match incident {
@@ -3012,8 +3024,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         incident: Option<&BezierParallelIncidentDomain2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParallelIntersections2>> {
-        selected_fiber::with_admitted_fibers(range, None, policy, || {
-            self.admitted_parallel_intersections(other, range, incident, policy)
+        crate::policy::classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            selected_fiber::with_admitted_fibers(range, None, policy, || {
+                self.admitted_parallel_intersections(other, range, incident, policy)
+            })
         })
     }
 
@@ -3168,13 +3183,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             crate::policy::optional_specialization(rational_component),
             Ok
         );
-        if let Some(curve) = &rational_component {
-            match self.exact_linear_parallel_intersections(curve, range, incident, policy)? {
-                Classification::Decided(Some(intersections)) => {
-                    return Ok(Classification::Decided(intersections));
-                }
-                Classification::Decided(None) | Classification::Uncertain(_) => {}
-            }
+        if let Some(curve) = &rational_component
+            && let Some(intersections) = decided!(
+                optional_specialization(
+                    self.exact_linear_parallel_intersections(curve, range, incident, policy)?
+                ),
+                Ok
+            )
+        {
+            return Ok(Classification::Decided(intersections));
         }
         // These legacy native accelerators prove only the unit chart. A
         // finite exterior request proceeds through the common domain kernel.
@@ -3184,7 +3201,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             Ok(Classification::Decided(true)),
         );
         if self.data.frame.rational().is_some()
-            && let (Some(incident), Some(center)) = (incident, self.exact_center(policy)?)
+            && let (Some(incident), Some(center)) =
+                (incident, decided!(self.exact_center(policy)?, Ok))
         {
             let radius_squared = self.radial_distance() * self.radial_distance();
             let finite = other.circle_incidence(&center, &radius_squared, range, &[], policy)?;
@@ -3194,9 +3212,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 incident,
                 policy,
             )?;
-            if let (Classification::Decided(finite), Classification::Decided(exterior)) =
-                (finite, exterior)
-            {
+            if let (Some(finite), Some(exterior)) = (
+                decided!(optional_predicate(finite), Ok),
+                decided!(optional_predicate(exterior), Ok),
+            ) {
                 let mut parameters: Vec<_> =
                     finite.into_iter().map(|(parameter, _)| parameter).collect();
                 parameters.reserve(exterior.len());
@@ -3253,10 +3272,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         let represented_rational_frame = if self
             .rational_circle_frame_is_compactly_representable(&policy.strict_counterpart())?
         {
-            matches!(
-                self.represented_circle_frame(&policy.strict_counterpart())?,
-                Classification::Decided(_)
+            decided!(
+                optional_predicate(self.represented_circle_frame(&policy.strict_counterpart())?),
+                Ok
             )
+            .is_some()
         } else {
             false
         };

@@ -462,35 +462,58 @@ mod tests {
             })
             .unwrap()
             .into_value();
-        let parameter =
-            crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |policy| {
-                qualified.parameter_at_certified_incident_point(&point, policy)
-            })
-            .unwrap()
-            .into_value();
-        let Classification::Decided(parameter) = parameter else {
-            panic!("retained exact point")
-        };
-        let parameter = parameter.as_algebraic_cusp().unwrap();
-        assert!(parameter.validate_policy(&CurveContext::STRICT).is_err());
-        assert!(matches!(
-            qualified.native_parameter_definition(parameter),
-            Err(CurveError::IncompatiblePredicatePolicy)
-        ));
         let strict = circle(center.clone(), &CurveContext::STRICT);
-        let Classification::Decided(inherited) = strict
-            .parameter_at_certified_incident_point(&point, &CurveContext::APPROXIMATE_512)
-            .unwrap()
-        else {
-            panic!("retained current operation policy")
-        };
-        assert!(
-            inherited
-                .as_algebraic_cusp()
+        // A nested replay qualifies subsequent cuts of the enclosing
+        // operation, even when their own inputs were certified.
+        let outer = crate::evaluate_under(crate::PredicatePolicy::APPROXIMATE_512, || {
+            let parameter = crate::policy::resolve_certified_operation(
+                &CurveContext::APPROXIMATE_512,
+                |policy| qualified.parameter_at_certified_incident_point(&point, policy),
+            )
+            .unwrap();
+            assert_eq!(
+                parameter.certainty,
+                crate::CurveCertainty::Approximate512Consumed
+            );
+            let parameter = parameter.into_value();
+            let Classification::Decided(parameter) = parameter else {
+                panic!("retained exact point")
+            };
+            let parameter = parameter.as_algebraic_cusp().unwrap();
+            assert!(parameter.validate_policy(&CurveContext::STRICT).is_err());
+            assert!(matches!(
+                qualified.native_parameter_definition(parameter),
+                Err(CurveError::IncompatiblePredicatePolicy)
+            ));
+            let Classification::Decided(inherited) = strict
+                .parameter_at_certified_incident_point(&point, &CurveContext::APPROXIMATE_512)
                 .unwrap()
-                .validate_policy(&CurveContext::STRICT)
-                .is_err()
+            else {
+                panic!("retained current operation policy")
+            };
+            assert!(
+                inherited
+                    .as_algebraic_cusp()
+                    .unwrap()
+                    .validate_policy(&CurveContext::STRICT)
+                    .is_err()
+            );
+        });
+        assert_eq!(
+            outer.certainty(),
+            crate::CurveCertainty::Approximate512Consumed
         );
+
+        // Once the enclosing operation returns, no qualification may
+        // leak into a raw kernel call or into a new observation.
+        let independent = crate::test_support::decided_ok(
+            strict.parameter_at_certified_incident_point(&point, &CurveContext::APPROXIMATE_512),
+        );
+        independent
+            .as_algebraic_cusp()
+            .unwrap()
+            .validate_policy(&CurveContext::STRICT)
+            .unwrap();
         let fresh =
             crate::policy::resolve_certified_operation(&CurveContext::APPROXIMATE_512, |policy| {
                 strict.parameter_at_certified_incident_point(&point, policy)

@@ -45,6 +45,47 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
             parameter.clone(),
             &policy,
         );
+        // Request the scalar view through a circle while the point is
+        // still cold. Denial must survive both layers before the budget
+        // wrapper returns, and the retained image must remain reusable.
+        use crate::bezier_offset::{
+            BezierAlgebraicChordAxisDirection2, BezierAlgebraicCuspSemicircle2,
+        };
+        let anchor = crate::BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+            pt!(0, 0).into(),
+            pt!(1, 0).into(),
+            BezierAlgebraicChordAxisDirection2::PositiveX,
+            &policy,
+        );
+        let circle = crate::test_support::decided_ok(
+            BezierAlgebraicCuspSemicircle2::from_retained_center_and_chord_normal(
+                source.clone().into(),
+                anchor,
+                Real::one(),
+                false,
+                &policy,
+            ),
+        )
+        .unwrap();
+        let cold = evaluate_with_budget(
+            policy.predicate_policy(),
+            WorkBudget {
+                refinements: 4096,
+                promotions: 0,
+            },
+            || {
+                assert_eq!(
+                    circle.exact_center(&policy).unwrap(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            },
+        );
+        assert_eq!(
+            cold.result.unwrap_err().kind(),
+            WorkKind::AlgebraicPromotion
+        );
+        assert!(source.parametric_source().unwrap().resolved.get().is_none());
+
         let denied = evaluate_with_budget(
             policy.predicate_policy(),
             WorkBudget {
@@ -59,6 +100,15 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
                     Classification::Uncertain(UncertaintyReason::BudgetExhausted),
                 );
                 assert!(source.resolved(&policy).is_none());
+                for result in [
+                    source.scalar_point_witness(&policy),
+                    source.exact_native_point(&policy),
+                ] {
+                    assert_eq!(
+                        result.unwrap(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                }
             },
         );
         assert_eq!(

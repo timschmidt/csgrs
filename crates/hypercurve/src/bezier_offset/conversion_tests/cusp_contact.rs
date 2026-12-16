@@ -8,7 +8,7 @@ use std::cmp::Ordering::{Equal, Greater, Less};
 
 /// Return the mapped contact (0,1) of an upper unit semicircle with
 /// x = 0, retaining its branch even at the finite chord's upper end.
-fn vertical_contact(end: i32, policy: &CurveContext) -> BezierAlgebraicCuspChordPoint2 {
+pub(super) fn vertical_contact(end: i32, policy: &CurveContext) -> BezierAlgebraicCuspChordPoint2 {
     let circle = synthetic_independent_unit_cusp_semicircle(policy);
     let chord = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
         pt!(0, -2).into(),

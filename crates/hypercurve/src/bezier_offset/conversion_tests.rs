@@ -10807,6 +10807,7 @@ fn algebraic_cusp_semicircle_point_incidence_selects_exactly_one_half() {
     }
 }
 
+/// Distinguish concentric circles, equal radii and disjoint supports in a reducible field.
 #[test]
 fn algebraic_cusp_semicircle_certifies_exact_circle_support_relations() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -17297,6 +17298,7 @@ fn independently_encoded_nonrepresented_noncircular_analytic_contact_completes()
     }
 }
 
+/// Check transverse chamfer inversion with a retained center lacking scalar witnesses.
 #[test]
 fn nonrepresented_center_transverse_chamfer_inverts_by_correlated_point() {
     let (center_x, quarter) = nonrepresented_center_rational_quarter();
@@ -17316,7 +17318,7 @@ fn nonrepresented_center_transverse_chamfer_inverts_by_correlated_point() {
             vec![Real::zero(), Real::one()],
             &policy,
         );
-        assert!(semicircle.exact_center(&policy).unwrap().is_none());
+        assert!(crate::test_support::decided_ok(semicircle.exact_center(&policy)).is_none());
         let retained_circle = quarter
             .retained_circular_conic()
             .expect("the shifted quarter must retain its circular support");
@@ -17418,6 +17420,7 @@ fn nonrepresented_center_transverse_chamfer_inverts_by_correlated_point() {
     }
 }
 
+/// Recover an exact nonrational cut through its original overlap correspondence.
 #[test]
 fn nonrepresented_center_nonrational_chamfer_inverts_with_retained_authority() {
     assert!(
@@ -17436,7 +17439,7 @@ fn nonrepresented_center_nonrational_chamfer_inverts_with_retained_authority() {
             vec![Real::zero(), Real::one()],
             &policy,
         );
-        assert!(target_semicircle.exact_center(&policy).unwrap().is_none());
+        assert!(crate::test_support::decided_ok(target_semicircle.exact_center(&policy)).is_none());
 
         let overlap_result = target_semicircle
             .rational_intersections(&quarter, &crate::CurveParameterRange2::unit(), &policy)
@@ -32258,11 +32261,15 @@ fn recursively_pair_radial_rational_center_half(
     recursive
 }
 
+/// Recover (0,−1) after composing circle-pair radial frames under both policies.
 #[test]
 fn recursively_pair_radial_center_retains_exact_point() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let recursive = recursively_pair_radial_rational_center_half(&policy);
-        assert_eq!(recursive.exact_center(&policy).unwrap(), Some(pt!(0, -1)),);
+        assert_eq!(
+            crate::test_support::decided_ok(recursive.exact_center(&policy)),
+            Some(pt!(0, -1)),
+        );
     }
 }
 
@@ -44493,6 +44500,7 @@ fn unseeded_circle_tangency_reuses_multiplicity_only_on_regular_branches() {
     }
 }
 
+/// Check both selected preimages of (0,5/4) and their translated scalar witnesses.
 #[test]
 fn retained_circle_centers_reuse_correlated_exact_scalar_views() {
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -44539,9 +44547,7 @@ fn retained_circle_centers_reuse_correlated_exact_scalar_views() {
                     panic!("the selected circle has a regular frame");
                 };
                 let expected = Point2::new(dx, q(5, 4) + dy);
-                let center = circle
-                    .exact_center(&policy)
-                    .unwrap()
+                let center = crate::test_support::decided_ok(circle.exact_center(&policy))
                     .expect("retained scalar witnesses supply an exact center");
                 let Classification::Decided(Some(view)) = point.represented_point(&policy).unwrap()
                 else {
@@ -61626,6 +61632,9 @@ fn coincident_diameter_fallback_keeps_resource_refusals() {
         );
     }
 }
+
+/// Scalar center recovery, inherited qualification and typed refusal.
+mod cusp_center;
 
 /// Selected circle contact and frame regressions.
 mod cusp_contact;

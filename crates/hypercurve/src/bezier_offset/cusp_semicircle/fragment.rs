@@ -518,15 +518,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                         ),
                     ))));
                 }
-                Ok(Classification::Decided(Some(CurvePoint2::from(
-                    BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-                        frame.center_support.with_distance(normal_distance),
-                        &frame.center_parameter,
-                        tangent_distance,
-                        policy,
-                    )
-                    .expect("a parallel-normal frame owns a scalar parameter"),
-                ))))
+                Ok(Classification::Decided(Some(CurvePoint2::from(decided!(
+                    frame.displaced_point(Some(normal_distance), tangent_distance, policy)?,
+                    Ok
+                )))))
             }
         }
     }

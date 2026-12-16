@@ -27,6 +27,7 @@ use hypersolve::{
 
 use crate::bezier_parameter::signed_coefficients_at_parameter;
 use crate::classify::{compare_reals, real_sign};
+use crate::policy::{classify_result_with_work, optional_predicate, optional_specialization};
 use crate::{
     Aabb2, BezierAlgebraicParameter2, BezierParameter2, Classification, CubicBezier2, CurveContext,
     CurveError, CurveResult, Point2, QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2,
@@ -961,22 +962,34 @@ impl RationalBezierAlgebraicPointImage2 {
     /// unsuccessful evaluation can be retried.
     #[inline(never)]
     pub(crate) fn resolved(&self, policy: &CurveContext) -> Option<&Self> {
-        let Some(source) = self.parametric_source() else {
-            return Some(self);
-        };
-        if let Some(image) = source.resolved.get() {
-            return Some(image);
+        match self.resolve_image(policy) {
+            Ok(Classification::Decided(image)) => Some(image),
+            _ => None,
         }
-        let Ok(Classification::Decided(image)) = source
-            .curve
-            .point_at_algebraic_parameter(&source.parameter, policy)
-        else {
-            return None;
-        };
-        // A failed attempt is not a point definition or a permanent cache
-        // entry. Only exact successful images can satisfy later requests.
-        let _ = source.resolved.set(image);
-        source.resolved.get()
+    }
+
+    /// Resolve the deferred map for a classified consumer. Publish only a
+    /// completed image, so a denied promotion leaves no negative cache entry.
+    fn resolve_image(&self, policy: &CurveContext) -> CurveResult<Classification<&Self>> {
+        classify_result_with_work(|| {
+            let Some(source) = self.parametric_source() else {
+                return Ok(Classification::Decided(self));
+            };
+            if let Some(image) = source.resolved.get() {
+                return Ok(Classification::Decided(image));
+            }
+            let image = decided!(
+                crate::policy::classification_after_work(
+                    source
+                        .curve
+                        .point_at_algebraic_parameter(&source.parameter, policy)?
+                ),
+                Ok
+            );
+            Ok(Classification::Decided(
+                source.resolved.get_or_init(|| image),
+            ))
+        })
     }
 
     /// Materializes both exact coordinate representations from whichever
@@ -1458,25 +1471,42 @@ impl RationalBezierAlgebraicPointImage2 {
     /// [`Real`] values. Callers that require rational payloads must inspect
     /// [`Real::exact_rational_ref`].
     pub(crate) fn exact_point(&self, policy: &CurveContext) -> Option<Point2> {
-        if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
-            self.retained_parameter(),
-            self.retained_coordinate_polynomials(),
-        ) && let Ok(Classification::Decided(Some(parameter))) =
-            parameter.represented_exact_point_with_policy(policy)
-        {
-            let denominator = Real::eval_poly(denominator, &parameter);
-            if let (Ok(x), Ok(y)) = (
-                Real::eval_poly(x_numerator, &parameter) / &denominator,
-                Real::eval_poly(y_numerator, &parameter) / denominator,
-            ) {
-                return Some(Point2::new(x, y));
-            }
+        match self.scalar_point_witness(policy) {
+            Ok(Classification::Decided(point)) => point,
+            _ => None,
         }
+    }
 
-        Some(Point2::new(
-            self.exact_coordinate(true, policy)?,
-            self.exact_coordinate(false, policy)?,
-        ))
+    /// Try a common scalar parameter first, then two independent coordinate
+    /// witnesses. A missing witness permits another representation. A refused
+    /// promotion or refinement stops the query even if only one axis needs it.
+    pub(crate) fn scalar_point_witness(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<Point2>>> {
+        classify_result_with_work(|| {
+            if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
+                self.retained_parameter(),
+                self.retained_coordinate_polynomials(),
+            ) && let Some(parameter) = decided!(
+                optional_specialization(parameter.represented_exact_point_with_policy(policy)?),
+                Ok
+            ) {
+                let denominator = Real::eval_poly(denominator, &parameter);
+                if let (Ok(x), Ok(y)) = (
+                    Real::eval_poly(x_numerator, &parameter) / &denominator,
+                    Real::eval_poly(y_numerator, &parameter) / denominator,
+                ) {
+                    return Ok(Classification::Decided(Some(Point2::new(x, y))));
+                }
+            }
+            let Some(x) = decided!(self.scalar_coordinate_witness(true, policy)?, Ok) else {
+                return Ok(Classification::Decided(None));
+            };
+            Ok(self
+                .scalar_coordinate_witness(false, policy)?
+                .map(|y| y.map(|y| Point2::new(x, y))))
+        })
     }
 
     /// Explicit native endpoint view. Source-root and coordinate-image
@@ -1485,7 +1515,7 @@ impl RationalBezierAlgebraicPointImage2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Point2>>> {
-        if let Some(point) = self.exact_point(policy) {
+        if let Some(point) = decided!(self.scalar_point_witness(policy)?, Ok) {
             return Ok(Classification::Decided(Some(point)));
         }
         let Some((x, y, denominator)) = self.retained_coordinate_polynomials() else {
@@ -1527,39 +1557,57 @@ impl RationalBezierAlgebraicPointImage2 {
     /// reusable horizontal-line certificate in its second coordinate. The
     /// returned [`Real`] can be non-rational.
     pub(crate) fn exact_coordinate(&self, use_x: bool, policy: &CurveContext) -> Option<Real> {
-        if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
-            self.retained_parameter(),
-            self.retained_coordinate_polynomials(),
-        ) {
-            let numerator = if use_x { x_numerator } else { y_numerator };
-            if let Some(coordinate) = strict_constant_rational_coordinate(numerator, denominator)
-                && matches!(
-                    signed_coefficients_at_parameter(
-                        denominator,
-                        &BezierParameter2::Algebraic(parameter.clone()),
-                        &policy.strict_counterpart(),
-                    ),
-                    Ok(Classification::Decided(
-                        RealSign::Positive | RealSign::Negative
-                    ))
-                )
-            {
-                return Some(coordinate);
-            }
-            if let Ok(Classification::Decided(Some(parameter))) =
-                parameter.represented_exact_point_with_policy(policy)
-            {
-                let denominator = Real::eval_poly(denominator, &parameter);
-                let numerator = Real::eval_poly(numerator, &parameter);
-                if let Ok(coordinate) = numerator / denominator {
-                    return Some(coordinate);
+        match self.scalar_coordinate_witness(use_x, policy) {
+            Ok(Classification::Decided(coordinate)) => coordinate,
+            _ => None,
+        }
+    }
+
+    /// Accept a constant ratio only with a nonzero selected weight.
+    /// Otherwise try the source scalar and finally the resolved axis image.
+    fn scalar_coordinate_witness(
+        &self,
+        use_x: bool,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<Real>>> {
+        classify_result_with_work(|| {
+            if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
+                self.retained_parameter(),
+                self.retained_coordinate_polynomials(),
+            ) {
+                let numerator = if use_x { x_numerator } else { y_numerator };
+                if let Some(coordinate) =
+                    strict_constant_rational_coordinate(numerator, denominator)
+                    && let Some(RealSign::Positive | RealSign::Negative) = decided!(
+                        optional_predicate(signed_coefficients_at_parameter(
+                            denominator,
+                            &BezierParameter2::Algebraic(parameter.clone()),
+                            &policy.strict_counterpart(),
+                        )?),
+                        Ok
+                    )
+                {
+                    return Ok(Classification::Decided(Some(coordinate)));
+                }
+                if let Some(parameter) = decided!(
+                    optional_specialization(parameter.represented_exact_point_with_policy(policy)?),
+                    Ok
+                ) {
+                    let denominator = Real::eval_poly(denominator, &parameter);
+                    let numerator = Real::eval_poly(numerator, &parameter);
+                    if let Ok(coordinate) = numerator / denominator {
+                        return Ok(Classification::Decided(Some(coordinate)));
+                    }
                 }
             }
-        }
-
-        let point = self.resolved(policy)?;
-        let coordinate = if use_x { point.x()? } else { point.y()? };
-        coordinate.representation()?.exact_point_witness().cloned()
+            let Some(point) = decided!(optional_predicate(self.resolve_image(policy)?), Ok) else {
+                return Ok(Classification::Decided(None));
+            };
+            let coordinate = if use_x { point.x() } else { point.y() };
+            Ok(Classification::Decided(coordinate.and_then(|axis| {
+                axis.representation()?.exact_point_witness().cloned()
+            })))
+        })
     }
 
     /// Prepare coordinate numerators, a common root and the weight sign. A pole is an invalid

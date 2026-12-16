@@ -3785,14 +3785,16 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
     }
 
     /// Returns the exact source and unit rotation retained by a chamfer cut.
-    pub(in crate::bezier_offset) fn chamfer_rotation_source<'a>(
-        &'a self,
+    fn chamfer_rotation_source(
+        &self,
         policy: &CurveContext,
     ) -> CurveResult<
-        Option<(
-            &'a Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
-            Similarity2,
-        )>,
+        Classification<
+            Option<(
+                &Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
+                Similarity2,
+            )>,
+        >,
     > {
         let Self::Chamfer {
             semicircle,
@@ -3802,15 +3804,16 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             ..
         } = self
         else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         if !policy.accepts_retained_policy(*transport_policy) {
             return Err(CurveError::Topology(
                 "mapped chamfer point used a different predicate policy".into(),
             ));
         }
+        decided!(policy.consume_retained_policy(*transport_policy), Ok);
         let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point)) = point else {
             return Err(CurveError::Topology(
@@ -3831,8 +3834,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 "mapped chamfer rotation changed its source parameter".into(),
             ));
         }
-        let Some(center) = semicircle.exact_center(policy)? else {
-            return Ok(None);
+        let Some(center) = decided!(semicircle.exact_center(policy)?, Ok) else {
+            return Ok(Classification::Decided(None));
         };
         let radial = &point.data.radial_scale;
         let perpendicular = &point.data.perpendicular_scale;
@@ -3844,7 +3847,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             (Real::one() - radial) * center.x() + perpendicular * center.y(),
             (Real::one() - radial) * center.y() - perpendicular * center.x(),
         )?;
-        Ok(Some((source, transform)))
+        Ok(Classification::Decided(Some((source, transform))))
     }
 
     /// Evaluates a represented ordinary source point before applying its
@@ -3860,7 +3863,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
             return Ok(Classification::Decided(None));
         };
-        let Some(source) = source.mapped_point_source(policy)? else {
+        let Some(source) = decided!(source.mapped_point_source(policy)?, Ok) else {
             return Ok(Classification::Decided(None));
         };
         let represented_parallel = match &source {
@@ -3880,43 +3883,22 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         if !represented_parallel {
             return Ok(Classification::Decided(None));
         }
-        let point = source.exact_point(policy)?;
-        let Some((_, transform)) = self.chamfer_rotation_source(policy)? else {
+        let point = decided!(source.exact_point(policy)?, Ok);
+        let Some((_, transform)) = decided!(self.chamfer_rotation_source(policy)?, Ok) else {
             return Ok(Classification::Decided(None));
         };
-        Ok(point.map(|point| point.map(|point| transform.transform_point(&point))))
+        Ok(Classification::Decided(
+            point.map(|point| transform.transform_point(&point)),
+        ))
     }
 
-    /// Recovers an owned carrier and its exact parameter for point
-    /// correspondence. Selected parameters remain in their local fiber;
-    /// similarity and represented-center chamfer transports transform only
-    /// the carrier, so the parameter identity remains unchanged.
-    pub(in crate::bezier_offset) fn mapped_point_source(
+    /// Retain the original rational or parallel carrier and its selected
+    /// fiber. A tangent query needs no center or chamfer rotation here.
+    fn selected_fiber_source(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Option<BezierAlgebraicCuspSemicircleMappedPointSource2>> {
         match self {
-            Self::IncidentPoint { .. } => Ok(None),
-            Self::Rational { map, .. } => {
-                if !policy.accepts_retained_policy(map.data.policy) {
-                    return Err(CurveError::Topology(
-                        "mapped rational point source used a different predicate policy".into(),
-                    ));
-                }
-                Ok(self
-                    .coincident_tangent_source()
-                    .map(BezierAlgebraicCuspSemicircleMappedPointSource2::from_borrowed))
-            }
-            Self::Parallel { map, .. } => {
-                if !policy.accepts_retained_policy(map.data.policy) {
-                    return Err(CurveError::Topology(
-                        "mapped analytic point source used a different predicate policy".into(),
-                    ));
-                }
-                Ok(self
-                    .coincident_tangent_source()
-                    .map(BezierAlgebraicCuspSemicircleMappedPointSource2::from_borrowed))
-            }
             Self::SelectedFiberRational {
                 map,
                 other_parameter,
@@ -3949,9 +3931,49 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     },
                 ))
             }
+            _ => Ok(None),
+        }
+    }
+
+    /// Recovers an owned carrier and its exact parameter for point
+    /// correspondence. Selected parameters remain in their local fiber;
+    /// similarity and represented-center chamfer transports transform only
+    /// the carrier, so the parameter identity remains unchanged.
+    pub(in crate::bezier_offset) fn mapped_point_source(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<BezierAlgebraicCuspSemicircleMappedPointSource2>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        match self {
+            Self::IncidentPoint { .. } => Ok(Classification::Decided(None)),
+            Self::Rational { map, .. } => {
+                if !policy.accepts_retained_policy(map.data.policy) {
+                    return Err(CurveError::Topology(
+                        "mapped rational point source used a different predicate policy".into(),
+                    ));
+                }
+                Ok(Classification::Decided(
+                    self.coincident_tangent_source()
+                        .map(BezierAlgebraicCuspSemicircleMappedPointSource2::from_borrowed),
+                ))
+            }
+            Self::Parallel { map, .. } => {
+                if !policy.accepts_retained_policy(map.data.policy) {
+                    return Err(CurveError::Topology(
+                        "mapped analytic point source used a different predicate policy".into(),
+                    ));
+                }
+                Ok(Classification::Decided(
+                    self.coincident_tangent_source()
+                        .map(BezierAlgebraicCuspSemicircleMappedPointSource2::from_borrowed),
+                ))
+            }
+            Self::SelectedFiberRational { .. } | Self::SelectedFiberParallel { .. } => self
+                .selected_fiber_source(policy)
+                .map(Classification::Decided),
             Self::PairOverlapMap { source, .. } => {
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
-                    return Ok(None);
+                    return Ok(Classification::Decided(None));
                 };
                 source.mapped_point_source(policy)
             }
@@ -3976,25 +3998,32 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                         "mapped point similarity evidence used a different predicate policy".into(),
                     ));
                 }
+                decided!(policy.consume_retained_policy(*transport_policy), Ok);
+                decided!(policy.consume_retained_policy(point.data.policy), Ok);
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
-                    return Ok(None);
+                    return Ok(Classification::Decided(None));
                 };
-                let Some(source) = source.mapped_point_source(policy)? else {
-                    return Ok(None);
+                let Some(source) = decided!(source.mapped_point_source(policy)?, Ok) else {
+                    return Ok(Classification::Decided(None));
                 };
-                Ok(Some(source.transform_similarity(&point.data.transform)?))
+                Ok(Classification::Decided(Some(
+                    source.transform_similarity(&point.data.transform)?,
+                )))
             }
             Self::Chamfer { .. } => {
                 if self.retained_one_field_point_image(policy)?.is_some() {
-                    return Ok(None);
+                    return Ok(Classification::Decided(None));
                 }
-                let Some((source, transform)) = self.chamfer_rotation_source(policy)? else {
-                    return Ok(None);
+                let Some((source, transform)) = decided!(self.chamfer_rotation_source(policy)?, Ok)
+                else {
+                    return Ok(Classification::Decided(None));
                 };
-                let Some(source) = source.mapped_point_source(policy)? else {
-                    return Ok(None);
+                let Some(source) = decided!(source.mapped_point_source(policy)?, Ok) else {
+                    return Ok(Classification::Decided(None));
                 };
-                Ok(Some(source.transform_similarity(&transform)?))
+                Ok(Classification::Decided(Some(
+                    source.transform_similarity(&transform)?,
+                )))
             }
             Self::SelectedParallelContact { .. }
             | Self::SelectedCircularTangentContact { .. }
@@ -4003,7 +4032,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             | Self::SelectedChordParallelNormalContact { .. }
             | Self::Pair { .. }
             | Self::Chord { .. }
-            | Self::PairOverlap { .. } => Ok(None),
+            | Self::PairOverlap { .. } => Ok(Classification::Decided(None)),
         }
     }
 
@@ -4193,6 +4222,9 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         })
     }
 
+    /// Reuse the selected point's root and homogeneous tangent on the
+    /// target interval. Missing center coordinates leave this route open
+    /// to a different exact representation.
     pub(in crate::bezier_offset) fn one_field_circle_tangent_parameter_candidates_on_target(
         &self,
         point: &RationalBezierAlgebraicPointImage2,
@@ -4212,6 +4244,9 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         )
     }
 
+    /// Rotate the radius at an exact point by a quarter turn and invert
+    /// the resulting tangent on the target cell. A missing scalar center
+    /// permits a field-based route. A refused center query stops inversion.
     pub(in crate::bezier_offset) fn exact_point_circle_tangent_parameter_candidates_on_target(
         &self,
         point: &Point2,
@@ -4219,7 +4254,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
-        let Some(center) = self.semicircle_carrier().exact_center(policy)? else {
+        let Some(center) = decided!(self.semicircle_carrier().exact_center(policy)?, Ok) else {
             return Ok(Classification::Decided(None));
         };
         let radial_x = point.x() - center.x();
@@ -4299,7 +4334,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             algebraic_chord_owned_coordinate_polynomials(point, policy)?,
             Ok
         );
-        let Some(center) = self.semicircle_carrier().exact_center(policy)? else {
+        let Some(center) = decided!(self.semicircle_carrier().exact_center(policy)?, Ok) else {
             return Ok(Classification::Decided(None));
         };
         let radial_x = polynomial_subtract(&x, &polynomial_scale(&denominator, center.x()));
@@ -4553,7 +4588,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 if *tangent_cross_sign != RealSign::Zero {
                     return Ok(None);
                 }
-                let Some(source) = self.mapped_point_source(policy)? else {
+                let Some(source) = self.selected_fiber_source(policy)? else {
                     return Ok(None);
                 };
                 source.tangent_power_source(policy)
@@ -4988,6 +5023,8 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         )
     }
 
+    /// Return the construction receipt carried by a mapped cut. An
+    /// ordinary scalar has no map. Validate nested transports separately.
     pub(in crate::bezier_offset) fn evidence_policy(&self) -> Option<CurveContext> {
         let Self::Mapped(data) = self else {
             return None;

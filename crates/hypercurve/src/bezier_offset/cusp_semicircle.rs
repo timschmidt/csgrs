@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod centers;
 mod chord_kernel;
 mod differentials;
 mod fragment;
@@ -38,6 +39,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             .parameter
     }
 
+    /// Return the defining scalar parameter for a rational or parallel
+    /// frame. A chord or mapped radial has a different point authority.
     pub(super) fn selected_frame_parameter(&self) -> Option<CurveParameter2> {
         match &self.data.frame {
             BezierSelectedCircleFrame2::Rational(frame) => {
@@ -206,7 +209,12 @@ impl BezierAlgebraicCuspSemicircle2 {
             Some(RealSign::Positive | RealSign::Negative) => {}
             None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
         }
+        decided!(crate::policy::decided_after_work(()), Ok);
         center_parameter.validate_policy(policy)?;
+        decided!(support.consume_frame_policy(policy)?, Ok);
+        if let Some(retained) = center_parameter.evidence_policy() {
+            decided!(policy.consume_retained_policy(retained), Ok);
+        }
         if let BezierAlgebraicCuspSemicircleParameter2::Mapped(mapped) = &center_parameter
             && mapped.semicircle_carrier() != support
         {
@@ -393,8 +401,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = center {
             let (map, contact) = point.map_contact();
             map.validate_policy(policy)?;
+            decided!(point.consume_policy(policy), Ok);
             let support = &map.data.semicircle;
-            if support.exact_center(&CurveContext::STRICT)?.as_ref() == Some(support_center)
+            if decided!(support.exact_center(policy)?, Ok).as_ref() == Some(support_center)
                 && compare_reals(
                     &(support.radial_distance() * support.radial_distance()),
                     &(&normal_denominator * &normal_denominator),
@@ -741,6 +750,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         BezierAlgebraicCuspSemicircleSimilarityCache2::default().semicircle(self, transform)
     }
 
+    /// Return the positive denominator and signed normal and quarter-turn
+    /// numerators for the closed unit chart. Include the center offset in
+    /// the normal numerator. Reversing traversal negates the turn term.
     pub(super) fn represented_frame_scales(
         &self,
         parameter: &Real,
@@ -806,106 +818,95 @@ impl BezierAlgebraicCuspSemicircle2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurvePoint2>> {
-        let (denominator, normal_scale, tangent_scale) =
-            decided!(self.represented_frame_scales(parameter, policy)?, Ok);
-        if let Some(frame) = self.data.frame.rational() {
-            return Ok(Classification::Decided(CurvePoint2::from(
-                frame.point_image_from_frame_scales(
-                    &denominator,
-                    &normal_scale,
-                    &tangent_scale,
-                    policy,
-                )?,
-            )));
-        }
-        if let Some(frame) = self.data.frame.selected_radial() {
-            if !policy.accepts_retained_policy(frame.policy) {
-                return Err(CurveError::Topology(
-                    "a selected radial circle crossed predicate policies".into(),
-                ));
-            }
-            let common_denominator = &denominator * &frame.normal_denominator;
-            match real_sign(&common_denominator, &CurveContext::STRICT) {
-                Some(RealSign::Positive | RealSign::Negative) => {}
-                Some(RealSign::Zero) => {
-                    return Err(CurveError::Topology(
-                        "a selected radial point had a zero frame denominator".into(),
-                    ));
-                }
-                None => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                }
-            }
-            let radial_scale = Real::one() + (&normal_scale / &common_denominator)?;
-            let perpendicular_scale = (&tangent_scale / common_denominator)?;
-            return Ok(Classification::Decided(CurvePoint2::from(
-                BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source_with_rotation(
-                    frame.center_parameter.clone(),
-                    frame.center_parameter.retained_point_evidence().cloned(),
-                    radial_scale,
-                    perpendicular_scale,
-                ),
-            )));
-        }
-        if let Some(frame) = self.data.frame.chord_normal() {
-            if !policy.accepts_retained_policy(frame.policy) {
-                return Err(CurveError::Topology(
-                    "a chord-normal selected circle crossed predicate policies".into(),
-                ));
-            }
-            let normal_distance = (&normal_scale / &denominator)?;
-            // The circle chart rotates the left normal counterclockwise,
-            // which is the negative unit tangent of the anchor chord.
-            let tangent_distance = -(&tangent_scale / denominator)?;
-            let point = frame.anchor.normal_displaced_point_evidence(
-                frame.center.clone(),
-                normal_distance,
-                policy,
-            )?;
-            return Ok(Classification::Decided(
-                frame
-                    .anchor
-                    .tangent_displaced_point_evidence(point, tangent_distance, policy)?,
-            ));
-        }
-        let frame = self
-            .data
-            .frame
-            .parallel_normal()
-            .expect("every non-rational selected-circle frame is parallel-normal");
-        if !policy.accepts_retained_policy(frame.policy) {
-            return Err(CurveError::Topology(
-                "a parallel-normal selected circle crossed predicate policies".into(),
-            ));
-        }
-        let normal_distance = (&normal_scale / &denominator)?;
-        // The selected-circle chart uses rotate90(N), which is the negative
-        // source unit tangent for the source left normal N.  The analytic
-        // point carrier stores displacement along the positive source tangent.
-        let tangent_distance = -(&tangent_scale / denominator)?;
-        if let Some(center_parameter) = frame.center_parameter.scalar() {
-            let parallel = frame.center_support.with_distance(normal_distance.clone());
-            if let Classification::Decided(point) =
-                parallel.point_at_with_policy(center_parameter, policy)?
-            {
-                let tangent = decided!(parallel.source_tangent_at(center_parameter, policy)?, Ok);
-                let speed = (&tangent.0 * &tangent.0 + &tangent.1 * &tangent.1).sqrt()?;
-                let tangent_x = (&tangent.0 * &tangent_distance / &speed)?;
-                let tangent_y = (tangent.1 * &tangent_distance / speed)?;
+        crate::policy::classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            let (denominator, normal_scale, tangent_scale) =
+                decided!(self.represented_frame_scales(parameter, policy)?, Ok);
+            if let Some(frame) = self.data.frame.rational() {
                 return Ok(Classification::Decided(CurvePoint2::from(
-                    point.translated(tangent_x, tangent_y),
+                    frame.point_image_from_frame_scales(
+                        &denominator,
+                        &normal_scale,
+                        &tangent_scale,
+                        policy,
+                    )?,
                 )));
             }
-        }
-        Ok(Classification::Decided(CurvePoint2::from(
-            BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-                frame.center_support.with_distance(normal_distance),
-                &frame.center_parameter,
-                tangent_distance,
-                policy,
-            )
-            .expect("a parallel-normal frame owns a scalar parameter"),
-        )))
+            if let Some(frame) = self.data.frame.selected_radial() {
+                let common_denominator = &denominator * &frame.normal_denominator;
+                match real_sign(&common_denominator, &CurveContext::STRICT) {
+                    Some(RealSign::Positive | RealSign::Negative) => {}
+                    Some(RealSign::Zero) => {
+                        return Err(CurveError::Topology(
+                            "a selected radial point had a zero frame denominator".into(),
+                        ));
+                    }
+                    None => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+                    }
+                }
+                let radial_scale = Real::one() + (&normal_scale / &common_denominator)?;
+                let perpendicular_scale = (&tangent_scale / common_denominator)?;
+                return Ok(Classification::Decided(CurvePoint2::from(
+                    BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source_with_rotation(
+                        frame.center_parameter.clone(),
+                        frame.center_parameter.retained_point_evidence().cloned(),
+                        radial_scale,
+                        perpendicular_scale,
+                    ),
+                )));
+            }
+            if let Some(frame) = self.data.frame.chord_normal() {
+                let normal_distance = (&normal_scale / &denominator)?;
+                // The circle chart rotates the left normal counterclockwise,
+                // which is the negative unit tangent of the anchor chord.
+                let tangent_distance = -(&tangent_scale / denominator)?;
+                let point = frame.anchor.normal_displaced_point_evidence(
+                    frame.center.clone(),
+                    normal_distance,
+                    policy,
+                )?;
+                return Ok(Classification::Decided(
+                    frame.anchor.tangent_displaced_point_evidence(
+                        point,
+                        tangent_distance,
+                        policy,
+                    )?,
+                ));
+            }
+            let frame = self
+                .data
+                .frame
+                .parallel_normal()
+                .expect("every non-rational selected-circle frame is parallel-normal");
+            let normal_distance = (&normal_scale / &denominator)?;
+            // The selected-circle chart uses rotate90(N), which is the negative
+            // source unit tangent for the source left normal N.  The analytic
+            // point carrier stores displacement along the positive source tangent.
+            let tangent_distance = -(&tangent_scale / denominator)?;
+            if let Some(center_parameter) = frame.center_parameter.scalar() {
+                let parallel = frame.center_support.with_distance(normal_distance.clone());
+                if let Some(point) = decided!(
+                    crate::policy::optional_predicate(
+                        parallel.point_at_with_policy(center_parameter, policy)?
+                    ),
+                    Ok
+                ) {
+                    let tangent =
+                        decided!(parallel.source_tangent_at(center_parameter, policy)?, Ok);
+                    let speed = (&tangent.0 * &tangent.0 + &tangent.1 * &tangent.1).sqrt()?;
+                    let tangent_x = (&tangent.0 * &tangent_distance / &speed)?;
+                    let tangent_y = (tangent.1 * &tangent_distance / speed)?;
+                    return Ok(Classification::Decided(CurvePoint2::from(
+                        point.translated(tangent_x, tangent_y),
+                    )));
+                }
+            }
+            Ok(Classification::Decided(CurvePoint2::from(decided!(
+                frame.displaced_point(Some(normal_distance), tangent_distance, policy)?,
+                Ok
+            ))))
+        })
     }
 
     /// Evaluates the exact traversal tangent at a represented parameter.
@@ -944,6 +945,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Keep the selected frame at chart parameter zero, including any
+    /// dependencies needed to reconstruct the initial radial.
     pub(crate) fn start_point_evidence(
         &self,
         policy: &CurveContext,
@@ -951,157 +954,13 @@ impl BezierAlgebraicCuspSemicircle2 {
         self.point_evidence_at(&Real::zero(), policy)
     }
 
+    /// Evaluate chart parameter one, opposite the initial radial, without
+    /// requiring standalone scalar coordinates for the endpoint.
     pub(crate) fn end_point_evidence(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurvePoint2>> {
         self.point_evidence_at(&Real::one(), policy)
-    }
-
-    pub(crate) fn center_point_evidence(
-        &self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<CurvePoint2>> {
-        if self.data.frame.rational().is_some() {
-            return Ok(Classification::Decided(CurvePoint2::from(
-                self.center_point_image(policy)?,
-            )));
-        }
-        if let Some(frame) = self.data.frame.selected_radial() {
-            if !policy.accepts_retained_policy(frame.policy) {
-                return Err(CurveError::Topology(
-                    "a selected radial circle crossed predicate policies".into(),
-                ));
-            }
-            return Ok(Classification::Decided(CurvePoint2::from(
-                BezierAlgebraicCuspChordDerivedPoint2::from_mapped_source(
-                    frame.center_parameter.clone(),
-                    frame.center_parameter.retained_point_evidence().cloned(),
-                    Real::one(),
-                ),
-            )));
-        }
-        if let Some(frame) = self.data.frame.chord_normal() {
-            if !policy.accepts_retained_policy(frame.policy) {
-                return Err(CurveError::Topology(
-                    "a chord-normal selected circle crossed predicate policies".into(),
-                ));
-            }
-            return Ok(Classification::Decided(frame.center.clone()));
-        }
-        let frame = self
-            .data
-            .frame
-            .parallel_normal()
-            .expect("every non-rational selected-circle frame is parallel-normal");
-        if !policy.accepts_retained_policy(frame.policy) {
-            return Err(CurveError::Topology(
-                "a parallel-normal selected circle crossed predicate policies".into(),
-            ));
-        }
-        Ok(Classification::Decided(CurvePoint2::from(
-            BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-                frame.center_support.clone(),
-                &frame.center_parameter,
-                Real::zero(),
-                policy,
-            )
-            .expect("a parallel-normal frame owns a scalar parameter"),
-        )))
-    }
-
-    /// Returns the center when both coordinates can be materialized as exact
-    /// [`Real`] values. The coordinates need not have rational normal forms.
-    pub(crate) fn exact_center(&self, policy: &CurveContext) -> CurveResult<Option<Point2>> {
-        if let Some(frame) = self.data.frame.parallel_normal() {
-            if !policy.accepts_retained_policy(frame.policy) {
-                return Err(CurveError::Topology(
-                    "a parallel-normal center crossed predicate policies".into(),
-                ));
-            }
-            return match frame.center_parameter.as_bezier_parameter() {
-                Some(BezierParameter2::Exact(parameter)) => Ok(
-                    match policy.strict_predicate_pass(|| {
-                        frame.center_support.point_at_with_policy(parameter, policy)
-                    })? {
-                        Classification::Decided(center) => Some(center),
-                        Classification::Uncertain(_) => None,
-                    },
-                ),
-                Some(BezierParameter2::Algebraic(parameter)) => {
-                    let curve = match policy.strict_predicate_pass(|| {
-                        frame
-                            .center_support
-                            .exact_rational_parallel_component(policy)
-                    })? {
-                        Classification::Decided(Some(curve)) => curve,
-                        Classification::Decided(None) | Classification::Uncertain(_) => {
-                            return Ok(None);
-                        }
-                    };
-                    Ok(RationalBezierAlgebraicPointImage2::from_parametric_source(
-                        curve,
-                        parameter.clone(),
-                        policy,
-                    )
-                    .exact_point(&CurveContext::STRICT))
-                }
-                None => Ok(None),
-            };
-        }
-        if let Some(frame) = self.data.frame.selected_radial() {
-            if !policy.accepts_retained_policy(frame.policy) {
-                return Err(CurveError::Topology(
-                    "a selected radial center crossed predicate policies".into(),
-                ));
-            }
-            if let BezierAlgebraicCuspSemicircleMappedParameterData2::Pair {
-                map,
-                contact,
-                first,
-            } = frame.center_parameter.as_ref()
-                && let Classification::Decided([x, y]) = map
-                    .represented_selected_radial_derived_point(
-                        contact,
-                        *first,
-                        &Real::one(),
-                        &Real::zero(),
-                        &Real::zero(),
-                        &Real::zero(),
-                        policy,
-                    )?
-                && let (Some(x), Some(y)) = (x.exact_point_witness(), y.exact_point_witness())
-            {
-                return Ok(Some(Point2::new(x.clone(), y.clone())));
-            }
-        }
-        Ok(match self.center_point_evidence(policy)? {
-            Classification::Decided(CurvePoint2(CurvePointData2::Exact(center))) => Some(center),
-            Classification::Decided(CurvePoint2(CurvePointData2::Algebraic(center))) => {
-                center.exact_point(&CurveContext::STRICT)
-            }
-            Classification::Decided(center) => {
-                // The imported point may already have scalar witnesses even
-                // though its public carrier deliberately retains its source
-                // and parameter. Reuse that view before rebuilding separate
-                // coordinate roots for the circle's elimination system.
-                match policy.bounded_exact_predicate_pass(|| {
-                    recursive_projective_point_source(&center, policy)
-                })? {
-                    Classification::Decided(Some(
-                        BezierRecursiveProjectivePointSource2::Recursive(point),
-                    )) => point.exact_point_with_retained_witnesses(),
-                    Classification::Decided(Some(
-                        BezierRecursiveProjectivePointSource2::Exact(point),
-                    )) => Some(point),
-                    Classification::Decided(Some(
-                        BezierRecursiveProjectivePointSource2::Algebraic(point),
-                    )) => point.exact_point(&CurveContext::STRICT),
-                    Classification::Decided(None) | Classification::Uncertain(_) => None,
-                }
-            }
-            Classification::Uncertain(_) => None,
-        })
     }
 
     /// Retains a caller-certified tangent contact on a general selected-frame
@@ -1612,15 +1471,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "a selected chord/parallel-normal interior contact had parallel tangents".into(),
             ));
         }
-        let center = CurvePoint2::from(
-            BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-                frame.center_support.clone(),
-                &frame.center_parameter,
-                Real::zero(),
-                policy,
-            )
-            .expect("a parallel-normal frame owns a scalar parameter"),
-        );
+        let center = CurvePoint2::from(decided!(
+            frame.displaced_point(None, Real::zero(), policy)?,
+            Ok
+        ));
         let contact_radial_distance = decided!(
             chord.certified_normal_displacement_distance(
                 &center,
@@ -1898,6 +1752,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
     }
 
+    /// On a rational frame add the signed radius to the center offset
+    /// in the shared root field to obtain the parameter-zero image.
     pub(crate) fn start_point_image(
         &self,
         policy: &CurveContext,
@@ -1908,6 +1764,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             .point_image_at_parallel_distance(&distance, policy)
     }
 
+    /// On a rational frame subtract the signed radius from the center
+    /// offset to obtain the antipodal image at parameter one.
     pub(crate) fn end_point_image(
         &self,
         policy: &CurveContext,
@@ -1918,6 +1776,8 @@ impl BezierAlgebraicCuspSemicircle2 {
             .point_image_at_parallel_distance(&distance, policy)
     }
 
+    /// Return the rational frame’s selected center, reusing its direct
+    /// image when present. Other frame families need `center_point_evidence`.
     pub(crate) fn center_point_image(
         &self,
         policy: &CurveContext,
@@ -1928,123 +1788,6 @@ impl BezierAlgebraicCuspSemicircle2 {
         self.data
             .frame
             .point_image_at_parallel_distance(&self.center_parallel_distance(), policy)
-    }
-
-    /// Certifies whether retained rational-circle metadata describes this
-    /// complete supporting circle.  Coordinate comparisons stay in the cusp
-    /// root's local field, so a structurally retained circle does not need to
-    /// pass through the more expensive identically-zero resultant path.
-    pub(super) fn has_same_supporting_circle(
-        &self,
-        center: &Point2,
-        radius_squared: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<bool>> {
-        let center_image = self.center_point_image(policy)?;
-        let mut uncertainty = None;
-        for (use_x, coordinate) in [(true, center.x()), (false, center.y())] {
-            let order = center_image.coordinate_order_to_real(use_x, coordinate, policy)?;
-            match order {
-                Classification::Decided(std::cmp::Ordering::Equal) => {}
-                Classification::Decided(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
-                    return Ok(Classification::Decided(false));
-                }
-                Classification::Uncertain(reason) => {
-                    uncertainty.get_or_insert(reason);
-                }
-            }
-        }
-        let radius_difference = self.radial_distance() * self.radial_distance() - radius_squared;
-        let radius_sign = real_sign(&radius_difference, policy);
-        match radius_sign {
-            Some(RealSign::Zero) => {}
-            Some(RealSign::Positive | RealSign::Negative) => {
-                return Ok(Classification::Decided(false));
-            }
-            None => {
-                uncertainty.get_or_insert(UncertaintyReason::RealSign);
-            }
-        }
-        Ok(uncertainty.map_or(Classification::Decided(true), Classification::Uncertain))
-    }
-
-    /// Certifies retained circular-conic metadata against an arbitrary-depth
-    /// selected-radial frame without materializing Cartesian coordinates.
-    /// This is a structural fast path only: a non-match or an unproved
-    /// equality rejoins the complete recursive incidence projection.
-    pub(super) fn recursive_selected_radial_has_same_supporting_circle(
-        &self,
-        center: &Point2,
-        radius_squared: &Real,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<bool>> {
-        if let Some(retained_center) = self.exact_center(policy)? {
-            for (actual, expected) in [
-                (retained_center.x(), center.x()),
-                (retained_center.y(), center.y()),
-            ] {
-                match compare_reals(actual, expected, &CurveContext::STRICT) {
-                    Some(std::cmp::Ordering::Equal) => {}
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
-                        return Ok(Classification::Decided(false));
-                    }
-                    None => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                    }
-                }
-            }
-        } else {
-            let frame = match self.recursive_circle_frame_authority(policy)? {
-                Classification::Decided(Some(frame)) => frame,
-                Classification::Decided(None) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-            };
-            for (coordinate, expected) in
-                [(&frame.center.x, center.x()), (&frame.center.y, center.y())]
-            {
-                let difference = coordinate
-                    .subtract(&frame.center.denominator.scale(expected).ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive supporting-circle center exceeded its field budget".into(),
-                        )
-                    })?)
-                    .ok_or_else(|| {
-                        CurveError::Topology(
-                            "a recursive supporting-circle center crossed retained fields".into(),
-                        )
-                    })?;
-                if difference.is_structurally_zero() {
-                    continue;
-                }
-                match policy.strict_predicate_pass(|| difference.sign(policy))? {
-                    Classification::Decided(RealSign::Zero) => {}
-                    Classification::Decided(RealSign::Positive | RealSign::Negative) => {
-                        return Ok(Classification::Decided(false));
-                    }
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
-            }
-        }
-        let retained_radius_squared = self.radial_distance() * self.radial_distance();
-        Ok(
-            match compare_reals(
-                &retained_radius_squared,
-                radius_squared,
-                &CurveContext::STRICT,
-            ) {
-                Some(std::cmp::Ordering::Equal) => Classification::Decided(true),
-                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {
-                    Classification::Decided(false)
-                }
-                None => Classification::Uncertain(UncertaintyReason::RealSign),
-            },
-        )
     }
 
     /// Proves that this supporting circle cannot meet one retained exact
@@ -3702,10 +3445,17 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                             Classification::Decided(None) => Classification::Decided(None),
                             Classification::Uncertain(reason) => Classification::Uncertain(reason),
                         };
-                        let candidates = match direct_candidates {
+                        let candidates = match crate::policy::optional_specialization(
+                            direct_candidates,
+                        ) {
                             decided @ Classification::Decided(Some(_)) => decided,
-                            Classification::Decided(None) | Classification::Uncertain(_) => {
-                                if let Some(source) = data.mapped_point_source(policy)? {
+                            Classification::Uncertain(reason) => {
+                                return Ok(Classification::Uncertain(reason));
+                            }
+                            Classification::Decided(None) => {
+                                if let Some(source) =
+                                    decided!(data.mapped_point_source(policy)?, Ok)
+                                {
                                     let tangent_candidates = if let Some(point) =
                                         source.algebraic_point_image(policy)?
                                     {
@@ -3732,10 +3482,13 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                                             }
                                         }
                                     };
-                                    match tangent_candidates {
+                                    match crate::policy::optional_specialization(tangent_candidates)
+                                    {
                                         decided @ Classification::Decided(Some(_)) => decided,
-                                        Classification::Decided(None)
-                                        | Classification::Uncertain(_) => source
+                                        Classification::Uncertain(reason) => {
+                                            return Ok(Classification::Uncertain(reason));
+                                        }
+                                        Classification::Decided(None) => source
                                             .point_parameter_candidates_on_target(
                                                 &self.parameter_map,
                                                 &self.mapped_other_range()?,
@@ -3779,7 +3532,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
                 }
             }
 
-            if let Some(source) = data.mapped_point_source(policy)?
+            if let Some(source) = decided!(data.mapped_point_source(policy)?, Ok)
                 && let Classification::Decided(Some(candidates)) = source
                     .point_parameter_candidates_on_target(
                         &self.parameter_map,
@@ -6921,6 +6674,9 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
         Ok(result)
     }
 
+    /// Invert the selected overlap on its finite target interval. Check
+    /// endpoint and shared-map identity before recovering a unique cut
+    /// from point or tangent evidence. A refused query stops inversion.
     pub(super) fn solve_other_parameter_for_cusp(
         &self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
@@ -6976,10 +6732,14 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
                         Classification::Decided(None) => Classification::Decided(None),
                         Classification::Uncertain(reason) => Classification::Uncertain(reason),
                     };
-                    let candidates = match direct_candidates {
+                    let candidates = match crate::policy::optional_specialization(direct_candidates)
+                    {
                         decided @ Classification::Decided(Some(_)) => decided,
-                        Classification::Decided(None) | Classification::Uncertain(_) => {
-                            if let Some(source) = data.mapped_point_source(policy)? {
+                        Classification::Uncertain(reason) => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                        Classification::Decided(None) => {
+                            if let Some(source) = decided!(data.mapped_point_source(policy)?, Ok) {
                                 source.point_parameter_candidates(
                                     &self.map.data.curve.parallel_left(Real::zero())?,
                                     &self.parameter_ranges().1,
@@ -7011,7 +6771,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
             }
         }
         if let BezierAlgebraicCuspSemicircleParameter2::Mapped(data) = parameter
-            && let Some(source) = data.mapped_point_source(policy)?
+            && let Some(source) = decided!(data.mapped_point_source(policy)?, Ok)
             && let Classification::Decided(Some(candidates)) = source.point_parameter_candidates(
                 &self.map.data.curve.parallel_left(Real::zero())?,
                 &self.parameter_ranges().1,
