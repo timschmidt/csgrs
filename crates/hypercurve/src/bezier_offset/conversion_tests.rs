@@ -7590,12 +7590,11 @@ fn chord_order_refusal_precedes_coordinate_proofs() {
     }
 }
 
-/// Bounds from an expired preview authority cannot supply terminal equality.
-/// Both coordinate queries must decline without weakening the receipt.
-#[test]
-fn coordinate_refinement_requires_valid_terminal_bounds() {
+/// Retain the start (0,1) of a displaced chord after its edge-preview
+/// policy has expired. Ordinary contexts cannot reuse that authority.
+fn expired_preview_displacement() -> CurvePoint2 {
     let preview = crate::CurvePreviewOptions::try_approximate_512(1.0e-6, 1.0e-6).unwrap();
-    let escaped = preview.evaluate(|| {
+    preview.evaluate(|| {
         let policy = &crate::policy::principal_context();
         let Classification::Decided(chord) = BezierAlgebraicChord2::try_new(
             CurvePoint2::from(pt!(0, 0)),
@@ -7610,7 +7609,81 @@ fn coordinate_refinement_requires_valid_terminal_bounds() {
             .unwrap()
             .start()
             .clone()
-    });
+    })
+}
+
+/// One point belongs to an expired edge preview. Its absent
+/// terminal enclosure cannot establish equality with another point.
+#[test]
+fn retained_equality_requires_valid_terminal_bounds() {
+    let escaped = expired_preview_displacement();
+    let query = CurvePoint2::from(pt!(7, 8));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (left, right) in [(&escaped, &query), (&query, &escaped), (&escaped, &escaped)] {
+            let outcome = crate::policy::resolve_certified_value(&policy, |policy| {
+                retained_point_evidence_equality_by_refinement(left, right, policy)
+            });
+            assert!(
+                matches!(outcome.value, Classification::Uncertain(_)),
+                "{policy:?} {:?}",
+                outcome.value
+            );
+            assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
+        }
+    }
+}
+
+/// A reached limit precedes storage identity and both-axis separation.
+/// Retry the same exact operands outside the denied work scope.
+#[test]
+fn retained_equality_requires_work() {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+    let first = CurvePoint2::from(pt!(0, 1));
+    let second = CurvePoint2::from(pt!(7, 8));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (right, expected) in [(&second, false), (&first, true)] {
+            let equal = || retained_point_evidence_equality_by_refinement(&first, right, &policy);
+            let denied = with_budget(WorkBudget::ZERO, || {
+                consume(WorkKind::RootRefinement, 1).unwrap_err();
+                assert_eq!(
+                    equal(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(equal(), Classification::Decided(expected));
+        }
+    }
+}
+
+/// At 2t² = 1 the x coordinate of (2t,1) is √2. A small translation
+/// along the line leaves coarse boxes overlapping but eventually separates
+/// them. The untranslated point keeps a nonsingleton box at finite depth.
+#[test]
+fn retained_equality_distinguishes_overlap_from_separation() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
+        let point = BezierAnalyticParallelPoint2::new(
+            source.parallel_left(Real::one()).unwrap(),
+            algebraic_parameter(vec![Real::from(-1), Real::zero(), Real::from(2)]),
+            &policy,
+        );
+        let shift = Real::from(2).powi_i64(-100).unwrap();
+        let shifted = CurvePoint2::from(point.translated(&shift, &Real::zero(), &policy).unwrap());
+        let point = CurvePoint2::from(point);
+        let compare =
+            |other, steps| retained_point_equality_from_bounds(&point, other, steps, &policy);
+        assert_eq!(compare(&shifted, 0), Classification::Decided(None));
+        assert_eq!(compare(&shifted, 512), Classification::Decided(Some(false)));
+        assert_eq!(compare(&point, 512), Classification::Decided(None));
+    }
+}
+
+/// Bounds from an expired preview authority cannot supply terminal equality.
+/// Both coordinate queries must decline without weakening the receipt.
+#[test]
+fn coordinate_refinement_requires_valid_terminal_bounds() {
+    let escaped = expired_preview_displacement();
     let query = CurvePoint2::from(pt!(0, 1));
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         for axis in [Axis2::X, Axis2::Y] {

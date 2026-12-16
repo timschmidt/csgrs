@@ -48746,6 +48746,79 @@ Local evidence branch `rustdoc-circle-centers-20261216` at
 It includes the patches, test and inventory results, cost
 samples, traces and reproduction instructions.
 
+## Hypercurve retained point equality and terminal bounds (16 December 2026)
+
+On `4b3efafd528daaa860c5592decfcb358344c1394` the internal equality
+fallback accepted the expired edge-preview point (0,1) as equal to
+(7,8) under APPROXIMATE_512. It counted an attempted 512-step request
+even when a point had no usable enclosure. After a denied refinement
+it also returned a definite inequality for two separated exact points.
+Both tests failed on that revision. These are internal kernel witnesses.
+The public point API performs additional image checks.
+
+Reviewed the three equality functions in
+`crates/hypercurve/src/bezier_offset.rs` against P4, P6, P8–P10,
+P14–P16 and P19. A shared point must pass work and image admission
+before identity can answer. Keep the bounded-pass decline, early
+boxes, circle proof, represented coordinates and deeper refinement
+in order. Preserve work refusal and classified resource failures
+through optional probes. Missing boxes or unresolved overlap give
+no terminal certificate. Only valid overlapping boxes at the final
+depth can authorize the qualified tie. Disjoint boxes and equal
+singleton boxes can still settle the predicate earlier.
+
+In `crates/hypercurve/src/bezier_offset/conversion_tests.rs` the
+existing axis test and new equality test share the displaced preview
+fixture. Check the expired image in both orders and against itself,
+with no approximate decision consumed. Test denied work and clean
+retry on shared and distinct inputs. A third regression compares
+(√2,1) on the unit left parallel of (2t,0) with its translate by
+(2⁻¹⁰⁰,0). Initial overlap leaves equality open. Refining to 512
+steps separates the translate while the original point's own box
+still has positive width.
+
+Checked all four reviewed declarations in test-configured private
+JSON, three production functions in private HTML and four expanded
+test descriptions under both configurations. Whole-file declaration
+coverage remains partial at 836/1,686 and 27/88 respectively.
+Hypercurve's expanded library tests have 1,023/2,193 default and
+1,088/2,258 all-feature descriptions, leaving 1,170 gaps in each.
+
+A separate inventory grouped named declarations by compiler span
+across the 259 tracked Rust paths in `crates/hypercurve/src`.
+The counts below exclude re-exports, trait implementation members
+and expanded test descriptions. Configuration controls which files
+contribute declarations.
+
+| Private Rustdoc build | Files represented | Files with gaps | Documented declarations | Missing |
+| --- | ---: | ---: | ---: | ---: |
+| Default library | 184 | 38 | 9,241 / 12,142 | 2,901 |
+| All-feature library | 200 | 38 | 9,866 / 12,768 | 2,902 |
+| Default with test configuration | 237 | 44 | 9,755 / 12,975 | 3,220 |
+| All features with test configuration | 259 | 44 | 10,425 / 13,646 | 3,221 |
+
+The all-feature library gaps have crate (390), restricted (1,905)
+or default (607) visibility in Rustdoc JSON. All 293 named re-exports
+without attached prose in that library build point to documented
+items. Neither a span nor a documented target establishes the accuracy
+of the rendered API. The archive lists file counts and absent paths
+for each build.
+
+Passed 54 default and 79 all-feature
+unit tests. The all-feature unit build used optimized dependencies
+and opt-level zero for Hypercurve. Another 272 release
+tests in 20 integration targets covered point identity, parallel and
+chord incidence, circle predicates, selected images, SVG replay,
+region consumers and work budgets. Hypercurve formatting, all-feature
+library and test Clippy and private all-feature Rustdoc passed, with
+warnings denied for Clippy and Rustdoc. Full workflow checks were
+waived. No performance or universal completion claim follows.
+
+Local evidence branch `rustdoc-point-equality-20261216` at
+`57204b753a20d52b55ae7c55661787af8c8a38bb` retains `docs/evidence/2026-12-16-point-equality`
+(19 files, 99,260 bytes, digest `c8caf27e209a00b0199bfa64b7703af355a34ad027aa2ed4bf98409512bf093b`).
+It includes the patches, test logs, inventories and replay steps.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -13105,88 +13105,127 @@ impl BezierParallelAlgebraicRay2 {
     }
 }
 
+/// Try conservative boxes before promoting a retained point into two
+/// independent algebraic coordinates. A bounded pass may decline this
+/// comparison. Only a pair of valid, overlapping final boxes can supply
+/// a qualified tie after the exact comparisons have declined.
 fn retained_point_evidence_equality_by_refinement(
     first: &CurvePoint2,
     second: &CurvePoint2,
     policy: &CurveContext,
 ) -> Classification<bool> {
-    if first.shares_storage(second) {
-        return Classification::Decided(true);
-    }
-    if policy.has_bounded_exact_predicate_budget() {
-        // Even a zero-step general envelope can require constructing a
-        // recursive composite point. Bounded callers already own their
-        // representation-local boxes and may safely decline to the complete
-        // equality authority instead of importing that coordinate tower.
-        return Classification::Uncertain(UncertaintyReason::Predicate);
-    }
-    let bounds_equality = |refinement_steps| {
-        let (Classification::Decided(first), Classification::Decided(second)) = (
-            algebraic_chord_endpoint_bounds_refined(first, refinement_steps, policy),
-            algebraic_chord_endpoint_bounds_refined(second, refinement_steps, policy),
-        ) else {
-            return None;
+    use crate::policy::{classify_with_work, optional_predicate};
+    classify_with_work(|| {
+        if first.shares_storage(second) {
+            for point in [first, second] {
+                match point.validate_image(policy) {
+                    Ok(valid) => decided!(valid),
+                    Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                        return Classification::Uncertain(reason);
+                    }
+                    Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
+                }
+            }
+            return Classification::Decided(true);
+        }
+        if policy.has_bounded_exact_predicate_budget() {
+            // Even the initial box can require a recursive field import.
+            return Classification::Uncertain(UncertaintyReason::Predicate);
+        }
+        let bounds = |steps| {
+            optional_predicate(retained_point_equality_from_bounds(
+                first, second, steps, policy,
+            ))
         };
-        if first.overlaps_with_policy(&second, policy) == Classification::Decided(false) {
-            return Some(false);
+        for steps in [0, 2, 4, 8] {
+            if let Some(Some(equal)) = decided!(bounds(steps)) {
+                return Classification::Decided(equal);
+            }
         }
-        let first_is_point = compare_reals(first.min().x(), first.max().x(), &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Equal)
-            && compare_reals(first.min().y(), first.max().y(), &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal);
-        let second_is_point =
-            compare_reals(second.min().x(), second.max().x(), &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal)
-                && compare_reals(second.min().y(), second.max().y(), &CurveContext::STRICT)
-                    == Some(std::cmp::Ordering::Equal);
-        if first_is_point
-            && second_is_point
-            && compare_reals(first.min().x(), second.min().x(), &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal)
-            && compare_reals(first.min().y(), second.min().y(), &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal)
+        let source_and_point = match (&first.0, &second.0) {
+            (CurvePointData2::AnalyticParallel(source), CurvePointData2::Exact(point))
+            | (CurvePointData2::Exact(point), CurvePointData2::AnalyticParallel(source)) => {
+                Some((source, point))
+            }
+            _ => None,
+        };
+
+        if let Some((source, point)) = source_and_point
+            && let Some(Some(equal)) = decided!(optional_coordinate_proof(
+                source
+                    .rational_circle_source_point_equality(point, &policy.strict_counterpart())
+                    .map(Classification::Decided)
+            ))
         {
-            return Some(true);
-        }
-        None
-    };
-    for refinement_steps in [0, 2, 4, 8] {
-        if let Some(equal) = bounds_equality(refinement_steps) {
             return Classification::Decided(equal);
         }
-    }
-    let source_and_point = match (&first.0, &second.0) {
-        (CurvePointData2::AnalyticParallel(source), CurvePointData2::Exact(point))
-        | (CurvePointData2::Exact(point), CurvePointData2::AnalyticParallel(source)) => {
-            Some((source, point))
-        }
-        _ => None,
-    };
-    if let Some((source, point)) = source_and_point
-        && let Ok(Some(equal)) =
-            source.rational_circle_source_point_equality(point, &policy.strict_counterpart())
-    {
-        return Classification::Decided(equal);
-    }
-    // Equality boxes never separate. Before growing their rational endpoints
-    // through hundreds of bisections, compare the exact represented
-    // coordinates already owned by both carriers. Unsupported coordinate
-    // forms retain the bounded interval fallback below.
-    if let Some(equal) =
-        policy.strict_predicate_pass(|| represented_point_evidence_equality(first, second, policy))
-    {
-        return Classification::Decided(equal);
-    }
-    let mut terminal_refined = false;
-    for refinement_steps in [16, 32, 64, 128, 256, 512] {
-        terminal_refined |= refinement_steps == 512;
-        if let Some(equal) = bounds_equality(refinement_steps) {
+        // Equal points never separate. Try the represented coordinates
+        // before spending hundreds of steps growing rational endpoints.
+        if let Some(equal) = decided!(
+            policy.strict_predicate_pass(|| represented_point_evidence_equality(
+                first, second, policy
+            ))
+        ) {
             return Classification::Decided(equal);
         }
+        for steps in [16, 32, 64, 128, 256, 512] {
+            match decided!(bounds(steps)) {
+                Some(Some(equal)) => return Classification::Decided(equal),
+                Some(None) if steps == 512 && policy.permits_approximate_512() => {
+                    policy.observe_approximate_512();
+                    return Classification::Decided(true);
+                }
+                _ => {}
+            }
+        }
+        Classification::Uncertain(UncertaintyReason::Predicate)
+    })
+}
+
+/// Separate disjoint boxes and recognize two equal singleton boxes.
+/// A decided `None` certifies overlap only. An unavailable enclosure
+/// or unresolved overlap carries no evidence of contact.
+fn retained_point_equality_from_bounds(
+    first: &CurvePoint2,
+    second: &CurvePoint2,
+    steps: usize,
+    policy: &CurveContext,
+) -> Classification<Option<bool>> {
+    use crate::policy::{decided_after_work, optional_predicate};
+    let first = decided!(optional_predicate(algebraic_chord_endpoint_bounds_refined(
+        first, steps, policy
+    )));
+    let second = decided!(optional_predicate(algebraic_chord_endpoint_bounds_refined(
+        second, steps, policy
+    )));
+    let (Some(first), Some(second)) = (first, second) else {
+        return Classification::Uncertain(UncertaintyReason::Predicate);
+    };
+    let overlap = decided!(optional_predicate(
+        first.overlaps_with_policy(&second, policy)
+    ));
+    if overlap == Some(false) {
+        return Classification::Decided(Some(false));
     }
-    if terminal_refined && policy.permits_approximate_512() {
-        policy.observe_approximate_512();
-        Classification::Decided(true)
+    let first_is_point = compare_reals(first.min().x(), first.max().x(), &CurveContext::STRICT)
+        == Some(std::cmp::Ordering::Equal)
+        && compare_reals(first.min().y(), first.max().y(), &CurveContext::STRICT)
+            == Some(std::cmp::Ordering::Equal);
+    let second_is_point = compare_reals(second.min().x(), second.max().x(), &CurveContext::STRICT)
+        == Some(std::cmp::Ordering::Equal)
+        && compare_reals(second.min().y(), second.max().y(), &CurveContext::STRICT)
+            == Some(std::cmp::Ordering::Equal);
+    if first_is_point
+        && second_is_point
+        && compare_reals(first.min().x(), second.min().x(), &CurveContext::STRICT)
+            == Some(std::cmp::Ordering::Equal)
+        && compare_reals(first.min().y(), second.min().y(), &CurveContext::STRICT)
+            == Some(std::cmp::Ordering::Equal)
+    {
+        return decided_after_work(Some(true));
+    }
+    if overlap == Some(true) {
+        decided_after_work(None)
     } else {
         Classification::Uncertain(UncertaintyReason::Predicate)
     }
@@ -13205,23 +13244,29 @@ fn represented_point_evidence_equality(
     first: &CurvePoint2,
     second: &CurvePoint2,
     policy: &CurveContext,
-) -> Option<bool> {
-    let (Ok(Classification::Decided(first)), Ok(Classification::Decided(second))) = (
-        represented_point_evidence_coordinates(first, policy),
-        represented_point_evidence_coordinates(second, policy),
-    ) else {
-        return None;
+) -> Classification<Option<bool>> {
+    use crate::policy::decided_after_work;
+    let first = decided!(optional_coordinate_proof(
+        represented_point_evidence_coordinates(first, policy)
+    ));
+    let second = decided!(optional_coordinate_proof(
+        represented_point_evidence_coordinates(second, policy)
+    ));
+    let (Some(first), Some(second)) = (first, second) else {
+        return Classification::Decided(None);
     };
-    let x = crate::bezier_arrangement::represented_roots_equal(&first[0], &second[0], policy);
+    let x = decided!(decided_after_work(
+        crate::bezier_arrangement::represented_roots_equal(&first[0], &second[0], policy)
+    ));
     if x == Some(false) {
-        return Some(false);
+        return Classification::Decided(Some(false));
     }
     let y = crate::bezier_arrangement::represented_roots_equal(&first[1], &second[1], policy);
-    match (x, y) {
+    decided_after_work(match (x, y) {
         (Some(true), Some(true)) => Some(true),
         (_, Some(false)) => Some(false),
         _ => None,
-    }
+    })
 }
 
 pub(crate) fn algebraic_chord_point_linear_order_to_exact(
