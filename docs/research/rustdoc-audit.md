@@ -46968,6 +46968,74 @@ Local evidence branch `rustdoc-bezier-facts-20261216` at
 `e728c88d7b5b342ec8536847f9dea9cd95419185074a418b6554742092f96575`. It contains the patches, commands, inventories, test results,
 probes and [measurements](feature-tradeoffs.md#hypercurve-structural-facts-and-interpolation-16-december-2026).
 
+## Hypercurve polynomial arc length (16 December 2026)
+
+Reviewed `crates/hypercurve/src/bezier_metric.rs` in full at
+`99d321646` and after correction. Cross-checked the exported types,
+point interpolation and squared distance, structural scalar equality,
+ordered span construction, policy and work handling, and the shared
+subdivision calls in `crates/hypercurve/src/bezier_moment.rs`. Scope
+covers P6, P14, P16, P18–P20 and P35–P37 on polynomial quadratic and
+cubic length bounds, prefix and inverse queries.
+
+A closed inverse span needs a prefix no longer than the target at the
+left and one at least as long at the right. Continuity then supplies
+existence. A polygon upper bound alone cannot show reachability.
+The search now retains a sufficient midpoint enclosure when moving
+the right endpoint. Otherwise it checks the total lower bound before
+publishing. The zero target selects the start. Direct division requires
+the affine control law, including spacing. The receipt remains external.
+These are metric enclosures with no topology or uniqueness guarantee.
+See the [caller changes](../MIGRATIONS.md#hypercurve-polynomial-arc-length-2026-12-16).
+
+A checked power-of-two leaf count now controls recursion. Every
+subdivision node checks for refused work, as do the outer queries.
+Work checks do not charge polynomial splits to the root solver.
+Exponential work at representable depths, scalar expression growth,
+heap usage and elapsed time remain unbounded by this check. An
+individual scalar operation can delay cancellation. The caller selects
+both depths and can request cooperative cancellation.
+
+On the parent, four original tests passed and four new tests failed.
+Two returned inverse spans for unreachable distances on retraced
+curves. Two exposed completed results inside cancelled or denied
+scopes. A fifth isolated test at `usize::MAX` aborted with a stack
+overflow under a 12-second timeout with core dumps disabled. All five
+are permanent. Five further tests cover the shortened witness and
+subsequent split, nonlinear line speed, both directions of a cubic
+with speed `3(1+t²)`, provisional zero with strict retry, and invalid
+inputs on constant geometry.
+
+The separate sweep checked `x(t) = k t(1-t)` for `k = 4, 6`. Exact
+travel is `x` through one half and `k/2 - x` thereafter. For each policy,
+targets in eighths from −1/8 to one eighth beyond the total at four
+search depths and three metric depths yielded 404 certified spans,
+108 ordering blockers and 40 invalid targets. Every span enclosed a
+solution and its right witness enclosed the actual prefix. All blockers
+had metric depth zero. Refinement by one or two levels decided every
+case in this corpus.
+
+The all-feature private and hidden compiler inventory rose from
+28/46 to 43/43 documented non-derived declarations normally, 28/49 to
+46/46 in test mode and 0/4 to 14/14 expanded tests. Six derived
+members are separate. Shared query handling replaced the private
+per-family policy wrappers. Hypercurve still has gaps at 9,770/13,246
+normally, 10,243/14,143 in test mode and 935/2,209 expanded tests.
+
+All 14 module tests passed both with all features and without defaults.
+Also passed 65 related library tests, 134 tests in nine integration
+targets including dispatch tracing, nine doctests, workspace formatting
+and all-feature Hypercurve library and test Clippy. The first formatting
+attempt raced with removal of the temporary probe example. Reran it
+after removal. Built public and private all-feature docs with warnings
+denied and checked the rendered pages. Full workflows were waived.
+
+Local evidence branch `rustdoc-bezier-metric-20261216` at
+`31dfe83f4f5a83d4e6c64e9ec596fc7f3c979649` retains `docs/evidence/2026-12-16-bezier-metric`,
+37 files, 123,442 bytes, manifest digest
+`ffce8af93bbf9384da8088ac39fdb488d0aa5e653011588633ab718df38c7a1d`. It contains patches, commands, checks, inventories,
+the exact sweep and the [measurement and cancellation probes](feature-tradeoffs.md#hypercurve-polynomial-arc-length-16-december-2026).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

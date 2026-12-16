@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve polynomial arc length (2026-12-16)
+
+Quadratic and cubic `inverse_length_parameter_region` now require
+evidence that the curve reaches the target. The upper bound on total
+length alone cannot establish this. For example, the quadratic with
+horizontal controls at 0, 2 and 0 has polygon length 4 and travels
+only 2. A request for 3 with both depths zero now blocks with
+`Ordering`. Setting `metric_depth` to one proves the target invalid
+and returns `InvalidBezierArcLengthTarget`. Increasing `search_depth`
+alone can leave the length undecided.
+
+Treat the returned span as closed. Its right endpoint has a prefix
+lower bound at least as large as the target under the query policy.
+Keep the surrounding certainty receipt for provisional decisions.
+
+Prefix and inverse queries report `BudgetExhausted` for denied work
+and `StorageUnavailable` when the requested partition's leaf count
+cannot fit `usize`. An unresolved scalar divisor blocks with `RealSign`.
+Direct length bounds keep `CurveResult` and report cancellation and
+other shared work refusals through `CurveError::Scalar` with `Cancelled`
+and `Exhausted` respectively. Direct refinement reports `OutOfRange`
+for an unindexable leaf count. Inspect the enclosing work receipt for
+the original denial. The public signatures are unchanged.
+
 ## Hypercurve structural facts and interpolation (2026-12-16)
 
 `LineSeg2Facts::is_axis_aligned` and `Segment2Facts::axis_aligned_line`

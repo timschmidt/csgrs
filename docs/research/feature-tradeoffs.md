@@ -14,6 +14,48 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve polynomial arc length (16 December 2026)
+
+Keep the reachability proof, checked leaf count and cooperative work
+checks. The [audit](rustdoc-audit.md#hypercurve-polynomial-arc-length-16-december-2026)
+records the independent length tests. The common case on `99d321646`
+and the fix uses a retraced quadratic and a constant-speed cubic.
+Each iteration checks the quadratic's total at depth two, the cubic's
+quarter prefix at depth one and both inverse spans at length 3/4 with
+one level of metric refinement. Both spans must equal the singleton
+1/4 with the correct right witness. Timings include certification and
+dropping all four outputs. Input curves and target values are reused.
+
+Seven fresh process pairs alternated build order on a Xeon E5-2680 v2
+under x86-64 Linux after one warmup pair. Development profile medians
+for 250 certified iterations rose from 155.169 to 158.634 ms under
+`STRICT` and from 152.634 to 156.184 ms under `APPROXIMATE_512`.
+Peak RSS of 12,844 KiB for both builds may include a launcher floor.
+
+The development probe grew from 7,344,784 to 7,389,024 bytes. With
+the counting allocator and a single iteration, strict allocations fell
+from 541 to 538 and requested bytes from 29,696 to 29,616. Peak live
+bytes stayed at 14,816 and 14,488 remained after drop. The subsequent
+`APPROXIMATE_512` run went from 243 to 240 allocations and 13,608 to
+13,528 requested bytes. Peak stayed at 2,688 with 2,304 remaining.
+All four runs had 11 reallocations. Inputs are outside these intervals
+and the second policy inherits process state.
+
+In a separate stress run, a helper requested cancellation after at
+least 4,096 process allocations. Five pairs per policy alternated
+depths 16 and 63. All 20 attempts stopped with cancellation and then
+certified the same target at depth one with fresh tokens. On the
+8 MiB private stack, extent above empty calibration was 53,248 and
+118,784 bytes respectively at 4 KiB resolution. The largest incremental
+heap peaks were 26,080 and 63,168 bytes. The first pair left 11,672
+and 18,088 additional bytes after drop. The last 13 attempts left
+zero incremental bytes. Figures include helper and cache effects.
+
+These samples give no general stack, heap or time guarantee. Revisit
+costs for longer searches and symbolic inputs, including expression
+growth and release artifact size. Depth 63 here exercised cancellation
+before completion.
+
 ### Hypercurve structural facts and interpolation (16 December 2026)
 
 Retain the direction proofs and denied-work checks described in the
