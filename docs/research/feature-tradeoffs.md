@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP loft shell orientation (15 December 2026)
+
+Keep the [section determinant](../../crates/hyperbrep/src/topology/validation/shell.rs).
+A [quarter turn](rustdoc-audit.md#loft-shell-orientation-15-december-2026)
+exposed both false rejection and false admission with vertex fans.
+The comparison uses a clockwise twist that already completed correctly.
+
+The x86-64 Linux release probe built three centered 10 × 2 rectangles
+at heights 0, 3 and 6, with a clockwise quarter turn per span.
+It reflected x and doubled all lengths, serialized and validated
+the image, and checked volumes 80 and 640 and three classifications
+on the intermediate ring of each model. Four alternating process
+pairs per policy gave 60 warm samples per revision with allocation
+counters active.
+
+| Policy | Parent median ms | Current median ms | Current range ms |
+| --- | ---: | ---: | ---: |
+| `STRICT` | 3.906 | 3.826 | 3.772–4.617 |
+| `APPROXIMATE_512` | 3.909 | 3.821 | 3.775–4.514 |
+
+All four certified outputs agreed byte for byte (61,552 bytes).
+The changed orientation proof reduced recorded dispatches from
+45,141 to 43,553 and warm allocation calls from 7,211 to 6,992.
+Peak requested live bytes fell from 742,313 to 737,449. Maximum
+process RSS was 12,164 and 12,172 KiB respectively. The development
+probe grew 600 bytes, including 240 text bytes. Scheduling and
+concurrent compilation limit timing and RSS comparisons. Shipped
+sizes and general work bounds remain unmeasured. Revisit the cost
+of ring grouping for lofts with many intermediate sections.
+
 ### HyperBREP circular revolution area (15 December 2026)
 
 Keep the [circle plane checks](../../crates/hyperbrep/src/topology/measure.rs)

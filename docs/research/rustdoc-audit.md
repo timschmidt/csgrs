@@ -44782,10 +44782,119 @@ Local evidence branch `rustdoc-hyperbrep-circular-patch-area-20261215` at
 `64ee4709c5675c63f55771da62243c1ed63564f9` retains 59 files (314,395 bytes).
 Verified digest `7e5f42b8923c32b83ee4f6d21b049b53123a9f149a678545f6a5a8c2fb6456e6`.
 
+## Loft shell orientation (15 December 2026)
+
+On `787f7ca1c` the same clockwise quarter turn of a centered
+10 × 2 rectangle across height 3 passed or failed solid validation
+depending on the starting edge of each side wire. Reconstructing the
+triangle fans from the archive in rational arithmetic gave oriented
+volumes 92 and −12. Reflecting height without correcting winding
+negated both numbers, allowing an inward shell through. A positive
+quarter turn also failed direct construction.
+
+The section map throughout either twist is `(1−t)I + tR` for a
+quarter-turn matrix `R`. Its determinant `(1−t)² + t²` stays positive
+and integrates to 2/3, giving volume 40 per span. For a recognized
+loft the lower cap is reversed and the integrated section area
+is positive. The sign of `u · (v × height_axis)` therefore decides
+admission. Zero and negative values keep distinct typed failures.
+A transported frame can reverse handedness together with the
+boundary. Volume uses the magnitude and inverse queries use the
+signed determinant.
+
+### Source review
+
+- `crates/hyperbrep/src/topology/validation/loft.rs`. Reviewed the
+  complete cap search, two-section and multi-section correspondence,
+  exact ordering of layers, quadrilateral walls, chart symmetries,
+  strict interpolation checks and integration. The convex check is
+  sufficient. A negative mixed coefficient can fail it even when the
+  turn polynomial stays positive.
+- `crates/hyperbrep/src/topology/builder.rs` and
+  `crates/hyperbrep/src/topology/validation/shell.rs`. Traced shell
+  selection, exterior orientation, cavity checks and proof reuse.
+  Followed the previous fan in
+  `crates/hyperbrep/src/topology/validation/prism_topology.rs`
+  and the planar Boolean caller in `crates/hyperbrep/src/boolean_kernel.rs`.
+  This change uses the freshly recognized loft before material
+  admission. The fallback for other families needs separate review.
+- `crates/hyperbrep/src/topology/mod.rs`,
+  `crates/hyperbrep/src/topology/measure.rs` and
+  `crates/hyperbrep/src/topology/query.rs`. Checked the common
+  determinant, span selection, interior seams, section inversion,
+  winding and the transported certificate in
+  `crates/hyperbrep/src/topology/transform.rs`. Traced reconstruction
+  from raw records in `crates/hyperbrep/src/persistence.rs`.
+- `crates/hyperbrep/src/topology/helpers.rs`. Reviewed from the
+  beginning through `divide_vector_by_real`. Checked homotheties,
+  convex section signs, the integrated shoelace formula, Gram
+  projection, translated controls, monotone chord and extrusion tests,
+  tensor grids and weight assumptions. Positive rank-one weights can
+  change parameter speed, so that area shortcut needs complete domain
+  coverage unless weights are uniform. Checked the knot multiplicity
+  and weight guards in `crates/hyperbrep/src/geometry.rs`.
+- `crates/hyperbrep/src/ownership/builder.rs` and
+  `crates/hyperbrep/src/construction.rs`. Checked the public loft
+  contract against normalization, correspondence, planar and bilinear
+  wall construction and the two existing loft tests. A clockwise
+  input reverses in full. Cyclic shifts of section vertices affect
+  correspondence. Rotating the first use of an already built wall
+  preserves its image.
+- `crates/hyperbrep/tests/lofts.rs`. Reviewed the whole test target,
+  including independent volumes, midpoint probes, seam and cap
+  distinctions, archive mutations, reflected scale and dispatch checks.
+  Also checked the three loft workloads in
+  `crates/hyperbrep/benches/kernel.rs`. These are bounded reviews of
+  larger files unless explicitly described as complete.
+
+### Checks and limits
+
+Three parent regressions failed. The collapsed-shell control passed
+on both revisions. The corrected tests cover both twists with two
+and three sections. A separate 144-case replay varied half-width
+from 1 to 89 and checked all four choices of initial side edge.
+Sixteen additional affine cases sheared the cap planes and checked
+both orientation signs at unit and `2^−110` axial scale, with exact
+volume and mid-height probes before and after validation. Fresh readers
+checked reflected archives produced by each build under both caller
+policies. The [completed workload comparison](feature-tradeoffs.md#hyperbrep-loft-shell-orientation-15-december-2026)
+records changed dispatches and development size. The new positive
+twist test pins 1,322 and 2,414 exact rational comparisons for two
+and three sections respectively, including volume and location probes.
+
+Private Rustdoc JSON under all features found prose on 478/478 named
+items in seven edited production files in both library and test
+configurations. Checked individual omission controls for those files.
+Also checked 25 helper items and eight construction items. Imports,
+unnamed items, impl containers, associated types and derived members
+are outside the count. The library total is 3,486/4,946, including
+29/110 in the helper file and 98/179 in construction. Rustdoc omitted
+the loft harness functions even with the test configuration. Checked
+seven expanded tests, all four new test helpers and the local symmetry
+table separately. Inspected eleven rendered passages. These inventories
+do not establish repository-wide or semantic coverage.
+
+Release runs passed 413 library tests, 88 integration tests in ten
+all-feature targets, 31 tests in three default targets, five with
+dispatch tracing alone and 24 tests in four exchange targets.
+All six doctests passed, including two compile-fail cases.
+The kernel benchmark completed the three loft workloads. Workspace
+formatting, focused Clippy with warnings denied, public and private
+all-feature Rustdoc and default private Rustdoc passed. The owner's
+waiver applies to full workflows. Verbose builds reported third-party
+warnings. No WASM, packaging or general bilinear wall area claim
+follows.
+
+Local evidence branch `rustdoc-hyperbrep-loft-orientation-20261215`
+at `39c3d11a38dacaf0f1476140ea65a6b5f2e35ba5` retains 72 files (474,436 bytes).
+Verified digest `71038678b29ebfaad29c1cdc05722d9572c1dd93a25cedfb9d885e5e654e0055`.
+
 ## Next work
 
 Continue the HyperBREP construction and geometry review. Trace the
-measurement helpers for lofts, tensor patches and planar shell fans.
+remaining topology helpers from the sweep frame integral onward.
+Review non-loft shell orientation where curved supports have straight
+edges and inspect the tensor graph certificate before relying on fans.
 Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.

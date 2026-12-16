@@ -3,6 +3,11 @@
 use super::*;
 use std::cmp::Ordering;
 
+/// Recover the common positive edge scale from a nondegenerate first
+/// edge and check every corresponding vertex relative to vertex zero.
+/// Translation cancels in these differences. Incompatibility returns
+/// `None` so the convex proof can run. An unresolved comparison or
+/// invalid quotient propagates.
 pub(super) fn certified_homothetic_loft_scale(
     lower: &[CurvePoint2],
     upper: &[CurvePoint2],
@@ -53,6 +58,12 @@ pub(super) fn certified_homothetic_loft_scale(
     Ok(Some(scale))
 }
 
+/// Test consecutive edge turns in two corresponding rings. For each
+/// turn the determinant at fraction `t` has coefficients multiplying
+/// `(1-t)²`, `t(1-t)` and `t²`. Positive outer coefficients and a
+/// nonnegative middle one keep every turn positive, including endpoints.
+/// Starting from a simple convex cap this preserves the turning number
+/// throughout the span. Return false when this sufficient test fails.
 pub(super) fn certified_convex_loft_interpolation(
     lower: &[CurvePoint2],
     upper: &[CurvePoint2],
@@ -100,6 +111,10 @@ pub(super) fn certified_convex_loft_interpolation(
     Ok(true)
 }
 
+/// Integrate signed shoelace area between equally sized, cyclically
+/// matched rings. The endpoint squares integrate to 1/3 and the mixed
+/// product to 1/6, before halving the shoelace sum. The caller supplies
+/// span width and world volume scale separately.
 pub(super) fn loft_parameter_area_integral(
     lower: &[CurvePoint2],
     upper: &[CurvePoint2],
@@ -119,6 +134,10 @@ pub(super) fn loft_parameter_area_integral(
         .map_err(GeometryError::Numeric)
 }
 
+/// Interpolate corresponding vertices at the selected fraction in
+/// `[0, 1]`. For a certified counterclockwise convex section a single
+/// negative side excludes the point. A zero side denotes boundary only
+/// after all other edges pass. Propagate unresolved signs.
 pub(super) fn classify_convex_loft_section(
     lower: &[CurvePoint2],
     upper: &[CurvePoint2],
@@ -155,6 +174,8 @@ pub(super) fn classify_convex_loft_section(
     })
 }
 
+/// Require strict contour interior. A boundary hit fails containment,
+/// while an uncertain classification preserves its reason as an error.
 pub(super) fn classification_is_inside(
     classification: Classification<ContourPointLocation>,
 ) -> Result<bool, BuildError> {
@@ -167,6 +188,9 @@ pub(super) fn classification_is_inside(
     }
 }
 
+/// Solve the two-axis Gram system for orthogonal projection into a
+/// nondegenerate plane chart. The axes need not be orthogonal. A caller
+/// requiring incidence must prove it separately. Division errors propagate.
 pub(super) fn project_point_to_plane_frame(
     point: &Point3,
     origin: &Point3,
@@ -186,6 +210,10 @@ pub(super) fn project_point_to_plane_frame(
     ))
 }
 
+/// Check corresponding controls after translation and weights up to
+/// one common factor. Both validated Bézier records have one positive
+/// weight per control. This compares parameterizations directly and
+/// does not search for degree elevations or reversals.
 pub(super) fn translated_rational_bezier_data_equal(
     actual_points: &[Point3],
     actual_weights: &[Real],
@@ -215,6 +243,9 @@ pub(super) fn translated_rational_bezier_data_equal(
     Ok(true)
 }
 
+/// Compare two nonempty validated positive weight sequences up to the
+/// ratio of their leading entries. Unequal lengths or a mismatched weight
+/// return false. Division and undecided equalities propagate.
 pub(super) fn rational_bezier_weights_proportional(
     actual: &[Real],
     expected: &[Real],
@@ -231,6 +262,9 @@ pub(super) fn rational_bezier_weights_proportional(
     Ok(true)
 }
 
+/// Translate a retained curve by shifting its defining points or
+/// transporting its source image. Preserve parameter order, spline knots,
+/// weights and direction data. Fail if exact reconstruction fails.
 pub(super) fn translated_curve(curve: &Curve3, offset: &Vector3) -> Result<Curve3, BuildError> {
     match curve.exact_data() {
         Curve3ExactData::AffineImage(_) | Curve3ExactData::Rotation(_) => {
@@ -278,6 +312,10 @@ pub(super) fn translated_curve(curve: &Curve3, offset: &Vector3) -> Result<Curve
     }
 }
 
+/// Return the constant norm of the profile tangent crossed with the
+/// extrusion direction for a line or a circle extruded along its normal.
+/// Other profiles need an independent area proof. Exact derivative and
+/// predicate errors propagate.
 pub(super) fn extrusion_constant_area_scale(
     profile: &Curve3,
     direction: &Vector3,
@@ -304,6 +342,11 @@ pub(super) fn extrusion_constant_area_scale(
     ))
 }
 
+/// Recognize a nontrivial straight image of a positive-weight Bézier
+/// or clamped NURBS curve. Require endpoint interpolation, collinearity
+/// and nondecreasing projections of every control along the chord.
+/// This permits stationary parameters and proves no backtracking.
+/// Unknown comparisons fail the query.
 pub(super) fn certified_monotone_line_curve_image(curve: &Curve3) -> Result<bool, BuildError> {
     let control_points = match curve.exact_data() {
         Curve3ExactData::RationalBezier { control_points, .. }
@@ -441,13 +484,24 @@ pub(super) fn certified_monotone_planar_extrusion_image(
     Ok(true)
 }
 
+/// Parallelogram spanned by a verified affine control grid, together
+/// with the weight tests needed to interpret a trim in its chart.
 pub(super) struct AffineTensorImage {
+    /// Norm of the cross product of the spatial grid axes.
     pub(super) spatial_area: Real,
+    /// Product of the native parameter spans before trimming.
     pub(super) parameter_area: Real,
+    /// Equal weights establish an affine parameterization.
     pub(super) constant_weights: bool,
+    /// Rank one permits independent rational changes of speed.
     pub(super) separable_weights: bool,
 }
 
+/// Scale the unsigned doubled trim area by the constant Jacobian for
+/// uniform weights. With positive rank-one weights the two axes may
+/// run at variable speeds, so use the parallelogram only for full
+/// coverage. The caller supplies validated, nonoverlapping trims inside
+/// the native domain. Return `None` when these shortcuts do not apply.
 pub(super) fn affine_tensor_face_area(
     data: &SurfaceExactData,
     parameter_double_area: &Real,
@@ -473,6 +527,10 @@ pub(super) fn affine_tensor_face_area(
     Ok(Some(image.spatial_area))
 }
 
+/// Test a validated Bézier or clamped NURBS net for an affine grid
+/// at Bernstein or normalized Greville coordinates. Record the native
+/// domain area and weight properties separately. A planar grid alone
+/// does not imply a constant Jacobian. Other supports return `None`.
 pub(super) fn affine_tensor_image(
     data: &SurfaceExactData,
 ) -> Result<Option<AffineTensorImage>, BuildError> {
@@ -545,6 +603,8 @@ pub(super) fn affine_tensor_image(
     }
 }
 
+/// Compare every weight to the first by strict value equality.
+/// Reject missing first entries and propagate undecided comparisons.
 pub(super) fn tensor_weights_are_constant(weights: &[Vec<Real>]) -> Result<bool, BuildError> {
     let Some(first) = weights.first().and_then(|row| row.first()) else {
         return Ok(false);
@@ -557,6 +617,9 @@ pub(super) fn tensor_weights_are_constant(weights: &[Vec<Real>]) -> Result<bool,
     Ok(true)
 }
 
+/// Test a positive rectangular weight matrix for rank one using
+/// cross products with the first row and column. Positivity makes
+/// the first entry a valid pivot. Reject empty or ragged inputs.
 pub(super) fn tensor_weights_are_separable(weights: &[Vec<Real>]) -> Result<bool, BuildError> {
     let Some(first_row) = weights.first() else {
         return Ok(false);
@@ -579,6 +642,10 @@ pub(super) fn tensor_weights_are_separable(weights: &[Vec<Real>]) -> Result<bool
     Ok(true)
 }
 
+/// Average the next `degree` knots for each control and map from the
+/// native knot domain to the unit interval. Requires a validated
+/// positive degree, clamped knot vector and nonzero span. Numeric
+/// failures propagate.
 pub(super) fn normalized_greville_coordinates(
     count: usize,
     degree: usize,
@@ -599,6 +666,11 @@ pub(super) fn normalized_greville_coordinates(
         .collect()
 }
 
+/// Construct two independent axes from three corner controls and
+/// check every control against its affine grid position. The validated
+/// rectangular net and coordinate arrays must have matching dimensions.
+/// Return `None` for a collapsed or mismatched grid and preserve the
+/// separately proved weight facts on success.
 pub(super) fn affine_control_net_image(
     control_points: &[Vec<Point3>],
     u_coordinates: &[Real],
@@ -637,6 +709,8 @@ pub(super) fn affine_control_net_image(
     }))
 }
 
+/// Divide each component by the same scalar. Return the first numeric
+/// failure without substituting a direction for an undefined quotient.
 pub(super) fn divide_vector_by_real(
     vector: Vector3,
     denominator: &Real,

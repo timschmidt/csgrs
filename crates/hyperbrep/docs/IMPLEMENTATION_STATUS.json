@@ -5872,6 +5872,31 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#circular-revolution-area-15-december-2026",
       "limits": "Requires a supported rectangular trim with scalar parameters. Skew planes, flat folds and flat constant-radius profiles remain unsupported for measurement. Axis clearance alone gives no global embedding proof."
+    },
+    {
+      "id": "loft-shell-orientation",
+      "source_base_revision": "787f7ca1c",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Use the signed section frame determinant for outward loft admission and share its expression with volume and inverse point queries. Reject inward and collapsed shells independently of side wire rotation.",
+      "source": "../src/topology/validation/shell.rs",
+      "regressions": [
+        "quarter_turns_preserve_outward_orientation",
+        "rotating_side_wires_keeps_the_same_solid",
+        "inward_twist_cannot_hide_behind_outward_triangle_fans",
+        "coplanar_caps_have_no_solid_volume",
+        "loft_admission_and_query_dispatch"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#loft-shell-orientation-15-december-2026",
+      "limits": "Applies to recognized polygon lofts with positive homothety or certified convex linear interpolation. General curved shell orientation and arbitrary bilinear surface area remain outside this proof."
     }
   ],
   "work_packages": [

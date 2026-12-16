@@ -478,18 +478,23 @@ pub fn sweep_moving_frame_region(
     Ok(BodySet::from_parts(model, vec![solids]))
 }
 
-/// Lofts two or more exactly corresponding polygon sections.
+/// Join two or more simple polygons at strictly increasing `z` values.
 ///
-/// Sections use one common x/y chart, strictly increasing `z`, and one
-/// vertex-for-vertex correspondence. Every adjacent span is certified
-/// independently. Positive homothetic spans retain planar ruled sides.
-/// Otherwise both endpoints and the complete interpolation must pass the
-/// sufficient exact strictly-convex certificate; each side is then one native
-/// bilinear rational Bézier patch. Intermediate section rings are
-/// identity-shared C⁰ seams, not hidden continuity assumptions. No
-/// nearest-vertex correspondence, sampling, or tolerance sewing is used.
-/// Exact solid volume and classification cover every span; exact area of a
-/// general bilinear side remains unsupported.
+/// Supply the same number of vertices in each common xy chart, omitting
+/// the repeated closing vertex. Each clockwise list is reversed in full.
+/// The resulting lists correspond by index, so a cyclic shift can change
+/// the walls. No nearest-point search chooses the alignment.
+///
+/// Each span must be a positive uniform scaling plus translation, or
+/// pass a sufficient test for strictly convex linear interpolation.
+/// The former admits concave profiles and uses planar walls. The latter
+/// uses bilinear rational Bézier walls. Adjacent spans share a ring
+/// with positional continuity only.
+///
+/// Returns an error for invalid profiles, incompatible correspondence,
+/// unresolved predicates or failed shell validation. The solid supports
+/// exact volume and point classification. A general twisted wall can
+/// lack an exact area query.
 pub fn loft(sections: &[LoftSection]) -> Result<BodySet, ConstructionError> {
     let (model, solids) = crate::construction::loft(sections)?;
     Ok(BodySet::from_parts(model, vec![solids]))

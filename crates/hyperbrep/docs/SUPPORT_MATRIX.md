@@ -625,6 +625,13 @@ Non-homothetic spans are accepted only when the corresponding endpoint
 polygons and their complete linear interpolation pass the exact
 strict-convexity certificate.
 
+The reversed lower cap and positive integrated section area fix
+the sign convention for [loft admission](../../../docs/research/rustdoc-audit.md#loft-shell-orientation-15-december-2026). The signed
+frame determinant must be positive. An arbitrary diagonal through
+a bilinear wall can give the wrong sign. A reflection transports
+the boundary winding together with the geometry. Volume then uses
+the magnitude of the transported determinant.
+
 ## Intersections
 
 | Pair | Exact outcomes |

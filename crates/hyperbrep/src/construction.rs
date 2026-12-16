@@ -102,7 +102,8 @@ pub struct SphereVoid {
 /// One planar polygon section supplied to [`crate::builder::loft`].
 #[derive(Clone, Debug)]
 pub struct LoftSection {
-    /// Exact simple polygon in the common loft x/y chart.
+    /// Simple polygon without a repeated closing point. Correspondence
+    /// uses list indices after reversing each clockwise list in full.
     pub profile: Vec<Point2>,
     /// Exact section height; sections are ordered by increasing height.
     pub z: Real,
@@ -3587,6 +3588,10 @@ pub fn loft(sections: &[LoftSection]) -> Result<(ArenaModel, SolidId), Construct
     })
 }
 
+/// Recover a positive uniform scale from the first nonzero edge
+/// component of a validated polygon. Compare every vertex relative to
+/// the first to allow translation. Only incompatible sections permit
+/// the caller to try the convex interpolation proof.
 fn certified_loft_scale(lower: &[Point2], upper: &[Point2]) -> Result<Real, ConstructionError> {
     if lower.len() != upper.len() {
         return Err(ConstructionError::IncompatibleLoftSections);
@@ -3651,6 +3656,11 @@ fn certified_loft_scale(lower: &[Point2], upper: &[Point2]) -> Result<Real, Cons
     Ok(scale)
 }
 
+/// Certify positive turns throughout linear interpolation of two
+/// simple counterclockwise polygons. Each turn has positive endpoint
+/// coefficients and must have a nonnegative mixed coefficient. A
+/// negative mixed coefficient fails this sufficient test even if the
+/// quadratic could stay positive. Unresolved signs propagate.
 fn certify_convex_loft_correspondence(
     lower: &[Point2],
     upper: &[Point2],
@@ -3693,6 +3703,8 @@ fn certify_convex_loft_correspondence(
     Ok(())
 }
 
+/// Pass a decided comparison through or preserve the needed precision
+/// and predicate stage in a typed construction failure.
 fn decided_construction_order(
     outcome: PredicateOutcome<std::cmp::Ordering>,
 ) -> Result<std::cmp::Ordering, ConstructionError> {
@@ -5091,6 +5103,10 @@ pub fn extrude_regions(
     })
 }
 
+/// Close the supplied list with a final line, reject self-intersections
+/// and zero area, then reverse the entire list if its winding differs
+/// from the requested one. The original last vertex then becomes first.
+/// Construction and comparison errors propagate before topology is built.
 fn normalize_profile(
     profile: &[Point2],
     counterclockwise: bool,
@@ -10664,6 +10680,8 @@ mod tests {
         );
     }
 
+    /// Check both planar and bilinear walls through material queries,
+    /// scaling and replay. Reject incompatible and single-section input.
     #[test]
     fn loft_builds_exact_homothetic_and_convex_corresponding_topology() {
         let sections = [
@@ -10851,6 +10869,8 @@ mod tests {
         ));
     }
 
+    /// Check shared rings, integrated span volumes and material locations
+    /// across an intermediate section, then scale and reload the solid.
     #[test]
     fn multi_section_loft_retains_exact_c0_rings_and_piecewise_certificates() {
         let sections = [

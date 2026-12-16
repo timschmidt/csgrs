@@ -819,6 +819,15 @@ struct CertifiedLoftShell {
     parameter_volume: Real,
 }
 
+impl CertifiedLoftShell {
+    /// Signed volume scale of the section frame. At admission the lower
+    /// cap is reversed, so a positive value points into the solid. A later
+    /// reflection can change this sign while also reversing the boundary.
+    fn signed_jacobian(&self) -> Real {
+        self.u.dot(&self.v.cross(&self.height_axis))
+    }
+}
+
 /// Interpolation law between adjacent sections.
 #[derive(Clone, Debug)]
 struct CertifiedLoftSpan {

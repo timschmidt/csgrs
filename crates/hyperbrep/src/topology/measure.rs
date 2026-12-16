@@ -915,8 +915,7 @@ impl ArenaModel {
                 return Ok(volume);
             }
             if let Some(loft) = &self.data.certified_lofts[id.index()] {
-                let jacobian = loft.u.dot(&loft.v.cross(&loft.height_axis)).abs();
-                return Ok(jacobian * &loft.parameter_volume);
+                return Ok(loft.signed_jacobian().abs() * &loft.parameter_volume);
             }
             if let Some(sweep) = &self.data.certified_curve_sweeps[id.index()] {
                 let mut area = sweep

@@ -1,8 +1,16 @@
-//! Validated construction: validation loft.
+//! Recover corresponding polygon sections from a staged shell.
 
 use crate::topology::*;
 
 impl ArenaModelBuilder {
+    /// Seek a pair of oppositely oriented cap charts among hole-free
+    /// planes and rational Bézier faces with straight edges. This proof
+    /// needs scalar vertices for the section coordinates. Other shell
+    /// proofs can still apply when no pair qualifies. A failed predicate
+    /// propagates instead of excluding a candidate by tolerance.
+    ///
+    /// The caller must check the signed frame determinant before admitting
+    /// the exterior. Recognition alone does not establish outward winding.
     pub(in crate::topology) fn certified_loft_shell(
         &self,
         shell: ShellId,
@@ -58,6 +66,9 @@ impl ArenaModelBuilder {
         Ok(None)
     }
 
+    /// Try a single span first. If the topology or interpolation fails
+    /// that sufficient test, look for intermediate rings between the same
+    /// reversed lower and forward upper faces. Propagate validation errors.
     pub(in crate::topology) fn certified_loft_cap_pair(
         &self,
         shell: ShellId,
@@ -72,6 +83,17 @@ impl ArenaModelBuilder {
         self.certified_multi_section_loft_cap_pair(shell, lower_face_id, upper_face_id)
     }
 
+    /// Recover at least three parallel rings by strict ordering of
+    /// normalized heights. Require a bijection across each adjacent pair,
+    /// cyclic edge correspondence, and one quadrilateral wall per lower
+    /// edge. No connector can skip an intermediate seam.
+    ///
+    /// Project each ring relative to a common moving origin. Keep a
+    /// positive homothety or a certified convex interpolation per span.
+    /// Weight each integrated area by its fraction of the total height.
+    /// Inserting vertices into ordered layers can take quadratic work.
+    /// A missing structural proof returns `None`. Indeterminate geometry
+    /// and arithmetic failures propagate.
     pub(in crate::topology) fn certified_multi_section_loft_cap_pair(
         &self,
         shell: ShellId,
@@ -510,6 +532,14 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Match parallel polygon caps through a bijection of straight
+    /// connectors. Check all side faces and project both rings into the
+    /// lower chart relative to matching vertices. This removes translation
+    /// from the homothety test and puts it into the height axis.
+    ///
+    /// Return one unit span with positive integrated area for a certified
+    /// homothety or convex correspondence. Missing evidence declines the
+    /// pair. Numeric and predicate failures abort the search.
     pub(in crate::topology) fn certified_two_section_loft_cap_pair(
         &self,
         shell: ShellId,
@@ -782,6 +812,10 @@ impl ArenaModelBuilder {
         }))
     }
 
+    /// Require a 2 × 2 tensor with one common positive weight. Match its
+    /// corners to the lower and upper edge endpoints up to square symmetry,
+    /// preserving which corners are adjacent. Strict equality failures
+    /// propagate. A differently parameterized wall can miss this test.
     pub(in crate::topology) fn certified_bilinear_loft_side(
         &self,
         surface_id: SurfaceId,
@@ -818,6 +852,7 @@ impl ArenaModelBuilder {
             &control_points[1][0],
             &control_points[1][1],
         ];
+        /// Swap the two chart axes and independently reverse either one.
         const SYMMETRIES: [[usize; 4]; 8] = [
             [0, 1, 2, 3],
             [1, 0, 3, 2],

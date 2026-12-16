@@ -375,7 +375,7 @@ impl ArenaModel {
         point: &Point3,
     ) -> Result<SolidPointLocation, QueryError> {
         let displacement = point - &loft.origin;
-        let determinant = loft.u.dot(&loft.v.cross(&loft.height_axis));
+        let determinant = loft.signed_jacobian();
         let parameter_u = (displacement.dot(&loft.v.cross(&loft.height_axis)) / &determinant)
             .map_err(GeometryError::Numeric)?;
         let parameter_v = (loft.u.dot(&displacement.cross(&loft.height_axis)) / &determinant)

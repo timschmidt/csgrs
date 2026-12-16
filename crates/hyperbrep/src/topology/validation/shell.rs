@@ -113,11 +113,25 @@ impl ArenaModelBuilder {
 
     /// Require positive material orientation from the applicable family or
     /// signed volume witness. Distinguish collapse from an inward exterior.
+    ///
+    /// A freshly recognized loft has positive integrated section area in
+    /// the reversed lower cap's chart. Its signed volume thus has the sign
+    /// of the frame determinant. A fan across a nonplanar bilinear wall
+    /// can give either sign depending on the first use of its wire.
     pub(in crate::topology) fn validate_outer_shell_orientation(
         &self,
         shell: ShellId,
+        loft: Option<&CertifiedLoftShell>,
     ) -> Result<(), BuildError> {
-        match self.shell_orientation(shell)? {
+        let orientation = match loft {
+            Some(loft) => decided_model_order(compare_reals(
+                &loft.signed_jacobian(),
+                &Real::zero(),
+                crate::STRICT_PREDICATES,
+            ))?,
+            None => self.shell_orientation(shell)?,
+        };
+        match orientation {
             std::cmp::Ordering::Greater => Ok(()),
             std::cmp::Ordering::Equal => Err(BuildError::DegenerateShellVolume(shell)),
             std::cmp::Ordering::Less => Err(BuildError::InwardSolidShell(shell)),

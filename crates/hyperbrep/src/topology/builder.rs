@@ -522,7 +522,7 @@ impl ArenaModelBuilder {
                 None
             };
             if !analytic_closed && axial.is_none() {
-                self.validate_outer_shell_orientation(outer)?;
+                self.validate_outer_shell_orientation(outer, loft.as_ref())?;
             }
             let tensor_graph = if analytic_closed
                 || simple_prism
