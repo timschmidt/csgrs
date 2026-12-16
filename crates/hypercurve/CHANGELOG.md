@@ -2,6 +2,13 @@
 
 ## [0.4.0] - Unreleased
 
+- A displaced chord close to tangency can meet a selected circle
+  twice. The solver now checks the contact count against the exact
+  discriminant and isolates all roots if the numeric guide misses one.
+- Circle overlaps retain their finite parameter boundaries when both
+  terms of the incidence equation vanish. Selected-fiber clipping now
+  carries earlier approximation decisions through exact comparisons.
+
 - Round region offsets can now join a circular parallel that has shrunk
   to its center to a neighboring span at a certified outer turn. This
   lets a subsequent dilation consume an eroded reflex corner. A primitive

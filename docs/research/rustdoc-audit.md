@@ -44364,6 +44364,94 @@ Verified 108 files (512,893 bytes) on local evidence branch
 The record digest is
 `64007d53ebc577e435dd5958e5f061f20207b99b876719e7f1244b9476383c1a`.
 
+## Selected boundaries, circle components and near tangency (15 December 2026)
+
+The parent `3605521d6` carries the three reproduced unit failures from
+the preceding review. The final solver tree is `5f15b0bed86d9b2802539e1cfc1a2a95f602cb55`.
+Tree `69fcf99cde434f91a364007afad2bef44aa454bc` adds eleven test documentation lines only.
+
+### Exact witnesses
+
+- On the selected base s = √(1/2), (s − 2)(u − 3) has exactly
+  one root u = 3. A foreign vertical factor had once defeated
+  elimination. The earlier regression still expected a degenerate
+  projection after the solver began dividing out that factor.
+  Both projection schedules must now return exactly 3 on [2, 4]
+  in either orientation and no roots on [4, 5].
+- In the positive-dimensional parallel replay the squared relation
+  A² S − B² vanishes identically. If A also vanishes identically,
+  B vanishes there too. Continue through the regular interior
+  sample and selected angular tests. A degenerate projection still
+  declines. The zero-distance quarter and displaced radius-two
+  quarter retain the selected boundaries and inverse endpoint maps.
+- A new control failed to select 1/2 in the interval with ends
+  α/2 and (α + 1)/2 for α = √(1/2). These endpoints had already
+  consumed a terminal. The first repair still refused the root
+  of u − α in the same interval. The projection now records the
+  qualification of both finite boundaries and, when needed, the
+  candidates’ shared fiber before strict comparisons. A synchronous
+  thread-local scope holds at most three shared references per
+  nesting level. Shared ownership identifies a previously charged
+  construction. Root order and equality still need mathematical
+  evidence. The tests cover fresh observations, unrelated inputs,
+  strict refusal, nested calls, unwinding and replay after clipping.
+- A horizontal chord offset from the diameter to y = (n² − 1)/(n² + 1)
+  meets the upper unit semicircle at x = ±2n/(n² + 1). At n = 10⁷
+  the floating guide yielded just one hit. Require disjoint guide
+  isolators and the exact discriminant count after checking the original
+  radical sheet. A shortfall triggers complete affine isolation. A
+  remaining discrepancy is a topology error. Both traversal directions
+  and policies now give two certified points with opposite nonzero
+  cross signs, also checked at n = 10.
+
+### Review scope and evidence
+
+- `crates/hypercurve/src/bezier_offset/selected_fiber.rs` and
+  `crates/hypercurve/src/bezier_offset/fiber_sign.rs`, authority
+  admission, strict replay, selected root signs, finite clipping
+  and vertical content. P8, P9, P14 and P19.
+- `crates/hypercurve/src/bezier_offset/selected_dense.rs`, projection,
+  candidate boxes, cached center schedules, isolation and quadratic
+  guidance. Checked use in `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+  from the support discriminant through the authored root filter
+  and handoff to the finite contact map. P15–P18.
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs`,
+  selected and represented contact paths, the one-field map and
+  positive-dimensional replay. The larger kernels received scoped review.
+- `crates/hypercurve/src/bezier_offset/selected_fiber/budget_tests.rs`
+  and `crates/hypercurve/src/bezier_offset/conversion_tests.rs`, the
+  new and updated witnesses, quarter-arc helpers, macro and generated
+  public Boolean cases. Existing named test bodies match after doc
+  and whitespace removal except the strengthened exterior projection.
+
+Private JSON with dispatch tracing reached 9,022 of 12,546 library
+items after removing synthesized trait members. Selected fiber, fiber
+sign, dense projection and parallel kernel have 53/53, 46/46, 28/28
+and 26/26 respectively. Chord kernel remains 34/51. Checked 75
+one-item deletions across two configurations and ten rendered passages.
+Test configuration reached 9,447/13,400. Matching the expanded names
+against the executable found 14/14 documented selected fiber budget
+tests, 92/660 ordinary active conversion tests and 8/8 generated
+cases, previously 0/8. Five benchmark drivers were inactive. Neither
+a file reference nor an inventory count establishes complete review.
+
+Final runs passed 39 debug cases, 897 release unit cases, 77 release
+integration cases, 69 SVG-enabled replay and fiber tests and all 288
+downstream release checks. The unit filter kept four existing ignores
+and omitted the lengthy degree-fifteen projection already run on the
+join tree. After the final doc edit, nine debug tests and all 69 SVG and
+fiber tests in release mode passed. The 13 SVG cases together took
+1,113.12 seconds in debug and 109.52 seconds in release. All six
+reproduced failure names passed in both final solver logs. Workspace
+formatting, public and private Rustdoc, and Clippy for the library
+and tests passed with warnings denied where applicable. See the
+[consumer measurements](feature-tradeoffs.md#hypercurve-selected-contacts-15-december-2026).
+
+Verified 83 files (639,437 bytes) on local evidence branch
+`rustdoc-hypercurve-selected-contacts-20261215` at `a379cde7f6e614c91585d8ac373f094362b5e0ab`.
+The record digest is
+`05166387984d783fb4017db3f98fca70786fed6fd25a9207defba00dde1ed233`.
+
 ## Next work
 
 Continue the Hyperpath audit with the remaining 294 expanded primitive
@@ -44377,9 +44465,10 @@ removal of a reusable footprint before instantiation, and the distinction
 between an unresolved width and a nonpositive route width. Check model
 and schematic source attribution across direct edits and generated keys.
 Continue the HyperDRC application, configuration and policy reviews.
-Check selected circle overlaps, qualified finite clipping and the
-exterior projection after vertical factor removal. Continue through
-the remaining offset joins and collinear collapse cases. Trace omitted
+Continue the conversion tests, chord kernel and remaining offset joins.
+Check collinear collapse, optional represented-center projection failures
+and the retained unit-interval cache across changes in certainty.
+Trace omitted
 uncertain acid-trap angles and projected marker positions. Check whether
 authored profile counts prove outline disconnection and whether outline
 sanity diagnostics match the actual area check.

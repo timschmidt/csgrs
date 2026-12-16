@@ -9,7 +9,88 @@ mod budget_tests;
 #[cfg(test)]
 mod image_tests;
 
+/// A projection can depend on the fibers of two finite boundaries
+/// and one shared candidate fiber. Each entry shares the original
+/// equation, selected base and policy. No comparison result is stored.
+type AdmittedFibers = [Option<BezierAlgebraicSelectedFiberAuthority2>; 3];
+
+thread_local! {
+    /// Scoped to a synchronous projection on this thread. An independent
+    /// observation must consume its own inputs before using this evidence.
+    static ADMITTED_FIBERS: std::cell::RefCell<AdmittedFibers> =
+        const { std::cell::RefCell::new([None, None, None]) };
+}
+
+/// Restore the enclosing projection even when an inner call unwinds.
+struct FiberScope(
+    /// Authorities that were active before this projection started.
+    AdmittedFibers,
+);
+
+impl Drop for FiberScope {
+    /// Reinstate the enclosing projection’s authorities.
+    fn drop(&mut self) {
+        ADMITTED_FIBERS.replace(std::mem::take(&mut self.0));
+    }
+}
+
+/// Charge qualified boundaries and any candidate fiber before strict comparisons.
+/// The isolator can then compare against the same selected roots without
+/// another terminal decision. A strict caller cannot open this scope.
+pub(super) fn with_admitted_fibers<T>(
+    range: &CurveParameterRange2,
+    candidate: Option<&BezierAlgebraicSelectedFiberParameter2>,
+    policy: &CurveContext,
+    evaluate: impl FnOnce() -> CurveResult<Classification<T>>,
+) -> CurveResult<Classification<T>> {
+    if !policy.permits_approximate_512() {
+        return evaluate();
+    }
+    let inputs = [
+        range.start().as_selected_fiber(),
+        range.end().as_selected_fiber(),
+        candidate,
+    ]
+    .map(|input| {
+        input
+            .map(|root| &root.data.authority)
+            .filter(|authority| authority.data.policy.selects_approximate_512())
+    });
+    if inputs.iter().all(Option::is_none) {
+        return evaluate();
+    }
+    decided!(
+        crate::policy::classification_after_work(Classification::Decided(())),
+        Ok
+    );
+    for input in inputs.iter().flatten() {
+        policy.validate_retained_policy(input.data.policy)?;
+        decided!(policy.consume_retained_policy(input.data.policy), Ok);
+    }
+    let _scope = FiberScope(ADMITTED_FIBERS.replace(inputs.map(|authority| authority.cloned())));
+    evaluate()
+}
+
 impl BezierAlgebraicSelectedFiberAuthority2 {
+    /// Reuse only a charge for this very authority in an already qualified
+    /// observation. Sharing identifies the receipt, never equality of roots.
+    /// An unrelated selection and a fresh observation follow normal admission.
+    pub(super) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
+        if self.data.policy.selects_approximate_512()
+            && !policy.permits_approximate_512()
+            && policy.retained_object_policy() == self.data.policy
+            && ADMITTED_FIBERS.with_borrow(|inputs| {
+                inputs
+                    .iter()
+                    .flatten()
+                    .any(|input| Arc::ptr_eq(&self.data, &input.data))
+            })
+        {
+            return Classification::Decided(());
+        }
+        policy.consume_retained_policy(self.data.policy)
+    }
+
     /// Share the authored incidence, retained base and its policy among roots of the same fiber.
     pub(super) fn new(
         incidence: BivariatePolynomial,
@@ -416,7 +497,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         decided!(crate::policy::classification_after_work(
             Classification::Decided(())
         ));
-        policy.consume_retained_policy(self.data.authority.data.policy)
+        self.data.authority.consume_policy(policy)
     }
 
     /// Borrow the isolator and any exact point witness for this selected fiber root.
@@ -1411,10 +1492,7 @@ impl BezierAlgebraicSelectedFiberParameter2 {
         self.validate_policy(policy)?;
         other.validate_policy(policy)?;
         decided!(self.consume_selection(policy), Ok);
-        decided!(
-            policy.consume_retained_policy(other.data.authority.data.policy),
-            Ok
-        );
+        decided!(other.data.authority.consume_policy(policy), Ok);
         if self == other {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }

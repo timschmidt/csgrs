@@ -14,6 +14,61 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve selected contacts (15 December 2026)
+
+Keep the exact [support root count](../../crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs)
+and the [finite projection scope](../../crates/hypercurve/src/bezier_offset/selected_fiber.rs).
+Recheck near tangencies, nested projections and qualified replay
+when changing these paths. The guide missed one of two rational
+contacts. Recovering it can require full affine isolation. Each active
+qualified projection retains up to three shared fiber references
+on its thread until return or unwinding. It copies no equations.
+New terminal decisions remain disabled during strict comparisons.
+The zero radical identity also recovers a finite circular overlap.
+
+Production Rust including docs grew by 212 lines. The all-feature
+HyperDRC release CLI linked with the test dependencies on Linux
+x86-64 grew from 46,918,208 to 46,923,664 bytes (0.012%). GNU size
+reported text up 4,412 bytes, data up 256 and BSS down 632.
+The board workloads exercise downstream compatibility. They cannot
+measure the additional solver work on the new geometric fixtures.
+
+Compared with `3605521d6` using one CLI run per build. These runs
+overlapped other work and do not establish a performance trend.
+CPArti and HVP109A reports matched byte for byte at 520,280 and
+380,378 bytes respectively. The development allocation and stack
+probes grew from 27,979,184 and 27,989,632 bytes to 27,984,584
+and 27,995,104 bytes.
+
+| Board | Wall seconds | CPU seconds | Copper neck seconds | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| CPArti | 17.466 → 27.242 | 20.336 → 30.113 | 2.030 → 1.976 | 279,716 → 279,672 |
+| HVP109A | 88.678 → 75.867 | 262.777 → 212.170 | 68.243 → 55.621 | 364,444 → 371,036 |
+
+Keep the [previous memory limits](feature-tradeoffs.md#memory-for-the-seven-added-completions)
+including relative caps and headroom. Charge each increase against
+the available balance in bytes. Both layers matched the earlier
+output on cold and warm runs. All 26 stack readings were uncensored.
+
+| Board | Lifetime peak | Review peak | After report drop | After board drop | Allocations | Reallocations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| CPArti | 218,886,047 | 186,971,424 | 183,093,820 | 1,592,822 | 44,456,225 | 1,435,826 |
+| HVP109A | 225,654,972 | 225,654,972 | 164,251,048 | 1,448,320 | 2,103,674,048 | 84,879,840 |
+
+For caller, largest worker and combined stacks respectively,
+CPArti reached 63,960, 60,168 and 244,464 bytes and
+HVP109A reached 76,848, 76,544 and 302,992 bytes.
+
+| Measure | CPArti added / total / left | HVP109A added / total / left |
+| --- | ---: | ---: |
+| Lifetime peak | 49 / 49 / 4,194,255 | 0 / 12,649,662 / 8,321,858 |
+| Review peak | 230,001 / 230,001 / 66,878,863 | 0 / 74,133,987 / 9,752,093 |
+| After report drop | 0 / 120 / 33,554,312 | 1,090 / 36,072,272 / 4,822,192 |
+| After board drop | 0 / 224 / 392,992 | 1,065 / 348,039 / 45,177 |
+| CLI peak RSS | 0 / 3,391,488 / 130,826,240 | 6,750,208 / 126,795,776 / 7,421,952 |
+| Caller stack | 0 / 4,752 / 1,392 | 0 / 19,607 / 19,305 |
+| Concurrent stacks | 144 / 185,256 / 11,352 | 8,776 / 242,295 / 85,385 |
+
 ### Hypercurve round joins at radius collapse (15 December 2026)
 
 Keep the nonzero radial turn proof in the [join solver](../../crates/hypercurve/src/bezier_region/offset_joins.rs).

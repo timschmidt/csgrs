@@ -693,3 +693,60 @@ fn selected_fiber_diagonal_proof_retries_after_work_refusal() {
         );
     }
 }
+
+/// An authorized endpoint does not authorize an independently built
+/// fiber, a new observation or a later call after unwinding.
+#[test]
+fn selected_endpoint_charges_are_scoped_to_the_owning_projection() {
+    use crate::policy::resolve_certified_value;
+    let policy = CurveContext::APPROXIMATE_512;
+    let make = || {
+        resolve_certified_value(&policy, |attempt| {
+            attempt.observe_approximate_512();
+            selected_parameter(attempt)
+        })
+        .value
+    };
+    let first = make();
+    let second = make();
+    let range = |root| {
+        CurveParameterRange2::new_validated(
+            CurveParameter2::from_selected_fiber(root),
+            CurveParameter2::from(BezierParameter2::Exact(Real::one())),
+        )
+    };
+    let query = |root: &BezierAlgebraicSelectedFiberParameter2| {
+        policy
+            .strict_predicate_pass(|| root.order_to_real(&Real::zero(), &policy))
+            .unwrap()
+    };
+    let refused = Classification::Uncertain(UncertaintyReason::Unsupported);
+    let greater = Classification::Decided(std::cmp::Ordering::Greater);
+    let outer = resolve_certified_value(&policy, |attempt| {
+        with_admitted_fibers(&range(first.clone()), None, attempt, || {
+            assert_eq!(query(&first), greater);
+            assert_eq!(query(&second), refused);
+            let nested = resolve_certified_value(attempt, |_| query(&first));
+            assert_eq!(nested.value, refused);
+            assert_eq!(nested.certainty, crate::CurveCertainty::Certified);
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                with_admitted_fibers::<()>(&range(second.clone()), None, attempt, || {
+                    assert_eq!(query(&second), greater);
+                    assert_eq!(query(&first), refused);
+                    panic!("end inner projection");
+                })
+            }));
+            let panic = unwound.unwrap_err();
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&"end inner projection"));
+            assert_eq!(query(&first), greater);
+            assert_eq!(query(&second), refused);
+            Ok(Classification::Decided(()))
+        })
+    });
+    assert_eq!(outer.value.unwrap(), Classification::Decided(()));
+    assert_eq!(
+        outer.certainty,
+        crate::CurveCertainty::Approximate512Consumed
+    );
+    assert_eq!(query(&first), refused);
+}

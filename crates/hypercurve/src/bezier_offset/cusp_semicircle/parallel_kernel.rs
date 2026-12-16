@@ -825,6 +825,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Build the circle incidence, semicircle and diameter tests and
+    /// oriented tangent numerators in homogeneous coordinates. Requires
+    /// a rational frame and the target’s homogeneous power basis. The
+    /// consumer still has to isolate and select the actual contacts.
     pub(crate) fn rational_system(
         &self,
         other: &RationalBezier2,
@@ -1258,6 +1262,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))))
     }
 
+    /// Intersect a circle centered on a selected normal with a parallel.
+    /// Account for any known diagonal contact before isolating the remaining
+    /// finite and incident roots. Test the original normal sheets and retain
+    /// the selected parameters for replay. A zero projection can require a
+    /// component decision. A missing center parameter is a topology error.
     pub(in crate::bezier_offset) fn selected_parallel_normal_parallel_intersections(
         &self,
         other: &BezierParallel2,
@@ -1723,6 +1732,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Check the original radical relation and the selected half-plane at
+    /// one supplied parallel parameter. Reject a point off the semicircle,
+    /// distinguish its two ends by diameter sign and account for a reversal
+    /// of the parallel when reporting the tangent cross sign.
     pub(in crate::bezier_offset) fn parallel_contact_at_certified_parameter(
         &self,
         other: &BezierParallel2,
@@ -2011,6 +2024,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         })
     }
 
+    /// Isolate finite and incident contacts for a recursively defined
+    /// frame. Reuse an exact center when available and resolve angular
+    /// and tangent relations in the retained system. A coincident component
+    /// and a degenerate projection remain distinct from isolated contacts.
     pub(in crate::bezier_offset) fn recursive_circle_parallel_intersections(
         &self,
         other: &BezierParallel2,
@@ -2422,6 +2439,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Use the represented circle frame and the target’s exact parameter
+    /// domain to isolate and classify parallel contacts. Check the normal
+    /// sheet before accepting a whole circle component. An unresolved
+    /// projection cannot certify that the domain is disjoint.
     pub(in crate::bezier_offset) fn represented_parallel_intersections(
         &self,
         other: &BezierParallel2,
@@ -2662,6 +2683,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Adapt an exact rational image with unchanged parameter to a finite
+    /// parallel query. Clip mapped overlaps and remove contacts they cover.
+    /// Pass selected-fiber results through. A degenerate or undecided
+    /// initial rational query declines this specialization.
     pub(in crate::bezier_offset) fn finite_parallel_intersections_from_rational_component(
         &self,
         curve: &RationalBezier2,
@@ -2981,6 +3006,20 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// incident extension with this selected circle. All projection, bounds
     /// and normal-sheet decisions consume the retained finite domain.
     pub(crate) fn parallel_intersections(
+        &self,
+        other: &BezierParallel2,
+        range: &CurveParameterRange2,
+        incident: Option<&BezierParallelIncidentDomain2>,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParallelIntersections2>> {
+        selected_fiber::with_admitted_fibers(range, None, policy, || {
+            self.admitted_parallel_intersections(other, range, incident, policy)
+        })
+    }
+
+    /// Solve on the admitted finite range, retaining its boundaries in
+    /// the resulting maps even when a local sign query promotes a scalar.
+    fn admitted_parallel_intersections(
         &self,
         other: &BezierParallel2,
         range: &CurveParameterRange2,
@@ -3813,10 +3852,18 @@ impl BezierAlgebraicCuspSemicircle2 {
                 )?,
                 Ok
             );
-            let BezierAlgebraicFiberProjection2::Parameters(parameters) = projection else {
-                return Ok(Classification::Decided(
-                    BezierAlgebraicCuspParallelComponentReplay2::Degenerate,
-                ));
+            let parameters = match projection {
+                BezierAlgebraicFiberProjection2::Parameters(parameters) => parameters,
+                // The squared relation A² S − B² vanishes on this fiber.
+                // If A vanishes identically, so does B. There is no isolated
+                // sheet switch. Continue with the regular interior sample
+                // and clip the overlap against the selected half-plane.
+                BezierAlgebraicFiberProjection2::IdenticallyZero => Vec::new(),
+                BezierAlgebraicFiberProjection2::Degenerate => {
+                    return Ok(Classification::Decided(
+                        BezierAlgebraicCuspParallelComponentReplay2::Degenerate,
+                    ));
+                }
             };
             for parameter in parameters {
                 let after_start =
@@ -4314,6 +4361,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Share the reduced incidence and diameter equations, speed and
+    /// radius denominator in a one-field correspondence. Retain the
+    /// construction policy and begin with an empty parameter cache.
     pub(in crate::bezier_offset) fn parallel_parameter_map_from_reduced(
         &self,
         other: &BezierParallel2,

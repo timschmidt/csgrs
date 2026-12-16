@@ -6785,6 +6785,7 @@ fn incident_domain(
 
 /// Select both roots of (2u−t)(2u−t−1) on the positive fiber t²=1/2.
 /// Return them in increasing order together with the independently represented t.
+/// Select α/2 and (α + 1)/2 over the positive root of 2α² = 1.
 fn selected_fiber_quartile_parameters(
     policy: &CurveContext,
 ) -> (
@@ -6937,6 +6938,120 @@ fn selected_axis_projection_owns_finite_ranges_and_incident_roots() {
     }
 }
 
+/// Project an independent linear polynomial into a selected interval.
+/// Even though the answer is rational, its inclusion depends on both
+/// qualified boundaries. Replay must charge each new observation.
+#[test]
+fn selected_projection_charges_fresh_observations_and_rejects_strict_replay() {
+    use crate::policy::resolve_certified_value;
+    let policy = CurveContext::APPROXIMATE_512;
+    let range = resolve_certified_value(&policy, |attempt| {
+        attempt.observe_approximate_512();
+        let (start, end, _) = selected_fiber_quartile_parameters(attempt);
+        CurveParameterRange2::new_validated(
+            CurveParameter2::from_selected_fiber(start),
+            CurveParameter2::from_selected_fiber(end),
+        )
+    })
+    .value;
+    let polynomial =
+        BezierParameterPolynomial::try_new_power_basis(vec![Real::from(-1), Real::from(2)])
+            .unwrap();
+    let univariate = BezierSelectedDenseLastAxisUnivariate2::Polynomial {
+        polynomial,
+        square_free: true,
+    };
+    let project = |attempt: &CurveContext| {
+        selected_dense_last_axis_univariate_parameters_with_incident_domain(
+            &univariate,
+            CurveParameterDomain2::new(&range, None),
+            attempt,
+        )
+    };
+    for _ in 0..2 {
+        let replay = resolve_certified_value(&policy, project);
+        let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) =
+            replay.value.unwrap()
+        else {
+            panic!("the selected interval contains 1/2");
+        };
+        assert_eq!(roots, [BezierParameter2::Exact(r!(1 / 2))]);
+        assert_eq!(
+            replay.certainty,
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        assert!(matches!(
+            project(&CurveContext::STRICT),
+            Err(CurveError::IncompatiblePredicatePolicy)
+        ));
+        let denied = resolve_certified_value(&policy, |attempt| {
+            attempt.strict_predicate_pass(|| project(attempt))
+        });
+        assert!(matches!(
+            denied.value.unwrap(),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        ));
+        assert_eq!(denied.certainty, crate::CurveCertainty::Certified);
+    }
+}
+
+/// The nonconstant fiber u = α lies between α/2 and (α + 1)/2.
+/// Its own selected authority participates in exact clipping, then
+/// carries the qualified dependency into a separate observation.
+#[test]
+fn selected_projection_keeps_qualified_bounds_on_a_nonconstant_fiber() {
+    use crate::policy::resolve_certified_value;
+    let policy = CurveContext::APPROXIMATE_512;
+    let (range, base, alpha) = resolve_certified_value(&policy, |attempt| {
+        attempt.observe_approximate_512();
+        let (start, end, alpha) = selected_fiber_quartile_parameters(attempt);
+        let base = start.data.authority.data.retained_parameter.clone();
+        (
+            CurveParameterRange2::new_validated(
+                CurveParameter2::from_selected_fiber(start),
+                CurveParameter2::from_selected_fiber(end),
+            ),
+            base,
+            alpha,
+        )
+    })
+    .value;
+    let incidence =
+        BivariatePolynomial::new(vec![vec![Real::zero(), Real::one()], vec![Real::from(-1)]]);
+    let project = |attempt: &CurveContext| {
+        selected_fiber_parameters_in_range(&incidence, &base, &range, attempt)
+    };
+    let projected = resolve_certified_value(&policy, project);
+    let Classification::Decided(Some(roots)) = projected.value.unwrap() else {
+        panic!("expected the diagonal fiber root");
+    };
+    assert_eq!(
+        projected.certainty,
+        crate::CurveCertainty::Approximate512Consumed
+    );
+    let [root] = roots.as_slice() else {
+        panic!("one diagonal root")
+    };
+    let compared = resolve_certified_value(&policy, |attempt| root.order_to_real(&alpha, attempt));
+    assert_eq!(
+        compared.value.unwrap(),
+        Classification::Decided(std::cmp::Ordering::Equal)
+    );
+    assert_eq!(
+        compared.certainty,
+        crate::CurveCertainty::Approximate512Consumed
+    );
+    assert!(matches!(
+        policy.strict_predicate_pass(|| project(&policy)).unwrap(),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    ));
+    assert!(matches!(
+        root.order_to_real(&alpha, &CurveContext::STRICT),
+        Err(CurveError::IncompatiblePredicatePolicy)
+    ));
+}
+
+/// Clip a quartic at two selected irrational boundaries without promoting their defining fibers.
 #[test]
 fn selected_projection_replays_selected_boundaries_under_the_original_policy() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -22458,6 +22573,7 @@ fn selected_fiber_circle_overlap_preserves_an_isolated_parameter_visit() {
     }
 }
 
+/// Clip a unit circle and a displaced radius-two circle to the same selected quarter-arc range.
 #[test]
 fn circle_parallel_overlap_retains_selected_boundaries_and_policy() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -22846,6 +22962,58 @@ fn reconstructed_circle_overlap_reuses_parameter_identity_and_inverse() {
                 }
             }
         }
+    }
+}
+
+/// The displaced diameter y = (n² − 1)/(n² + 1) cuts the upper
+/// unit semicircle at x = ±2n/(n² + 1). Near the top the two simple
+/// roots can be closer than the floating guide’s discriminant cutoff.
+#[test]
+fn parallel_chord_keeps_both_near_tangent_circle_contacts() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let outcome = crate::policy::resolve_certified_value(&policy, |attempt| {
+            let circle = synthetic_independent_unit_cusp_semicircle(attempt);
+            let Classification::Decided(source) =
+                BezierAlgebraicChord2::try_new(pt!(-1, 0).into(), pt!(1, 0).into(), attempt)
+                    .unwrap()
+            else {
+                panic!("a diameter")
+            };
+            for n in [10_i64, 10_000_000] {
+                let x = (Real::from(2 * n) / Real::from(n * n + 1)).unwrap();
+                let y = (Real::from(n * n - 1) / Real::from(n * n + 1)).unwrap();
+                let target = source.parallel_left_retained(y.clone(), attempt).unwrap();
+                for chord in [target.clone(), target.reversed()] {
+                    let Classification::Decided(Some(contacts)) = circle
+                        .represented_parallel_support_chord_intersections_in_domain(
+                            &chord, true, attempt,
+                        )
+                        .unwrap()
+                    else {
+                        panic!("the horizontal secant must decide")
+                    };
+                    assert_eq!(contacts.len(), 2, "n = {n}");
+                    for abscissa in [-x.clone(), x.clone()] {
+                        let expected = CurvePoint2::from(Point2::new(abscissa, y.clone()));
+                        assert_eq!(
+                            contacts
+                                .iter()
+                                .filter(|c| c.point.same_point(&expected, attempt)
+                                    == Classification::Decided(true))
+                                .count(),
+                            1
+                        );
+                    }
+                    assert_ne!(contacts[0].tangent_cross_sign, RealSign::Zero);
+                    assert_ne!(contacts[1].tangent_cross_sign, RealSign::Zero);
+                    assert_ne!(
+                        contacts[0].tangent_cross_sign,
+                        contacts[1].tangent_cross_sign
+                    );
+                }
+            }
+        });
+        assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
     }
 }
 
@@ -27792,10 +27960,12 @@ fn dense_chord_normal_unit_semicircle_with_anchor(
     }
 }
 
+/// Construct the unit semicircle in the default chord-normal frame.
 fn dense_chord_normal_unit_semicircle(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
     dense_chord_normal_unit_semicircle_with_anchor(policy, None)
 }
 
+/// Anchor the unit semicircle on an independent chord with two selected endpoint fields.
 fn dense_chord_normal_independent_circle(
     policy: &CurveContext,
     label: &'static str,
@@ -27813,6 +27983,7 @@ fn dense_chord_normal_independent_circle(
     dense_chord_normal_unit_semicircle_with_anchor(policy, Some(anchor))
 }
 
+/// Join complementary semicircles as one nonzero-fill disk with material on the right.
 fn dense_chord_normal_full_circle_region(
     circle: BezierAlgebraicCuspSemicircle2,
     policy: &CurveContext,
@@ -27839,6 +28010,7 @@ fn dense_chord_normal_full_circle_region(
     .unwrap()
 }
 
+/// Close a clockwise rational quadratic quarter with its chord and retain the right-hand cap.
 fn rational_quadratic_cap_region(
     quarter: RationalQuadraticBezier2,
     policy: &CurveContext,
@@ -27871,6 +28043,7 @@ fn rational_quadratic_cap_region(
     .unwrap()
 }
 
+/// Close the counterclockwise folded prefix by a straight chord, with material on the left.
 fn rational_bezier_cap_region(arc: RationalBezier2, policy: &CurveContext) -> CurveRegion2 {
     let closing = QuadraticBezier2::from_line_segment(
         LineSeg2::try_new(arc.end().clone(), arc.start().clone()).unwrap(),
@@ -27904,6 +28077,7 @@ fn rational_bezier_cap_region(arc: RationalBezier2, policy: &CurveContext) -> Cu
     .unwrap()
 }
 
+/// Use the tangent intersection as control and scale all weights by the same nonzero sign.
 fn rational_unit_circle_quarter(
     start: Point2,
     control: Point2,
@@ -28228,6 +28402,9 @@ fn rank_independent_chord_normal_circle_partitions_folded_rational_overlap() {
     }
 }
 
+/// The upper right cap has one overlap with the two semicircles.
+/// The upper left cap has two. Require public intersection evidence
+/// without blockers and check that only cap minus disk is empty.
 fn assert_rank_independent_chord_normal_circle_overlap_completes_public_booleans(
     policy: CurveContext,
     quarter_index: usize,
@@ -28289,8 +28466,10 @@ fn assert_rank_independent_chord_normal_circle_overlap_completes_public_booleans
     assert!(!result.xor().is_empty());
 }
 
+/// Emit a separate regression for each policy, quarter and operand order.
 macro_rules! rank_independent_public_boolean_case {
     ($name:ident, $policy:expr, $quarter:expr, $cusp_is_first:expr) => {
+        /// Verify the circular overlap count and cap containment in all four Booleans.
         #[test]
         fn $name() {
             assert_rank_independent_chord_normal_circle_overlap_completes_public_booleans(
@@ -45283,6 +45462,7 @@ fn selected_norm_isolation_preserves_exterior_exact_and_algebraic_roots() {
     }
 }
 
+/// Both degree schedules must recover u = 3 on the selected base and exclude it on [4, 5].
 #[test]
 fn degenerate_fiber_projection_cannot_discard_an_exterior_selected_root() {
     let half = r!(1 / 2);
@@ -45326,17 +45506,14 @@ fn degenerate_fiber_projection_cannot_discard_an_exterior_selected_root() {
                     &policy,
                 )
                 .unwrap();
+                let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) =
+                    projection
+                else {
+                    panic!("the residual fiber is linear after removing the vertical component");
+                };
                 if has_root {
-                    assert!(matches!(
-                        projection,
-                        Classification::Decided(BezierAlgebraicFiberProjection2::Degenerate)
-                    ));
+                    assert_eq!(roots, [BezierParameter2::Exact(Real::from(3))]);
                 } else {
-                    let Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(roots)) =
-                        projection
-                    else {
-                        panic!("the disjoint finite range must be certified empty");
-                    };
                     assert!(roots.is_empty());
                 }
             }

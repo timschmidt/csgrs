@@ -683,8 +683,44 @@ pub(super) fn selected_fiber_parameters_in_range(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierAlgebraicSelectedFiberParameter2>>>> {
-    // Exact decisions keep the caller's evidence identity. Replacing the
-    // context with its strict counterpart would detach retained endpoints.
+    let projection = selected_fiber::with_admitted_fibers(range, None, policy, || {
+        isolate_fiber_candidates(incidence, retained_parameter, range, policy)
+    })?;
+    // The univariate path already checked the exact boundaries.
+    if incidence.coefficients.len() == 1 {
+        return Ok(projection);
+    }
+    let Classification::Decided(Some(candidates)) = projection else {
+        return Ok(projection);
+    };
+    // All candidates share one authority from the interval isolator.
+    // It inherits the qualification of the projection. Admit it before
+    // the domain starts its strict comparisons against each endpoint.
+    selected_fiber::with_admitted_fibers(range, candidates.first(), policy, || {
+        let domain = CurveParameterDomain2::new(range, None);
+        let mut retained = Vec::with_capacity(candidates.len());
+        for candidate in &candidates {
+            match domain.contains_finite_parameter(
+                &CurveParameter2::from_selected_fiber(candidate.clone()),
+                policy,
+            )? {
+                Classification::Decided(true) => retained.push(candidate.clone()),
+                Classification::Decided(false) => {}
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+            }
+        }
+        Ok(Classification::Decided(Some(retained)))
+    })
+}
+
+/// Return clipped roots for an ordinary polynomial. For a nonconstant
+/// fiber, isolate on the outward bounds for subsequent exact clipping.
+fn isolate_fiber_candidates(
+    incidence: &BivariatePolynomial,
+    retained_parameter: &BezierAlgebraicParameter2,
+    range: &CurveParameterRange2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<Option<Vec<BezierAlgebraicSelectedFiberParameter2>>>> {
     policy.strict_predicate_pass(|| {
         let domain = CurveParameterDomain2::new(range, None);
         if let [univariate] = incidence.coefficients.as_slice() {
@@ -722,29 +758,7 @@ pub(super) fn selected_fiber_parameters_in_range(
             )));
         }
         let (_, [lower, upper]) = decided!(domain.finite_envelope(policy)?, Ok);
-        let candidates = match selected_fiber_parameters_in_interval(
-            incidence,
-            retained_parameter,
-            lower,
-            upper,
-            policy,
-        )? {
-            Classification::Decided(Some(candidates)) => candidates,
-            decided @ Classification::Decided(None) => return Ok(decided),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        };
-        let mut retained = Vec::with_capacity(candidates.len());
-        for candidate in candidates {
-            match domain.contains_finite_parameter(
-                &CurveParameter2::from_selected_fiber(candidate.clone()),
-                policy,
-            )? {
-                Classification::Decided(true) => retained.push(candidate),
-                Classification::Decided(false) => {}
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-            }
-        }
-        Ok(Classification::Decided(Some(retained)))
+        selected_fiber_parameters_in_interval(incidence, retained_parameter, lower, upper, policy)
     })
 }
 
@@ -1892,7 +1906,7 @@ pub(super) fn algebraic_selected_fiber_root_predicate_sign(
     if matches!(bivariate_exact_nonzero_metadata(predicate), Some(None)) {
         return Ok(Classification::Decided(RealSign::Zero));
     }
-    decided!(policy.consume_retained_policy(authority.data.policy), Ok);
+    decided!(authority.consume_policy(policy), Ok);
     sign_at_admitted_fiber_root(authority, predicate, root, policy).map(classification_after_work)
 }
 
@@ -2221,10 +2235,7 @@ pub(super) fn algebraic_selected_fiber_pair_predicate_sign(
         return Ok(Classification::Decided(RealSign::Zero));
     }
     for root in [first, second] {
-        decided!(
-            policy.consume_retained_policy(root.data.authority.data.policy),
-            Ok
-        );
+        decided!(root.data.authority.consume_policy(policy), Ok);
     }
     if first == second {
         return first.predicate_sign(

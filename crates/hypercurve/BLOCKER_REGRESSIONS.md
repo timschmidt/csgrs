@@ -15,6 +15,9 @@ overlap correspondences and regularized sets exercised by their current consumer
 
 | Resolved blocker | Regression |
 | --- | --- |
+| Selected circle overlap returned a degenerate projection when the rational and radical terms both vanished | `circle_parallel_overlap_retains_selected_boundaries_and_policy` |
+| Qualified boundaries or candidate roots blocked exact finite clipping | `selected_projection_replays_selected_boundaries_under_the_original_policy`, `selected_projection_charges_fresh_observations_and_rejects_strict_replay`, `selected_projection_keeps_qualified_bounds_on_a_nonconstant_fiber`, `selected_endpoint_charges_are_scoped_to_the_owning_projection` |
+| The numeric guide missed a second circle contact near tangency | `parallel_chord_keeps_both_near_tangent_circle_contacts` |
 | A collapsed circular parallel blocked both outer joins at a notch or one join at an eroded reflex corner | `round_dilation_keeps_both_lips_of_a_collapsed_notch`, `eroding_a_frame_rounds_the_collapsed_notch_in_its_hole`, `four_vertex_opening_uses_both_ends_of_a_collapsed_arc`, `full_zone_opening_retains_the_reflex_vertex` |
 | Mixed-family `CurveRegion2` workload covering the 67 pathological fixture cells and four exact Boolean operations | `full_pathological_native_workload_decides_all_268_exact_booleans`; `pathological_pi_weight_conic_decides_native_booleans_without_projection`; `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` |
 | Algebraic polyline region crossings and all four Boolean operations (`77c36fad9`) | `retired_exact_curve_region_boolean_failures_remain_in_the_corpus` (`AlgebraicPolylineContacts`); `shared_demo_conic_cubic_contacts_are_complete`; `shared_demo_cubic_pair_contacts_are_complete` |

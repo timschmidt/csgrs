@@ -99,16 +99,32 @@ pub(super) fn selected_dense_last_axis_projection(
 /// decline both certificates and retain the complete exact sign fallback.
 #[derive(Clone, Debug)]
 pub(super) struct BezierDenseSelectedCandidateBox2 {
+    /// Refined source isolators in tensor-axis order.
     pub(super) sources: Vec<AlgebraicRootRepresentation>,
+    /// Singleton isolator on the last axis, paired with those source roots.
     pub(super) candidate: AlgebraicRootRepresentation,
 }
 
+/// A strict interval proof about the original tensor at the selected tuple.
 #[derive(Clone, Debug)]
 pub(super) enum BezierDenseCandidateBoxIncidence2 {
-    Root(BezierDenseSelectedCandidateBox2),
-    Disjoint(BezierDenseSelectedCandidateBox2),
+    /// The selected point is a zero.
+    Root(
+        /// Box proving joint incidence.
+        BezierDenseSelectedCandidateBox2,
+    ),
+    /// The projected root fails the original equation at this selection.
+    Disjoint(
+        /// Box certifying exclusion.
+        BezierDenseSelectedCandidateBox2,
+    ),
 }
 
+/// Try a product-box certificate for an algebraic target root. Refine
+/// the sources `source_lead` steps ahead of a fixed schedule through
+/// at most `min(maximum_steps, 512)` target steps. A signed enclosure
+/// can decide the tuple directly. Return `None` on an inapplicable
+/// input, stalled refinement or insufficient evidence.
 pub(super) fn projected_selected_dense_candidate_box_incidence(
     polynomial: &DenseTensorPolynomial,
     sources: &[AlgebraicRootRepresentation],
@@ -265,19 +281,28 @@ pub(super) fn projected_selected_dense_candidate_box_incidence(
     None
 }
 
+/// Reusable outcome of eliminating the source axes before choosing a target domain.
 #[derive(Debug)]
 pub(super) enum BezierSelectedDenseLastAxisUnivariate2 {
+    /// The selected fiber vanishes for every value of the target parameter.
     IdenticallyZero,
+    /// The selected fiber is a nonzero constant.
     Empty,
+    /// Isolate the projected roots and check them against the original selected tuple.
     Polynomial {
+        /// Eliminant that may include roots from other source selections.
         polynomial: BezierParameterPolynomial,
+        /// Whether strict square-free reduction succeeded, enabling specialized isolation.
         square_free: bool,
     },
 }
 
+/// Share the eliminant for one represented center and parallel across target subranges.
 #[derive(Debug)]
 pub(super) struct BezierRepresentedCenterParallelSchedule2 {
+    /// Projection before domain restriction or angular and normal-sheet tests.
     pub(super) univariate: BezierSelectedDenseLastAxisUnivariate2,
+    /// First decided isolation on the canonical unit range. Other domains isolate separately.
     pub(super) unit_interval: OnceLock<BezierAlgebraicFiberProjection2>,
 }
 
@@ -408,6 +433,10 @@ pub(super) fn selected_dense_last_axis_univariate(
     ))
 }
 
+/// Enumerate candidates in a finite range, on an incident ray or
+/// on the affine line. Square-free unit charts can use subdivision.
+/// For a bounded ray, exclude the barrier and all roots beyond it.
+/// Preserve a whole fiber as a distinct outcome.
 pub(super) fn isolate_selected_dense_last_axis_univariate(
     univariate: &BezierSelectedDenseLastAxisUnivariate2,
     domain: SelectedThirdAxisDomain2<'_>,
@@ -551,13 +580,17 @@ pub(super) fn selected_dense_last_axis_parameters_with_incident_domain(
     selected_dense_last_axis_univariate_parameters_with_incident_domain(&univariate, domain, policy)
 }
 
+/// Isolate the finite roots and any incident extension, charging
+/// qualified selected boundaries before strict clipping.
 pub(super) fn selected_dense_last_axis_univariate_parameters_with_incident_domain(
     univariate: &BezierSelectedDenseLastAxisUnivariate2,
     domain: CurveParameterDomain2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicFiberProjection2>> {
-    selected_axis_parameters_in_domain(domain, policy, |domain| {
-        isolate_selected_dense_last_axis_univariate(univariate, domain, policy)
+    selected_fiber::with_admitted_fibers(domain.finite, None, policy, || {
+        selected_axis_parameters_in_domain(domain, policy, |domain| {
+            isolate_selected_dense_last_axis_univariate(univariate, domain, policy)
+        })
     })
 }
 
@@ -602,8 +635,9 @@ pub(super) fn selected_dense_last_axis_active_degree(
 /// Uses a binary64 solve only to locate the at-most-two roots of one selected
 /// quadratic `P + sqrt(Q) R`. Each published parameter is independently
 /// certified as a simple root of the exact projection inside a
-/// rational interval. Failure to certify every numeric guide returns `None`
-/// so the complete global isolator remains the authority.
+/// rational interval disjoint from the other guides. A failed certificate
+/// declines the shortcut. The caller must still check the original sheet
+/// and the exact number of distinct roots before using this list.
 pub(super) fn selected_dense_guided_quadratic_parameters(
     rational: &DenseTensorPolynomial,
     radical: &DenseTensorPolynomial,
@@ -703,11 +737,13 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
         return Ok(Classification::Decided(None));
     }
 
-    let univariate = match selected_dense_last_axis_projection(projection, sources)? {
-        Classification::Decided(projection) => projection,
-        Classification::Uncertain(_reason) => {
-            return Ok(Classification::Decided(None));
-        }
+    let Some(univariate) = decided!(
+        crate::policy::optional_predicate(selected_dense_last_axis_projection(
+            projection, sources
+        )?),
+        Ok
+    ) else {
+        return Ok(Classification::Decided(None));
     };
     let coefficients = univariate
         .coefficients()
@@ -790,6 +826,18 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
         let Some(parameter) = parameter else {
             return Ok(Classification::Decided(None));
         };
+        // Two distinct numeric guesses can converge to the same projected
+        // root. Only disjoint, ordered isolators count as two witnesses.
+        if let (Some(BezierParameter2::Algebraic(previous)), BezierParameter2::Algebraic(current)) =
+            (parameters.last(), &parameter)
+            && compare_reals(
+                previous.interval().end(),
+                current.interval().start(),
+                &CurveContext::STRICT,
+            ) != Some(std::cmp::Ordering::Less)
+        {
+            return Ok(Classification::Decided(None));
+        }
         parameters.push(parameter);
     }
     Ok(Classification::Decided(Some(parameters)))

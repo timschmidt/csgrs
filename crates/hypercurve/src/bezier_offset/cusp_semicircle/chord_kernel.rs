@@ -4407,15 +4407,19 @@ impl BezierAlgebraicCuspSemicircle2 {
             &candidate_q_sources,
             &CurveContext::STRICT,
         )?;
-        match support_discriminant_sign {
+        // Positive source speed makes the authored support incidence
+        // genuinely quadratic. Count distinct roots on the entire line
+        // before clipping to the finite chord or the semicircle.
+        let expected = match support_discriminant_sign {
             Classification::Decided(RealSign::Negative) => {
                 return Ok(Classification::Decided(Some(Vec::new())));
             }
-            Classification::Decided(RealSign::Zero | RealSign::Positive) => {}
+            Classification::Decided(RealSign::Zero) => 1,
+            Classification::Decided(RealSign::Positive) => 2,
             Classification::Uncertain(reason) => {
                 return Ok(Classification::Uncertain(reason));
             }
-        }
+        };
         let guided_candidates = selected_dense_guided_quadratic_parameters(
             &candidate_rational,
             &candidate_radical,
@@ -4423,65 +4427,86 @@ impl BezierAlgebraicCuspSemicircle2 {
             &candidate_projection,
             &incidence_sources,
         )?;
-        let candidates = match guided_candidates {
-            Classification::Decided(Some(candidates)) => candidates,
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                match selected_dense_last_axis_parameters(
-                    &candidate_projection,
-                    &incidence_sources,
-                    SelectedThirdAxisDomain2::AffineLine,
-                    policy,
-                )? {
-                    Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(
-                        candidates,
-                    )) => candidates,
-                    Classification::Decided(BezierAlgebraicFiberProjection2::IdenticallyZero) => {
-                        return Err(CurveError::Topology(
+        let mut guided = decided!(
+            crate::policy::optional_specialization(guided_candidates),
+            Ok
+        )
+        .filter(|roots| roots.len() == expected);
+        let authored_candidates = loop {
+            let using_guide = guided.is_some();
+            let candidates = match guided.take() {
+                Some(candidates) => candidates,
+                None => {
+                    match selected_dense_last_axis_parameters(
+                        &candidate_projection,
+                        &incidence_sources,
+                        SelectedThirdAxisDomain2::AffineLine,
+                        policy,
+                    )? {
+                        Classification::Decided(BezierAlgebraicFiberProjection2::Parameters(
+                            candidates,
+                        )) => candidates,
+                        Classification::Decided(
+                            BezierAlgebraicFiberProjection2::IdenticallyZero,
+                        ) => {
+                            return Err(CurveError::Topology(
                             "a nonzero circle contained a represented parallel support component"
                                 .into(),
                         ));
-                    }
-                    Classification::Decided(BezierAlgebraicFiberProjection2::Degenerate) => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-                    }
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
-            }
-        };
-        let mut authored_candidates = Vec::with_capacity(candidates.len());
-        for candidate in candidates {
-            match dense_positive_square_root_transverse_root(
-                &candidate_rational,
-                &candidate_radical,
-                &candidate_q,
-                &incidence_sources,
-                &candidate,
-            ) {
-                Some(true) => authored_candidates.push(candidate),
-                Some(false) => {}
-                None => {
-                    let mut selected_tuple = incidence_sources.clone();
-                    selected_tuple.push(bezier_parameter_root_representation(&candidate));
-                    match dense_positive_square_root_sum_sign(
-                        &candidate_rational,
-                        &candidate_radical,
-                        &candidate_q,
-                        &selected_tuple,
-                        &CurveContext::STRICT,
-                    )? {
-                        Classification::Decided(RealSign::Zero) => {
-                            authored_candidates.push(candidate);
                         }
-                        Classification::Decided(RealSign::Negative | RealSign::Positive) => {}
+                        Classification::Decided(BezierAlgebraicFiberProjection2::Degenerate) => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                        }
                         Classification::Uncertain(reason) => {
                             return Ok(Classification::Uncertain(reason));
                         }
                     }
                 }
+            };
+            let mut authored_candidates = Vec::with_capacity(candidates.len());
+            for candidate in candidates {
+                match dense_positive_square_root_transverse_root(
+                    &candidate_rational,
+                    &candidate_radical,
+                    &candidate_q,
+                    &incidence_sources,
+                    &candidate,
+                ) {
+                    Some(true) => authored_candidates.push(candidate),
+                    Some(false) => {}
+                    None => {
+                        let mut selected_tuple = incidence_sources.clone();
+                        selected_tuple.push(bezier_parameter_root_representation(&candidate));
+                        match dense_positive_square_root_sum_sign(
+                            &candidate_rational,
+                            &candidate_radical,
+                            &candidate_q,
+                            &selected_tuple,
+                            &CurveContext::STRICT,
+                        )? {
+                            Classification::Decided(RealSign::Zero) => {
+                                authored_candidates.push(candidate);
+                            }
+                            Classification::Decided(RealSign::Negative | RealSign::Positive) => {}
+                            Classification::Uncertain(reason) => {
+                                return Ok(Classification::Uncertain(reason));
+                            }
+                        }
+                    }
+                }
             }
-        }
+            if authored_candidates.len() == expected {
+                break authored_candidates;
+            }
+            // A guide can isolate a conjugate or the other radical sheet.
+            // Retry once with all affine roots. A mismatch after the full
+            // projection cannot justify a partial list of contacts.
+            if !using_guide {
+                return Err(CurveError::Topology(
+                    "selected support root count disagrees with its exact discriminant".into(),
+                ));
+            }
+        };
         let represented = source_start
             .into_iter()
             .chain(source_end)
