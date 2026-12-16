@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC via-in-pad and teardrop warnings (2026-12-16)
+
+The public functions and rule names are unchanged. Review stored
+baselines and waivers for `via-in-pad-readiness` and `teardrop-readiness`.
+
+- The checks test each connected overlap against the strict area cutoff
+  before requesting report rings. A filtered component outside finite
+  report range no longer blocks an otherwise complete review.
+- Via-in-pad uses the copper geometry for candidate selection. A required
+  marker or geometry failure now reports uncertainty on the affected
+  layer alongside independent warnings. A warning describes copper
+  overlap. Check drill placement and fill requirements separately.
+- Shared work exhaustion blocks either review even if a candidate search
+  would otherwise yield no warnings.
+
 ## HyperDRC board clearance (2026-12-16)
 
 The public paths, signatures and rule identifiers remain stable. Review

@@ -14,7 +14,6 @@ use crate::checks::{
     geometry_result_for_check, intersection_for_check, record_result, review_board,
 };
 use crate::kicad::{BoardModel, CopperFeature, DrillFeature};
-use crate::projection::NativeProfile;
 use crate::report::{Severity, Violation, ViolationPolygon};
 use crate::{PcbGeometryUncertainty, PcbRegion, Scalar};
 use std::collections::BTreeSet;
@@ -84,10 +83,7 @@ impl Clearance<'_> {
         if components.is_empty() {
             return Ok(region_boundaries_within(left, right, self.limit)?.then_some(Hit::Markers));
         }
-        let mut shapes = Vec::new();
-        for component in components {
-            shapes.extend(NativeProfile::Component(component).shapes_above(layer, self.min_area)?);
-        }
+        let shapes = super::component_shapes_above(components, layer, self.min_area)?;
         if !shapes.is_empty() {
             return Ok(Some(Hit::Overlap(shapes)));
         }

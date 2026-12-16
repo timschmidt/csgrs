@@ -31,6 +31,11 @@ pub use connectivity::orphaned_zone_readiness;
 pub use connectivity::same_net_island_readiness;
 
 mod ipc;
+mod lands;
+/// Review narrow same-net segment entries into pads or vias.
+pub use lands::teardrop_readiness;
+/// Review via copper overlapping same-net pads on selected layers.
+pub use lands::via_in_pad_readiness;
 mod net_layers;
 /// Review via presence on multilayer signal nets.
 pub use net_layers::controlled_impedance_readiness;
@@ -208,203 +213,6 @@ pub fn copper_net_intent(board: &BoardModel, selected_layers: &[String]) -> Vec<
 
         Ok(violations)
     })
-}
-
-/// Run the `via_in_pad_readiness` design-readiness check or report helper.
-///
-/// The spatial index only proposes nearby same-layer pads; exact CSG overlap
-/// decides the finding. This makes via-in-pad fill, tent, and paste handoff risk
-/// visible for review.
-pub fn via_in_pad_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    crate::checks::run_geometry_check("via-in-pad-readiness", &[&board.source], || {
-        let features = selected_copper_features(board, selected_layers);
-        let vias = features
-            .iter()
-            .filter(|feature| feature.kind == CopperKind::Via)
-            .copied()
-            .collect::<Vec<_>>();
-        let pads = features
-            .iter()
-            .filter(|feature| feature.kind == CopperKind::Pad)
-            .copied()
-            .collect::<Vec<_>>();
-        let pad_spatial_index = CopperSpatialIndex::new(&pads, 1.0);
-        log::trace!(
-            "via-in-pad readiness: source={} vias={} pads={} buckets={} min_area={min_area:#.9}",
-            board.source,
-            vias.len(),
-            pads.len(),
-            pad_spatial_index.bucket_count(),
-            min_area = min_area.diagnostic_decimal(-256),
-        );
-        let mut violations = Vec::new();
-        let mut candidate_count = 0_usize;
-
-        for via in vias {
-            for pad_index in pad_spatial_index.same_layer_near_feature(via, 0.0) {
-                candidate_count += 1;
-                let pad = pads[pad_index];
-                if via.layer != pad.layer || via.net.is_none() || via.net != pad.net {
-                    continue;
-                }
-                if !regiones_within_clearance(&via.region, &pad.region, 0.0) {
-                    continue;
-                }
-
-                let overlap = match intersection_for_check(
-                    &via.region,
-                    &pad.region,
-                    "via-in-pad-readiness",
-                    vec![via.layer.clone()],
-                ) {
-                    Ok(overlap) => overlap,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                if shapes.is_empty() {
-                    continue;
-                }
-
-                violations.push(Violation::new(
-                "via-in-pad-readiness",
-                Severity::Warning,
-                vec![via.layer.clone()],
-                None,
-                shapes,
-                vec![via.try_location_f64()?, pad.try_location_f64()?],
-                Some(
-                    "via copper overlaps a same-net pad; confirm via-in-pad fill, tenting, or paste treatment"
-                        .to_string(),
-                ),
-            ));
-            }
-        }
-
-        log::trace!(
-            "via-in-pad readiness: source={} candidate_pairs={} violations={}",
-            board.source,
-            candidate_count,
-            violations.len()
-        );
-
-        Ok(violations)
-    })
-}
-
-/// Warn about narrow segment entries into same-net pads or vias on the
-/// same selected layer. An empty layer selection includes every layer.
-///
-/// The shorter axis-aligned segment span must be positive and strictly
-/// below `min_neck_width` in millimeters. Each warning carries the overlap
-/// components whose individual areas strictly exceed `min_area` in square
-/// millimeters. Touching alone produces no shape. This screen can miss a
-/// rotated or locally narrow entry and does not establish reinforcement.
-///
-/// A failed width query affects that segment. A failed intersection, area
-/// test or required report coordinate affects that pair. Failures, including
-/// shared work denial, appear as layer-specific geometry uncertainty.
-pub fn teardrop_readiness(
-    board: &BoardModel,
-    selected_layers: &[String],
-    min_neck_width: &Scalar,
-    min_area: &Scalar,
-) -> Vec<Violation> {
-    const CHECK: &str = "teardrop-readiness";
-    let features = selected_copper_features(board, selected_layers);
-    let anchors = features
-        .iter()
-        .copied()
-        .filter(|feature| matches!(feature.kind, CopperKind::Pad | CopperKind::Via))
-        .collect::<Vec<_>>();
-    let zero = Scalar::zero();
-    let anchor_index = super::spatial::NativeRegionSpatialIndex::new(
-        anchors.iter().map(|feature| &feature.region),
-        &zero,
-    );
-    let mut violations = Vec::new();
-    let mut measured_segments = 0usize;
-    let mut candidate_count = 0usize;
-    let mut segment_count = 0usize;
-    for segment in features
-        .iter()
-        .copied()
-        .filter(|feature| feature.kind == CopperKind::Segment)
-    {
-        segment_count += 1;
-        if segment.net.is_none() {
-            continue;
-        }
-        let candidates = anchor_index.candidates_near(&segment.region, &zero);
-        candidate_count += candidates.len();
-        let mut matching = candidates
-            .into_iter()
-            .map(|index| anchors[index])
-            .filter(|anchor| segment.layer == anchor.layer && segment.net == anchor.net)
-            .peekable();
-        if matching.peek().is_none() {
-            continue;
-        }
-        let Some(Some(segment_width)) = super::geometry_result_for_check(
-            narrow_copper_width(segment, min_neck_width, &mut measured_segments),
-            CHECK,
-            &[&segment.layer],
-            &mut violations,
-        ) else {
-            continue;
-        };
-        for anchor in matching {
-            let overlap = match intersection_for_check(
-                &segment.region,
-                &anchor.region,
-                CHECK,
-                vec![segment.layer.clone()],
-            ) {
-                Ok(overlap) => overlap,
-                Err(uncertainty) => {
-                    violations.push(*uncertainty);
-                    continue;
-                }
-            };
-            let result = (|| {
-                let shapes =
-                    multipolygon_to_shapes_scalar(&overlap.try_to_multipolygon()?, min_area)?;
-                if shapes.is_empty() {
-                    return Ok(None);
-                }
-                Ok(Some(Violation::new(
-                    CHECK,
-                    Severity::Warning,
-                    vec![segment.layer.clone()],
-                    None,
-                    shapes,
-                    vec![segment.try_location_f64()?, anchor.try_location_f64()?],
-                    Some(format!(
-                        "same-net segment neck width {segment_width:.6} into {:?} is below {min_neck_width:.6}; consider teardrops or wider entry geometry",
-                        anchor.kind
-                    )),
-                )))
-            })();
-            if let Some(Some(warning)) =
-                super::geometry_result_for_check(result, CHECK, &[&segment.layer], &mut violations)
-            {
-                violations.push(warning);
-            }
-        }
-    }
-
-    log::trace!(
-        "teardrop readiness: source={} segments={segment_count} measured_segments={measured_segments} anchors={} buckets={} min_neck_width={min_neck_width:.6} min_area={min_area:.9} candidate_pairs={candidate_count} violations={}",
-        board.source,
-        anchors.len(),
-        anchor_index.bucket_count(),
-        violations.len()
-    );
-    violations
 }
 
 /// Warn for each non-plated board hole whose actual overlap with a
@@ -1491,24 +1299,20 @@ fn looks_edge_intent_net(net: &str) -> bool {
     looks_gold_finger_net(net) || looks_chassis_net(net)
 }
 
-/// Use the supplied binary64 clearance to expand the left region's box
-/// on each axis. Missing bounds retain the candidate. This test alone
-/// cannot certify native boundary separation.
-fn regiones_within_clearance(left: &PcbRegion, right: &PcbRegion, clearance: f64) -> bool {
-    let Some(left_bounds) = left.conservative_bounds() else {
-        return true;
-    };
-    let Some(right_bounds) = right.conservative_bounds() else {
-        return true;
-    };
-
-    // Axis-aligned bounding boxes are used only as a broad-phase rejection
-    // before exact polygon predicates: cheap conservative culling first, exact
-    // distance or intersection only for surviving candidates.
-    left_bounds.min().x - clearance <= right_bounds.max().x
-        && left_bounds.max().x + clearance >= right_bounds.min().x
-        && left_bounds.min().y - clearance <= right_bounds.max().y
-        && left_bounds.max().y + clearance >= right_bounds.min().y
+/// Collect all qualifying components of one regularized board intersection.
+/// Decide strict native area before projecting each component. A failure
+/// invalidates this pair's entire shape list.
+fn component_shapes_above(
+    components: &[std::sync::Arc<hypercurve::CurveRegion2>],
+    layer: &str,
+    min_area: &Scalar,
+) -> Result<Vec<crate::report::ViolationPolygon>, crate::PcbGeometryUncertainty> {
+    let mut shapes = Vec::new();
+    for component in components {
+        let profile = crate::projection::NativeProfile::Component(component);
+        shapes.extend(profile.shapes_above(layer, min_area)?);
+    }
+    Ok(shapes)
 }
 
 /// Test scheduled copper for a filled intersection or a closed boundary
@@ -1681,6 +1485,7 @@ mod tests {
         via_in_pad_readiness,
     };
 
+    /// A 0.7 mm bore in a pad of roughly 0.4 mm radius falls short of a 0.1 mm ring.
     #[test]
     fn annular_ring_flags_small_pad() {
         let board = BoardModel {
@@ -1716,6 +1521,7 @@ mod tests {
         );
     }
 
+    /// A 0.5 mm radius around a 0.6 mm bore leaves exactly 0.2 mm, including at the cutoff.
     #[test]
     fn annular_ring_allows_via_at_minimum_ring() {
         let board = BoardModel {
@@ -1746,8 +1552,16 @@ mod tests {
         };
 
         assert!(annular_ring(&board, &crate::scalar::scalar("0.1"), &[]).is_empty());
+        assert!(annular_ring(&board, &crate::scalar::scalar("0.2"), &[]).is_empty());
+        let above = crate::scalar::scalar("0.200000000000000000001");
+        let rows = annular_ring(&board, &above, &[]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "annular-ring-readiness");
+        assert_eq!(rows[0].severity, crate::Severity::Error);
+        assert_eq!(rows[0].layers, ["F.Cu"]);
     }
 
+    /// A 0.15 mm nominal ring passes 0.14 mm but loses 0.02 mm to registration.
     #[test]
     fn annular_ring_tolerance_reports_nominal_pass_worst_case_failure() {
         let board = BoardModel {
@@ -1777,6 +1591,7 @@ mod tests {
         assert_eq!(violations[0].check, "annular-ring-tolerance");
     }
 
+    /// Exclude both a sufficient worst-case margin and a ring already failing nominally.
     #[test]
     fn annular_ring_tolerance_allows_compliant_or_already_nominal_failures() {
         let compliant = BoardModel {
@@ -1830,6 +1645,7 @@ mod tests {
         );
     }
 
+    /// Only selecting the back via exposes its registration shortfall.
     #[test]
     fn annular_ring_tolerance_respects_selected_layers() {
         let board = BoardModel {
@@ -1875,6 +1691,7 @@ mod tests {
         );
     }
 
+    /// A pad centered on a non-plated hole calls for plating review.
     #[test]
     fn plating_intent_reports_npth_with_nearby_copper() {
         let board = BoardModel {
@@ -1905,6 +1722,7 @@ mod tests {
         );
     }
 
+    /// A same-net segment cannot serve as the missing land of a plated drill.
     #[test]
     fn plating_intent_reports_plated_drill_without_pad_or_via_copper() {
         let board = BoardModel {
@@ -1941,6 +1759,7 @@ mod tests {
         );
     }
 
+    /// Accept a ground pad whose anchor is 0.01 mm from its plated drill.
     #[test]
     fn plating_intent_allows_plated_drill_with_same_net_pad() {
         let board = BoardModel {
@@ -1962,6 +1781,7 @@ mod tests {
         assert!(plating_intent(&board, &[], &crate::scalar::scalar("0.05")).is_empty());
     }
 
+    /// Keep the non-plated warning and the plated match amid 2,000 remote pads within the time limit.
     #[test]
     fn plating_intent_culls_sparse_copper_fields() {
         let mut copper = (0..2_000)
@@ -2020,6 +1840,7 @@ mod tests {
         );
     }
 
+    /// Mark the 0.18 mm non-plated drill at its center for a 0.25 mm route minimum.
     #[test]
     fn routed_slot_readiness_reports_small_npth_mechanical_drills() {
         let board = BoardModel {
@@ -2045,6 +1866,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[1.0, 2.0]]);
     }
 
+    /// Exclude the plated, zero-diameter and above-minimum records from cutter review.
     #[test]
     fn routed_slot_readiness_allows_plated_zero_or_large_drills() {
         let board = BoardModel {
@@ -2086,6 +1908,7 @@ mod tests {
         assert!(routed_slot_readiness(&board, &crate::scalar::scalar("0.25")).is_empty());
     }
 
+    /// Only the 0.15 mm hole exceeds a 10 to 1 limit through 1.6 mm of board.
     #[test]
     fn drill_aspect_ratio_flags_small_holes_for_board_thickness() {
         let drills = vec![
@@ -2120,6 +1943,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 0.0]]);
     }
 
+    /// A zero bore calls for the dedicated undefined-ratio warning.
     #[test]
     fn drill_aspect_ratio_reports_zero_diameter_without_dividing() {
         let drills = vec![DrillFeature {
@@ -2149,6 +1973,7 @@ mod tests {
         );
     }
 
+    /// Match nearby board and Excellon centers before flagging their 0.15 mm diameter difference.
     #[test]
     fn drill_table_consistency_reports_kicad_excellon_diameter_conflicts() {
         let board_drills = vec![DrillFeature {
@@ -2181,6 +2006,7 @@ mod tests {
         assert_eq!(violations[0].check, "drill-table-consistency");
     }
 
+    /// Attribute the diameter conflict to the Excellon and IPC-D-356 sources in that order.
     #[test]
     fn drill_table_consistency_reports_excellon_ipc356_diameter_conflicts() {
         let excellon_drills = vec![DrillFeature {
@@ -2223,6 +2049,7 @@ mod tests {
         );
     }
 
+    /// Accept a small diameter difference and ignore the larger remote hole.
     #[test]
     fn drill_table_consistency_allows_matching_or_unmatched_records() {
         let board_drills = vec![DrillFeature {
@@ -3031,6 +2858,184 @@ mod tests {
             started.elapsed() < std::time::Duration::from_secs(2),
             "via-in-pad should spatially cull distant pads before exact overlap review"
         );
+    }
+
+    /// Turn the unit overlap into a via on a pad or a segment on a via.
+    /// Keep separate anchors to check source order in each report.
+    fn land_pair(via: bool) -> BoardModel {
+        let mut board = teardrop_board();
+        if via {
+            board.copper[0].kind = CopperKind::Via;
+            board.copper[1].kind = CopperKind::Pad;
+        }
+        board
+    }
+
+    /// Run both land screens on the same unit-width, unit-area fixtures.
+    fn land_findings(board: &BoardModel, via: bool, area: &crate::Scalar) -> Vec<crate::Violation> {
+        if via {
+            via_in_pad_readiness(board, &[], area)
+        } else {
+            teardrop_readiness(board, &[], &2.into(), area)
+        }
+    }
+
+    /// A failed anchor projection or construction belongs to just one
+    /// via/pad pair. Preserve the surrounding ordered findings and evidence.
+    #[test]
+    fn via_in_pad_readiness_keeps_other_pads() {
+        for invalid_region in [false, true] {
+            let mut board = land_pair(true);
+            let mut failed = board.copper[1].clone();
+            if invalid_region {
+                failed.region = failed.region.with_exact_construction_error("invalid pad");
+            } else {
+                failed.location[0] = crate::scalar::scalar("1e400");
+            }
+            board.copper.push(failed);
+            board
+                .copper
+                .push(copper_rect("SIG", CopperKind::Pad, "F.Cu", 2., 0., 3., 1.));
+            let rows = via_in_pad_readiness(&board, &[], &0.into());
+            assert_eq!(rows.len(), 3, "{rows:?}");
+            assert_eq!(rows[1].check, "geometry-uncertainty");
+            assert_eq!(rows[1].layers, ["F.Cu"]);
+            let detail = rows[1].message.as_deref().unwrap();
+            assert!(detail.contains("via-in-pad-readiness"));
+            assert!(detail.contains(if invalid_region {
+                "invalid pad"
+            } else {
+                "copper-feature-location"
+            }));
+            for i in [0, 2] {
+                assert_eq!(rows[i].check, "via-in-pad-readiness");
+                assert_eq!(rows[i].severity, crate::Severity::Warning);
+                assert_eq!(rows[i].layers, ["F.Cu"]);
+                assert_eq!(rows[i].locations, [[1.5, 0.5], [i as f64 + 0.5, 0.5]]);
+                assert_eq!(rows[i].polygons.len(), 1);
+                assert_eq!(rows[i].polygons[0].area, 1.);
+            }
+        }
+    }
+
+    /// A remote unit square has no finite drawing. Its exact area still
+    /// decides equality before either a report ring or marker is needed.
+    #[test]
+    fn land_contact_checks_area_before_projection() {
+        let x = crate::scalar::scalar("1e400");
+        let remote = crate::geometry::rectangle_region(
+            &[x.clone(), 0.into()],
+            &[1.into(), 1.into()],
+            &0.into(),
+        )
+        .unwrap();
+        for via in [true, false] {
+            let mut board = land_pair(via);
+            for feature in &mut board.copper {
+                feature.region = PcbRegion::new(remote.clone(), None);
+                feature.location[0] = x.clone();
+            }
+            assert!(board.copper[0].region.try_to_multipolygon().is_err());
+            let rows = land_findings(&board, via, &1.into());
+            assert!(rows.is_empty(), "{via} {rows:?}");
+            let rows = land_findings(&board, via, &0.into());
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert_eq!(rows[0].check, "geometry-uncertainty");
+            assert_eq!(rows[0].layers, ["F.Cu"]);
+            assert!(rows[0].locations.is_empty() && rows[0].polygons.is_empty());
+        }
+    }
+
+    /// Even with no matching net, shared work denial blocks publication.
+    /// Retry the same board after leaving the exhausted scope.
+    #[test]
+    fn land_contact_denial_and_retry() {
+        for via in [true, false] {
+            let mut board = land_pair(via);
+            board.copper[1].net = None;
+            let review = || land_findings(&board, via, &0.into());
+            assert!(review().is_empty());
+            let denied = hypercurve::evaluate_with_budget(
+                crate::PREDICATE_POLICY,
+                hypercurve::WorkBudget::ZERO,
+                || {
+                    crate::test_support::deny_refinement();
+                    let rows = review();
+                    assert_eq!(rows.len(), 1, "{via} {rows:?}");
+                    assert_eq!(rows[0].check, "geometry-uncertainty");
+                    assert_eq!(rows[0].layers, ["test"]);
+                    assert!(rows[0].message.as_ref().unwrap().contains("budget"));
+                },
+            );
+            assert!(denied.result.is_err());
+            assert!(review().is_empty());
+        }
+    }
+
+    /// Detached markers do not control geometry. Measure disconnected
+    /// components individually, even when their sum exceeds the cutoff.
+    #[test]
+    fn land_contact_filters_components_independently() {
+        for via in [true, false] {
+            let mut board = land_pair(via);
+            board.copper[0].location = [100.into(), 0.into()];
+            board.copper[1].location = [(-100).into(), 0.into()];
+            board.copper[1].region = region(vec![square(0., 0., 1., 1.), square(2., 0., 2.5, 1.)]);
+            assert!(land_findings(&board, via, &1.into()).is_empty());
+            let rows = land_findings(&board, via, &crate::scalar::scalar("0.5"));
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].locations, [[100., 0.], [-100., 0.]]);
+            assert_eq!(rows[0].polygons.len(), 1);
+            assert_eq!(rows[0].polygons[0].area, 1.);
+            let rows = land_findings(&board, via, &0.into());
+            assert_eq!(rows.len(), 1);
+            let mut areas = rows[0].polygons.iter().map(|p| p.area).collect::<Vec<_>>();
+            areas.sort_by(f64::total_cmp);
+            assert_eq!(areas, [0.5, 1.]);
+        }
+    }
+
+    /// Filling only a hole or sharing an edge creates no regularized
+    /// overlap, even with a negative cutoff and an unusable marker.
+    #[test]
+    fn land_contact_requires_material() {
+        for via in [true, false] {
+            let mut board = land_pair(via);
+            board.copper[1].location[0] = crate::scalar::scalar("1e400");
+            let frame = Polygon::new(
+                square(-1., -1., 4., 2.).exterior().clone(),
+                vec![reversed_square(0., 0., 3., 1.).exterior().clone()],
+            );
+            for boundary in [frame, square(3., 0., 4., 1.)] {
+                board.copper[1].region = region(vec![boundary]);
+                assert!(land_findings(&board, via, &(-1).into()).is_empty());
+            }
+        }
+    }
+
+    /// A possible equality still needs a strict area decision under preview.
+    /// A missing net makes the pair ineligible before that comparison.
+    #[test]
+    fn land_contact_requires_decided_area_for_eligible_pairs() {
+        let limit =
+            crate::Scalar::one() + crate::test_support::terminal_zero(crate::Scalar::zero());
+        assert_eq!(crate::scalar::compare(&crate::Scalar::one(), &limit), None);
+        let verify = || {
+            for via in [true, false] {
+                let mut board = land_pair(via);
+                let rows = land_findings(&board, via, &limit);
+                assert_eq!(rows.len(), 1, "{rows:?}");
+                assert_eq!(rows[0].check, "geometry-uncertainty");
+                assert_eq!(rows[0].layers, ["F.Cu"]);
+                board.copper[0].net = None;
+                board.copper[1].net = None;
+                assert!(land_findings(&board, via, &limit).is_empty());
+            }
+        };
+        verify();
+        hypercurve::CurvePreviewOptions::try_approximate_512(1., 1.)
+            .unwrap()
+            .evaluate(verify);
     }
 
     /// Pair a unit-width strip with an anchor covering one square millimeter.
@@ -8441,6 +8446,7 @@ mod tests {
         );
     }
 
+    /// Check an exact 0.02 mm diameter difference at and just above the allowed tolerance.
     #[test]
     fn drill_table_consistency_treats_exact_matches_with_tolerance_as_clean() {
         let board_drills = vec![DrillFeature {
@@ -8471,8 +8477,22 @@ mod tests {
             )
             .is_empty()
         );
+        let compare = |limit| {
+            drill_table_consistency(
+                &board_drills,
+                &excellon_drills,
+                &[],
+                &crate::scalar::scalar(limit),
+            )
+        };
+        assert!(compare("0.02").is_empty());
+        let rows = compare("0.019999999999999999999");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].check, "drill-table-consistency");
+        assert_eq!(rows[0].layers, ["KiCad drills", "Excellon drills"]);
     }
 
+    /// Require both conflicts when Excellon differs from the board and the IPC record.
     #[test]
     fn drill_table_consistency_reports_kicad_excellon_and_ipc_conflicts() {
         let board_drills = vec![DrillFeature {

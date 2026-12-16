@@ -4,7 +4,9 @@ use hyperdrc::Scalar;
 use hyperdrc::kicad::{BoardModel, TrackLoadError, TrackLoadFailure, load_kicad_pcb};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Load a temporary front-copper segment and remove its file even on a parse error.
 fn board(fields: &str) -> anyhow::Result<BoardModel> {
+    /// Allocate a separate fixture name for each concurrent load in this process.
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
         "hyperdrc-track-failure-{}-{}.kicad_pcb",
@@ -21,6 +23,7 @@ fn board(fields: &str) -> anyhow::Result<BoardModel> {
     result
 }
 
+/// Require the first segment to fail with the same typed cause under STRICT, preview and STRICT again.
 fn invalid_source(fields: &str, expected: TrackLoadFailure) {
     for policy in [
         hyperlimit::PredicatePolicy::STRICT,
@@ -38,8 +41,11 @@ fn invalid_source(fields: &str, expected: TrackLoadFailure) {
     }
 }
 
+/// Generate a documented one-segment regression for the specified source
+/// text and typed failure. Every case runs across both policy transitions.
 macro_rules! malformed {
-    ($name:ident, $fields:literal, $failure:expr) => {
+    (#[doc = $description:literal] $name:ident, $fields:literal, $failure:expr) => {
+        #[doc = $description]
         #[test]
         fn $name() {
             invalid_source($fields, $failure);
@@ -47,11 +53,13 @@ macro_rules! malformed {
     };
 }
 malformed!(
+    /// Report the absent start field by name.
     start_missing,
     " (end 12 20) (width 2)",
     TrackLoadFailure::MissingField { field: "start" }
 );
 malformed!(
+    /// Distinguish an empty start list from an absent field.
     start_empty,
     "(start) (end 12 20) (width 2)",
     TrackLoadFailure::InvalidArity {
@@ -61,6 +69,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Identify the nonnumeric start X coordinate at value index zero.
     start_bad,
     "(start bad 20) (end 12 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -69,6 +78,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject a trailing value beyond the expected start arity.
     start_extra,
     "(start 10 20 30) (end 12 20) (width 2)",
     TrackLoadFailure::InvalidArity {
@@ -78,11 +88,13 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject a second start field even when both values agree.
     start_duplicate,
     "(start 10 20) (start 10 20) (end 12 20) (width 2)",
     TrackLoadFailure::DuplicateField { field: "start" }
 );
 malformed!(
+    /// Reject a nested list in place of the start X coordinate.
     start_nested,
     "(start (value 10) 20) (end 12 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -91,6 +103,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject NaN in the start X coordinate during source parsing.
     start_nan,
     "(start NaN 20) (end 12 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -99,6 +112,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject an infinite start X coordinate before geometry construction.
     start_infinity,
     "(start inf 20) (end 12 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -107,6 +121,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Report the arity of a start point missing its second coordinate.
     start_short,
     "(start 10) (end 12 20) (width 2)",
     TrackLoadFailure::InvalidArity {
@@ -116,6 +131,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Attribute a malformed start Y coordinate to value index one.
     start_bad_y,
     "(start 10 bad) (end 12 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -124,11 +140,13 @@ malformed!(
     }
 );
 malformed!(
+    /// Report the absent end field by name.
     end_missing,
     "(start 10 20)  (width 2)",
     TrackLoadFailure::MissingField { field: "end" }
 );
 malformed!(
+    /// Distinguish an empty end list from an absent field.
     end_empty,
     "(start 10 20) (end) (width 2)",
     TrackLoadFailure::InvalidArity {
@@ -138,6 +156,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Identify the nonnumeric end X coordinate at value index zero.
     end_bad,
     "(start 10 20) (end bad 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -146,6 +165,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject a trailing value beyond the expected end arity.
     end_extra,
     "(start 10 20) (end 10 20 30) (width 2)",
     TrackLoadFailure::InvalidArity {
@@ -155,11 +175,13 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject a second end field even when both values agree.
     end_duplicate,
     "(start 10 20) (end 12 20) (end 12 20) (width 2)",
     TrackLoadFailure::DuplicateField { field: "end" }
 );
 malformed!(
+    /// Reject a nested list in place of the end X coordinate.
     end_nested,
     "(start 10 20) (end (value 10) 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -168,6 +190,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject NaN in the end X coordinate during source parsing.
     end_nan,
     "(start 10 20) (end NaN 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -176,6 +199,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject an infinite end X coordinate before geometry construction.
     end_infinity,
     "(start 10 20) (end inf 20) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -184,6 +208,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Report the arity of a end point missing its second coordinate.
     end_short,
     "(start 10 20) (end 10) (width 2)",
     TrackLoadFailure::InvalidArity {
@@ -193,6 +218,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Attribute a malformed end Y coordinate to value index one.
     end_bad_y,
     "(start 10 20) (end 10 bad) (width 2)",
     TrackLoadFailure::InvalidNumber {
@@ -201,11 +227,13 @@ malformed!(
     }
 );
 malformed!(
+    /// Report the absent width field by name.
     width_missing,
     "(start 10 20) (end 12 20) ",
     TrackLoadFailure::MissingField { field: "width" }
 );
 malformed!(
+    /// Distinguish an empty width list from an absent field.
     width_empty,
     "(start 10 20) (end 12 20) (width)",
     TrackLoadFailure::InvalidArity {
@@ -215,6 +243,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Identify the nonnumeric width at value index zero.
     width_bad,
     "(start 10 20) (end 12 20) (width bad)",
     TrackLoadFailure::InvalidNumber {
@@ -223,6 +252,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject a trailing value beyond the expected width arity.
     width_extra,
     "(start 10 20) (end 12 20) (width 2 3)",
     TrackLoadFailure::InvalidArity {
@@ -232,11 +262,13 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject a second width field even when both values agree.
     width_duplicate,
     "(start 10 20) (end 12 20) (width 2) (width 2)",
     TrackLoadFailure::DuplicateField { field: "width" }
 );
 malformed!(
+    /// Reject a nested list in place of the width.
     width_nested,
     "(start 10 20) (end 12 20) (width (value 10))",
     TrackLoadFailure::InvalidNumber {
@@ -245,6 +277,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject NaN in the width during source parsing.
     width_nan,
     "(start 10 20) (end 12 20) (width NaN)",
     TrackLoadFailure::InvalidNumber {
@@ -253,6 +286,7 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject an infinite width before geometry construction.
     width_infinity,
     "(start 10 20) (end 12 20) (width inf)",
     TrackLoadFailure::InvalidNumber {
@@ -261,21 +295,25 @@ malformed!(
     }
 );
 malformed!(
+    /// Reject a negative stroke width before constructing copper.
     width_negative,
     "(start 10 20) (end 12 20) (width -1)",
     TrackLoadFailure::NegativeWidth
 );
 malformed!(
+    /// Detect a negative width even when binary64 conversion would yield zero.
     width_negative_subrange,
     "(start 10 20) (end 12 20) (width -1e-400)",
     TrackLoadFailure::NegativeWidth
 );
 malformed!(
+    /// A zero width still requires an end point.
     zero_width_missing_end,
     "(start 10 20) (width 0)",
     TrackLoadFailure::MissingField { field: "end" }
 );
 malformed!(
+    /// Validate the first start coordinate before omitting a zero-width segment.
     zero_width_invalid_start,
     "(start bad 20) (end 12 20) (width 0)",
     TrackLoadFailure::InvalidNumber {
@@ -284,6 +322,7 @@ malformed!(
     }
 );
 
+/// Verify the layer, net, midpoint and two membership controls through both aggregations.
 #[test]
 fn valid_source_controls_preserve_metadata_and_known_membership() {
     let model = board("(start 10 20) (end 12 20) (width 2)").unwrap();
@@ -311,6 +350,7 @@ fn valid_source_controls_preserve_metadata_and_known_membership() {
     }
 }
 
+/// Validated zero-width segments contribute no material even outside the finite coordinate range.
 #[test]
 fn validated_zero_width_is_empty_even_when_coordinates_exceed_binary64() {
     for fields in [
@@ -323,6 +363,7 @@ fn validated_zero_width_is_empty_even_when_coordinates_exceed_binary64() {
     }
 }
 
+/// Force root isolation to exhaust a zero-work scope and verify the blocker reason.
 fn deny_refinement() {
     let polynomial = hypercurve::BezierParameterPolynomial::try_new_power_basis(
         [-36, 1368, -11034, 31728, -38280, 16620]
@@ -336,6 +377,7 @@ fn deny_refinement() {
         if blocker.reason()==hypercurve::UncertaintyReason::BudgetExhausted));
 }
 
+/// Check the escaped load error and work counters before retrying in a fresh scope.
 #[test]
 fn exhausted_source_load_cannot_escape_as_a_board_and_later_load_recovers() {
     let mut escaped = None;
@@ -368,6 +410,7 @@ fn exhausted_source_load_cannot_escape_as_a_board_and_later_load_recovers() {
     );
 }
 
+/// Positive widths and distinct endpoints that collapse or overflow must block the board load.
 #[test]
 fn positive_source_that_the_finite_adapter_cannot_construct_is_an_error() {
     for fields in [
@@ -399,6 +442,7 @@ fn positive_source_that_the_finite_adapter_cannot_construct_is_an_error() {
     }
 }
 
+/// Attribute a missing width to segment index one and discard the valid prefix.
 #[test]
 fn second_segment_failure_does_not_publish_the_valid_prefix() {
     let error = board("(start 10 20) (end 12 20) (width 2)) (segment (start 0 0) (end 2 0)")
@@ -411,6 +455,7 @@ fn second_segment_failure_does_not_publish_the_valid_prefix() {
     );
 }
 
+/// Even with findings allowed, require exit code one, no report and a one-based source diagnostic.
 #[test]
 fn cli_preserves_source_diagnostic_and_cannot_allow_a_failed_load() {
     let path = std::env::temp_dir().join(format!(
@@ -448,6 +493,7 @@ fn cli_preserves_source_diagnostic_and_cannot_allow_a_failed_load() {
     );
 }
 
+/// Check exact disk bounds, area and three radial classifications across policies and decimal spellings.
 #[test]
 fn coincident_tracks_are_exact_disks_including_decimal_source_precision() {
     for (fields, center, radius) in [

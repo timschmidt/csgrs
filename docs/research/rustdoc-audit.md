@@ -47488,6 +47488,72 @@ Local evidence branch `rustdoc-board-clearance-20261216` at
 `28ec6ca58f5e2647c985b4e0765e81b20ded93918ae3b739e9fdb0b4c95d2a0f`). It includes both patches, commands, probes, CLI references
 and logs.
 
+## HyperDRC land contacts and KiCad inputs (16 December 2026)
+
+Reviewed all of `crates/hyperdrc/src/checks/board/lands.rs`,
+`crates/hyperdrc/tests/kicad_pad_sources.rs` and
+`crates/hyperdrc/tests/kicad_track_failures.rs`, including the macro
+invocations and local fixture counters. Partial review of crates/hyperdrc/src/checks/board.rs
+covered the previous via and segment entry paths, the width gate,
+layer selection, component reports, exports and embedded tests for these
+rules, annular ring, plating, routed slots, drill aspect ratio and drill
+table comparisons. Reviewed the shared area gate in
+`crates/hyperdrc/src/checks/board/clearance.rs` and corresponding guidance
+in `crates/hyperdrc/src/checks/README.md`. Traced pad and segment parsing,
+native intersection, area and projection, report markers, CLI rule selection
+and the corresponding drill checks.
+
+For P6, P8, P9, P19 and P30, board review owns the decision on a pair
+of same-layer features with a common assigned net. At `b6440a87a`,
+16 existing checks passed and all three additions in the failure patch
+failed. Via review lost valid surrounding warnings after a bad pad.
+A remote overlap required a drawing even at the area cutoff. Already
+exhausted work could produce a clear result before any pair qualified.
+CLI cases reproduced the lost via findings and unnecessary projection
+for both a via and a coincident track at `1e400`.
+
+Both checks now use outward shape bounds and STRICT board review.
+Via copper is compared with pads. Segments require a positive short
+axis span below the limit and may also overlap vias. Each regularized
+component needs its own native area strictly above the cutoff to require
+report rings. One failed report blocks the pair, including both markers.
+Shared exhaustion suppresses the batch. These tests do not establish
+drill containment, the true local neck width, or exact end caps for
+noncoincident tracks. The track tests explicitly cover the current finite
+adapter's refusal cases and distinguish exact coincident disks.
+
+Added six regressions including detached anchors, disjoint components,
+a hole, edge contact, a preview caller, exhaustion and retry. Documented
+18 existing drill tests. Extended the 0.2 mm nominal ring and 0.02 mm
+diameter difference controls to exact equality and a strict failure
+within one binary64 step. Source comparison retained all 276 previous
+board tests and the KiCad fixture bodies. Expanded board coverage rose
+from 96/276 to 120/282. HyperDRC library tests remain partial at
+1,601/2,106. Board declarations reached 64/64 in library mode and 84/84
+in test mode. The land and clearance modules have 9/9 and 23/23 in both
+modes, counting one derived clearance member separately.
+
+KiCad pad and track targets respectively moved from 0/7 and 1/5 to
+7/7 and 5/5 documented declarations under test configuration.
+Expanded tests rose from zero documented to 33/33 and 39/39, including
+32 individual malformed-track cases. Checked the generated documentation
+attribute against each case's typed failure and unchanged input.
+
+Formatting, all-feature HyperDRC library and test Clippy, both Rustdoc
+builds with warnings denied, rendered page checks, three doctests,
+40 focused and 358 related library tests and 126 integration tests passed.
+The CLI preserved the six ordinary reports on ordered JSON comparison.
+Two remote filtered overlaps now clear. Each mixed-pad case reports both
+valid warnings and the intervening uncertainty. The owner's full-check
+waiver applies. See the [development comparison](feature-tradeoffs.md#hyperdrc-land-contacts-and-kicad-inputs-16-december-2026)
+for P35–P37 scope and limits.
+
+Local evidence branch `rustdoc-board-lands-20261216` at
+`30df50da6714ef29de64a14e485b4a6b41106458` retains `docs/evidence/2026-12-16-board-lands`
+(38 files, 149,065 bytes, digest
+`8a4f6eb7a79e7fe7a47acba5b45a490fe16e8987eb5d2ce6b66e8b653dc3e7ff`). It includes failure and final code patches, commands, CLI
+fixtures, inventories, cost probes and logs.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -47546,9 +47612,10 @@ under the KiCad loader contract. Review the remaining board
 and artifact helpers alongside their layer, archive and policy consumers.
 Follow the file applicability inventory through explicit pair assignments and mixed
 unrecognized artwork. Continue the embedded board test review.
-Check via-in-pad selection with detached or unprojectable anchors,
-native component area at the cutoff, and a failed overlap between
-independent pairs. Follow the remaining compatibility grid callers.
+Follow the remaining compatibility grid callers in trace junction,
+reference-plane void and gold-finger spacing review. Check whether an
+unprojectable feature can erase other findings or trigger projection of
+filtered components. Review the board point checks and distance references.
 Review duplicate and skipped archive members, extraction limits, abrupt exit with archive
 inputs and temporary paths in reports. Review pre-existing files in converted
 output directories and converter source attribution across edits.

@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperDRC land contacts and KiCad inputs (16 December 2026)
+
+Keep the [land review changes](rustdoc-audit.md#hyperdrc-land-contacts-and-kicad-inputs-16-december-2026).
+Native bounds keep markers out of contact selection. The area test
+precedes projection and independent pairs survive a local refusal.
+Dense layouts can still require every eligible pair.
+
+The Linux development probe compared `b6440a87a` to the final code
+on a Xeon E5-2680 v2. It loaded 96 KiCad tracks and used the first
+track in each triple as the coincident pad, via and segment geometry.
+Each sequence held 32 via-in-pad and 64 teardrop warnings, checked
+their identifiers, layers, locations, component counts, areas and
+absence of holes, then dropped both reports.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Median ms per five sequences | 115.477 | 114.795 |
+| Allocations / reallocations | 4,986 / 641 | 5,111 / 641 |
+| Requested bytes with growth | 354,408 | 379,816 |
+| Peak live bytes | 102,078 | 101,688 |
+| Held / after drop, bytes | 82,608 / 1,936 | 82,608 / 1,936 |
+| Maximum process RSS, KiB | 20,084 | 19,708 |
+| Probe executable, bytes | 53,491,320 | 53,433,240 |
+
+Seven alternating pairs of fresh processes after a warmup pair gave
+medians within 1% of each other. A separate sequence measured heap use
+from its starting balance through report drop with the board retained.
+Peak live memory fell by 390 bytes while requested bytes rose by
+25,408. Revisit temporary allocation on dense fields and disconnected
+overlaps. RSS can include launcher costs. These probes exclude parsing
+time, release binaries and cases that used to lose independent reports.
+
 ### HyperDRC board clearance (16 December 2026)
 
 Keep the [clearance corrections](rustdoc-audit.md#hyperdrc-board-clearance-16-december-2026).

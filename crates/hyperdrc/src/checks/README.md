@@ -610,13 +610,20 @@ excludes ground and chassis copper. It needs finite markers only for a
 boundary-only warning. The separate grounding and plating checks compare
 native anchor distances and keep each hole's diagnostics in board order.
 
-Via-in-pad readiness uses the copper spatial index before same-net
-overlap checks. Teardrop readiness indexes the native regions of pads and
-vias. It compares the shorter segment envelope span with the width limit
-only for candidates on the same net and layer. A warning needs at least
-one overlap component above the area limit. It retains every qualifying
-component and both feature anchors. A failed area test or report coordinate
-leaves other pairs eligible for review.
+[Via-in-pad and teardrop review](board/lands.rs) use native copper bounds
+to find candidates on the same selected layer with the same assigned net.
+An unavailable enclosure keeps the pair eligible. Via-in-pad compares via
+copper with pads. A warning alone cannot establish whether the bore is
+inside the pad or how it will be filled. Teardrop review compares segments
+with pads and vias. The shorter axis-aligned segment span must be positive
+and strictly below the width limit. This can miss narrow diagonal entries.
+
+Both checks require at least one connected component of the regularized
+intersection strictly above the area limit. They measure each native
+component before projecting its rings. Warnings include every qualifying
+polygon and both markers, source first. A failed width decision blocks a
+segment. A failed intersection, area decision or required projection blocks
+one pair. Shared work exhaustion blocks the entire review.
 
 ## Signal Checks
 

@@ -1,15 +1,23 @@
+//! Exercise KiCad pad placement and shape parsing through the file loader.
+//!
+//! Check native bounds, areas and membership separately from finite report
+//! markers. Malformed pad data stays attached to the affected feature and
+//! must reach consumers that need its geometry.
+
 use hypercurve::RegionPointLocation;
 use hyperdrc::Scalar;
 use hyperdrc::geometry::{SourceScalar, SourceUnit};
 use hyperdrc::kicad::{BoardModel, load_kicad_pcb};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Parse the fixture literal as an exact millimeter value and reject invalid test data.
 fn scalar(token: &str) -> Scalar {
     SourceScalar::parse(SourceUnit::KiCadMillimeter, token)
         .unwrap()
         .value
 }
 
+/// Require provable equality under STRICT, including expressions involving pi.
 fn same(actual: &Scalar, expected: &Scalar) {
     assert_eq!(
         hyperlimit::compare_reals(actual, expected, hyperlimit::PredicatePolicy::STRICT).value(),
@@ -18,6 +26,7 @@ fn same(actual: &Scalar, expected: &Scalar) {
     );
 }
 
+/// Read the nonempty native bounding box in minimum XY then maximum XY order.
 fn bounds(region: &hyperdrc::PcbRegion) -> [Scalar; 4] {
     let native = region.clone().try_into_native().unwrap();
     let bounds = native.bounds().unwrap().unwrap();
@@ -29,7 +38,9 @@ fn bounds(region: &hyperdrc::PcbRegion) -> [Scalar; 4] {
     ]
 }
 
+/// Load a temporary one-pad footprint and remove its file before inspecting the result.
 fn board(footprint_at: &str, shape: &str, details: &str) -> BoardModel {
+    /// Distinguish concurrent fixture files within the current process.
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
         "hyperdrc-pad-source-{}-{}.kicad_pcb",
@@ -45,6 +56,7 @@ fn board(footprint_at: &str, shape: &str, details: &str) -> BoardModel {
     result.unwrap()
 }
 
+/// Check both horizontal extrema and the right boundary at a center beyond 2^53.
 fn rectangle_case(shape: &str, extra: &str) {
     let board = board(
         "",
@@ -69,21 +81,25 @@ fn rectangle_case(shape: &str, extra: &str) {
     );
 }
 
+/// A narrow rectangle must straddle its exact center despite binary64 cancellation.
 #[test]
 fn decimal_rectangle_geometry_agrees_with_its_exact_marker() {
     rectangle_case("rect", "");
 }
 
+/// Keep the straight right edge at half width with quarter-width corner rounding.
 #[test]
 fn decimal_roundrect_geometry_agrees_with_its_exact_marker() {
     rectangle_case("roundrect", "(roundrect_rratio 0.25)");
 }
 
+/// A zero trapezoid delta preserves both side positions of the source rectangle.
 #[test]
 fn decimal_trapezoid_geometry_agrees_with_its_exact_marker() {
     rectangle_case("trapezoid", "(rect_delta 0 0)");
 }
 
+/// Recover the radius from a long decimal diameter at a large displacement.
 #[test]
 fn decimal_circle_diameter_is_halved_after_exact_parsing() {
     let board = board(
@@ -99,6 +115,7 @@ fn decimal_circle_diameter_is_halved_after_exact_parsing() {
     same(&bounds[2], &(&center + &radius));
 }
 
+/// Union all three oval pieces and check the full horizontal extent including caps.
 #[test]
 fn decimal_oval_keeps_the_straight_body_and_both_cap_centers() {
     let board = board(
@@ -118,6 +135,7 @@ fn decimal_oval_keeps_the_straight_body_and_both_cap_centers() {
     same(&bounds[2], &(&center + &half_length));
 }
 
+/// Compare the rounded area with the four removed corner squares less their arcs.
 #[test]
 fn roundrect_ratio_product_keeps_source_digits() {
     let ratio = scalar("0.10000000000000000000001");
@@ -131,6 +149,7 @@ fn roundrect_ratio_product_keeps_source_digits() {
     same(&board.copper[0].region.try_area().unwrap(), &expected);
 }
 
+/// Subtract four triangular cuts computed from the full decimal setback.
 #[test]
 fn chamfer_ratio_product_keeps_source_digits() {
     let distance = scalar("0.20000000000000000000002");
@@ -145,6 +164,7 @@ fn chamfer_ratio_product_keeps_source_digits() {
     );
 }
 
+/// Subtract one triangle and three rounded losses from a two-by-four pad.
 #[test]
 fn selected_chamfer_keeps_rounding_on_the_other_three_corners() {
     let board = board(
@@ -161,6 +181,7 @@ fn selected_chamfer_keeps_rounding_on_the_other_three_corners() {
     );
 }
 
+/// A positive footprint quarter turn moves local positive X toward negative board Y.
 #[test]
 fn footprint_rotation_uses_kicad_coordinate_handedness() {
     let board = board("(at 10.1 20.2 90)", "rect", "(at 2.3 0 0) (size 2 4)");
@@ -172,6 +193,7 @@ fn footprint_rotation_uses_kicad_coordinate_handedness() {
     );
 }
 
+/// An explicit zero pad angle keeps its two-unit width horizontal after footprint rotation.
 #[test]
 fn pad_orientation_is_absolute_in_the_board_frame() {
     let board = board("(at 0 0 90)", "rect", "(at 0 0 0) (size 2 4)");
@@ -179,6 +201,7 @@ fn pad_orientation_is_absolute_in_the_board_frame() {
     assert_eq!(bounds, [-1, -2, 1, 2].map(Scalar::from));
 }
 
+/// Omitting the angle keeps the same board axes as an explicit zero angle.
 #[test]
 fn omitted_pad_orientation_is_axis_aligned_in_the_board_frame() {
     let board = board("(at 0 0 90)", "rect", "(at 0 0) (size 2 4)");
@@ -186,6 +209,7 @@ fn omitted_pad_orientation_is_axis_aligned_in_the_board_frame() {
     assert_eq!(bounds, [-1, -2, 1, 2].map(Scalar::from));
 }
 
+/// Locate an asymmetric trapezoid corner after exactly one clockwise quarter turn.
 #[test]
 fn pad_rotation_uses_kicad_handedness_without_adding_footprint_angle() {
     let board = board(
@@ -199,6 +223,7 @@ fn pad_rotation_uses_kicad_handedness_without_adding_footprint_angle() {
     );
 }
 
+/// Rotate the local drill offset once and apply it to the placed pad center.
 #[test]
 fn drill_offset_uses_absolute_pad_rotation() {
     let board = board(
@@ -210,6 +235,7 @@ fn drill_offset_uses_absolute_pad_rotation() {
     assert_eq!(board.drills[0].location, [10, 17].map(Scalar::from));
 }
 
+/// Require five primitive shapes just 1e-400 mm wide to contain their center.
 #[test]
 fn nonzero_dimensions_below_binary64_range_remain_native() {
     for shape in ["rect", "circle", "oval", "trapezoid", "roundrect"] {
@@ -226,6 +252,7 @@ fn nonzero_dimensions_below_binary64_range_remain_native() {
     }
 }
 
+/// A center outside binary64 range still permits exact placement, area and membership.
 #[test]
 fn overflowing_finite_view_does_not_erase_exact_source_geometry() {
     let board = board("(at 1e400 0)", "rect", "(size 2 4)");
@@ -242,6 +269,7 @@ fn overflowing_finite_view_does_not_erase_exact_source_geometry() {
     );
 }
 
+/// Require one retained pad with a field-specific area error and a failed emptiness query.
 fn fails(shape: &str, details: &str, expected_field: &str) {
     let board = board("", shape, details);
     assert_eq!(board.copper.len(), 1);
@@ -250,6 +278,7 @@ fn fails(shape: &str, details: &str, expected_field: &str) {
     assert!(board.copper[0].region.try_is_empty().is_err());
 }
 
+/// Reject missing, nested and nonnumeric values in a present rounding field.
 #[test]
 fn malformed_rounding_ratio_does_not_select_the_default() {
     for ratio in ["", "oops", "NaN", "inf", "(bad)"] {
@@ -261,6 +290,7 @@ fn malformed_rounding_ratio_does_not_select_the_default() {
     }
 }
 
+/// Preserve an invalid chamfer ratio even when just the top left corner is selected.
 #[test]
 fn malformed_chamfer_ratio_does_not_select_a_rounded_rectangle() {
     for ratio in ["", "oops", "NaN", "inf", "(bad)"] {
@@ -272,6 +302,7 @@ fn malformed_chamfer_ratio_does_not_select_a_rounded_rectangle() {
     }
 }
 
+/// Reject a present trapezoid delta without two usable coordinates.
 #[test]
 fn malformed_delta_does_not_select_an_ordinary_rectangle() {
     for delta in ["", "1", "oops 0", "NaN 0", "(bad) 0"] {
@@ -283,6 +314,7 @@ fn malformed_delta_does_not_select_an_ordinary_rectangle() {
     }
 }
 
+/// Keep incomplete and malformed pad coordinates visible through the area query.
 #[test]
 fn malformed_pad_position_does_not_select_the_origin() {
     for position in ["", "1", "oops 0", "NaN 0", "(bad) 0"] {
@@ -290,6 +322,7 @@ fn malformed_pad_position_does_not_select_the_origin() {
     }
 }
 
+/// A supplied invalid angle blocks geometry even when both coordinates are valid.
 #[test]
 fn malformed_pad_angle_does_not_select_zero_rotation() {
     for angle in ["oops", "NaN", "inf", "(bad)"] {
@@ -297,6 +330,7 @@ fn malformed_pad_angle_does_not_select_zero_rotation() {
     }
 }
 
+/// Attribute invalid parent translation or rotation to the footprint on the child feature.
 #[test]
 fn malformed_footprint_position_is_a_retained_source_failure() {
     for at in ["(at)", "(at 1)", "(at oops 0)", "(at 0 0 oops)"] {
@@ -313,6 +347,7 @@ fn malformed_footprint_position_is_a_retained_source_failure() {
     }
 }
 
+/// Check the default quarter-width radius and zero trapezoid delta against known areas.
 #[test]
 fn absent_optional_parameters_keep_the_documented_defaults() {
     let rect = board("", "rect", "(size 2 4)");
@@ -326,6 +361,7 @@ fn absent_optional_parameters_keep_the_documented_defaults() {
     same(&trapezoid.copper[0].region.try_area().unwrap(), &8.into());
 }
 
+/// A provably narrow pad still needs a finite marker to report its width.
 #[test]
 fn an_unrepresentable_required_width_marker_is_uncertain() {
     let board = board("(at 1e400 0)", "rect", "(size 2 4)");
@@ -334,6 +370,7 @@ fn an_unrepresentable_required_width_marker_is_uncertain() {
     assert_eq!(findings[0].check, "geometry-uncertainty");
 }
 
+/// An unassigned pad with an overflowing center blocks the net warning.
 #[test]
 fn an_unrepresentable_required_net_marker_is_uncertain() {
     let board = board("(at 1e400 0)", "rect", "(size 2 4)");
@@ -342,6 +379,7 @@ fn an_unrepresentable_required_net_marker_is_uncertain() {
     assert_eq!(findings[0].check, "geometry-uncertainty");
 }
 
+/// A malformed footprint placement blocks the marker for an unassigned pad.
 #[test]
 fn a_failed_source_cannot_supply_a_fabricated_origin_marker() {
     let board = board("(at oops 0)", "rect", "(size 2 4)");
@@ -350,6 +388,7 @@ fn a_failed_source_cannot_supply_a_fabricated_origin_marker() {
     assert_eq!(findings[0].check, "geometry-uncertainty");
 }
 
+/// Check analytic area and individual corner membership for all masks at zero and 90 degrees.
 #[test]
 fn every_chamfer_selection_keeps_unselected_round_corners_after_rotation() {
     let corners = ["top_left", "top_right", "bottom_right", "bottom_left"];
@@ -396,6 +435,7 @@ fn every_chamfer_selection_keeps_unselected_round_corners_after_rotation() {
     }
 }
 
+/// At half-width cuts, verify area and interior even when a straight edge vanishes.
 #[test]
 fn maximum_rounding_and_chamfer_distances_keep_degenerate_straight_edges_valid() {
     for extra in ["", "(chamfer_ratio 0.5) (chamfer top_left bottom_right)"] {
@@ -417,6 +457,7 @@ fn maximum_rounding_and_chamfer_distances_keep_degenerate_straight_edges_valid()
     }
 }
 
+/// A zero setback leaves the full rounded area despite a nonempty selection.
 #[test]
 fn zero_chamfer_ratio_preserves_rounding_even_with_selected_corners() {
     let board = board(
@@ -430,6 +471,7 @@ fn zero_chamfer_ratio_preserves_rounding_even_with_selected_corners() {
     );
 }
 
+/// Verify the rotated custom polygon boundary and area at an overflowing translation.
 #[test]
 fn custom_pad_placement_keeps_an_unrepresentable_exact_center() {
     let board = board(
@@ -449,6 +491,7 @@ fn custom_pad_placement_keeps_an_unrepresentable_exact_center() {
     );
 }
 
+/// Treat a remote bore as non-plated to force a routed-slot warning requiring a marker.
 #[test]
 fn an_unrepresentable_required_drill_marker_is_uncertain() {
     let mut board = board("(at 1e400 0)", "circle", "(size 2 2) (drill 1)");
@@ -459,6 +502,7 @@ fn an_unrepresentable_required_drill_marker_is_uncertain() {
     assert_eq!(findings[0].check, "geometry-uncertainty");
 }
 
+/// An invalid corner ratio blocks the net warning even with a finite pad position.
 #[test]
 fn a_failed_shape_cannot_supply_an_ordinary_net_marker() {
     let board = board("", "roundrect", "(size 2 4) (roundrect_rratio oops)");
@@ -467,6 +511,7 @@ fn a_failed_shape_cannot_supply_an_ordinary_net_marker() {
     assert_eq!(findings[0].check, "geometry-uncertainty");
 }
 
+/// Exhaust shared work before net review, then require the missing-net finding on retry.
 #[test]
 fn exhausted_marker_projection_retains_uncertainty_and_can_retry() {
     let board = board("", "rect", "(size 2 4)");
@@ -494,6 +539,7 @@ fn exhausted_marker_projection_retains_uncertainty_and_can_retry() {
     );
 }
 
+/// An assigned pad satisfying its class needs no marker even when the center overflows.
 #[test]
 fn a_class_without_a_finding_does_not_require_a_finite_marker() {
     let mut board = board("(at 1e400 0)", "rect", "(size 2 4)");
