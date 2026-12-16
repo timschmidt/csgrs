@@ -2584,6 +2584,10 @@ impl CurvePath2 {
         resolve_certified_operation(policy, |attempt| Self::try_new_raw(curves, attempt))
     }
 
+    /// Check each shared junction in the caller's observation. Cache a
+    /// strict connectivity proof only when every comparison was certified.
+    /// Closure is optional. Defer a seam involving retained images until a
+    /// closed-path consumer requests their evidence.
     pub(crate) fn try_new_raw(
         curves: Vec<Curve2>,
         policy: &CurveContext,
@@ -2595,13 +2599,14 @@ impl CurvePath2 {
                 CurveError::EmptyCurvePath,
             ));
         }
-        let strict_closure_certified =
-            curves.last().expect("nonempty path").end() == curves[0].start();
+        ExactCurveError::decided(
+            CurveOperation2::Construction,
+            crate::policy::decided_after_work(()),
+        )?;
+        let last = curves.last().expect("nonempty path").end();
+        let strict_closure_certified = last.coordinates().is_some() && last == curves[0].start();
         let mut strict_connectivity_certified = true;
         for adjacent in curves.windows(2) {
-            if adjacent[0].end() == adjacent[1].start() {
-                continue;
-            }
             let equality = adjacent[0]
                 .end()
                 .coincides_with_with_policy(&adjacent[1].start(), policy);
@@ -2624,6 +2629,10 @@ impl CurvePath2 {
                 }
             }
         }
+        ExactCurveError::decided(
+            CurveOperation2::Construction,
+            crate::policy::decided_after_work(()),
+        )?;
         Ok(Self::from_connected_curves(
             curves,
             Some(if strict_connectivity_certified {
@@ -3370,20 +3379,22 @@ impl CurvePath2 {
     }
 }
 
+/// Consume a compatible connectivity or closure proof. A stricter
+/// pass must recheck the geometry if the original proof was qualified.
 pub(crate) fn replay_path_certificate(
     retained: Option<CurveContext>,
     policy: &CurveContext,
 ) -> bool {
-    let Some(retained) = retained.filter(|retained| policy.accepts_retained_policy(*retained))
-    else {
-        return false;
-    };
-    if retained.permits_approximate_512() {
-        policy.observe_approximate_512();
-    }
-    true
+    retained.is_some_and(|retained| {
+        matches!(
+            policy.consume_retained_policy(retained),
+            Classification::Decided(())
+        )
+    })
 }
 
+/// Require both adjacent continuity and a closed seam for arrangement.
+/// A proved gap is invalid. An undecided junction retains its blocker.
 pub(crate) fn validate_closed_curve_path_connectivity(
     path: &CurvePath2,
     policy: &CurveContext,
@@ -3405,54 +3416,44 @@ pub(crate) fn validate_closed_curve_path_connectivity(
     }
 }
 
+/// Replay consecutive junctions when the retained path certificate cannot
+/// be consumed. Leave the seam to the caller, since open paths are valid.
 pub(crate) fn validate_curve_path_connectivity(
     path: &CurvePath2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Classification<()>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     if !replay_path_certificate(path.data.connectivity_policy, policy) {
         for adjacent in path.curves().windows(2) {
-            match curve_path_points_equal(adjacent[0].end(), adjacent[1].start(), policy) {
-                Some(true) => {}
-                Some(false) => {
+            match adjacent[0].end().same_point(&adjacent[1].start(), policy) {
+                Classification::Decided(true) => {}
+                Classification::Decided(false) => {
                     return Err(ExactCurveError::invalid(
                         CurveOperation2::Arrangement,
                         adjacent[1].family(),
                         CurveError::DisconnectedCurvePath,
                     ));
                 }
-                None => {
-                    return Ok(Classification::Uncertain(
-                        crate::UncertaintyReason::RealSign,
-                    ));
-                }
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         }
     }
-    Ok(Classification::Decided(()))
+    Ok(crate::policy::decided_after_work(()))
 }
 
+/// Compare the final and initial endpoints under the requested policy,
+/// reusing the seam certificate only if this pass can consume its evidence.
 pub(crate) fn curve_path_is_closed(
     path: &CurvePath2,
     policy: &CurveContext,
 ) -> Classification<bool> {
-    if replay_path_certificate(path.data.closure_policy, policy) {
-        return Classification::Decided(true);
-    }
-    match curve_path_points_equal(path.end(), path.start(), policy) {
-        Some(equal) => Classification::Decided(equal),
-        None => Classification::Uncertain(crate::UncertaintyReason::RealSign),
-    }
-}
-
-fn curve_path_points_equal(
-    left: CurvePoint2,
-    right: CurvePoint2,
-    policy: &CurveContext,
-) -> Option<bool> {
-    match left.same_point(&right, policy) {
-        Classification::Decided(equal) => Some(equal),
-        Classification::Uncertain(_) => None,
-    }
+    crate::policy::classify_with_work(|| {
+        if replay_path_certificate(path.data.closure_policy, policy) {
+            Classification::Decided(true)
+        } else {
+            path.end().same_point(&path.start(), policy)
+        }
+    })
 }
 
 fn native_arc_chord_path(path: &CurvePath2) -> Option<(&Curve2, &CircularArc2, &LineSeg2)> {

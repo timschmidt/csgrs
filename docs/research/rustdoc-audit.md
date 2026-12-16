@@ -48999,6 +48999,113 @@ Local evidence branch `rustdoc-parallel-point-20261216` at
 (30 files, 273,873 bytes, digest `1f6e3c98571ee8633cb09513310c27a7f4815eb42b5aaeef82ab404980994ef4`).
 It includes the patches, test logs, inventories and replay steps.
 
+## Hypercurve region clipping, path replay and dyadic fillets (16 December 2026)
+
+Reviewed `crates/hypercurve/src/curve_region_trim.rs` and
+`crates/hypercurve/src/curve_region_trim/replay_tests.rs` throughout,
+including the 30 existing and 14 new tests. A clip keeps the closed
+portion of the source inside material, including coincident boundary
+intervals. Contacts alone cannot produce a positive-length fragment.
+Checked source parameter order, boundary ownership, hole crossings,
+reversal, split paths, seam merging and retained curve replay. The
+affected contracts are P4, P6, P8–P10, P14–P20 and P35–P37.
+
+On `fe08a169b` the original 30 tests passed, but 13 of the 14 added
+clipping and replay cases failed with only the test changes applied.
+An empty loop list could bypass the retained normalization policy.
+A structural endpoint match could bypass a qualified normal frame.
+Replaying a qualified certificate in a strict subpass could assert in
+debug builds or use a decision forbidden in that pass. A denied proof
+could also disappear behind a cached path or a generic topology error.
+
+Clipping now validates region and retained source evidence before
+returning empty output. It keeps uncertainty reasons on parameter
+comparison and junction replay and stops on denied work before a
+fallback or publication. Checked the changed policy and connectivity
+paths in `crates/hypercurve/src/bezier_region.rs` and
+`crates/hypercurve/src/curve.rs`. Internal junctions require an actual
+point comparison. A seam with a retained image waits for a closure
+consumer. The path projection in `crates/hypercurve/src/finite_projection.rs`
+keeps its existing diagnostic for an unresolved scalar sign at the seam
+and distinguishes unavailable evidence and exhausted work. The common
+denial fixture moved from
+`crates/hypercurve/src/bezier_offset/conversion_tests/parallel_point.rs`
+to `crates/hypercurve/src/test_support.rs`.
+
+Two existing qualified fillet cases also failed on the parent. Reviewed
+unit-interval isolation and its fallback in
+`crates/hypercurve/src/bezier_parameter.rs` and those cases and their
+contact oracle in `crates/hypercurve/tests/hypercurve_curve.rs`. These
+are partial file reviews. At `t = 3/4` the point `(9/16,3/2)` on
+`(t²,2t)` has left normal `(−4/5,3/5)`. The center for radius `15/4`
+is `(−39/16,15/4)`. The tests require both cuts on a quadratic,
+a clamped spline and its unit-weight rational equivalent. The hidden
+zero still blocks strict evaluation and requires an approximate receipt.
+
+With one Bernstein variation and nonzero endpoints, a zero subdivision
+midpoint accounts for the simple root of that cell. The solver checks
+the original power basis under the active policy and keeps the scalar
+while processing the other cells. Multiple variations still require a
+fallback. A refused split blocks publication. Three of five new isolation
+tests failed on the parent. The other two protect multiple-root coverage
+and retry after a denied refinement. This supplies no new general
+decidability guarantee for symbolic coefficients.
+
+Both expanded configurations documented all 49 selected unit tests,
+88/88 and 5/5 declarations in the two clipping files and all eleven
+adjacent non-test functions intersecting changed code. Checked 45
+rendered method and function descriptions and 33 type, field and
+variant records. The 17 derived members remain separate from authored
+prose. The integration inventory found descriptions on 2/49 tests and
+1/11 declarations, including the changed cases and contact helper.
+
+| Hypercurve configuration | Documented declarations | Sources with declaration gaps | Documented expanded tests |
+| --- | ---: | ---: | ---: |
+| Default library | 9,374/12,146 | 35 | — |
+| All-feature library | 9,999/12,772 | 35 | — |
+| Default library tests | 9,913/12,993 | 41 | 1,111/2,242 |
+| All-feature library tests | 10,583/13,664 | 41 | 1,176/2,307 |
+
+Named re-export prose remains separate at 22/266 default and 22/315
+all-feature. Eight of 3,348 tracked Rust files lack an exact ledger
+reference. A reference alone does not establish complete review.
+
+The focused selections passed 158 default and
+231 all-feature tests. The broader optimized run passed
+295 repository cases plus one probe. The 45 optimized
+integration targets passed 764 cases with 28 ignored and one
+failure. Counted the first 13 Cargo targets and the other 32 compiled
+targets run in parallel once each. Stopped duplicate execution after
+confirming all 45 distinct results. Selections overlap. Package formatting, all-feature library
+and test Clippy, and private Rustdoc passed. Full workflows were waived.
+
+The unchanged cancellation test exceeded its one-percent warm retention
+limit in the integration run and one of four additional processes.
+Two of six fresh parent processes also failed. One diagnostic repetition
+retained 45,976 bytes, with growth in 8, 24, 32, 104 and 176 byte
+allocation classes. These counts alone do not identify ownership.
+Track the cancellation repair independently.
+
+The probe clipped two joined horizontal lines through a rectangle
+with a hole. It checked the exact groups `[0,2]` and `[4,6]` at `y=2`,
+source indices, contact counts, endpoints and certification. Dispatch
+traces matched at 3,897 strict and 3,315 approximate-policy events.
+Per 100 repetitions allocation calls and requested bytes matched at
+96,000 and 14,664,000 strict and 97,700 and 13,694,400 approximate.
+Seven alternating pairs during other work gave parent and final
+medians of 61.71 and 62.07 ms strict
+and 55.64 and 54.86 ms approximate.
+A second series gave 38.66 and 39.01
+ms strict and 34.65 and 34.83 ms
+approximate. The instrumented test executables measured 51,864,520
+and 52,067,224 bytes. These local measurements cover one clipping
+workload and include no shipped size estimate.
+
+Local evidence branch `rustdoc-region-trim-20261216` at
+`e99b5d2d178e002662c42ee5d141cab813afa490` retains `docs/evidence/2026-12-16-region-trim`
+(44 files, 409,190 bytes, digest `1927324e491f7b1565dded2b2c023fd553558a7e73660a12eaac00a64e44fa5e`).
+It includes the patches, test logs, inventories and replay steps.
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -1,7 +1,7 @@
 //! Admission and replay of analytic point evidence across independent queries.
 
 use super::*;
-use crate::test_support::{decided, decided_ok};
+use crate::test_support::{after_denial, decided, decided_ok};
 use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
 use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 use std::cmp::Ordering;
@@ -211,15 +211,6 @@ fn tangent_uses_both_endpoint_policies() {
         );
         assert!(check_receipt(|| a.recursive_tangent_line_to(b, &policy).unwrap()).is_some());
     }
-}
-
-/// Deny work explicitly, then check the operation observed that same refusal.
-fn after_denial(check: impl FnOnce()) {
-    let refused = with_budget(WorkBudget::ZERO, || {
-        consume(WorkKind::RootRefinement, 1).unwrap_err();
-        check()
-    });
-    assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
 }
 
 /// Neither cold nor warm point import may publish in a denied scope.

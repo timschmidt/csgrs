@@ -1,4 +1,14 @@
-//! Exact top-level curve clipping against unified curve regions.
+//! Clip curves and connected paths to the closed set of a unified region.
+//!
+//! Retain positive-length portions in traversal order. Each span keeps its
+//! original chart, including jumps at repeated knots. The Boolean pair kernels
+//! supply cuts and overlap correspondences. Only certified boundary coverage
+//! replaces the interior location test. A failed comparison blocks the result
+//! when connectivity, containment or endpoint ownership depends on it.
+//!
+//! Calls use strict predicates by default. Under [`crate::evaluate_under`],
+//! the enclosing observation includes any consumed qualification. An empty
+//! result does not erase source or normalization dependencies.
 
 use crate::policy::resolve_certified_operation;
 use crate::{
@@ -8,7 +18,9 @@ use crate::{
     RegionPointLocation, UncertaintyReason,
 };
 
-/// Which authored region boundary owns one exact trim contact.
+/// Role of the region loop owning a trim contact. Copying, comparing
+/// and hashing this tag distinguish the two roles. Use the contact's
+/// contour index to distinguish loops with the same role.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CurveRegionBoundaryKind2 {
     /// A material contour boundary.
@@ -19,12 +31,22 @@ pub enum CurveRegionBoundaryKind2 {
 
 /// Exact evidence that a trim endpoint lies on a retained region carrier,
 /// together with its input boundary provenance.
+///
+/// Cloning preserves the carrier and any selected point. Debug output
+/// describes the stored record. Equality includes the owner, chart
+/// parameter and optional point, so coincident contacts on different
+/// edges remain distinguishable.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveRegionBoundaryContact2 {
+    /// Role of the contacted loop in the filled set.
     kind: CurveRegionBoundaryKind2,
+    /// Zero-based ordinal among loops of this role in boundary order.
     contour_index: usize,
+    /// Region-side support, chart and provenance from pair replay.
     carrier: CurveRegionCarrier2,
+    /// Location on the region carrier paired with the source cut.
     boundary_parameter: CurveParameter2,
+    /// Shared image if the contact has an independently retained point.
     point: Option<CurvePoint2>,
 }
 
@@ -58,34 +80,59 @@ impl CurveRegionBoundaryContact2 {
     }
 }
 
+/// Associate a contact with one span before subdivision assigns it to
+/// each retained piece meeting the cut. A knot alone cannot identify a span.
+/// Cloning keeps the original span and cut paired with the same owner.
 #[derive(Clone)]
 struct PendingBoundaryContact {
+    /// Original span ordinal, including skipped constant spans.
     span_index: usize,
+    /// Local cut to compare with the oriented fragment endpoints.
     source_parameter: CurveParameter2,
+    /// Boundary evidence copied into every incident output piece.
     contact: CurveRegionBoundaryContact2,
 }
 
+/// An interval of proved boundary coverage. The two paired endpoint
+/// contacts carry provenance separately from this containment test.
 struct PendingBoundaryOverlap {
+    /// Only this source span may claim coverage from the overlap.
     span_index: usize,
+    /// Lesser source parameter, independent of traversal.
     start: CurveParameter2,
+    /// Greater source parameter, distinct from the start.
     end: CurveParameter2,
 }
 
 /// One retained region-clipped fragment with its source-curve parameter span.
+///
+/// Cloning copies both contact lists and shares the restricted curve.
+/// Debug output and structural equality include the chart, orientation
+/// and owners. Equal geometric images can have different records.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveRegionTrimFragment2 {
+    /// Position in the source decomposition before filtering.
     span_index: usize,
+    /// Affine chart mapping local cuts back to the public domain.
     span_range: CurveSpanRange2,
+    /// Exact cut parameters ordered along the retained traversal.
     local_range: CurveParameterRange2,
+    /// Restricted source support, usable for subsequent operations.
     curve: Curve2,
+    /// Owners proved incident at the first local cut, possibly none.
     start_boundary_contacts: Vec<CurveRegionBoundaryContact2>,
+    /// Owners proved incident at the last local cut, possibly none.
     end_boundary_contacts: Vec<CurveRegionBoundaryContact2>,
 }
 
 /// One exact retained fragment from a source curve in a connected path.
+/// The original path slot participates in cloning, debug output and
+/// equality even if a later source curve retraces the same support.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvePathRegionTrimFragment2 {
+    /// Original path slot, even when earlier curves yielded no pieces.
     source_curve_index: usize,
+    /// Restricted curve, source chart and endpoint owners for that slot.
     fragment: CurveRegionTrimFragment2,
 }
 
@@ -107,8 +154,11 @@ impl CurvePathRegionTrimFragment2 {
 }
 
 /// One maximal connected retained portion of an authored curve path.
+/// Clones own a copy of the ordered records. Debug output and equality
+/// preserve that order, including any wrap across the authored seam.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvePathRegionTrim2 {
+    /// Nonempty run in traversal order. A seam merge appends the initial run to the final one.
     fragments: Box<[CurvePathRegionTrimFragment2]>,
 }
 
@@ -229,6 +279,11 @@ impl Curve2 {
     /// unexplained boundary classification or unresolved endpoint image remains
     /// an explicit [`ExactCurveError`] blocker. Constant source images and
     /// isolated contacts contribute no positive-length piece.
+    ///
+    /// The default policy is strict. [`crate::evaluate_under`] records any
+    /// qualification consumed in a provisional pass, including the region's
+    /// normalization if the region is empty. Invalid evidence and exhausted
+    /// work return errors without a partial list of pieces.
     pub fn trim_inside_region(
         &self,
         region: &CurveRegion2,
@@ -261,7 +316,8 @@ impl Curve2 {
     /// back to a corresponding curve in another parameter space. Algebraic
     /// boundaries retain their exact [`CurveLocation2`] and [`Curve2`] evidence;
     /// [`CurveRegionTrimFragment2::represented_parameter_range`] succeeds only
-    /// when both boundaries already have a [`Real`] payload.
+    /// when both boundaries already have a [`Real`] payload. The same
+    /// policy and failure rules as [`Self::trim_inside_region`] apply.
     pub fn trim_inside_region_with_parameters(
         &self,
         region: &CurveRegion2,
@@ -284,11 +340,14 @@ impl Curve2 {
         })
     }
 
+    /// Clip in the current operation observation, preserving the public
+    /// parameter charts. Admit both operands before the empty-set shortcut.
     pub(crate) fn trim_inside_region_with_parameters_raw(
         &self,
         region: &CurveRegion2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Vec<CurveRegionTrimFragment2>> {
+        validate_trim_inputs(std::slice::from_ref(self), region, policy)?;
         if region.is_empty() {
             return Ok(Vec::new());
         }
@@ -296,15 +355,50 @@ impl Curve2 {
     }
 }
 
+/// Validate region normalization and retained source images even when
+/// clipping will discard every span. Native coordinates require no replay.
+/// A retained fragment may also depend on its support's construction policy.
+fn validate_trim_inputs(
+    curves: &[Curve2],
+    region: &CurveRegion2,
+    policy: &CurveContext,
+) -> ExactCurveResult<()> {
+    let operation = CurveOperation2::Subdivision;
+    ExactCurveError::decided(operation, crate::policy::decided_after_work(()))?;
+    region.validate_regularized_topology_replay(operation, policy)?;
+    for curve in curves {
+        if curve.geometry().is_some() {
+            continue;
+        }
+        for start in [true, false] {
+            let valid = if let Some(fragment) = curve.retained_fragment() {
+                fragment.validate_endpoint(start, policy)
+            } else if start {
+                curve.start().validate_image(policy)
+            } else {
+                curve.end().validate_image(policy)
+            }
+            .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))?;
+            ExactCurveError::decided_for(operation, curve.family(), valid)?;
+        }
+    }
+    ExactCurveError::decided(operation, crate::policy::decided_after_work(()))
+}
+
 /// One operation owns each span's dimension evidence. Path grouping reuses
 /// it for omitted constant spans without preparing or classifying them again.
 struct PreparedTrimSource<'a> {
+    /// Authored carrier for family attribution and endpoint checks.
     curve: &'a Curve2,
+    /// Connected source pieces, borrowed when a range already owns them.
     spans: std::borrow::Cow<'a, [crate::curve::CurveSourceSpan2]>,
+    /// One entry per span. Only a proved constant carries its common point.
     point_images: Vec<Option<CurvePoint2>>,
 }
 
 impl<'a> PreparedTrimSource<'a> {
+    /// Prepare each span once and certify whether its image is a point.
+    /// Propagate decomposition or dimension blockers before pair dispatch.
     fn new(curve: &'a Curve2, policy: &CurveContext) -> ExactCurveResult<Self> {
         let spans = curve.source_spans(policy, CurveOperation2::Subdivision)?;
         let point_images = spans
@@ -318,6 +412,8 @@ impl<'a> PreparedTrimSource<'a> {
         })
     }
 
+    /// Check that every skipped span stays at the junction. Even a constant
+    /// span breaks continuity if its image jumps at a repeated knot.
     fn constant_spans(
         &self,
         indices: std::ops::Range<usize>,
@@ -335,6 +431,9 @@ impl<'a> PreparedTrimSource<'a> {
         Ok(true)
     }
 
+    /// Intersect active spans against the admitted nonempty region. Split at
+    /// isolated contacts and both ends of overlaps, then classify uncovered
+    /// pieces. An unresolved pair or boundary location prevents publication.
     fn trim(
         &self,
         region: &CurveRegion2,
@@ -348,8 +447,12 @@ impl<'a> PreparedTrimSource<'a> {
             .collect::<Vec<_>>();
         // One-dimensional clipping drops isolated point images, including
         // points on a boundary. They do not enter positive-length pair replay.
-        if region.is_empty() || active.is_empty() {
-            return Ok(Vec::new());
+        if active.is_empty() {
+            return ExactCurveError::decided_for(
+                CurveOperation2::Subdivision,
+                self.curve.family(),
+                crate::policy::decided_after_work(Vec::new()),
+            );
         }
         let roles = match region.loop_roles_raw(policy).map_err(|cause| {
             ExactCurveError::invalid(CurveOperation2::Subdivision, self.curve.family(), cause)
@@ -615,7 +718,11 @@ impl<'a> PreparedTrimSource<'a> {
                 }
             }
         }
-        Ok(retained)
+        ExactCurveError::decided_for(
+            CurveOperation2::Subdivision,
+            self.curve.family(),
+            crate::policy::decided_after_work(retained),
+        )
     }
 }
 
@@ -627,6 +734,12 @@ impl CurvePath2 {
     /// order instead of coercing them into a lower-family point carrier.
     /// Constant spans contribute no piece but preserve connectivity between
     /// incident retained pieces. Excluded positive-length excursions break it.
+    /// On a closed path the last group may continue through the first curve.
+    ///
+    /// Even an empty region requires admissible source and topology evidence.
+    /// A disconnected input or an unresolved junction fails the whole trim.
+    /// The default is strict. Use [`crate::evaluate_under`] to observe the
+    /// certainty of a provisional result.
     pub fn trim_inside_region(
         &self,
         region: &CurveRegion2,
@@ -646,11 +759,14 @@ impl CurvePath2 {
         })
     }
 
+    /// Check the input before clipping, then group consecutive pieces and
+    /// try the authored seam. Preserve curve indices across discarded spans.
     fn trim_inside_region_raw(
         &self,
         region: &CurveRegion2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Vec<CurvePathRegionTrim2>> {
+        validate_trim_inputs(self.curves(), region, policy)?;
         validate_trim_path_connectivity(self, policy)?;
         if region.is_empty() {
             return Ok(Vec::new());
@@ -688,15 +804,21 @@ impl CurvePath2 {
             paths.push(current);
         }
         merge_closed_trim_path_seam(self, &sources, &mut paths, policy)?;
-        Ok(paths
+        let retained = paths
             .into_iter()
             .map(|fragments| CurvePathRegionTrim2 {
                 fragments: fragments.into_boxed_slice(),
             })
-            .collect())
+            .collect();
+        ExactCurveError::decided(
+            CurveOperation2::Subdivision,
+            crate::policy::decided_after_work(retained),
+        )
     }
 }
 
+/// Recheck every internal join under the clipping policy. Report a
+/// proved gap against the following family, even for an empty region.
 fn validate_trim_path_connectivity(
     path: &CurvePath2,
     policy: &CurveContext,
@@ -718,6 +840,9 @@ fn validate_trim_path_connectivity(
     Ok(())
 }
 
+/// Append the initial run to the final one when the source closes and
+/// both runs reach the seam. Omitted prefix and suffix curves must stay
+/// at the shared point. Leave the other runs in traversal order.
 fn merge_closed_trim_path_seam(
     source: &CurvePath2,
     sources: &[PreparedTrimSource<'_>],
@@ -779,25 +904,23 @@ fn merge_closed_trim_path_seam(
     Ok(())
 }
 
+/// Admit both endpoint images before testing identity. Keep the original
+/// predicate or work blocker and attribute it to the participating family.
 fn trim_path_points_equal(
     left: CurvePoint2,
     right: CurvePoint2,
     family: crate::CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    if left == right {
-        return Ok(true);
-    }
-    match left.same_point(&right, policy) {
-        Classification::Decided(equal) => Ok(equal),
-        Classification::Uncertain(_) => Err(ExactCurveError::blocked(
-            CurveOperation2::Subdivision,
-            family,
-            UncertaintyReason::RealSign,
-        )),
-    }
+    ExactCurveError::decided_for(
+        CurveOperation2::Subdivision,
+        family,
+        crate::policy::classify_with_work(|| left.same_point(&right, policy)),
+    )
 }
 
+/// Require adjacent retained traversal across curves. Matching images
+/// cannot bridge a clipped excursion, even when it returns to its start.
 fn path_trim_fragments_are_contiguous(
     previous: &CurvePathRegionTrimFragment2,
     source_curve_index: usize,
@@ -844,6 +967,8 @@ fn path_trim_fragments_are_contiguous(
     )
 }
 
+/// Compare local cuts within one span. Across spans, first require full
+/// traversal to both boundaries and then compare the one-sided images.
 fn trim_fragments_touch_on_curve(
     previous: &CurveRegionTrimFragment2,
     current: &CurveRegionTrimFragment2,
@@ -871,6 +996,8 @@ fn trim_fragments_touch_on_curve(
     )
 }
 
+/// Check the selected local cut against the span domain, exchanging
+/// lower and upper bounds for reversed traversal.
 fn trim_fragment_reaches_span_boundary(
     fragment: &CurveRegionTrimFragment2,
     source: &PreparedTrimSource<'_>,
@@ -892,6 +1019,8 @@ fn trim_fragment_reaches_span_boundary(
     compared_parameters_are_equal(parameter, boundary, source.curve, policy)
 }
 
+/// Extend span-boundary incidence to the authored curve only through
+/// constant prefix or suffix spans at the same point.
 fn trim_fragment_reaches_curve_boundary(
     fragment: &CurveRegionTrimFragment2,
     source: &PreparedTrimSource<'_>,
@@ -912,6 +1041,7 @@ fn trim_fragment_reaches_curve_boundary(
     source.constant_spans(indices, &point, policy)
 }
 
+/// Require an order proof in the common chart before merging two cuts.
 fn compared_parameters_are_equal(
     left: &CurveParameter2,
     right: &CurveParameter2,
@@ -921,33 +1051,49 @@ fn compared_parameters_are_equal(
     Ok(compared_parameter_order(left, right, source_curve, policy)?.is_eq())
 }
 
+/// Require a definite local order or report a subdivision blocker with
+/// the original reason. No coordinate projection is required.
 fn compared_parameter_order(
     left: &CurveParameter2,
     right: &CurveParameter2,
     source_curve: &Curve2,
     policy: &CurveContext,
 ) -> ExactCurveResult<std::cmp::Ordering> {
-    match classified_parameter_order(left, right, source_curve, policy)? {
-        Classification::Decided(ordering) => Ok(ordering),
-        Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-            CurveOperation2::Subdivision,
-            source_curve.family(),
-            reason,
-        )),
-    }
+    ExactCurveError::decided_for(
+        CurveOperation2::Subdivision,
+        source_curve.family(),
+        classified_parameter_order(left, right, source_curve, policy)?,
+    )
 }
 
+/// Compare local parameters with their retained evidence. Attribute
+/// invalid chart combinations to the source. Propagate resource failures
+/// immediately, leaving geometric uncertainty for the containment test.
 fn classified_parameter_order(
     left: &CurveParameter2,
     right: &CurveParameter2,
     source_curve: &Curve2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Classification<std::cmp::Ordering>> {
-    left.cmp_by_refinement(right, policy).map_err(|cause| {
-        ExactCurveError::invalid(CurveOperation2::Subdivision, source_curve.family(), cause)
-    })
+    let operation = CurveOperation2::Subdivision;
+    let order = crate::policy::classify_result_with_work(|| left.cmp_by_refinement(right, policy))
+        .map_err(|cause| ExactCurveError::invalid(operation, source_curve.family(), cause))?;
+    if let Classification::Uncertain(reason) = order
+        && reason.is_resource_failure()
+    {
+        return Err(ExactCurveError::blocked(
+            operation,
+            source_curve.family(),
+            reason,
+        ));
+    }
+    Ok(order)
 }
 
+/// Check containment of an ascending interval in one same-span overlap.
+/// One separating bound rules out that candidate. Another overlap can
+/// prove coverage despite an undecided geometric comparison. A resource
+/// failure stops the search.
 fn fragment_is_covered_by_boundary_overlap(
     overlaps: &[PendingBoundaryOverlap],
     span_index: usize,
@@ -987,6 +1133,8 @@ fn fragment_is_covered_by_boundary_overlap(
     }
 }
 
+/// Collect all owners of a cut on this span, including both incident
+/// edges at a vertex. An undecided match would leave ownership incomplete.
 fn boundary_contacts_at(
     contacts: &[PendingBoundaryContact],
     span_index: usize,
@@ -999,45 +1147,36 @@ fn boundary_contacts_at(
         .iter()
         .filter(|pending| pending.span_index == span_index)
     {
-        match pending
-            .source_parameter
-            .cmp_by_refinement(parameter, policy)
-            .map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::Subdivision, source.family(), cause)
-            })? {
-            Classification::Decided(std::cmp::Ordering::Equal) => {
-                matched.push(pending.contact.clone());
-            }
-            Classification::Decided(_) => {}
-            Classification::Uncertain(reason) => {
-                return Err(ExactCurveError::blocked(
-                    CurveOperation2::Subdivision,
-                    source.family(),
-                    reason,
-                ));
-            }
+        if compared_parameters_are_equal(&pending.source_parameter, parameter, source, policy)? {
+            matched.push(pending.contact.clone());
         }
     }
     Ok(matched)
 }
 
 #[cfg(test)]
+/// Check exact clipping, endpoint provenance, path continuity and reuse
+/// of retained curves under reversal and further subdivision.
 mod tests {
     use super::*;
     use crate::bezier_region::CurveBoundaryInteriorSide2;
+    use crate::test_support::decided;
     use crate::{
         CircularArc2, Contour2, CurveCertainty, CurveContext, CurvePath2, CurveRegionLoopRole,
         FillRule, LineSeg2, Point2, QuadraticBezier2, Real, Segment2,
     };
 
+    /// Build an exact integral point for the planar fixtures.
     fn p(x: i32, y: i32) -> Point2 {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Form an exact rational test parameter with nonzero denominator.
     fn q(numerator: i32, denominator: i32) -> Real {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
     }
 
+    /// Walk the four axis-aligned edges counterclockwise from the lower left.
     fn rectangle(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Contour2 {
         let points = [
             p(min_x, min_y),
@@ -1061,6 +1200,8 @@ mod tests {
         .unwrap()
     }
 
+    /// Evaluate one strictly interior parameter for fixtures with represented
+    /// coordinates. Fail if either the parameter or image needs another chart.
     fn representative_point(curve: &Curve2) -> Point2 {
         let Classification::Decided(parameter) = curve
             .parameter_domain()
@@ -1078,12 +1219,14 @@ mod tests {
             .clone()
     }
 
+    /// Build the closed material and hole fixture from native contours under strict predicates.
     fn native_region(material: Vec<Contour2>, holes: Vec<Contour2>) -> CurveRegion2 {
         CurveRegion2::try_from_native_contours_with_policy(material, holes, &CurveContext::STRICT)
             .unwrap()
             .into_value()
     }
 
+    /// The vertical cut starts on the base and ends on the quadratic cap.
     #[test]
     fn exact_curve_trim_intersects_materialized_quadratic_region_boundaries() {
         let path = CurvePath2::try_new(vec![
@@ -1122,6 +1265,7 @@ mod tests {
         );
     }
 
+    /// Adjacent lines survive as one run with both original source indices.
     #[test]
     fn exact_curve_path_trim_groups_adjacent_source_curves() {
         let region = native_region(vec![rectangle(0, 0, 4, 4)], Vec::new());
@@ -1141,6 +1285,7 @@ mod tests {
         assert_eq!(retained[0].fragments()[1].source_curve_index(), 1);
     }
 
+    /// Clipping a rectangle to the left half-plane joins curves 2, 3 and 0.
     #[test]
     fn exact_curve_path_trim_merges_a_closed_path_across_its_authored_seam() {
         let region = native_region(vec![rectangle(-2, -2, 0, 2)], Vec::new());
@@ -1167,6 +1312,7 @@ mod tests {
         );
     }
 
+    /// Two arcs of the same full circle meet across its parameter seam.
     #[test]
     fn exact_curve_path_trim_merges_a_periodic_curve_across_its_parameter_seam() {
         let region = native_region(vec![rectangle(0, -3, 3, 3)], Vec::new());
@@ -1188,6 +1334,7 @@ mod tests {
         );
     }
 
+    /// The parabola meets y = 1 at x = √2. Its retained endpoint survives another trim.
     #[test]
     fn exact_curve_path_trim_retains_algebraic_boundary_images() {
         let boundary = CurvePath2::try_new(vec![
@@ -1239,6 +1386,7 @@ mod tests {
         );
     }
 
+    /// The horizontal line crosses two material intervals separated by the hole.
     #[test]
     fn exact_curve_trim_splits_a_line_across_material_and_hole_boundaries() {
         let region = native_region(vec![rectangle(0, 0, 6, 4)], vec![rectangle(2, 1, 4, 3)]);
@@ -1252,6 +1400,7 @@ mod tests {
         assert_eq!(representative_point(&fragments[1]), p(5, 2));
     }
 
+    /// The bottom-edge overlap keeps both endpoint images and the edge as owner.
     #[test]
     fn exact_curve_trim_retains_a_positive_length_boundary_overlap() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1281,6 +1430,7 @@ mod tests {
         }
     }
 
+    /// Closed-set clipping connects the two interior runs along the hole edge.
     #[test]
     fn exact_path_trim_connects_inside_fragments_across_a_hole_boundary_overlap() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1300,6 +1450,7 @@ mod tests {
         }
     }
 
+    /// Replay four material and hole contacts in the canonical boundary charts.
     #[test]
     fn parameter_retaining_trim_reports_canonical_boundary_provenance() {
         let region = native_region(vec![rectangle(0, 0, 6, 4)], vec![rectangle(2, 1, 4, 3)]);
@@ -1343,6 +1494,7 @@ mod tests {
         }
     }
 
+    /// An ungrouped full circle contributes two interior pieces on the right.
     #[test]
     fn exact_curve_trim_retains_a_full_circles_right_semicircle() {
         let region = native_region(vec![rectangle(0, -3, 3, 3)], Vec::new());
@@ -1365,6 +1517,7 @@ mod tests {
         }
     }
 
+    /// Map local cuts back to 9/4 and 13/4 in the NURBS knot interval [2,4].
     #[test]
     fn parameter_retaining_trim_maps_nurbs_spans_to_the_public_domain() {
         let region = native_region(vec![rectangle(0, 0, 4, 4)], Vec::new());
@@ -1396,6 +1549,8 @@ mod tests {
         );
     }
 
+    /// Retain a selected cut without global promotion and reuse it for intersection,
+    /// splitting and a smaller trim.
     #[test]
     fn selected_curve_trim_reuses_unprojected_parameters_and_reenters_operations() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1500,6 +1655,8 @@ mod tests {
         }
     }
 
+    /// Equal knot values across a discontinuity leave separate path groups in both
+    /// directions.
     #[test]
     fn path_trim_separates_discontinuous_spline_spans_at_equal_knot_parameters() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1570,6 +1727,7 @@ mod tests {
         }
     }
 
+    /// Excluded geometry around the seam keeps two clipped components apart.
     #[test]
     fn closed_path_trim_does_not_join_interior_curves_across_an_excluded_seam() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1621,15 +1779,7 @@ mod tests {
         }
     }
 
-    fn decided<T: std::fmt::Debug>(value: Classification<T>) -> T {
-        match value {
-            Classification::Decided(value) => value,
-            Classification::Uncertain(reason) => {
-                panic!("fixture requires exact evidence: {reason:?}")
-            }
-        }
-    }
-
+    /// Isolate the positive root of 2t² − 1 between 2/3 and 3/4 under the test policy.
     fn sqrt_half_parameter(policy: &CurveContext) -> crate::BezierAlgebraicParameter2 {
         let polynomial = decided(
             crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -1647,6 +1797,8 @@ mod tests {
         )
     }
 
+    /// Re-evaluate both oriented source cuts and require certified equality
+    /// with the returned traversal endpoints.
     fn assert_trim_replay(
         source: &Curve2,
         piece: &CurveRegionTrimFragment2,
@@ -1666,6 +1818,8 @@ mod tests {
         }
     }
 
+    /// Vary cap charts, degree, orientation and normalization while preserving cut
+    /// parameters and both carrier witnesses.
     #[test]
     fn finite_bezier_carrier_preparation_preserves_trim_and_replay() {
         use crate::{
@@ -1827,6 +1981,8 @@ mod tests {
         }
     }
 
+    /// A chord with algebraic endpoints retains exactly two intervals outside the hole,
+    /// also in reverse.
     #[test]
     fn generated_chord_trim_preserves_holes_and_exact_endpoint_replay() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1886,6 +2042,8 @@ mod tests {
         }
     }
 
+    /// The selected normal defines a quarter circle whose endpoints replay through
+    /// reversal and another split.
     #[test]
     fn generated_circle_trim_preserves_selected_frame_and_reversal() {
         use crate::bezier_offset::{
@@ -1963,6 +2121,8 @@ mod tests {
         }
     }
 
+    /// Check the clipped parallel's family and contact before repeated trimming and
+    /// subdivision.
     #[test]
     fn analytic_parallel_trim_keeps_selected_cuts_for_repeated_operations() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2032,6 +2192,7 @@ mod tests {
         }
     }
 
+    /// Contact with the rectangle at one parabola minimum contributes no length.
     #[test]
     fn isolated_tangency_does_not_create_a_trimmed_curve() {
         let source = Curve2::from(QuadraticBezier2::new(p(-1, 1), p(0, -1), p(1, 1)));
@@ -2045,6 +2206,7 @@ mod tests {
         }
     }
 
+    /// Five alternating nested boundaries give five ordered material intervals.
     #[test]
     fn curve_trim_preserves_recursively_nested_islands_and_holes() {
         let region = native_region(
@@ -2080,6 +2242,8 @@ mod tests {
         }
     }
 
+    /// Cover polynomial, rational, homogeneous and spline point images,
+    /// including a zero homogeneous control between finite controls.
     fn constant_curves(point: Point2, policy: &CurveContext) -> Vec<Curve2> {
         use crate::{CubicBezier2, HomogeneousControl2, RationalBezier2, RationalQuadraticBezier2};
         let knots = [2, 2, 3, 4, 5, 5]
@@ -2137,6 +2301,7 @@ mod tests {
         ]
     }
 
+    /// Point images yield no curve, including on edges and at vertices.
     #[test]
     fn constant_curve_images_trim_to_empty_inside_on_and_outside_a_region() {
         let region = native_region(vec![rectangle(-5, -5, 5, 5)], Vec::new());
@@ -2169,6 +2334,7 @@ mod tests {
         }
     }
 
+    /// A constant restriction can disappear while its defining root remains unprojected.
     #[test]
     fn constant_curve_selected_restrictions_do_not_require_parameter_projection() {
         let region = native_region(vec![rectangle(-5, -5, 5, 5)], Vec::new());
@@ -2204,6 +2370,8 @@ mod tests {
         }
     }
 
+    /// Closed polynomial and rational curves retain distinct interior points after
+    /// clipping.
     #[test]
     fn equal_endpoint_images_do_not_collapse_nonconstant_curves() {
         use crate::{CubicBezier2, HomogeneousControl2, RationalBezier2};
@@ -2252,6 +2420,8 @@ mod tests {
         }
     }
 
+    /// A constant curve at a shared junction disappears without breaking the retained
+    /// run.
     #[test]
     fn constant_authored_curves_bridge_incident_retained_path_pieces() {
         let region = native_region(vec![rectangle(-2, -2, 2, 2)], Vec::new());
@@ -2293,6 +2463,8 @@ mod tests {
         }
     }
 
+    /// A discarded quadratic excursion separates pieces even when it returns to the same
+    /// point.
     #[test]
     fn excluded_nonconstant_excursion_breaks_a_path_despite_equal_endpoints() {
         let region = native_region(vec![rectangle(-2, -2, 0, 2)], Vec::new());
@@ -2313,6 +2485,7 @@ mod tests {
         }
     }
 
+    /// Preserve spans 1 and 3 across omitted constant spans, restriction and reversal.
     #[test]
     fn constant_spline_spans_preserve_source_indices_charts_and_path_connectivity() {
         let region = native_region(vec![rectangle(-1, -1, 3, 1)], Vec::new());
@@ -2382,6 +2555,7 @@ mod tests {
         }
     }
 
+    /// A constant span at a different point separates equal retained endpoints.
     #[test]
     fn constant_spline_jumps_do_not_join_coincident_retained_endpoints() {
         let region = native_region(vec![rectangle(-1, -1, 4, 1)], Vec::new());
@@ -2434,6 +2608,7 @@ mod tests {
         }
     }
 
+    /// Constant curves at the seam permit a single run in source order 3, 4, 1.
     #[test]
     fn constant_prefix_and_suffix_preserve_a_closed_path_seam() {
         let region = native_region(vec![rectangle(-2, -2, 0, 2)], Vec::new());
@@ -2464,6 +2639,8 @@ mod tests {
         }
     }
 
+    /// Both a constant zero offset and the homogeneous image of a collapsed circle
+    /// disappear.
     #[test]
     fn constant_zero_distance_and_collapsed_circular_parallels_trim_to_empty() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2527,6 +2704,8 @@ mod tests {
         }
     }
 
+    /// A nonconstant parallel can close and have zero derivative midway. Its interior
+    /// cusp still prevents regular-span admission.
     #[test]
     fn nonconstant_parallel_certificate_survives_coincident_endpoints_and_a_midpoint_cusp() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2582,3 +2761,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+/// Exercise inherited policy and denied work at clipping and path joins.
+mod replay_tests;

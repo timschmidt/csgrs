@@ -2941,11 +2941,10 @@ impl CurveRegion2 {
     /// Every semantic query validates the normalization dependency before
     /// reading cached boundary facts or interpreting an empty collection.
     fn validate_regularized_topology_policy(&self, policy: &CurveContext) -> CurveResult<()> {
-        if let Some(retained) = self.data.normalized_policy() {
-            policy.validate_retained_policy(retained)?;
-            if retained != retained.strict_counterpart() {
-                policy.observe_approximate_512();
-            }
+        if let Some(retained) = self.data.normalized_policy()
+            && let Classification::Uncertain(_) = policy.consume_retained_policy(retained)
+        {
+            return Err(CurveError::IncompatiblePredicatePolicy);
         }
         Ok(())
     }

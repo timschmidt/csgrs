@@ -3700,6 +3700,31 @@ fn represented_bezier_chamfer_retains_more_than_two_exact_cuts() {
     }
 }
 
+/// At t = 3/4 the parabola (t², 2t) has left unit normal (−4/5, 3/5).
+/// Adding 15/4 times that normal gives the center (−39/16, 15/4).
+/// Compare both cuts under the same policy as the qualified construction.
+fn has_parabola_contacts(candidate: &CurvePath2) -> bool {
+    let curves = candidate.curves();
+    curves.len() >= 3
+        && [
+            (curves[0].end(), Point2::new(q(-39, 16), r(0))),
+            (
+                curves.last().unwrap().start(),
+                Point2::new(q(9, 16), q(3, 2)),
+            ),
+        ]
+        .into_iter()
+        .all(|(actual, expected)| {
+            support::under_outcome_classification(&PredicatePolicy::APPROXIMATE_512, || {
+                actual.coincides_with(&expected.into())
+            })
+            .value
+                == Classification::Decided(true)
+        })
+}
+
+/// A hidden zero in the middle control requires terminal incidence
+/// even when the correct trim parameter is dyadic.
 #[test]
 fn represented_bezier_corner_incidence_uses_the_shared_approximate_terminal() {
     let undecidable_zero = support::terminally_unresolved_zero();
@@ -3735,8 +3760,17 @@ fn represented_bezier_corner_incidence_uses_the_shared_approximate_terminal() {
         CurveCertainty::Approximate512Consumed
     );
     assert_ne!({ approximate.value.solutions().len() }, 0);
+    assert!(
+        approximate
+            .value
+            .solutions()
+            .iter()
+            .any(has_parabola_contacts)
+    );
 }
 
+/// A clamped quadratic on [2,5] maps the contact back to 17/4.
+/// Unit NURBS weights must give the same cuts and qualification.
 #[test]
 fn spline_corner_incidence_uses_the_shared_approximate_terminal() {
     let undecidable_zero = support::terminally_unresolved_zero();
@@ -3788,6 +3822,13 @@ fn spline_corner_incidence_uses_the_shared_approximate_terminal() {
             CurveCertainty::Approximate512Consumed
         );
         assert_ne!({ approximate.value.solutions().len() }, 0);
+        assert!(
+            approximate
+                .value
+                .solutions()
+                .iter()
+                .any(has_parabola_contacts)
+        );
     }
 }
 

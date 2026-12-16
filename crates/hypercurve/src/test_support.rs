@@ -62,3 +62,14 @@ pub(crate) fn weighted_cubic() -> crate::RationalBezier2 {
     )
     .unwrap()
 }
+
+/// Deny work explicitly, then check the operation observed that same refusal.
+pub(crate) fn after_denial(check: impl FnOnce()) {
+    use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+
+    let refused = with_budget(WorkBudget::ZERO, || {
+        consume(WorkKind::RootRefinement, 1).unwrap_err();
+        check()
+    });
+    assert_eq!(refused.result.unwrap_err().kind(), WorkKind::RootRefinement);
+}

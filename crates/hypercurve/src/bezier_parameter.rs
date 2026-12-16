@@ -637,7 +637,9 @@ impl BezierParameterPolynomial {
         self.isolate_unit_interval_roots_with_policy(policy)
     }
 
-    /// Isolates every distinct root in `[0, 1]` and evidence exact work counts.
+    /// Isolates every distinct root in `[0, 1]` and reports isolation work.
+    /// A policy-qualified midpoint is a represented parameter under the
+    /// enclosing observation. Its scalar alone cannot certify incidence.
     pub fn isolate_unit_interval_roots_with_trace(
         &self,
     ) -> crate::ExactCurveResult<BezierRootIsolationResult2> {
@@ -658,7 +660,9 @@ impl BezierParameterPolynomial {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierRootIsolationResult2>> {
-        isolate_unit_roots(self.coefficients.clone(), policy)
+        crate::policy::classify_result_with_work(|| {
+            isolate_unit_roots(self.coefficients.clone(), policy)
+        })
     }
 
     /// Isolates every root on one open ray incident to `anchor`.
@@ -4897,6 +4901,11 @@ fn exact_nonrational_bernstein_interval_roots(
     Ok(Some(RootSearch::Isolated(roots)))
 }
 
+/// Isolate roots of a nonrational power polynomial on the unit interval
+/// with Bernstein sign variations. Keep disjoint interior singleton brackets
+/// and represented midpoints. Decline the whole search on a boundary root,
+/// unresolved sign, unseparated cell or work refusal. The caller owns the
+/// fallback and observes any terminal signs consumed under `policy`.
 fn exact_nonrational_bernstein_unit_roots(
     polynomial: &BezierParameterPolynomial,
     policy: &CurveContext,
@@ -5007,8 +5016,19 @@ fn exact_nonrational_bernstein_unit_roots(
         ) {
             Some(RealSign::Positive) => RealSign::Positive,
             Some(RealSign::Negative) => RealSign::Negative,
-            // A zero midpoint is a represented root. The existing Sturm path
-            // materializes and deflates it without mixing certificates.
+            // One variation with nonzero endpoints accounts for exactly
+            // one simple interior root. Check the original power basis too.
+            // A qualified zero must stay in this operation's observation.
+            // The certified-only Sturm fallback cannot replay that decision.
+            Some(RealSign::Zero)
+                if variations == 1
+                    && real_sign(&polynomial.evaluate(&midpoint), policy)
+                        == Some(RealSign::Zero) =>
+            {
+                trace.bisections += 1;
+                isolated.push(BezierParameter2::Exact(midpoint));
+                continue;
+            }
             Some(RealSign::Zero) | None => return Ok(None),
         };
         trace.bisections += 1;
@@ -5166,6 +5186,9 @@ fn exact_rational_square_free_bernstein_unit_roots(
     Ok(Some(isolated))
 }
 
+/// Try scalar low-degree roots and nonrational Bernstein isolation before
+/// endpoint deflation and general interval isolation. A denied subdivision
+/// ends the operation even if another algorithm could avoid that split.
 fn isolate_unit_roots(
     mut coefficients: Vec<Real>,
     policy: &CurveContext,
@@ -5200,6 +5223,7 @@ fn isolate_unit_roots(
             {
                 return ordered_root_isolation_result(algebraic, trace, policy);
             }
+            decided!(crate::policy::decided_after_work(()), Ok);
             coefficients = polynomial.coefficients;
         }
     }
@@ -5214,6 +5238,9 @@ fn isolate_unit_roots(
     )
 }
 
+/// Deflate represented endpoints and interior roots, then order distinct
+/// parameters on the closed interval. Only the unit chart can reuse the
+/// unit Bernstein basis. A decline permits fallback while work is available.
 fn isolate_roots_in_interval(
     mut coefficients: Vec<Real>,
     lower: &Real,
@@ -5272,6 +5299,7 @@ fn isolate_roots_in_interval(
             represented.append(&mut algebraic);
             break;
         }
+        decided!(crate::policy::decided_after_work(()), Ok);
         let bernstein_search = if !allow_unit_bernstein && !has_interior_represented_root {
             exact_nonrational_bernstein_interval_roots(
                 &polynomial,
@@ -6127,6 +6155,154 @@ mod conversion_tests {
                     ));
                 }
             }
+        }
+    }
+
+    /// The radius-15/4 line/parabola fillet reduces after squaring to
+    /// (2t − 15/4)²(1 + t²) − (15t/4)². Adding an unresolved zero keeps
+    /// the same root at 3/4 but requires a qualified midpoint decision.
+    #[test]
+    fn bernstein_midpoint_qualification_stays_local() {
+        let polynomial = BezierParameterPolynomial::try_new_power_basis(vec![
+            rational(225, 16) + crate::test_support::terminally_unresolved_zero(),
+            r!(-15),
+            r!(4),
+            r!(-15),
+            r!(4),
+        ])
+        .unwrap();
+        let strict = || {
+            assert!(matches!(
+                polynomial.isolate_unit_interval_roots(),
+                Err(crate::ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::RealSign
+            ))
+        };
+        strict();
+        let outcome =
+            crate::provisional(|| polynomial.isolate_unit_interval_roots_with_trace().unwrap());
+        assert!(!outcome.is_certified());
+        let result = outcome.into_unverified();
+        assert_eq!(result.roots(), &[BezierParameter2::Exact(rational(3, 4))]);
+        assert_eq!(result.trace().sturm_sequence_builds(), 0);
+        assert_eq!(result.trace().bisections(), 2);
+        strict();
+    }
+
+    /// The two halves of π(t + 1)(4t − 1)(4t − 3) have separate
+    /// midpoint roots. Finishing one half must leave the other pending.
+    #[test]
+    fn bernstein_midpoint_keeps_the_sibling_cell() {
+        let polynomial = BezierParameterPolynomial::try_new_power_basis(
+            [3, -13, 0, 16].map(|n| Real::from(n) * Real::pi()).to_vec(),
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let outcome = crate::policy::resolve_certified_operation(&policy, |policy| {
+                polynomial.isolate_unit_interval_roots_with_trace_with_policy(policy)
+            })
+            .unwrap();
+            assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
+            let result = crate::test_support::decided(outcome.value);
+            assert_eq!(
+                result.roots(),
+                &[
+                    BezierParameter2::Exact(rational(1, 4)),
+                    BezierParameter2::Exact(rational(3, 4))
+                ]
+            );
+            assert_eq!(result.trace().sturm_sequence_builds(), 0);
+            assert_eq!(result.trace().bisections(), 3);
+        }
+    }
+
+    /// Refusal before or during subdivision must survive fallback. A fresh
+    /// scope can still isolate the sole unit root of π(8t³ + 8t − 5).
+    #[test]
+    fn bernstein_midpoint_preserves_refusal_and_retry() {
+        use hypersolve::work_budget::{WorkBudget, with_budget};
+        let polynomial = BezierParameterPolynomial::try_new_power_basis(
+            [-5, 8, 0, 8].map(|n| Real::from(n) * Real::pi()).to_vec(),
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let isolate = || {
+                polynomial
+                    .isolate_unit_interval_roots_with_policy(&policy)
+                    .unwrap()
+            };
+            let refused = || {
+                assert_eq!(
+                    isolate(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            };
+            crate::test_support::after_denial(refused);
+            let attempt = with_budget(WorkBudget::ZERO, refused);
+            assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(
+                crate::test_support::decided(isolate()),
+                vec![BezierParameter2::Exact(rational(1, 2))]
+            );
+        }
+    }
+
+    /// Three variations are possible for π(4t − 1)(2t − 1)(4t − 3).
+    /// The root at 1/2 cannot discharge the whole unit interval.
+    #[test]
+    fn bernstein_midpoint_with_other_roots_requires_fallback() {
+        let polynomial = BezierParameterPolynomial::try_new_power_basis(
+            [-3, 22, -48, 32]
+                .map(|n| Real::from(n) * Real::pi())
+                .to_vec(),
+        )
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert!(
+                exact_nonrational_bernstein_unit_roots(
+                    &polynomial,
+                    &policy,
+                    &mut BezierRootIsolationTrace2::default(),
+                )
+                .unwrap()
+                .is_none()
+            );
+            let roots = crate::test_support::decided_ok(
+                polynomial.isolate_unit_interval_roots_with_policy(&policy),
+            );
+            assert_eq!(roots.len(), 3);
+            for (root, numerator) in roots.iter().zip(1..=3) {
+                let expected = BezierParameter2::Exact(rational(numerator, 4));
+                assert!(crate::test_support::decided_ok(
+                    root.same_value(&expected, &policy)
+                ));
+            }
+        }
+    }
+
+    /// Even a polynomial with no sign variations must respect a refusal
+    /// from an enclosing solve. The same positive polynomial needs no splits
+    /// in a fresh scope with a zero subdivision allowance.
+    #[test]
+    fn bernstein_empty_cell_checks_the_enclosing_budget() {
+        use hypersolve::work_budget::{WorkBudget, with_budget};
+        let polynomial =
+            BezierParameterPolynomial::try_new_power_basis(vec![Real::pi(), r!(0), r!(0), r!(1)])
+                .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let isolate = || {
+                polynomial
+                    .isolate_unit_interval_roots_with_policy(&policy)
+                    .unwrap()
+            };
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    isolate(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            let retry = with_budget(WorkBudget::ZERO, isolate);
+            assert_eq!(retry.result.unwrap(), Classification::Decided(Vec::new()));
         }
     }
 

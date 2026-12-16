@@ -507,6 +507,11 @@ impl CurvePath2 {
     /// the subdivision cap returns a typed evaluation blocker. Selected Bézier
     /// trims can use a display representative of an isolated endpoint. The
     /// original path retains its exact sources and parameters.
+    ///
+    /// Projection first replays connectivity and closure. A denied work
+    /// request or unavailable endpoint witness blocks evaluation before
+    /// sampling. An undecided scalar sign at the closing seam keeps the
+    /// topology diagnostic for that ambiguity.
     #[inline]
     pub fn project_to_finite_polyline(
         &self,
@@ -552,23 +557,19 @@ impl CurvePath2 {
         policy: &CurveContext,
         limit: usize,
     ) -> CurveResult<Option<FinitePolyline2>> {
-        match crate::curve::validate_curve_path_connectivity(self, policy)
-            .map_err(|error| CurveError::Topology(error.to_string()))?
-        {
-            Classification::Decided(()) => {}
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "finite path projection could not replay connectivity: {reason:?}"
-                )));
-            }
-        }
+        projection_decision(
+            crate::curve::validate_curve_path_connectivity(self, policy)
+                .map_err(projection_error)?,
+        )?;
         let closed = match crate::curve::curve_path_is_closed(self, policy) {
-            Classification::Decided(closed) => closed,
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "finite path projection could not decide closure: {reason:?}"
-                )));
+            // Preserve the existing diagnostic for an unresolved symbolic
+            // seam. A denied proof or unavailable image has its own cause.
+            Classification::Uncertain(crate::UncertaintyReason::RealSign) => {
+                return Err(CurveError::Topology(
+                    "finite path projection could not decide closure: RealSign".into(),
+                ));
             }
+            decision => projection_decision(decision)?,
         };
         let mut points = Vec::with_capacity(self.curves().len() + 1);
         let mut polynomial_boxes = 0;
