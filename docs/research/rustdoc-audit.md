@@ -53266,6 +53266,69 @@ Local evidence branch `rustdoc-structured-tables-20261217` at
 `ae149c155b4aa7b1df6883701dc8df323f83f333` retains `docs/evidence/2026-12-17-structured-tables`
 (49 files, 802,638 bytes, digest `036854dbbe7af4cc1a3e98184be09e77fac51c45c6f06b00b5e68d74c68cc5a8`).
 
+## HyperDRC mechanical package evidence (17 December 2026)
+
+Base `481a9fe678afd464096de1959608ea01eb776f31`. P6, P19, P26, P30 and P37.
+Reviewed all of `crates/hyperdrc/src/app/mechanical.rs` and its
+predecessors in `crates/hyperdrc/src/app.rs`. Traced package selection,
+file diagnostics and affected application tests, the relevant filename
+and discovery rules in `crates/hyperdrc/src/io.rs`, JSON token handling
+in `crates/hyperdrc/src/app/json_table.rs` and decimal parsing and
+ordering in Hyperreal. The surrounding application and dependency reads
+remain partial. The file adapter owns this evidence. Geometry predicates
+do not consume the mesh positions.
+
+Twelve failures reproduced with the prior package fixture passing.
+The expanded probe added two failures for name-based dispatch and
+duplicate glTF keys. A first repair passed all 15 cases but failed
+Clippy on a nested condition. Two separate directory tests reproduced
+Gerber and IPC-D-356 misclassification on the base. The final code
+keeps every witness. Mechanical suffixes now precede heuristic filename
+rules in discovery and diagnostics. Direct Gerber paths still work.
+Reviewed the corresponding change in `docs/MIGRATIONS.md`.
+
+Position extrema use the ordering of exact decimal rationals. The
+first spelling at a tie survives, with short fixed decimals padded.
+Malformed or missing positions and scalar exhaustion withhold the
+box. ASCII STL requires three positions per closed facet. Binary STL
+counts require matching record lengths. OBJ counts raw position records.
+ASCII PLY follows element and property order including list lengths.
+GLB compares declared and observed lengths. glTF checks unique keys
+and the shape of counted arrays. STEP counts lines matching markers.
+These summaries establish neither mesh validity nor mechanical
+clearance. The readers load whole files without a total work or memory
+bound. No unit, weight or scene conversion is applied.
+
+CLI reports showed one Gerber and seven mechanical sources. Verified
+separate line 2 malformed and exhausted warnings, exact neighboring
+extrema and a retained exponent of -400. The initial CLI script
+expected an array for a warning-free direct file. The report omits it.
+The corrected script checks omission and the direct Gerber role.
+
+All 87 application test registrations now have prose, up from 59 of
+71. HyperDRC has 2,103 documented registrations out of 2,242. Library
+declaration gaps fell from 274 to 205, all in the application, with
+206 in its test harness. The extracted module has 58 authored items
+with prose and three derived methods verified on their defining
+pages. Each default and docs.rs private build verified 14 rendered
+fragments and 712 derived methods on 258 pages. These inventories
+measure presence separately from source review.
+
+Workspace formatting, HyperDRC all-feature library and test Clippy,
+131 debug library tests, three integration tests, five doctests and
+62 all-feature release tests passed. The optimized set contains all
+46 base controls including the Gerber package smoke test. Full
+workflows remain waived.
+
+A separate read of the DXF summary found a single pending x across
+group indices and entity boundaries, binary64 parsing and six-place
+display. Reproduce these cases before correcting the drawing reader.
+Check how missing coordinates affect reported pair counts and extrema.
+
+Local evidence branch `rustdoc-mesh-evidence-20261217` at
+`08dfcecff5a2e8390b75a463a95a76e228e6215a` retains `docs/evidence/2026-12-17-mesh-evidence`
+(48 files, 758,287 bytes, digest `3373328e213aeb1721d8b789aa694f0081064677af5714808d699755eb2907dd`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

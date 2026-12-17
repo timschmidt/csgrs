@@ -36,7 +36,7 @@ type Object<'a> = BTreeMap<String, Value<'a>>;
 
 /// Retain the original token for each scalar and for objects used as
 /// indivisible cells. Only strings need unescaping at the table boundary.
-enum Value<'a> {
+pub(super) enum Value<'a> {
     /// Ordered cells, rows or a list within a single cell.
     Array(
         /// Elements in source order, including null cells.
@@ -83,13 +83,19 @@ impl<'de> Visitor<'de> for Members {
 }
 
 impl<'a> Value<'a> {
+    /// Parse one complete JSON document with unique object names and at
+    /// most 127 nested containers for table and mechanical diagnostics.
+    pub(super) fn parse(bytes: &'a [u8]) -> Result<Self> {
+        Self::read(serde_json::from_slice(bytes)?, 127)
+    }
+
     /// Decode containers without interpreting numbers. Raw tokens can
     /// bypass the ordinary JSON depth counter, so carry the remaining
     /// container depth explicitly. The file and its tree reside in memory.
     fn read(token: &'a RawValue, remaining: usize) -> Result<Self> {
         let raw = token.get();
         if raw.starts_with('{') {
-            ensure!(remaining > 0, "JSON table nesting limit exceeded");
+            ensure!(remaining > 0, "JSON nesting limit exceeded");
             let members = serde_json::Deserializer::from_str(raw).deserialize_map(Members)?;
             let mut fields = Object::new();
             for (name, child) in members {
@@ -97,7 +103,7 @@ impl<'a> Value<'a> {
             }
             Ok(Self::Object { raw, fields })
         } else if raw.starts_with('[') {
-            ensure!(remaining > 0, "JSON table nesting limit exceeded");
+            ensure!(remaining > 0, "JSON nesting limit exceeded");
             let elements: Vec<&RawValue> = serde_json::from_str(raw)?;
             let mut values = Vec::with_capacity(elements.len());
             for element in elements {
@@ -137,7 +143,7 @@ impl<'a> Value<'a> {
 /// object without a named table supplies one row. Reject mixed rows,
 /// ambiguous headers and more than 127 nested containers.
 pub(super) fn load_json_table_text(bytes: &[u8]) -> Result<String> {
-    let root = Value::read(serde_json::from_slice(bytes)?, 127)?;
+    let root = Value::parse(bytes)?;
     let rows = match &root {
         Value::Array(rows) => rows.as_slice(),
         Value::Object { fields, .. } => find_table(fields).unwrap_or(std::slice::from_ref(&root)),

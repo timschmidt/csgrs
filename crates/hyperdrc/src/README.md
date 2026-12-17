@@ -44,6 +44,8 @@ The source tree follows a few explicit boundaries:
   active findings into a non-zero process exit.
 - [`app/json_table.rs`](app/json_table.rs) selects a JSON sidecar table and
   keeps number tokens intact until the field-specific checks parse them.
+- [`app/mechanical.rs`](app/mechanical.rs) reports mechanical file evidence.
+  It shares the JSON reader's duplicate-key and nesting checks for glTF.
 
 ## User-Facing Configuration
 
@@ -135,8 +137,15 @@ The source tree follows a few explicit boundaries:
 - Test and inspection handoff diagnostics include SVF/JTAG boundary-scan command
   summaries plus delimited tester-report table evidence for probe, net, refdes,
   coordinate, and result columns.
-- Mechanical handoff diagnostics include STEP text evidence plus STL, OBJ, PLY,
-  GLB, and glTF mesh header/entity summaries for visual/mechanical provenance.
+- Mechanical extensions take precedence over layer and inspection keywords
+  during package discovery. STEP counts matching lines. STEPZ and U3D report
+  presence only. GLB reports header lengths. glTF counts object arrays.
+- ASCII STL, OBJ and ASCII PLY bounds compare decimal position tokens
+  exactly, before any units, weights or transforms. An invalid position
+  or unavailable exact coordinate withholds the box and adds a warning.
+  PLY reports header declarations and reads one row per element instance.
+  Binary STL counts require a matching file size. These warnings do not
+  validate the mesh or establish mechanical clearance.
 - Manifest checks also flag side-role filename conflicts, single-copper packages
   with opposite-side outputs, and paste exports without a matching same-side
   solder mask layer.

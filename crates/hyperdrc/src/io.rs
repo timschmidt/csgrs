@@ -430,7 +430,16 @@ pub(crate) fn artwork_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-/// Check a UTF-8 filename for a known Gerber extension, a `gerber_`
+/// Recognize the lowercase suffixes used for mechanical package evidence.
+pub(crate) fn is_mechanical_3d_handoff_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "step" | "stp" | "stepz" | "stl" | "obj" | "ply" | "glb" | "gltf" | "u3d"
+    )
+}
+
+/// Exclude recognized mechanical suffixes even on files named for a layer.
+/// Check the remaining UTF-8 filenames for a known Gerber extension, a `gerber_`
 /// prefix or a `copper`, `silkscreen`, `soldermask`, `solderpaste` or
 /// `outline` substring. Matching ignores ASCII case. Include
 /// both `gtp`/`gbp` and `gpt`/`gpb` paste conventions. Return false
@@ -440,11 +449,18 @@ pub fn is_gerber_path(path: &Path) -> bool {
         return false;
     };
     let lower = name.to_ascii_lowercase();
+    let extension = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase);
+    if extension
+        .as_deref()
+        .is_some_and(is_mechanical_3d_handoff_extension)
+    {
+        return false;
+    }
     matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
+        extension.as_deref(),
         Some(
             "gbr"
                 | "ger"
@@ -472,7 +488,7 @@ pub fn is_gerber_path(path: &Path) -> bool {
 }
 
 /// Exclude Gerber candidates, then take the first matching extension
-/// or filename rule, starting with drill and IPC-D-356 inputs. An
+/// or filename rule. Mechanical suffixes precede IPC-D-356 hints. An
 /// unreadable UTF-8 filename contributes no keywords, though its extension
 /// may still match independently. Return `None` for unrecognized names.
 fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
@@ -491,6 +507,9 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
         .unwrap_or("")
         .to_ascii_lowercase();
 
+    if is_mechanical_3d_handoff_extension(&extension) {
+        return Some(IoRole::ManufacturingHandoff);
+    }
     if matches!(extension.as_str(), "drl" | "xln" | "exc" | "drill")
         || has_any(&name, &["excellon", "pth", "npth"])
             && matches!(extension.as_str(), "txt" | "tap")
@@ -558,12 +577,6 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
             "raster",
             "image",
         ],
-    ) {
-        return Some(IoRole::ManufacturingHandoff);
-    }
-    if matches!(
-        extension.as_str(),
-        "step" | "stp" | "stepz" | "stl" | "obj" | "ply" | "glb" | "gltf" | "u3d"
     ) {
         return Some(IoRole::ManufacturingHandoff);
     }

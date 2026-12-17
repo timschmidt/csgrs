@@ -6,8 +6,10 @@
 mod coverage;
 mod ipc;
 mod json_table;
+mod mechanical;
 
 use json_table::load_json_table_text;
+use mechanical::mechanical_3d_handoff_diagnostics;
 
 use coverage::{FileCheck, GerberSelection};
 use std::path::PathBuf;
@@ -4563,6 +4565,9 @@ fn converter_output_diagnostics(output: &conversion::ConversionOutput) -> Vec<Di
     }
 }
 
+/// Choose one warning reader for each discovered sidecar. Mechanical
+/// extensions take priority over name fragments used for other formats.
+/// A file with no matching reader retains an explicit unknown warning.
 fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for file in files {
@@ -4579,7 +4584,11 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
             .and_then(|extension| extension.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if matches!(extension.as_str(), "xml" | "ipc2581" | "cvg")
+        if io::is_mechanical_3d_handoff_extension(&extension) {
+            diagnostics.extend(mechanical_3d_handoff_diagnostics(
+                &file.path, &source, &extension,
+            ));
+        } else if matches!(extension.as_str(), "xml" | "ipc2581" | "cvg")
             || name.contains("ipc2581")
             || name.contains("ipc-2581")
             || name.contains("dpmx")
@@ -4602,10 +4611,6 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
             diagnostics.extend(kicad_statistics_handoff_diagnostics(&file.path, &source));
         } else if is_review_image_handoff_extension(&extension) {
             diagnostics.extend(review_image_handoff_diagnostics(
-                &file.path, &source, &extension,
-            ));
-        } else if is_mechanical_3d_handoff_extension(&extension) {
-            diagnostics.extend(mechanical_3d_handoff_diagnostics(
                 &file.path, &source, &extension,
             ));
         } else if name.contains("odb") {
@@ -5393,621 +5398,6 @@ fn kicad_statistics_domain_summary(value: &serde_json::Value) -> KiCadStatistics
     let mut summary = KiCadStatisticsDomainSummary::default();
     visit(value, &mut summary);
     summary
-}
-
-fn is_mechanical_3d_handoff_extension(extension: &str) -> bool {
-    matches!(
-        extension,
-        "step" | "stp" | "stepz" | "stl" | "obj" | "ply" | "glb" | "gltf" | "u3d"
-    )
-}
-
-fn mechanical_3d_handoff_diagnostics(
-    path: &std::path::Path,
-    source: &str,
-    extension: &str,
-) -> Vec<Diagnostic> {
-    let byte_len = std::fs::metadata(path).map(|metadata| metadata.len()).ok();
-    let mut diagnostics = vec![Diagnostic {
-        source: source.to_string(),
-        line: None,
-        severity: Severity::Warning,
-        code: "manufacturing-handoff::mechanical-3d-present".to_string(),
-        message: format!(
-            "{} mechanical handoff is present{}; HyperDRC records provenance but does not import enclosure, B-rep, mesh, collision, or GD&T semantics yet",
-            mechanical_3d_label(extension),
-            byte_len
-                .map(|bytes| format!(" ({bytes} bytes)"))
-                .unwrap_or_default()
-        ),
-    }];
-    match extension {
-        "step" | "stp" => diagnostics.extend(step_handoff_summary_diagnostics(path, source)),
-        "stl" => diagnostics.extend(stl_handoff_summary_diagnostics(path, source)),
-        "obj" => diagnostics.extend(obj_handoff_summary_diagnostics(path, source)),
-        "ply" => diagnostics.extend(ply_handoff_summary_diagnostics(path, source)),
-        "glb" => diagnostics.extend(glb_handoff_summary_diagnostics(path, source)),
-        "gltf" => diagnostics.extend(gltf_handoff_summary_diagnostics(path, source)),
-        _ => {}
-    }
-    diagnostics
-}
-
-fn step_handoff_summary_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let summary = step_text_summary(&text);
-            vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::step-summary".to_string(),
-                message: format!(
-                    "STEP parser evidence: products={}, assemblies={}, solids={}, faces={}, shells={}, curves={}, placements={}, units={}, shape-representations={}, dimensions={}, tolerances={}; review against mechanical constraints until full STEP import is implemented",
-                    summary.product_count,
-                    summary.assembly_count,
-                    summary.solid_count,
-                    summary.face_count,
-                    summary.shell_count,
-                    summary.curve_count,
-                    summary.placement_count,
-                    summary.unit_count,
-                    summary.shape_representation_count,
-                    summary.dimension_count,
-                    summary.tolerance_count
-                ),
-            }]
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::step-unreadable".to_string(),
-            message: format!("STEP mechanical handoff file could not be read: {error}"),
-        }],
-    }
-}
-
-fn stl_handoff_summary_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            let summary = stl_mesh_summary(&bytes);
-            vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::stl-summary".to_string(),
-                message: format!(
-                    "STL mesh parser evidence: ascii={} triangles={} facets={} vertices={} bounds={}",
-                    summary.is_ascii,
-                    summary.triangle_count.unwrap_or(0),
-                    summary.facet_count,
-                    summary.vertex_count,
-                    summary
-                        .bounds
-                        .as_ref()
-                        .map(MeshBounds::to_evidence_string)
-                        .unwrap_or_else(|| "<missing>".to_string())
-                ),
-            }]
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::stl-unreadable".to_string(),
-            message: format!("STL mechanical handoff file could not be read: {error}"),
-        }],
-    }
-}
-
-fn obj_handoff_summary_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let summary = obj_mesh_summary(&text);
-            vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::obj-summary".to_string(),
-                message: format!(
-                    "OBJ mesh parser evidence: objects={} groups={} vertices={} texture-vertices={} normals={} faces={} materials={} bounds={}",
-                    summary.object_count,
-                    summary.group_count,
-                    summary.vertex_count,
-                    summary.texture_vertex_count,
-                    summary.normal_count,
-                    summary.face_count,
-                    summary.material_count,
-                    summary
-                        .bounds
-                        .as_ref()
-                        .map(MeshBounds::to_evidence_string)
-                        .unwrap_or_else(|| "<missing>".to_string())
-                ),
-            }]
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::obj-unreadable".to_string(),
-            message: format!("OBJ mechanical handoff file could not be read: {error}"),
-        }],
-    }
-}
-
-fn ply_handoff_summary_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let summary = ply_mesh_summary(&text);
-            vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::ply-summary".to_string(),
-                message: format!(
-                    "PLY mesh parser evidence: format={:?} vertices={} faces={} properties={} bounds={}",
-                    summary.format.unwrap_or_else(|| "unknown".to_string()),
-                    summary.vertex_count.unwrap_or(0),
-                    summary.face_count.unwrap_or(0),
-                    summary.property_count,
-                    summary
-                        .bounds
-                        .as_ref()
-                        .map(MeshBounds::to_evidence_string)
-                        .unwrap_or_else(|| "<missing>".to_string())
-                ),
-            }]
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::ply-unreadable".to_string(),
-            message: format!("PLY mechanical handoff file could not be read: {error}"),
-        }],
-    }
-}
-
-fn glb_handoff_summary_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    match std::fs::read(path) {
-        Ok(bytes) => match glb_mesh_summary(&bytes) {
-            Some(summary) => vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::glb-summary".to_string(),
-                message: format!(
-                    "GLB mesh parser evidence: version={} declared-length={} bytes={}",
-                    summary.version,
-                    summary.declared_length,
-                    bytes.len()
-                ),
-            }],
-            None => vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::glb-invalid-header".to_string(),
-                message: "GLB mechanical handoff header could not be parsed".to_string(),
-            }],
-        },
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::glb-unreadable".to_string(),
-            message: format!("GLB mechanical handoff file could not be read: {error}"),
-        }],
-    }
-}
-
-fn gltf_handoff_summary_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
-            Ok(value) => {
-                let summary = gltf_json_summary(&value);
-                vec![Diagnostic {
-                    source: source.to_string(),
-                    line: None,
-                    severity: Severity::Warning,
-                    code: "manufacturing-handoff::gltf-summary".to_string(),
-                    message: format!(
-                        "glTF parser evidence: scenes={} nodes={} meshes={} materials={} buffers={} buffer-views={} accessors={} images={} primitives={}",
-                        summary.scene_count,
-                        summary.node_count,
-                        summary.mesh_count,
-                        summary.material_count,
-                        summary.buffer_count,
-                        summary.buffer_view_count,
-                        summary.accessor_count,
-                        summary.image_count,
-                        summary.primitive_count
-                    ),
-                }]
-            }
-            Err(error) => vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::gltf-invalid-json".to_string(),
-                message: format!("glTF mechanical handoff JSON could not be parsed: {error}"),
-            }],
-        },
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::gltf-unreadable".to_string(),
-            message: format!("glTF mechanical handoff file could not be read: {error}"),
-        }],
-    }
-}
-
-fn mechanical_3d_label(extension: &str) -> &'static str {
-    match extension {
-        "step" | "stp" | "stepz" => "STEP/STEPZ",
-        "stl" => "STL mesh",
-        "obj" => "OBJ mesh",
-        "ply" => "PLY mesh",
-        "glb" | "gltf" => "glTF/GLB mesh",
-        "u3d" => "U3D mesh",
-        _ => "3D mechanical",
-    }
-}
-
-#[derive(Default)]
-struct StepTextSummary {
-    product_count: usize,
-    assembly_count: usize,
-    solid_count: usize,
-    face_count: usize,
-    shell_count: usize,
-    curve_count: usize,
-    placement_count: usize,
-    unit_count: usize,
-    shape_representation_count: usize,
-    dimension_count: usize,
-    tolerance_count: usize,
-}
-
-fn step_text_summary(text: &str) -> StepTextSummary {
-    let mut summary = StepTextSummary::default();
-    for line in text.lines() {
-        let upper = line.to_ascii_uppercase();
-        if upper.contains("PRODUCT(") || upper.contains("PRODUCT_DEFINITION(") {
-            summary.product_count += 1;
-        }
-        if upper.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
-            || upper.contains("ASSEMBLY_COMPONENT_USAGE")
-        {
-            summary.assembly_count += 1;
-        }
-        if upper.contains("MANIFOLD_SOLID_BREP")
-            || upper.contains("ADVANCED_BREP_SHAPE_REPRESENTATION")
-            || upper.contains("BREP_WITH_VOIDS")
-        {
-            summary.solid_count += 1;
-        }
-        if upper.contains("ADVANCED_FACE") || upper.contains("FACE_BOUND") {
-            summary.face_count += 1;
-        }
-        if upper.contains("CLOSED_SHELL") || upper.contains("OPEN_SHELL") {
-            summary.shell_count += 1;
-        }
-        if upper.contains("B_SPLINE_CURVE")
-            || upper.contains("CIRCLE(")
-            || upper.contains("ELLIPSE(")
-            || upper.contains("LINE(")
-            || upper.contains("TRIMMED_CURVE")
-        {
-            summary.curve_count += 1;
-        }
-        if upper.contains("AXIS2_PLACEMENT") || upper.contains("CARTESIAN_POINT") {
-            summary.placement_count += 1;
-        }
-        if upper.contains("SI_UNIT") || upper.contains("CONVERSION_BASED_UNIT") {
-            summary.unit_count += 1;
-        }
-        if upper.contains("SHAPE_REPRESENTATION")
-            || upper.contains("GEOMETRICALLY_BOUNDED")
-            || upper.contains("MANIFOLD_SURFACE_SHAPE_REPRESENTATION")
-        {
-            summary.shape_representation_count += 1;
-        }
-        if upper.contains("DIMENSIONAL_SIZE")
-            || upper.contains("DIMENSIONAL_LOCATION")
-            || upper.contains("MEASURE_REPRESENTATION_ITEM")
-        {
-            summary.dimension_count += 1;
-        }
-        if upper.contains("GEOMETRIC_TOLERANCE")
-            || upper.contains("TOLERANCE_VALUE")
-            || upper.contains("PLUS_MINUS_TOLERANCE")
-        {
-            summary.tolerance_count += 1;
-        }
-    }
-    summary
-}
-
-struct StlMeshSummary {
-    is_ascii: bool,
-    triangle_count: Option<usize>,
-    facet_count: usize,
-    vertex_count: usize,
-    bounds: Option<MeshBounds>,
-}
-
-fn stl_mesh_summary(bytes: &[u8]) -> StlMeshSummary {
-    let text = String::from_utf8_lossy(bytes);
-    let is_ascii = text.trim_start().starts_with("solid") && text.contains("facet");
-    if is_ascii {
-        let mut bounds = MeshBounds::default();
-        let mut vertex_count = 0;
-        for line in text.lines().map(str::trim_start) {
-            let Some(rest) = line.strip_prefix("vertex ") else {
-                continue;
-            };
-            if let Some((x, y, z)) = parse_three_f64(rest) {
-                vertex_count += 1;
-                bounds.include(x, y, z);
-            }
-        }
-        return StlMeshSummary {
-            is_ascii: true,
-            triangle_count: None,
-            facet_count: text
-                .lines()
-                .filter(|line| line.trim_start().starts_with("facet normal"))
-                .count(),
-            vertex_count,
-            bounds: bounds.finish(),
-        };
-    }
-    let triangle_count = if bytes.len() >= 84 {
-        let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap_or([0; 4]));
-        Some(count as usize)
-    } else {
-        None
-    };
-    StlMeshSummary {
-        is_ascii: false,
-        triangle_count,
-        facet_count: 0,
-        vertex_count: triangle_count.map(|count| count * 3).unwrap_or(0),
-        bounds: None,
-    }
-}
-
-#[derive(Default)]
-struct ObjMeshSummary {
-    object_count: usize,
-    group_count: usize,
-    vertex_count: usize,
-    texture_vertex_count: usize,
-    normal_count: usize,
-    face_count: usize,
-    material_count: usize,
-    bounds: Option<MeshBounds>,
-}
-
-fn obj_mesh_summary(text: &str) -> ObjMeshSummary {
-    let mut summary = ObjMeshSummary::default();
-    let mut bounds = MeshBounds::default();
-    for line in text.lines().map(str::trim_start) {
-        if line.starts_with("o ") {
-            summary.object_count += 1;
-        } else if line.starts_with("g ") {
-            summary.group_count += 1;
-        } else if line.starts_with("v ") {
-            summary.vertex_count += 1;
-            if let Some((x, y, z)) = parse_three_f64(line.trim_start_matches("v ")) {
-                bounds.include(x, y, z);
-            }
-        } else if line.starts_with("vt ") {
-            summary.texture_vertex_count += 1;
-        } else if line.starts_with("vn ") {
-            summary.normal_count += 1;
-        } else if line.starts_with("f ") {
-            summary.face_count += 1;
-        } else if line.starts_with("usemtl ") || line.starts_with("mtllib ") {
-            summary.material_count += 1;
-        }
-    }
-    summary.bounds = bounds.finish();
-    summary
-}
-
-#[derive(Default)]
-struct PlyMeshSummary {
-    format: Option<String>,
-    vertex_count: Option<usize>,
-    face_count: Option<usize>,
-    property_count: usize,
-    bounds: Option<MeshBounds>,
-}
-
-fn ply_mesh_summary(text: &str) -> PlyMeshSummary {
-    let mut summary = PlyMeshSummary::default();
-    let mut header_done = false;
-    let mut vertex_rows_remaining = None;
-    let mut vertex_property_names = Vec::new();
-    let mut bounds = MeshBounds::default();
-    for line in text.lines().map(str::trim) {
-        if line == "end_header" {
-            header_done = true;
-            vertex_rows_remaining = summary.vertex_count;
-            break;
-        }
-        let lower = line.to_ascii_lowercase();
-        if let Some(rest) = lower.strip_prefix("format ") {
-            summary.format = rest.split_ascii_whitespace().next().map(ToOwned::to_owned);
-        } else if let Some(rest) = lower.strip_prefix("element vertex ") {
-            summary.vertex_count = rest.trim().parse::<usize>().ok();
-        } else if let Some(rest) = lower.strip_prefix("element face ") {
-            summary.face_count = rest.trim().parse::<usize>().ok();
-        } else if lower.starts_with("property ") {
-            summary.property_count += 1;
-            if summary.face_count.is_none() {
-                vertex_property_names.push(
-                    lower
-                        .split_ascii_whitespace()
-                        .last()
-                        .unwrap_or_default()
-                        .to_string(),
-                );
-            }
-        }
-    }
-    if header_done && summary.format.as_deref() == Some("ascii") {
-        let x_index = vertex_property_names.iter().position(|name| name == "x");
-        let y_index = vertex_property_names.iter().position(|name| name == "y");
-        let z_index = vertex_property_names.iter().position(|name| name == "z");
-        if let (Some(x_index), Some(y_index), Some(z_index)) = (x_index, y_index, z_index) {
-            let data_lines = text
-                .lines()
-                .map(str::trim)
-                .skip_while(|line| *line != "end_header")
-                .skip(1);
-            for line in data_lines {
-                let Some(remaining) = vertex_rows_remaining.as_mut() else {
-                    break;
-                };
-                if *remaining == 0 {
-                    break;
-                }
-                *remaining -= 1;
-                let values = line.split_ascii_whitespace().collect::<Vec<_>>();
-                let (Some(x), Some(y), Some(z)) = (
-                    values.get(x_index),
-                    values.get(y_index),
-                    values.get(z_index),
-                ) else {
-                    continue;
-                };
-                if let (Ok(x), Ok(y), Ok(z)) =
-                    (x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>())
-                {
-                    bounds.include(x, y, z);
-                }
-            }
-        }
-    }
-    summary.bounds = bounds.finish();
-    summary
-}
-
-#[derive(Clone, Debug)]
-struct MeshBounds {
-    min: [f64; 3],
-    max: [f64; 3],
-}
-
-impl Default for MeshBounds {
-    fn default() -> Self {
-        Self {
-            min: [f64::INFINITY; 3],
-            max: [f64::NEG_INFINITY; 3],
-        }
-    }
-}
-
-impl MeshBounds {
-    fn include(&mut self, x: f64, y: f64, z: f64) {
-        if !(x.is_finite() && y.is_finite() && z.is_finite()) {
-            return;
-        }
-        let point = [x, y, z];
-        for (axis, coordinate) in point.into_iter().enumerate() {
-            self.min[axis] = self.min[axis].min(coordinate);
-            self.max[axis] = self.max[axis].max(coordinate);
-        }
-    }
-
-    fn finish(self) -> Option<Self> {
-        if self.min[0].is_finite() {
-            Some(self)
-        } else {
-            None
-        }
-    }
-
-    fn to_evidence_string(&self) -> String {
-        format!(
-            "{:.6},{:.6},{:.6}..{:.6},{:.6},{:.6}",
-            self.min[0], self.min[1], self.min[2], self.max[0], self.max[1], self.max[2]
-        )
-    }
-}
-
-fn parse_three_f64(text: &str) -> Option<(f64, f64, f64)> {
-    let mut values = text.split_ascii_whitespace();
-    let x = values.next()?.parse::<f64>().ok()?;
-    let y = values.next()?.parse::<f64>().ok()?;
-    let z = values.next()?.parse::<f64>().ok()?;
-    Some((x, y, z))
-}
-
-struct GlbMeshSummary {
-    version: u32,
-    declared_length: u32,
-}
-
-fn glb_mesh_summary(bytes: &[u8]) -> Option<GlbMeshSummary> {
-    if bytes.len() < 12 || &bytes[0..4] != b"glTF" {
-        return None;
-    }
-    Some(GlbMeshSummary {
-        version: u32::from_le_bytes(bytes[4..8].try_into().ok()?),
-        declared_length: u32::from_le_bytes(bytes[8..12].try_into().ok()?),
-    })
-}
-
-#[derive(Default)]
-struct GltfJsonSummary {
-    scene_count: usize,
-    node_count: usize,
-    mesh_count: usize,
-    material_count: usize,
-    buffer_count: usize,
-    buffer_view_count: usize,
-    accessor_count: usize,
-    image_count: usize,
-    primitive_count: usize,
-}
-
-fn gltf_json_summary(value: &serde_json::Value) -> GltfJsonSummary {
-    fn array_len(value: &serde_json::Value, key: &str) -> usize {
-        value
-            .get(key)
-            .and_then(serde_json::Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0)
-    }
-    GltfJsonSummary {
-        scene_count: array_len(value, "scenes"),
-        node_count: array_len(value, "nodes"),
-        mesh_count: array_len(value, "meshes"),
-        material_count: array_len(value, "materials"),
-        buffer_count: array_len(value, "buffers"),
-        buffer_view_count: array_len(value, "bufferViews"),
-        accessor_count: array_len(value, "accessors"),
-        image_count: array_len(value, "images"),
-        primitive_count: value
-            .get("meshes")
-            .and_then(serde_json::Value::as_array)
-            .map(|meshes| {
-                meshes
-                    .iter()
-                    .filter_map(|mesh| mesh.get("primitives"))
-                    .filter_map(serde_json::Value::as_array)
-                    .map(Vec::len)
-                    .sum()
-            })
-            .unwrap_or(0),
-    }
 }
 
 fn is_test_inspection_handoff_name(name: &str) -> bool {
@@ -9383,6 +8773,7 @@ pub(crate) mod tests {
         assert!(!waiver_governance_selected(&[Check::CopperBalance]));
     }
 
+    /// Only active findings without the report-only override request failure.
     #[test]
     fn cli_exit_status_policy_allows_report_only_runs() {
         assert!(!should_fail_on_findings(false, 0));
@@ -10007,6 +9398,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Return artwork in path order and omit unrelated directory entries.
     #[test]
     fn gerber_directory_loader_discovers_supported_extensions_in_stable_order() {
         let dir = std::env::temp_dir().join(format!("hyperdrc-gerber-dir-{}", std::process::id()));
@@ -10025,6 +9417,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Accept mixed-case artwork names while excluding drill and text files.
     #[test]
     fn gerber_path_detection_covers_jlc_style_names() {
         assert!(is_gerber_path(&PathBuf::from("board.gbr")));
@@ -10034,6 +9427,7 @@ pub(crate) mod tests {
         assert!(!is_gerber_path(&PathBuf::from("readme.txt")));
     }
 
+    /// Retain read errors across artwork, board, drill and test-point loaders.
     #[test]
     fn loaders_report_missing_sidecar_files() {
         let missing = PathBuf::from("/tmp/hyperdrc-definitely-missing-input-file");
@@ -10064,6 +9458,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Keep drill syntax and slot warnings alongside malformed test records.
     #[test]
     fn parser_diagnostics_collect_excellon_and_ipc356_issues() {
         let excellon_report = crate::excellon::parse_excellon_report(
@@ -10097,6 +9492,7 @@ pub(crate) mod tests {
         );
     }
 
+    /// Preserve rule identifiers, severity and both KiCad message spellings.
     #[test]
     fn parser_diagnostics_collect_kicad_drc_report_entries() {
         let path =
@@ -10150,6 +9546,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Report an empty conversion directory even without a separate DRC report.
     #[test]
     fn parser_diagnostics_collect_converter_output_manifest_issues() {
         let dir =
@@ -10180,6 +9577,292 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Run the actual file reader and keep its source checks separate from
+    /// the expectations on the summary and any refusal.
+    fn mesh_diagnostics(extension: &str, body: &[u8]) -> Vec<crate::report::Diagnostic> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("board.{extension}"));
+        std::fs::write(&path, body).unwrap();
+        let diagnostics =
+            super::mechanical_3d_handoff_diagnostics(&path, "archive/board", extension);
+        assert!(diagnostics.iter().all(|d| d.source == "archive/board"));
+        assert_eq!(
+            diagnostics[0].code,
+            "manufacturing-handoff::mechanical-3d-present"
+        );
+        diagnostics
+    }
+
+    /// Six fractional places and binary64 both merge these endpoint pairs.
+    #[test]
+    fn mesh_handoff_retains_exact_extrema() {
+        let rows = b"v 1.00000000000000001 -0.00000009 1e-400\nv 1 -0.00000001 2e-400\n";
+        let reports = mesh_diagnostics("obj", rows);
+        assert!(
+            reports[1].message.contains(
+                "bounds=1.000000,-0.00000009,1e-400..1.00000000000000001,-0.00000001,2e-400"
+            ),
+            "{reports:?}"
+        );
+    }
+
+    /// A malformed, nonfinite or incomplete position invalidates the whole box.
+    #[test]
+    fn mesh_handoff_obj_refuses_partial_bounds() {
+        for bad in ["bad", "NaN", "inf", "-inf", "1/2", ""] {
+            let body = format!("v 0 0 0\nv 2 4 {bad}\nv 2 2 2\n");
+            let reports = mesh_diagnostics("obj", body.as_bytes());
+            assert!(
+                reports[1].message.contains("bounds=<missing>"),
+                "{reports:?}"
+            );
+            assert!(reports.iter().any(
+                |d| d.code == "manufacturing-handoff::obj-invalid-vertex" && d.line == Some(2)
+            ));
+        }
+    }
+
+    /// The scalar parser can decline a power without classifying the token as invalid.
+    #[test]
+    fn mesh_handoff_reports_numeric_exhaustion() {
+        let reports = mesh_diagnostics("obj", b"v 0 0 0\nv 1e-1000000000 0 0\n");
+        assert!(
+            reports.iter().any(
+                |d| d.code == "manufacturing-handoff::obj-number-unavailable"
+                    && d.line == Some(2)
+                    && d.message.contains("Exhausted")
+            ),
+            "{reports:?}"
+        );
+        assert!(reports[1].message.contains("bounds=<missing>"));
+    }
+
+    /// Distinguish texture and normal records from positions even with tabs.
+    #[test]
+    fn mesh_handoff_obj_counts_whitespace_delimited_records() {
+        let reports = mesh_diagnostics(
+            "obj",
+            b"v\t0 0 0\nv 1 0 0 1\nvt\t-3 0\nvn\t3 0 0\nf\t1 2 3\n",
+        );
+        assert!(
+            reports[1]
+                .message
+                .contains("vertices=2 texture-vertices=1 normals=1 faces=1")
+        );
+        assert!(
+            reports[1]
+                .message
+                .contains("bounds=0.000000,0.000000,0.000000..1.000000,0.000000,0.000000")
+        );
+    }
+
+    /// A binary header can contain both words used to identify text files.
+    #[test]
+    fn mesh_handoff_binary_stl_uses_record_length() {
+        let mut bytes = [0; 134];
+        bytes[..11].copy_from_slice(b"solid facet");
+        bytes[80] = 1;
+        let reports = mesh_diagnostics("stl", &bytes);
+        assert!(
+            reports[1]
+                .message
+                .contains("ascii=false triangles=1 facets=0 vertices=3")
+        );
+        assert_eq!(reports.len(), 2);
+    }
+
+    /// A count without records cannot supply a vertex count, even on 32-bit targets.
+    #[test]
+    fn mesh_handoff_stl_truncation_is_explicit() {
+        let mut bytes = [0; 84];
+        bytes[80..].copy_from_slice(&u32::MAX.to_le_bytes());
+        let reports = mesh_diagnostics("stl", &bytes);
+        assert!(
+            reports
+                .iter()
+                .any(|d| d.code == "manufacturing-handoff::stl-length-mismatch"
+                    && d.message.contains("4294967295")),
+            "{reports:?}"
+        );
+        assert!(reports[1].message.contains("vertices=<missing>"));
+    }
+
+    /// Every ASCII STL position participates, including tab-delimited positions.
+    #[test]
+    fn mesh_handoff_stl_checks_each_vertex() {
+        let body = "solid a\nfacet\tnormal 0 0 1\nouter loop\nvertex 1 2 0\nvertex\t0 0 0\nvertex 1 1 0\nendloop\nendfacet\nendsolid a\n";
+        let reports = mesh_diagnostics("stl", body.as_bytes());
+        assert!(reports[1].message.contains("facets=1 vertices=3"));
+        assert!(
+            reports[1]
+                .message
+                .contains("bounds=0.000000,0.000000,0.000000..1.000000,2.000000,0.000000")
+        );
+        for bad in ["vertex\tNaN 0 0\n", "vertex\t0 1\n", ""] {
+            let rows = body.replace("vertex\t0 0 0\n", bad);
+            let reports = mesh_diagnostics("stl", rows.as_bytes());
+            assert!(
+                reports[1].message.contains("bounds=<missing>"),
+                "{reports:?}"
+            );
+            assert_eq!(reports.len(), 3);
+        }
+    }
+
+    /// Skip preceding elements, consume variable-length properties and select axes by name.
+    #[test]
+    fn mesh_handoff_ply_follows_element_and_property_order() {
+        let body = b"ply\nformat ascii 1.0\nelement face 1\nproperty list uchar int vertex_indices\nelement vertex 2\nproperty float z\nproperty list uchar int labels\nproperty float x\nproperty float y\nend_header\n3 7 8 9\n1 2 50 60 3 4\n2 0 0 5\n";
+        let reports = mesh_diagnostics("ply", body);
+        assert!(
+            reports[1]
+                .message
+                .contains("bounds=0.000000,4.000000,1.000000..3.000000,5.000000,2.000000"),
+            "{reports:?}"
+        );
+        assert_eq!(reports.len(), 2);
+    }
+
+    /// Neither EOF nor a corrupt row can leave a plausible box from the first row.
+    #[test]
+    fn mesh_handoff_ply_requires_all_declared_vertices() {
+        let header = "ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n";
+        for last in ["", "10 NaN 4\n", "9 9\n", "10 0 0 0\n"] {
+            let reports = mesh_diagnostics("ply", format!("{header}1 2 3\n{last}").as_bytes());
+            assert!(
+                reports[1].message.contains("bounds=<missing>"),
+                "{reports:?}"
+            );
+            assert_eq!(reports.len(), 3);
+        }
+    }
+
+    /// Duplicate axes, list-valued axes and missing axes are ambiguous.
+    #[test]
+    fn mesh_handoff_ply_requires_unambiguous_axes() {
+        for property in [
+            "property float x",
+            "property list uchar int z",
+            "property float w",
+        ] {
+            let body = format!(
+                "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\n{property}\nend_header\n1 2 3\n"
+            );
+            let reports = mesh_diagnostics("ply", body.as_bytes());
+            assert!(
+                reports
+                    .iter()
+                    .any(|d| d.code == "manufacturing-handoff::ply-invalid-layout")
+            );
+            assert!(reports[1].message.contains("bounds=<missing>"));
+        }
+    }
+
+    /// A readable prefix does not establish that the declared payload arrived.
+    #[test]
+    fn mesh_handoff_glb_reports_length_mismatch() {
+        let reports = mesh_diagnostics("glb", b"glTF\x02\0\0\0\x20\0\0\0");
+        assert!(reports[1].message.contains("declared-length=32 bytes=12"));
+        assert!(
+            reports
+                .iter()
+                .any(|d| d.code == "manufacturing-handoff::glb-length-mismatch")
+        );
+    }
+
+    /// Wrong JSON shapes must not look like successful zero inventories.
+    #[test]
+    fn mesh_handoff_gltf_rejects_wrong_array_shapes() {
+        for text in [
+            "null",
+            "[]",
+            r#"{"nodes":{}}"#,
+            r#"{"meshes":[null]}"#,
+            r#"{"meshes":[{"primitives":1}]}"#,
+        ] {
+            let reports = mesh_diagnostics("gltf", text.as_bytes());
+            assert_eq!(
+                reports[1].code,
+                "manufacturing-handoff::gltf-invalid-structure"
+            );
+        }
+    }
+
+    /// A substring such as "bon" in a package name cannot select a tester
+    /// reader when the discovered extension identifies a mesh.
+    #[test]
+    fn mesh_handoff_dispatch_follows_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["carbon.obj", "gencad.obj", "ipc2581.obj"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "v 0 1 2\n").unwrap();
+            let files = explicit_package_inputs(
+                &[path],
+                IoAdapter::DirectFile,
+                IoRole::ManufacturingHandoff,
+            );
+            let reports = super::manufacturing_handoff_diagnostics(&files);
+            assert!(
+                reports
+                    .iter()
+                    .any(|d| d.code == "manufacturing-handoff::obj-summary"),
+                "{reports:?}"
+            );
+        }
+    }
+
+    /// Duplicate decoded keys cannot replace the array used for a reported count.
+    #[test]
+    fn mesh_handoff_gltf_rejects_duplicate_keys() {
+        let reports = mesh_diagnostics("gltf", br#"{"nodes":[{}],"\u006eodes":[]}"#);
+        assert_eq!(reports[1].code, "manufacturing-handoff::gltf-invalid-json");
+        assert!(reports[1].message.contains("duplicate JSON key"));
+    }
+
+    /// A recognized mechanical suffix outranks Gerber hints in the stem.
+    #[test]
+    fn mesh_handoff_discovery_excludes_artwork_lookalikes() {
+        let dir = tempfile::tempdir().unwrap();
+        let names = [
+            "outline.STL",
+            "top-copper.stp",
+            "gerber_board.step",
+            "soldermask.glb",
+            "silkscreen.PLY",
+            "solderpaste.stepz",
+            "outline.gltf",
+            "gerber_fixture.u3d",
+        ];
+        for name in names {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        std::fs::write(dir.path().join("outline.gko"), VALID_GERBER).unwrap();
+        let layers = discover_gerber_dir(dir.path()).unwrap();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].path, dir.path().join("outline.gko"));
+        let sidecars = discover_package_sidecars(&[dir.path().to_owned()]).unwrap();
+        assert_eq!(sidecars.manufacturing_handoff_files.len(), names.len());
+    }
+
+    /// Netlist hints in a mechanical filename cannot consume the mesh.
+    #[test]
+    fn mesh_handoff_discovery_separates_ipc356() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["ipc356.obj", "board.ipc"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let sidecars = discover_package_sidecars(&[dir.path().to_owned()]).unwrap();
+        assert_eq!(sidecars.ipc356_files.len(), 1);
+        assert_eq!(sidecars.ipc356_files[0].path, dir.path().join("board.ipc"));
+        assert_eq!(sidecars.manufacturing_handoff_files.len(), 1);
+        assert_eq!(
+            sidecars.manufacturing_handoff_files[0].path,
+            dir.path().join("ipc356.obj")
+        );
+    }
+
+    /// Exercise the package warning stream across text, archive, mesh and
+    /// image readers with known record counts, extrema and source names.
     #[test]
     fn parser_diagnostics_collect_manufacturing_handoff_issues() {
         let dir = std::env::temp_dir().join(format!(
@@ -10682,6 +10365,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(centroid_path);
     }
 
+    /// Check drawing evidence by source, including coordinate ranges, image
+    /// dimensions, command counts and the presence-only binary CAD warning.
     #[test]
     fn parser_diagnostics_collect_drawing_sidecar_parser_evidence() {
         let process_id = std::process::id();
@@ -12080,6 +11765,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Preserve channel order and the conversion source, hash and command history.
     #[test]
     fn load_all_layers_discovers_all_input_channels_and_marks_conversion_origin() {
         let process_id = process::id();
@@ -12159,6 +11845,7 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(workspace);
     }
 
+    /// Trace artwork in a nested archive directory back to the package path.
     #[test]
     fn load_all_layers_discovers_extracted_package_archives_recursively() {
         let workspace =
@@ -12294,6 +11981,7 @@ pub(crate) mod tests {
         let _ = fs::remove_file(path);
     }
 
+    /// Keep the offending path when a Gerber import fails after reading.
     #[test]
     fn load_all_layers_wraps_parse_errors_with_file_path_context() {
         let process_id = process::id();

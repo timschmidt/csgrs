@@ -1749,8 +1749,10 @@ well-maintained exporter.
   with file-size provenance. STL, OBJ, PLY, GLB, and glTF files get lightweight
   header/entity summaries for triangles, vertices, faces, materials, mesh
   counts, glTF buffer-view/accessor/primitive counts, declared GLB length where
-  applicable, and rough vertex bounds for readable ASCII STL, OBJ, and ASCII PLY
-  payloads. Rust has `stl_io`, glTF ecosystem crates, and `vcad` export paths;
+  applicable, and extrema of the decimal position tokens for readable ASCII
+  STL, OBJ and ASCII PLY payloads. Missing or malformed positions can prevent
+  a bounds report. Coordinates remain in file space without a unit or scene
+  transform. Rust has `stl_io`, glTF ecosystem crates, and `vcad` export paths;
   these are best treated as visualization or approximate mechanical-clearance
   sinks rather than authoritative CAD inputs until geometry import is added.
 - PDF/PostScript/HPGL: useful mostly as human review sinks or fab-drawing

@@ -5,6 +5,21 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC mechanical package evidence (2026-12-17)
+
+Regenerate package reports. During automatic discovery, `is_gerber_path`
+and the sidecar readers now reserve STEP, STP, STEPZ, STL, OBJ, PLY, GLB,
+glTF and U3D suffixes for mechanical files. Rename any artwork that used
+these suffixes or supply it as a direct Gerber input. This affects names
+such as `outline.stl` and `ipc356.obj`. Public signatures are unchanged.
+
+Use diagnostic codes and source lines when reviewing missing vertex
+bounds. A malformed position produces `invalid-vertex` and refusal by
+the exact parser produces `number-unavailable` after the format prefix.
+Reported extrema can contain exponents and more than six decimal places.
+Check binary STL and GLB length warnings and glTF array shape and duplicate
+key errors. Each mechanical summary is evidence for manual review only.
+
 ## HyperDRC structured production tables (2026-12-17)
 
 Regenerate production artifact reports and review waivers for placement
