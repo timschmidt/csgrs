@@ -51882,6 +51882,81 @@ Local evidence branch `rustdoc-curve-moments-20261217` at
 `adb1819a940efe3d10d058a5ee1ad4b69a3df0b2` retains `docs/evidence/2026-12-17-curve-moments`
 (74 files, 874,134 bytes, digest `a4ed1479e81eb2d5d66c33de0a29adcc32e8947ee204e339a019bcd271a5a5b4`).
 
+## Hypercurve rational contact transport (17 December 2026)
+
+Reviewed the missing declarations and registered tests in
+`crates/hypercurve/src/rational_bezier_general.rs`. Followed overlap
+transport, chart admission, graph and conic substitution, inverse
+elevation, residual projection, pairing and tangent order into
+`rational_bezier_general/{parameter_images,intersections,circle_incidence}.rs`.
+Checked the shared products in `bezier_algebraic_image/quotient.rs`
+and the affected path, loop and corner consumers in `bezier_region.rs`
+and `bezier_region/{corner_edit,tests}.rs`. These are path reviews.
+The missing-item inventory does not establish whole-file review.
+
+Hypercurve owns finite rational contact, parameter correspondence,
+retained boundary construction and explicit work failure (P14, P17,
+P19 and P20). Nine new tests failed on
+`f180be6debf954ad352645fa96713206a32c80a6` with only test additions.
+The final tests retain those exact bodies.
+
+- The retained scalar endpoint shortcut paired zero with zero on a
+  reversed chart. Use the target traversal for the unit interval.
+  For weights `[1,2,4]` the forward chart is `2s/(1+s)`, so an
+  original cut at `t` requires `s = t/(2−t)` or its complement.
+  Check zero, one third and one in both directions, with the unit
+  and projective charts, on a selected fiber under both policies.
+- Preserve a refused map, inverse or overlap proof, including an
+  identity or endpoint shortcut. In the horizontal graph fixture a
+  double denominator root blocks the span. Distinguish that boundary
+  from refusal and from a finite chart with a negative middle weight.
+- Preserve refusal on warm conic lookup, inverse elevation
+  and empty or populated contact replay. Carry it through rational
+  fragment canonicalization to loop admission. Retain a smaller
+  proved frame when a further geometric reduction is inconclusive.
+- Three additional tests check both polynomials after clearing a
+  denominator, count and layout overflow in power tables, and
+  coefficient order in conic substitution and tangent products.
+  The circle `(1−t²,2t)/(1+t²)` gives zero residual and its tangent
+  numerator crossed with `(1,2s)` gives `−2−8ts+2t²`. The same
+  checked polynomial products now serve the graph and conic paths.
+
+The first inventory exposed two undocumented enum variants whose
+tuple fields already had prose. The final default and all-feature
+inventories remove 103 nonpublic declaration gaps, one handwritten
+trait member gap and 47 existing test gaps. No new gaps appeared.
+All 71 tests in the rational source file have descriptions. Its 33
+derived members remain separate. Hypercurve has 819 nonpublic
+declaration gaps, 32 handwritten trait members, 1,636/1,673 derived
+members and 244/293 named re-exports without attached prose. Test
+builds add 43/48 derived members. Documented registered tests reached
+1,965/2,743 and 2,030/2,808.
+
+The first scope run detected stale review metadata for
+`docs/research/feature-tradeoffs.md`. Verified the new curve moment
+entry against the preceding archive's warm trials, checksums and
+executable sizes and checked the remaining ledger bytes against the
+previously reviewed digest before updating the register.
+
+Default and optimized all-feature runs each passed the same 151
+selected unit tests. The optimized executable also passed 25 exact
+SVG graph tests including circle certificate replay. The three
+release integration targets passed 8, 7 and 4 selected tests for
+Bézier fitting and offsets, region promotion and exact closure.
+After the final variant descriptions, 133 focused default tests
+passed again, including every new test. Compared test bodies and
+the eight Rust files against the release inputs excluding Rustdoc,
+whitespace and trailing tuple commas. Both private HTML and JSON
+builds, both expanded test inventories, test-only comparisons,
+formatting, Hypercurve all-feature library and test Clippy with
+warnings denied, and 25 documentation tooling tests passed. The
+session waiver applies to the full workflow matrix. No performance
+or complete mathematical coverage claim follows from these checks.
+
+Local evidence branch `rustdoc-rational-contacts-20261217` at
+`53f99806307180f5d23dec4c1258a7d2cb84ef6f` retains `docs/evidence/2026-12-17-rational-contacts`
+(49 files, 925,503 bytes, digest `366b6c9da67d45dcc4290f1d02f9f859655c3de749936a83559bd5c80988fa1d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52119,16 +52194,20 @@ reflection or reversal of a chart.
 Keep comparing private test and library inventories with matching features.
 The separate libtest inventory still needs 123 region and 400 conversion
 test descriptions in `crates/hypercurve/src/bezier_region/tests.rs` and
-`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Trace
-late work refusal through the retained-circle line solver, including
-parameter recovery, the crossing derivative and contact ordering.
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Exercise
+denial during retained-circle parameter recovery, crossing derivative
+evaluation and contact ordering after earlier successful roots.
 Check growth in the rational factor search and the dense moment
 system, including exhaustion during construction of the coefficient rows.
 Trace allocation of the inputs to Bernstein conversion, its per-row
 rational product lists, the subdivision stack and other users of the
-optional `retained_coordinate_polynomials` view. Check the remaining
-power products in `PolynomialGraph2::contains_curve` and implicit conic
-substitution, where length failure can look like unavailable geometry.
+optional `retained_coordinate_polynomials` view. Check allocation of
+the homogeneous linear forms and quotient image matrices. Trace
+construction and reuse of a general overlap correspondence when degree
+alignment or a subrange proof fails. Check retry through stored maps
+and policy changes in the shared conic and parameter-frame caches.
+Verify family attribution when a rational boundary loop fails during
+an edit.
 Check scaling and bivariate pullback in the selected scalar derivative
 adapter. Trace optional exact point and scalar views after projection.
 Follow the Boolean-only injectivity shortcuts in rational overlap and

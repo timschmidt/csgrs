@@ -600,9 +600,7 @@ impl RationalBezier2 {
             return Ok(Classification::Uncertain(reason));
         }
         let basis = self.homogeneous_power_basis()?;
-        let Some(equations) = rational_self_intersection_residual_system(basis) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
+        let equations = decided!(rational_self_intersection_residual_system(basis), Ok);
         let candidates = decided!(
             project_symmetric_self_intersection_system(&equations, policy)?,
             Ok
@@ -666,10 +664,11 @@ impl RationalBezier2 {
                 return Ok(Some(Classification::Uncertain(reason)));
             }
         };
-        let Some(equations) = rational_retained_lineage_residual_system(self, other)? else {
-            return Ok(Some(Classification::Uncertain(
-                UncertaintyReason::Unsupported,
-            )));
+        let equations = match rational_retained_lineage_residual_system(self, other)? {
+            Classification::Decided(grid) => grid,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
         };
         let candidates = match project_retained_lineage_residual_system(&equations, policy)? {
             Classification::Decided(candidates) => candidates,
@@ -699,15 +698,16 @@ impl RationalBezier2 {
         let replayed = if replayed.isolated_contacts().is_empty() {
             replayed
         } else {
-            let tangent_cross = rational_pair_tangent_cross_polynomial(
+            let tangent_cross = match rational_pair_tangent_cross_polynomial(
                 self.homogeneous_power_basis()?,
                 other.homogeneous_power_basis()?,
-            );
-            match retain_rational_contact_tangent_cross_signs(
-                replayed,
-                tangent_cross.as_ref(),
-                policy,
-            )? {
+            ) {
+                Classification::Decided(grid) => grid,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+            };
+            match retain_rational_contact_tangent_cross_signs(replayed, &tangent_cross, policy)? {
                 Classification::Decided(replayed) => replayed,
                 Classification::Uncertain(reason) => {
                     return Ok(Some(Classification::Uncertain(reason)));
@@ -873,10 +873,11 @@ impl RationalBezier2 {
         let reduced_other = other.exact_linear_homogeneous_representative(policy)?;
         let parameter_curve = reduced_other.as_ref().unwrap_or(other);
         let other_basis = parameter_curve.homogeneous_power_basis()?;
-        let Some(substituted) = substitute_implicit_conic(conic, other_basis) else {
-            return Ok(Some(Classification::Uncertain(
-                UncertaintyReason::StorageUnavailable,
-            )));
+        let substituted = match substitute_implicit_conic(conic, other_basis) {
+            Classification::Decided(coefficients) => coefficients,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
         };
         let polynomial =
             match BezierParameterPolynomial::try_new_power_basis_with_policy(substituted, policy) {
@@ -1033,12 +1034,10 @@ impl RationalBezier2 {
         {
             return Ok(None);
         }
-        let reduced = match self.retained_minimal_degree_representative(policy)? {
-            Classification::Decided(Some(reduced)) if reduced.degree() == 1 => reduced,
-            Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
-            Classification::Decided(Some(_)) => return Ok(None),
-        };
-        Ok(Some(reduced))
+        let reduced = crate::policy::require_projection(crate::policy::optional_specialization(
+            self.retained_minimal_degree_representative(policy)?,
+        ))?;
+        Ok(reduced.filter(|curve| curve.degree() == 1))
     }
 
     /// Intersect this chart with a segment traced by the other. The circle

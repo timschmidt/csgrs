@@ -28,6 +28,7 @@ use hypersolve::{
     divide_bivariate_polynomial_exact, resultant_rational_parametric_curve_intersection,
 };
 
+use crate::bezier_algebraic_image::quotient;
 use crate::bezier_algebraic_image::{
     algebraic_coordinates_equal, parameter_representation,
     rational_derivative_images_from_power_basis, rational_point_image_from_power_basis,
@@ -205,37 +206,71 @@ pub(crate) struct RationalBezierIntersectionContact2 {
 /// branch selections that exclude one or both paired boundary points.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RationalBezierIntersectionOverlap2 {
+    /// Closure bounds in traversal order on the first chart.
     first_range: BezierParameterRange2,
+    /// Bounds paired start to start and end to end with the first chart. They may
+    /// descend.
     second_range: BezierParameterRange2,
+    /// Whether parameter values run in the same direction across this shared arc.
     orientation: CurveOverlapOrientation2,
+    /// Membership of the paired start and paired end, respectively. Excluded limits still
+    /// locate the closure.
     endpoint_inclusion: [bool; 2],
 }
 
+/// Transport cuts along a certified shared image. The caller supplies the paired ranges
+/// and owns trim admission. Use a strict chart identity when available and keep both
+/// carriers for general inversion.
 #[derive(Clone, Debug)]
 pub(crate) enum RationalBezierOverlapParameterCorrespondence2 {
+    /// The two local unit parameters coincide.
     Identity,
+    /// The target is one minus the source in either direction.
     UnitComplement,
+    /// An endpoint-preserving fractional linear map, optionally composed with reversal,
+    /// relates the full control nets.
     EndpointProjective {
+        /// Positive ratio between successive aligned homogeneous scales. For aligned
+        /// target s the source is t = ks/(1−s+ks).
         second_to_first_scale: Real,
+        /// Complement the second chart to align it with the first.
         reversed: bool,
     },
+    /// Normalize both overlap ranges, apply the projective map and restore the target
+    /// coordinates.
     RangeProjective {
+        /// Positive successive scale ratio on the two restricted, aligned control nets.
         second_to_first_scale: Real,
+        /// Whether the second overlap range traverses its chart backwards.
         reversed: bool,
     },
+    /// Recover the matching parameter by the source point and target chart when compact
+    /// correspondence is unavailable.
     General {
+        /// Carrier used as the source for forward transport.
         first: RationalBezier2,
+        /// Carrier used as the source for inverse transport.
         second: RationalBezier2,
+        /// Diagnostic retained from chart recognition if general inversion also fails.
         unresolved: Option<UncertaintyReason>,
     },
 }
 
+/// Relation of two same-degree Bernstein charts after aligning the requested endpoints.
 enum RationalBezierEndpointParameterRelation2 {
+    /// One common homogeneous scale suffices, so the aligned parameters agree.
     Affine,
-    Projective(Real),
+    /// A positive geometric scale induces a fractional linear parameter change.
+    Projective(
+        /// The aligned weights differ by a geometric progression up to a common
+        /// scale.
+        Real,
+    ),
 }
 
 impl RationalBezierIntersectionOverlap2 {
+    /// Store already certified oriented bounds and endpoint membership. The caller
+    /// establishes the shared image and pairing before constructing this record.
     pub(crate) fn from_certified_parameters(
         first_start: BezierParameter2,
         first_end: BezierParameter2,
@@ -280,6 +315,9 @@ impl RationalBezierIntersectionOverlap2 {
 }
 
 impl RationalBezierOverlapParameterCorrespondence2 {
+    /// Try both traversal directions under strict predicates. Equal degrees admit
+    /// projective scaling. Different degrees require a common homogeneous net after
+    /// elevation. Preserve both charts for general inversion on a decline.
     fn new(first: &RationalBezier2, second: &RationalBezier2, policy: &CurveContext) -> Self {
         // A compact correspondence is optional. Recognizing one must not
         // weaken an already certified overlap or same-point relation; the
@@ -350,7 +388,7 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         parameter: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierParameter2>>> {
-        match Self::new(source, target, policy) {
+        crate::policy::classify_result_with_work(|| match Self::new(source, target, policy) {
             Self::Identity => Ok(Classification::Decided(Some(parameter.clone()))),
             Self::UnitComplement => Ok(Classification::Decided(Some(parameter.unit_complement()))),
             Self::EndpointProjective {
@@ -389,7 +427,7 @@ impl RationalBezierOverlapParameterCorrespondence2 {
             Self::RangeProjective { .. } => {
                 unreachable!("a range-projective correspondence requires an authored overlap range")
             }
-        }
+        })
     }
 
     /// [`Self::map_parameter_between_curves`] for a region parameter. Chart
@@ -402,31 +440,44 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         parameter: &CurveParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<CurveParameter2>>> {
-        let promoted = |parameter: &CurveParameter2| -> CurveResult<_> {
-            let parameter = decided!(parameter.promoted_bezier_parameter_complete(policy)?, Ok);
-            Ok(
-                Self::map_parameter_between_curves(source, target, &parameter, policy)?
-                    .map(|mapped| mapped.map(CurveParameter2::from)),
-            )
-        };
-        if parameter.as_bezier_parameter().is_some() || !parameter.is_retained_scalar() {
-            return promoted(parameter);
-        }
-        let correspondence = Self::new(source, target, policy);
-        if matches!(correspondence, Self::General { .. }) {
-            return promoted(parameter);
-        }
-        let Classification::Decided(unit) = BezierParameterRange2::try_new_with_policy(
-            BezierParameter2::Exact(Real::zero()),
-            BezierParameter2::Exact(Real::one()),
-            &CurveContext::STRICT,
-        )?
-        else {
-            return promoted(parameter);
-        };
-        correspondence.map_region_parameter(parameter, &unit, &unit, true, policy)
+        crate::policy::classify_result_with_work(|| {
+            let promoted = |parameter: &CurveParameter2| -> CurveResult<_> {
+                let parameter = decided!(parameter.promoted_bezier_parameter_complete(policy)?, Ok);
+                Ok(
+                    Self::map_parameter_between_curves(source, target, &parameter, policy)?
+                        .map(|mapped| mapped.map(CurveParameter2::from)),
+                )
+            };
+            if parameter.as_bezier_parameter().is_some() || !parameter.is_retained_scalar() {
+                return promoted(parameter);
+            }
+            let correspondence = Self::new(source, target, policy);
+            if matches!(correspondence, Self::General { .. }) {
+                return promoted(parameter);
+            }
+            let Classification::Decided(unit) = BezierParameterRange2::try_new_with_policy(
+                BezierParameter2::Exact(Real::zero()),
+                BezierParameter2::Exact(Real::one()),
+                &CurveContext::STRICT,
+            )?
+            else {
+                return promoted(parameter);
+            };
+            // Endpoint reuse pairs starts and ends in traversal order. The
+            // second chart of a reversed map starts at its unit endpoint.
+            let target_range = match correspondence {
+                Self::UnitComplement | Self::EndpointProjective { reversed: true, .. } => {
+                    unit.reversed()
+                }
+                _ => unit.clone(),
+            };
+            correspondence.map_region_parameter(parameter, &unit, &target_range, true, policy)
+        })
     }
 
+    /// Prefer a full-chart identity. Otherwise use scalar overlap bounds to restrict both
+    /// nets and try an aligned projective map. A missing scalar endpoint or unrecognized
+    /// restriction leaves the general inverse available.
     pub(crate) fn for_overlap(
         first: &RationalBezier2,
         second: &RationalBezier2,
@@ -489,6 +540,8 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         })
     }
 
+    /// Transport an admitted first-chart cut to the second chart. Compact fractional maps
+    /// check the target range. Identity and complement rely on the caller's pairing.
     pub(crate) fn map_first_to_second(
         &self,
         parameter: &BezierParameter2,
@@ -496,40 +549,11 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         second_range: &BezierParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierParameter2>>> {
-        match self {
-            Self::Identity => Ok(Classification::Decided(Some(parameter.clone()))),
-            Self::UnitComplement => Ok(Classification::Decided(Some(parameter.unit_complement()))),
-            Self::EndpointProjective {
-                second_to_first_scale,
-                reversed,
-            } => endpoint_projective_parameter_image(
-                parameter,
-                second_to_first_scale,
-                *reversed,
-                true,
-                &CurveParameterRange2::from_bezier_range(second_range.clone()),
-                policy,
-            ),
-            Self::RangeProjective {
-                second_to_first_scale,
-                reversed,
-            } => range_projective_parameter_image(
-                parameter,
-                first_range,
-                second_range,
-                second_to_first_scale,
-                *reversed,
-                true,
-                policy,
-            ),
-            Self::General {
-                first,
-                second,
-                unresolved,
-            } => overlap_parameter_on_curve(first, second, parameter, *unresolved, policy),
-        }
+        self.map_bezier_parameter(parameter, first_range, second_range, true, policy)
     }
 
+    /// Invert the retained correspondence for an admitted second-chart cut. A missing
+    /// preimage and a blocked decision remain distinct.
     pub(crate) fn map_second_to_first(
         &self,
         parameter: &BezierParameter2,
@@ -537,40 +561,72 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         second_range: &BezierParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierParameter2>>> {
-        match self {
-            Self::Identity => Ok(Classification::Decided(Some(parameter.clone()))),
-            Self::UnitComplement => Ok(Classification::Decided(Some(parameter.unit_complement()))),
-            Self::EndpointProjective {
-                second_to_first_scale,
-                reversed,
-            } => endpoint_projective_parameter_image(
-                parameter,
-                second_to_first_scale,
-                *reversed,
-                false,
-                &CurveParameterRange2::from_bezier_range(first_range.clone()),
-                policy,
-            ),
-            Self::RangeProjective {
-                second_to_first_scale,
-                reversed,
-            } => range_projective_parameter_image(
-                parameter,
-                first_range,
-                second_range,
-                second_to_first_scale,
-                *reversed,
-                false,
-                policy,
-            ),
-            Self::General {
-                first,
-                second,
-                unresolved,
-            } => overlap_parameter_on_curve(second, first, parameter, *unresolved, policy),
-        }
+        self.map_bezier_parameter(parameter, first_range, second_range, false, policy)
     }
 
+    /// Apply the chosen chart direction inside one work scope, including
+    /// direct identity and complement answers. The paired ranges always
+    /// arrive in original operand order.
+    fn map_bezier_parameter(
+        &self,
+        parameter: &BezierParameter2,
+        first_range: &BezierParameterRange2,
+        second_range: &BezierParameterRange2,
+        first_to_second: bool,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<BezierParameter2>>> {
+        crate::policy::classify_result_with_work(|| {
+            let target_range = if first_to_second {
+                second_range
+            } else {
+                first_range
+            };
+            match self {
+                Self::Identity => Ok(Classification::Decided(Some(parameter.clone()))),
+                Self::UnitComplement => {
+                    Ok(Classification::Decided(Some(parameter.unit_complement())))
+                }
+                Self::EndpointProjective {
+                    second_to_first_scale,
+                    reversed,
+                } => endpoint_projective_parameter_image(
+                    parameter,
+                    second_to_first_scale,
+                    *reversed,
+                    first_to_second,
+                    &CurveParameterRange2::from_bezier_range(target_range.clone()),
+                    policy,
+                ),
+                Self::RangeProjective {
+                    second_to_first_scale,
+                    reversed,
+                } => range_projective_parameter_image(
+                    parameter,
+                    first_range,
+                    second_range,
+                    second_to_first_scale,
+                    *reversed,
+                    first_to_second,
+                    policy,
+                ),
+                Self::General {
+                    first,
+                    second,
+                    unresolved,
+                } => {
+                    let (source, target) = if first_to_second {
+                        (first, second)
+                    } else {
+                        (second, first)
+                    };
+                    overlap_parameter_on_curve(source, target, parameter, *unresolved, policy)
+                }
+            }
+        })
+    }
+
+    /// Map a region cut to the second chart, retaining selected scalar evidence where the
+    /// chart permits it.
     pub(crate) fn map_first_to_second_region_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -581,6 +637,8 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         self.map_region_parameter(parameter, first_range, second_range, true, policy)
     }
 
+    /// Recover the matching first-chart cut from a second-chart region parameter,
+    /// including reversed overlaps.
     pub(crate) fn map_second_to_first_region_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -628,6 +686,9 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         )
     }
 
+    /// Reuse paired closure endpoints before arithmetic. For retained scalars apply a
+    /// compact chart in the current field and check the target range. Promote only when
+    /// the direct chart cannot decide.
     fn map_region_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -636,65 +697,93 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         first_to_second: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<CurveParameter2>>> {
-        // The overlap already certifies its paired boundaries. Reuse that
-        // incidence before applying a chart map, including for ordinary
-        // Bezier roots: rebuilding a zero image over independent exact
-        // coefficient fields can lose the very equality retained here.
-        let (source_range, target_range) = if first_to_second {
-            (first_range, second_range)
-        } else {
-            (second_range, first_range)
-        };
-        for (source_endpoint, target_endpoint) in [
-            (source_range.start(), target_range.start()),
-            (source_range.end(), target_range.end()),
-        ] {
-            match parameter
-                .cmp_by_refinement(&CurveParameter2::from(source_endpoint.clone()), policy)?
-            {
-                Classification::Decided(Ordering::Equal) => {
-                    return Ok(Classification::Decided(Some(CurveParameter2::from(
-                        target_endpoint.clone(),
-                    ))));
-                }
-                // Endpoint reuse is an optimization. If this equality cannot
-                // be decided, the retained chart map may still certify the
-                // image without deciding it.
-                Classification::Decided(_) | Classification::Uncertain(_) => {}
-            }
-        }
-
-        if let Some(parameter) = parameter.as_bezier_parameter() {
-            let mapped = if first_to_second {
-                self.map_first_to_second(parameter, first_range, second_range, policy)
+        crate::policy::classify_result_with_work(|| {
+            // The overlap already certifies its paired boundaries. Reuse that
+            // incidence before applying a chart map, including for ordinary
+            // Bezier roots: rebuilding a zero image over independent exact
+            // coefficient fields can lose the very equality retained here.
+            let (source_range, target_range) = if first_to_second {
+                (first_range, second_range)
             } else {
-                self.map_second_to_first(parameter, first_range, second_range, policy)
-            }?;
-            return Ok(mapped.map(|parameter| parameter.map(CurveParameter2::from)));
-        }
-        if !parameter.is_retained_scalar() {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        }
+                (second_range, first_range)
+            };
+            for (source_endpoint, target_endpoint) in [
+                (source_range.start(), target_range.start()),
+                (source_range.end(), target_range.end()),
+            ] {
+                match parameter
+                    .cmp_by_refinement(&CurveParameter2::from(source_endpoint.clone()), policy)?
+                {
+                    Classification::Decided(Ordering::Equal) => {
+                        return Ok(Classification::Decided(Some(CurveParameter2::from(
+                            target_endpoint.clone(),
+                        ))));
+                    }
+                    // Endpoint reuse is an optimization. If this equality cannot
+                    // be decided, the retained chart map may still certify the
+                    // image without deciding it.
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Classification::Decided(_) | Classification::Uncertain(_) => {}
+                }
+            }
 
-        let mapped = match self {
-            Self::Identity => Classification::Decided(parameter.clone()),
-            Self::UnitComplement => Classification::Decided(
-                parameter
-                    .unit_complement()
-                    .expect("a retained scalar has a unit-complement chart"),
-            ),
-            Self::EndpointProjective {
-                second_to_first_scale,
-                reversed,
-            } => {
-                let (numerator, denominator) = endpoint_projective_parameter_coefficients(
+            if let Some(parameter) = parameter.as_bezier_parameter() {
+                let mapped = if first_to_second {
+                    self.map_first_to_second(parameter, first_range, second_range, policy)
+                } else {
+                    self.map_second_to_first(parameter, first_range, second_range, policy)
+                }?;
+                return Ok(mapped.map(|parameter| parameter.map(CurveParameter2::from)));
+            }
+            if !parameter.is_retained_scalar() {
+                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            }
+
+            let mapped = match self {
+                Self::Identity => Classification::Decided(parameter.clone()),
+                Self::UnitComplement => Classification::Decided(
+                    parameter
+                        .unit_complement()
+                        .expect("a retained scalar has a unit-complement chart"),
+                ),
+                Self::EndpointProjective {
                     second_to_first_scale,
-                    *reversed,
-                    first_to_second,
-                );
-                match parameter.projective_image_unbounded(&numerator, &denominator, policy)? {
-                    Classification::Decided(parameter) => Classification::Decided(parameter),
-                    Classification::Uncertain(_) => {
+                    reversed,
+                } => {
+                    let (numerator, denominator) = endpoint_projective_parameter_coefficients(
+                        second_to_first_scale,
+                        *reversed,
+                        first_to_second,
+                    );
+                    match parameter.projective_image_unbounded(&numerator, &denominator, policy)? {
+                        Classification::Decided(parameter) => Classification::Decided(parameter),
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                        Classification::Uncertain(_) => {
+                            return self.map_promoted_region_parameter(
+                                parameter,
+                                first_range,
+                                second_range,
+                                first_to_second,
+                                policy,
+                            );
+                        }
+                    }
+                }
+                Self::RangeProjective {
+                    second_to_first_scale,
+                    reversed,
+                } => {
+                    let Some((numerator, denominator)) = range_projective_parameter_coefficients(
+                        first_range,
+                        second_range,
+                        second_to_first_scale,
+                        *reversed,
+                        first_to_second,
+                    ) else {
                         return self.map_promoted_region_parameter(
                             parameter,
                             first_range,
@@ -702,20 +791,24 @@ impl RationalBezierOverlapParameterCorrespondence2 {
                             first_to_second,
                             policy,
                         );
+                    };
+                    match parameter.projective_image_unbounded(&numerator, &denominator, policy)? {
+                        Classification::Decided(parameter) => Classification::Decided(parameter),
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                        Classification::Uncertain(_) => {
+                            return self.map_promoted_region_parameter(
+                                parameter,
+                                first_range,
+                                second_range,
+                                first_to_second,
+                                policy,
+                            );
+                        }
                     }
                 }
-            }
-            Self::RangeProjective {
-                second_to_first_scale,
-                reversed,
-            } => {
-                let Some((numerator, denominator)) = range_projective_parameter_coefficients(
-                    first_range,
-                    second_range,
-                    second_to_first_scale,
-                    *reversed,
-                    first_to_second,
-                ) else {
+                Self::General { .. } => {
                     return self.map_promoted_region_parameter(
                         parameter,
                         first_range,
@@ -723,37 +816,19 @@ impl RationalBezierOverlapParameterCorrespondence2 {
                         first_to_second,
                         policy,
                     );
-                };
-                match parameter.projective_image_unbounded(&numerator, &denominator, policy)? {
-                    Classification::Decided(parameter) => Classification::Decided(parameter),
-                    Classification::Uncertain(_) => {
-                        return self.map_promoted_region_parameter(
-                            parameter,
-                            first_range,
-                            second_range,
-                            first_to_second,
-                            policy,
-                        );
-                    }
                 }
-            }
-            Self::General { .. } => {
-                return self.map_promoted_region_parameter(
-                    parameter,
-                    first_range,
-                    second_range,
-                    first_to_second,
-                    policy,
-                );
-            }
-        };
-        let mapped = decided!(mapped, Ok);
-        let target_range = CurveParameterRange2::from_bezier_range(target_range.clone());
-        Ok(CurveParameterDomain2::new(&target_range, None)
-            .contains_finite_parameter(&mapped, policy)?
-            .map(|inside| inside.then_some(mapped)))
+            };
+            let mapped = decided!(mapped, Ok);
+            let target_range = CurveParameterRange2::from_bezier_range(target_range.clone());
+            Ok(CurveParameterDomain2::new(&target_range, None)
+                .contains_finite_parameter(&mapped, policy)?
+                .map(|inside| inside.then_some(mapped)))
+        })
     }
 
+    /// Obtain a global Bézier parameter for an indirect cut, apply the requested
+    /// direction of the correspondence and return the resulting region parameter or the
+    /// original blocker.
     fn map_promoted_region_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -805,10 +880,16 @@ pub(crate) enum RationalBezierIntersectionContacts2 {
     /// Replay certified that the finite curve images do not meet.
     NoIntersection,
     /// Every resultant candidate pair was decided and these contacts remain.
-    Contacts(Arc<[RationalBezierIntersectionContact2]>),
+    Contacts(
+        /// The resolved isolated visits, with both parameters and point evidence.
+        Arc<[RationalBezierIntersectionContact2]>,
+    ),
     /// Exact shared-component replay certified a positive-length full or
     /// partial shared image and retained both oriented parameter ranges.
-    Overlap(RationalBezierIntersectionOverlap2),
+    Overlap(
+        /// Oriented ranges with paired endpoint membership.
+        RationalBezierIntersectionOverlap2,
+    ),
     /// The complete set contains both isolated contacts and a positive-length
     /// shared image. This occurs, for example, when overlapping retained
     /// subranges of one non-injective carrier also meet across distinct
@@ -854,10 +935,22 @@ impl RationalBezierIntersectionContacts2 {
     }
 }
 
+/// Evidence recovered on a common algebraic component. The caller checks for additional
+/// branches before treating endpoint pairs as exhaustive.
 #[derive(Debug)]
 enum RationalBezierSharedComponentReplay {
-    Overlap(RationalBezierIntersectionOverlap2),
-    Contacts(Vec<(Real, Real)>),
+    /// A common span can transport cuts between the two parameter charts.
+    Overlap(
+        /// Paired ranges, relative orientation and endpoint inclusion.
+        RationalBezierIntersectionOverlap2,
+    ),
+    /// No shared span was found on the two injective charts. The list
+    /// can be empty even though the underlying algebraic component agrees.
+    Contacts(
+        /// Scalar parameter pairs for endpoint incidences in operand order.
+        Vec<(Real, Real)>,
+    ),
+    /// The attempted correspondences could not describe the whole shared image.
     Unresolved,
 }
 
@@ -1021,20 +1114,39 @@ struct CandidatePointReplay {
     y: AlgebraicRootRepresentation,
 }
 
+/// Projection of an intersection system onto one parameter axis.
+/// Pairing and finite-image checks still belong to contact replay.
 #[derive(Debug)]
 pub(crate) enum ResultantParameterProjection {
+    /// No root survives the requested parameter domain.
     Empty,
-    Parameters(Vec<BezierParameter2>),
+    /// Ordinary projection can include conjugates of the selected source.
+    Parameters(
+        /// Candidate roots on the retained axis before source replay.
+        Vec<BezierParameter2>,
+    ),
     /// Parameters isolated directly in the caller's selected algebraic fiber.
     /// Unlike an ordinary quotient norm, these need no conjugate-root replay.
-    SelectedParameters(Vec<BezierParameter2>),
+    SelectedParameters(
+        /// Roots isolated with the original coefficient selections in force.
+        Vec<BezierParameter2>,
+    ),
+    /// The projection vanishes identically and cannot isolate a finite list.
     Degenerate,
 }
 
+/// Degree bound for the first elimination attempt. A degree refusal can continue with
+/// the uncapped solver.
 const MAX_RATIONAL_INTERSECTION_RESULTANT_DEGREE: usize = 128;
+/// Requested binary precision for isolating projected roots. This target does not
+/// bound total elimination work.
 const RATIONAL_INTERSECTION_RESULTANT_PRECISION: i32 = -128;
+/// Above this degree, evaluate an uncached point in Bernstein form to avoid retaining
+/// a new power basis.
 const MAX_RETAINED_EVALUATION_POWER_DEGREE: usize = 256;
 
+/// Project onto the chosen parameter and retry a degree-bound refusal with the
+/// continuation configuration. Preserve other solver outcomes.
 fn resultant_rational_parametric_curve_intersection_complete(
     first: &RationalParametricCurve2,
     second: &RationalParametricCurve2,
@@ -1048,69 +1160,89 @@ fn resultant_rational_parametric_curve_intersection_complete(
     })
 }
 
+/// Remove the universal `s - t` factor from both homogeneous coordinate equalities.
+/// Residual roots still require replay away from the diagonal.
 fn rational_self_intersection_residual_system(
     basis: &RationalParametricCurve2,
-) -> Option<[BivariatePolynomial; 2]> {
+) -> Classification<[BivariatePolynomial; 2]> {
     let diagonal = BivariatePolynomial::new(vec![
         vec![Real::zero(), Real::one()],
         vec![Real::from(-1_i8)],
     ]);
-    let x = rational_coordinate_parameter_difference(
+    let x = decided!(bivariate_determinant(
         &basis.x_numerator,
         &basis.weight,
         &basis.x_numerator,
         &basis.weight,
-    );
-    let y = rational_coordinate_parameter_difference(
+    ));
+    let y = decided!(bivariate_determinant(
         &basis.y_numerator,
         &basis.weight,
         &basis.y_numerator,
         &basis.weight,
-    );
-    Some([
-        divide_bivariate_polynomial_exact(&x, &diagonal)?,
-        divide_bivariate_polynomial_exact(&y, &diagonal)?,
-    ])
+    ));
+    divide_parameter_diagonal(&x, &y, &diagonal)
 }
 
-fn rational_coordinate_parameter_difference(
-    first_numerator: &[Real],
-    first_weight: &[Real],
-    second_numerator: &[Real],
-    second_weight: &[Real],
-) -> BivariatePolynomial {
-    let first_coefficient_count = first_numerator.len().max(first_weight.len());
-    let second_coefficient_count = second_numerator.len().max(second_weight.len());
-    let mut coefficients =
-        vec![vec![Real::zero(); second_coefficient_count]; first_coefficient_count];
-    for (first_power, row) in coefficients.iter_mut().enumerate() {
-        let first_numerator = first_numerator
-            .get(first_power)
-            .cloned()
-            .unwrap_or_else(Real::zero);
-        let first_weight = first_weight
-            .get(first_power)
-            .cloned()
-            .unwrap_or_else(Real::zero);
-        for (second_power, coefficient) in row.iter_mut().enumerate() {
-            let second_numerator = second_numerator
+/// Remove the same-parameter component from both coordinate equations.
+/// A failed exact division leaves the residual system unsupported.
+/// A shared work refusal prevents either quotient from being used.
+fn divide_parameter_diagonal(
+    x: &BivariatePolynomial,
+    y: &BivariatePolynomial,
+    diagonal: &BivariatePolynomial,
+) -> Classification<[BivariatePolynomial; 2]> {
+    crate::policy::classify_with_work(|| {
+        let Some(x) = divide_bivariate_polynomial_exact(x, diagonal) else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        decided!(decided_after_work(()));
+        let Some(y) = divide_bivariate_polynomial_exact(y, diagonal) else {
+            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        };
+        Classification::Decided([x, y])
+    })
+}
+
+/// Form `x₁(t)y₂(s) - y₁(t)x₂(s)` in ascending powers, treating absent coefficients as
+/// zero. Propagate storage or work refusal before publishing the matrix.
+fn bivariate_determinant(
+    first_x: &[Real],
+    first_y: &[Real],
+    second_x: &[Real],
+    second_y: &[Real],
+) -> Classification<BivariatePolynomial> {
+    decided!(decided_after_work(()));
+    let first_coefficient_count = first_x.len().max(first_y.len());
+    let second_coefficient_count = second_x.len().max(second_y.len());
+    let mut coefficients = decided!(crate::storage::workspace(first_coefficient_count));
+    for first_power in 0..first_coefficient_count {
+        decided!(decided_after_work(()));
+        let mut row = decided!(crate::storage::workspace(second_coefficient_count));
+        let first_x = first_x.get(first_power).cloned().unwrap_or_else(Real::zero);
+        let first_y = first_y.get(first_power).cloned().unwrap_or_else(Real::zero);
+        for second_power in 0..second_coefficient_count {
+            let second_x = second_x
                 .get(second_power)
                 .cloned()
                 .unwrap_or_else(Real::zero);
-            let second_weight = second_weight
+            let second_y = second_y
                 .get(second_power)
                 .cloned()
                 .unwrap_or_else(Real::zero);
-            *coefficient = &first_numerator * second_weight - &first_weight * second_numerator;
+            row.push(&first_x * second_y - &first_y * second_x);
         }
+        coefficients.push(row);
     }
-    BivariatePolynomial::new(coefficients)
+    decided_after_work(BivariatePolynomial::new(coefficients))
 }
 
+/// Remove the equality of the two affine source parameters in local coordinates.
+/// Distinct visits to a crossing can remain even for disjoint source intervals.
 fn rational_retained_lineage_residual_system(
     first: &RationalBezier2,
     second: &RationalBezier2,
-) -> CurveResult<Option<[BivariatePolynomial; 2]>> {
+) -> CurveResult<Classification<[BivariatePolynomial; 2]>> {
     let first_basis = first.homogeneous_power_basis()?;
     let second_basis = second.homogeneous_power_basis()?;
     let first_range = first.source_parameter_range();
@@ -1121,27 +1253,29 @@ fn rational_retained_lineage_residual_system(
         vec![second_range.start() - first_range.start(), second_delta],
         vec![-first_delta],
     ]);
-    let x = rational_coordinate_parameter_difference(
-        &first_basis.x_numerator,
-        &first_basis.weight,
-        &second_basis.x_numerator,
-        &second_basis.weight,
+    let x = decided!(
+        bivariate_determinant(
+            &first_basis.x_numerator,
+            &first_basis.weight,
+            &second_basis.x_numerator,
+            &second_basis.weight,
+        ),
+        Ok
     );
-    let y = rational_coordinate_parameter_difference(
-        &first_basis.y_numerator,
-        &first_basis.weight,
-        &second_basis.y_numerator,
-        &second_basis.weight,
+    let y = decided!(
+        bivariate_determinant(
+            &first_basis.y_numerator,
+            &first_basis.weight,
+            &second_basis.y_numerator,
+            &second_basis.weight,
+        ),
+        Ok
     );
-    let Some(x) = divide_bivariate_polynomial_exact(&x, &same_source_parameter) else {
-        return Ok(None);
-    };
-    let Some(y) = divide_bivariate_polynomial_exact(&y, &same_source_parameter) else {
-        return Ok(None);
-    };
-    Ok(Some([x, y]))
+    Ok(divide_parameter_diagonal(&x, &y, &same_source_parameter))
 }
 
+/// Project residuals onto both unit charts. An empty projection excludes contacts even
+/// when the other degenerates. Two finite projections still need pairing.
 fn project_retained_lineage_residual_system(
     equations: &[BivariatePolynomial; 2],
     policy: &CurveContext,
@@ -1183,6 +1317,8 @@ fn project_retained_lineage_residual_system(
     }))
 }
 
+/// Exclude systems with a certified nonzero constant, remove certified rootless
+/// factors and use exchange symmetry to share one axis projection.
 fn project_symmetric_self_intersection_system(
     equations: &[BivariatePolynomial; 2],
     policy: &CurveContext,
@@ -1248,81 +1384,90 @@ fn project_symmetric_self_intersection_system(
         }))
 }
 
+/// Evaluate both tangents on independent parameters of the same span for off-diagonal
+/// self-contact replay.
 fn rational_tangent_cross_polynomial(
     basis: &RationalParametricCurve2,
-) -> Option<BivariatePolynomial> {
+) -> Classification<BivariatePolynomial> {
     rational_pair_tangent_cross_polynomial(basis, basis)
 }
 
+/// Build the bivariate determinant of the two homogeneous tangent numerators. On finite
+/// charts its sign is the orientation of the two derivatives since each denominator is
+/// squared.
 fn rational_pair_tangent_cross_polynomial(
     first: &RationalParametricCurve2,
     second: &RationalParametricCurve2,
-) -> Option<BivariatePolynomial> {
-    let first_tangent_x = rational_coordinate_tangent_numerator(&first.x_numerator, &first.weight)?;
-    let first_tangent_y = rational_coordinate_tangent_numerator(&first.y_numerator, &first.weight)?;
-    let second_tangent_x =
-        rational_coordinate_tangent_numerator(&second.x_numerator, &second.weight)?;
-    let second_tangent_y =
-        rational_coordinate_tangent_numerator(&second.y_numerator, &second.weight)?;
-    let first_coefficient_count = first_tangent_x.len().max(first_tangent_y.len());
-    let second_coefficient_count = second_tangent_x.len().max(second_tangent_y.len());
-    let mut coefficients =
-        vec![vec![Real::zero(); second_coefficient_count]; first_coefficient_count];
-    for (first_power, row) in coefficients.iter_mut().enumerate() {
-        let first_x = first_tangent_x
-            .get(first_power)
-            .cloned()
-            .unwrap_or_else(Real::zero);
-        let first_y = first_tangent_y
-            .get(first_power)
-            .cloned()
-            .unwrap_or_else(Real::zero);
-        for (second_power, coefficient) in row.iter_mut().enumerate() {
-            let second_x = second_tangent_x
-                .get(second_power)
-                .cloned()
-                .unwrap_or_else(Real::zero);
-            let second_y = second_tangent_y
-                .get(second_power)
-                .cloned()
-                .unwrap_or_else(Real::zero);
-            *coefficient = &first_x * second_y - &first_y * second_x;
-        }
-    }
-    Some(BivariatePolynomial::new(coefficients))
+) -> Classification<BivariatePolynomial> {
+    decided!(decided_after_work(()));
+    let first_tangent_x = decided!(rational_coordinate_tangent_numerator(
+        &first.x_numerator,
+        &first.weight
+    ));
+    let first_tangent_y = decided!(rational_coordinate_tangent_numerator(
+        &first.y_numerator,
+        &first.weight
+    ));
+    let second_tangent_x = decided!(rational_coordinate_tangent_numerator(
+        &second.x_numerator,
+        &second.weight
+    ));
+    let second_tangent_y = decided!(rational_coordinate_tangent_numerator(
+        &second.y_numerator,
+        &second.weight
+    ));
+    bivariate_determinant(
+        &first_tangent_x,
+        &first_tangent_y,
+        &second_tangent_x,
+        &second_tangent_y,
+    )
 }
 
 /// Form `N′W − NW′` for the coordinate `N/W`. The sign determines
 /// direction wherever the weight is nonzero. Propagate dimension failure.
-fn rational_coordinate_tangent_numerator(numerator: &[Real], weight: &[Real]) -> Option<Vec<Real>> {
-    let numerator_derivative = derivative_power_polynomial(numerator)?;
-    let weight_derivative = derivative_power_polynomial(weight)?;
-    let first = multiply_power_polynomials(&numerator_derivative, weight)?;
-    let second = multiply_power_polynomials(numerator, &weight_derivative)?;
-    Some(subtract_power_polynomials(&first, &second))
+fn rational_coordinate_tangent_numerator(
+    numerator: &[Real],
+    weight: &[Real],
+) -> Classification<Vec<Real>> {
+    let numerator_derivative = decided!(derivative_power_polynomial(numerator));
+    let weight_derivative = decided!(derivative_power_polynomial(weight));
+    quotient::bilinear(
+        &numerator_derivative,
+        numerator,
+        &weight_derivative,
+        weight,
+        false,
+    )
 }
 
 /// Differentiate ascending powers, returning a single zero for a constant
-/// or empty input. Each exponent must fit in `u64` for exact scaling.
-fn derivative_power_polynomial(coefficients: &[Real]) -> Option<Vec<Real>> {
+/// or empty input. Preserve reservation failure before scaling coefficients.
+fn derivative_power_polynomial(coefficients: &[Real]) -> Classification<Vec<Real>> {
+    let mut derivative = decided!(crate::storage::workspace(
+        coefficients.len().saturating_sub(1).max(1)
+    ));
     if coefficients.len() <= 1 {
-        return Some(vec![Real::zero()]);
+        derivative.push(Real::zero());
     }
-    coefficients
-        .iter()
-        .enumerate()
-        .skip(1)
-        .map(|(power, coefficient)| Some(Real::from(u64::try_from(power).ok()?) * coefficient))
-        .collect()
+    for (power, coefficient) in coefficients.iter().enumerate().skip(1) {
+        let Ok(power) = u64::try_from(power) else {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+        };
+        derivative.push(Real::from(power) * coefficient);
+    }
+    decided_after_work(derivative)
 }
 
+/// Enrich previously ordered self-contact pairs with tangent orientation. The caller has
+/// removed the diagonal and the swapped copy.
 fn retain_unordered_rational_self_contacts(
     replayed: RationalBezierIntersectionContacts2,
     basis: &RationalParametricCurve2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
-    let tangent_cross = rational_tangent_cross_polynomial(basis);
-    retain_rational_contact_tangent_cross_signs(replayed, tangent_cross.as_ref(), policy)
+    let tangent_cross = decided!(rational_tangent_cross_polynomial(basis), Ok);
+    retain_rational_contact_tangent_cross_signs(replayed, &tangent_cross, policy)
 }
 
 /// Attach available tangent-cross signs to replayed isolated contacts while retaining
@@ -1330,25 +1475,21 @@ fn retain_unordered_rational_self_contacts(
 /// refinement stops the classification before any partial list is returned.
 fn retain_rational_contact_tangent_cross_signs(
     replayed: RationalBezierIntersectionContacts2,
-    tangent_cross: Option<&BivariatePolynomial>,
+    tangent_cross: &BivariatePolynomial,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
     let retain = |contacts: &Arc<[RationalBezierIntersectionContact2]>|
      -> CurveResult<Classification<Arc<[RationalBezierIntersectionContact2]>>> {
-        let mut retained = Vec::with_capacity(contacts.len());
+        let mut retained = decided!(crate::storage::workspace(contacts.len()), Ok);
         for contact in contacts.iter() {
-            let tangent_cross_sign = match tangent_cross {
-                Some(tangent_cross) => {
-                    let sign = crate::bezier_offset::bivariate_parameter_pair_strict_sign_by_refinement(
-                        tangent_cross,
-                        &contact.first_parameter,
-                        &contact.second_parameter,
-                        policy,
-                    )?;
-                    decided!(sign, Ok)
-                }
-                None => None,
-            };
+            let tangent_cross_sign = decided!(
+                crate::bezier_offset::bivariate_parameter_pair_strict_sign_by_refinement(
+                    tangent_cross,
+                    &contact.first_parameter,
+                    &contact.second_parameter,
+                    policy,
+                )?, Ok
+            );
             let mut contact = contact.clone();
             contact.certified_transverse |= matches!(
                 tangent_cross_sign,
@@ -1394,6 +1535,9 @@ fn retain_rational_contact_tangent_cross_signs(
     Ok(Classification::Decided(result))
 }
 
+/// Append further isolated visits to resolved or partial contact lists, retaining
+/// unpaired candidates and any existing mixed overlap. Pure overlap and degenerate-
+/// resultant reports pass through unchanged.
 fn append_complete_rational_contacts(
     replayed: RationalBezierIntersectionContacts2,
     additional: Vec<RationalBezierIntersectionContact2>,
@@ -2511,27 +2655,30 @@ impl RationalBezier2 {
         line: &LineSeg2,
         policy: &CurveContext,
     ) -> Classification<BezierLineContactRelation> {
+        crate::policy::classify_with_work(|| self.line_contacts_on_unit_chart(line, policy))
+    }
+
+    /// Try finite control and retained-circle proofs before isolating the
+    /// homogeneous line roots. An ordinary chart decline permits fallback.
+    fn line_contacts_on_unit_chart(
+        &self,
+        line: &LineSeg2,
+        policy: &CurveContext,
+    ) -> Classification<BezierLineContactRelation> {
         let weight_sign = self.denominator_sign(&crate::CurveParameterRange2::unit());
         if let Classification::Uncertain(reason) = &weight_sign
             && reason.is_resource_failure()
         {
             return Classification::Uncertain(*reason);
         }
-        let retained_regular_circle = if self.degree() == 2 {
-            self.data
-                .lineage
-                .root
-                .circular_conic
-                .get()
-                .and_then(|circle| {
-                    if matches!(&weight_sign, Classification::Decided(_)) {
-                        return Some(circle);
-                    }
-                    match self.quadratic_denominator_is_certified_nonzero_on_unit(policy) {
-                        Classification::Decided(true) => Some(circle),
-                        Classification::Decided(false) | Classification::Uncertain(_) => None,
-                    }
-                })
+        let retained_regular_circle = if self.degree() == 2
+            && let Some(circle) = self.retained_circular_conic()
+            && (matches!(&weight_sign, Classification::Decided(_))
+                || decided!(crate::policy::optional_predicate(
+                    self.quadratic_denominator_is_certified_nonzero_on_unit(policy)
+                )) == Some(true))
+        {
+            Some(circle)
         } else {
             None
         };
@@ -2617,6 +2764,9 @@ impl RationalBezier2 {
                 let parameters = match quadratic_conic_point_parameters(&point, self, policy) {
                     Classification::Decided(Some(parameters)) => parameters,
                     Classification::Decided(None) => continue,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
                     Classification::Uncertain(_) => break 'retained_circle,
                 };
                 for parameter in parameters {
@@ -2624,9 +2774,9 @@ impl RationalBezier2 {
                         let BezierParameter2::Exact(exact) = &parameter else {
                             return Classification::Uncertain(UncertaintyReason::Unsupported);
                         };
-                        let Classification::Decided(derivative) =
+                        let Some(derivative) = decided!(crate::policy::optional_predicate(
                             self.derivative_at_classified(exact, policy)
-                        else {
+                        )) else {
                             break 'retained_circle;
                         };
                         let signed_derivative = Real::signed_product_sum(
@@ -2667,6 +2817,9 @@ impl RationalBezier2 {
                 {
                     Ok(Classification::Decided(Ordering::Greater)) => contacts.swap(0, 1),
                     Ok(Classification::Decided(_)) => {}
+                    Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
                     Ok(Classification::Uncertain(_)) => break 'retained_circle,
                     Err(_) => return Classification::Uncertain(UncertaintyReason::Ordering),
                 }
@@ -2831,6 +2984,9 @@ impl RationalBezier2 {
         }
     }
 
+    /// Require a finite denominator on the requested interval. Inside the unit chart try
+    /// a retained circle and injective endpoints before solving both homogeneous point
+    /// equations. Identically zero residuals admit every parameter.
     pub(crate) fn point_incidence_on_range(
         &self,
         point: &Point2,
@@ -2932,6 +3088,9 @@ impl RationalBezier2 {
             })
     }
 
+    /// Answer unit-chart membership for internal predicates. Preserve incidence
+    /// uncertainty, mapping scalar errors to sign uncertainty and other invalid
+    /// computations to unsupported.
     pub(crate) fn contains_point_classified(
         &self,
         point: &Point2,
@@ -3581,6 +3740,8 @@ impl RationalBezier2 {
             .map(|polynomial| polynomial.map(Some))
     }
 
+    /// Check projected parameter pairs against the original curves, permitting both
+    /// orders and equal parameter values for independent operands.
     fn replay_intersection_candidates(
         &self,
         other: &Self,
@@ -3599,6 +3760,9 @@ impl RationalBezier2 {
         )
     }
 
+    /// Use a graph inverse when applicable or replay candidate pairs in the requested
+    /// order. Preserve unresolved candidates alongside proved contacts and propagate
+    /// resource refusals.
     fn replay_intersection_candidates_with_pair_filter(
         &self,
         other: &Self,
@@ -3611,11 +3775,14 @@ impl RationalBezier2 {
         >,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierIntersectionContacts2>> {
+        decided!(decided_after_work(()), Ok);
         if !unordered_self_pairs
-            && let Some(contacts) =
-                self.replay_candidates_through_polynomial_graph(other, first_parameters, policy)?
+            && let Some(contacts) = decided!(
+                self.replay_candidates_through_polynomial_graph(other, first_parameters, policy)?,
+                Ok
+            )
         {
-            return Ok(Classification::Decided(if contacts.is_empty() {
+            return Ok(decided_after_work(if contacts.is_empty() {
                 RationalBezierIntersectionContacts2::NoIntersection
             } else {
                 RationalBezierIntersectionContacts2::Contacts(contacts.into())
@@ -3646,6 +3813,7 @@ impl RationalBezier2 {
         let mut contacts = Vec::new();
         for first_index in 0..first_parameters.len() {
             'second_parameter: for second_index in 0..second_parameters.len() {
+                decided!(decided_after_work(()), Ok);
                 if unordered_self_pairs {
                     match first_parameters[first_index]
                         .cmp_by_refinement_with_policy(&second_parameters[second_index], policy)?
@@ -3672,6 +3840,9 @@ impl RationalBezier2 {
                     match replay {
                         Classification::Decided(false) => continue 'second_parameter,
                         Classification::Decided(true) => Some(true),
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         Classification::Uncertain(_) => None,
                     }
                 } else {
@@ -3687,6 +3858,9 @@ impl RationalBezier2 {
                         Classification::Uncertain(UncertaintyReason::Boundary) => {
                             incomplete = true;
                             continue;
+                        }
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
                         }
                         Classification::Uncertain(_) => {
                             match certified_pair_point_evidence.as_deref_mut() {
@@ -3771,12 +3945,16 @@ impl RationalBezier2 {
                                 });
                             }
                             Classification::Decided(false) => {}
+                            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                                return Ok(Classification::Uncertain(reason));
+                            }
                             Classification::Uncertain(_) => incomplete = true,
                         }
                     }
                 }
             }
         }
+        decided!(decided_after_work(()), Ok);
         if incomplete {
             return Ok(Classification::Decided(
                 RationalBezierIntersectionContacts2::Incomplete {
@@ -3799,29 +3977,39 @@ impl RationalBezier2 {
         }
     }
 
+    /// Recover the unique graph parameter from the independent affine coordinate of a
+    /// finite image. Discard out-of-domain preimages and allow general replay if the
+    /// shortcut is inconclusive.
     fn replay_candidates_through_polynomial_graph(
         &self,
         other: &Self,
         first_parameters: &[BezierParameter2],
         policy: &CurveContext,
-    ) -> CurveResult<Option<Vec<RationalBezierIntersectionContact2>>> {
+    ) -> CurveResult<Classification<Option<Vec<RationalBezierIntersectionContact2>>>> {
         if first_parameters.is_empty() {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         }
-        if !matches!(
-            self.denominator_sign(&crate::CurveParameterRange2::unit()),
-            Classification::Decided(_)
-        ) {
-            return Ok(None);
+        if decided!(
+            crate::policy::optional_predicate(self.denominator_sign(&CurveParameterRange2::unit())),
+            Ok
+        )
+        .is_none()
+        {
+            return Ok(Classification::Decided(None));
         }
-        let graph = [Axis2::X, Axis2::Y].into_iter().find_map(|axis| {
-            match other.polynomial_graph(axis, policy).ok()? {
-                Classification::Decided(Some(graph)) => Some(graph),
-                Classification::Decided(None) | Classification::Uncertain(_) => None,
+        let mut graph = None;
+        for axis in [Axis2::X, Axis2::Y] {
+            graph = decided!(
+                crate::policy::optional_coordinate_proof(other.polynomial_graph(axis, policy)),
+                Ok
+            )
+            .flatten();
+            if graph.is_some() {
+                break;
             }
-        });
+        }
         let Some(graph) = graph else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         // The graph coordinate is affine and injective in `other`'s complex
         // parameter. Every finite resultant root of `self` therefore has at
@@ -3838,7 +4026,7 @@ impl RationalBezier2 {
             &scale_power_polynomial(&basis.weight, &graph.origin),
         );
         let denominator = scale_power_polynomial(&basis.weight, &graph.scale);
-        let mut contacts = Vec::with_capacity(first_parameters.len());
+        let mut contacts = decided!(crate::storage::workspace(first_parameters.len()), Ok);
         for first_parameter in first_parameters {
             let root = parameter_root_representation(first_parameter, policy);
             let candidate = match conic_parameter_candidate(
@@ -3847,7 +4035,10 @@ impl RationalBezier2 {
                 policy,
             )? {
                 Classification::Decided(candidate) => candidate,
-                Classification::Uncertain(_) => return Ok(None),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
+                Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
             };
             let mapped = match real_coefficient_rational_image_parameter(
                 first_parameter,
@@ -3856,18 +4047,27 @@ impl RationalBezier2 {
             )? {
                 Classification::Decided(Some(mapped)) => mapped,
                 Classification::Decided(None) => continue,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {
                     match rational_image_parameter(&root, &candidate, policy)? {
                         Classification::Decided(Some(mapped)) => mapped,
                         Classification::Decided(None) => continue,
-                        Classification::Uncertain(_) => return Ok(None),
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                        Classification::Uncertain(_) => return Ok(Classification::Decided(None)),
                     }
                 }
             };
-            let Classification::Decided(point) =
-                exact_contact_point_evidence(other, &mapped, policy)?
-            else {
-                return Ok(None);
+            let Some(point) = decided!(
+                crate::policy::optional_predicate(exact_contact_point_evidence(
+                    other, &mapped, policy
+                )?),
+                Ok
+            ) else {
+                return Ok(Classification::Decided(None));
             };
             contacts.push(RationalBezierIntersectionContact2 {
                 first_parameter: first_parameter.clone(),
@@ -3877,7 +4077,7 @@ impl RationalBezier2 {
                 tangent_cross_sign: None,
             });
         }
-        Ok(Some(contacts))
+        Ok(decided_after_work(Some(contacts)))
     }
 
     /// Evaluate an exact parameter directly. For an algebraic parameter, refine up to
@@ -4186,6 +4386,9 @@ impl RationalBezier2 {
         }
     }
 
+    /// Test whether one common homogeneous scale relates every aligned coordinate.
+    /// Compare cross products against the first weights to avoid division. An undecided
+    /// zero test yields no answer.
     fn same_projective_control_net(
         &self,
         other: &Self,
@@ -4217,6 +4420,9 @@ impl RationalBezier2 {
         Some(true)
     }
 
+    /// After optional reversal, test common scaling first, then require matching affine
+    /// controls and a positive geometric weight ratio. This certifies a parameter
+    /// relation without proving the authored domain pole-free.
     fn endpoint_parameter_relation(
         &self,
         other: &Self,
@@ -4307,6 +4513,8 @@ impl RationalBezier2 {
         )))
     }
 
+    /// Elevate the lower-degree net before comparing projective controls. Preserve a
+    /// blocked elevation and distinguish a missing sign from a proved mismatch.
     pub(crate) fn same_projective_control_net_degree_aligned(
         &self,
         other: &Self,
@@ -4348,48 +4556,55 @@ impl RationalBezier2 {
         )
     }
 
+    /// Recover a shared-component correspondence from an injective lineage, a whole-net
+    /// identity or partial overlap. A degenerate resultant alone cannot certify which
+    /// branches meet.
     fn image_overlap(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> Classification<RationalBezierSharedComponentReplay> {
-        match self.lineage_overlap(other, policy) {
-            Classification::Decided(Some(overlap)) => {
-                return Classification::Decided(RationalBezierSharedComponentReplay::Overlap(
-                    overlap,
-                ));
+        crate::policy::classify_with_work(|| {
+            match self.lineage_overlap(other, policy) {
+                Classification::Decided(Some(overlap)) => {
+                    return Classification::Decided(RationalBezierSharedComponentReplay::Overlap(
+                        overlap,
+                    ));
+                }
+                Classification::Decided(None) => {}
+                Classification::Uncertain(reason) => return Classification::Uncertain(reason),
             }
-            Classification::Decided(None) => {}
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
-        }
-        if self.degree() == other.degree() {
-            for reversed in [false, true] {
-                match self.endpoint_parameter_relation(other, reversed, policy) {
-                    Classification::Decided(Some(_)) => {
-                        return complete_rational_bezier_image_overlap(reversed);
+            if self.degree() == other.degree() {
+                for reversed in [false, true] {
+                    match self.endpoint_parameter_relation(other, reversed, policy) {
+                        Classification::Decided(Some(_)) => {
+                            return complete_rational_bezier_image_overlap(reversed);
+                        }
+                        Classification::Decided(None) => {}
+                        Classification::Uncertain(reason) => {
+                            return Classification::Uncertain(reason);
+                        }
                     }
-                    Classification::Decided(None) => {}
-                    Classification::Uncertain(reason) => {
-                        return Classification::Uncertain(reason);
+                }
+            } else {
+                for reversed in [false, true] {
+                    match self.same_projective_control_net_degree_aligned(other, reversed, policy) {
+                        Classification::Decided(true) => {
+                            return complete_rational_bezier_image_overlap(reversed);
+                        }
+                        Classification::Decided(false) => {}
+                        Classification::Uncertain(reason) => {
+                            return Classification::Uncertain(reason);
+                        }
                     }
                 }
             }
-        } else {
-            for reversed in [false, true] {
-                match self.same_projective_control_net_degree_aligned(other, reversed, policy) {
-                    Classification::Decided(true) => {
-                        return complete_rational_bezier_image_overlap(reversed);
-                    }
-                    Classification::Decided(false) => {}
-                    Classification::Uncertain(reason) => {
-                        return Classification::Uncertain(reason);
-                    }
-                }
-            }
-        }
-        self.partial_image_overlap(other, policy)
+            self.partial_image_overlap(other, policy)
+        })
     }
 
+    /// Use shared lineage only when both local charts have nonzero width inside a
+    /// certified injective unit source. Otherwise defer to image replay.
     fn lineage_overlap(
         &self,
         other: &Self,
@@ -4407,6 +4622,8 @@ impl RationalBezier2 {
         self.retained_source_parameter_overlap(other, policy)
     }
 
+    /// Intersect the two oriented root ranges and return paired local bounds. The caller
+    /// must separately consider contacts at distinct parameters of a noninjective source.
     fn retained_source_parameter_overlap(
         &self,
         other: &Self,
@@ -4479,6 +4696,9 @@ impl RationalBezier2 {
         })
     }
 
+    /// Try line or conic evidence and collect paired endpoint visits in both directions.
+    /// Check polynomial graph containment or compare restricted control nets. Multiple
+    /// competing intervals remain unresolved.
     fn partial_image_overlap(
         &self,
         other: &Self,
@@ -4676,6 +4896,9 @@ impl RationalBezier2 {
         }
     }
 
+    /// Require two exact line images with injective charts and a positive-length segment
+    /// intersection. Recover both endpoints on each chart and orient the second range to
+    /// match the first.
     fn certified_line_image_overlap(
         &self,
         other: &Self,
@@ -5001,6 +5224,9 @@ impl RationalBezier2 {
         true
     }
 
+    /// Look for a polynomial graph in either coordinate of either operand. Prove the
+    /// other span injective in that coordinate and test the graph identity on its entire
+    /// unit chart.
     fn certified_polynomial_graph_component(
         &self,
         other: &Self,
@@ -5032,6 +5258,9 @@ impl RationalBezier2 {
         Ok(Classification::Decided(false))
     }
 
+    /// Recognize the same retained circle or proportional homogeneous conic coefficients.
+    /// A missing quadratic representation declines this proof. A nonzero minor disproves
+    /// proportionality.
     fn shares_implicit_quadratic_conic(
         &self,
         other: &Self,
@@ -5081,10 +5310,14 @@ impl RationalBezier2 {
         }
     }
 
+    /// Reuse the root support or form the implicit equation from the three dual control
+    /// lines. A zero frame determinant declines implicitization. Cache the six
+    /// coefficients only after establishing nondegeneracy.
     fn implicit_quadratic_conic(
         &self,
         policy: &CurveContext,
     ) -> Classification<Option<&[Real; 6]>> {
+        decided!(decided_after_work(()));
         if let Some(coefficients) = self.data.lineage.root.implicit_quadratic_conic.get() {
             return Classification::Decided(Some(coefficients));
         }
@@ -5118,6 +5351,7 @@ impl RationalBezier2 {
                 - &four * (&lambda_0[1] * &lambda_2[2] + &lambda_0[2] * &lambda_2[1]),
             &lambda_1[2] * &lambda_1[2] - &four * &lambda_0[2] * &lambda_2[2],
         ];
+        decided!(decided_after_work(()));
         let _ = self
             .data
             .lineage
@@ -5134,6 +5368,8 @@ impl RationalBezier2 {
         ))
     }
 
+    /// Retain the quadratic control frame in original forward order only for a complete
+    /// unit traversal. A restriction cannot supply the missing source endpoints.
     fn retain_quadratic_conic_parameter_frame(&self, policy: &CurveContext) {
         let root = &self.data.lineage.root;
         if self.degree() != 2 || root.quadratic_conic_parameter_frame.get().is_some() {
@@ -5173,6 +5409,7 @@ impl RationalBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<[[Real; 3]; 3]>>> {
+        decided!(decided_after_work(()), Ok);
         let strict = policy.strict_counterpart();
         if self.degree() == 2 {
             self.retain_quadratic_conic_parameter_frame(&strict);
@@ -5275,8 +5512,9 @@ impl RationalBezier2 {
         Ok(Classification::Decided(Some(representative)))
     }
 
-    /// Returns the lowest exact homogeneous degree reachable by inverse
-    /// Bernstein elevation, when this carrier is structurally elevated.
+    /// Return the last certified inverse elevation, if any. An undecided
+    /// next identity can leave the minimal degree unknown. A resource
+    /// refusal stops the attempt even after several successful reductions.
     ///
     /// The local parameter and root-lineage map are unchanged.  This is a
     /// construction canonicalization and therefore internally uses the STRICT
@@ -5286,11 +5524,9 @@ impl RationalBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Self>>> {
+        decided!(decided_after_work(()), Ok);
         let strict = policy.strict_counterpart();
-        let reduced = match exact_homogeneous_minimal_degree_reduction(
-            self.homogeneous_controls(),
-            &strict,
-        ) {
+        let reduced = match reduce_homogeneous_degree(self.homogeneous_controls(), &strict) {
             Classification::Decided(Some(reduced)) => reduced,
             Classification::Decided(None) => return Ok(Classification::Decided(None)),
             Classification::Uncertain(reason) => {
@@ -5309,6 +5545,9 @@ impl RationalBezier2 {
         Ok(Classification::Decided(Some(representative)))
     }
 
+    /// Recognize one affine nonconstant axis and a polynomial dependent coordinate. Use a
+    /// known linear parameterization directly or require a constant nonzero weight in the
+    /// power basis.
     fn polynomial_graph(
         &self,
         axis: Axis2,
@@ -5387,6 +5626,9 @@ impl RationalBezier2 {
         })))
     }
 
+    /// Order two pairs of scalar visits, restrict each chart in increasing order and
+    /// check projective agreement, aligning opposite traversal when needed. A missing
+    /// scalar or coincident bound declines the interval.
     fn overlap_between_contacts(
         &self,
         other: &Self,
@@ -5484,64 +5726,49 @@ impl RationalBezier2 {
 }
 
 impl PolynomialGraph2 {
+    /// Test the graph equation by clearing the certified nonzero denominator and
+    /// comparing every power coefficient. This proves support membership only. The caller
+    /// handles interval overlap.
     fn contains_curve(
         &self,
         curve: &RationalBezier2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        if !matches!(
-            curve.denominator_sign(&crate::CurveParameterRange2::unit()),
-            Classification::Decided(_)
-        ) {
-            return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-        }
-        let basis = curve.homogeneous_power_basis()?;
-        let (axis_numerator, dependent_numerator) = match self.axis {
-            Axis2::X => (&basis.x_numerator, &basis.y_numerator),
-            Axis2::Y => (&basis.y_numerator, &basis.x_numerator),
-        };
-        let axis_offset = subtract_power_polynomials(
-            axis_numerator,
-            &scale_power_polynomial(&basis.weight, &self.origin),
-        );
-        let scaled_weight = scale_power_polynomial(&basis.weight, &self.scale);
-        let degree = self.dependent.len() - 1;
-        let Some(axis_powers) = power_polynomial_sequence(&axis_offset, degree) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(weight_powers) = power_polynomial_sequence(&scaled_weight, degree) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let mut substituted = vec![Real::zero()];
-        for (power, coefficient) in self.dependent.iter().enumerate() {
-            let Some(term) =
-                multiply_power_polynomials(&axis_powers[power], &weight_powers[degree - power])
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        crate::policy::classify_result_with_work(|| {
+            decided!(curve.denominator_sign(&CurveParameterRange2::unit()), Ok);
+            let basis = curve.homogeneous_power_basis()?;
+            let (axis_numerator, dependent_numerator) = match self.axis {
+                Axis2::X => (&basis.x_numerator, &basis.y_numerator),
+                Axis2::Y => (&basis.y_numerator, &basis.x_numerator),
             };
-            add_scaled_power_polynomial(&mut substituted, &term, coefficient);
-        }
-        let Some(left) = multiply_power_polynomials(dependent_numerator, &weight_powers[degree])
-        else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let Some(right) = multiply_power_polynomials(&basis.weight, &substituted) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        };
-        let coefficient_count = left.len().max(right.len());
-        for index in 0..coefficient_count {
-            let difference = left.get(index).cloned().unwrap_or_else(Real::zero)
-                - right.get(index).cloned().unwrap_or_else(Real::zero);
-            match is_zero(&difference, policy) {
-                Some(true) => {}
-                Some(false) => return Ok(Classification::Decided(false)),
-                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            let axis_offset = subtract_power_polynomials(
+                axis_numerator,
+                &scale_power_polynomial(&basis.weight, &self.origin),
+            );
+            let scaled_weight = scale_power_polynomial(&basis.weight, &self.scale);
+            let (substituted, weight_power) = decided!(
+                rational_map_preimage_polynomial(&self.dependent, &axis_offset, &scaled_weight),
+                Ok
+            );
+            let left = decided!(quotient::product(dependent_numerator, &weight_power), Ok);
+            let right = decided!(quotient::product(&basis.weight, &substituted), Ok);
+            let coefficient_count = left.len().max(right.len());
+            for index in 0..coefficient_count {
+                let difference = left.get(index).cloned().unwrap_or_else(Real::zero)
+                    - right.get(index).cloned().unwrap_or_else(Real::zero);
+                match is_zero(&difference, policy) {
+                    Some(true) => {}
+                    Some(false) => return Ok(Classification::Decided(false)),
+                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+                }
             }
-        }
-        Ok(Classification::Decided(true))
+            Ok(Classification::Decided(true))
+        })
     }
 }
 
+/// Evaluate a quadratic endpoint in its retained or local homogeneous frame, then invert
+/// in the target conic frame. Both quadratics must already share the conic support.
 fn shared_conic_endpoint_parameters(
     source: &RationalBezier2,
     source_parameter: &Real,
@@ -5582,6 +5809,8 @@ fn shared_conic_endpoint_parameters(
     quadratic_conic_homogeneous_point_parameters(&homogeneous_point, target, policy)
 }
 
+/// Lift an affine point known to lie on the conic to weight one before inversion in the
+/// selected frame.
 fn quadratic_conic_point_parameters(
     point: &Point2,
     target: &RationalBezier2,
@@ -5594,6 +5823,9 @@ fn quadratic_conic_point_parameters(
     )
 }
 
+/// Recover the parameter from dual coordinates proportional to the quadratic Bernstein
+/// basis. Try the second ratio at the last endpoint. Exclude the omitted projective point
+/// and parameters outside the local unit chart.
 fn quadratic_conic_homogeneous_point_parameters(
     homogeneous_point: &[Real; 3],
     target: &RationalBezier2,
@@ -5679,6 +5911,8 @@ fn quadratic_conic_parameter_frame(curve: &RationalBezier2) -> (&[HomogeneousCon
     }
 }
 
+/// Evaluate the symmetric bilinear blossom of the three homogeneous controls. Equal cuts
+/// recover ordinary quadratic evaluation without projecting through the weight.
 fn quadratic_homogeneous_blossom(
     frame: &[HomogeneousControl2; 3],
     first: &Real,
@@ -5695,6 +5929,8 @@ fn quadratic_homogeneous_blossom(
     point
 }
 
+/// Coalesce only paired visits proved equal on both charts by strict comparisons. Keep
+/// distinct or unresolved pairs for later replay.
 fn push_unique_parameter_overlap_contact(
     contacts: &mut Vec<(BezierParameter2, BezierParameter2)>,
     first: BezierParameter2,
@@ -5717,6 +5953,8 @@ fn push_unique_parameter_overlap_contact(
     contacts.push((first, second));
 }
 
+/// For a certified common arc require exactly two endpoint pairs, each distinct on both
+/// charts. Sort by the first chart and infer direction from the second.
 fn overlap_from_parameter_contacts(
     contacts: &[(BezierParameter2, BezierParameter2)],
     policy: &CurveContext,
@@ -5760,10 +5998,13 @@ fn overlap_from_parameter_contacts(
     }))
 }
 
+/// Read the two weighted numerators and weight as a projective control vector.
 fn homogeneous_control_vector(control: &HomogeneousControl2) -> [Real; 3] {
     [control.x.clone(), control.y.clone(), control.weight.clone()]
 }
 
+/// Form the oriented three-dimensional cross product. Two projective controls give the
+/// dual line through them.
 fn cross3(first: &[Real; 3], second: &[Real; 3]) -> [Real; 3] {
     [
         &first[1] * &second[2] - &first[2] * &second[1],
@@ -5772,14 +6013,18 @@ fn cross3(first: &[Real; 3], second: &[Real; 3]) -> [Real; 3] {
     ]
 }
 
+/// Pair a homogeneous vector with a dual line to evaluate incidence or a frame
+/// determinant.
 fn dot3(first: &[Real; 3], second: &[Real; 3]) -> Real {
     &first[0] * &second[0] + &first[1] * &second[1] + &first[2] * &second[2]
 }
 
+/// Substitute (X,Y,W) into a homogeneous conic ordered as X², XY, Y², XW, YW, W². Each
+/// product keeps its full degree slots. The caller checks the weight at selected roots.
 fn substitute_implicit_conic(
     conic: &[Real; 6],
     curve: &RationalParametricCurve2,
-) -> Option<Vec<Real>> {
+) -> Classification<Vec<Real>> {
     let terms = [
         (&curve.x_numerator, &curve.x_numerator, &conic[0]),
         (&curve.x_numerator, &curve.y_numerator, &conic[1]),
@@ -5790,12 +6035,16 @@ fn substitute_implicit_conic(
     ];
     let mut substituted = vec![Real::zero()];
     for (left, right, scale) in terms {
-        let product = multiply_power_polynomials(left, right)?;
+        decided!(decided_after_work(()));
+        let product = decided!(quotient::product(left, right));
+        decided!(quotient::extend(&mut substituted, product.len()));
         add_scaled_power_polynomial(&mut substituted, &product, scale);
     }
-    Some(substituted)
+    decided_after_work(substituted)
 }
 
+/// Evaluate a projective line on all three power polynomials, retaining every high-degree
+/// slot.
 fn homogeneous_linear_form(
     curve: &RationalParametricCurve2,
     coefficients: &[Real; 3],
@@ -5811,12 +6060,15 @@ fn homogeneous_linear_form(
     form
 }
 
+/// Add ascending power coefficients, extending the shorter operand by zeros.
 fn add_power_polynomials(left: &[Real], right: &[Real]) -> Vec<Real> {
     let mut sum = left.to_vec();
     add_scaled_power_polynomial(&mut sum, right, &Real::one());
     sum
 }
 
+/// Use a direct scalar representation for a known value or retain the polynomial and
+/// isolating interval of a selected root.
 fn parameter_root_representation(
     parameter: &BezierParameter2,
     policy: &CurveContext,
@@ -5829,6 +6081,9 @@ fn parameter_root_representation(
     }
 }
 
+/// Exchange operand roles across contacts, overlaps and unpaired candidates. Keep point
+/// evidence and transversality, negate the ordered tangent sign and preserve paired
+/// endpoint inclusion.
 fn reverse_rational_intersection_contacts(
     contacts: RationalBezierIntersectionContacts2,
 ) -> RationalBezierIntersectionContacts2 {
@@ -5912,6 +6167,8 @@ fn reverse_rational_intersection_contacts(
     }
 }
 
+/// Reverse an oriented determinant sign when exchanging tangent order, preserving
+/// tangency at zero.
 const fn negated_real_sign(sign: RealSign) -> RealSign {
     match sign {
         RealSign::Positive => RealSign::Negative,
@@ -5971,15 +6228,6 @@ fn add_scaled_power_polynomial(target: &mut Vec<Real>, source: &[Real], scale: &
     }
 }
 
-/// Convolve nonempty power series without trimming. A failed length
-/// calculation returns `None`. Allocation uses the ordinary vector allocator.
-fn multiply_power_polynomials(left: &[Real], right: &[Real]) -> Option<Vec<Real>> {
-    let coefficient_count = left.len().checked_add(right.len())?.checked_sub(1)?;
-    let mut product = vec![Real::zero(); coefficient_count];
-    accumulate_power_product(&mut product, left, right, false);
-    Some(product)
-}
-
 /// Accumulate a signed convolution in ascending power order. The caller
 /// supplies enough slots for every coefficient pair. Subtraction acts
 /// on each term in turn to preserve the selected point proof order.
@@ -6002,18 +6250,26 @@ pub(crate) fn accumulate_power_product(
     }
 }
 
-/// Build powers from one through the requested exponent by successive
-/// multiplication. The outer reservation and product lengths can fail.
-fn power_polynomial_sequence(base: &[Real], max_power: usize) -> Option<Vec<Vec<Real>>> {
-    let mut powers = Vec::new();
-    powers.try_reserve_exact(max_power.checked_add(1)?).ok()?;
+/// Build powers zero through the requested exponent, retaining each
+/// coefficient row for substitution. Check the outer count and reserve
+/// each product separately. A refusal withholds the whole sequence.
+fn power_polynomial_sequence(base: &[Real], max_power: usize) -> Classification<Vec<Vec<Real>>> {
+    let Some(count) = max_power.checked_add(1) else {
+        return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
+    };
+    decided!(decided_after_work(()));
+    let mut powers = decided!(crate::storage::workspace(count));
     powers.push(vec![Real::one()]);
     for power in 1..=max_power {
-        powers.push(multiply_power_polynomials(&powers[power - 1], base)?);
+        decided!(decided_after_work(()));
+        powers.push(decided!(quotient::product(&powers[power - 1], base)));
     }
-    Some(powers)
+    decided_after_work(powers)
 }
 
+/// Reuse a known chart endpoint or require singleton point incidence and attempt scalar
+/// promotion. No visits give no parameter. Multiple or continuous visits block a unique
+/// inverse.
 fn unique_point_incidence_parameter(
     curve: &RationalBezier2,
     point: &Point2,
@@ -6115,6 +6371,9 @@ fn candidate_parameter_is_simple_root(
     ))
 }
 
+/// Translate the elimination report into a root polynomial, with `None` for an
+/// identically zero projection. Keep the original polynomial when strict square-free
+/// reduction is unavailable.
 pub(crate) fn resultant_parameter_polynomial(
     evidence: CurveIntersectionResultantReport,
     policy: &CurveContext,
@@ -6190,11 +6449,6 @@ pub(crate) fn resultant_parameter_projection(
             return Ok(Classification::Uncertain(reason));
         }
     };
-    // Only distinct roots matter to the projection. A rational resultant's
-    // exact square-free part has exactly those roots and certifies each
-    // Bernstein sign variation as one simple root, whereas the Sturm
-    // sequence of a high-degree resultant grows prohibitively; a split root
-    // or undecided sign still replays the complete isolator.
     // Only distinct roots matter to the projection. A rational resultant's
     // exact square-free part has exactly those roots and certifies each
     // Bernstein sign variation as one simple root, whereas the Sturm
@@ -6464,6 +6718,8 @@ fn exact_binomial_product(
     Some(exact_binomial(first_n, first_k)? * exact_binomial(second_n, second_k)?)
 }
 
+/// Obtain the three homogeneous controls needed for a quadratic frame by inverting
+/// exact elevations without dividing by control weights.
 fn exact_quadratic_homogeneous_reduction(
     source: &[HomogeneousControl2],
     policy: &CurveContext,
@@ -6481,6 +6737,8 @@ fn exact_quadratic_homogeneous_reduction(
     Classification::Decided(Some(frame))
 }
 
+/// Invert elevations down to the requested control count. Return no frame for counts
+/// outside `2..=source.len()` or a failed identity, and propagate undecided steps.
 fn exact_homogeneous_degree_reduction(
     source: &[HomogeneousControl2],
     target_control_count: usize,
@@ -6489,7 +6747,8 @@ fn exact_homogeneous_degree_reduction(
     if target_control_count < 2 || source.len() < target_control_count {
         return Classification::Decided(None);
     }
-    let mut current = source.to_vec();
+    decided!(decided_after_work(()));
+    let mut current = decided!(crate::storage::copy(source));
     while current.len() > target_control_count {
         current = match exact_homogeneous_degree_reduction_once(&current, policy) {
             Classification::Decided(Some(reduced)) => reduced,
@@ -6500,11 +6759,15 @@ fn exact_homogeneous_degree_reduction(
     Classification::Decided(Some(current))
 }
 
-fn exact_homogeneous_minimal_degree_reduction(
+/// Return the last proved smaller frame down to degree one. An inconclusive further
+/// identity can leave minimality open. Propagate work refusal even after a successful
+/// step.
+fn reduce_homogeneous_degree(
     source: &[HomogeneousControl2],
     policy: &CurveContext,
 ) -> Classification<Option<Vec<HomogeneousControl2>>> {
-    let mut current = source.to_vec();
+    decided!(decided_after_work(()));
+    let mut current = decided!(crate::storage::copy(source));
     let mut reduced_any = false;
     while current.len() > 2 {
         match exact_homogeneous_degree_reduction_once(&current, policy) {
@@ -6516,7 +6779,9 @@ fn exact_homogeneous_minimal_degree_reduction(
             // Every prior inverse step is already an exact identity.  Keep
             // that smaller representative even if minimality of the next
             // step cannot be proved.
-            Classification::Uncertain(_) if reduced_any => break,
+            Classification::Uncertain(reason) if reduced_any && !reason.is_resource_failure() => {
+                break;
+            }
             Classification::Uncertain(reason) => {
                 return Classification::Uncertain(reason);
             }
@@ -6525,6 +6790,8 @@ fn exact_homogeneous_minimal_degree_reduction(
     Classification::Decided(reduced_any.then_some(current))
 }
 
+/// Solve the inverse Bernstein elevation recurrence in ascending order, then check the
+/// remaining endpoint condition in all three homogeneous coordinates.
 fn exact_homogeneous_degree_reduction_once(
     current: &[HomogeneousControl2],
     policy: &CurveContext,
@@ -6537,9 +6804,10 @@ fn exact_homogeneous_degree_reduction_once(
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
     let degree_real = Real::from(degree_u64);
-    let mut reduced = Vec::with_capacity(degree);
+    let mut reduced = decided!(crate::storage::workspace(degree));
     reduced.push(current[0].clone());
     for index in 1..degree {
+        decided!(decided_after_work(()));
         let Ok(index_u64) = u64::try_from(index) else {
             return Classification::Uncertain(UncertaintyReason::Unsupported);
         };
@@ -6581,7 +6849,7 @@ fn exact_homogeneous_degree_reduction_once(
             None => return Classification::Uncertain(UncertaintyReason::RealSign),
         }
     }
-    Classification::Decided(Some(reduced))
+    decided_after_work(Some(reduced))
 }
 
 impl HomogeneousControl2 {
@@ -6798,6 +7066,8 @@ fn elevate_homogeneous_controls_once(
     Ok(elevated)
 }
 
+/// Raise an exact scalar by repeated squaring, returning one for exponent zero even
+/// when the base vanishes.
 fn real_nonnegative_integer_power(base: &Real, mut exponent: usize) -> Real {
     let mut result = Real::one();
     let mut factor = base.clone();
@@ -6890,6 +7160,387 @@ mod circle_incidence_tests;
 /// denominator guards across different weight signs.
 #[cfg(test)]
 mod tests {
+    /// Selected endpoints in the original unit chart must exchange places
+    /// under reversal, including a non-affine change of parameter. Check the
+    /// interior value and inverse using t = 2s/(1+s) before reversal.
+    #[test]
+    fn retained_unit_cuts_follow_reversed_correspondences() {
+        use crate::bezier_offset::exact_selected_fiber_parameter_for_test;
+        use crate::test_support::{decided_ok, sqrt_half_parameter};
+        type Map = RationalBezierOverlapParameterCorrespondence2;
+        let controls = vec![pt!(0, 0), pt!(1, 1), pt!(2, 0)];
+        let source = RationalBezier2::try_new(controls.clone(), vec![r!(1); 3]).unwrap();
+        let projective = RationalBezier2::try_new(controls, vec![r!(1), r!(2), r!(4)]).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let base = sqrt_half_parameter();
+            let selected = |value| {
+                CurveParameter2::from_selected_fiber(exact_selected_fiber_parameter_for_test(
+                    base.clone(),
+                    value,
+                    &policy,
+                ))
+            };
+            for (target, interior) in [(source.clone(), r!(1 / 3)), (projective.clone(), r!(1 / 5))]
+            {
+                for reversed in [false, true] {
+                    let target = if reversed {
+                        target.reversed()
+                    } else {
+                        target.clone()
+                    };
+                    for (t, s) in [
+                        (r!(0), r!(0)),
+                        (r!(1), r!(1)),
+                        (r!(1 / 3), interior.clone()),
+                    ] {
+                        let expected = if reversed { r!(1) - s } else { s };
+                        for (from, to, input, output) in [
+                            (&source, &target, t.clone(), expected.clone()),
+                            (&target, &source, expected, t),
+                        ] {
+                            let mapped = decided_ok(Map::map_region_parameter_between_curves(
+                                from,
+                                to,
+                                &selected(input),
+                                &policy,
+                            ))
+                            .unwrap();
+                            assert_eq!(
+                                decided_ok(
+                                    mapped
+                                        .cmp_by_refinement(&CurveParameter2::from(output), &policy)
+                                ),
+                                Ordering::Equal
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Both direct and retained parameter maps must block a refused query,
+    /// even when endpoint reuse or identity needs no root isolation.
+    #[test]
+    fn overlap_maps_preserve_work_refusal_and_retry() {
+        use crate::test_support::{after_denial, weighted_cubic};
+        type Map = RationalBezierOverlapParameterCorrespondence2;
+        let first = weighted_cubic();
+        let second = first.reversed();
+        let unit = BezierParameterRange2::from_exact(r!(0), r!(1));
+        let p = BezierParameter2::Exact(r!(0));
+        let cut = CurveParameter2::from(p.clone());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let map = Map::new(&first, &second, &policy);
+            let direct =
+                || Map::map_parameter_between_curves(&first, &second, &p, &policy).unwrap();
+            let forward = || {
+                map.map_first_to_second(&p, &unit, &unit.reversed(), &policy)
+                    .unwrap()
+            };
+            let inverse = || {
+                map.map_second_to_first(&p, &unit, &unit.reversed(), &policy)
+                    .unwrap()
+            };
+            let endpoint = || {
+                map.map_first_to_second_region_parameter(&cut, &unit, &unit.reversed(), &policy)
+                    .unwrap()
+            };
+            after_denial(|| {
+                for result in [direct(), forward(), inverse()] {
+                    assert_eq!(
+                        result,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                }
+                assert_eq!(
+                    endpoint(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            for result in [direct(), forward(), inverse()] {
+                assert_eq!(
+                    result,
+                    Classification::Decided(Some(BezierParameter2::Exact(r!(1))))
+                );
+            }
+            assert_eq!(
+                endpoint(),
+                Classification::Decided(Some(CurveParameter2::from(r!(1))))
+            );
+        }
+    }
+
+    /// An unavailable inverse may be replaced by point incidence. A resource
+    /// failure from the same attempt must survive that fallback.
+    #[test]
+    fn general_overlap_inverse_respects_resource_failures() {
+        let curve = RationalBezier2::try_new(vec![pt!(0, 0), pt!(2, 2)], vec![r!(1); 2]).unwrap();
+        let parameter = BezierParameter2::Exact(r!(1 / 3));
+        let query = |reason| {
+            overlap_parameter_on_curve(
+                &curve,
+                &curve,
+                &parameter,
+                Some(reason),
+                &CurveContext::STRICT,
+            )
+            .unwrap()
+        };
+        for reason in [
+            UncertaintyReason::BudgetExhausted,
+            UncertaintyReason::StorageUnavailable,
+        ] {
+            assert_eq!(query(reason), Classification::Uncertain(reason));
+        }
+        assert_eq!(
+            query(UncertaintyReason::Ordering),
+            Classification::Decided(Some(parameter.clone()))
+        );
+    }
+
+    /// The graph y = 1 contains the horizontal image only on a finite chart.
+    /// The same controls have either a double denominator root or no pole.
+    #[test]
+    fn polynomial_graph_preserves_denominator_diagnostics() {
+        let horizontal = |weight| {
+            RationalBezier2::try_new(
+                vec![pt!(0, 1), pt!(1, 1), pt!(2, 1)],
+                vec![r!(1), weight, r!(1)],
+            )
+            .unwrap()
+        };
+        let finite = horizontal(r!(-1 / 2));
+        let pole = horizontal(r!(-1));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let graph = crate::test_support::decided_ok(
+                horizontal(r!(1)).polynomial_graph(Axis2::X, &policy),
+            )
+            .unwrap();
+            assert_eq!(
+                graph.contains_curve(&pole, &policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::Boundary)
+            );
+            assert_eq!(
+                graph.contains_curve(&finite, &policy).unwrap(),
+                Classification::Decided(true)
+            );
+        }
+    }
+
+    /// A denied graph test cannot classify its denominator or decide an
+    /// overlap by reusing the same chart. A fresh query recovers both facts.
+    #[test]
+    fn polynomial_graph_and_overlap_preserve_work_refusal() {
+        let curve = RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 0), pt!(2, 2)], vec![r!(1); 3])
+            .unwrap();
+        let policy = &CurveContext::STRICT;
+        let graph =
+            crate::test_support::decided_ok(curve.polynomial_graph(Axis2::X, policy)).unwrap();
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                graph.contains_curve(&curve, policy).unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert!(matches!(
+                curve.image_overlap(&curve, policy),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(
+            graph.contains_curve(&curve, policy).unwrap(),
+            Classification::Decided(true)
+        );
+        assert!(matches!(
+            curve.image_overlap(&curve, policy),
+            Classification::Decided(RationalBezierSharedComponentReplay::Overlap(_))
+        ));
+    }
+
+    /// A stored algebraic support or parameter frame must not make a
+    /// denied query succeed. A fresh request still recovers the conic.
+    #[test]
+    fn conic_cache_and_reduction_preserve_work_refusal() {
+        let source =
+            RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 0), pt!(2, 2)], vec![r!(1); 3])
+                .unwrap();
+        let elevated = source.elevated_to_degree(5).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let conic = || source.implicit_quadratic_conic(&policy);
+            let original = crate::test_support::decided(conic()).unwrap();
+            let reduced = || {
+                elevated
+                    .retained_minimal_degree_representative(&policy)
+                    .unwrap()
+            };
+            crate::test_support::after_denial(|| {
+                let denied = UncertaintyReason::BudgetExhausted;
+                assert_eq!(conic(), Classification::Uncertain(denied));
+                assert_eq!(reduced(), Classification::Uncertain(denied));
+            });
+            assert_eq!(conic(), Classification::Decided(Some(original)));
+            assert_eq!(reduced(), Classification::Decided(Some(source.clone())));
+        }
+    }
+
+    /// No Cartesian pairs means no contacts only after a successful replay.
+    /// A refusal also stops the polynomial graph shortcut before a retry.
+    #[test]
+    fn projected_pair_replay_preserves_work_refusal() {
+        let a = RationalBezier2::try_new(vec![pt!(0, 0), pt!(2, 2)], vec![r!(1); 2]).unwrap();
+        let b = RationalBezier2::try_new(vec![pt!(0, 2), pt!(2, 0)], vec![r!(1); 2]).unwrap();
+        let pair = [BezierParameter2::Exact(r!(1 / 2))];
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for cuts in [&[][..], &pair[..]] {
+                let query = || {
+                    a.replay_intersection_candidates(&b, cuts, cuts, &policy)
+                        .unwrap()
+                };
+                crate::test_support::after_denial(|| {
+                    assert_eq!(
+                        query(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                let replayed = crate::test_support::decided(query());
+                if cuts.is_empty() {
+                    assert_eq!(
+                        replayed,
+                        RationalBezierIntersectionContacts2::NoIntersection
+                    );
+                } else {
+                    let [contact] = replayed.isolated_contacts() else {
+                        panic!("expected one crossing")
+                    };
+                    assert_eq!(contact.first_parameter(), &pair[0]);
+                    assert_eq!(contact.second_parameter(), &pair[0]);
+                }
+            }
+        }
+    }
+
+    /// Retain no lower-degree representative during denied work, even for an
+    /// exactly elevated line. A fresh attempt preserves the original net.
+    #[test]
+    fn degree_reduction_preserves_work_refusal() {
+        let source = RationalBezier2::try_new(vec![pt!(0, 1), pt!(3, 2)], vec![r!(1); 2]).unwrap();
+        let elevated = source.elevated_to_degree(4).unwrap();
+        let reduce = || {
+            elevated
+                .retained_minimal_degree_representative(&CurveContext::STRICT)
+                .unwrap()
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                reduce(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(reduce(), Classification::Decided(Some(source)));
+    }
+
+    /// For N = 1+t, D = 1−t and P(u) = u²−2u+3, the cleared
+    /// polynomial is 2−4t+6t². Keep the denominator even at its pole.
+    /// A constant polynomial still requires the zeroth power.
+    #[test]
+    fn cleared_graph_equation_keeps_both_polynomials() {
+        use crate::test_support::decided;
+        let map = |coefficients: &[Real]| {
+            rational_map_preimage_polynomial(coefficients, &[r!(1), r!(1)], &[r!(1), r!(-1)])
+        };
+        assert_eq!(
+            decided(map(&[r!(3), r!(-2), r!(1)])),
+            (vec![r!(2), r!(-4), r!(6)], vec![r!(1), r!(-2), r!(1)])
+        );
+        assert_eq!(decided(map(&[r!(5)])), (vec![r!(5)], vec![r!(1)]));
+        assert_eq!(
+            map(&[]),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+        let parabola =
+            RationalBezier2::try_new(vec![pt!(0, 0), pt!(1, 0), pt!(2, 2)], vec![r!(1); 3])
+                .unwrap();
+        let graph = crate::test_support::decided_ok(
+            parabola.polynomial_graph(Axis2::X, &CurveContext::STRICT),
+        )
+        .unwrap();
+        for (height, belongs) in [(2, true), (3, false)] {
+            let chart = RationalBezier2::try_new(
+                vec![pt!(0, 0), pt!(1, 0), pt!(2, height)],
+                vec![r!(1), r!(2), r!(4)],
+            )
+            .unwrap();
+            assert_eq!(
+                graph.contains_curve(&chart, &CurveContext::STRICT).unwrap(),
+                Classification::Decided(belongs)
+            );
+        }
+    }
+
+    /// A sequence needs max_power + 1 rows. Distinguish count overflow
+    /// from an unaddressable vector layout, then check the complete retry.
+    #[test]
+    fn power_rows_preserve_storage_refusal() {
+        let powers = |degree| power_polynomial_sequence(&[r!(1), r!(2)], degree);
+        for n in [usize::MAX, usize::MAX - 1] {
+            assert_eq!(
+                powers(n),
+                Classification::Uncertain(UncertaintyReason::StorageUnavailable)
+            );
+        }
+        assert_eq!(
+            crate::test_support::decided(powers(2)),
+            vec![vec![r!(1)], vec![r!(1), r!(2)], vec![r!(1), r!(4), r!(4)],]
+        );
+    }
+
+    /// C(t) = (1−t²,2t)/(1+t²) satisfies the unit circle exactly.
+    /// The tangent numerator is (−4t,2−2t²). Against (1,2s)
+    /// its ordered determinant is −2−8ts+2t².
+    #[test]
+    fn conic_and_tangent_products_preserve_work_refusal_and_orientation() {
+        use crate::test_support::{after_denial, decided};
+        let circle = RationalParametricCurve2::new(
+            vec![r!(1), r!(0), r!(-1)],
+            vec![r!(0), r!(2)],
+            vec![r!(1), r!(0), r!(1)],
+        );
+        let parabola = RationalParametricCurve2::new(
+            vec![r!(0), r!(1)],
+            vec![r!(0), r!(0), r!(1)],
+            vec![r!(1)],
+        );
+        let equation = [r!(1), r!(0), r!(1), r!(0), r!(0), r!(-1)];
+        let residual = || substitute_implicit_conic(&equation, &circle);
+        let determinant = || rational_pair_tangent_cross_polynomial(&circle, &parabola);
+        after_denial(|| {
+            let denied = UncertaintyReason::BudgetExhausted;
+            assert_eq!(residual(), Classification::Uncertain(denied));
+            assert!(matches!(
+                determinant(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+            assert!(matches!(
+                power_polynomial_sequence(&[r!(1)], 0),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
+        });
+        assert_eq!(decided(residual()), vec![r!(0); 5]);
+        let grid = decided(determinant()).coefficients;
+        assert!(grid.len() >= 3 && grid.iter().all(|row| row.len() >= 2));
+        for (i, row) in grid.iter().enumerate() {
+            for (j, coefficient) in row.iter().enumerate() {
+                let expected = match (i, j) {
+                    (0, 0) => r!(-2),
+                    (1, 1) => r!(-8),
+                    (2, 0) => r!(2),
+                    _ => r!(0),
+                };
+                assert_eq!(coefficient, &expected);
+            }
+        }
+    }
+
     /// The replayed point is the origin. Altering its stored x interval must
     /// neither identify it by witness nor discard the pair as separated.
     #[test]
@@ -6913,6 +7564,8 @@ mod tests {
         }
     }
 
+    /// Intersect translated conics at x = 3/2, retaining only finite contacts and
+    /// excluding projective poles.
     #[test]
     fn implicit_conic_contacts_exclude_projective_poles() {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -6990,6 +7643,8 @@ mod tests {
         }
     }
 
+    /// Distinguish the pole at 1/2 from finite quarter points in both exact and
+    /// isolated parameter evidence.
     #[test]
     fn rational_contact_evidence_preserves_affine_domain_blockers() {
         use crate::tests::decided;
@@ -7157,6 +7812,8 @@ mod tests {
         Real::try_from(value).expect("finite binary rational")
     }
 
+    /// Check extended parabola crossings and tangency against the original line
+    /// orientation under both signs of the common weight.
     #[test]
     fn finite_line_roots_preserve_tangency_crossing_and_denominator_sign() {
         use crate::test_support::decided;
@@ -7257,6 +7914,8 @@ mod tests {
         }
     }
 
+    /// Exercise quartic projection on reversed, bounded and selected domains, keeping
+    /// incident rays on the correct side of a barrier.
     #[test]
     fn resultant_domains_own_finite_and_incident_roots_in_the_original_chart() {
         let ratio = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -7396,6 +8055,8 @@ mod tests {
         }
     }
 
+    /// Force a degree-two refusal on a cubic and require the rational and bivariate
+    /// continuations to certify the selected root.
     #[test]
     fn bounded_curve_resultants_rejoin_the_uncapped_authority() {
         let half = r!(1 / 2);
@@ -7538,6 +8199,8 @@ mod tests {
         .unwrap()
     }
 
+    /// Transport mixed-weight overlaps in both orientations and reject a negative
+    /// projective ratio that cannot preserve the unit chart.
     #[test]
     fn mixed_weight_projective_overlap_preserves_the_finite_parameter_domain() {
         // W(t)=1-3t+3t^2 >= 1/4. Scaling the middle and last weights by
@@ -7720,6 +8383,8 @@ mod tests {
         }
     }
 
+    /// Require direct linear parameter transport for the unit-weight degree-one
+    /// representation.
     #[test]
     fn unit_weight_degree_one_curve_exposes_its_exact_line_parameterization() {
         let start = Point2::new(Real::from(-2_i8), Real::from(3_i8));
@@ -7736,6 +8401,8 @@ mod tests {
         );
     }
 
+    /// Keep symbolic and closely spaced algebraic endpoints intact while using
+    /// rational outer bounds for discovery.
     #[test]
     fn discovery_envelopes_keep_endpoint_expressions_out_of_fiber_bounds() {
         let curve = RationalBezier2::try_new(
@@ -7794,6 +8461,8 @@ mod tests {
         }
     }
 
+    /// Clip an enclosing interval before the exterior pole at two and reject a
+    /// requested range that crosses the pole.
     #[test]
     fn rational_discovery_envelopes_clip_newly_enclosed_poles() {
         // W(t)=2-t. Both endpoint weights are positive on the authored unit
@@ -7848,6 +8517,8 @@ mod tests {
         }
     }
 
+    /// Check the exterior sign of both gauges of `2 - t` after warming the unit cache
+    /// and reject a range meeting the pole.
     #[test]
     fn denominator_sign_tracks_the_requested_range_and_keeps_unit_cache_scope() {
         let range = |start, end| {
@@ -7895,6 +8566,8 @@ mod tests {
         }
     }
 
+    /// Retain a zero intermediate weight on a finite extension and verify the endpoint
+    /// `(2, -2/3)`.
     #[test]
     fn affine_subcurve_retains_zero_intermediate_weight_without_a_pole() {
         let half = r!(1 / 2);
@@ -7929,6 +8602,8 @@ mod tests {
         }
     }
 
+    /// Reject a subcurve whose parameter interval crosses the pole at two even when
+    /// the requested endpoints are finite.
     #[test]
     fn affine_subcurve_rejects_a_crossed_projective_pole() {
         let half = r!(1 / 2);
@@ -7947,6 +8622,8 @@ mod tests {
         }
     }
 
+    /// Recover the exact parabola point `(3, 9)` by extending the chart to parameter
+    /// `3/2`.
     #[test]
     fn affine_subcurve_materializes_a_finite_rational_parabola_extension() {
         let half = r!(1 / 2);
@@ -8091,6 +8768,8 @@ mod tests {
         assert_eq!(retained, retained_image);
     }
 
+    /// Recover the off-diagonal visits at `1/4` and `3/4` and their projectively
+    /// transformed parameters with the correct tangent order.
     #[test]
     fn off_diagonal_self_contacts_share_one_rational_authority() {
         let controls = vec![
@@ -8169,6 +8848,8 @@ mod tests {
         }
     }
 
+    /// Ensure an injectivity proof on the first eighth leaves both visits to the
+    /// source crossing available.
     #[test]
     fn injectivity_scope_preserves_the_original_self_contact_after_subrange_queries() {
         let ratio = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -8246,6 +8927,8 @@ mod tests {
         }
     }
 
+    /// Keep the entire inverse fiber of a collapsed chart even after querying
+    /// injectivity on a restriction.
     #[test]
     fn injectivity_scope_preserves_every_parameter_of_a_collapsed_chart() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8273,6 +8956,8 @@ mod tests {
         }
     }
 
+    /// Prevent an approximate monotonicity decision from certifying injectivity on a
+    /// strict clone.
     #[test]
     fn injectivity_scope_retains_the_policy_of_axis_monotonicity() {
         for axis in [Axis2::X, Axis2::Y] {
@@ -8332,6 +9017,8 @@ mod tests {
         }
     }
 
+    /// Replay distinct visits across retained ranges, distinguishing transverse pairs
+    /// from shared ends and overlapping spans.
     #[test]
     fn retained_noninjective_subranges_replay_cross_branch_contacts() {
         let controls = vec![
@@ -8406,6 +9093,8 @@ mod tests {
         }
     }
 
+    /// Distinguish a simple quadratic from a retraced image that cannot be described
+    /// by isolated self-contacts.
     #[test]
     fn self_contact_authority_distinguishes_injective_and_retraced_quadratics() {
         let injective = RationalBezier2::try_new(
@@ -8439,6 +9128,8 @@ mod tests {
         }
     }
 
+    /// Recover the linear parameter of an elevated horizontal line and exercise the
+    /// general path under a symbolic scale.
     #[test]
     fn exact_degree_elevated_line_recovers_linear_parameter_transport() {
         let third = r!(1 / 3);
@@ -8485,6 +9176,8 @@ mod tests {
         );
     }
 
+    /// Recover the authored cubic controls and weights from degree twelve and compare
+    /// evaluations including an interior point.
     #[test]
     fn exact_high_degree_rational_elevation_recovers_its_minimal_parameter_frame() {
         let source = RationalBezier2::try_new(
@@ -8538,6 +9231,8 @@ mod tests {
         }
     }
 
+    /// Preserve controls at infinity, zero homogeneous triples and the authored pole
+    /// through inverse elevation, scaling and reversal.
     #[test]
     fn minimal_degree_reduction_preserves_infinite_controls_and_authored_poles() {
         let half = r!(1 / 2);
@@ -8637,6 +9332,8 @@ mod tests {
     }
 
     #[test]
+    /// Scale successive weights by two and check forward, reversed and inverse cubic
+    /// transport at t = 1/3.
     fn endpoint_projective_cubic_correspondence_maps_both_orientations() {
         let controls = vec![
             Point2::new(Real::zero(), Real::zero()),
@@ -8697,6 +9394,8 @@ mod tests {
     }
 
     #[test]
+    /// Translate the two restricted parameter ranges together, checking paired endpoints
+    /// and inverse images under both orientations.
     fn range_projective_correspondence_maps_and_inverts_oriented_ranges() {
         for shift in [Real::from(-2), Real::zero(), Real::from(2)] {
             let first_range =
@@ -8756,6 +9455,8 @@ mod tests {
         }
     }
 
+    /// Require the strict implicit route to decide the demo conic and cubic pair
+    /// without leaving unresolved candidates.
     #[test]
     fn shared_demo_conic_cubic_contacts_are_complete() {
         let conic = RationalBezier2::try_new(
@@ -8794,6 +9495,8 @@ mod tests {
         );
     }
 
+    /// Recover all three contacts of the demo cubics using their exact binary input
+    /// values.
     #[test]
     fn shared_demo_cubic_pair_contacts_are_complete() {
         let first = RationalBezier2::try_new(
@@ -8824,6 +9527,8 @@ mod tests {
         assert_eq!(contacts.len(), 3);
     }
 
+    /// Require one transverse intersection at parameters `1/2` and `17/21` on the
+    /// conic and quadratic line.
     #[test]
     fn implicit_conic_route_replays_quadratic_line_contact() {
         let conic = RationalBezier2::try_new(
@@ -8856,6 +9561,8 @@ mod tests {
         assert_eq!(contacts[0].second_parameter().scalar(), Some(&r!(17 / 21)));
     }
 
+    /// Retain the single algebraic contact with the vertical line at x = 25 when
+    /// reducing its quadratic image.
     #[test]
     fn exact_line_image_route_replays_algebraic_conic_contact() {
         let half = r!(1 / 2);
@@ -8985,6 +9692,8 @@ mod tests {
         }
     }
 
+    /// Check that the primary dual-coordinate map is the identity at both endpoints
+    /// and one third for unequal weights.
     #[test]
     fn conic_dual_coordinate_sum_maps_endpoints_without_a_pole() {
         let curve = RationalBezier2::try_new(
@@ -9013,6 +9722,8 @@ mod tests {
         }
     }
 
+    /// Map the positive root of `t² = 1/2` by identity while leaving the fallback
+    /// image polynomial unconstructed.
     #[test]
     fn conic_parameter_primary_map_defers_fallback_image_polynomial() {
         let policy = CurveContext::STRICT;
@@ -9203,6 +9914,8 @@ mod tests {
         }
     }
 
+    /// Map separate isolators for one third and two thirds through a single cached
+    /// quotient representation without conflating the roots.
     #[test]
     fn rational_parameter_image_map_reuses_quotient_authority_across_isolators() {
         let third = r!(1 / 3);
@@ -9267,6 +9980,8 @@ mod tests {
         }
     }
 
+    /// Refine the source interval away from the denominator zero of `(t - 1/2)/t`
+    /// before building a fallback polynomial.
     #[test]
     fn conic_parameter_refines_primary_map_before_constructing_fallback() {
         let policy = CurveContext::STRICT;
@@ -9321,6 +10036,8 @@ mod tests {
         );
     }
 
+    /// Share a learned scalar across algebraic parameter clones and reject disjoint
+    /// image intervals for both symbolic and radical values.
     #[test]
     fn rational_image_selection_reuses_learned_exact_scalar_views() {
         let half = r!(1 / 2);
@@ -9394,6 +10111,8 @@ mod tests {
         }
     }
 
+    /// Separate the deflated positive square root of one half from the selected
+    /// rational half even when their isolators overlap.
     #[test]
     fn rational_image_selection_refines_competing_deflated_isolators() {
         let half = r!(1 / 2);
@@ -9492,6 +10211,8 @@ mod tests {
         }
     }
 
+    /// With the quotient shortcut disabled, admit images exactly at zero and one and
+    /// exclude images at minus one and two.
     #[test]
     fn rational_image_selection_certifies_unit_endpoints_before_admission() {
         let half = r!(1 / 2);
@@ -9561,6 +10282,8 @@ mod tests {
         }
     }
 
+    /// Separate conjugate images only `2⁻⁹⁶ / √5` apart after the first 64 refinements
+    /// leave the candidates ambiguous.
     #[test]
     fn conic_rational_image_separation_refines_past_the_old_limit() {
         let strict = CurveContext::STRICT;
@@ -9735,6 +10458,8 @@ mod tests {
         }
     }
 
+    /// Check every coefficient of the image equation for `t/(1+t)` subject to `t² =
+    /// π`.
     #[test]
     fn quotient_ring_rational_image_retains_nonrational_source_coefficients() {
         let policy = CurveContext::STRICT;
@@ -9757,6 +10482,8 @@ mod tests {
         }
     }
 
+    /// Verify that multiplying the source equation by π preserves the normalized
+    /// quotient image coefficients.
     #[test]
     fn quotient_ring_rational_image_reuses_nonrational_source_scale() {
         let policy = CurveContext::STRICT;
@@ -9788,6 +10515,8 @@ mod tests {
         }
     }
 
+    /// Evaluate the cubic quotient image at four integers and compare each value with
+    /// the independently specialized resultant.
     #[test]
     fn quotient_ring_rational_image_matches_exact_resultant_samples() {
         let policy = CurveContext::STRICT;
@@ -9895,6 +10624,8 @@ mod tests {
         assert_eq!(point_image, &unresolved_clone);
     }
 
+    /// Check shared circle support across projective parameterizations, then recover
+    /// overlap after trimming both charts independently.
     #[test]
     fn implicit_conic_certificate_is_parameterization_independent_and_shared() {
         let weight = (Real::from(2_i8).sqrt().unwrap() / Real::from(2_i8)).unwrap();
@@ -10034,6 +10765,8 @@ mod tests {
         );
     }
 
+    /// Evaluate the midpoint above the power threshold and split without cuts,
+    /// requiring the retained power cache to remain empty.
     #[test]
     fn high_degree_point_evaluation_uses_exact_bounded_memory_bernstein_path() {
         let degree = MAX_RETAINED_EVALUATION_POWER_DEGREE + 1;
@@ -10067,6 +10800,8 @@ mod tests {
         assert!(curve.data.homogeneous_power_basis.get().is_none());
     }
 
+    /// Keep the positive unit-weight proof local when either quadratic representation
+    /// is split up to the exterior double pole.
     #[test]
     fn split_boundary_checks_keep_unit_weight_proofs_within_the_unit_domain() {
         // The positive Bernstein weights prove finiteness on [0,1], but the
@@ -10098,6 +10833,8 @@ mod tests {
         }
     }
 
+    /// Distinguish the stationary initial point of `x = t²` from the regular midpoint
+    /// using the same derivative coefficients.
     #[test]
     fn derivative_nonzero_certificate_respects_a_zero_endpoint_coefficient() {
         let curve = RationalBezier2::try_new(
@@ -10124,6 +10861,8 @@ mod tests {
         );
     }
 
+    /// Compare circle contacts and crossing signs with direct rational substitution
+    /// across trims, reversals, translations, weight signs and cache states.
     #[test]
     fn retained_circle_line_contacts_match_rational_oracle() {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -10386,6 +11125,8 @@ mod tests {
     }
 
     #[test]
+    /// A common negative homogeneous scale leaves the crossing at t = 1/2 and its
+    /// positive-to-negative direction unchanged.
     fn negative_common_weights_preserve_geometric_line_crossing_direction() {
         let curve = RationalBezier2::try_new(
             vec![
@@ -10416,6 +11157,8 @@ mod tests {
     }
 
     #[test]
+    /// A diagonal cuts the supporting circle twice. Only the first-quadrant visit belongs
+    /// to the finite quarter-circle chart.
     fn retained_circle_line_contacts_fall_back_at_an_omitted_chart_point() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let arc = crate::CircularArc2::try_from_center(
@@ -10452,6 +11195,8 @@ mod tests {
     }
 
     #[test]
+    /// Compare varying-weight evaluation just above the retained power threshold with
+    /// homogeneous de Casteljau and require the power cache to stay empty.
     fn high_degree_bernstein_evaluation_matches_de_casteljau_with_varying_weights() {
         let degree = MAX_RETAINED_EVALUATION_POWER_DEGREE + 1;
         let curve = RationalBezier2::try_new(

@@ -17061,3 +17061,23 @@ fn cached_and_empty_region_measures_respect_work_refusal() {
         .unwrap();
     }
 }
+
+/// Reject a retained loop before canonicalizing its rational edges when
+/// work is already refused. Reuse the same inputs for a certified retry.
+#[test]
+fn retained_loop_canonicalization_preserves_refusal() {
+    let square = single_rational_quadratic_loop_region();
+    let fragments = square.boundary_loops()[0].fragments();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let build = || CurveRegionBoundaryLoop2::new(fragments.to_vec(), &policy);
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                build(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
+        assert_eq!(build().unwrap().signed_area(), Ok(Some(r!(4))));
+    }
+}

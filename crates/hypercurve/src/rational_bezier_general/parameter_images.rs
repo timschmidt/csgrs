@@ -190,6 +190,9 @@ pub(super) fn overlap_parameter_on_curve(
     mut unresolved: Option<UncertaintyReason>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierParameter2>>> {
+    if let Some(reason) = unresolved.filter(|reason| reason.is_resource_failure()) {
+        return Ok(Classification::Uncertain(reason));
+    }
     let has_conic_parameter_frame = target.degree() == 2
         || target
             .data
@@ -202,6 +205,9 @@ pub(super) fn overlap_parameter_on_curve(
         match target.implicit_quadratic_conic(policy) {
             Classification::Decided(Some(_)) => true,
             Classification::Decided(None) => false,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 unresolved = Some(reason);
                 false
@@ -229,8 +235,14 @@ pub(super) fn overlap_parameter_on_curve(
                             policy,
                         );
                     }
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(reason) => unresolved = Some(reason),
                 }
+            }
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(reason) => unresolved = Some(reason),
         }
@@ -240,6 +252,9 @@ pub(super) fn overlap_parameter_on_curve(
         let graph = match target.polynomial_graph(axis, policy)? {
             Classification::Decided(Some(graph)) => graph,
             Classification::Decided(None) => continue,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 unresolved = Some(reason);
                 continue;
@@ -262,6 +277,9 @@ pub(super) fn overlap_parameter_on_curve(
             policy,
         )? {
             Classification::Decided(candidate) => candidate,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 unresolved = Some(reason);
                 continue;
@@ -274,6 +292,9 @@ pub(super) fn overlap_parameter_on_curve(
         match source.point_at_classified(parameter, policy) {
             Classification::Decided(point) => {
                 return Ok(unique_point_incidence_parameter(target, &point, policy));
+            }
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(reason) => unresolved = Some(reason),
         }
@@ -291,6 +312,9 @@ pub(super) fn overlap_parameter_on_curve(
         )? {
             Classification::Decided(parameter) => {
                 return Ok(Classification::Decided(parameter));
+            }
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
             }
             Classification::Uncertain(reason) => unresolved = Some(reason),
         }
@@ -337,13 +361,14 @@ pub(super) fn overlap_parameter_through_injective_axis(
         Axis2::X => &target_basis.x_numerator,
         Axis2::Y => &target_basis.y_numerator,
     };
-    let Some(preimage_coefficients) = rational_map_preimage_polynomial(
-        &coordinate_image.polynomial_coefficients,
-        target_coordinate,
-        &target_basis.weight,
-    ) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
+    let (preimage_coefficients, _) = decided!(
+        rational_map_preimage_polynomial(
+            &coordinate_image.polynomial_coefficients,
+            target_coordinate,
+            &target_basis.weight,
+        ),
+        Ok
+    );
     let polynomial = match BezierParameterPolynomial::try_new_power_basis_with_policy(
         preimage_coefficients,
         policy,
@@ -392,26 +417,34 @@ pub(super) fn overlap_parameter_through_injective_axis(
     })
 }
 
-/// Form DⁿP(N/D) in ascending powers, where n is the degree of P. An empty image polynomial
-/// or an unrepresentable product size yields no polynomial. The caller retains the
-/// denominator guard.
+/// Form the ascending coefficients of both DⁿP(N/D) and Dⁿ. Graph
+/// containment uses both sides and root isolation uses the numerator.
+/// Keep the original denominator guard even after cancellation.
+/// Empty input has no degree. A refused row withholds both outputs.
 pub(super) fn rational_map_preimage_polynomial(
     image_polynomial: &[Real],
     numerator: &[Real],
     denominator: &[Real],
-) -> Option<Vec<Real>> {
-    let degree = image_polynomial.len().checked_sub(1)?;
-    let numerator_powers = power_polynomial_sequence(numerator, degree)?;
-    let denominator_powers = power_polynomial_sequence(denominator, degree)?;
+) -> Classification<(Vec<Real>, Vec<Real>)> {
+    let Some(degree) = image_polynomial.len().checked_sub(1) else {
+        return Classification::Uncertain(UncertaintyReason::Unsupported);
+    };
+    let numerator_powers = decided!(power_polynomial_sequence(numerator, degree));
+    let mut denominator_powers = decided!(power_polynomial_sequence(denominator, degree));
     let mut preimage = vec![Real::zero()];
     for (power, coefficient) in image_polynomial.iter().enumerate() {
-        let term = multiply_power_polynomials(
+        decided!(decided_after_work(()));
+        let term = decided!(quotient::product(
             &numerator_powers[power],
             &denominator_powers[degree - power],
-        )?;
+        ));
+        decided!(quotient::extend(&mut preimage, term.len()));
         add_scaled_power_polynomial(&mut preimage, &term, coefficient);
     }
-    Some(preimage)
+    let weight = denominator_powers
+        .pop()
+        .expect("the sequence includes the zeroth power");
+    decided_after_work((preimage, weight))
 }
 
 /// Homogeneous conic coordinates and a primary rational parameter map for one source curve in

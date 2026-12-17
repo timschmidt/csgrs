@@ -30,7 +30,7 @@ pub(super) fn product_buffer(lengths: &[(usize, usize)]) -> Classification<Vec<R
 
 /// Multiply without trimming. An empty derivative stays empty, while an
 /// explicit zero polynomial retains every source coefficient position.
-pub(super) fn product(a: &[Real], b: &[Real]) -> Classification<Vec<Real>> {
+pub(crate) fn product(a: &[Real], b: &[Real]) -> Classification<Vec<Real>> {
     let mut values = decided!(product_buffer(&[(a.len(), b.len())]));
     accumulate_power_product(&mut values, a, b, false);
     Classification::Decided(values)
@@ -38,7 +38,7 @@ pub(super) fn product(a: &[Real], b: &[Real]) -> Classification<Vec<Real>> {
 
 /// Form both products before combining corresponding powers for a dot
 /// product or determinant. Keep the order of scalar operations unchanged.
-pub(super) fn bilinear(
+pub(crate) fn bilinear(
     x: &[Real],
     y: &[Real],
     u: &[Real],
@@ -62,7 +62,7 @@ pub(super) fn bilinear(
 }
 
 /// Supply missing high-degree zeros before a coefficientwise operation.
-fn extend(values: &mut Vec<Real>, len: usize) -> Classification<()> {
+pub(crate) fn extend(values: &mut Vec<Real>, len: usize) -> Classification<()> {
     if len > values.len() {
         if values.try_reserve_exact(len - values.len()).is_err() {
             return Classification::Uncertain(StorageUnavailable);

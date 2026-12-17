@@ -762,6 +762,8 @@ fn boundary_area_moments<'a>(
 }
 
 impl From<BezierBoundaryLoop2> for CurveRegionBoundaryLoop2 {
+    /// Keep every native span on its full unit interval. The resulting
+    /// loop has no arrangement provenance or cached policy evidence.
     fn from(boundary_loop: BezierBoundaryLoop2) -> Self {
         Self {
             fragments: boundary_loop
@@ -783,6 +785,8 @@ impl From<BezierBoundaryLoop2> for CurveRegionBoundaryLoop2 {
 }
 
 impl BezierSubcurve2 {
+    /// Borrow the stored affine endpoints in traversal order without
+    /// projecting any interior homogeneous controls.
     pub(crate) fn endpoint_refs(&self) -> (&Point2, &Point2) {
         match self {
             Self::Quadratic(curve) => (curve.start(), curve.end()),
@@ -836,44 +840,45 @@ impl BezierSubcurve2 {
     }
 }
 
+/// Use strict inverse elevation and circle recognition while retaining the
+/// original chart. Keep the last proved representative on a geometric
+/// decline. A refused reduction blocks the entire fragment.
 fn canonicalize_exact_rational_subcurve(
     curve: BezierSubcurve2,
     policy: &CurveContext,
-) -> BezierSubcurve2 {
-    // Canonicalization may consume only a STRICT proof. APPROXIMATE_512 is a
-    // terminal predicate policy and must never become reusable construction
-    // provenance. Exact inverse elevation preserves the authored local
-    // parameter and lineage while preventing structural degree from inflating
-    // every downstream resultant.
+) -> Classification<BezierSubcurve2> {
+    use crate::policy::optional_coordinate_proof;
+    decided!(crate::policy::decided_after_work(()));
     let strict = policy.strict_counterpart();
-    let (curve, structurally_reduced) = match curve {
-        BezierSubcurve2::Rational(source) => {
-            match source.retained_minimal_degree_representative(&strict) {
-                Ok(Classification::Decided(Some(reduced))) => {
-                    (BezierSubcurve2::Rational(reduced), true)
-                }
-                Ok(Classification::Decided(None) | Classification::Uncertain(_)) | Err(_) => {
-                    (BezierSubcurve2::Rational(source), false)
-                }
-            }
-        }
-        curve => (curve, false),
-    };
-    match curve.canonical_rational_circle_quadratic(&strict) {
-        Ok(Classification::Decided(Some(quadratic))) => {
-            return BezierSubcurve2::RationalQuadratic(quadratic);
-        }
-        Ok(Classification::Decided(None) | Classification::Uncertain(_)) | Err(_) => {}
+    let mut curve = curve;
+    let mut structurally_reduced = false;
+    if let BezierSubcurve2::Rational(source) = &curve
+        && let Some(reduced) = decided!(optional_coordinate_proof(
+            source.retained_minimal_degree_representative(&strict)
+        ))
+        .flatten()
+    {
+        curve = BezierSubcurve2::Rational(reduced);
+        structurally_reduced = true;
+    }
+    if let Some(quadratic) = decided!(optional_coordinate_proof(
+        curve.canonical_rational_circle_quadratic(&strict)
+    ))
+    .flatten()
+    {
+        return Classification::Decided(BezierSubcurve2::RationalQuadratic(quadratic));
     }
     if structurally_reduced
         && let BezierSubcurve2::Rational(source) = &curve
         && source.degree() == 2
-        && let Ok(Classification::Decided(Some(quadratic))) =
+        && let Some(quadratic) = decided!(optional_coordinate_proof(
             source.materialized_quadratic_representative(&strict)
+        ))
+        .flatten()
     {
-        return BezierSubcurve2::RationalQuadratic(quadratic);
+        return Classification::Decided(BezierSubcurve2::RationalQuadratic(quadratic));
     }
-    curve
+    Classification::Decided(curve)
 }
 
 /// Retained exact fragments of every authored or generated path curve, in
@@ -950,29 +955,36 @@ pub(crate) fn path_retained_fragments(
             );
         }
     }
-    Ok(Classification::Decided(
-        fragments
-            .into_iter()
-            .map(|fragment| canonicalize_retained_rational_fragment(fragment, policy))
-            .collect(),
-    ))
+    Ok(canonicalize_retained_fragments(fragments, policy))
 }
 
-fn canonicalize_retained_rational_fragment(
-    fragment: BezierSplitFragment2,
+/// Canonicalize materialized rational pieces in traversal order. Preserve
+/// all cut bounds and indirect fragments. Withhold the list on refusal.
+fn canonicalize_retained_fragments(
+    fragments: Vec<BezierSplitFragment2>,
     policy: &CurveContext,
-) -> BezierSplitFragment2 {
-    let BezierSplitFragment2::Materialized { start, end, curve } = fragment else {
-        return fragment;
-    };
-    BezierSplitFragment2::Materialized {
-        start,
-        end,
-        curve: canonicalize_exact_rational_subcurve(curve, policy),
-    }
+) -> Classification<Vec<BezierSplitFragment2>> {
+    crate::policy::classify_with_work(|| {
+        let mut result = decided!(crate::storage::workspace(fragments.len()));
+        for fragment in fragments {
+            result.push(match fragment {
+                BezierSplitFragment2::Materialized { start, end, curve } => {
+                    BezierSplitFragment2::Materialized {
+                        start,
+                        end,
+                        curve: decided!(canonicalize_exact_rational_subcurve(curve, policy)),
+                    }
+                }
+                retained => retained,
+            });
+        }
+        Classification::Decided(result)
+    })
 }
 
 impl CurveRegionBoundaryLoop2 {
+    /// Require a closed connected path before retaining its spans. Carry
+    /// failure to certify any join or canonicalize any piece to the caller.
     pub(crate) fn from_path(
         path: &CurvePath2,
         policy: &CurveContext,
@@ -1061,10 +1073,8 @@ impl CurveRegionBoundaryLoop2 {
         fragments: Vec<BezierSplitFragment2>,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        let fragments = fragments
-            .into_iter()
-            .map(|fragment| canonicalize_retained_rational_fragment(fragment, policy))
-            .collect::<Vec<_>>();
+        let fragments =
+            crate::policy::require_projection(canonicalize_retained_fragments(fragments, policy))?;
         validate_retained_boundary_loop(&fragments, policy)?;
         Ok(Self {
             fragments,

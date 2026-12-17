@@ -1231,21 +1231,7 @@ pub(super) fn retained_corner_fragment_trim(
     } else {
         split.fragments()[1].clone()
     };
-    let BezierSplitFragment2::Materialized {
-        start,
-        end,
-        curve: BezierSubcurve2::Rational(curve),
-    } = selected
-    else {
-        return Ok(Some(selected));
-    };
-    Ok(Some(canonicalize_retained_corner_materialization(
-        BezierSplitFragment2::Materialized {
-            start,
-            end,
-            curve: BezierSubcurve2::Rational(curve),
-        },
-    )))
+    canonicalize_retained_corner_materialization(selected, operation).map(Some)
 }
 
 /// Publishes one cut in an existing circular cell cover. The parameter,
@@ -1313,25 +1299,28 @@ pub(super) fn retained_circular_cut_fragments(
 /// Try strict inverse degree elevation and exact quadratic recognition on
 /// a materialized rational piece, preserving its parameter bounds. Keep
 /// the last proved representation if a reduction cannot be certified.
-pub(super) fn canonicalize_retained_corner_materialization(
+/// Report work or storage refusal against the initiating corner operation.
+fn canonicalize_retained_corner_materialization(
     fragment: BezierSplitFragment2,
-) -> BezierSplitFragment2 {
+    operation: CurveOperation2,
+) -> ExactCurveResult<BezierSplitFragment2> {
     let BezierSplitFragment2::Materialized {
         start,
         end,
         curve: BezierSubcurve2::Rational(curve),
     } = fragment
     else {
-        return fragment;
+        return Ok(fragment);
     };
-    BezierSplitFragment2::Materialized {
-        start,
-        end,
-        curve: canonicalize_exact_rational_subcurve(
+    let curve = ExactCurveError::decided_for(
+        operation,
+        CurveFamily2::RationalBezier,
+        canonicalize_exact_rational_subcurve(
             BezierSubcurve2::Rational(curve),
             &CurveContext::STRICT,
         ),
-    }
+    )?;
+    Ok(BezierSplitFragment2::Materialized { start, end, curve })
 }
 
 /// Retains the single source interval between two cuts on one closed carrier.
@@ -1636,9 +1625,10 @@ pub(super) fn retained_corner_fragment_between_cuts(
                 ),
             ));
         }
-        return Ok(canonicalize_retained_corner_materialization(
+        return canonicalize_retained_corner_materialization(
             split.fragments()[selected_index].clone(),
-        ));
+            operation,
+        );
     }
 
     let reversed = fragment.source_is_reversed();

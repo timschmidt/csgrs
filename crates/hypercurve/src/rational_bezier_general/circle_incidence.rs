@@ -24,14 +24,13 @@ impl RationalBezier2 {
             radius_squared,
             tangent_contacts: None,
         });
-        let Some(residual) = substitute_implicit_conic(
-            &circle.implicit_coefficients(),
-            self.homogeneous_power_basis()?,
-        ) else {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::StorageUnavailable,
-            ));
-        };
+        let residual = decided!(
+            substitute_implicit_conic(
+                &circle.implicit_coefficients(),
+                self.homogeneous_power_basis()?,
+            ),
+            Ok
+        );
         for coefficient in residual {
             match is_zero(&coefficient, policy) {
                 Some(true) => {}
