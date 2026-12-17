@@ -8,24 +8,37 @@ use crate::bezier_offset::{
     BezierAlgebraicChordPairIntersections2, BezierAlgebraicChordRationalIntersections2,
 };
 use crate::curve_support::CurveSupport2;
+use crate::policy::{optional_coordinate_proof, optional_predicate, optional_specialization};
 use crate::{BezierSplitFragment2, BezierSubcurve2, CurveFamily2};
 
 #[cfg(test)]
 #[path = "curve_support_intersection/endpoint_admission_tests.rs"]
 mod endpoint_admission_tests;
 
+/// Accumulate incidences in span order before publishing an immutable intersection
+/// report. A resource failure discards the pending report.
 #[derive(Default)]
 struct Evidence {
+    /// Paired local parameters and their common images, including isolated singleton
+    /// intersections left by clipping.
     contacts: Vec<CurveIntersectionContact2>,
+    /// Shared intervals with traversal, endpoint ownership and cut transport.
     overlaps: Vec<CurveIntersectionOverlap2>,
+    /// Span pairs for which geometric discovery remains incomplete.
     blockers: Vec<CurveIntersectionPairBlocker2>,
+    /// Non-isolated parameter sets, including free axes of constant images.
     parameter_components: Vec<CurveIntersectionParameterComponent2>,
 }
 
+/// One retained support with its active domain and original parameter chart.
 pub(super) struct Span {
+    /// Geometry used for predicates, independent of the trim bounds.
     support: CurveSupport2,
+    /// Active support parameters. Materialized spans use the unit interval.
     range: CurveParameterRange2,
+    /// Map local visits back to the authored curve for seam and diagonal tests.
     pub(super) chart: CurveSpanRange2,
+    /// Whether the fragment traverses the support in reverse.
     reversed: bool,
     /// Point witnesses in the source range's endpoint order.
     endpoint_points: Option<[CurvePoint2; 2]>,
@@ -48,6 +61,8 @@ pub(super) fn decided<T>(
     }
 }
 
+/// Extract source spans in curve order. Preserve selected endpoint witnesses in
+/// support order and keep chart reversal separate from the active range.
 pub(super) fn spans(curve: &Curve2, policy: &CurveContext) -> ExactCurveResult<Vec<Span>> {
     Ok(curve
         .source_spans(policy, CurveOperation2::Intersection)?
@@ -73,6 +88,8 @@ pub(super) fn spans(curve: &Curve2, policy: &CurveContext) -> ExactCurveResult<V
         .collect())
 }
 
+/// Test finite parameter membership and report unresolved order against the queried
+/// family.
 fn contains(
     range: &CurveParameterRange2,
     parameter: &CurveParameter2,
@@ -86,13 +103,20 @@ fn contains(
     )
 }
 
+/// One ordered pair of active spans sharing a predicate context.
 struct Pair<'a> {
+    /// First operand, whose traversal orders published overlaps.
     first: &'a Span,
+    /// Second operand, whose chart supplies the paired local parameters.
     second: &'a Span,
+    /// Source span indices in operand order, including equal indices for self queries.
     indices: [usize; 2],
+    /// Policy used for discovery, clipping and replay of this pair.
     policy: &'a CurveContext,
 }
 
+/// Negate an ordered tangent determinant sign when exchanging operands or reversing
+/// one traversal. Zero is invariant.
 fn reverse_sign(sign: hyperreal::RealSign) -> hyperreal::RealSign {
     match sign {
         hyperreal::RealSign::Positive => hyperreal::RealSign::Negative,
@@ -102,6 +126,8 @@ fn reverse_sign(sign: hyperreal::RealSign) -> hyperreal::RealSign {
 }
 
 impl Pair<'_> {
+    /// Order both ranges along the first traversal and reverse endpoint flags with the
+    /// ranges. Flip the relative orientation when exactly one span is reversed.
     fn overlap(
         &self,
         [mut first_range, mut second_range]: [CurveParameterRange2; 2],
@@ -144,6 +170,8 @@ impl Pair<'_> {
         })
     }
 
+    /// Intersect restricted algebraic chords on their local domains. Retain the exact
+    /// chord parameters and both charts for overlap transport.
     fn chords(
         &self,
         first: &crate::BezierAlgebraicChord2,
@@ -203,6 +231,9 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Clip chord and rational contacts to the active ranges, accounting for operand
+    /// order. Recover singleton contacts and constant-image fibers when possible and
+    /// report unresolved shared components.
     fn chord_rational(
         &self,
         chord: &crate::BezierAlgebraicChord2,
@@ -227,10 +258,13 @@ impl Pair<'_> {
                 overlaps,
             } => (contacts, overlaps),
             BezierAlgebraicChordRationalIntersections2::DegenerateProjection => {
-                if let Classification::Decided(Some(point)) =
-                    BezierSubcurve2::Rational(source.clone())
-                        .point_image(&self.policy.strict_counterpart())
-                {
+                let image = BezierSubcurve2::Rational(source.clone())
+                    .point_image(&self.policy.strict_counterpart());
+                if let Some(point) = ExactCurveError::decided_for(
+                    CurveOperation2::Intersection,
+                    family,
+                    optional_specialization(image),
+                )? {
                     let point = CurvePoint2::from(point);
                     if decided(chord.contains_point(&point, self.policy), family)? {
                         let parameter = chord
@@ -347,6 +381,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Attach both local charts to an incident point and adjust the determinant sign
+    /// for traversal parity. Preserve the separate transversality proof.
     fn contact(
         &self,
         first: CurveParameter2,
@@ -379,6 +415,8 @@ impl Pair<'_> {
         }
     }
 
+    /// Merge evidence for a repeated visit pair, keeping a known sign and either proof
+    /// of transversality. A failed identity comparison blocks insertion.
     fn append_contact(
         &self,
         result: &mut Evidence,
@@ -405,6 +443,9 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Reuse an equal endpoint witness only inside a common injective unit chart.
+    /// Otherwise test the active domain directly. Replace the admitted parameter when
+    /// a witness identifies the original cut.
     fn admit_parameter(
         &self,
         span: &Span,
@@ -466,6 +507,8 @@ impl Pair<'_> {
         )
     }
 
+    /// Require both visits to lie in their active domains before merging the contact
+    /// into this report.
     fn admit_contact(
         &self,
         result: &mut Evidence,
@@ -485,6 +528,9 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Recover retained circle endpoints and affine line parameters before clipping.
+    /// Reuse the point witness when available and correct tangent order for a circle
+    /// in the second operand.
     fn circle_contact(
         &self,
         circle: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -506,32 +552,22 @@ impl Pair<'_> {
         for at_start in [true, false] {
             let endpoint =
                 CurveParameter2::from_algebraic_cusp(circle.endpoint_parameter(at_start).clone());
-            if self
-                .policy
-                .bounded_exact_predicate_pass(|| {
-                    circle_parameter.cmp_by_refinement(&endpoint, self.policy)
-                })
-                .map_err(|cause| {
-                    ExactCurveError::invalid(
-                        CurveOperation2::Intersection,
-                        crate::CurveFamily2::CircularArc,
-                        cause,
-                    )
-                })?
-                != Classification::Decided(std::cmp::Ordering::Equal)
+            let comparison = self.policy.bounded_exact_predicate_pass(|| {
+                circle_parameter.cmp_by_refinement(&endpoint, self.policy)
+            });
+            if decided(
+                comparison.map(optional_predicate),
+                CurveFamily2::CircularArc,
+            )? != Some(std::cmp::Ordering::Equal)
             {
                 continue;
             }
-            if let Classification::Decided(Some(retained)) = circle
-                .endpoint_point_evidence(at_start, self.policy)
-                .map_err(|cause| {
-                    ExactCurveError::invalid(
-                        CurveOperation2::Intersection,
-                        crate::CurveFamily2::CircularArc,
-                        cause,
-                    )
-                })?
-            {
+            if let Some(retained) = decided(
+                circle
+                    .endpoint_point_evidence(at_start, self.policy)
+                    .map(optional_specialization),
+                CurveFamily2::CircularArc,
+            )? {
                 circle_parameter = endpoint;
                 point = Some(retained);
                 reused_endpoint = true;
@@ -577,7 +613,9 @@ impl Pair<'_> {
                     })?;
                 match parameter {
                     Classification::Decided(parameter) => other_parameter = parameter,
-                    Classification::Uncertain(reason) if chord_parameter.is_some() => {
+                    Classification::Uncertain(reason)
+                        if chord_parameter.is_some() || reason.is_resource_failure() =>
+                    {
                         return Err(ExactCurveError::blocked(
                             CurveOperation2::Intersection,
                             other.support.family(),
@@ -636,6 +674,8 @@ impl Pair<'_> {
         )
     }
 
+    /// Clip a circle correspondence to both active domains. Keep a singleton as a
+    /// point contact when no positive-length interval survives.
     fn circle_overlap(
         &self,
         circle: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -691,6 +731,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Dispatch two selected circular supports, replaying ordinary and endpoint
+    /// contacts or clipping their shared angular interval.
     fn circles(
         &self,
         first: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -751,6 +793,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Use a certified chord endpoint when available. Otherwise intersect the full
+    /// selected semicircle with the chord and admit each retained visit.
     fn circle_chord(
         &self,
         circle: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -758,19 +802,16 @@ impl Pair<'_> {
         circle_first: bool,
         result: &mut Evidence,
     ) -> ExactCurveResult<()> {
-        let intersections = match circle
-            .certified_chord_endpoint_contact(chord, self.policy)
-            .map_err(|cause| {
-                ExactCurveError::invalid(
-                    CurveOperation2::Intersection,
-                    crate::CurveFamily2::CircularArc,
-                    cause,
-                )
-            })? {
-            Classification::Decided(Some(contact)) => vec![contact],
-            Classification::Decided(None) | Classification::Uncertain(_) => decided(
+        let intersections = match decided(
+            circle
+                .certified_chord_endpoint_contact(chord, self.policy)
+                .map(optional_specialization),
+            CurveFamily2::CircularArc,
+        )? {
+            Some(contact) => vec![contact],
+            None => decided(
                 circle.semicircle().chord_intersections(chord, self.policy),
-                crate::CurveFamily2::CircularArc,
+                CurveFamily2::CircularArc,
             )?,
         };
         for contact in intersections {
@@ -787,6 +828,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Transfer contacts selected in the source fiber to the common circle admission
+    /// path without changing operand order.
     fn circle_selected_contacts(
         &self,
         circle: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -808,19 +851,23 @@ impl Pair<'_> {
         Ok(())
     }
 
-    fn unit_domain_covers(&self, span: &Span) -> bool {
-        self.policy.bounded_exact_predicate_pass(|| {
-            matches!(
-                crate::bezier_split::CurveParameterDomain2::new(
-                    &CurveParameterRange2::unit(),
-                    None
-                )
-                .contains_finite_range(&span.range, self.policy),
-                Ok(Classification::Decided(true))
-            )
-        })
+    /// Try a bounded exact proof that the active range lies in the unit chart. A
+    /// geometric decline selects finite-domain replay. A resource refusal propagates.
+    fn unit_domain_covers(&self, span: &Span) -> ExactCurveResult<bool> {
+        let proof = self.policy.bounded_exact_predicate_pass(|| {
+            crate::bezier_split::CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
+                .contains_finite_range(&span.range, self.policy)
+        });
+        Ok(ExactCurveError::decided_for(
+            CurveOperation2::Intersection,
+            span.support.family(),
+            optional_coordinate_proof(proof),
+        )? == Some(true))
     }
 
+    /// Reduce affine lines to retained chords. For other rational images replay mapped
+    /// or selected circle contacts and overlaps, recording a blocker on degenerate
+    /// projection.
     fn circle_rational(
         &self,
         circle: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -897,6 +944,9 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Try an exact rational image of a regular parallel in its existing chart. If
+    /// that proof is inconclusive, replay native selected or mapped circle evidence.
+    /// Do not publish a partial shortcut.
     fn circle_parallel(
         &self,
         circle: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -912,20 +962,17 @@ impl Pair<'_> {
         };
         // The rational component is optional. Keep its attempt separate so a
         // failed projection cannot erase the native selected-circle replay.
-        if let Classification::Decided(Some(component)) = self
-            .policy
-            .bounded_exact_predicate_pass(|| {
-                parallel
-                    .exact_rational_parallel_component_on_regular_range(&span.range, self.policy)
-            })
-            .map_err(|cause| {
-                ExactCurveError::invalid(
-                    CurveOperation2::Intersection,
-                    span.support.family(),
-                    cause,
-                )
-            })?
-        {
+        if let Some(component) = decided(
+            self.policy
+                .bounded_exact_predicate_pass(|| {
+                    parallel.exact_rational_parallel_component_on_regular_range(
+                        &span.range,
+                        self.policy,
+                    )
+                })
+                .map(optional_specialization),
+            span.support.family(),
+        )? {
             // This image has the same parameters on the certified regular
             // range. Publish against that support without changing the chart,
             // so affine chord contacts use the common source-parameter map.
@@ -939,23 +986,21 @@ impl Pair<'_> {
                 endpoint_points: span.endpoint_points.clone(),
             };
             let mut candidate = Evidence::default();
-            match (Pair {
+            let replay = (Pair {
                 first: if circle_first { self.first } else { &image },
                 second: if circle_first { &image } else { self.second },
                 indices: self.indices,
                 policy: self.policy,
             })
-            .circle_rational(circle, component.curve(), circle_first, &mut candidate)
+            .circle_rational(circle, component.curve(), circle_first, &mut candidate);
+            if crate::error::optional_exact_proof(replay)?.is_some()
+                && candidate.blockers.is_empty()
             {
-                Ok(()) if candidate.blockers.is_empty() => {
-                    for contact in candidate.contacts {
-                        self.append_contact(result, contact)?;
-                    }
-                    result.overlaps.extend(candidate.overlaps);
-                    return Ok(());
+                for contact in candidate.contacts {
+                    self.append_contact(result, contact)?;
                 }
-                Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
-                _ => {}
+                result.overlaps.extend(candidate.overlaps);
+                return Ok(());
             }
         }
         let intersections =
@@ -1037,6 +1082,9 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Use unit-chart dispatch only for covered, pole-free ranges. Route constant
+    /// images through the zero-distance parallel kernel to preserve entire parameter
+    /// fibers.
     fn rational(
         &self,
         first: &RationalBezier2,
@@ -1045,21 +1093,30 @@ impl Pair<'_> {
     ) -> ExactCurveResult<()> {
         let unit = CurveParameterRange2::unit();
         let unit_domain = crate::bezier_split::CurveParameterDomain2::new(&unit, None);
-        let unit_covers_pair = [self.first, self.second].into_iter().all(|span| {
-            matches!(
-                unit_domain.contains_finite_range(&span.range, &self.policy.strict_counterpart()),
-                Ok(Classification::Decided(true))
-            )
-        }) && [first, second].into_iter().all(|source| {
-            matches!(
-                source.denominator_sign(&crate::CurveParameterRange2::unit()),
-                Classification::Decided(
-                    hyperreal::RealSign::Positive | hyperreal::RealSign::Negative
-                )
-            )
-        });
-        if !unit_covers_pair {
-            return self.finite_rational(first, second, false, result);
+        for span in [self.first, self.second] {
+            let proof =
+                unit_domain.contains_finite_range(&span.range, &self.policy.strict_counterpart());
+            if ExactCurveError::decided_for(
+                CurveOperation2::Intersection,
+                span.support.family(),
+                optional_coordinate_proof(proof),
+            )? != Some(true)
+            {
+                return self.finite_rational(first, second, false, result);
+            }
+        }
+        for (source, span) in [(first, self.first), (second, self.second)] {
+            let sign = optional_predicate(source.denominator_sign(&unit));
+            if !matches!(
+                ExactCurveError::decided_for(
+                    CurveOperation2::Intersection,
+                    span.support.family(),
+                    sign
+                )?,
+                Some(hyperreal::RealSign::Positive | hyperreal::RealSign::Negative)
+            ) {
+                return self.finite_rational(first, second, false, result);
+            }
         }
         if self.rational_unit_circles(first, second, result)? {
             return Ok(());
@@ -1068,12 +1125,17 @@ impl Pair<'_> {
         // than one isolated root. Reuse the zero-distance kernel's complete
         // point-component replay and the common finite-domain publication.
         let strict = self.policy.strict_counterpart();
-        if [first, second].into_iter().any(|curve| {
-            matches!(
-                BezierSubcurve2::Rational(curve.clone()).point_image(&strict),
-                Classification::Decided(Some(_))
-            )
-        }) {
+        for (curve, span) in [(first, self.first), (second, self.second)] {
+            let image = BezierSubcurve2::Rational(curve.clone()).point_image(&strict);
+            if ExactCurveError::decided_for(
+                CurveOperation2::Intersection,
+                span.support.family(),
+                optional_specialization(image),
+            )?
+            .is_none()
+            {
+                continue;
+            }
             let parallel = first.parallel_left(Real::zero()).map_err(|cause| {
                 ExactCurveError::invalid(
                     CurveOperation2::Intersection,
@@ -1087,28 +1149,37 @@ impl Pair<'_> {
         self.rational_context(&context, result)
     }
 
+    /// Use isolated symmetric self-contacts on covered unit charts. Fall back to
+    /// finite-domain solving for unresolved geometry and shared components.
     fn rational_self(
         &self,
         source: &RationalBezier2,
         result: &mut Evidence,
     ) -> ExactCurveResult<()> {
         let unit = CurveParameterRange2::unit();
-        if matches!(
-            crate::bezier_split::CurveParameterDomain2::new(&unit, None)
-                .contains_finite_range(&self.first.range, &self.policy.strict_counterpart()),
-            Ok(Classification::Decided(true))
-        ) {
+        let family = self.first.support.family();
+        let contains = crate::bezier_split::CurveParameterDomain2::new(&unit, None)
+            .contains_finite_range(&self.first.range, &self.policy.strict_counterpart());
+        if ExactCurveError::decided_for(
+            CurveOperation2::Intersection,
+            family,
+            optional_coordinate_proof(contains),
+        )? == Some(true)
+        {
             // Keep the symmetric unit-chart projection as a cheap authority
             // for isolated self-contacts. Degenerate or shared components
             // fall through to the same finite kernel as ordinary pairs.
-            if let Ok(Classification::Decided(evidence)) =
-                source.self_intersection_contacts_classified(self.policy)
-                && matches!(
-                    evidence,
-                    RationalBezierIntersectionContacts2::NoIntersection
-                        | RationalBezierIntersectionContacts2::Contacts(_)
-                )
-            {
+            if let Some(evidence) = ExactCurveError::decided_for(
+                CurveOperation2::Intersection,
+                family,
+                optional_coordinate_proof(
+                    source.self_intersection_contacts_classified(self.policy),
+                ),
+            )? && matches!(
+                evidence,
+                RationalBezierIntersectionContacts2::NoIntersection
+                    | RationalBezierIntersectionContacts2::Contacts(_)
+            ) {
                 for contact in evidence.isolated_contacts() {
                     self.admit_contact(
                         result,
@@ -1127,6 +1198,9 @@ impl Pair<'_> {
         self.finite_rational(source, source, true, result)
     }
 
+    /// Try angular incidence only for retained circles with quadratic frames. Admit
+    /// the native contacts and overlaps on the active ranges and preserve resource
+    /// failures.
     fn rational_unit_circles(
         &self,
         first: &RationalBezier2,
@@ -1137,14 +1211,18 @@ impl Pair<'_> {
         // parameterization is injective. Exact quadratic charts (including
         // degree elevations) can reuse native angular incidence. The caller
         // has already proved that the unit charts cover the active ranges.
-        if ![first, second].into_iter().all(|curve| {
-            curve.retained_circular_conic().is_some()
-                && matches!(
-                    curve.quadratic_homogeneous_controls(self.policy),
-                    Ok(Classification::Decided(Some(_)))
-                )
-        }) {
-            return Ok(false);
+        for (curve, span) in [(first, self.first), (second, self.second)] {
+            if curve.retained_circular_conic().is_none()
+                || ExactCurveError::decided_for(
+                    CurveOperation2::Intersection,
+                    span.support.family(),
+                    optional_coordinate_proof(curve.quadratic_homogeneous_controls(self.policy)),
+                )?
+                .flatten()
+                .is_none()
+            {
+                return Ok(false);
+            }
         }
         let first_curve = Curve2::from(first.clone());
         let second_curve = Curve2::from(second.clone());
@@ -1178,10 +1256,8 @@ impl Pair<'_> {
                 1,
             ),
         };
-        let evidence = match evidence {
-            Ok(evidence) => evidence,
-            Err(ExactCurveError::Blocked(_)) => return Ok(false),
-            Err(error) => return Err(error),
+        let Some(evidence) = crate::error::optional_exact_proof(evidence)? else {
+            return Ok(false);
         };
         for contact in evidence.contacts() {
             self.admit_contact(
@@ -1201,6 +1277,9 @@ impl Pair<'_> {
         Ok(true)
     }
 
+    /// Replay prepared rational evidence. Use the finite solver for unresolved
+    /// components, possible additional branch visits or contacts that lack the field
+    /// relations needed by a trim.
     fn rational_context(
         &self,
         context: &RationalBezierIntersectionContext,
@@ -1270,7 +1349,11 @@ impl Pair<'_> {
                     endpoint_inclusion: [overlap.includes_start(), overlap.includes_end()],
                     parameter_correspondence: CurveOverlapCorrespondence2::Rational {
                         source: RationalCurveOverlap2::new(
-                            context.overlap_parameter_correspondence(overlap),
+                            ExactCurveError::decided_for(
+                                CurveOperation2::Intersection,
+                                self.first.support.family(),
+                                context.overlap_parameter_correspondence(overlap),
+                            )?,
                             overlap,
                         ),
                         swapped: false,
@@ -1282,6 +1365,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Restrict a rational overlap to the active pair. Check endpoint contacts if the
+    /// intersection has no retained interval.
     fn rational_overlap(
         &self,
         first: &RationalBezier2,
@@ -1306,6 +1391,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Exclude a cut equal to either open endpoint of the first oriented range. The
+    /// caller checks ordinary range membership.
     fn overlap_includes(
         &self,
         range: &CurveParameterRange2,
@@ -1325,6 +1412,9 @@ impl Pair<'_> {
         Ok(true)
     }
 
+    /// Map candidate endpoints from both charts and admit only paired values inside
+    /// the other trim with valid inclusion. Evaluate the first curve to retain the
+    /// point.
     fn overlap_endpoint_contacts(
         &self,
         first: &RationalBezier2,
@@ -1401,6 +1491,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Record a point-image component as the product of fixed visits and free ranges.
+    /// Verify the original rational denominator before accepting a whole free axis.
     fn point_image_component(
         &self,
         parameters: [Option<CurveParameter2>; 2],
@@ -1485,6 +1577,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Recover the first analytic image at a retained parameter, using a zero-distance
+    /// parallel for a Bézier chart. Other support families block this route.
     fn analytic_contact_point(&self, parameter: &CurveParameter2) -> ExactCurveResult<CurvePoint2> {
         match &self.first.support {
             CurveSupport2::Parallel(parallel) => decided(
@@ -1519,6 +1613,8 @@ impl Pair<'_> {
         }
     }
 
+    /// Clip the paired analytic ranges and transport endpoint ownership in kernel
+    /// order. On a singleton, replay both directions to retain the shared point.
     fn analytic_overlap(
         &self,
         overlap: &crate::RationalBezierIntersectionOverlap2,
@@ -1602,6 +1698,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Attach every analytic correspondence carrying this overlap. Report whether any
+    /// matched, even if clipping removed its interval.
     fn analytic_component_overlaps(
         &self,
         overlap: &crate::RationalBezierIntersectionOverlap2,
@@ -1628,6 +1726,8 @@ impl Pair<'_> {
         Ok(retained)
     }
 
+    /// Construct a rational map for a raw analytic overlap and clip in operand order.
+    /// A refused map cannot enter the result.
     fn analytic_rational_overlap(
         &self,
         overlap: &crate::RationalBezierIntersectionOverlap2,
@@ -1636,26 +1736,27 @@ impl Pair<'_> {
         swapped: bool,
         result: &mut Evidence,
     ) -> ExactCurveResult<()> {
-        let source = RationalCurveOverlap2::new(
+        let map = ExactCurveError::decided_for(
+            CurveOperation2::Intersection,
+            self.first.support.family(),
             RationalBezierOverlapParameterCorrespondence2::for_overlap(
                 first,
                 second,
                 overlap,
                 self.policy,
             ),
-            overlap,
-        );
+        )?;
+        let source = RationalCurveOverlap2::new(map, overlap);
         self.analytic_overlap(
             overlap,
-            CurveOverlapCorrespondence2::Rational {
-                source: source.clone(),
-                swapped,
-            },
+            CurveOverlapCorrespondence2::Rational { source, swapped },
             swapped,
             result,
         )
     }
 
+    /// Try complete unit evidence for a parallel and a rational chart. Otherwise solve
+    /// on the active ranges using a zero-distance parallel for the rational operand.
     fn parallel_rational(
         &self,
         parallel: &crate::BezierParallel2,
@@ -1674,15 +1775,14 @@ impl Pair<'_> {
         // both retained ranges remain valid. Only complete native evidence
         // may replace the finite-domain authority.
         let evidence =
-            if self.unit_domain_covers(self.first) && self.unit_domain_covers(self.second) {
-                match parallel
-                    .intersections_on_regular_range(rational, &span.range, self.policy)
-                    .map_err(|cause| {
-                        ExactCurveError::invalid(CurveOperation2::Intersection, family, cause)
-                    })? {
-                    Classification::Decided(evidence) if evidence.is_complete() => Some(evidence),
-                    Classification::Decided(_) | Classification::Uncertain(_) => None,
-                }
+            if self.unit_domain_covers(self.first)? && self.unit_domain_covers(self.second)? {
+                decided(
+                    parallel
+                        .intersections_on_regular_range(rational, &span.range, self.policy)
+                        .map(optional_predicate),
+                    family,
+                )?
+                .filter(|evidence| evidence.is_complete())
             } else {
                 None
             };
@@ -1804,6 +1904,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Admit finite pair contacts and point components, constructing the point only
+    /// for retained visits. Record unresolved residual candidates separately.
     fn pair_contacts(
         &self,
         evidence: &crate::BezierParallelPairIntersectionSet2,
@@ -1849,6 +1951,9 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Solve rational pairs or off-diagonal self-incidence directly on retained
+    /// ranges. Build a zero-distance point evaluator lazily and preserve all overlap
+    /// correspondences.
     fn finite_rational(
         &self,
         first: &RationalBezier2,
@@ -1894,34 +1999,37 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Use complete unit evidence when both parallel ranges permit it. Otherwise solve
+    /// directly on their finite domains.
     fn parallels(
         &self,
         first: &crate::BezierParallel2,
         second: &crate::BezierParallel2,
         result: &mut Evidence,
     ) -> ExactCurveResult<()> {
-        if !self.unit_domain_covers(self.first) || !self.unit_domain_covers(self.second) {
+        if !self.unit_domain_covers(self.first)? || !self.unit_domain_covers(self.second)? {
             return self.finite_parallels(first, second, result);
         }
         let family = self.first.support.family();
-        let evidence = match first
-            .parallel_intersections_on_regular_ranges(
-                second,
-                &self.first.range,
-                &self.second.range,
-                self.policy,
-            )
-            .map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::Intersection, family, cause)
-            })? {
-            Classification::Decided(evidence) if evidence.is_complete() => evidence,
-            Classification::Decided(_) | Classification::Uncertain(_) => {
-                return self.finite_parallels(first, second, result);
-            }
+        let evidence = decided(
+            first
+                .parallel_intersections_on_regular_ranges(
+                    second,
+                    &self.first.range,
+                    &self.second.range,
+                    self.policy,
+                )
+                .map(optional_predicate),
+            family,
+        )?;
+        let Some(evidence) = evidence.filter(|evidence| evidence.is_complete()) else {
+            return self.finite_parallels(first, second, result);
         };
         self.parallel_evidence(first, second, &evidence, result)
     }
 
+    /// Obtain finite parallel contacts and component maps in the original charts, then
+    /// publish them through the common parallel admission path.
     fn finite_parallels(
         &self,
         first: &crate::BezierParallel2,
@@ -2006,6 +2114,8 @@ impl Pair<'_> {
         self.parallel_evidence(source, source, &evidence, result)
     }
 
+    /// Replay parallel pair evidence and all matching component maps. Raw overlaps use
+    /// rational images or certified unchanged source charts.
     fn parallel_evidence(
         &self,
         first: &crate::BezierParallel2,
@@ -2080,6 +2190,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Use an exact rational image when the parallel admits one. Otherwise retain the
+    /// native chord contacts and mark unresolved components or projections.
     fn chord_parallel(
         &self,
         chord: &crate::BezierAlgebraicChord2,
@@ -2092,16 +2204,12 @@ impl Pair<'_> {
         let strict = self.policy.strict_counterpart();
         // A branch-local rational image uses exactly the original parameter
         // chart and gives finite overlaps the existing chord correspondence.
-        if let Classification::Decided(Some(image)) = parallel
-            .exact_rational_parallel_component_on_regular_range(&span.range, &strict)
-            .map_err(|cause| {
-                ExactCurveError::invalid(
-                    CurveOperation2::Intersection,
-                    span.support.family(),
-                    cause,
-                )
-            })?
-        {
+        if let Some(image) = decided(
+            parallel
+                .exact_rational_parallel_component_on_regular_range(&span.range, &strict)
+                .map(optional_specialization),
+            span.support.family(),
+        )? {
             return self.chord_rational(chord, image.curve(), chord_first, result);
         }
         match decided(
@@ -2145,6 +2253,8 @@ impl Pair<'_> {
         Ok(())
     }
 
+    /// Record the unresolved geometric condition against the original ordered span
+    /// indices.
     fn blocker(&self, result: &mut Evidence, kind: CurveIntersectionPairBlockerKind2) {
         result.blockers.push(CurveIntersectionPairBlocker2 {
             first_span_index: self.indices[0],
@@ -2163,6 +2273,89 @@ fn self_span_pair_count(count: usize, family: CurveFamily2) -> ExactCurveResult<
         [count, count.div_ceil(2)]
     };
     checked_span_pair_count(factors, [family; 2])
+}
+
+/// A lineage shortcut must not append a span while work is refused.
+/// A fresh attempt retains the opposite traversal on the second chart.
+#[test]
+fn prepared_lineage_refuses_work_before_retaining_a_map() {
+    let a = crate::test_support::weighted_cubic();
+    let b = a.reversed();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let first = spans(&Curve2::from(a.clone()), &policy)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let second = spans(&Curve2::from(b.clone()), &policy)
+            .unwrap()
+            .pop()
+            .unwrap();
+        let pair = Pair {
+            first: &first,
+            second: &second,
+            indices: [0, 0],
+            policy: &policy,
+        };
+        let prepared = PreparedRationalPair::RetainedLineageOverlap {
+            first_range: ParamRange::new(r!(0), r!(1)),
+            second_range: ParamRange::new(r!(1), r!(0)),
+            orientation: CurveOverlapOrientation2::Reversed,
+        };
+        let mut evidence = Evidence::default();
+        crate::test_support::after_denial(|| {
+            assert!(matches!(pair.evidence(Some(&prepared), &mut evidence),
+                Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted));
+        });
+        assert!(evidence.overlaps.is_empty());
+        pair.evidence(Some(&prepared), &mut evidence).unwrap();
+        let [overlap] = evidence.overlaps.as_slice() else {
+            panic!("one retained overlap")
+        };
+        assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Reversed);
+        assert_eq!(
+            overlap.second_range().scalar_endpoints(),
+            Some((&r!(1), &r!(0)))
+        );
+    }
+}
+
+/// Only geometric uncertainty may survive as an incomplete span pair.
+/// A storage or work failure aborts evidence publication.
+#[test]
+fn prepared_pair_refuses_resource_blockers_before_publication() {
+    let policy = CurveContext::STRICT;
+    let curve = Curve2::from(crate::test_support::weighted_cubic());
+    let span = spans(&curve, &policy).unwrap().pop().unwrap();
+    let pair = Pair {
+        first: &span,
+        second: &span,
+        indices: [0, 0],
+        policy: &policy,
+    };
+    let mut evidence = Evidence::default();
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        assert!(
+            matches!(pair.evidence(Some(&PreparedRationalPair::Blocked(reason)), &mut evidence),
+            Err(ExactCurveError::Blocked(b)) if b.reason() == reason
+                && b.family()==Some(span.support.family()) && b.counterpart_family()==b.family())
+        );
+        assert!(evidence.blockers.is_empty());
+    }
+    pair.evidence(
+        Some(&PreparedRationalPair::Blocked(UncertaintyReason::Ordering)),
+        &mut evidence,
+    )
+    .unwrap();
+    let [blocker] = evidence.blockers.as_slice() else {
+        panic!("one geometric blocker")
+    };
+    assert_eq!(
+        blocker.kind(),
+        &CurveIntersectionPairBlockerKind2::Uncertain(UncertaintyReason::Ordering)
+    );
 }
 
 /// The triangular result can fit even when the undivided product wraps.
@@ -2245,6 +2438,9 @@ pub(super) fn self_intersections(
     Ok(result.publish(count))
 }
 
+/// Find distinct visits within one span, retaining only one ordering of symmetric
+/// pairs. Skip intrinsically injective supports and keep geometric blockers separate
+/// from resource failures.
 fn span_self_intersections(
     span: &Span,
     index: usize,
@@ -2338,8 +2534,9 @@ fn span_self_intersections(
 }
 
 impl Pair<'_> {
-    /// Publishes one span pair's evidence, recording certification failures
-    /// as pair blockers.
+    /// Dispatch prepared or native support evidence for one pair. Record
+    /// geometric uncertainty by span indices. Refuse the whole operation
+    /// on invalid inputs, denied work or storage failure.
     fn evidence(
         &self,
         prepared: Option<&PreparedRationalPair>,
@@ -2383,13 +2580,12 @@ impl Pair<'_> {
                 )?);
                 Ok(())
             }
-            Some(PreparedRationalPair::Blocked(reason)) => {
-                pair.blocker(
-                    result,
-                    CurveIntersectionPairBlockerKind2::Uncertain(*reason),
-                );
-                Ok(())
-            }
+            Some(PreparedRationalPair::Blocked(reason)) => Err(ExactCurveError::blocked_pair(
+                CurveOperation2::Intersection,
+                self.first.support.family(),
+                self.second.support.family(),
+                *reason,
+            )),
             None => match (&pair.first.support, &pair.second.support) {
                 (CurveSupport2::Polynomial(_), _) | (_, CurveSupport2::Polynomial(_)) => {
                     Err(ExactCurveError::blocked(
@@ -2462,6 +2658,9 @@ impl Pair<'_> {
     }
 }
 
+/// Evaluate the Cartesian span pairs in operand order using matching prepared entries
+/// when present. Polynomial branches require their dedicated dispatch. Return errors
+/// before publishing partial evidence.
 pub(super) fn intersect(
     first: &Curve2,
     second: &Curve2,
@@ -2506,6 +2705,8 @@ pub(super) fn intersect(
 }
 
 impl Evidence {
+    /// Freeze the collected evidence with the checked pair count. Omit the optional
+    /// component array when no parameter component was found.
     fn publish(self, span_pair_count: usize) -> CurveIntersectionResult2 {
         CurveIntersectionResult2 {
             data: Arc::new(CurveIntersectionResultData {
@@ -2653,6 +2854,8 @@ mod circle_dispatch_tests {
         result.value
     }
 
+    /// Reject the stationary selected normal as a boundary case and admit the regular
+    /// parameter under both policies.
     #[test]
     fn selected_circle_normal_requires_a_regular_selected_source_point() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2683,6 +2886,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Replay crossing, tangent and separated semicircles in both orders, tracking
+    /// determinant sign changes on reversal.
     #[test]
     fn selected_circle_pairs_replay_crossings_tangencies_and_disjointness() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2725,6 +2930,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Retain both shared endpoints of complementary halves with zero tangent
+    /// determinants and no common span.
     #[test]
     fn complementary_circle_halves_keep_both_endpoint_contacts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2776,6 +2983,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Keep the original affine line chart at heights zero and one half, checking
+    /// exterior roots and crossing signs, and exclude the line at height two.
     #[test]
     fn selected_circle_affine_domains_keep_exterior_and_algebraic_parameters() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2911,6 +3120,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Clip at `3/2 − √3/4` represented independently as a radical and an isolated
+    /// root. Require the same transverse endpoint.
     #[test]
     fn selected_circle_affine_clipping_replays_exact_boundary_identity() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2980,6 +3191,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Intersect displaced horizontal lines on interior and exterior source intervals,
+    /// preserving the original parameter for either offset sign.
     #[test]
     fn selected_circle_affine_parallel_domains_preserve_source_parameters() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3040,6 +3253,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Recover a single certified fillet tangency against the extended line and its
+    /// analytic image in both operand orders.
     #[test]
     fn selected_fillet_tangency_replays_an_exterior_affine_source_chart() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3132,6 +3347,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Replay one selected-circle contact with rational and retained chord carriers,
+    /// distinguishing tangent from transverse visits.
     #[test]
     fn selected_circle_intersects_rational_curves_and_retained_chords() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3241,6 +3458,8 @@ mod circle_dispatch_tests {
         .into()
     }
 
+    /// Clip major and minor quadratic circle charts and their degree-five elevations
+    /// to a common interval, a shared endpoint or disjoint trims.
     #[test]
     fn retained_quadratic_circle_pairs_clip_components_and_endpoint_contacts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3318,6 +3537,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Check relative orientation of shared circle intervals and retain singleton
+    /// intersections with selected and rational semicircles.
     #[test]
     fn selected_circle_overlaps_preserve_oriented_ranges_and_singleton_contacts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3371,6 +3592,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Keep the isolated selected-circle and parallel contact in either operand order
+    /// and both traversals.
     #[test]
     fn selected_circle_and_analytic_parallel_keep_contact_authority() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3412,6 +3635,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Require both transverse visits when intersecting the selected arc with a
+    /// parallel whose source speed is nonpolynomial.
     #[test]
     fn selected_circle_and_non_ph_parallel_keep_both_crossings() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3448,6 +3673,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Reject the source pole at one half while retaining the circle selected at the
+    /// regular root of `t² = 1/2` on the same source.
     #[test]
     fn selected_circle_retains_only_its_finite_source_frame() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3562,6 +3789,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Split both operands at their certified incidence and intersect the resulting
+    /// pieces again, distinguishing intervals from singleton contacts.
     #[test]
     fn selected_circle_split_results_reenter_intersections() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3653,6 +3882,8 @@ mod analytic_dispatch_tests {
         )))
     }
 
+    /// Compare a pole-bearing line restricted to its first quarter with its unit
+    /// reparameterization, including displaced crossings and traversal changes.
     #[test]
     fn finite_analytic_pairs_exclude_unused_native_poles() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3741,6 +3972,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Use the displaced parabola minimum at `(2, −1/4)` to distinguish crossing,
+    /// tangency and separation outside the unit chart.
     #[test]
     fn finite_analytic_pairs_replay_transverse_and_tangent_contacts() {
         // P(t)=(t,(t-2)^2), d=-1/4: x is strictly increasing,
@@ -3828,6 +4061,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Retain a common analytic interval on its finite source charts and change its
+    /// orientation when one operand reverses.
     #[test]
     fn finite_analytic_pairs_retain_components_in_the_original_charts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3867,6 +4102,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Pair the cap visit at two with the full constant domain from two to three and
+    /// retain both axes for coincident point images.
     #[test]
     fn finite_analytic_constant_images_retain_the_complete_parameter_fiber() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3962,6 +4199,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Count contacts with a line, chord and second parallel under reversal and
+    /// operand exchange. Exclude spurious intervals and point fibers.
     #[test]
     fn common_analytic_pairs_replay_contacts_in_both_orders_and_traversals() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3999,6 +4238,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Recover the closed common interval from three eighths to five eighths, then
+    /// check the singleton where two trims only touch.
     #[test]
     fn common_analytic_overlaps_preserve_clips_and_singleton_contacts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4056,6 +4297,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Transport a shared span across distinct source charts, including reversed and
+    /// disjoint trims and mixed rational and chord operands.
     #[test]
     fn common_analytic_overlaps_transport_distinct_source_charts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4121,6 +4364,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Pair a fixed midpoint with a free axis and verify that clones, path aggregation
+    /// and topology cuts keep the parameter component.
     #[test]
     fn common_parameter_components_survive_paths_cuts_and_cloning() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4190,6 +4435,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Recover the Cartesian product of two different retained intervals on coincident
+    /// constant parallels.
     #[test]
     fn coincident_constant_parallels_retain_the_parameter_rectangle() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4280,6 +4527,8 @@ mod analytic_dispatch_tests {
         )))
     }
 
+    /// Use the quartic in `t²` and its branch bounds to isolate the transverse
+    /// self-contact on the selected normal sheet with scalar and fiber trims.
     #[test]
     fn finite_analytic_self_contacts_keep_the_selected_normal_sheet() {
         let source = crate::CubicBezier2::new(
@@ -4382,6 +4631,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Keep the two visits at minus one and one to the origin of `(t²−1,t³−t)` only
+    /// when both lie inside the retained cubic or elevated span.
     #[test]
     fn finite_bezier_self_contacts_retain_domain_and_point_evidence() {
         // P(t)=(t²-1,t³-t): the unit chart is injective, while the
@@ -4460,6 +4711,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Retain the unordered retracing of `(t²,t⁴)` while excluding the stationary fold
+    /// on the identity diagonal.
     #[test]
     fn finite_bezier_self_components_exclude_the_identity_diagonal() {
         // P(t)=(t²,t⁴) retraces a parabolic image. On [-2,1], only
@@ -4708,6 +4961,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Recover both retraced chord overlaps or the single fold contact as the chord
+    /// moves. Check transport after clipping either branch.
     #[test]
     fn finite_chord_rational_retracing_keeps_all_overlap_branches() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4779,6 +5034,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Distinguish a point on the retained chord from a disjoint one and require the
+    /// full free axis to avoid authored poles.
     #[test]
     fn finite_chord_rational_point_fibers_and_poles_use_the_active_domain() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4844,6 +5101,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Recover the nonlinear chart of `(u²,u⁴)` on a parabola and check that shared
+    /// components do not erase residual isolated visits.
     #[test]
     fn finite_rational_pairs_keep_nonlinear_correspondences_and_residual_contacts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4965,6 +5224,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Separate retracing intervals from fold contacts, constant-image rectangles and
+    /// the two fibers of a repeated point.
     #[test]
     fn finite_rational_pairs_keep_retracing_and_point_fibers() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4999,6 +5260,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Require pole-free active intervals for rational overlaps and point fibers even
+    /// when the native domain contains an unused pole.
     #[test]
     fn finite_rational_pairs_certify_poles_on_the_active_domain() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5043,6 +5306,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Retain the exterior transverse crossing of a finite parallel and chord under
+    /// reversal and operand exchange.
     #[test]
     fn finite_chord_analytic_parallel_replays_exterior_contacts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5070,6 +5335,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Transport selected cuts by `t = (4u−u²)/(6−3u)` on the common parallel,
+    /// retaining local field evidence in either order.
     #[test]
     fn common_nonlinear_overlap_keeps_selected_parameter_charts() {
         // Q(u) is P(t)'s unit parallel through t=(4u-u^2)/(6-3u).
@@ -5201,6 +5468,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Compare simple and double zeros of the source velocity at one half. Only
+    /// matching one-sided normals give the boundary contact.
     #[test]
     fn stationary_source_touch_replays_the_selected_normal_limits() {
         // P'=(2t-1)^2(1,t) has equal normal limits at t=1/2.
@@ -5278,6 +5547,8 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Preserve chord and point components through topology cuts and reject a free
+    /// axis containing an authored denominator root.
     #[test]
     fn point_image_components_retain_chord_cuts_and_authored_poles() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

@@ -1892,11 +1892,14 @@ impl BezierParallel2 {
         let overlap_correspondence = if let Some(overlap) = overlap.as_ref() {
             let first_source = self.source().to_rational_bezier()?;
             let second_source = other.source().to_rational_bezier()?;
-            Some(RationalBezierOverlapParameterCorrespondence2::for_overlap(
-                &first_source,
-                &second_source,
-                overlap,
-                policy,
+            Some(decided!(
+                RationalBezierOverlapParameterCorrespondence2::for_overlap(
+                    &first_source,
+                    &second_source,
+                    overlap,
+                    policy,
+                ),
+                Ok
             ))
         } else {
             None

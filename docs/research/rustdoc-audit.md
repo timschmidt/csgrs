@@ -51957,6 +51957,83 @@ Local evidence branch `rustdoc-rational-contacts-20261217` at
 `53f99806307180f5d23dec4c1258a7d2cb84ef6f` retains `docs/evidence/2026-12-17-rational-contacts`
 (49 files, 925,503 bytes, digest `366b6c9da67d45dcc4290f1d02f9f859655c3de749936a83559bd5c80988fa1d`).
 
+## Hypercurve rational overlap admission and support replay (17 December 2026)
+
+Reviewed chart recognition, clipping and the degree-elevation cache in
+`crates/hypercurve/src/rational_bezier_general.rs` and candidate dispatch
+in `rational_bezier_general/intersections.rs`. Followed transport through
+`curve_intersection.rs`, `curve_parameter_component.rs`,
+`curve_region_boolean/pair_kernels.rs`, `bezier_offset.rs` and
+`bezier_offset/parallel/pair_kernel.rs`. Reviewed the private declarations
+and previously undocumented tests of `curve_support_intersection.rs`,
+including active domain checks, reversal, parameter components, singleton
+contacts, prepared evidence and analytic fallback. Checked the three
+selected clipping fixtures in `curve_region_boolean/certified_successor_tests.rs`.
+These are path and item reviews. A complete line-by-line review of every
+implementation and configuration remains open.
+
+Hypercurve owns typed uncertainty, overlap provenance and reuse of exact
+results under shared work limits (P14, P15, P17, P19 and P20). On
+`4393f742de827b9527a4ac972790ac7af4de3a8e`, eight new tests failed and
+the prepared lineage control already passed. Two parent tests wrapped
+the old unconditional constructor return in `Classification::Decided`
+to exercise the same assertion against both signatures. The other seven
+test bodies are identical. No parent production code was changed.
+
+- An exhausted scope could recognize a common net, return an overlap
+  map or publish a degenerate projection after the box check. Both full
+  and restricted map construction now return a classification. An
+  ordinary geometric decline still admits the general inverse. A resource
+  failure stops construction before the map is stored. For a reversed
+  weighted segment check `4t = (3−s)/(1+s)` at `t = 1/2` and `s = 1/3`
+  in both directions. Check degree alignment and reversal on a cubic.
+- The public elevation operation returned success under denied work or
+  cancellation. Check the shared scope on unchanged, cached and new
+  degrees and during coefficient construction. Reserve table and row
+  storage fallibly. The mutex still serializes each extension across
+  clones. The cache keeps the completed prefix, so retry resumes at
+  the first missing degree and never inherits a stored failure.
+- A refused table build could create a retained pair blocker. A second
+  test injected explicit work and storage blockers into prepared replay.
+  Preparation and replay now return resource failures with both families.
+  Geometric uncertainty still records an incomplete pair by span indices.
+  Use the same resource distinction on optional unit-chart, circle,
+  rational and parallel paths. Tests do not inject a failure at every
+  internal allocation or predicate.
+
+The public integration fixture in
+`crates/hypercurve/tests/hypercurve_rational_bezier.rs` and a separate
+release client check every intermediate elevation of the weighted line
+from `(1,−2)` to `(5,1)` with weights 2 and 3. Multiplying homogeneous
+coefficient i by degree n gives `(2n+13i,−4n+7i,2n+i)`. Verified all
+2,142 controls for degrees 2 through 64, source ranges and reuse of
+the top net by a clone. On this x86-64 host the former result type has
+a 40-byte slot and the retained curve handle has an 8-byte slot. Each
+control slot is 144 bytes. These are type layouts only. Retained nets
+still grow quadratically, with no total byte limit or timing claim.
+
+Both feature configurations removed 56 nonpublic declaration gaps and
+38 existing test gaps without adding gaps. All 40 registered tests from
+the support intersection file and 77 from the general rational file
+have descriptions. Hypercurve still has 763 nonpublic declaration gaps,
+32 handwritten trait members, 1,636/1,673 derived members and 244/293
+named re-exports without attached prose. Test builds add 43/48 derived
+members. Documented library tests reached 2,012/2,752 and 2,077/2,817.
+
+Default and optimized all-feature builds each passed 197 selected unit
+tests and all 24 public rational Bézier tests. Release integration
+selections passed 8 fitting and offset tests, 8 region promotion tests
+and 4 exact closure tests. Compared the nine library files against the
+optimized unit inputs excluding Rustdoc lines. Both private HTML and JSON
+builds, both expanded inventories, test-only comparisons, formatting,
+Hypercurve all-feature library and test Clippy with warnings denied and
+25 documentation tooling tests passed. Full workflow checks remain
+waived for this session.
+
+Local evidence branch `rustdoc-overlap-admission-20261217` at
+`6a4b3ce8bb2f364c5064d30003a37b8f4d7f2555` retains `docs/evidence/2026-12-17-overlap-admission`
+(52 files, 925,060 bytes, digest `5fa8d7c0627675374552d6e55d2c3d8f9273191fc98303d03f99f7aa17284e32`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52203,9 +52280,12 @@ Trace allocation of the inputs to Bernstein conversion, its per-row
 rational product lists, the subdivision stack and other users of the
 optional `retained_coordinate_polynomials` view. Check allocation of
 the homogeneous linear forms and quotient image matrices. Trace
-construction and reuse of a general overlap correspondence when degree
-alignment or a subrange proof fails. Check retry through stored maps
-and policy changes in the shared conic and parameter-frame caches.
+policy changes in the shared conic and parameter-frame caches.
+Exercise cancellation during an elevation row and actual allocation
+refusal while extending a cached prefix. Review the allocation of
+retained support evidence and how point components survive optional
+rational specialization of a circle and a parallel. Follow the
+prepared span table into batch caches across policy changes.
 Verify family attribution when a rational boundary loop fails during
 an edit.
 Check scaling and bivariate pullback in the selected scalar derivative

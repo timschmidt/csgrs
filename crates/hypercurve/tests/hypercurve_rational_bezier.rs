@@ -474,6 +474,38 @@ fn rational_bezier_degree_elevation_reports_unavailable_storage() {
     assert_eq!(elevated.end(), source.end());
 }
 
+/// Build a long elevation chain in one call and read every intermediate
+/// degree from a clone in reverse order. The homogeneous line from
+/// (2, −4, 2) to (15, 3, 3) has Bernstein coefficient i at its value
+/// at i/n. Check all three coordinates independently of cache sharing.
+#[test]
+fn rational_bezier_degree_elevation_retains_each_exact_prefix() {
+    let source = RationalBezier2::try_new(vec![p(1, -2), p(5, 1)], vec![r(2), r(3)]).unwrap();
+    let clone = source.clone();
+    let top = source.elevated_to_degree(64).unwrap();
+    for degree in (2..=64).rev() {
+        let image = clone.elevated_to_degree(degree).unwrap();
+        assert_eq!(image.degree(), degree);
+        assert_eq!(
+            image.source_parameter_range(),
+            source.source_parameter_range()
+        );
+        assert_eq!(image.homogeneous_controls().len(), degree + 1);
+        let n = i32::try_from(degree).unwrap();
+        for (index, control) in image.homogeneous_controls().iter().enumerate() {
+            let i = i32::try_from(index).unwrap();
+            assert_eq!(control.x() * r(n), r(2 * n + 13 * i));
+            assert_eq!(control.y() * r(n), r(-4 * n + 7 * i));
+            assert_eq!(control.weight() * r(n), r(2 * n + i));
+        }
+    }
+    let replay = clone.elevated_to_degree(64).unwrap();
+    assert!(std::ptr::eq(
+        top.homogeneous_controls(),
+        replay.homogeneous_controls()
+    ));
+}
+
 /// Checks degree-five weights, five evaluations, the source interval and clone replay.
 #[test]
 fn rational_bezier_degree_elevation_preserves_exact_parameterized_image_and_lineage() {

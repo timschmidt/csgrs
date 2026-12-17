@@ -3217,14 +3217,18 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                     )
                 }
             };
-            sources.push(CurveOverlapCorrespondence2::for_rational_ranges(
+            let source = CurveOverlapCorrespondence2::for_rational_ranges(
                 &first,
                 &second,
                 first_range,
                 second_range,
                 overlap.orientation(),
                 &self.data.policy,
-            ));
+            );
+            sources.push(match source {
+                Classification::Decided(map) => map,
+                Classification::Uncertain(reason) => return Err(self.blocked_pair(pair, reason)),
+            });
         }
         Ok(sources
             .into_iter()

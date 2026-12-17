@@ -810,8 +810,11 @@ pub(super) fn retain_finite_parallel_components(
             .as_ref()
             .expect("rational source correspondence");
         let correspondence = crate::curve_intersection::CurveOverlapCorrespondence2::rational(
-            RationalBezierOverlapParameterCorrespondence2::for_overlap(
-                &images[0], &images[1], overlap, policy,
+            decided!(
+                RationalBezierOverlapParameterCorrespondence2::for_overlap(
+                    &images[0], &images[1], overlap, policy,
+                ),
+                Ok
             ),
             overlap,
         );

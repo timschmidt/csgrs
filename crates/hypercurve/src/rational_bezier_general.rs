@@ -103,8 +103,9 @@ struct RationalBezierData {
     /// Certified denominator sign on the unit interval only.
     unit_weight_sign: OnceLock<RealSign>,
     /// Successive degree elevations serialized across clones. Slot `k - 1`
-    /// records the result, including an error, of raising the degree by `k`.
-    degree_elevations: OnceLock<Mutex<Vec<ExactCurveResult<RationalBezier2>>>>,
+    /// holds the completed degree `source + k` until the source is dropped.
+    /// Failed attempts leave only the successfully computed prefix.
+    degree_elevations: OnceLock<Mutex<Vec<RationalBezier2>>>,
 }
 
 /// Parameter correspondence of a rational span with its original homogeneous curve.
@@ -318,59 +319,50 @@ impl RationalBezierOverlapParameterCorrespondence2 {
     /// Try both traversal directions under strict predicates. Equal degrees admit
     /// projective scaling. Different degrees require a common homogeneous net after
     /// elevation. Preserve both charts for general inversion on a decline.
-    fn new(first: &RationalBezier2, second: &RationalBezier2, policy: &CurveContext) -> Self {
-        // A compact correspondence is optional. Recognizing one must not
-        // weaken an already certified overlap or same-point relation; the
-        // general inverse retains both carriers when this proof is unavailable.
+    /// Propagate resource refusals before trying another orientation or
+    /// retaining either carrier. Only geometric uncertainty belongs to the map.
+    fn new(
+        first: &RationalBezier2,
+        second: &RationalBezier2,
+        policy: &CurveContext,
+    ) -> Classification<Self> {
+        use RationalBezierEndpointParameterRelation2::{Affine, Projective};
         policy.strict_predicate_pass(|| {
             let mut unresolved = None;
-            if first.degree() == second.degree() {
-                for reversed in [false, true] {
-                    match first.endpoint_parameter_relation(second, reversed, policy) {
-                        Classification::Decided(Some(
-                            RationalBezierEndpointParameterRelation2::Affine,
-                        )) => {
-                            return if reversed {
-                                Self::UnitComplement
-                            } else {
-                                Self::Identity
-                            };
-                        }
-                        Classification::Decided(Some(
-                            RationalBezierEndpointParameterRelation2::Projective(
-                                second_to_first_scale,
-                            ),
-                        )) => {
-                            return Self::EndpointProjective {
-                                second_to_first_scale,
-                                reversed,
-                            };
-                        }
-                        Classification::Decided(None) => {}
-                        Classification::Uncertain(reason) => unresolved = Some(reason),
+            for reversed in [false, true] {
+                let relation = if first.degree() == second.degree() {
+                    first.endpoint_parameter_relation(second, reversed, policy)
+                } else {
+                    first
+                        .same_projective_control_net_degree_aligned(second, reversed, policy)
+                        .map(|equal| equal.then_some(Affine))
+                };
+                match relation {
+                    Classification::Decided(Some(Affine)) => {
+                        return Classification::Decided(if reversed {
+                            Self::UnitComplement
+                        } else {
+                            Self::Identity
+                        });
                     }
-                }
-            } else {
-                for reversed in [false, true] {
-                    match first.same_projective_control_net_degree_aligned(second, reversed, policy)
-                    {
-                        Classification::Decided(true) => {
-                            return if reversed {
-                                Self::UnitComplement
-                            } else {
-                                Self::Identity
-                            };
-                        }
-                        Classification::Decided(false) => {}
-                        Classification::Uncertain(reason) => unresolved = Some(reason),
+                    Classification::Decided(Some(Projective(second_to_first_scale))) => {
+                        return Classification::Decided(Self::EndpointProjective {
+                            second_to_first_scale,
+                            reversed,
+                        });
                     }
+                    Classification::Decided(None) => {}
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Classification::Uncertain(reason);
+                    }
+                    Classification::Uncertain(reason) => unresolved = Some(reason),
                 }
             }
-            Self::General {
+            Classification::Decided(Self::General {
                 first: first.clone(),
                 second: second.clone(),
                 unresolved,
-            }
+            })
         })
     }
 
@@ -388,44 +380,55 @@ impl RationalBezierOverlapParameterCorrespondence2 {
         parameter: &BezierParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierParameter2>>> {
-        crate::policy::classify_result_with_work(|| match Self::new(source, target, policy) {
-            Self::Identity => Ok(Classification::Decided(Some(parameter.clone()))),
-            Self::UnitComplement => Ok(Classification::Decided(Some(parameter.unit_complement()))),
-            Self::EndpointProjective {
-                second_to_first_scale,
-                reversed,
-            } => endpoint_projective_parameter_image(
-                parameter,
-                &second_to_first_scale,
-                reversed,
-                true,
-                &CurveParameterRange2::unit(),
-                policy,
-            ),
-            Self::General {
-                first,
-                second,
-                unresolved,
-            } => match first.image_overlap(&second, policy) {
-                Classification::Decided(RationalBezierSharedComponentReplay::Overlap(overlap)) => {
-                    let correspondence = Self::for_overlap(&first, &second, &overlap, policy);
-                    correspondence.map_first_to_second(
-                        parameter,
-                        overlap.first_range(),
-                        overlap.second_range(),
-                        policy,
+        crate::policy::classify_result_with_work(|| {
+            match decided!(Self::new(source, target, policy), Ok) {
+                Self::Identity => Ok(Classification::Decided(Some(parameter.clone()))),
+                Self::UnitComplement => {
+                    Ok(Classification::Decided(Some(parameter.unit_complement())))
+                }
+                Self::EndpointProjective {
+                    second_to_first_scale,
+                    reversed,
+                } => endpoint_projective_parameter_image(
+                    parameter,
+                    &second_to_first_scale,
+                    reversed,
+                    true,
+                    &CurveParameterRange2::unit(),
+                    policy,
+                ),
+                Self::General {
+                    first,
+                    second,
+                    unresolved,
+                } => match first.image_overlap(&second, policy) {
+                    Classification::Decided(RationalBezierSharedComponentReplay::Overlap(
+                        overlap,
+                    )) => {
+                        let correspondence =
+                            decided!(Self::for_overlap(&first, &second, &overlap, policy), Ok);
+                        correspondence.map_first_to_second(
+                            parameter,
+                            overlap.first_range(),
+                            overlap.second_range(),
+                            policy,
+                        )
+                    }
+                    Classification::Decided(RationalBezierSharedComponentReplay::Contacts(_)) => {
+                        Ok(Classification::Decided(None))
+                    }
+                    Classification::Decided(RationalBezierSharedComponentReplay::Unresolved) => {
+                        Ok(Classification::Uncertain(
+                            unresolved.unwrap_or(UncertaintyReason::Unsupported),
+                        ))
+                    }
+                    Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
+                },
+                Self::RangeProjective { .. } => {
+                    unreachable!(
+                        "a range-projective correspondence requires an authored overlap range"
                     )
                 }
-                Classification::Decided(RationalBezierSharedComponentReplay::Contacts(_)) => {
-                    Ok(Classification::Decided(None))
-                }
-                Classification::Decided(RationalBezierSharedComponentReplay::Unresolved) => Ok(
-                    Classification::Uncertain(unresolved.unwrap_or(UncertaintyReason::Unsupported)),
-                ),
-                Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-            },
-            Self::RangeProjective { .. } => {
-                unreachable!("a range-projective correspondence requires an authored overlap range")
             }
         })
     }
@@ -451,7 +454,7 @@ impl RationalBezierOverlapParameterCorrespondence2 {
             if parameter.as_bezier_parameter().is_some() || !parameter.is_retained_scalar() {
                 return promoted(parameter);
             }
-            let correspondence = Self::new(source, target, policy);
+            let correspondence = decided!(Self::new(source, target, policy), Ok);
             if matches!(correspondence, Self::General { .. }) {
                 return promoted(parameter);
             }
@@ -478,22 +481,24 @@ impl RationalBezierOverlapParameterCorrespondence2 {
     /// Prefer a full-chart identity. Otherwise use scalar overlap bounds to restrict both
     /// nets and try an aligned projective map. A missing scalar endpoint or unrecognized
     /// restriction leaves the general inverse available.
+    /// A refused full-chart or restricted proof prevents publication.
     pub(crate) fn for_overlap(
         first: &RationalBezier2,
         second: &RationalBezier2,
         overlap: &RationalBezierIntersectionOverlap2,
         policy: &CurveContext,
-    ) -> Self {
+    ) -> Classification<Self> {
+        use crate::policy::{optional_coordinate_proof, optional_specialization};
         policy.strict_predicate_pass(|| {
-            let fallback = Self::new(first, second, policy);
+            let fallback = decided!(Self::new(first, second, policy));
             if !matches!(fallback, Self::General { .. }) {
-                return fallback;
+                return Classification::Decided(fallback);
             }
             let (Some(first_start), Some(first_end)) = (
                 overlap.first_range().start().scalar(),
                 overlap.first_range().end().scalar(),
             ) else {
-                return fallback;
+                return Classification::Decided(fallback);
             };
             let reversed = overlap.orientation() == CurveOverlapOrientation2::Reversed;
             let (second_start, second_end) = if reversed {
@@ -508,35 +513,28 @@ impl RationalBezierOverlapParameterCorrespondence2 {
                 )
             };
             let (Some(second_start), Some(second_end)) = (second_start, second_end) else {
-                return fallback;
+                return Classification::Decided(fallback);
             };
-            let first_subcurve =
-                match first.subcurve_between_affine_exact(first_start, first_end, policy) {
-                    Ok(Classification::Decided(curve)) => curve,
-                    Ok(Classification::Uncertain(_)) | Err(_) => return fallback,
-                };
-            let second_subcurve =
-                match second.subcurve_between_affine_exact(second_start, second_end, policy) {
-                    Ok(Classification::Decided(curve)) => curve,
-                    Ok(Classification::Uncertain(_)) | Err(_) => return fallback,
-                };
-            let second_to_first_scale = match first_subcurve.endpoint_parameter_relation(
-                &second_subcurve,
-                reversed,
-                policy,
-            ) {
-                Classification::Decided(Some(RationalBezierEndpointParameterRelation2::Affine)) => {
-                    Real::one()
-                }
-                Classification::Decided(Some(
-                    RationalBezierEndpointParameterRelation2::Projective(scale),
-                )) => scale,
-                Classification::Decided(None) | Classification::Uncertain(_) => return fallback,
+            let restrict = |curve: &RationalBezier2, start, end| {
+                optional_coordinate_proof(curve.subcurve_between_affine_exact(start, end, policy))
             };
-            Self::RangeProjective {
+            let Some(first_subcurve) = decided!(restrict(first, first_start, first_end)) else {
+                return Classification::Decided(fallback);
+            };
+            let Some(second_subcurve) = decided!(restrict(second, second_start, second_end)) else {
+                return Classification::Decided(fallback);
+            };
+            let relation =
+                first_subcurve.endpoint_parameter_relation(&second_subcurve, reversed, policy);
+            let second_to_first_scale = match decided!(optional_specialization(relation)) {
+                Some(RationalBezierEndpointParameterRelation2::Affine) => Real::one(),
+                Some(RationalBezierEndpointParameterRelation2::Projective(scale)) => scale,
+                None => return Classification::Decided(fallback),
+            };
+            Classification::Decided(Self::RangeProjective {
                 second_to_first_scale,
                 reversed,
-            }
+            })
         })
     }
 
@@ -1093,7 +1091,7 @@ impl RationalBezierIntersectionContext {
     pub(crate) fn overlap_parameter_correspondence(
         &self,
         overlap: &RationalBezierIntersectionOverlap2,
-    ) -> RationalBezierOverlapParameterCorrespondence2 {
+    ) -> Classification<RationalBezierOverlapParameterCorrespondence2> {
         RationalBezierOverlapParameterCorrespondence2::for_overlap(
             &self.data.first,
             &self.data.second,
@@ -1977,7 +1975,10 @@ impl RationalBezier2 {
     /// is invalid. An unaddressable control net or cache table returns
     /// `StorageUnavailable` before intermediate degrees are computed. For
     /// addressable targets the retained control count grows quadratically
-    /// in the target degree for a fixed source.
+    /// in the target degree for a fixed source. A refused reservation or
+    /// shared work denial blocks the request. Retry reuses completed
+    /// degrees only, with no failed result retained. The shared scope
+    /// is polled without charging a root refinement or promotion.
     pub fn elevated_to_degree(&self, target_degree: usize) -> ExactCurveResult<Self> {
         let source_degree = self.degree();
         if target_degree < source_degree {
@@ -1987,6 +1988,14 @@ impl RationalBezier2 {
                 CurveError::InvalidDegreeElevation,
             ));
         }
+        let check_work = || {
+            ExactCurveError::decided_for(
+                CurveOperation2::DegreeElevation,
+                CurveFamily2::RationalBezier,
+                decided_after_work(()),
+            )
+        };
+        check_work()?;
         if target_degree == source_degree {
             return Ok(self.clone());
         }
@@ -1994,7 +2003,7 @@ impl RationalBezier2 {
         // A degree-d control net has d+1 entries. Compare d directly to
         // the maximum length so even usize::MAX needs no addition.
         if target_degree >= (isize::MAX as usize) / size_of::<HomogeneousControl2>()
-            || std::alloc::Layout::array::<ExactCurveResult<Self>>(elevation_count).is_err()
+            || std::alloc::Layout::array::<Self>(elevation_count).is_err()
         {
             return Err(ExactCurveError::blocked(
                 CurveOperation2::DegreeElevation,
@@ -2015,15 +2024,20 @@ impl RationalBezier2 {
         // Selecting the preceding degree and publishing its successor form
         // one transaction. Concurrent clones must not append the same degree
         // twice and shift the meaning of every later cache index.
+        check_work()?;
         while retained.len() < elevation_count {
-            let source = match retained.last() {
-                Some(Ok(curve)) => Ok(curve.clone()),
-                Some(Err(error)) => Err(error.clone()),
-                None => Ok(self.clone()),
-            };
-            retained.push(source.and_then(|curve| curve.elevate_once_uncached()));
+            retained.try_reserve(1).map_err(|_| {
+                ExactCurveError::blocked(
+                    CurveOperation2::DegreeElevation,
+                    CurveFamily2::RationalBezier,
+                    UncertaintyReason::StorageUnavailable,
+                )
+            })?;
+            let elevated = retained.last().unwrap_or(self).elevate_once_uncached()?;
+            check_work()?;
+            retained.push(elevated);
         }
-        retained[elevation_count - 1].clone()
+        Ok(retained[elevation_count - 1].clone())
     }
 
     /// Elevate the homogeneous net by one degree and carry its endpoints, parameter
@@ -4429,88 +4443,94 @@ impl RationalBezier2 {
         reversed: bool,
         policy: &CurveContext,
     ) -> Classification<Option<RationalBezierEndpointParameterRelation2>> {
-        if self.degree() != other.degree() {
-            return Classification::Decided(None);
-        }
-        if self.same_projective_control_net(other, reversed, policy) == Some(true) {
-            return Classification::Decided(Some(RationalBezierEndpointParameterRelation2::Affine));
-        }
-        let (Some(first_controls), Some(second_controls)) =
-            (self.affine_control_points(), other.affine_control_points())
-        else {
-            return Classification::Decided(None);
-        };
-        let degree = self.degree();
-        let other_base = if reversed { degree } else { 0 };
-        for (index, control) in first_controls.iter().enumerate() {
-            let other_index = if reversed { degree - index } else { index };
-            match is_zero(
-                &control.distance_squared(&second_controls[other_index]),
-                policy,
-            ) {
-                Some(true) => {}
-                Some(false) => return Classification::Decided(None),
-                None => return Classification::Uncertain(UncertaintyReason::RealSign),
+        crate::policy::classify_with_work(|| {
+            if self.degree() != other.degree() {
+                return Classification::Decided(None);
             }
-        }
-        let mut affine_unresolved = false;
-        let mut affine = true;
-        for index in 0..=degree {
-            let other_index = if reversed { degree - index } else { index };
-            let difference = &self.weights()[index] * &other.weights()[other_base]
-                - &other.weights()[other_index] * &self.weights()[0];
-            match is_zero(&difference, policy) {
-                Some(true) => {}
-                Some(false) => {
-                    affine = false;
-                    affine_unresolved = false;
-                    break;
+            if self.same_projective_control_net(other, reversed, policy) == Some(true) {
+                return Classification::Decided(Some(
+                    RationalBezierEndpointParameterRelation2::Affine,
+                ));
+            }
+            let (Some(first_controls), Some(second_controls)) =
+                (self.affine_control_points(), other.affine_control_points())
+            else {
+                return Classification::Decided(None);
+            };
+            let degree = self.degree();
+            let other_base = if reversed { degree } else { 0 };
+            for (index, control) in first_controls.iter().enumerate() {
+                let other_index = if reversed { degree - index } else { index };
+                match is_zero(
+                    &control.distance_squared(&second_controls[other_index]),
+                    policy,
+                ) {
+                    Some(true) => {}
+                    Some(false) => return Classification::Decided(None),
+                    None => return Classification::Uncertain(UncertaintyReason::RealSign),
                 }
-                None => affine_unresolved = true,
             }
-        }
-        if affine && !affine_unresolved {
-            return Classification::Decided(Some(RationalBezierEndpointParameterRelation2::Affine));
-        }
-        // A positive endpoint-projective scale preserves the finite unit
-        // domain even when Bernstein weights have mixed signs. The full
-        // homogeneous weight identity below certifies the reparameterization;
-        // a same-sign control hull is not part of that theorem.
-        let other_first = if reversed { degree - 1 } else { 1 };
-        let scale_numerator = &other.weights()[other_first] * &self.weights()[0];
-        let scale_denominator = &self.weights()[1] * &other.weights()[other_base];
-        let scale = match scale_numerator / scale_denominator {
-            Ok(value) => value,
-            Err(error) => {
-                return Classification::Uncertain(UncertaintyReason::from_real_division(error));
+            let mut affine_unresolved = false;
+            let mut affine = true;
+            for index in 0..=degree {
+                let other_index = if reversed { degree - index } else { index };
+                let difference = &self.weights()[index] * &other.weights()[other_base]
+                    - &other.weights()[other_index] * &self.weights()[0];
+                match is_zero(&difference, policy) {
+                    Some(true) => {}
+                    Some(false) => {
+                        affine = false;
+                        affine_unresolved = false;
+                        break;
+                    }
+                    None => affine_unresolved = true,
+                }
             }
-        };
-        match real_sign(&scale, policy) {
-            Some(RealSign::Positive) => {}
-            Some(_) if affine_unresolved => {
-                return Classification::Uncertain(UncertaintyReason::RealSign);
+            if affine && !affine_unresolved {
+                return Classification::Decided(Some(
+                    RationalBezierEndpointParameterRelation2::Affine,
+                ));
             }
-            Some(_) => return Classification::Decided(None),
-            None => return Classification::Uncertain(UncertaintyReason::RealSign),
-        }
-        let mut scale_power = Real::one();
-        for index in 0..=degree {
-            let other_index = if reversed { degree - index } else { index };
-            let difference = &other.weights()[other_index] * &self.weights()[0]
-                - &scale_power * &self.weights()[index] * &other.weights()[other_base];
-            match is_zero(&difference, policy) {
-                Some(true) => {}
-                Some(false) if affine_unresolved => {
+            // A positive endpoint-projective scale preserves the finite unit
+            // domain even when Bernstein weights have mixed signs. The full
+            // homogeneous weight identity below certifies the reparameterization;
+            // a same-sign control hull is not part of that theorem.
+            let other_first = if reversed { degree - 1 } else { 1 };
+            let scale_numerator = &other.weights()[other_first] * &self.weights()[0];
+            let scale_denominator = &self.weights()[1] * &other.weights()[other_base];
+            let scale = match scale_numerator / scale_denominator {
+                Ok(value) => value,
+                Err(error) => {
+                    return Classification::Uncertain(UncertaintyReason::from_real_division(error));
+                }
+            };
+            match real_sign(&scale, policy) {
+                Some(RealSign::Positive) => {}
+                Some(_) if affine_unresolved => {
                     return Classification::Uncertain(UncertaintyReason::RealSign);
                 }
-                Some(false) => return Classification::Decided(None),
+                Some(_) => return Classification::Decided(None),
                 None => return Classification::Uncertain(UncertaintyReason::RealSign),
             }
-            scale_power *= &scale;
-        }
-        Classification::Decided(Some(RationalBezierEndpointParameterRelation2::Projective(
-            scale,
-        )))
+            let mut scale_power = Real::one();
+            for index in 0..=degree {
+                let other_index = if reversed { degree - index } else { index };
+                let difference = &other.weights()[other_index] * &self.weights()[0]
+                    - &scale_power * &self.weights()[index] * &other.weights()[other_base];
+                match is_zero(&difference, policy) {
+                    Some(true) => {}
+                    Some(false) if affine_unresolved => {
+                        return Classification::Uncertain(UncertaintyReason::RealSign);
+                    }
+                    Some(false) => return Classification::Decided(None),
+                    None => return Classification::Uncertain(UncertaintyReason::RealSign),
+                }
+                scale_power *= &scale;
+            }
+            Classification::Decided(Some(RationalBezierEndpointParameterRelation2::Projective(
+                scale,
+            )))
+        })
     }
 
     /// Elevate the lower-degree net before comparing projective controls. Preserve a
@@ -4521,39 +4541,43 @@ impl RationalBezier2 {
         reversed: bool,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        let comparison = match self.degree().cmp(&other.degree()) {
-            std::cmp::Ordering::Equal => self.same_projective_control_net(other, reversed, policy),
-            std::cmp::Ordering::Less => match self.elevated_to_degree(other.degree()) {
-                Ok(elevated) => elevated.same_projective_control_net(other, reversed, policy),
-                Err(ExactCurveError::Blocked(blocker)) => {
-                    return Classification::Uncertain(blocker.reason());
+        crate::policy::classify_with_work(|| {
+            let comparison = match self.degree().cmp(&other.degree()) {
+                std::cmp::Ordering::Equal => {
+                    self.same_projective_control_net(other, reversed, policy)
                 }
-                Err(ExactCurveError::Invalid {
-                    cause: CurveError::Real(_) | CurveError::Scalar(_),
-                    ..
-                }) => return Classification::Uncertain(UncertaintyReason::RealSign),
-                Err(ExactCurveError::Invalid { .. }) => {
-                    return Classification::Uncertain(UncertaintyReason::Unsupported);
-                }
-            },
-            std::cmp::Ordering::Greater => match other.elevated_to_degree(self.degree()) {
-                Ok(elevated) => self.same_projective_control_net(&elevated, reversed, policy),
-                Err(ExactCurveError::Blocked(blocker)) => {
-                    return Classification::Uncertain(blocker.reason());
-                }
-                Err(ExactCurveError::Invalid {
-                    cause: CurveError::Real(_) | CurveError::Scalar(_),
-                    ..
-                }) => return Classification::Uncertain(UncertaintyReason::RealSign),
-                Err(ExactCurveError::Invalid { .. }) => {
-                    return Classification::Uncertain(UncertaintyReason::Unsupported);
-                }
-            },
-        };
-        comparison.map_or_else(
-            || Classification::Uncertain(UncertaintyReason::RealSign),
-            Classification::Decided,
-        )
+                std::cmp::Ordering::Less => match self.elevated_to_degree(other.degree()) {
+                    Ok(elevated) => elevated.same_projective_control_net(other, reversed, policy),
+                    Err(ExactCurveError::Blocked(blocker)) => {
+                        return Classification::Uncertain(blocker.reason());
+                    }
+                    Err(ExactCurveError::Invalid {
+                        cause: CurveError::Real(_) | CurveError::Scalar(_),
+                        ..
+                    }) => return Classification::Uncertain(UncertaintyReason::RealSign),
+                    Err(ExactCurveError::Invalid { .. }) => {
+                        return Classification::Uncertain(UncertaintyReason::Unsupported);
+                    }
+                },
+                std::cmp::Ordering::Greater => match other.elevated_to_degree(self.degree()) {
+                    Ok(elevated) => self.same_projective_control_net(&elevated, reversed, policy),
+                    Err(ExactCurveError::Blocked(blocker)) => {
+                        return Classification::Uncertain(blocker.reason());
+                    }
+                    Err(ExactCurveError::Invalid {
+                        cause: CurveError::Real(_) | CurveError::Scalar(_),
+                        ..
+                    }) => return Classification::Uncertain(UncertaintyReason::RealSign),
+                    Err(ExactCurveError::Invalid { .. }) => {
+                        return Classification::Uncertain(UncertaintyReason::Unsupported);
+                    }
+                },
+            };
+            comparison.map_or_else(
+                || Classification::Uncertain(UncertaintyReason::RealSign),
+                Classification::Decided,
+            )
+        })
     }
 
     /// Recover a shared-component correspondence from an injective lineage, a whole-net
@@ -7042,16 +7066,19 @@ fn homogeneous_controls_common_weight_sign(
 
 /// Raise a positive-degree Bernstein net by one degree with both endpoints
 /// preserved. The interior blends use exact rational index ratios. Propagate
-/// index conversion or arithmetic failure before returning the elevated net.
+/// index conversion, reservation, work or arithmetic failure before
+/// returning the elevated net. The input slice bounds the extra slot.
 fn elevate_homogeneous_controls_once(
     source: &[HomogeneousControl2],
 ) -> CurveResult<Vec<HomogeneousControl2>> {
     let target_degree = source.len();
     let denominator =
         Real::from(u64::try_from(target_degree).map_err(|_| CurveError::InvalidDegreeElevation)?);
-    let mut elevated = Vec::with_capacity(source.len() + 1);
+    let mut elevated =
+        crate::policy::require_projection(crate::storage::workspace(source.len() + 1))?;
     elevated.push(source[0].clone());
     for index in 1..target_degree {
+        crate::policy::require_projection(decided_after_work(()))?;
         let numerator =
             Real::from(u64::try_from(index).map_err(|_| CurveError::InvalidDegreeElevation)?);
         let alpha = (numerator / &denominator)?;
@@ -7160,6 +7187,242 @@ mod circle_incidence_tests;
 /// denominator guards across different weight signs.
 #[cfg(test)]
 mod tests {
+    /// An exhausted scope may neither create nor read an elevation as a
+    /// success. Retry with the same source and check the midpoint and
+    /// cached prefix, including an unchanged-degree request.
+    #[test]
+    fn degree_elevation_observes_refusal_on_cold_and_warm_queries() {
+        use crate::test_support::{after_denial, weighted_cubic};
+        let curve = weighted_cubic();
+        let denied = |degree| {
+            assert!(matches!(curve.elevated_to_degree(degree),
+                Err(ExactCurveError::Blocked(b)) if b.operation() == CurveOperation2::DegreeElevation
+                    && b.family() == Some(CurveFamily2::RationalBezier)
+                    && b.reason() == UncertaintyReason::BudgetExhausted));
+        };
+        after_denial(|| denied(6));
+        assert!(curve.data.degree_elevations.get().is_none());
+        let elevated = curve.elevated_to_degree(6).unwrap();
+        let cache = curve.data.degree_elevations.get().unwrap();
+        assert_eq!(cache.lock().unwrap().len(), 3);
+        after_denial(|| {
+            denied(3);
+            denied(5);
+            denied(7);
+        });
+        assert_eq!(cache.lock().unwrap().len(), 3);
+        assert_eq!(curve.elevated_to_degree(6).unwrap(), elevated);
+        for degree in 3..=7 {
+            let image = curve.elevated_to_degree(degree).unwrap();
+            assert_eq!(image.degree(), degree);
+            assert_eq!(
+                image
+                    .point_at_with_policy(&r!(1 / 2), &CurveContext::STRICT)
+                    .unwrap(),
+                Point2::new(r!(49 / 20), r!(9 / 4))
+            );
+        }
+    }
+
+    /// A cancelled elevation must leave the previous prefix usable
+    /// without storing a cancellation result in the next degree slot.
+    #[test]
+    fn degree_elevation_cancellation_preserves_a_shared_prefix() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkBudget, WorkKind, with_cancellable_budget,
+        };
+        let curve = crate::test_support::weighted_cubic();
+        let prefix = curve.elevated_to_degree(4).unwrap();
+        let clone = curve.clone();
+        let token = CancellationToken::new();
+        let attempt = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            assert!(
+                matches!(clone.elevated_to_degree(8), Err(ExactCurveError::Blocked(b)) if b.reason() == UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert_eq!(
+            curve
+                .data
+                .degree_elevations
+                .get()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(clone.elevated_to_degree(4).unwrap(), prefix);
+        assert_eq!(clone.elevated_to_degree(8).unwrap().degree(), 8);
+        assert_eq!(
+            curve
+                .data
+                .degree_elevations
+                .get()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .len(),
+            5
+        );
+    }
+
+    /// An identity found after bounding-box rejection was declined
+    /// still requires work admission before reporting degeneracy.
+    #[test]
+    fn chart_identity_after_bounds_preserves_work_refusal() {
+        use crate::test_support::{after_denial, weighted_cubic};
+        let source = weighted_cubic();
+        let target = weighted_cubic();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || {
+                source
+                    .intersection_candidates_after_bounds_check(&target, &policy)
+                    .unwrap()
+            };
+            after_denial(|| {
+                assert!(matches!(
+                    query(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ))
+            });
+            assert!(matches!(
+                query(),
+                Classification::Decided(CurveIntersectionCandidates2::DegenerateResultant)
+            ));
+        }
+    }
+
+    /// A denied comparison cannot authorize an identity, even when the
+    /// operand is a clone or an exact degree elevation. Rebuild either
+    /// orientation under a fresh policy without retaining the refusal.
+    #[test]
+    fn chart_recognition_requires_available_work() {
+        use crate::test_support::{after_denial, weighted_cubic};
+        let source = weighted_cubic();
+        let elevated = source.elevated_to_degree(5).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for reversed in [false, true] {
+                let target = if reversed {
+                    elevated.reversed()
+                } else {
+                    elevated.clone()
+                };
+                let aligned = || {
+                    source.same_projective_control_net_degree_aligned(&target, reversed, &policy)
+                };
+                let direct = || source.endpoint_parameter_relation(&source, false, &policy);
+                after_denial(|| {
+                    assert!(matches!(
+                        direct(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    ));
+                    assert_eq!(
+                        aligned(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(aligned(), Classification::Decided(true));
+                assert!(matches!(
+                    direct(),
+                    Classification::Decided(Some(RationalBezierEndpointParameterRelation2::Affine))
+                ));
+            }
+        }
+    }
+
+    /// The shared segment x in [1,3] has x = 4t on the first chart and
+    /// x = (3−s)/(1+s) on the reversed weighted chart. Check x = 2 in
+    /// both directions after refusing construction of the restricted map.
+    #[test]
+    fn restricted_overlap_refuses_work_before_retaining_a_map() {
+        use crate::test_support::{after_denial, decided, decided_ok};
+        let first = RationalBezier2::try_new(vec![pt!(0, 0), pt!(4, 0)], vec![r!(1); 2]).unwrap();
+        let second =
+            RationalBezier2::try_new(vec![pt!(3, 0), pt!(1, 0)], vec![r!(1), r!(2)]).unwrap();
+        let overlap = RationalBezierIntersectionOverlap2::from_certified_parameters(
+            BezierParameter2::Exact(r!(1 / 4)),
+            BezierParameter2::Exact(r!(3 / 4)),
+            BezierParameter2::Exact(r!(1)),
+            BezierParameter2::Exact(r!(0)),
+            CurveOverlapOrientation2::Reversed,
+            [true, true],
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let build = || {
+                RationalBezierOverlapParameterCorrespondence2::for_overlap(
+                    &first, &second, &overlap, &policy,
+                )
+            };
+            after_denial(|| {
+                assert!(matches!(
+                    build(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ))
+            });
+            let map = decided(build());
+            assert!(matches!(
+                map,
+                RationalBezierOverlapParameterCorrespondence2::RangeProjective {
+                    reversed: true,
+                    ..
+                }
+            ));
+            let t = BezierParameter2::Exact(r!(1 / 2));
+            let s = BezierParameter2::Exact(r!(1 / 3));
+            let a = overlap.first_range();
+            let b = overlap.second_range();
+            assert_eq!(
+                decided_ok(map.map_first_to_second(&t, a, b, &policy)),
+                Some(s.clone())
+            );
+            assert_eq!(
+                decided_ok(map.map_second_to_first(&s, a, b, &policy)),
+                Some(t)
+            );
+        }
+    }
+
+    /// Degree alignment cannot publish a general inverse after refusal.
+    /// Fresh construction must recover the complement and allow clone reuse.
+    #[test]
+    fn elevated_overlap_refuses_work_before_retaining_a_map() {
+        use crate::test_support::{after_denial, decided, decided_ok, weighted_cubic};
+        let first = weighted_cubic();
+        let second = first.elevated_to_degree(4).unwrap().reversed();
+        let a = BezierParameterRange2::from_exact(r!(0), r!(1));
+        let b = a.reversed();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let build = || {
+                crate::curve_intersection::CurveOverlapCorrespondence2::for_rational_ranges(
+                    &first,
+                    &second,
+                    &a,
+                    &b,
+                    CurveOverlapOrientation2::Reversed,
+                    &policy,
+                )
+            };
+            after_denial(|| {
+                assert!(matches!(
+                    build(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                ))
+            });
+            let map = decided(build());
+            for (forward, t, s) in [(true, r!(1 / 3), r!(2 / 3)), (false, r!(2 / 3), r!(1 / 3))] {
+                let mapped = decided_ok(map.clone().map_parameter(
+                    &CurveParameter2::from(t),
+                    forward,
+                    &policy,
+                ))
+                .unwrap();
+                assert_eq!(mapped.scalar(), Some(&s));
+            }
+        }
+    }
+
     /// Selected endpoints in the original unit chart must exchange places
     /// under reversal, including a non-affine change of parameter. Check the
     /// interior value and inverse using t = 2s/(1+s) before reversal.
@@ -7231,7 +7494,7 @@ mod tests {
         let p = BezierParameter2::Exact(r!(0));
         let cut = CurveParameter2::from(p.clone());
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-            let map = Map::new(&first, &second, &policy);
+            let map = crate::test_support::decided(Map::new(&first, &second, &policy));
             let direct =
                 || Map::map_parameter_between_curves(&first, &second, &p, &policy).unwrap();
             let forward = || {
@@ -8237,8 +8500,10 @@ mod tests {
                             CurveOverlapOrientation2::Same
                         }
                     );
-                    let correspondence = RationalBezierOverlapParameterCorrespondence2::new(
-                        &first, &second, &policy,
+                    let correspondence = crate::test_support::decided(
+                        RationalBezierOverlapParameterCorrespondence2::new(
+                            &first, &second, &policy,
+                        ),
                     );
                     for t in [Real::zero(), r!(1 / 3), Real::one()] {
                         let parameter = BezierParameter2::Exact(t.clone());
@@ -9373,8 +9638,9 @@ mod tests {
                     first.image_overlap(second, &policy),
                     Classification::Decided(RationalBezierSharedComponentReplay::Overlap(_))
                 ));
-                let correspondence =
-                    RationalBezierOverlapParameterCorrespondence2::new(&first, second, &policy);
+                let correspondence = crate::test_support::decided(
+                    RationalBezierOverlapParameterCorrespondence2::new(&first, second, &policy),
+                );
                 let Classification::Decided(Some(mapped)) = correspondence
                     .map_first_to_second(&first_parameter, &unit, &unit, &policy)
                     .unwrap()

@@ -567,6 +567,7 @@ impl CurveOverlapCorrespondence2 {
     }
 
     /// Retains transport for a component already certified by a native kernel.
+    /// Preserve a failed chart construction before storing the map.
     pub(crate) fn for_rational_ranges(
         first: &RationalBezier2,
         second: &RationalBezier2,
@@ -574,7 +575,7 @@ impl CurveOverlapCorrespondence2 {
         second_range: &BezierParameterRange2,
         orientation: CurveOverlapOrientation2,
         policy: &CurveContext,
-    ) -> Self {
+    ) -> Classification<Self> {
         let overlap = crate::RationalBezierIntersectionOverlap2::from_certified_parameters(
             first_range.start().clone(),
             first_range.end().clone(),
@@ -583,12 +584,8 @@ impl CurveOverlapCorrespondence2 {
             orientation,
             [true, true],
         );
-        Self::rational(
-            RationalBezierOverlapParameterCorrespondence2::for_overlap(
-                first, second, &overlap, policy,
-            ),
-            &overlap,
-        )
+        RationalBezierOverlapParameterCorrespondence2::for_overlap(first, second, &overlap, policy)
+            .map(|map| Self::rational(map, &overlap))
     }
 
     /// Keep the native operand order and both original rational chart ranges.
@@ -1290,7 +1287,7 @@ enum PreparedRationalPair {
     },
     /// Evidence for an undecided pair retains the indices of both spans.
     Blocked(
-        /// The specific unresolved predicate, representation or resource condition.
+        /// The unresolved predicate or representation. Resource failures abort preparation.
         UncertaintyReason,
     ),
 }
@@ -1346,7 +1343,8 @@ fn reserve_rational_pairs(
     Ok(pairs)
 }
 
-/// Builds one entry per span pair, preserving source order, retained overlap and typed blockers.
+/// Build the row-major table with retained overlaps and geometric blockers.
+/// A resource refusal withholds the table so a retry prepares fresh evidence.
 fn prepare_rational_pairs(
     first_curve: &Curve2,
     second_curve: &Curve2,
@@ -1356,6 +1354,7 @@ fn prepare_rational_pairs(
     circle_relation: Option<&CircleCircleRelation>,
     mut batch_cache: Option<&mut CurveIntersectionBatchCache>,
 ) -> ExactCurveResult<Vec<PreparedRationalPair>> {
+    pair_decision(first_curve, second_curve, Classification::Decided(()))?;
     let first_fragments =
         first_curve.native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?;
     let second_fragments = second_curve
@@ -1379,6 +1378,18 @@ fn prepare_rational_pairs(
                 )
             })?,
         _ => None,
+    };
+    let blocked = |reason: UncertaintyReason| {
+        if reason.is_resource_failure() {
+            Err(ExactCurveError::blocked_pair(
+                CurveOperation2::Intersection,
+                first_curve.family(),
+                second_curve.family(),
+                reason,
+            ))
+        } else {
+            Ok(PreparedRationalPair::Blocked(reason))
+        }
     };
     let shares_injective_lineage = first_curve.shares_certified_parameter_lineage(second_curve);
     let mut pairs = reserve_rational_pairs(
@@ -1408,7 +1419,7 @@ fn prepare_rational_pairs(
             let retained_overlap = match retained_overlap {
                 Classification::Decided(overlap) => overlap,
                 Classification::Uncertain(reason) => {
-                    pairs.push(PreparedRationalPair::Blocked(reason));
+                    pairs.push(blocked(reason)?);
                     continue;
                 }
             };
@@ -1437,9 +1448,7 @@ fn prepare_rational_pairs(
                     .map(|parameters| parameters[second_span_index].as_slice()),
             ) {
                 Ok(intersection) => PreparedRationalPair::Rational(intersection),
-                Err(ExactCurveError::Blocked(blocker)) => {
-                    PreparedRationalPair::Blocked(blocker.reason())
-                }
+                Err(ExactCurveError::Blocked(blocker)) => blocked(blocker.reason())?,
                 Err(ExactCurveError::Invalid { cause, .. }) => {
                     return Err(ExactCurveError::invalid(
                         CurveOperation2::Intersection,
@@ -1451,7 +1460,7 @@ fn prepare_rational_pairs(
             pairs.push(state);
         }
     }
-    Ok(pairs)
+    pair_decision(first_curve, second_curve, Classification::Decided(pairs))
 }
 
 /// Attribute an unresolved pair decision to both operands. Check the
@@ -2334,6 +2343,7 @@ fn build_native_coincident_arc_evidence(
                     orientation,
                     policy,
                 );
+                let correspondence = pair_decision(first, second, correspondence)?;
                 overlaps.push(CurveIntersectionOverlap2 {
                     first_span_index,
                     second_span_index,
@@ -4310,6 +4320,46 @@ mod native_dispatch_tests {
     /// Build an exact integer point for native line and circle fixtures.
     fn point(x: i8, y: i8) -> Point2 {
         Point2::from_values(x, y)
+    }
+
+    /// A denied table build cannot leave a sticky blocker in a prepared
+    /// context. Retry the same homogeneous spans in opposite orientations.
+    #[test]
+    fn rational_pair_table_refuses_work_before_retaining_a_map() {
+        let a = crate::test_support::weighted_cubic();
+        let b = a.reversed();
+        let first = Curve2::from(a.clone());
+        let second = Curve2::from(b.clone());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let prepare = || {
+                prepare_rational_pairs(
+                    &first,
+                    &second,
+                    std::slice::from_ref(&a),
+                    std::slice::from_ref(&b),
+                    &policy,
+                    None,
+                    None,
+                )
+            };
+            crate::test_support::after_denial(|| {
+                assert!(matches!(prepare(), Err(ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::BudgetExhausted
+                    && blocker.operation() == CurveOperation2::Intersection
+                    && blocker.family() == Some(first.family())
+                    && blocker.counterpart_family() == Some(second.family())));
+            });
+            let table = prepare().unwrap();
+            let [PreparedRationalPair::Rational(context)] = &table[..] else {
+                panic!("one rational pair")
+            };
+            let RationalBezierIntersectionContacts2::Overlap(overlap) =
+                context.try_contacts().unwrap()
+            else {
+                panic!("one common image")
+            };
+            assert_eq!(overlap.orientation(), CurveOverlapOrientation2::Reversed);
+        }
     }
 
     /// The native line solver can finish without requesting another

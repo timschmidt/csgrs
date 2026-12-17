@@ -5236,14 +5236,15 @@ fn mapped_point_parameters_through_rational_overlaps(
                 &swapped
             }
         };
-        let correspondence = policy.strict_predicate_pass(|| {
+        let correspondence = decided!(
             RationalBezierOverlapParameterCorrespondence2::for_overlap(
                 source_curve,
                 target_curve,
                 overlap,
                 policy,
-            )
-        });
+            ),
+            Ok
+        );
         if matches!(
             (&correspondence, parameter),
             (

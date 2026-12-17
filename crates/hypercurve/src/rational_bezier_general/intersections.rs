@@ -1675,7 +1675,6 @@ impl RationalBezier2 {
         }
 
         self.intersection_candidates_after_bounds_check(other, policy)
-            .map(classification_after_work)
     }
 
     /// Prove separation using both certified boxes. False includes missing
@@ -1706,74 +1705,77 @@ impl RationalBezier2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveIntersectionCandidates2>> {
-        match self.lineage_overlap(other, policy) {
-            Classification::Decided(Some(_)) => {
-                return Ok(Classification::Decided(
-                    CurveIntersectionCandidates2::DegenerateResultant,
-                ));
+        crate::policy::classify_result_with_work(|| {
+            match self.lineage_overlap(other, policy) {
+                Classification::Decided(Some(_)) => {
+                    return Ok(Classification::Decided(
+                        CurveIntersectionCandidates2::DegenerateResultant,
+                    ));
+                }
+                Classification::Decided(None) => {}
+                Classification::Uncertain(reason) => {
+                    return Ok(Classification::Uncertain(reason));
+                }
             }
-            Classification::Decided(None) => {}
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
+            for reversed in [false, true] {
+                if self.same_projective_control_net(other, reversed, policy) == Some(true) {
+                    return Ok(Classification::Decided(
+                        CurveIntersectionCandidates2::DegenerateResultant,
+                    ));
+                }
             }
-        }
-        for reversed in [false, true] {
-            if self.same_projective_control_net(other, reversed, policy) == Some(true) {
-                return Ok(Classification::Decided(
-                    CurveIntersectionCandidates2::DegenerateResultant,
-                ));
-            }
-        }
-        let config = CurveIntersectionResultantConfig {
-            min_precision: RATIONAL_INTERSECTION_RESULTANT_PRECISION,
-            max_resultant_degree: MAX_RATIONAL_INTERSECTION_RESULTANT_DEGREE,
-        };
-        let first = resultant_rational_parametric_curve_intersection_complete(
-            self.homogeneous_power_basis()?,
-            other.homogeneous_power_basis()?,
-            CurveResultantParameter::First,
-            config,
-        );
-        let second = resultant_rational_parametric_curve_intersection_complete(
-            self.homogeneous_power_basis()?,
-            other.homogeneous_power_basis()?,
-            CurveResultantParameter::Second,
-            config,
-        );
-        let first = decided!(
-            resultant_parameter_projection(
-                first,
-                CurveParameterDomain2::new(&CurveParameterRange2::unit(), None),
-                policy,
-            )?,
-            Ok
-        );
-        let second = decided!(
-            resultant_parameter_projection(
-                second,
-                CurveParameterDomain2::new(&CurveParameterRange2::unit(), None),
-                policy,
-            )?,
-            Ok
-        );
-        Ok(Classification::Decided(match (first, second) {
-            (ResultantParameterProjection::Empty, _) | (_, ResultantParameterProjection::Empty) => {
-                CurveIntersectionCandidates2::NoIntersection
-            }
-            (ResultantParameterProjection::Degenerate, _)
-            | (_, ResultantParameterProjection::Degenerate) => {
-                CurveIntersectionCandidates2::DegenerateResultant
-            }
-            (
-                ResultantParameterProjection::Parameters(first_parameters)
-                | ResultantParameterProjection::SelectedParameters(first_parameters),
-                ResultantParameterProjection::Parameters(second_parameters)
-                | ResultantParameterProjection::SelectedParameters(second_parameters),
-            ) => CurveIntersectionCandidates2::Candidates {
-                first_parameters,
-                second_parameters,
-            },
-        }))
+            let config = CurveIntersectionResultantConfig {
+                min_precision: RATIONAL_INTERSECTION_RESULTANT_PRECISION,
+                max_resultant_degree: MAX_RATIONAL_INTERSECTION_RESULTANT_DEGREE,
+            };
+            let first = resultant_rational_parametric_curve_intersection_complete(
+                self.homogeneous_power_basis()?,
+                other.homogeneous_power_basis()?,
+                CurveResultantParameter::First,
+                config,
+            );
+            let second = resultant_rational_parametric_curve_intersection_complete(
+                self.homogeneous_power_basis()?,
+                other.homogeneous_power_basis()?,
+                CurveResultantParameter::Second,
+                config,
+            );
+            let first = decided!(
+                resultant_parameter_projection(
+                    first,
+                    CurveParameterDomain2::new(&CurveParameterRange2::unit(), None),
+                    policy,
+                )?,
+                Ok
+            );
+            let second = decided!(
+                resultant_parameter_projection(
+                    second,
+                    CurveParameterDomain2::new(&CurveParameterRange2::unit(), None),
+                    policy,
+                )?,
+                Ok
+            );
+            Ok(Classification::Decided(match (first, second) {
+                (ResultantParameterProjection::Empty, _)
+                | (_, ResultantParameterProjection::Empty) => {
+                    CurveIntersectionCandidates2::NoIntersection
+                }
+                (ResultantParameterProjection::Degenerate, _)
+                | (_, ResultantParameterProjection::Degenerate) => {
+                    CurveIntersectionCandidates2::DegenerateResultant
+                }
+                (
+                    ResultantParameterProjection::Parameters(first_parameters)
+                    | ResultantParameterProjection::SelectedParameters(first_parameters),
+                    ResultantParameterProjection::Parameters(second_parameters)
+                    | ResultantParameterProjection::SelectedParameters(second_parameters),
+                ) => CurveIntersectionCandidates2::Candidates {
+                    first_parameters,
+                    second_parameters,
+                },
+            }))
+        })
     }
 }
 

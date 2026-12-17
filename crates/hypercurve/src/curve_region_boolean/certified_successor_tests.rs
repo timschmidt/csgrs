@@ -279,6 +279,8 @@ fn retraced_circular_split_preserves_the_turn_between_equal_endpoints() {
     }
 }
 
+/// Exchange the operand roles of a nonlinear component, checking which
+/// retained bounds remain selected and which cuts come from the other chart.
 #[test]
 fn selected_parameter_component_overlap_clips_in_both_boolean_orders() {
     let fraction =
@@ -408,6 +410,8 @@ fn selected_parameter_component_overlap_clips_in_both_boolean_orders() {
     }
 }
 
+/// Clip the two selected charts related by `t = 2s/(1+s)`. Both the
+/// whole-net and range maps must keep all four cuts in the local field.
 #[test]
 fn selected_projective_overlap_clips_without_global_parameter_projection() {
     let fraction =
@@ -445,9 +449,10 @@ fn selected_projective_overlap_clips_without_global_parameter_projection() {
             CurveOverlapOrientation2::Same,
             [true, true],
         );
-        let endpoint_correspondence = RationalBezierOverlapParameterCorrespondence2::for_overlap(
-            &first, &second, &overlap, &policy,
-        );
+        let endpoint_correspondence =
+            decided(RationalBezierOverlapParameterCorrespondence2::for_overlap(
+                &first, &second, &overlap, &policy,
+            ));
         let carrier = |operand, curve: RationalBezier2, range: &CurveParameterRange2| {
             let geometry = CurveSupport2::Bezier(BezierSubcurve2::Rational(curve));
             RegionCarrier {
@@ -517,6 +522,8 @@ fn selected_projective_overlap_clips_without_global_parameter_projection() {
     }
 }
 
+/// Clip the nonprojective correspondence `u = t²` through the point
+/// inverse, preserving selected bounds and recovering the cut at one half.
 #[test]
 fn selected_general_overlap_clips_through_exact_projection() {
     let fraction =
