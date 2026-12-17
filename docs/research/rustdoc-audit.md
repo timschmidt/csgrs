@@ -55436,6 +55436,39 @@ Local evidence branch `rustdoc-mesh-exports-20261217` at
 `1aa3e4c450a4cae944277f3b2062950fa6c84875` retains `docs/evidence/2026-12-17-mesh-exports`
 (20 files, 922,654 bytes, digest `59e13b83cd7c6678c525b1850b2e749bdd6111b0f17a953fc17b84a0d0b5b7dc`).
 
+## Hypermesh intersection graph (17 December 2026)
+
+Reviewed the compact graph in `crates/hypermesh/src/intersection.rs`
+from the event tags through builder finalization, lines 294–1241 of
+`3b24c722bb9cde67bed8275a7bd75d0d9765f018`. Traced the exact interner, source-pair facts, row decoding
+and constraint insertion in `crates/hypermesh/src/surface_arrangement.rs`.
+Covered the test constructors and 15 existing graph regressions.
+The remaining intersection algorithms need separate review.
+
+Four P6 tests reproduced count overflow for ordinary refused allocations.
+The graph builder now preserves the operation label and native reservation
+error at eleven sites. The tests cover both plane lists, radial growth
+past the triangle estimate, both graph seeds, all five cut reservations
+and both final tables. Retry recovers original point recipes, reciprocal
+contacts, deduplicated facts and empty rows. The tag test now also checks
+the last legal index and precise failure for the reserved one. These
+results apply to the explicit reservations in the builder.
+
+Both hidden library inventories closed 86 declarations and retain 224
+declaration gaps elsewhere and 339 derived members. Rendered checks passed
+for 316 derived methods on 126 pages. Expanded registrations cover
+212/280 default and 215/283 all-feature library tests. With six integration
+targets, the runs passed 335 and 340 tests. Both private Rustdoc
+and all-target Clippy builds, 41 migration names, downstream csgrs library
+and Hypermesh fuzz bin checks, 115 review hashes, 14 scope tests, five
+registration checks, formatting and staged replay passed. Builds used
+matching Rust sources while preceding evidence edits were recorded
+separately. Full workflow checks were waived.
+
+Local evidence branch `rustdoc-mesh-graph-20261217` at
+`153d40978f244eebe047788acb799b45b7dcde2a` retains `docs/evidence/2026-12-17-mesh-graph`
+(35 files, 1,868,593 bytes, digest `246459b986edc08951223cb926086146d246f7a8f16e5fc3c08c78322fa9af82`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -7,7 +7,7 @@ use hyperreal::{RationalLinearForm4Filter, RationalLinearForm4Query};
 
 use crate::bvh::ExactBvh;
 use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
-use crate::error::{HypermeshError, HypermeshResult};
+use crate::error::{HypermeshError, HypermeshResult, reserve_more, reserved};
 use crate::geometry::{
     Classification, Plane, axis_ref, compact_derived_coordinates, compare_real_decision,
     retain_exact_axis_plane_coordinate,
@@ -19,7 +19,7 @@ use crate::predicate::{
     classify_point_with_rational_query_decision, classify_real, exact_rational_points_contradict,
     rational_plane_exact_crossing_is_expensive,
 };
-use crate::storage_hash::{StorageHashMap, StorageIdentityHasher};
+use crate::storage_hash::{StorageHashMap, StorageIdentityHasher, reserve_entries};
 
 /// Intersection segment between two polygons.
 #[derive(Clone, Debug, PartialEq)]
@@ -291,25 +291,39 @@ impl ConstructedPairwiseIntersection {
     }
 }
 
+/// Set bit 31 for a point ID. With this bit clear the payload selects a segment.
 const INTERSECTION_EVENT_POINT: u32 = 1 << 31;
+/// Set bit 30 for contact in a shared plane. Test the overlap sentinel first.
 const INTERSECTION_EVENT_COPLANAR: u32 = 1 << 30;
+/// Select the low 30 payload bits without the point and coplanarity tags.
 const INTERSECTION_EVENT_INDEX_MASK: u32 = INTERSECTION_EVENT_COPLANAR - 1;
+/// Exclusive bound on either arena index. Reserving the largest payload keeps the all-ones
+/// word free for overlap.
 const INTERSECTION_EVENT_INDEX_LIMIT: usize = INTERSECTION_EVENT_INDEX_MASK as usize;
+/// Area overlap needs only the adjacent face ID. No point or segment accompanies this tag.
 const COPLANAR_OVERLAP_EVENT: u32 = u32::MAX;
-// A source mesh cannot occupy this index in a realizable in-memory operand
-// list. Pairwise construction recipes use it to distinguish face-indexed
-// support planes from persistent source/projective plane namespaces.
+/// Tag face-indexed cutting planes in operation-local recipes so lookup can
+/// distinguish them from persistent source and projective plane identities.
 const PAIRWISE_FACE_PLANE_NAMESPACE: u32 = u32::MAX;
 
+/// Interpret the geometry word in a directed face event before looking up any arena
+/// references.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum StoredIntersectionKind {
+    /// Cut along the intersection of two distinct support planes.
     NonCoplanarSegment,
+    /// Linear contact between faces in the same plane.
     CoplanarSegment,
+    /// Isolated contact across distinct planes.
     NonCoplanarPoint,
+    /// Isolated contact within the common plane.
     CoplanarPoint,
+    /// Overlapping faces in one plane, with no explicit overlap boundary.
     CoplanarOverlap,
 }
 
+/// Pack the two tags with an arena index, rejecting indices at or beyond the reserved
+/// payload. Overlap ignores the supplied index.
 fn encode_intersection_geometry(
     kind: StoredIntersectionKind,
     index: usize,
@@ -335,6 +349,8 @@ fn encode_intersection_geometry(
     Ok(tag | index)
 }
 
+/// Recognize the overlap sentinel first, then split the remaining words into kind and
+/// payload. Bounds are checked against the graph separately.
 fn decode_intersection_geometry(geometry: u32) -> (StoredIntersectionKind, Option<usize>) {
     if geometry == COPLANAR_OVERLAP_EVENT {
         return (StoredIntersectionKind::CoplanarOverlap, None);
@@ -351,6 +367,8 @@ fn decode_intersection_geometry(geometry: u32) -> (StoredIntersectionKind, Optio
     )
 }
 
+/// Check the point reference or both endpoint references of a stored segment. Overlap
+/// carries no geometry references. This checks storage only.
 fn intersection_geometry_exists(
     geometry: u32,
     points: &[Point3],
@@ -375,47 +393,74 @@ fn intersection_geometry_exists(
     }
 }
 
+/// Directed contact queued in discovery order before assignment to a face row.
 #[derive(Clone, Debug, PartialEq)]
 struct PendingIntersectionEvent {
+    /// Source face whose row will receive the event.
     face: u32,
+    /// Opposite source face, in the same index space.
     other_polygon: u32,
+    /// Tagged point or segment index, or the overlap sentinel.
     geometry: u32,
 }
 
+/// One directed contact in a completed row. The containing row identifies the first face.
 #[derive(Clone, Debug, PartialEq)]
 struct PairwiseIntersectionEvent {
+    /// Index of the source face on the other side of this contact.
     other_polygon: u32,
+    /// Packed geometry shared by both directions of a paired contact.
     geometry: u32,
 }
 
+/// Single endpoint pair referenced by both face rows of a segment contact.
 #[derive(Clone, Debug, PartialEq)]
 struct PairwiseIntersectionSegment {
+    /// Indices in the graph point table, in the order supplied by the intersection pass.
     endpoints: [u32; 2],
 }
 
+/// A contact decoded for corefinement. Point and endpoint IDs address graph-local
+/// construction points. The caller supplies the owning face by selecting its row.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PairwiseIntersectionEventIds {
+    /// A single common point on two distinct planes.
     NonCoplanarPoint {
+        /// Graph point for the contact.
         point: u32,
+        /// Face in the other support plane.
         other_polygon: u32,
     },
+    /// A cut along the common line of distinct planes.
     NonCoplanarSegment {
+        /// Graph points in stored order, shared by both directed events.
         endpoints: [u32; 2],
+        /// Face on the other side of the pair.
         other_polygon: u32,
     },
+    /// A single contact in a common support plane.
     CoplanarPoint {
+        /// Graph point at which the faces touch.
         point: u32,
+        /// Coplanar face touching the current face.
         other_polygon: u32,
     },
+    /// Contact along a segment in the common plane.
     CoplanarSegment {
+        /// Graph point IDs delimiting the shared span.
         endpoints: [u32; 2],
+        /// Coplanar face sharing this span.
         other_polygon: u32,
     },
+    /// Coplanar area contact requiring the source faces to recover the overlap.
     CoplanarOverlap {
+        /// Other face participating in the overlap.
         other_polygon: u32,
     },
 }
 
+/// Narrow an index to the graph ID width or return count overflow with the caller’s
+/// operation label. Packed geometry has a tighter limit.
 fn compact_intersection_index(value: usize, operation: &'static str) -> HypermeshResult<u32> {
     u32::try_from(value).map_err(|_| HypermeshError::CapacityOverflow { operation })
 }
@@ -428,18 +473,24 @@ fn compact_intersection_index(value: usize, operation: &'static str) -> Hypermes
 /// row without retaining a global candidate-pair buffer.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PairwiseIntersectionGraph {
+    /// Prefix sums of row lengths with one terminal offset. Equal neighbors mark an empty
+    /// row.
     offsets: Box<[u32]>,
+    /// Affine point storage shared across rows by construction or exact point identity.
     points: Vec<Point3>,
+    /// Least retained recipe per point in structural order. Entries can be absent for
+    /// points supplied without construction history.
     point_identities: Vec<Option<ConstructionVertexIdentity>>,
+    /// Endpoint pairs addressed by tagged segment indices.
     segments: Vec<PairwiseIntersectionSegment>,
+    /// Directed events grouped by face, stable within each row.
     events: Vec<PairwiseIntersectionEvent>,
-    // Compact retained facts from authored adjacencies. Each pair proves that
-    // its two source triangles can meet only on distinct radial rays along
-    // their shared edge.
+    /// Sorted, deduplicated keys for authored adjacencies proved to meet only along the
+    /// shared edge by the distinct radial rays of their incident triangles.
     radially_separated_face_pair_keys: Box<[u64]>,
-    // Support-plane relations of the decided pairs: one plane, or two
-    // distinct planes. Output reduction consumes them as plane facts.
+    /// Sorted unique pairs decided to share a support plane, for later plane reduction.
     coplanar_face_pair_keys: Box<[u64]>,
+    /// Sorted unique pairs whose distinct support planes rule out same-plane reduction.
     distinct_plane_face_pair_keys: Box<[u64]>,
 }
 
@@ -459,6 +510,8 @@ pub(crate) struct SourceFacePairFacts {
     pub(crate) distinct_planes: Box<[u64]>,
 }
 
+/// Pack two distinct source faces with the smaller index in the high word. Either order
+/// gives the same key. Self-pairs have no key.
 pub(crate) fn source_face_pair_key(left: u32, right: u32) -> Option<u64> {
     if left == right {
         return None;
@@ -472,14 +525,19 @@ pub(crate) fn source_face_pair_key(left: u32, right: u32) -> Option<u64> {
 }
 
 impl PairwiseIntersectionGraph {
+    /// Number of source faces, including those with no intersection events.
     pub(crate) fn len(&self) -> usize {
         self.offsets.len().saturating_sub(1)
     }
 
+    /// Size of the point table including entries without a canonical recipe.
     pub(crate) fn construction_point_count(&self) -> usize {
         self.points.len()
     }
 
+    /// Check the requested row range immediately and decode its contacts on demand.
+    /// Invalid segment references fail at iteration. Resolve point coordinates and recipes
+    /// separately with [Self::construction_point].
     pub(crate) fn event_ids(
         &self,
         face: usize,
@@ -570,6 +628,8 @@ impl PairwiseIntersectionGraph {
         }))
     }
 
+    /// Borrow an affine point and its canonical recipe together. An absent point or
+    /// missing recipe fails corefinement even if the event row itself decoded.
     pub(crate) fn construction_point(
         &self,
         point: u32,
@@ -602,37 +662,53 @@ impl PairwiseIntersectionGraph {
     }
 }
 
+/// One recipe-to-point binding in a fingerprint chain. Full recipe equality decides a hit.
 struct ConstructionPointAlias {
+    /// Structural recipe checked after the fingerprint matches.
     identity: ConstructionVertexIdentity,
+    /// Affine point table index shared by equivalent constructions.
     point: u32,
+    /// Earlier binding for this fingerprint, or the all-ones chain terminator.
     next: u32,
 }
 
+/// Collect directed contacts and support facts for a fixed face table. The caller abandons
+/// the builder on error. Only finishing validates row counts and publishes the graph.
 pub(crate) struct PairwiseIntersectionGraphBuilder {
+    /// Directed contact count per face, reused as scatter cursors during finalization.
     counts: Box<[u32]>,
+    /// Affine positions accumulated by the exact interner.
     points: Vec<Point3>,
+    /// Canonical recipe slots kept parallel to the position table.
     point_identities: Vec<Option<ConstructionVertexIdentity>>,
+    /// Most recently added binding per recipe fingerprint.
     construction_heads: StorageHashMap<u64, usize>,
+    /// All retained recipe bindings, including noncanonical aliases, linked by
+    /// fingerprint.
     construction_aliases: Vec<ConstructionPointAlias>,
+    /// Shares exact positions without spending policy decisions on symbolic comparison.
     point_interner: PointInterner<()>,
+    /// One compact endpoint record per accepted segment pair.
     segments: Vec<PairwiseIntersectionSegment>,
+    /// Directed contacts queued before grouping by owner.
     events: Vec<PendingIntersectionEvent>,
+    /// Unsorted keys of authored pairs separated by the radial test.
     radially_separated_face_pair_keys: Vec<u64>,
+    /// Unsorted keys for common support planes.
     coplanar_face_pair_keys: Vec<u64>,
+    /// Unsorted keys for distinct support planes.
     distinct_plane_face_pair_keys: Vec<u64>,
 }
 
 impl PairwiseIntersectionGraphBuilder {
+    /// Allocate one counter per face and seed radial storage at three slots per two faces,
+    /// rounded down. Face count must fit u32. Native reservation refusals retain their
+    /// original cause.
     pub(crate) fn new(face_count: usize) -> HypermeshResult<Self> {
         u32::try_from(face_count).map_err(|_| HypermeshError::CapacityOverflow {
             operation: "pairwise intersection face arena",
         })?;
-        let mut counts = Vec::new();
-        counts
-            .try_reserve_exact(face_count)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection face arena",
-            })?;
+        let mut counts = reserved(face_count, "pairwise intersection face arena")?;
         counts.resize(face_count, 0);
         // A consistently oriented triangle surface ordinarily contributes
         // three face-edge incidences for every two authored adjacencies. This
@@ -644,12 +720,8 @@ impl PairwiseIntersectionGraphBuilder {
                 .ok_or(HypermeshError::CapacityOverflow {
                     operation: "radially separated source-face pairs",
                 })?;
-        let mut radially_separated_face_pair_keys = Vec::new();
-        radially_separated_face_pair_keys
-            .try_reserve_exact(radial_pair_capacity)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "radially separated source-face pairs",
-            })?;
+        let radially_separated_face_pair_keys =
+            reserved(radial_pair_capacity, "radially separated source-face pairs")?;
         Ok(Self {
             counts: counts.into_boxed_slice(),
             points: Vec::new(),
@@ -665,6 +737,8 @@ impl PairwiseIntersectionGraphBuilder {
         })
     }
 
+    /// Record a decided common or distinct plane relation for two different in-range
+    /// faces. Later finalization removes repeated keys within each list.
     fn append_face_plane_relation(
         &mut self,
         left: usize,
@@ -678,14 +752,13 @@ impl PairwiseIntersectionGraphBuilder {
         } else {
             &mut self.distinct_plane_face_pair_keys
         };
-        keys.try_reserve(1)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "source-face plane relations",
-            })?;
+        reserve_more(keys, 1, "source-face plane relations")?;
         keys.push(pair);
         Ok(())
     }
 
+    /// Retain a proved radial separation for distinct source faces. Storage grows beyond
+    /// the triangle adjacency estimate when needed.
     fn append_radially_separated_face_pair(
         &mut self,
         left: usize,
@@ -693,15 +766,17 @@ impl PairwiseIntersectionGraphBuilder {
     ) -> HypermeshResult<()> {
         let pair = source_face_pair_key(self.face_id(left)?, self.face_id(right)?)
             .ok_or(HypermeshError::UnknownClassification)?;
-        self.radially_separated_face_pair_keys
-            .try_reserve(1)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "radially separated source-face pairs",
-            })?;
+        reserve_more(
+            &mut self.radially_separated_face_pair_keys,
+            1,
+            "radially separated source-face pairs",
+        )?;
         self.radially_separated_face_pair_keys.push(pair);
         Ok(())
     }
 
+    /// Require an existing face row and a representable ID. Both violations are reported
+    /// as capacity errors.
     fn face_id(&self, face: usize) -> HypermeshResult<u32> {
         if face >= self.counts.len() {
             return Err(HypermeshError::CapacityOverflow {
@@ -713,6 +788,8 @@ impl PairwiseIntersectionGraphBuilder {
         })
     }
 
+    /// Reserve space for more directed events only if the total still fits the terminal
+    /// u32 offset.
     fn reserve_events(&mut self, additional: usize) -> HypermeshResult<()> {
         let new_len = self
             .events
@@ -723,13 +800,11 @@ impl PairwiseIntersectionGraphBuilder {
                 operation: "pairwise intersection graph",
             })?;
         debug_assert!(new_len >= self.events.len());
-        self.events
-            .try_reserve(additional)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection graph",
-            })
+        reserve_more(&mut self.events, additional, "pairwise intersection graph")
     }
 
+    /// Keep every new segment index below the reserved 30-bit payload before attempting
+    /// growth.
     fn reserve_segments(&mut self, additional: usize) -> HypermeshResult<()> {
         self.segments
             .len()
@@ -738,13 +813,15 @@ impl PairwiseIntersectionGraphBuilder {
             .ok_or(HypermeshError::CapacityOverflow {
                 operation: "pairwise intersection segment arena",
             })?;
-        self.segments
-            .try_reserve(additional)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection segment arena",
-            })
+        reserve_more(
+            &mut self.segments,
+            additional,
+            "pairwise intersection segment arena",
+        )
     }
 
+    /// Check that adding directed events to an already validated face cannot overflow its
+    /// counter.
     fn check_row_capacity(&self, face: usize, additional: u32) -> HypermeshResult<()> {
         self.counts[face]
             .checked_add(additional)
@@ -754,6 +831,8 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(())
     }
 
+    /// Increment a checked row and enqueue a directed contact. The caller has checked both
+    /// IDs and reserved space for the event.
     fn append_prechecked(&mut self, face: usize, face_id: u32, other_polygon: u32, geometry: u32) {
         self.counts[face] += 1;
         self.events.push(PendingIntersectionEvent {
@@ -763,6 +842,8 @@ impl PairwiseIntersectionGraphBuilder {
         });
     }
 
+    /// Queue a single directed test event after checking the owner and row size.
+    /// Finalization checks its adjacent face and geometry.
     #[cfg(test)]
     fn append(&mut self, face: usize, other_polygon: u32, geometry: u32) -> HypermeshResult<()> {
         let face_id = self.face_id(face)?;
@@ -772,6 +853,7 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(())
     }
 
+    /// Build a one-way overlap fixture after checking both face indices.
     #[cfg(test)]
     pub(crate) fn append_coplanar_overlap(
         &mut self,
@@ -782,6 +864,7 @@ impl PairwiseIntersectionGraphBuilder {
         self.append(face, other_polygon, COPLANAR_OVERLAP_EVENT)
     }
 
+    /// Enqueue a reciprocal cut for test coordinates without binding recipes.
     #[cfg(test)]
     pub(crate) fn append_non_coplanar_segment_pair(
         &mut self,
@@ -807,6 +890,7 @@ impl PairwiseIntersectionGraphBuilder {
         )
     }
 
+    /// Supply an unlabelled endpoint pair for a reciprocal coplanar segment fixture.
     #[cfg(test)]
     pub(crate) fn append_coplanar_segment_pair(
         &mut self,
@@ -832,6 +916,8 @@ impl PairwiseIntersectionGraphBuilder {
         )
     }
 
+    /// Reserve for two directed events and up to two new points. Reject a self-pair or
+    /// endpoints interned to one ID. Both rows use one segment record.
     fn append_constructed_segment_pair(
         &mut self,
         left: usize,
@@ -879,6 +965,8 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(())
     }
 
+    /// Create a reciprocal point contact across distinct planes without a construction
+    /// recipe for tests.
     #[cfg(test)]
     pub(crate) fn append_non_coplanar_point_pair(
         &mut self,
@@ -897,6 +985,7 @@ impl PairwiseIntersectionGraphBuilder {
         )
     }
 
+    /// Create a reciprocal coplanar point fixture without a construction recipe.
     #[cfg(test)]
     pub(crate) fn append_coplanar_point_pair(
         &mut self,
@@ -915,6 +1004,8 @@ impl PairwiseIntersectionGraphBuilder {
         )
     }
 
+    /// Queue the same point reference on two distinct face rows. Check space for a new
+    /// point before attempting structural reuse.
     fn append_constructed_point_pair(
         &mut self,
         left: usize,
@@ -948,31 +1039,34 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(())
     }
 
+    /// Reserve canonical slots and, for labelled inputs, fingerprint heads and alias
+    /// links. The point interner manages position storage separately.
     fn reserve_construction_points(
         &mut self,
         additional_points: usize,
         additional_identities: usize,
     ) -> HypermeshResult<()> {
-        self.point_identities
-            .try_reserve(additional_points)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection construction arena",
-            })?;
+        /// All three tables support the same recipe insertion.
+        const OPERATION: &str = "pairwise intersection construction arena";
+        reserve_more(&mut self.point_identities, additional_points, OPERATION)?;
         if additional_identities == 0 {
             return Ok(());
         }
-        self.construction_heads
-            .try_reserve(additional_identities)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection construction arena",
-            })?;
-        self.construction_aliases
-            .try_reserve(additional_identities)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection construction arena",
-            })
+        reserve_entries(
+            &mut self.construction_heads,
+            additional_identities,
+            OPERATION,
+        )?;
+        reserve_more(
+            &mut self.construction_aliases,
+            additional_identities,
+            OPERATION,
+        )
     }
 
+    /// Follow the fingerprint chain to an equal recipe. Missing recipes or unmatched
+    /// identities give no hit. Broken links and contradictory rational positions fail
+    /// classification.
     fn structurally_interned_point(
         &self,
         point: &ConstructedIntersectionPoint,
@@ -1003,6 +1097,9 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(None)
     }
 
+    /// Append the next canonical slot or keep the least recipe for a reused point. Link
+    /// each supplied recipe into the fingerprint table so a noncanonical alias remains
+    /// usable.
     fn record_constructed_point(
         &mut self,
         index: usize,
@@ -1048,6 +1145,8 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(())
     }
 
+    /// Try recipe identity first. On a miss, intern the affine value and retain its recipe
+    /// if supplied. Symbolic values need no new equality predicate.
     fn intern_constructed_point(
         &mut self,
         point: ConstructedIntersectionPoint,
@@ -1064,6 +1163,8 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(index)
     }
 
+    /// Reuse known recipes before interning the remaining endpoints. A shared new recipe
+    /// binds both endpoints to one point unless their rational values contradict it.
     fn intern_constructed_point_pair(
         &mut self,
         points: [ConstructedIntersectionPoint; 2],
@@ -1112,6 +1213,8 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(endpoints)
     }
 
+    /// Append reciprocal area-overlap markers after validating two distinct rows and
+    /// reserving both events. No explicit overlap polygon is stored.
     pub(crate) fn append_coplanar_overlap_pair(
         &mut self,
         left: usize,
@@ -1130,6 +1233,9 @@ impl PairwiseIntersectionGraphBuilder {
         Ok(())
     }
 
+    /// Consume the builder, sort and deduplicate each fact table, then scatter contacts in
+    /// discovery order using checked prefix sums. Inconsistent counts and absent geometry
+    /// fail classification before publication.
     pub(crate) fn finish(self) -> HypermeshResult<PairwiseIntersectionGraph> {
         let Self {
             mut counts,
@@ -1166,12 +1272,7 @@ impl PairwiseIntersectionGraphBuilder {
                 .ok_or(HypermeshError::CapacityOverflow {
                     operation: "pairwise intersection graph offsets",
                 })?;
-        let mut offsets = Vec::new();
-        offsets.try_reserve_exact(offset_capacity).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection graph offsets",
-            }
-        })?;
+        let mut offsets = reserved(offset_capacity, "pairwise intersection graph offsets")?;
         offsets.push(0u32);
         for &count in counts.iter() {
             let next = offsets.last().copied().unwrap().checked_add(count).ok_or(
@@ -1185,12 +1286,7 @@ impl PairwiseIntersectionGraphBuilder {
             return Err(HypermeshError::UnknownClassification);
         }
 
-        let mut ordered = Vec::new();
-        ordered
-            .try_reserve_exact(events.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "pairwise intersection graph rows",
-            })?;
+        let mut ordered = reserved(events.len(), "pairwise intersection graph rows")?;
         ordered.resize(
             events.len(),
             PairwiseIntersectionEvent {
@@ -3845,6 +3941,156 @@ mod tests {
     use crate::error::HypermeshError;
     use crate::geometry::{Classification, Plane};
     use crate::polygon::{ConstructionPlaneIdentity, ConstructionVertexIdentity};
+    use crate::test_allocation::refuse;
+    use crate::test_support::assert_refusal;
+
+    /// A valid face count can still fail at either seed allocation. Recreating
+    /// the builder must leave all face rows present and empty.
+    #[test]
+    fn graph_seed_refusals_preserve_the_source() {
+        for (skip, stage) in [
+            "pairwise intersection face arena",
+            "radially separated source-face pairs",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_refusal(
+                refuse(None, skip, || PairwiseIntersectionGraphBuilder::new(2)),
+                stage,
+            );
+            let graph = PairwiseIntersectionGraphBuilder::new(2)
+                .unwrap()
+                .finish()
+                .unwrap();
+            assert_eq!(graph.offsets.as_ref(), [0, 0, 0]);
+        }
+    }
+
+    /// Neither plane class nor growth beyond the initial radial estimate may
+    /// publish a partial pair. Repeated insertions fold to one key at finish.
+    #[test]
+    fn graph_fact_refusals_allow_retry() {
+        let mut graph = PairwiseIntersectionGraphBuilder::new(3).unwrap();
+        for coplanar in [true, false] {
+            let right = if coplanar { 1 } else { 2 };
+            assert_refusal(
+                refuse(None, 0, || {
+                    graph.append_face_plane_relation(0, right, coplanar)
+                }),
+                "source-face plane relations",
+            );
+            assert!(if coplanar {
+                graph.coplanar_face_pair_keys.is_empty()
+            } else {
+                graph.distinct_plane_face_pair_keys.is_empty()
+            });
+            graph
+                .append_face_plane_relation(0, right, coplanar)
+                .unwrap();
+        }
+        let seed = graph.radially_separated_face_pair_keys.capacity();
+        for _ in 0..seed {
+            graph.append_radially_separated_face_pair(0, 2).unwrap();
+        }
+        assert_refusal(
+            refuse(None, 0, || graph.append_radially_separated_face_pair(1, 2)),
+            "radially separated source-face pairs",
+        );
+        assert_eq!(graph.radially_separated_face_pair_keys.len(), seed);
+        graph.append_radially_separated_face_pair(1, 2).unwrap();
+        let facts = graph.finish().unwrap().take_face_pair_facts();
+        assert_eq!(&*facts.coplanar, &[1]);
+        assert_eq!(&*facts.distinct_planes, &[2]);
+        assert_eq!(&*facts.radially_separated, &[2, (1u64 << 32) | 2]);
+    }
+
+    /// Decline each of the five segment, event and recipe reservations
+    /// before interning. Retry must bind both directions to the same cut.
+    #[test]
+    fn graph_cut_refusals_keep_both_rows_empty() {
+        let endpoint = |vertex| ConstructedIntersectionPoint {
+            point: Point3::new(Real::from(vertex), Real::zero(), Real::zero()),
+            identity: Some(ConstructionVertexIdentity::Source { mesh: 0, vertex }),
+        };
+        for (skip, stage) in [
+            "pairwise intersection segment arena",
+            "pairwise intersection graph",
+            "pairwise intersection construction arena",
+            "pairwise intersection construction arena",
+            "pairwise intersection construction arena",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut builder = PairwiseIntersectionGraphBuilder::new(2).unwrap();
+            let segment = ConstructedIntersectionSegment {
+                v0: endpoint(0),
+                v1: endpoint(1),
+            };
+            let kind = StoredIntersectionKind::NonCoplanarSegment;
+            let retry = segment.clone();
+            assert_refusal(
+                refuse(None, skip, || {
+                    builder.append_constructed_segment_pair(0, 1, segment, kind)
+                }),
+                stage,
+            );
+            assert_eq!(&*builder.counts, &[0, 0]);
+            assert!(builder.events.is_empty() && builder.segments.is_empty());
+            assert!(builder.points.is_empty() && builder.point_identities.is_empty());
+            assert!(
+                builder.construction_heads.is_empty() && builder.construction_aliases.is_empty()
+            );
+            builder
+                .append_constructed_segment_pair(0, 1, retry, kind)
+                .unwrap();
+            let graph = builder.finish().unwrap();
+            assert_eq!(&*graph.offsets, &[0, 1, 2]);
+            for face in 0..2 {
+                assert_eq!(
+                    graph.event_ids(face).unwrap().next().unwrap().unwrap(),
+                    PairwiseIntersectionEventIds::NonCoplanarSegment {
+                        endpoints: [0, 1],
+                        other_polygon: (1 - face) as u32,
+                    }
+                );
+                let (point, identity) = graph.construction_point(face as u32).unwrap();
+                let expected = endpoint(face as u32);
+                assert_eq!(point, &expected.point);
+                assert_eq!(Some(identity), expected.identity.as_ref());
+            }
+        }
+    }
+
+    /// Finalization consumes the builder. Rebuilding after either refusal
+    /// must preserve the empty middle row and the reciprocal overlap.
+    #[test]
+    fn graph_finish_refusals_preserve_the_source() {
+        let build = || {
+            let mut builder = PairwiseIntersectionGraphBuilder::new(3).unwrap();
+            builder.append_coplanar_overlap_pair(0, 2).unwrap();
+            builder
+        };
+        for (skip, stage) in [
+            "pairwise intersection graph offsets",
+            "pairwise intersection graph rows",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let builder = build();
+            assert_refusal(refuse(None, skip, || builder.finish()), stage);
+            let graph = build().finish().unwrap();
+            assert_eq!(&*graph.offsets, &[0, 1, 1, 2]);
+            for (face, other_polygon) in [(0, 2), (2, 0)] {
+                assert_eq!(
+                    graph.event_ids(face).unwrap().next().unwrap().unwrap(),
+                    PairwiseIntersectionEventIds::CoplanarOverlap { other_polygon }
+                );
+            }
+        }
+    }
 
     /// A crossing plane that fixes no coordinate, so retained ratios alone
     /// determine the materialized point.
@@ -5193,6 +5439,8 @@ mod tests {
         assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
     }
 
+    /// Interleaved owners must retain their individual discovery order and leave missing
+    /// rows empty.
     #[test]
     fn compact_graph_preserves_stream_order_without_per_face_vectors() {
         let mut graph = PairwiseIntersectionGraphBuilder::new(4).unwrap();
@@ -5221,6 +5469,8 @@ mod tests {
         );
     }
 
+    /// Pin the offset storage for 64 empty faces and compare the inline event and row
+    /// representations.
     #[test]
     fn empty_face_index_uses_one_u32_offset_per_face_and_a_terminal() {
         let graph = PairwiseIntersectionGraphBuilder::new(64)
@@ -5233,6 +5483,7 @@ mod tests {
         assert!(size_of::<PairwiseIntersectionEvent>() < size_of::<PairwiseIntersection>());
     }
 
+    /// Both face rows refer to one two-index segment with reciprocal neighbor IDs.
     #[test]
     fn symmetric_segment_events_share_one_segment_and_endpoint_record() {
         let mut graph = PairwiseIntersectionGraphBuilder::new(2).unwrap();
@@ -5266,6 +5517,7 @@ mod tests {
         ));
     }
 
+    /// Check the layout and decode contacts of all five kinds from one six-face graph.
     #[test]
     fn compact_graph_retains_every_pairwise_intersection_dimension() {
         let p2 = |x, y| Point3::new(Real::from(x), Real::from(y), Real::zero());
@@ -5323,6 +5575,8 @@ mod tests {
         ));
     }
 
+    /// Round-trip the four indexed tags, keep the largest payload unavailable and decode
+    /// the overlap sentinel without an index.
     #[test]
     fn compact_event_tag_reserves_are_checked_and_round_trip() {
         for kind in [
@@ -5336,10 +5590,18 @@ mod tests {
                 super::decode_intersection_geometry(encoded),
                 (kind, Some(17))
             );
-            assert!(
-                super::encode_intersection_geometry(kind, super::INTERSECTION_EVENT_INDEX_LIMIT)
-                    .is_err()
+            let last = super::INTERSECTION_EVENT_INDEX_LIMIT - 1;
+            let word = super::encode_intersection_geometry(kind, last).unwrap();
+            assert_eq!(
+                super::decode_intersection_geometry(word),
+                (kind, Some(last))
             );
+            assert!(matches!(
+                super::encode_intersection_geometry(kind, super::INTERSECTION_EVENT_INDEX_LIMIT),
+                Err(HypermeshError::CapacityOverflow {
+                    operation: "pairwise intersection geometry arena"
+                })
+            ));
         }
         assert_eq!(
             super::decode_intersection_geometry(super::COPLANAR_OVERLAP_EVENT),
@@ -5642,6 +5904,7 @@ mod tests {
         );
     }
 
+    /// The common rational origin of two cuts occupies one point slot.
     #[test]
     fn exact_segment_endpoints_share_one_compact_point_arena() {
         let origin = Point3::origin();
@@ -5672,6 +5935,8 @@ mod tests {
         );
     }
 
+    /// A vertical cutter crosses two labelled horizontal edges. Each point must retain the
+    /// corresponding edge and cutter face.
     #[test]
     fn retained_graph_points_carry_canonical_crossing_recipes() {
         let decisions = crate::test_support::approximate_decisions();
@@ -5730,6 +5995,8 @@ mod tests {
         );
     }
 
+    /// Identical source recipes let two cuts share their radical endpoint and their
+    /// rational origin.
     #[test]
     fn structural_recipe_interning_shares_symbolic_points_without_equality() {
         let symbolic = Point3::new(Real::from(2).sqrt().unwrap(), Real::zero(), Real::zero());
@@ -5782,6 +6049,8 @@ mod tests {
         );
     }
 
+    /// Force two fingerprints to reach one chain and check that unequal recipes retain
+    /// separate positions.
     #[test]
     fn structural_recipe_interning_disambiguates_fingerprint_collisions() {
         let first_identity = ConstructionVertexIdentity::Source { mesh: 0, vertex: 4 };
@@ -5821,6 +6090,8 @@ mod tests {
         );
     }
 
+    /// Reusing a recipe with a contradictory rational position must leave the earlier
+    /// contact intact.
     #[test]
     fn structural_recipe_interning_rejects_exact_materialization_contradictions() {
         let identity = ConstructionVertexIdentity::Source { mesh: 0, vertex: 4 };
@@ -5847,6 +6118,8 @@ mod tests {
         assert_eq!(graph.events.len(), 2);
     }
 
+    /// Inserting two names for one exact point in either order must select the smaller
+    /// source vertex.
     #[test]
     fn exact_aliases_choose_order_independent_canonical_recipe() {
         let point = |vertex| ConstructedIntersectionPoint {
@@ -5887,6 +6160,8 @@ mod tests {
         assert_eq!(reversed.point_identities, graph.point_identities);
     }
 
+    /// An unlabelled pair containing a radical is appended intact on each use, including
+    /// its rational endpoint.
     #[test]
     fn symbolic_segment_endpoints_do_not_add_an_equality_decision() {
         let symbolic = Point3::new(Real::from(2).sqrt().unwrap(), Real::zero(), Real::zero());
@@ -5906,6 +6181,7 @@ mod tests {
         );
     }
 
+    /// Reject an oversized face count or an absent face without publishing a contact.
     #[test]
     fn invalid_face_append_fails_without_mutating_the_arena() {
         #[cfg(target_pointer_width = "64")]
@@ -5915,6 +6191,8 @@ mod tests {
         assert_eq!(graph.finish().unwrap().events.len(), 0);
     }
 
+    /// A saturated opposite row must prevent all paired insertions and make finalization
+    /// fail.
     #[test]
     fn pair_append_failures_leave_no_half_edge_or_orphan_segment() {
         let mut graph = PairwiseIntersectionGraphBuilder::new(2).unwrap();
@@ -5958,6 +6236,7 @@ mod tests {
         assert!(graph.finish().is_err());
     }
 
+    /// Reject all five paired contact kinds on a single face before adding geometry.
     #[test]
     fn self_pair_is_rejected_without_mutation() {
         let mut graph = PairwiseIntersectionGraphBuilder::new(1).unwrap();

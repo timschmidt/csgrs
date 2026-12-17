@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh intersection graph storage (2026-12-17)
+
+Handle `HypermeshError::ReservationFailed` when the allocator refuses an
+addressable request for face counts, face-pair facts, events, segments,
+construction recipes, offsets or ordered rows. The error retains the
+operation label and original collection error. Retry the operation with
+the same inputs once storage is available. A count outside the compact
+index range or an unaddressable inline byte count still yields
+`CapacityOverflow`. This change covers the graph builder’s explicit
+reservations.
+
 ## Hypermesh planar reduction storage (2026-12-17)
 
 Handle `HypermeshError::ReservationFailed { operation, source }` when an
