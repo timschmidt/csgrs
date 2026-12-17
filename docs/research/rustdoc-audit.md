@@ -52639,6 +52639,41 @@ Local evidence branch `rustdoc-semicircle-contacts-20261217` at
 `aef14c0336880ca7556f6883f314ea6005154171` retains `docs/evidence/2026-12-17-semicircle-contacts`
 (37 files, 810,700 bytes, digest `605c593d5f0aadcb0509ba947062fe750b51159dd463d2baff794aee63059bde`).
 
+## Hypercurve exports and finite vertex means (17 December 2026)
+
+Base `f8ffd107a8c8fe0c0dced0043b38f766fe6603f5`. For P1, P6, P16 and P37, checked the bindings in
+`crates/hypercurve/src/lib.rs` against their definitions and consumers.
+Added descriptions to 240 root exports, the crate-visible import groups,
+33 font bindings in `crates/hypercurve/src/hershey.rs` and the two native
+shape exports in `crates/hypercurve/src/svg.rs` and
+`crates/hypercurve/src/svg/exact.rs`. Verified binding paths, visibility,
+conditional compilation and the introductions on 254 default and 268
+all-feature public root pages. `scripts/test-hypercurve-rustdoc.py` now
+checks named re-exports in the private inventories. Sixteen negative
+controls caught removed descriptions. This closes 226 default and 275
+all-feature export gaps. Private imports absent from JSON still need
+source review.
+
+Two new fixtures in `crates/hypercurve/src/native_region_tests.rs`
+reproduced lost singleton centroids in both finite APIs. One projects
+a nonzero exact segment with x coordinates 2^54 and 2^54 + 1 to the
+same binary64 vertex. In `crates/hypercurve/src/finite_projection.rs`
+remove a closing duplicate only when another vertex precedes it. Keep
+interior multiplicity, validate every checked vertex and retain the
+triangulation minimum. These are means of finite vertices. They confer
+no exact region or source fidelity guarantee.
+
+Passed 117 default and 285 optimized all-feature tests, including the
+two regressions, triangulation and SVG replay. Formatting, Hypercurve
+all-feature library and test Clippy with warnings denied, 10 doctests
+per configuration, private HTML and JSON builds, test expansions and
+focused script checks passed. Full workflows remain waived. No
+whole-file or performance claim.
+
+Local evidence branch `rustdoc-hypercurve-exports-20261217` at
+`255e4d21cef6ceb4af33f87e36170de4d3c72d11` retains `docs/evidence/2026-12-17-hypercurve-exports`
+(33 files, 410,138 bytes, digest `152ef3e126e61208a293b83ee41102fdf66e965fadc8cbee4aace5f647a09edf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

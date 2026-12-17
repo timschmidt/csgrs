@@ -1676,3 +1676,58 @@ fn affine_identity_respects_work_refusal() {
         assert_eq!(map().unwrap(), input);
     }
 }
+
+/// Ignore only a second copy of the first vertex at the end. A singleton
+/// still contributes once and repeated interior vertices carry full weight.
+#[test]
+fn finite_vertex_centroid_preserves_singletons_and_multiplicity() {
+    let a = [3.0, -6.0];
+    let b = [0.0, 3.0];
+    for (points, expected) in [
+        (vec![], None),
+        (vec![a], Some(a)),
+        (vec![a, a], Some(a)),
+        (vec![a, b, b, a], Some([1.0, 0.0])),
+        (vec![a, b, a, a], Some([2.0, -3.0])),
+    ] {
+        assert_eq!(
+            (
+                finite_polyline_vertex_centroid(&points),
+                try_finite_polyline_vertex_centroid(&points).unwrap()
+            ),
+            (expected, expected)
+        );
+    }
+    for point in [[f64::NAN, 0.0], [1.0, f64::INFINITY]] {
+        assert_eq!(
+            try_finite_polyline_vertex_centroid(&[point]).unwrap_err(),
+            CurveError::NonFiniteProjectionPoint
+        );
+    }
+    assert_eq!(
+        try_finite_polyline_vertex_centroid(&[[f64::MAX, 0.0], [f64::MAX, 1.0]]).unwrap_err(),
+        CurveError::NonFiniteProjectionPoint
+    );
+}
+
+/// The line from 2^54 to 2^54+1 has positive exact length. Both endpoints
+/// round to the same binary64 vertex and the finite statistic must keep it.
+#[test]
+fn projected_short_line_has_one_centroid_vertex() {
+    let start = 1_i64 << 54;
+    let point = |x: i64| crate::Point2::new(Real::from(x), Real::from(7));
+    let line = crate::LineSeg2::try_new(point(start), point(start + 1)).unwrap();
+    let curve = CurveString2::try_new(vec![Segment2::Line(line)]).unwrap();
+    let polyline = curve
+        .project_to_finite_polyline(&FiniteProjectionOptions::try_new(2.0).unwrap())
+        .unwrap();
+    let expected = [18_014_398_509_481_984.0, 7.0];
+    assert_eq!(polyline.points(), &[expected]);
+    assert_eq!(
+        (
+            polyline.vertex_centroid(),
+            polyline.try_vertex_centroid().unwrap()
+        ),
+        (Some(expected), Some(expected))
+    );
+}

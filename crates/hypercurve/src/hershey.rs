@@ -356,12 +356,99 @@ const fn coordinate(encoded: u8) -> i32 {
 
 /// Built-in compiled font catalog.
 pub mod fonts {
-    pub use crate::hershey_data::{
-        ALL, ASTROLOGY, CURSIVE, CYRILC_1, CYRILLIC, FUTURAL, FUTURAM, GOTHGBT, GOTHGRT, GOTHICENG,
-        GOTHICGER, GOTHICITA, GOTHITT, GREEK, GREEKC, GREEKS, JAPANESE, MARKERS, MATHLOW, MATHUPP,
-        METEOROLOGY, MUSIC, ROWMAND, ROWMANS, ROWMANT, SCRIPTC, SCRIPTS, SYMBOLIC, TIMESG, TIMESI,
-        TIMESIB, TIMESR, TIMESRB,
-    };
+    /// Iterate over the 32 built-in repertoires in catalog order.
+    pub use crate::hershey_data::ALL;
+    /// Choose `astrology` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::ASTROLOGY;
+    /// Choose `cursive` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::CURSIVE;
+    /// Look up `cyrilc_1` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::CYRILC_1;
+    /// Choose `cyrillic` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::CYRILLIC;
+    /// Choose `futural` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::FUTURAL;
+    /// Choose `futuram` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::FUTURAM;
+    /// Look up `gothgbt` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::GOTHGBT;
+    /// Look up `gothgrt` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::GOTHGRT;
+    /// Choose `gothiceng` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::GOTHICENG;
+    /// Choose `gothicger` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::GOTHICGER;
+    /// Choose `gothicita` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::GOTHICITA;
+    /// Look up `gothitt` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::GOTHITT;
+    /// Choose `greek` glyphs by position. All 96 records have the same historical ID.
+    pub use crate::hershey_data::GREEK;
+    /// Look up `greekc` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::GREEKC;
+    /// Look up `greeks` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::GREEKS;
+    /// Choose `japanese` glyphs by position. All 193 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::JAPANESE;
+    /// Choose `markers` glyphs by position. All 97 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::MARKERS;
+    /// Choose `mathlow` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::MATHLOW;
+    /// Choose `mathupp` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::MATHUPP;
+    /// Choose `meteorology` glyphs by position. All 96 records have the same
+    /// historical ID.
+    pub use crate::hershey_data::METEOROLOGY;
+    /// Choose `music` glyphs by position. All 96 records have the same historical ID.
+    pub use crate::hershey_data::MUSIC;
+    /// Look up `rowmand` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::ROWMAND;
+    /// Look up `rowmans` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::ROWMANS;
+    /// Look up `rowmant` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::ROWMANT;
+    /// Look up `scriptc` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::SCRIPTC;
+    /// Look up `scripts` glyphs by slot and inspect the original ID of each of the 96
+    /// records.
+    pub use crate::hershey_data::SCRIPTS;
+    /// Choose `symbolic` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::SYMBOLIC;
+    /// Choose `timesg` glyphs by position. All 96 records have the same historical ID.
+    pub use crate::hershey_data::TIMESG;
+    /// Choose `timesi` glyphs by position. All 96 records have the same historical ID.
+    pub use crate::hershey_data::TIMESI;
+    /// Choose `timesib` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::TIMESIB;
+    /// Choose `timesr` glyphs by position. All 96 records have the same historical ID.
+    pub use crate::hershey_data::TIMESR;
+    /// Choose `timesrb` glyphs by position. All 96 records have the same historical
+    /// ID.
+    pub use crate::hershey_data::TIMESRB;
 }
 
 /// Creates native open curve strings for single-stroke text.

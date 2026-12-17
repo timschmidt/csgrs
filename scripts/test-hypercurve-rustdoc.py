@@ -77,17 +77,17 @@ def check_helper_intervals(report):
 
 
 def check_authored_docs(report):
-    """Require all named declarations, tuple fields and handwritten trait members.
+    """Require named declarations and exports, tuple fields and handwritten trait members.
 
     Run separately on each private inventory so a gap shared by both builds
     or exclusive to the library cannot disappear in the test-only comparison.
-    Derived members, exports and registered tests have separate inventories.
+    Derived members, unnamed exports and registered tests have separate inventories.
     """
     coverage = item_coverage(report, set())
     if coverage["crate"] != "hypercurve":
         raise SystemExit("expected private Hypercurve JSON")
     coverage["missing"] = [row for row in coverage["missing"]
-                           if row["role"] in {"declaration", "trait implementation member"}]
+                           if row["role"] != "derived trait member"]
     failures = list(diagnostics(coverage))
     if failures:
         raise SystemExit("\n".join(failures))

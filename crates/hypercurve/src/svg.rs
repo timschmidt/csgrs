@@ -51,6 +51,8 @@
 
 mod exact;
 mod path_numbers;
+/// Count definitions and references in a native parallel graph, including unused
+/// entries.
 pub use exact::NativeParallelFidelityShape2;
 use path_numbers::PathNumbers;
 

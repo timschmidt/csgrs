@@ -10,6 +10,8 @@ use crate::{
     PolynomialSplineCurve2, QuadraticBezier2, RationalBezier2, RationalQuadraticBezier2, Real,
     SplinePeriodicity2,
 };
+/// Report the degree, element count and dependency depth used for native graph
+/// admission.
 pub use native_fidelity::NativeParallelFidelityShape2;
 use std::fmt::Write;
 

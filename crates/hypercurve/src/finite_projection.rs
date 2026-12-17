@@ -146,18 +146,16 @@ impl FinitePolyline2 {
         try_finite_ring_signed_area(&self.points)
     }
 
-    /// Returns the arithmetic centroid of this finite projected polyline.
-    ///
-    /// This is a boundary-product measurement over emitted finite vertices, not
-    /// an exact centroid of the native curve or filled area. A repeated closing
-    /// vertex is ignored. Keeping this helper on the projected polyline type
-    /// prevents downstream crates from reimplementing small finite adapters
-    /// around hypercurve output. The exact-object/boundary split follows exact-computation discipline.
+    /// Average the emitted vertices with [`finite_polyline_vertex_centroid`].
+    /// An empty projection has no mean. A singleton contributes once even if
+    /// several source points rounded to that vertex. A repeated closing point
+    /// contributes no extra weight. The result measures projected vertices only.
     pub fn vertex_centroid(&self) -> Option<[f64; 2]> {
         finite_polyline_vertex_centroid(&self.points)
     }
 
-    /// Returns the checked arithmetic centroid of this projected polyline.
+    /// Average the same vertices as [`Self::vertex_centroid`] and report a
+    /// nonfinite coordinate or overflow as [`CurveError::NonFiniteProjectionPoint`].
     pub fn try_vertex_centroid(&self) -> CurveResult<Option<[f64; 2]>> {
         try_finite_polyline_vertex_centroid(&self.points)
     }
@@ -392,41 +390,37 @@ pub fn try_finite_ring_signed_area(ring: &[[f64; 2]]) -> CurveResult<f64> {
         .ok_or(CurveError::NonFiniteProjectionPoint)
 }
 
-/// Returns the arithmetic centroid of finite polyline vertices.
+/// Compute the arithmetic mean of projected vertex coordinates in input order.
 ///
-/// A repeated final closing point is ignored so closed-ring projections do not
-/// overweight the first vertex. This is a finite boundary statistic only; exact
-/// geometric centroids belong on native curve/region facts.
+/// Empty input gives `None`. A single vertex is its own mean. Omit one final
+/// copy of the first vertex and count interior repetitions. This statistic
+/// gives each retained vertex equal weight regardless of edge lengths or area.
+/// Nonfinite values and overflow can propagate through the sums. Use
+/// [`try_finite_polyline_vertex_centroid`] to reject them.
 pub fn finite_polyline_vertex_centroid(points: &[[f64; 2]]) -> Option<[f64; 2]> {
-    let unique = points
-        .iter()
-        .copied()
-        .enumerate()
-        .filter_map(|(index, point)| {
-            (index + 1 != points.len() || Some(&point) != points.first()).then_some(point)
-        })
-        .collect::<Vec<_>>();
-    if unique.is_empty() {
+    let vertices = without_closing_vertex(points);
+    if vertices.is_empty() {
         return None;
     }
-    let count = unique.len() as f64;
-    let (sum_x, sum_y) = unique
+    let count = vertices.len() as f64;
+    let (sum_x, sum_y) = vertices
         .iter()
         .fold((0.0, 0.0), |(x, y), point| (x + point[0], y + point[1]));
     Some([sum_x / count, sum_y / count])
 }
 
-/// Returns the checked arithmetic centroid of finite polyline vertices.
+/// Compute the same vertex mean as [`finite_polyline_vertex_centroid`].
 ///
-/// A repeated final closing point is ignored. Non-finite coordinates or
-/// arithmetic overflow are reported explicitly.
+/// Return `Ok(None)` only for empty input. Validate every input vertex before
+/// dropping a duplicate closing point. Nonfinite coordinates and overflow
+/// during accumulation give [`CurveError::NonFiniteProjectionPoint`].
 pub fn try_finite_polyline_vertex_centroid(points: &[[f64; 2]]) -> CurveResult<Option<[f64; 2]>> {
-    let unique = finite_unique_polyline_vertices(points)?;
-    if unique.is_empty() {
+    let vertices = checked_polyline_vertices(points)?;
+    if vertices.is_empty() {
         return Ok(None);
     }
-    let count = unique.len() as f64;
-    let (sum_x, sum_y) = unique.iter().try_fold((0.0, 0.0), |(x, y), point| {
+    let count = vertices.len() as f64;
+    let (sum_x, sum_y) = vertices.iter().try_fold((0.0, 0.0), |(x, y), point| {
         let next_x = x + point[0];
         let next_y = y + point[1];
         (next_x.is_finite() && next_y.is_finite())
@@ -445,7 +439,7 @@ pub fn try_finite_polyline_vertex_centroid(points: &[[f64; 2]]) -> CurveResult<O
 /// repeated closing vertex.
 pub(crate) fn normalize_finite_ring_vertices(ring: &[[f64; 2]]) -> CurveResult<Vec<[f64; 2]>> {
     let mut normalized = Vec::with_capacity(ring.len());
-    for point in finite_unique_polyline_vertices(ring)? {
+    for &point in checked_polyline_vertices(ring)? {
         if normalized.last() == Some(&point) {
             continue;
         }
@@ -457,20 +451,24 @@ pub(crate) fn normalize_finite_ring_vertices(ring: &[[f64; 2]]) -> CurveResult<V
     Ok(normalized)
 }
 
-/// Validate every coordinate and omit a terminal copy of the first vertex. Interior
-/// repetitions are preserved.
-fn finite_unique_polyline_vertices(points: &[[f64; 2]]) -> CurveResult<Vec<[f64; 2]>> {
-    let mut unique = Vec::with_capacity(points.len());
-    for (index, &[x, y]) in points.iter().enumerate() {
+/// Omit one closing copy only when another vertex precedes it. Preserve
+/// interior repetitions because each contributes to the vertex mean.
+fn without_closing_vertex(points: &[[f64; 2]]) -> &[[f64; 2]] {
+    match points.split_last() {
+        Some((last, rest)) if rest.first() == Some(last) => rest,
+        _ => points,
+    }
+}
+
+/// Reject nonfinite coordinates, then borrow the vertices used for
+/// measurement or further ring normalization.
+fn checked_polyline_vertices(points: &[[f64; 2]]) -> CurveResult<&[[f64; 2]]> {
+    for &[x, y] in points {
         if !x.is_finite() || !y.is_finite() {
             return Err(CurveError::NonFiniteProjectionPoint);
         }
-        let point = [x, y];
-        if index + 1 != points.len() || Some(&point) != points.first() {
-            unique.push(point);
-        }
     }
-    Ok(unique)
+    Ok(without_closing_vertex(points))
 }
 
 /// Accumulate one oriented edge determinant, rejecting nonfinite intermediate sums.
