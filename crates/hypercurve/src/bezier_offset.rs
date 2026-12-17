@@ -5606,10 +5606,11 @@ pub(crate) enum BezierAlgebraicCuspSemicircleIncidentLocation2 {
 /// cannot silently weaken a STRICT construction.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChord2 {
+    /// Shared endpoints, traversal chart and retained construction evidence.
     data: Arc<BezierAlgebraicChordData2>,
 }
 
-/// One endpoint displaced along an exact unit direction of a retained chord.
+/// An endpoint or contact displaced along an exact unit direction of a retained chord.
 ///
 /// The shared carrier keeps the two independently selected source endpoints
 /// separate and lazily evaluates either the left-normal image
@@ -5619,7 +5620,9 @@ pub(crate) struct BezierAlgebraicChord2 {
 /// coordinate, or approximate construction fact is introduced.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordParallelPoint2 {
+    /// Both ends share the frame, signed distance and derived caches.
     data: Arc<BezierAlgebraicChordParallelData2>,
+    /// Select the second chord endpoint. An explicit origin uses slot zero.
     at_end: bool,
 }
 
@@ -5723,23 +5726,31 @@ impl BezierAnalyticParallelPointParameter2 {
     }
 }
 
+/// Immutable definition of a translated unit displacement. Both ends
+/// use the same positive speed when a recursive field is needed.
 #[derive(Debug)]
 struct BezierAlgebraicChordParallelData2 {
+    /// Nondegenerate directed support supplying the unit tangent.
     source: BezierAlgebraicChord2,
     /// Optional arbitrary origin for a displaced interior/contact point.
     /// Endpoint pairs leave this empty and share one allocation selected by
     /// `at_end`, preserving their compact two-word handles.
     source_point: Option<Arc<CurvePoint2>>,
+    /// Signed length along the chosen unit vector.
     distance: Real,
+    /// Horizontal translation applied after the metric displacement.
     translation_x: Real,
+    /// Vertical translation applied after the metric displacement.
     translation_y: Real,
     /// Reuses one lazy normalized-expression carrier for offset normals and
     /// corner-setback tangents.
     direction: BezierAlgebraicChordUnitDisplacement2,
+    /// Construction policy to replay alongside the support's policy.
     policy: CurveContext,
+    /// Displaced origins in a shared projective field, in traversal order.
     recursive_points: OnceLock<[BezierRecursiveQuadraticProjectivePoint2; 2]>,
-    // A strict derived representation shares the original immutable construction.
-    // Failed or exhausted attempts never populate this cache.
+    /// Cartesian pairs in the selected field, indexed by endpoint.
+    /// Only successful strict imports populate this cache.
     selected_points: OnceLock<[[crate::selected_field::Value; 2]; 2]>,
     /// Retained conservative endpoint-box outcomes, keyed by endpoint,
     /// refinement, locality and policy.
@@ -5749,14 +5760,21 @@ struct BezierAlgebraicChordParallelData2 {
     joint_field: OnceLock<bool>,
 }
 
+/// Joint projective coordinates for the images and their direction.
+/// A collinear support can simplify the direction without moving a trim.
 struct BezierAlgebraicChordParallelRecursiveFrame2 {
+    /// Offset endpoints, or two copies of one displaced contact.
     displaced: [BezierRecursiveQuadraticProjectivePoint2; 2],
+    /// Points whose difference supplies the direction before normalization.
     direction_endpoints: [BezierRecursiveQuadraticProjectivePoint2; 2],
 }
 
+/// Choose the unit vector multiplied by the signed length.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BezierAlgebraicChordUnitDisplacement2 {
+    /// Rotate the traversal tangent counterclockwise by a quarter turn.
     LeftNormal,
+    /// Follow the chord traversal for a signed setback.
     Tangent,
 }
 
@@ -5769,13 +5787,18 @@ enum BezierAlgebraicChordUnitDisplacement2 {
 /// on the algebraic parallel-carrier boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BezierAlgebraicChordAxisDirection2 {
+    /// Increasing abscissa at fixed height.
     PositiveX,
+    /// Decreasing abscissa at fixed height.
     NegativeX,
+    /// Increasing ordinate at fixed abscissa.
     PositiveY,
+    /// Decreasing ordinate at fixed abscissa.
     NegativeY,
 }
 
 impl BezierAlgebraicChordAxisDirection2 {
+    /// Return the signed integer components of the exact unit tangent.
     const fn cardinal_components(self) -> (i8, i8) {
         match self {
             Self::PositiveX => (1, 0),
@@ -5785,6 +5808,7 @@ impl BezierAlgebraicChordAxisDirection2 {
         }
     }
 
+    /// Select the coordinate varying along the chord, ignoring traversal.
     pub(crate) const fn axis(self) -> Axis2 {
         match self {
             Self::PositiveX | Self::NegativeX => Axis2::X,
@@ -5817,6 +5841,7 @@ impl BezierAlgebraicChordAxisDirection2 {
         }
     }
 
+    /// Lift the cardinal tangent to exact scalars without taking a square root.
     pub(crate) fn unit_tangent(self) -> (Real, Real) {
         match self {
             Self::PositiveX => (Real::one(), Real::zero()),
@@ -5826,6 +5851,7 @@ impl BezierAlgebraicChordAxisDirection2 {
         }
     }
 
+    /// Pair the varying coordinate with its order along the directed segment.
     const fn parameter_axis(self) -> BezierAlgebraicChordParameterAxis2 {
         BezierAlgebraicChordParameterAxis2 {
             axis: self.axis(),
@@ -10812,6 +10838,19 @@ fn compact_contact_coordinates(
             hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
         })
     })
+}
+
+/// Admit an optional point projection whose return type lacks an
+/// uncertainty arm. A strict pass can decline a qualified source.
+/// A work or storage refusal must remain visible on the error channel.
+fn admit_optional_projection(admission: Classification<()>) -> CurveResult<bool> {
+    match crate::policy::classification_after_work(admission) {
+        Classification::Decided(()) => Ok(true),
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            Err(CurveError::UncertainFiniteCurveProjection { reason })
+        }
+        Classification::Uncertain(_) => Ok(false),
+    }
 }
 
 /// Optional projection evidence may decline when a point has no usable

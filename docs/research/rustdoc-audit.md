@@ -49969,6 +49969,100 @@ Local evidence branch `rustdoc-chord-tangents-20261216` at
 `9179304f354f6de99228f19efacae5cafe47fa62` retains `docs/evidence/2026-12-16-chord-tangents`
 (67 files, 890,483 bytes, digest `ec312d6a92e430882c0778a71d8383efec3c2fd047b84ab9e0a17f2e3bb4b0f5`).
 
+## Selected normal contacts and displaced chord endpoints (16 December 2026)
+
+Starting at `5670fae96c8648168d1792fcf434d5f2b7facd61`, checked P8–P11,
+P14, P19 and P35–P37 for selected nonzero-radius half-circle cuts
+and signed displacements on directed nondegenerate chords. The tests
+exercise the internal proof adapters, including calls outside the
+usual point wrapper.
+
+- In `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`
+  reviewed isolated incidence ownership, the four selected tangent
+  and normal order predicates, direct pair recognition, projection,
+  target inversion and probe construction. During construction the
+  angular predicates check the selected chart. Subsequent scalar
+  order uses the policy-aware parameter wrapper. Restricted the four
+  helpers to their actual callers. The point adapters now check the
+  mapped selection before using a retained image or radial probe.
+  Checked the anchor description in
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`.
+- In `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`
+  checked signed distances, axis signs, identity and single-field
+  images. An independently rebuilt reverse and the original were
+  both forward relative to their own roots. Comparing those flags
+  gave false inequality and the wrong coordinate order. Compare the
+  two oriented supports directly after checking support identity.
+  With C = (1,2), t the positive root of 2t² = 1 and N = (−t,t),
+  distance −2 on the reverse gives C + 2N, while −3 decreases x and
+  increases y. The rational target (1−u,2+u) reaches C + N exactly
+  at u = t. Check the unique inverse by scalar equality even when
+  it is stored as a selected fiber.
+- Checked endpoint and contact origins, tangent and normal shifts,
+  recursive fields, represented coordinates, carrier identity,
+  cardinal projections, concentric incidence, bounds and cache
+  admission. A finite diagonal contact at (1,1) was replaced by
+  (0,0) for the direction proof. Displacing the suffix by √2
+  then gave (−1,1) in the recursive cache. Keep the authored ray
+  for direction but import the trim for the displaced origin.
+  Check exact images (0,2) and (1,3) under reversal, either cache
+  fill order and both policies. Explicit resource failure stops
+  the bound fallback and is excluded from the strict cache.
+- In `crates/hypercurve/src/bezier_offset.rs` checked the shared
+  displacement and direction records and the optional projection
+  error conversion. Checked the complementary sign and rotated
+  overlap in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+  Reused the optional contact checks in
+  `crates/hypercurve/src/bezier_offset/conversion_tests/chord_contact_replay.rs`
+  and the diagonal fixture in
+  `crates/hypercurve/src/bezier_offset/conversion_tests/parallel_point.rs`.
+  Added twelve cases in
+  `crates/hypercurve/src/bezier_offset/conversion_tests/normal_replay.rs`
+  and thirteen in
+  `crates/hypercurve/src/bezier_offset/conversion_tests/displacement_replay.rs`.
+
+The tests alone failed all 25 cases on the parent. Twenty lost
+the construction qualification. Two bypassed a work refusal on a
+conversion or cached box. Three returned the geometric errors above.
+The qualified probes use separate observations for construction and
+replay. They also check forced strict withdrawal, denial and retry.
+
+Both private Rustdoc builds passed with warnings denied. Checked eight
+rendered pages and eleven generated methods in both configurations,
+including field order, variant names, copying and discriminant equality.
+This review does not supply individual derived method prose. The
+inventories closed 54 declaration gaps and one existing test gap with
+no additional missing identities. Default and all features retain
+1,902 and 1,903 declaration gaps respectively, none public in these
+library inventories. The offset root accounts for 352. Expanded tests
+have prose on 1,241/2,323 and 1,306/2,388 cases. Other targets, trait
+members, re-exports and remaining source reviews are still open.
+
+Workspace formatting and all-feature Hypercurve library and test Clippy
+passed with warnings denied after formatting the added coordinate
+assertion. The inventory tools passed 25 tests. Debug passed 153
+focused cases in each configuration. The all-feature debug rerun
+also checked the strengthened coordinate assertion. Release passed
+181 library cases, including the strict and approximate recursive
+diameter chains. Integration passed 65 intersections, 57 SVG replays,
+15 selected point-incidence cases and 14 polynomial charts. HyperBREP
+passed 30 extrusion and parameter cases. HyperDRC passed three board
+and outline cases. The overlap benchmark completed 250 iterations and
+four corner edits completed ten each. Nine fresh processes completed
+trimmed-origin, reversed-axis and rational inversion cases with a
+maximum peak of 16,132 KiB including the harness. These observations
+establish fixture completion only. The owner waived full workflow
+checks.
+
+Continue with the chord-pair point adapters, related parameter equality
+across overlap transports, and storage failures in the remaining
+projection paths. This pass does not qualify general angular closure
+or rule out other origin substitutions in specialized predicates.
+
+Local evidence branch `rustdoc-normal-replay-20261216` at
+`da569371abd56c1447f00351f9f24ff1d658e2b0` retains `docs/evidence/2026-12-16-normal-replay`
+(78 files, 1,486,694 bytes, digest `a0df827d4f4483de8b6b841640fa38b184ebea474aae465cc0ce21c56a1abb3d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -284,7 +284,7 @@ fn collapsed_radius_replays_branch_policy() {
 
 /// Optional evidence may decline during a forced strict pass. A denied
 /// scope must retain its reason on the fallible projection channel.
-fn check_optional_contact<T: std::fmt::Debug + PartialEq>(
+pub(super) fn check_optional_contact<T: std::fmt::Debug + PartialEq>(
     query: impl Fn() -> CurveResult<Option<T>>,
     expected: T,
 ) {

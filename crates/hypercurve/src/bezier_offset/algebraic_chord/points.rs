@@ -2551,6 +2551,7 @@ impl BezierAlgebraicChordParallelPoint2 {
     /// Admit the construction and its supporting chords in the current predicate pass.
     /// A permitted qualified dependency contributes to the caller's certainty receipt.
     pub(crate) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
+        decided!(crate::policy::decided_after_work(()));
         decided!(policy.consume_retained_policy(self.data.policy));
         policy.consume_retained_policy(self.data.source.policy())
     }
@@ -2560,6 +2561,9 @@ impl BezierAlgebraicChordParallelPoint2 {
         policy.accepts_retained_policy(self.data.policy)
     }
 
+    /// Retain both endpoints translated by the same signed left-normal
+    /// distance and Cartesian shift. Share the construction and defer
+    /// normalization until a consumer needs the direction.
     pub(crate) fn new_pair(
         source: BezierAlgebraicChord2,
         distance: Real,
@@ -2589,6 +2593,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         )
     }
 
+    /// Select an endpoint and move along the chord tangent. Positive
+    /// distances follow traversal even when the origin is the end.
     pub(in crate::bezier_offset) fn tangent_endpoint(
         source: BezierAlgebraicChord2,
         at_end: bool,
@@ -2613,6 +2619,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         }
     }
 
+    /// Use the directed chord for its left normal and the supplied
+    /// contact as the origin. The contact need not be an endpoint.
     pub(in crate::bezier_offset) fn normal_displaced_point(
         source: BezierAlgebraicChord2,
         source_point: CurvePoint2,
@@ -2637,6 +2645,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         }
     }
 
+    /// Retain a signed tangent setback from an explicit point while
+    /// keeping its coordinates independent of the direction field.
     pub(in crate::bezier_offset) fn tangent_displaced_point(
         source: BezierAlgebraicChord2,
         source_point: CurvePoint2,
@@ -2706,7 +2716,7 @@ impl BezierAlgebraicChordParallelPoint2 {
         &self,
         policy: &CurveContext,
     ) -> Option<Point2> {
-        if !self.accepts_policy(policy) {
+        if !self.consume_policy(policy).is_decided() {
             return None;
         }
         let source = self.source_endpoint().coordinates()?;
@@ -2721,6 +2731,11 @@ impl BezierAlgebraicChordParallelPoint2 {
         ))
     }
 
+    /// Import the origins and direction into one field and reuse or
+    /// adjoin the positive speed. A substituted support endpoint supplies
+    /// direction only. Cache both physical images after construction.
+    /// Missing point imports can decline, incompatible arithmetic can
+    /// remain undecided and a contradictory speed is a topology error.
     pub(in crate::bezier_offset) fn recursive_projective_frame(
         &self,
         policy: &CurveContext,
@@ -2731,8 +2746,23 @@ impl BezierAlgebraicChordParallelPoint2 {
                     .into(),
             ));
         }
+        decided!(self.consume_policy(policy), Ok);
         let [source_start, source_end] = self.source_direction_endpoints(policy);
-        let points = [self.source_endpoint(), source_start, source_end];
+        // direction_endpoints can replace one trimmed contact by an
+        // authored endpoint on the same ray. Import the missing origin
+        // even if the other endpoint is the first to populate the cache.
+        let source = &self.data.source;
+        let replacement = if self.data.source_point.is_some() {
+            None
+        } else if !std::ptr::eq(source_start, source.start()) {
+            Some((0, source.start()))
+        } else if !std::ptr::eq(source_end, source.end()) {
+            Some((1, source.end()))
+        } else {
+            None
+        };
+        let origin = replacement.map_or_else(|| self.source_endpoint(), |(_, point)| point);
+        let points = [origin, source_start, source_end];
         let points = match recursive_projective_evidence_points(&points, policy)? {
             Classification::Decided(Some(points)) => points,
             Classification::Decided(None) => {
@@ -2880,7 +2910,11 @@ impl BezierAlgebraicChordParallelPoint2 {
         let origins = if self.data.source_point.is_some() {
             [origin.clone(), origin]
         } else {
-            [start, end]
+            let mut origins = [start, end];
+            if let Some((index, _)) = replacement {
+                origins[index] = origin;
+            }
+            origins
         };
         let [Some(first), Some(second)] = origins.each_ref().map(displaced) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
@@ -2910,6 +2944,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                     .into(),
             ));
         }
+        decided!(self.consume_policy(policy), Ok);
         let index = usize::from(self.data.source_point.is_none() && self.at_end);
         if let Some(points) = self.data.recursive_points.get() {
             return Ok(Classification::Decided(Some(points[index].clone())));
@@ -2919,6 +2954,9 @@ impl BezierAlgebraicChordParallelPoint2 {
             .map(|frame| frame.map(|frame| frame.displaced[index].clone())))
     }
 
+    /// Export separate Cartesian roots. Try cardinal translation first,
+    /// then represented unit components. If the latter lose correlation,
+    /// attempt strict projective replay. Propagate an unresolved export.
     pub(in crate::bezier_offset) fn represented_coordinates(
         &self,
         policy: &CurveContext,
@@ -2929,6 +2967,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                     .into(),
             ));
         }
+        decided!(self.consume_policy(policy), Ok);
         if let Some(cardinal) = self.strict_cardinal_point_evidence(policy)? {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -3082,10 +3121,14 @@ impl BezierAlgebraicChordParallelPoint2 {
         })
     }
 
+    /// Recognize the same slot in one allocation without a geometric test.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         self.at_end == other.at_end && Arc::ptr_eq(&self.data, &other.data)
     }
 
+    /// Match shared storage or identical displacement inputs including
+    /// policy, ignoring the endpoint selector. Other constructions may
+    /// still describe the same point.
     pub(in crate::bezier_offset) fn shares_carrier(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.source == other.data.source
@@ -4345,6 +4388,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         }))
     }
 
+    /// Bound the selected image, permitting a joint projective direction
+    /// when separate endpoint boxes fail. A failed enclosure is uncertain.
     pub(crate) fn conservative_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -4353,6 +4398,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         self.conservative_bounds_refined_impl(refinement_steps, policy, false)
     }
 
+    /// Ask only for local endpoint boxes. An unresolved direction can
+    /// leave the image unbounded by this pass.
     pub(in crate::bezier_offset) fn conservative_local_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -4376,10 +4423,18 @@ impl BezierAlgebraicChordParallelPoint2 {
         local_only: bool,
     ) -> Classification<Aabb2> {
         const RETAINED_BOUNDS: usize = 64;
+        decided!(self.consume_policy(policy));
+        let compute = || {
+            crate::policy::classification_after_work(self.uncached_conservative_bounds_refined(
+                refinement_steps,
+                policy,
+                local_only,
+            ))
+        };
         // An approximate-capable scope must observe each consumed decision,
         // so only strict outcomes are shared.
         if policy.permits_approximate_512() {
-            return self.uncached_conservative_bounds_refined(refinement_steps, policy, local_only);
+            return compute();
         }
         let key = (self.at_end, refinement_steps, local_only, *policy);
         if let Some((_, outcome)) = self
@@ -4391,10 +4446,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         {
             return outcome;
         }
-        let result =
-            self.uncached_conservative_bounds_refined(refinement_steps, policy, local_only);
-        if result != Classification::Uncertain(UncertaintyReason::BudgetExhausted)
-            && hypersolve::work_budget::exhaustion().is_none()
+        let result = compute();
+        if !matches!(result, Classification::Uncertain(reason) if reason.is_resource_failure())
             && let Ok(mut cache) = self.data.bounds.lock()
             && cache.len() < RETAINED_BOUNDS
         {
@@ -4403,6 +4456,10 @@ impl BezierAlgebraicChordParallelPoint2 {
         result
     }
 
+    /// Translate the origin box directly for zero distance. Otherwise
+    /// enclose the direction divided by a positive speed, then scale and
+    /// translate. A box containing zero speed can prevent division.
+    /// Resource refusals stop both local and promoted attempts.
     fn uncached_conservative_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -4435,31 +4492,33 @@ impl BezierAlgebraicChordParallelPoint2 {
             ));
         }
         let [source_start, source_end] = self.source_direction_endpoints(policy);
-        let (start, end) = match (endpoint_bounds(source_start), endpoint_bounds(source_end)) {
-            (Classification::Decided(start), Classification::Decided(end)) => (start, end),
-            _ => {
-                if local_only {
+        let pair = |start, end| {
+            let start = decided!(crate::policy::optional_predicate(start));
+            let end = decided!(crate::policy::optional_predicate(end));
+            Classification::Decided(start.zip(end))
+        };
+        let (start, end) = match decided!(pair(
+            endpoint_bounds(source_start),
+            endpoint_bounds(source_end)
+        )) {
+            Some(bounds) => bounds,
+            None if local_only => return Classification::Uncertain(UncertaintyReason::Ordering),
+            None => {
+                let Some(Some(points)) = decided!(optional_coordinate_proof(
+                    recursive_projective_evidence_points(&[source_start, source_end], policy)
+                )) else {
                     return Classification::Uncertain(UncertaintyReason::Ordering);
-                }
-                let points =
-                    match recursive_projective_evidence_points(&[source_start, source_end], policy)
-                    {
-                        Ok(Classification::Decided(Some(points))) => points,
-                        Ok(Classification::Decided(None) | Classification::Uncertain(_))
-                        | Err(_) => {
-                            return Classification::Uncertain(UncertaintyReason::Ordering);
-                        }
-                    };
+                };
                 let [start, end]: [BezierRecursiveQuadraticProjectivePoint2; 2] = points
                     .try_into()
                     .expect("a chord direction retains two projective endpoints");
-                let (Classification::Decided(start), Classification::Decided(end)) = (
+                let Some(bounds) = decided!(pair(
                     start.bounds_refined(refinement_steps),
                     end.bounds_refined(refinement_steps),
-                ) else {
+                )) else {
                     return Classification::Uncertain(UncertaintyReason::Ordering);
                 };
-                (start, end)
+                bounds
             }
         };
         let delta_x = real_interval_from_axis(&end, Axis2::X)
@@ -4551,13 +4610,15 @@ impl BezierAlgebraicChordParallelPoint2 {
         semicircle: &BezierAlgebraicCuspSemicircle2,
         policy: &CurveContext,
     ) -> CurveResult<Option<Classification<RealSign>>> {
+        if let Classification::Uncertain(reason) = self.consume_policy(policy) {
+            return Ok(Some(Classification::Uncertain(reason)));
+        }
         // A point authored directly in a chord's orthonormal frame around the
         // selected circle center has squared radius `distance^2`, independent
         // of the chord's selected endpoint fields.  Repeated collinear
         // translations are folded into `distance` by `translated`, so this
         // certificate survives subsequent exact offsets without projection.
-        if self.accepts_policy(policy)
-            && self.data.translation_x.zero_status() == ZeroKnowledge::Zero
+        if self.data.translation_x.zero_status() == ZeroKnowledge::Zero
             && self.data.translation_y.zero_status() == ZeroKnowledge::Zero
             && let Some(source_point) = self.data.source_point.as_deref()
         {
@@ -4578,8 +4639,7 @@ impl BezierAlgebraicChordParallelPoint2 {
                 }));
             }
         }
-        if !self.accepts_policy(policy)
-            || self.data.source_point.is_some()
+        if self.data.source_point.is_some()
             || self.data.direction != BezierAlgebraicChordUnitDisplacement2::LeftNormal
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_y.zero_status() != ZeroKnowledge::Zero
@@ -4692,6 +4752,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         Ok(None)
     }
 
+    /// Read one exact cardinal shift, including translation. Return
+    /// nothing without a certified axis or an admissible construction.
     pub(in crate::bezier_offset) fn strict_cardinal_axis_shift(
         &self,
         axis: Axis2,
@@ -4701,7 +4763,7 @@ impl BezierAlgebraicChordParallelPoint2 {
         // exactly -1, 0, or 1. Determine that component under STRICT so an
         // APPROXIMATE_512 equality never becomes a reusable construction
         // fact for a later coordinate sign.
-        if !policy.accepts_retained_policy(self.data.policy) {
+        if !self.consume_policy(policy).is_decided() {
             return None;
         }
         let direction = self.data.source.certified_axis_direction()?;
@@ -4731,7 +4793,7 @@ impl BezierAlgebraicChordParallelPoint2 {
         axis: Axis2,
         policy: &CurveContext,
     ) -> Option<Real> {
-        if !policy.accepts_retained_policy(self.data.policy) {
+        if !self.consume_policy(policy).is_decided() {
             return None;
         }
         let (tangent_x, tangent_y) = self.data.source.certified_unit_tangent()?;
@@ -4748,6 +4810,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         Some(translation + &self.data.distance * component)
     }
 
+    /// Return both signed shifts when the cardinal direction and
+    /// construction receipt are available for this pass.
     pub(in crate::bezier_offset) fn strict_cardinal_shifts(
         &self,
         policy: &CurveContext,
@@ -4769,6 +4833,9 @@ impl BezierAlgebraicChordParallelPoint2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Option<CurvePoint2>> {
+        if !admit_optional_projection(self.consume_policy(policy))? {
+            return Ok(None);
+        }
         let Some([shift_x, shift_y]) = self.strict_cardinal_shifts(policy) else {
             return Ok(None);
         };
@@ -4780,11 +4847,16 @@ impl BezierAlgebraicChordParallelPoint2 {
                 policy,
             )? {
                 Classification::Decided(point) => Some(point),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                }
                 Classification::Uncertain(_) => None,
             },
         )
     }
 
+    /// Expose the original point for a coordinate whose total cardinal
+    /// shift is proved zero under strict predicates.
     pub(in crate::bezier_offset) fn strict_preserved_axis_source<'a>(
         &'a self,
         axis: Axis2,
@@ -4815,6 +4887,11 @@ impl BezierAlgebraicChordParallelPoint2 {
             return Some(Err(CurveError::Topology(
                 "cardinal chord displacements crossed retained predicate policies".into(),
             )));
+        }
+        for point in [self, other] {
+            if let Classification::Uncertain(reason) = point.consume_policy(policy) {
+                return Some(Ok(Classification::Uncertain(reason)));
+            }
         }
         let first_shift = self.strict_cardinal_axis_shift(axis, policy)?;
         let second_shift = other.strict_cardinal_axis_shift(axis, policy)?;
@@ -4850,11 +4927,15 @@ impl BezierAlgebraicChordParallelPoint2 {
         })())
     }
 
+    /// Add a certified cardinal shift to an available scalar coordinate.
+    /// A missing scalar yields no value. An unknown shift or rejected
+    /// construction leaves the classification uncertain.
     pub(in crate::bezier_offset) fn exact_axis_coordinate(
         &self,
         axis: Axis2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
+        decided!(self.consume_policy(policy), Ok);
         let Some(shift) = self.strict_cardinal_axis_shift(axis, policy) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
         };
@@ -4887,26 +4968,30 @@ impl BezierAlgebraicChordParallelPoint2 {
         ))
     }
 
+    /// Pull the scalar back through a cardinal shift, then try strict
+    /// box separation before a common coordinate predicate. Forward
+    /// resource refusals even when another route might decide.
     pub(in crate::bezier_offset) fn axis_coordinate_order_to_real(
         &self,
         axis: Axis2,
         value: &Real,
         policy: &CurveContext,
     ) -> Classification<std::cmp::Ordering> {
+        decided!(self.consume_policy(policy));
         // Project cardinal displacement back to the source endpoint before
         // interval refinement. Besides avoiding a radical, this proves
         // identities such as "a normal displacement of a vertical chord
         // preserves y", which finite-width boxes cannot establish in STRICT.
         if let Some(shift) = self.strict_cardinal_axis_shift(axis, policy) {
             let source_target = value - shift;
-            if let Ok(Classification::Decided(order)) =
+            if let Some(order) = decided!(optional_coordinate_proof(
                 BezierAlgebraicChord2::point_axis_order_to_real(
                     self.source_endpoint(),
                     axis,
                     &source_target,
                     &policy.strict_counterpart(),
                 )
-            {
+            )) {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
@@ -4927,8 +5012,8 @@ impl BezierAlgebraicChordParallelPoint2 {
                 policy,
             )
         });
-        if bounded.is_decided() {
-            return bounded;
+        if let Some(order) = decided!(crate::policy::optional_predicate(bounded)) {
+            return Classification::Decided(order);
         }
         // Oblique displacements also retain their exact source and positive
         // normal sheet. Independent bounds cannot prove a shared endpoint;
@@ -4945,23 +5030,28 @@ impl BezierAlgebraicChordParallelPoint2 {
         )
     }
 
+    /// Check the admitted carrier and slot, zero displacement and
+    /// joint coordinate evidence before refining boxes. Distinct
+    /// allocations alone give no answer.
     pub(crate) fn same_point_evidence(
         &self,
         other: &CurvePoint2,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        if let CurvePoint2(CurvePointData2::AlgebraicChordParallel(other)) = other
-            && self.shares_carrier(other)
-        {
-            return Classification::Decided(self.at_end == other.at_end);
+        decided!(self.consume_policy(policy));
+        if let CurvePoint2(CurvePointData2::AlgebraicChordParallel(other)) = other {
+            decided!(other.consume_policy(policy));
+            if self.shares_carrier(other) {
+                return Classification::Decided(self.at_end == other.at_end);
+            }
         }
         if self.data.distance.zero_status() == ZeroKnowledge::Zero
             && self.data.translation_x.zero_status() == ZeroKnowledge::Zero
             && self.data.translation_y.zero_status() == ZeroKnowledge::Zero
         {
             let same = self.source_endpoint().same_point(other, policy);
-            if matches!(same, Classification::Decided(_)) {
-                return same;
+            if let Some(value) = decided!(crate::policy::optional_predicate(same)) {
+                return Classification::Decided(value);
             }
         }
         if self.data.source.certified_unit_tangent().is_some()
@@ -4980,8 +5070,8 @@ impl BezierAlgebraicChordParallelPoint2 {
             if hypersolve::work_budget::exhaustion().is_some() {
                 return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
             }
-            if matches!(equal, Classification::Decided(_)) {
-                return equal;
+            if let Some(value) = decided!(crate::policy::optional_predicate(equal)) {
+                return Classification::Decided(value);
             }
         }
         retained_point_evidence_equality_by_refinement(
@@ -5063,7 +5153,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// fibers reuse their source evaluation without promoting the parameter
     /// or reconstructing either Cartesian coordinate.
     pub(crate) fn identity_source_point(&self, policy: &CurveContext) -> Option<CurvePoint2> {
-        self.data.source.validate_policy(policy).ok()?;
+        if !self.consume_policy(policy).is_decided() {
+            return None;
+        }
         if self.data.radial_scale != Real::one()
             || self.data.perpendicular_scale.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
@@ -5094,10 +5186,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         self.data.source.validate_policy(policy)?;
         other.data.source.validate_policy(policy)?;
         for point in [self, other] {
-            if let Classification::Uncertain(reason) = point.consume_policy(policy) {
-                if reason.is_resource_failure() {
-                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
-                }
+            if !admit_optional_projection(point.consume_policy(policy))? {
                 return Ok(false);
             }
         }
@@ -6872,6 +6961,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         policy: &CurveContext,
     ) -> CurveResult<Option<RationalBezierAlgebraicPointImage2>> {
         self.data.source.validate_policy(policy)?;
+        if !admit_optional_projection(self.consume_policy(policy))? {
+            return Ok(None);
+        }
         let BezierAlgebraicCuspDerivedPointSource2::Mapped {
             point: Some(CurvePoint2(CurvePointData2::Algebraic(point))),
             ..
@@ -6941,24 +7033,25 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// into exactly that signed distance on their base support.  Replaying
     /// this construction identity avoids adjoining the selected circle-center
     /// field to the chord endpoint fields merely to prove their shared point.
-    pub(in crate::bezier_offset) fn selected_chord_normal_parallel_distance_delta(
+    fn selected_chord_normal_parallel_distance_delta(
         &self,
         other: &BezierAlgebraicChordParallelPoint2,
         policy: &CurveContext,
-    ) -> Option<(Real, BezierAlgebraicChord2)> {
+    ) -> Classification<Option<(Real, BezierAlgebraicChord2)>> {
+        decided!(self.consume_policy(policy));
+        decided!(other.consume_policy(policy));
         if self.data.perpendicular_scale.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_y.zero_status() != ZeroKnowledge::Zero
-            || !other.accepts_policy(policy)
             || other.data.direction != BezierAlgebraicChordUnitDisplacement2::LeftNormal
             || other.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || other.data.translation_y.zero_status() != ZeroKnowledge::Zero
         {
-            return None;
+            return Classification::Decided(None);
         }
         let BezierAlgebraicCuspDerivedPointSource2::Mapped { parameter, .. } = &self.data.source
         else {
-            return None;
+            return Classification::Decided(None);
         };
         let (semicircle, chord, radial_product_sign, retained_policy) =
             match parameter.as_ref() {
@@ -6976,47 +7069,60 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                     policy,
                     ..
                 } => (semicircle, chord, *radial_product_sign, *policy),
-                _ => return None,
+                _ => return Classification::Decided(None),
             };
         if !policy.accepts_retained_policy(retained_policy)
-            || (!other.data.source.shares_retained_support(chord)
-                && other.data.source.retained_support() != chord.retained_support())
+            || !other.data.source.shares_retained_support(chord)
         {
-            return None;
+            return Classification::Decided(None);
         }
-        let center = match semicircle.center_point_evidence(policy) {
-            Ok(Classification::Decided(center)) => center,
-            Ok(Classification::Uncertain(_)) | Err(_) => return None,
+        // Compare the two directed supports to one another. Independently
+        // authored reversals can both be forward in their own root charts.
+        let Some(support_reversed) = other.data.source.shared_tangent_orientation(chord) else {
+            return Classification::Decided(None);
+        };
+        let Some(center) = decided!(optional_coordinate_proof(
+            semicircle.center_point_evidence(policy)
+        )) else {
+            return Classification::Decided(None);
         };
         let origin = other.source_endpoint();
         if !origin.shares_storage(&center)
-            && origin.same_point(&center, policy) != Classification::Decided(true)
+            && decided!(crate::policy::optional_predicate(
+                origin.same_point(&center, policy)
+            )) != Some(true)
         {
-            return None;
+            return Classification::Decided(None);
         }
         let contact_distance = match radial_product_sign {
             RealSign::Positive => semicircle.radial_distance().clone(),
             RealSign::Negative => -semicircle.radial_distance().clone(),
-            RealSign::Zero => return None,
+            RealSign::Zero => return Classification::Decided(None),
         };
         let expected_distance = &self.data.radial_scale * contact_distance;
-        let support_reversed = other.data.source.retained_support_orientation_is_reversed()
-            != chord.retained_support_orientation_is_reversed();
         let retained_distance = if support_reversed {
             -other.data.distance.clone()
         } else {
             other.data.distance.clone()
         };
-        Some((expected_distance - retained_distance, chord.clone()))
+        crate::policy::decided_after_work(Some((
+            expected_distance - retained_distance,
+            chord.clone(),
+        )))
     }
 
+    /// Compare signed distances on a common normal with a shared
+    /// origin. A missing relation declines, while an unresolved sign
+    /// or a refused construction stays uncertain.
     pub(in crate::bezier_offset) fn same_selected_chord_normal_parallel_point(
         &self,
         other: &BezierAlgebraicChordParallelPoint2,
         policy: &CurveContext,
     ) -> Option<Classification<bool>> {
-        let (distance_delta, _) =
-            self.selected_chord_normal_parallel_distance_delta(other, policy)?;
+        let (distance_delta, _) = decided!(
+            self.selected_chord_normal_parallel_distance_delta(other, policy),
+            Some
+        )?;
         let equality = match real_sign(&distance_delta, policy) {
             Some(RealSign::Zero) => Classification::Decided(true),
             Some(RealSign::Positive | RealSign::Negative) => Classification::Decided(false),
@@ -7045,7 +7151,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// requested cardinal-coordinate order follows from three scalar signs.
     /// This consumes the original intersection correlation without rebuilding
     /// either selected coordinate field.
-    pub(in crate::bezier_offset) fn transverse_cardinal_chord_parallel_axis_order(
+    fn transverse_cardinal_chord_parallel_axis_order(
         &self,
         other: &BezierAlgebraicChordParallelPoint2,
         axis: Axis2,
@@ -7129,17 +7235,25 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         })))
     }
 
+    /// Sign the distance difference times the selected left-normal
+    /// component. If the common-normal proof does not apply, try a
+    /// transverse cardinal contact. Either proof can remain undecided.
     pub(in crate::bezier_offset) fn selected_chord_normal_parallel_axis_order(
         &self,
         other: &BezierAlgebraicChordParallelPoint2,
         axis: Axis2,
         policy: &CurveContext,
     ) -> Option<CurveResult<Classification<std::cmp::Ordering>>> {
-        let Some((distance_delta, chord)) =
-            self.selected_chord_normal_parallel_distance_delta(other, policy)
-        else {
-            return self.transverse_cardinal_chord_parallel_axis_order(other, axis, policy);
-        };
+        let (distance_delta, chord) =
+            match self.selected_chord_normal_parallel_distance_delta(other, policy) {
+                Classification::Decided(Some(delta)) => delta,
+                Classification::Decided(None) => {
+                    return self.transverse_cardinal_chord_parallel_axis_order(other, axis, policy);
+                }
+                Classification::Uncertain(reason) => {
+                    return Some(Ok(Classification::Uncertain(reason)));
+                }
+            };
         let distance_sign = match real_sign(&distance_delta, policy) {
             Some(sign) => sign,
             None => {

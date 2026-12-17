@@ -11255,6 +11255,8 @@ fn chord_normal_and_parallel_contacts_share_native_point_identity() {
     }
 }
 
+/// An opposite signed distance selects the complementary normal.
+/// A rotation of the coincident chart must preserve its point.
 #[test]
 fn selected_chord_normal_contact_accepts_complementary_radial_sign() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -61960,3 +61962,9 @@ mod chord_contact_replay;
 
 /// Weighted tangent predicates on independent and pair-generated circle maps.
 mod chord_tangents;
+
+/// Reuse of algebraic normal cuts and their displaced images.
+mod normal_replay;
+
+/// Exact displacement queries across policy, cache and work boundaries.
+mod displacement_replay;

@@ -339,7 +339,9 @@ fn coordinate_fallback_checks_work_after_each_bound() {
 
 /// Use y=x and the exact scalar 1/2 in a projective field so the
 /// chord consumer must validate the source image at a known parameter.
-fn diagonal_and_midpoint(policy: &CurveContext) -> (BezierAlgebraicChord2, CurveParameter2) {
+pub(super) fn diagonal_and_midpoint(
+    policy: &CurveContext,
+) -> (BezierAlgebraicChord2, CurveParameter2) {
     let field = selected_source_field(Vec::new());
     let chord = decided_ok(BezierAlgebraicChord2::try_new(
         CurvePoint2::from(pt!(0, 0)),

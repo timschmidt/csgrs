@@ -1304,7 +1304,7 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// displaced by the supplied signed radial distance along the chord's unit
     /// left normal. This accepts both the compact retained-parallel evidence
     /// and represented-vector translations without weakening the proof. The
-    /// The retained anchor selects either a represented unit tangent or a
+    /// retained anchor selects either a represented unit tangent or a
     /// general algebraic chord frame. After that frame proof, both cases use
     /// the same incidence, radius, angular-order, and policy authority; no
     /// coordinate compositum or circle/chord elimination system is built.

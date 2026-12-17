@@ -2807,6 +2807,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         }
     }
 
+    /// Borrow a rational target root only when the isolated incidence
+    /// owns its selection. Follow coincident transports to their source.
     pub(in crate::bezier_offset) fn isolated_circle_incidence_parameter(
         &self,
     ) -> Option<&BezierAlgebraicSelectedFiberParameter2> {
@@ -3193,7 +3195,11 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         ))))
     }
 
-    pub(in crate::bezier_offset) fn selected_circular_tangent_contact_order_to_real(
+    /// Order a circular tangent contact against a unit-chart scalar.
+    /// During construction or admitted replay, use the companion tangent
+    /// and fall back to retained chords. Unsupported tangent data stays
+    /// uncertain. A scalar outside the chart is invalid.
+    pub(super) fn selected_circular_tangent_contact_order_to_real(
         &self,
         represented: &Real,
         policy: &CurveContext,
@@ -3272,7 +3278,10 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         }))
     }
 
-    pub(in crate::bezier_offset) fn selected_pair_contact_order_to_real(
+    /// Compare a selected pair contact with a scalar in the closed
+    /// unit chart. Account for which tangent anchors the frame and
+    /// the relative radius sign. Reject an invalid chart or variant.
+    pub(super) fn selected_pair_contact_order_to_real(
         &self,
         represented: &Real,
         policy: &CurveContext,
@@ -3320,7 +3329,11 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         }))
     }
 
-    pub(in crate::bezier_offset) fn selected_chord_normal_contact_order_to_real(
+    /// Order the selected normal in the closed unit chart during
+    /// construction or admitted replay. The positive speed cancels
+    /// from the tangent cross and dot products. Preserve an unresolved
+    /// sign and reject parameters outside the chart.
+    pub(super) fn selected_chord_normal_contact_order_to_real(
         &self,
         represented: &Real,
         policy: &CurveContext,
@@ -3405,7 +3418,10 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         }))
     }
 
-    pub(in crate::bezier_offset) fn selected_chord_parallel_normal_contact_order_to_real(
+    /// Use certified interior placement at either endpoint of the
+    /// unit chart and the parallel tangent at interior scalars.
+    /// An invalid scalar is an error, an unresolved sign is uncertain.
+    fn selected_chord_parallel_normal_contact_order_to_real(
         &self,
         represented: &Real,
         policy: &CurveContext,
@@ -4072,11 +4088,11 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
     /// similarity and represented-center chamfer transports transform only
     /// the carrier, so the parameter identity remains unchanged.
     pub(in crate::bezier_offset) fn mapped_point_source(
-        &self,
+        self: &Arc<Self>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicCuspSemicircleMappedPointSource2>>> {
         decided!(crate::policy::decided_after_work(()), Ok);
-        match self {
+        match self.as_ref() {
             Self::IncidentPoint { .. } => Ok(Classification::Decided(None)),
             Self::Rational { map, .. } => {
                 if !policy.accepts_retained_policy(map.data.policy) {
@@ -4178,6 +4194,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
+        let cut = BezierAlgebraicCuspSemicircleParameter2::Mapped(self.clone());
+        decided!(cut.consume_policy(policy)?, Ok);
         if let Some(point) = self.retained_one_field_point_image(policy)? {
             match self.one_field_circle_tangent_parameter_candidates_on_target(
                 &point, target, range, policy,
@@ -4274,12 +4292,18 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         }
     }
 
+    /// Invert the retained point within the rational target range.
+    /// Try a single field first, then intersect a probe and check
+    /// point identity. Missing evidence can decline. A probe overlap
+    /// does not establish a finite candidate list.
     pub(in crate::bezier_offset) fn retained_point_parameter_candidates_on_rational_target(
         self: &Arc<Self>,
         target: &RationalBezier2,
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
+        let cut = BezierAlgebraicCuspSemicircleParameter2::Mapped(self.clone());
+        decided!(cut.consume_policy(policy)?, Ok);
         if let Some(point) = self.retained_one_field_point_image(policy)? {
             return one_field_point_parameter_candidates(
                 &point.into(),
@@ -4328,10 +4352,17 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         Ok(Classification::Decided(Some(candidates)))
     }
 
+    /// Expose a retained algebraic image or a derived image in one
+    /// selected field. A strict pass can decline qualified evidence.
+    /// A refused resource remains a projection error.
     pub(in crate::bezier_offset) fn retained_one_field_point_image(
-        &self,
+        self: &Arc<Self>,
         policy: &CurveContext,
     ) -> CurveResult<Option<RationalBezierAlgebraicPointImage2>> {
+        let cut = BezierAlgebraicCuspSemicircleParameter2::Mapped(self.clone());
+        if !admit_optional_projection(cut.consume_policy(policy)?)? {
+            return Ok(None);
+        }
         Ok(match self.retained_point_evidence() {
             Some(CurvePoint2(CurvePointData2::Algebraic(point))) => Some(point.clone()),
             Some(CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point))) => {
@@ -4417,6 +4448,9 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         )
     }
 
+    /// Find parameters in the target range with a parallel tangent
+    /// line. Use the rational numerator or the parallel differential
+    /// and leave point selection to the overlap chart.
     pub(in crate::bezier_offset) fn circle_tangent_parameter_candidates_on_target(
         &self,
         parameter: &BezierParameter2,
@@ -4477,10 +4511,15 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         ))))
     }
 
+    /// Construct a probe and retain the point to filter its intersections.
+    /// Use a vertical chord for derived contacts and the original radius
+    /// when available for other contacts. Missing point evidence declines.
     pub(in crate::bezier_offset) fn retained_point_probe_chord(
         self: &Arc<Self>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<(BezierAlgebraicChord2, CurvePoint2)>>> {
+        let cut = BezierAlgebraicCuspSemicircleParameter2::Mapped(self.clone());
+        decided!(cut.consume_policy(policy)?, Ok);
         let point = if let Some(point) = self.retained_or_selected_point_evidence() {
             point
         } else if let Some(data) = self.coincident_chord_parameter() {
@@ -5150,6 +5189,8 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         Some(data.semicircle_carrier())
     }
 
+    /// Recognize a direct pair intersection, excluding transported
+    /// and tangent-derived contacts.
     pub(crate) fn retains_pair_contact(&self) -> bool {
         matches!(
             self,
