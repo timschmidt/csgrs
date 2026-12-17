@@ -50218,6 +50218,85 @@ Local evidence branch `rustdoc-chord-contact-axis-20261216` at
 `19ddec35ec685495865e1652d88e173a1e606b37` retains `docs/evidence/2026-12-16-chord-contact-axis`
 (37 files, 730,224 bytes, digest `d47118b8edea9da653f8c83e251c14c8654c5a9169af991822948cf92f66456b`).
 
+## Chord builders, nested supports and similarity reuse (16 December 2026)
+
+At `a35d7764e2cc1526e0a221bb7c892f6da5f72558` reviewed P8–P11,
+P14, P19 and P35–P37 for retained chord construction, cuts, translation,
+affine transport and the shared similarity cache. On that revision 16 of
+17 new tests failed in both debug and release. The expanded parent run
+failed 23 of 24. The ordinary constructor already refused the denied
+scope in the control. Fourteen observations lost an inherited qualification.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord.rs` checked
+the distinction between policy compatibility and actual use of a retained
+decision. Replaying a direction, a collinearity proof, a forward merge,
+an ordered restriction or a parallel consumes that evidence even when
+coordinates are available. Validate the selected points of cuts as well
+as their charts. Stop on work or storage refusal during construction.
+In `crates/hypercurve/src/bezier_offset.rs` reviewed parameter replay,
+the required projection conversion and the cache's six fields. Preserve
+projection uncertainty on the error channel when the operation cannot
+return a classification.
+
+The shear (x,y) ↦ (x,2x+y) sends the directed inner cut from (3,1)
+to (−1,1) to a segment with both coordinates decreasing. Passing its
+reversed parent to the root-only routine panicked in debug and yielded
+a positive sign in release. Transform each parent with its own support,
+then carry the orientation of its immediate child. Recursion on uncached
+chains still grows with depth. The test establishes two nested cuts and
+does not bound the stack for arbitrary constructions.
+
+In `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs` checked all
+five cache lookups, recursive frame and mapped-cut dependencies, overlap
+transport and publication. Reusing one cache after changing the map from
+x ↦ −x to x ↦ 5−x previously returned 3 for the image of −3 instead
+of 8. A borrowed immutable transform bounds reuse. A different reference
+clears every table. Cache hits check work and a chord hit consumes the
+source policy. Keep an image with weaker certainty than its source out
+of the chord table. The changed-map test exercises the internal cache.
+The region loop normally supplies one transform per cache.
+
+Traced the shared borrow through
+`crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`,
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs` and
+`crates/hypercurve/src/bezier_region.rs`. Reviewed joint supports,
+displaced endpoints, selected circle cuts and fragment dispatch. Checked
+the existing similarity and displacement tests and their anchor helper in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. The new
+`crates/hypercurve/src/bezier_offset/conversion_tests/chord_builders.rs`
+reuses the crossing and qualified segment from
+`crates/hypercurve/src/bezier_offset/conversion_tests/chord_pair_replay.rs`.
+Its 24 tests include exact coordinate oracles, strict replay, permitted
+replay, refusal and retry. Public signatures are unchanged.
+
+Both private Rustdoc builds passed with warnings denied. Checked rendered
+chord, cache, projection and fragment pages, expanded fixtures and 36
+generated methods per configuration including the cache default. Removed
+20 declaration and four libtest gaps with no inventory additions.
+Hypercurve retains 1,786 default and 1,787 all-feature declaration gaps,
+none public. Expanded tests have prose on 1,304/2,376 and 1,369/2,441
+respectively. Semantic review, other configurations and generated and
+re-exported surfaces remain open.
+
+Formatting, Hypercurve library and test Clippy with warnings denied and
+25 inventory tool tests passed. Debug passed 245 focused cases per
+configuration plus nine all-feature cases. Release passed 271 library
+tests, 65 intersections, 68 SVG replays, 14 qualified region queries,
+two similarity policy cases, five promotion cases, 19 incidence cases
+and 14 polynomial charts. HyperBREP passed 30 cases and HyperDRC three.
+The overlap workload completed 250 iterations and four corner workloads
+completed ten each. Nine fresh release processes for the shear and two
+cache cases peaked at 16,468 KiB including the harness. No comparative
+performance claim follows. Full workflow verification was waived.
+
+A separate probe against these changes found missing admission in the
+region offset shortcuts for represented chords and certified joins.
+Track those consumers separately from the cache tests.
+
+Local evidence branch `rustdoc-chord-builders-20261216` at
+`b368c3fe0c126c7340fc883ac2eada35d47a5d0b` retains `docs/evidence/2026-12-16-chord-builders`
+(46 files, 946,874 bytes, digest `893b3f30f7a28fe5b7783a230553303bf42492519555a3c9a425f8e1fa3bb73f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

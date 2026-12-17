@@ -2836,10 +2836,10 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// Transport the supporting half-circle and both selected cuts through one
     /// similarity. The caller shares the cache only within that transform. Preserve
     /// traversal and tangent incidence and recompute endpoint images in the new frame.
-    pub(crate) fn transform_similarity_cached(
+    pub(crate) fn transform_similarity_cached<'a>(
         &self,
-        transform: &Similarity2,
-        cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2,
+        transform: &'a Similarity2,
+        cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2<'a>,
     ) -> CurveResult<Self> {
         let semicircle = cache.semicircle(&self.data.semicircle, transform)?;
         let start = cache.parameter(&self.data.start, &self.data.semicircle, transform)?;

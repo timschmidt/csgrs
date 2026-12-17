@@ -10,7 +10,7 @@ use std::cmp::Ordering::{Equal, Greater, Less};
 /// Intersect y=h and x=0. Both anchors are their traversal starts.
 /// Reversing the horizontal changes its cross sign and leaves the
 /// intersection strictly after the two anchors.
-fn crossing(h: i32, reversed: bool, qualified: bool) -> BezierAlgebraicChordPairPoint2 {
+pub(super) fn crossing(h: i32, reversed: bool, qualified: bool) -> BezierAlgebraicChordPairPoint2 {
     let horizontal = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
         Point2::from_values(-3, h).into(),
         Point2::from_values(3, h).into(),
@@ -283,7 +283,7 @@ fn pair_cache_and_translation_refuse_denied_work() {
 
 /// A qualified support is still a dependency when the pair is
 /// assembled in a fresh observation.
-fn qualified_horizontal() -> BezierAlgebraicChord2 {
+pub(super) fn qualified_horizontal() -> BezierAlgebraicChord2 {
     let policy = CurveContext::APPROXIMATE_512;
     evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();

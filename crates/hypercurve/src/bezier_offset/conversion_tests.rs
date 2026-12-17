@@ -606,6 +606,9 @@ fn repeated_point_similarities_keep_one_original_selected_field() {
     }
 }
 
+/// Composing translations can share the original point only when the outer
+/// policy admits the intermediate selection. Strict predicates and bounds
+/// must still refuse the qualified chain.
 #[test]
 fn point_similarity_composition_preserves_retained_policy_barriers() {
     let translation = Similarity2::try_from_real_affine(
@@ -11016,6 +11019,8 @@ fn rational_incidence_derivative_is_the_exact_tangent_cross_sign_authority() {
     }
 }
 
+/// Check signed radius, traversal, reversal and three exact parameter images
+/// under a scaled quarter-turn and a scaled reflection.
 #[test]
 fn algebraic_cusp_semicircle_similarities_transform_the_shared_frame_exactly() {
     let half = r!(1 / 2);
@@ -11090,6 +11095,8 @@ fn algebraic_cusp_semicircle_similarities_transform_the_shared_frame_exactly() {
     }
 }
 
+/// A directly selected algebraic center keeps its field and cardinal normal
+/// through rotation and reflection without introducing a parallel source.
 #[test]
 fn direct_algebraic_circle_similarities_retain_center_and_cardinal_evidence() {
     let preserving = Similarity2::try_from_real_affine(
@@ -28295,6 +28302,8 @@ fn recursive_projective_kernel_imports_similarity_of_algebraic_endpoints() {
     }
 }
 
+/// Intersect the unit left shifts of y = −1 and x = 1 for a selected origin.
+/// Use the supplied chord as the normal frame or reuse the horizontal one.
 fn dense_chord_normal_unit_semicircle_with_anchor(
     policy: &CurveContext,
     anchor: Option<BezierAlgebraicChord2>,
@@ -61669,6 +61678,8 @@ fn exact_point_translation_retains_consumed_and_inherited_policies() {
     assert_eq!(outcome.certainty(), crate::CurveCertainty::Certified);
 }
 
+/// Deferring a displacement preserves the qualified direction in its source.
+/// The builder makes no approximate decision and strict reconstruction fails.
 #[test]
 fn qualified_chord_displacement_retains_direction_dependency() {
     use crate::tests::decided;
@@ -61983,3 +61994,6 @@ mod displacement_replay;
 
 /// Correlated line intersections, orientation transport and retained evidence.
 mod chord_pair_replay;
+
+/// Replay of support construction, transformations and restrictions.
+mod chord_builders;

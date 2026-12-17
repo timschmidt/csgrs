@@ -6674,7 +6674,10 @@ enum BezierAlgebraicCuspSemicirclePairOverlapParameterMapData2 {
 /// one cut across adjacent fragments; retaining that identity avoids repeating
 /// exact polynomial-frame transforms and proof-wrapper allocations.
 #[derive(Default)]
-pub(crate) struct BezierAlgebraicCuspSemicircleSimilarityCache2 {
+pub(crate) struct BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
+    /// Borrow the current immutable map so an address cannot be reused
+    /// for different coefficients while any of its images remain cached.
+    transform: Option<&'a Similarity2>,
     /// Source frames and their images for the current similarity.
     frames: Vec<(BezierSelectedCircleFrame2, BezierSelectedCircleFrame2)>,
     /// Source carriers and transformed carriers shared across cuts.
@@ -10977,6 +10980,17 @@ fn compact_contact_coordinates(
             hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
         })
     })
+}
+
+/// A required projection has no fallback. Carry its uncertainty on
+/// the error channel for consumers that cannot return a classification.
+fn require_projection<T>(projection: Classification<T>) -> CurveResult<T> {
+    match crate::policy::classification_after_work(projection) {
+        Classification::Decided(value) => Ok(value),
+        Classification::Uncertain(reason) => {
+            Err(CurveError::UncertainFiniteCurveProjection { reason })
+        }
+    }
 }
 
 /// Admit an optional point projection whose return type lacks an

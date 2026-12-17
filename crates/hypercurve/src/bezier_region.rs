@@ -6248,6 +6248,8 @@ fn curve_path_contact_is_ordinary_adjacent_endpoint(
     }
 }
 
+/// Attribute an affine transport failure to the rational Bézier region path.
+/// The error constructor keeps uncertain projections as typed blockers.
 fn affine_region_error(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(
         CurveOperation2::Transformation,
@@ -6256,6 +6258,8 @@ fn affine_region_error(cause: CurveError) -> ExactCurveError {
     )
 }
 
+/// Transport one fragment with a certified similarity and a fresh cache of
+/// support images. Shared region transforms reuse a cache across fragments.
 pub(crate) fn transform_curve_fragment_similarity(
     fragment: &BezierSplitFragment2,
     transform: &crate::Similarity2,
@@ -6277,8 +6281,12 @@ pub(crate) fn transform_curve_fragment_similarity(
     )
 }
 
+/// Transform a retained fragment with one affine map per region. Reuse its
+/// similarity certificate and support images across cuts. Selected branches,
+/// parallels, selected circles and fibers require a similarity here. Chords
+/// also admit general affine transport when their endpoint families allow it.
 #[allow(clippy::too_many_arguments)]
-fn transform_retained_region_fragment(
+fn transform_retained_region_fragment<'a>(
     fragment: &BezierSplitFragment2,
     m00: &Real,
     m01: &Real,
@@ -6286,8 +6294,8 @@ fn transform_retained_region_fragment(
     m11: &Real,
     tx: &Real,
     ty: &Real,
-    similarity: &std::cell::OnceCell<Option<crate::Similarity2>>,
-    semicircle_similarity_cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2,
+    similarity: &'a std::cell::OnceCell<Option<crate::Similarity2>>,
+    semicircle_similarity_cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2<'a>,
     policy: &CurveContext,
 ) -> ExactCurveResult<BezierSplitFragment2> {
     let similarity = similarity.get_or_init(|| {
@@ -6458,6 +6466,8 @@ fn transform_retained_region_fragment(
     }
 }
 
+/// Rebuild first-order endpoint evidence for a selected root on the new
+/// source. An exact parameter needs no algebraic endpoint image.
 fn transform_region_endpoint_image(
     parameter: &BezierParameter2,
     source: &BezierSubcurve2,

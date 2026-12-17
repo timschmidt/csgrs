@@ -7365,13 +7365,36 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
     }
 }
 
-impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
+impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
+    /// A different map invalidates all images, including indirectly
+    /// referenced anchors and cuts. Keep the vectors for the next map.
+    fn select_transform(&mut self, transform: &'a Similarity2) {
+        if self
+            .transform
+            .is_some_and(|current| std::ptr::eq(current, transform))
+        {
+            return;
+        }
+        self.transform = Some(transform);
+        self.frames.clear();
+        self.semicircles.clear();
+        self.overlaps.clear();
+        self.parameters.clear();
+        self.chords.clear();
+    }
+
+    /// Share images by source allocation within a single map. Recheck
+    /// the caller's policy and work scope even on a hit. An image weaker
+    /// than its source cannot serve as a reusable substitute for it.
     pub(crate) fn chord(
         &mut self,
         source: &BezierAlgebraicChord2,
-        transform: &Similarity2,
+        transform: &'a Similarity2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChord2>> {
+        source.validate_policy(policy)?;
+        decided!(source.consume_policy(policy), Ok);
+        self.select_transform(transform);
         if let Some(transformed) = self
             .chords
             .iter()
@@ -7384,15 +7407,22 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
             source.transform_similarity_cached(transform, policy, self)?,
             Ok
         );
-        self.chords.push((source.clone(), transformed.clone()));
+        decided!(crate::policy::decided_after_work(()), Ok);
+        if transformed.policy() == source.policy() {
+            self.chords.push((source.clone(), transformed.clone()));
+        }
         Ok(Classification::Decided(transformed))
     }
 
+    /// Transport the selected center and normal, including the sign change
+    /// of the radial denominator under reflection.
     pub(super) fn frame(
         &mut self,
         source: &BezierSelectedCircleFrame2,
-        transform: &Similarity2,
+        transform: &'a Similarity2,
     ) -> CurveResult<BezierSelectedCircleFrame2> {
+        require_projection(Classification::Decided(()))?;
+        self.select_transform(transform);
         if let Some(transformed) = self
             .frames
             .iter()
@@ -7403,14 +7433,8 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
         }
         let transformed = match source {
             BezierSelectedCircleFrame2::ChordNormal(frame) => {
-                let anchor = match self.chord(&frame.anchor, transform, &frame.policy)? {
-                    Classification::Decided(anchor) => anchor,
-                    Classification::Uncertain(reason) => {
-                        return Err(CurveError::Topology(format!(
-                            "a chord-normal circle similarity could not retain its anchor: {reason:?}"
-                        )));
-                    }
-                };
+                let anchor =
+                    require_projection(self.chord(&frame.anchor, transform, &frame.policy)?)?;
                 BezierSelectedCircleFrame2::ChordNormal(Arc::new(
                     BezierSelectedChordNormalFrameData2 {
                         anchor,
@@ -7454,15 +7478,20 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                 source.transform_similarity(transform)?
             }
         };
+        let transformed = require_projection(Classification::Decided(transformed))?;
         self.frames.push((source.clone(), transformed.clone()));
         Ok(transformed)
     }
 
+    /// Share a transported carrier and its frame while leaving the new
+    /// parallel system cache empty.
     pub(super) fn semicircle(
         &mut self,
         source: &BezierAlgebraicCuspSemicircle2,
-        transform: &Similarity2,
+        transform: &'a Similarity2,
     ) -> CurveResult<BezierAlgebraicCuspSemicircle2> {
+        require_projection(Classification::Decided(()))?;
+        self.select_transform(transform);
         if let Some(transformed) = self
             .semicircles
             .iter()
@@ -7505,15 +7534,19 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                 clockwise: source.is_clockwise() ^ transform.reverses_orientation(),
             }),
         };
+        let transformed = require_projection(Classification::Decided(transformed))?;
         self.semicircles.push((source.clone(), transformed.clone()));
         Ok(transformed)
     }
 
+    /// Transport both carriers and the correspondence between their cuts.
     pub(super) fn overlap(
         &mut self,
         overlap: &BezierAlgebraicCuspSemicirclePairOverlap2,
-        transform: &Similarity2,
+        transform: &'a Similarity2,
     ) -> CurveResult<BezierAlgebraicCuspSemicirclePairOverlap2> {
+        require_projection(Classification::Decided(()))?;
+        self.select_transform(transform);
         if let Some(transformed) = self
             .overlaps
             .iter()
@@ -7550,16 +7583,22 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                 policy: overlap.data.policy,
             }),
         };
+        let transformed = require_projection(Classification::Decided(transformed))?;
         self.overlaps.push((overlap.clone(), transformed.clone()));
         Ok(transformed)
     }
 
+    /// Keep inline parameters. For a mapped cut, transport its defining
+    /// relations or retain its point on the specified source carrier.
+    /// Both the cut and carrier participate in reuse.
     pub(super) fn parameter(
         &mut self,
         parameter: &BezierAlgebraicCuspSemicircleParameter2,
         source_carrier: &BezierAlgebraicCuspSemicircle2,
-        transform: &Similarity2,
+        transform: &'a Similarity2,
     ) -> CurveResult<BezierAlgebraicCuspSemicircleParameter2> {
+        require_projection(Classification::Decided(()))?;
+        self.select_transform(transform);
         let BezierAlgebraicCuspSemicircleParameter2::Mapped(data) = parameter else {
             return Ok(parameter.clone());
         };
@@ -7803,14 +7842,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                     let transformed_point = CurvePoint2::from(
                         BezierSimilarityPoint2::from_retained_policy(point.clone(), transform.clone(), policy),
                     );
-                    let transformed_chord = match self.chord(chord, transform, policy)? {
-                        Classification::Decided(chord) => chord,
-                        Classification::Uncertain(reason) => {
-                            return Err(CurveError::Topology(format!(
-                                "a selected-circle similarity could not transport its chord evidence: {reason:?}"
-                            )));
-                        }
-                    };
+                    let transformed_chord = require_projection(self.chord(chord, transform, policy)?)?;
                     let transformed_anchor = transform
                         .transform_vector_coordinates(&anchor_tangent.0, &anchor_tangent.1);
                     Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
@@ -7830,22 +7862,8 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                     let transformed_point = CurvePoint2::from(
                         BezierSimilarityPoint2::from_retained_policy(point.clone(), transform.clone(), policy),
                     );
-                    let transformed_chord = match self.chord(chord, transform, policy)? {
-                        Classification::Decided(chord) => chord,
-                        Classification::Uncertain(reason) => {
-                            return Err(CurveError::Topology(format!(
-                                "a selected-circle similarity could not transport its chord evidence: {reason:?}"
-                            )));
-                        }
-                    };
-                    let transformed_anchor = match self.chord(anchor, transform, policy)? {
-                        Classification::Decided(anchor) => anchor,
-                        Classification::Uncertain(reason) => {
-                            return Err(CurveError::Topology(format!(
-                                "a selected-circle similarity could not transport its chord-normal anchor: {reason:?}"
-                            )));
-                        }
-                    };
+                    let transformed_chord = require_projection(self.chord(chord, transform, policy)?)?;
+                    let transformed_anchor = require_projection(self.chord(anchor, transform, policy)?)?;
                     Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                         BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedChordNormalContact {
                             semicircle: self.semicircle(semicircle, transform)?,
@@ -7871,14 +7889,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                 point,
                 policy,
             } if semicircle == source_carrier => {
-                let transformed_chord = match self.chord(chord, transform, policy)? {
-                    Classification::Decided(chord) => chord,
-                    Classification::Uncertain(reason) => {
-                        return Err(CurveError::Topology(format!(
-                            "a selected-circle similarity could not transport its chord evidence: {reason:?}"
-                        )));
-                    }
-                };
+                let transformed_chord = require_projection(self.chord(chord, transform, policy)?)?;
                 Some(BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedChordParallelNormalContact {
                         semicircle: self.semicircle(semicircle, transform)?,
@@ -7971,19 +7982,11 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                         &policy,
                     )?
                 };
-                let point = match source_point {
-                    Classification::Decided(Some(point)) => point,
-                    Classification::Decided(None) => {
-                        return Err(CurveError::Topology(
-                            "a mapped selected-circle parameter lost its point evidence".into(),
-                        ));
-                    }
-                    Classification::Uncertain(reason) => {
-                        return Err(CurveError::Topology(format!(
-                            "a selected-circle similarity could not retain its point evidence: {reason:?}"
-                        )));
-                    }
-                };
+                let point = require_projection(source_point)?.ok_or_else(|| {
+                    CurveError::Topology(
+                        "a mapped selected-circle parameter lost its point evidence".into(),
+                    )
+                })?;
                 BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::new(
                     BezierAlgebraicCuspSemicircleMappedParameterData2::SimilarityTransport {
                         semicircle: self.semicircle(source_carrier, transform)?,
@@ -7998,6 +8001,7 @@ impl BezierAlgebraicCuspSemicircleSimilarityCache2 {
                 ))
             }
         };
+        let transformed = require_projection(Classification::Decided(transformed))?;
         self.parameters
             .push((data.clone(), source_carrier.clone(), transformed.clone()));
         Ok(transformed)

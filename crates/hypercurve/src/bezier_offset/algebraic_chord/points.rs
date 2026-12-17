@@ -463,7 +463,7 @@ impl BezierAlgebraicChordPairPoint2 {
     /// map is one, lets procedural parallel endpoints of those supports keep
     /// their construction instead of requiring an affine coordinate image.
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::bezier_offset) fn transform_affine(
+    pub(in crate::bezier_offset) fn transform_affine<'a>(
         &self,
         m00: &Real,
         m01: &Real,
@@ -471,8 +471,8 @@ impl BezierAlgebraicChordPairPoint2 {
         m11: &Real,
         tx: &Real,
         ty: &Real,
-        similarity: Option<&Similarity2>,
-        mut similarity_cache: Option<&mut BezierAlgebraicCuspSemicircleSimilarityCache2>,
+        similarity: Option<&'a Similarity2>,
+        mut similarity_cache: Option<&mut BezierAlgebraicCuspSemicircleSimilarityCache2<'a>>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         decided!(self.consume_policy(policy), Ok);
@@ -4515,11 +4515,11 @@ impl BezierAlgebraicChordParallelPoint2 {
 
     /// Transform the source and origin, scale the signed distance and reverse
     /// the left-normal sign under reflection. Rebuild caches for the new frame.
-    pub(in crate::bezier_offset) fn transform_similarity_cached(
+    pub(in crate::bezier_offset) fn transform_similarity_cached<'a>(
         &self,
-        transform: &Similarity2,
+        transform: &'a Similarity2,
         policy: &CurveContext,
-        cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2,
+        cache: &mut BezierAlgebraicCuspSemicircleSimilarityCache2<'a>,
     ) -> CurveResult<Classification<Self>> {
         decided!(self.consume_policy(policy), Ok);
         let source = decided!(cache.chord(&self.data.source, transform, policy)?, Ok);
