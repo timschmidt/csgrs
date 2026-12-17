@@ -2,6 +2,11 @@
 
 ## [0.3.0] - Unreleased
 
+Retraced Bézier fragments keep separate visits even when another source
+contributes the span first. Coincident edges between distinct vertices
+now reverse order at the opposite endpoint, preserving face walks around
+a cap with a shared chord.
+
 After an exhausted square-root sign check, `LinePathSegment::euclidean_length`
 retries the two-component norm. This can recover tiny rational displacements
 in either traversal direction. Axis classification is unchanged.

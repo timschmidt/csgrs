@@ -207,6 +207,8 @@ fn trace(net: u32, layer: u16, start: Point2, end: Point2, width: i64) -> PcbTra
     )
 }
 
+/// Check rational endpoint facts, axial length and squared norm for a nine-unit segment.
+/// Both tangent vectors retain the full displacement.
 #[test]
 fn line_segment_caches_axis_and_exact_length_facts() {
     let segment = strict_segment!(p(0, 4), p(9, 4));
@@ -221,6 +223,8 @@ fn line_segment_caches_axis_and_exact_length_facts() {
     assert_eq!(segment.end_tangent(), p(9, 0));
 }
 
+/// A decreasing x and increasing y put box corners off the diagonal. Use the cached
+/// bounds to admit an interior point and exclude a point to the right.
 #[test]
 fn line_segment_exposes_bounds_for_immediate_predicates() {
     let segment = strict_segment!(p(9, -2), p(3, 4));
@@ -249,6 +253,8 @@ fn line_segment_exposes_bounds_for_immediate_predicates() {
     );
 }
 
+/// The logarithm product identity defeats strict endpoint ordering here. A permissive
+/// equality decision must retain approximate certainty on later comparison.
 #[test]
 fn line_segment_bounds_and_endpoint_identity_honor_predicate_policy() {
     // ln(pi e) = ln(pi) + ln(e) is true but not certifiable under strict
@@ -281,6 +287,8 @@ fn line_segment_bounds_and_endpoint_identity_honor_predicate_policy() {
     ));
 }
 
+/// Reuse horizontal and vertical segment facts at a symbolic endpoint. Only the
+/// permissive policy decides the touch.
 #[test]
 fn compound_segment_predicates_honor_the_caller_policy() {
     let left = (Real::pi() * Real::e()).ln().unwrap();
@@ -315,6 +323,8 @@ fn compound_segment_predicates_honor_the_caller_policy() {
     ));
 }
 
+/// An unresolved logarithmic zero cannot authorize a width, offset, weight, radius,
+/// detour, time or ordered box. Check the specific diagnostic at each entry point.
 #[test]
 fn strict_policy_rejects_unresolved_scalar_construction_guards() {
     let undecidable_zero = ((Real::pi() * Real::e()).ln().unwrap())
@@ -389,6 +399,7 @@ fn strict_policy_rejects_unresolved_scalar_construction_guards() {
     );
 }
 
+/// On a leftward segment the larger x coordinate comes first in parameter order.
 #[test]
 fn segment_parameter_order_respects_reversed_direction() {
     let segment = strict_segment!(p(10, 0), p(0, 0));
@@ -894,6 +905,8 @@ fn explicit_arc_arrangement_orders_full_circle_secant_points_from_branch() {
     assert_eq!(report.fragments.len(), 6);
 }
 
+/// Bisect an arch at its apex. Check the first restricted control, the common point and
+/// the two open edges with their own fragment references.
 #[test]
 fn quadratic_bezier_arrangement_splits_at_rational_events() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 8), p(8, 0));
@@ -928,6 +941,8 @@ fn quadratic_bezier_arrangement_splits_at_rational_events() {
     }));
 }
 
+/// Out-of-order cuts with a repeated third must give three successive cubic spans, four
+/// vertices and no face.
 #[test]
 fn cubic_bezier_arrangement_sorts_and_dedups_parameters() {
     let curve = CubicBezier::new(p(0, 0), p(3, 9), p(6, 9), p(9, 0));
@@ -1043,6 +1058,8 @@ fn quadratic_bezier_arrangement_reports_nested_same_orientation_hole_role() {
     }));
 }
 
+/// Integrating the two cubic caps gives doubled area 384/5. Reverse traversal must
+/// negate it on the exterior walk.
 #[test]
 fn cubic_bezier_arrangement_cell_graph_schedules_closed_loop() {
     let upper = CubicBezier::new(p(0, 0), p(0, 4), p(8, 4), p(8, 0));
@@ -1078,6 +1095,8 @@ fn cubic_bezier_arrangement_cell_graph_schedules_closed_loop() {
     }));
 }
 
+/// The two asymmetric cubic lenses have the same winding. Require a witness at depth
+/// one inside the inner loop and a single container.
 #[test]
 fn cubic_bezier_arrangement_reports_nested_true_cubic_hole_role() {
     let outer_upper = CubicBezier::new(p(0, 0), p(0, 6), p(8, 2), p(8, 0));
@@ -1100,6 +1119,8 @@ fn cubic_bezier_arrangement_reports_nested_true_cubic_hole_role() {
     }));
 }
 
+/// At half parameter the weight-two arch has homogeneous coordinates (3, 4, 3/2). Both
+/// open edges retain this common control.
 #[test]
 fn rational_quadratic_bezier_arrangement_emits_homogeneous_fragments() {
     let curve = strict_new!(RationalQuadraticBezier; p(0, 0), p(2, 4), p(4, 0), r(2)).unwrap();
@@ -1131,6 +1152,7 @@ fn rational_quadratic_bezier_arrangement_emits_homogeneous_fragments() {
     }));
 }
 
+/// Cut an open conic into quarters. The four pairs of half-edges enclose no area.
 #[test]
 fn rational_quadratic_bezier_arrangement_open_split_chain_has_no_bridge_faces() {
     let curve = strict_new!(RationalQuadraticBezier; p(0, 0), p(5, 2), p(10, 0), r(2)).unwrap();
@@ -1153,6 +1175,8 @@ fn rational_quadratic_bezier_arrangement_open_split_chain_has_no_bridge_faces() 
     assert_eq!(report.cell_graph.faces.len(), 0);
 }
 
+/// The two weight-two caps give opposite area signs on the bounded and exterior walks.
+/// Check the first edge’s fragment and a material witness at depth zero.
 #[test]
 fn rational_quadratic_bezier_arrangement_cell_graph_schedules_closed_conic_loop() {
     let upper = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 8), p(8, 0), r(2)).unwrap();
@@ -1208,6 +1232,8 @@ fn rational_quadratic_bezier_arrangement_cell_graph_schedules_closed_conic_loop(
     }));
 }
 
+/// Two nested weight-two lenses with matching winding give a witnessed hole with a
+/// single container.
 #[test]
 fn rational_quadratic_bezier_arrangement_reports_nested_same_orientation_hole_role() {
     let outer_upper =
@@ -1378,75 +1404,118 @@ fn explicit_arc_loop_role_ignores_disjoint_tangent_ray_contact() {
     );
 }
 
+/// Check two disjoint lenses for each family. The ray through the left witness cuts the
+/// right lens twice or grazes its minimum at exactly half parameter. Both cases have
+/// even parity.
 #[test]
 fn bezier_loop_roles_ignore_disjoint_tangent_ray_contacts() {
-    let q_report = arrange_quadratic_beziers(
-        &[
-            QuadraticBezier::new(p(-1, 0), p(0, 1), p(1, 0)),
-            QuadraticBezier::new(p(1, 0), p(0, -1), p(-1, 0)),
-            QuadraticBezier::new(p(3, 1), p(4, 3), p(5, 1)),
-            QuadraticBezier::new(p(5, 1), p(4, -1), p(3, 1)),
-        ],
-        &[vec![], vec![], vec![], vec![]],
-        PredicatePolicy::STRICT,
-    )
-    .unwrap();
-    assert_eq!(
-        q_report
-            .cell_graph
-            .loop_roles
-            .iter()
-            .filter(|role| role.class == CurveArrangementLoopRoleClass::Material
-                && role.containment_depth == Some(0))
-            .count(),
-        2
-    );
+    let half = BezierParameter::new(1, 2).unwrap();
+    for (tangent, quadratic_min_control, cubic_control_y, conic_min_control) in [
+        (false, p(4, -1), rq(-1, 3), pq(4, 1, -1, 2)),
+        (true, pq(4, 1, -1, 2), rq(1, 6), p(4, 0)),
+    ] {
+        let q_report = arrange_quadratic_beziers(
+            &[
+                QuadraticBezier::new(p(-1, 0), p(0, 1), p(1, 0)),
+                QuadraticBezier::new(p(1, 0), p(0, -1), p(-1, 0)),
+                QuadraticBezier::new(p(3, 1), p(4, 3), p(5, 1)),
+                QuadraticBezier::new(p(5, 1), quadratic_min_control, p(3, 1)),
+            ],
+            &[vec![], vec![], vec![], vec![]],
+            PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        assert_eq!(
+            q_report
+                .cell_graph
+                .loop_roles
+                .iter()
+                .filter(|role| role.class == CurveArrangementLoopRoleClass::Material
+                    && role.containment_depth == Some(0))
+                .count(),
+            2
+        );
 
-    let c_report = arrange_cubic_beziers(
-        &[
-            CubicBezier::new(p(-1, 0), p(-1, 1), p(1, 1), p(1, 0)),
-            CubicBezier::new(p(1, 0), p(1, -1), p(-1, -1), p(-1, 0)),
-            CubicBezier::new(p(3, 1), pq(11, 3, 7, 3), pq(13, 3, 7, 3), p(5, 1)),
-            CubicBezier::new(p(5, 1), pq(13, 3, -1, 3), pq(11, 3, -1, 3), p(3, 1)),
-        ],
-        &[vec![], vec![], vec![], vec![]],
-        PredicatePolicy::STRICT,
-    )
-    .unwrap();
-    assert_eq!(
-        c_report
-            .cell_graph
-            .loop_roles
-            .iter()
-            .filter(|role| role.class == CurveArrangementLoopRoleClass::Material
-                && role.containment_depth == Some(0))
-            .count(),
-        2
-    );
+        let c_report = arrange_cubic_beziers(
+            &[
+                CubicBezier::new(p(-1, 0), p(-1, 1), p(1, 1), p(1, 0)),
+                CubicBezier::new(p(1, 0), p(1, -1), p(-1, -1), p(-1, 0)),
+                CubicBezier::new(p(3, 1), pq(11, 3, 7, 3), pq(13, 3, 7, 3), p(5, 1)),
+                CubicBezier::new(
+                    p(5, 1),
+                    Point2::new(rq(13, 3), cubic_control_y.clone()),
+                    Point2::new(rq(11, 3), cubic_control_y),
+                    p(3, 1),
+                ),
+            ],
+            &[vec![], vec![], vec![], vec![]],
+            PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        assert_eq!(
+            c_report
+                .cell_graph
+                .loop_roles
+                .iter()
+                .filter(|role| role.class == CurveArrangementLoopRoleClass::Material
+                    && role.containment_depth == Some(0))
+                .count(),
+            2
+        );
 
-    let conic_report = arrange_rational_quadratic_beziers(
-        &[
-            strict_new!(RationalQuadraticBezier; p(-1, 0), p(0, 1), p(1, 0), r(2)).unwrap(),
-            strict_new!(RationalQuadraticBezier; p(1, 0), p(0, -1), p(-1, 0), r(2)).unwrap(),
-            strict_new!(RationalQuadraticBezier; p(3, 1), p(4, 3), p(5, 1), r(2)).unwrap(),
-            strict_new!(RationalQuadraticBezier; p(5, 1), pq(4, 1, -1, 2), p(3, 1), r(2)).unwrap(),
-        ],
-        &[vec![], vec![], vec![], vec![]],
-        PredicatePolicy::STRICT,
-    )
-    .unwrap();
-    assert_eq!(
-        conic_report
-            .cell_graph
-            .loop_roles
-            .iter()
-            .filter(|role| role.class == CurveArrangementLoopRoleClass::Material
-                && role.containment_depth == Some(0))
-            .count(),
-        2
-    );
+        let conic_report = arrange_rational_quadratic_beziers(
+            &[
+                strict_new!(RationalQuadraticBezier; p(-1, 0), p(0, 1), p(1, 0), r(2)).unwrap(),
+                strict_new!(RationalQuadraticBezier; p(1, 0), p(0, -1), p(-1, 0), r(2)).unwrap(),
+                strict_new!(RationalQuadraticBezier; p(3, 1), p(4, 3), p(5, 1), r(2)).unwrap(),
+                strict_new!(RationalQuadraticBezier; p(5, 1), conic_min_control, p(3, 1), r(2))
+                    .unwrap(),
+            ],
+            &[vec![], vec![], vec![], vec![]],
+            PredicatePolicy::STRICT,
+        )
+        .unwrap();
+        assert_eq!(
+            conic_report
+                .cell_graph
+                .loop_roles
+                .iter()
+                .filter(|role| role.class == CurveArrangementLoopRoleClass::Material
+                    && role.containment_depth == Some(0))
+                .count(),
+            2
+        );
+        for (graph, witness, minimum) in [
+            (
+                &q_report.cell_graph,
+                pq(0, 1, 1, 4),
+                q_report.curves[3].eval(half),
+            ),
+            (
+                &c_report.cell_graph,
+                pq(0, 1, 3, 8),
+                c_report.curves[3].eval(half),
+            ),
+            (
+                &conic_report.cell_graph,
+                pq(0, 1, 1, 3),
+                conic_report.curves[3].eval(half).unwrap(),
+            ),
+        ] {
+            assert!(graph.loop_roles.iter().any(|role| {
+                role.class == CurveArrangementLoopRoleClass::Material
+                    && role.representative.as_ref() == Some(&witness)
+            }));
+            assert_eq!(
+                minimum,
+                Point2::new(r(4), if tangent { witness.y } else { r(0) })
+            );
+        }
+    }
 }
 
+/// The right branch has height 3/8 + (2t − 1)³. Its stationary crossing of the left
+/// witness ray must pair with the return crossing.
 #[test]
 fn cubic_loop_roles_count_triple_ray_roots_as_crossings() {
     let left_upper = CubicBezier::new(p(-1, 0), p(-1, 1), p(1, 1), p(1, 0));
@@ -1472,6 +1541,11 @@ fn cubic_loop_roles_count_triple_ray_roots_as_crossings() {
     .unwrap();
 
     assert!(report.cell_graph.loop_roles.iter().any(|role| {
+        role.class == CurveArrangementLoopRoleClass::Material
+            && role.representative == Some(pq(0, 1, 3, 8))
+            && role.containment_depth == Some(0)
+    }));
+    assert!(report.cell_graph.loop_roles.iter().any(|role| {
         role.class == CurveArrangementLoopRoleClass::Material && role.containment_depth == Some(0)
     }));
     assert!(!report.cell_graph.loop_roles.iter().any(|role| {
@@ -1485,6 +1559,8 @@ fn cubic_loop_roles_count_triple_ray_roots_as_crossings() {
     }));
 }
 
+/// Oppositely directed copies of an arc, quadratic, cubic or weighted conic share one
+/// edge while retaining both source fragments.
 #[test]
 fn curve_cell_graph_merges_exact_duplicate_curved_spans() {
     let arc_forward =
@@ -1750,6 +1826,8 @@ fn line_quadratic_bezier_cell_graph_schedules_parabolic_face() {
     }));
 }
 
+/// The two irrational solutions of 8t(1−t) = 1 split both the arch and the horizontal
+/// secant into three pieces.
 #[test]
 fn line_quadratic_bezier_arrangement_splits_exact_algebraic_secant_roots() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 4), p(8, 0));
@@ -1770,6 +1848,8 @@ fn line_quadratic_bezier_arrangement_splits_exact_algebraic_secant_roots() {
     assert_eq!(report.bezier_fragments.len(), 3);
 }
 
+/// The double root at the apex gives one interior cut per source and a common endpoint
+/// at (4, 2).
 #[test]
 fn line_quadratic_bezier_arrangement_splits_tangent_curve_once() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 4), p(8, 0));
@@ -1791,6 +1871,8 @@ fn line_quadratic_bezier_arrangement_splits_tangent_curve_once() {
     assert_eq!(report.bezier_fragments[1].curve.start(), &p(4, 2));
 }
 
+/// Clipping the degree-elevated line x = 8t to [2, 6] cuts only the quadratic, at the
+/// quarter and three-quarter parameters.
 #[test]
 fn line_quadratic_bezier_arrangement_splits_degree_elevated_overlap() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 0), p(8, 0));
@@ -1812,6 +1894,8 @@ fn line_quadratic_bezier_arrangement_splits_degree_elevated_overlap() {
     assert_eq!(report.bezier_breakpoints[0][2].parameter, rq(3, 4));
 }
 
+/// Invert x = 2t + t² at 9/16 and 33/16. The two exact boundaries split only the
+/// quadratic.
 #[test]
 fn line_quadratic_bezier_arrangement_promotes_monotone_nonlinear_overlap() {
     let curve = QuadraticBezier::new(p(0, 0), p(1, 0), p(3, 0));
@@ -1840,6 +1924,8 @@ fn line_quadratic_bezier_arrangement_promotes_monotone_nonlinear_overlap() {
     assert_eq!(report.bezier_fragments.len(), 3);
 }
 
+/// The same nonlinear chart on the diagonal gives two rational cuts. The graph keeps one
+/// line and three quadratic edges.
 #[test]
 fn line_quadratic_bezier_arrangement_promotes_general_nonlinear_overlap() {
     let curve = QuadraticBezier::new(p(0, 0), p(1, 1), p(3, 3));
@@ -1870,6 +1956,8 @@ fn line_quadratic_bezier_arrangement_promotes_general_nonlinear_overlap() {
     assert_eq!(report.cell_graph.half_edges.len(), 8);
 }
 
+/// The two positive inverse roots of x = 4t + 4t² at 2 and 6 are irrational.
+/// Both must split the quadratic, giving three spans.
 #[test]
 fn line_quadratic_bezier_arrangement_promotes_ordered_algebraic_overlap() {
     let curve = QuadraticBezier::new(p(0, 0), p(2, 0), p(8, 0));
@@ -1890,6 +1978,8 @@ fn line_quadratic_bezier_arrangement_promotes_ordered_algebraic_overlap() {
     assert_eq!(report.bezier_fragments.len(), 3);
 }
 
+/// A collinear return through x = 2 makes the overlap unresolved. Neither source
+/// receives an interior cut.
 #[test]
 fn line_quadratic_bezier_arrangement_keeps_nonmonotone_line_image_overlap_unknown() {
     let curve = QuadraticBezier::new(p(0, 0), p(8, 0), p(0, 0));
@@ -1907,6 +1997,8 @@ fn line_quadratic_bezier_arrangement_keeps_nonmonotone_line_image_overlap_unknow
     assert_eq!(report.bezier_breakpoints[0].len(), 2);
 }
 
+/// On the diagonal the returning quadratic visits (1, 1) twice. Leave the event
+/// unresolved with no isolated hits or interior cuts.
 #[test]
 fn line_quadratic_bezier_arrangement_keeps_general_nonmonotone_overlap_unknown() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 4), p(0, 0));
@@ -1925,6 +2017,8 @@ fn line_quadratic_bezier_arrangement_keeps_general_nonmonotone_overlap_unknown()
     assert_eq!(report.bezier_breakpoints[0].len(), 2);
 }
 
+/// A point segment supplies no parameter direction. Identify the offending line before
+/// scheduling quadratic events.
 #[test]
 fn line_quadratic_bezier_arrangement_rejects_degenerate_line_order() {
     let curve = QuadraticBezier::new(p(0, 0), p(4, 8), p(8, 0));
@@ -2062,6 +2156,8 @@ fn line_cubic_bezier_intersection_promotes_general_nonlinear_endpoint_overlap() 
     assert!(report.algebraic_support_roots.is_empty());
 }
 
+/// The returning diagonal cubic covers the segment twice. The direct predicate leaves
+/// the class unknown and supplies no isolated roots or overlap record.
 #[test]
 fn line_cubic_bezier_intersection_keeps_general_nonmonotone_overlap_unknown() {
     let curve = CubicBezier::new(p(0, 0), p(8, 8), p(0, 0), p(0, 0));
@@ -2166,6 +2262,9 @@ fn line_cubic_bezier_intersection_retains_nonlinear_same_support_inverse_roots()
     );
 }
 
+/// For the monotone cubic from zero to eight, retain six inverse candidates. Order the
+/// two in-domain visits on both sources and bound their spans even though no native cut
+/// is promoted.
 #[test]
 fn line_cubic_bezier_arrangement_retains_same_support_overlap_boundaries() {
     let curve = CubicBezier::new(p(0, 0), p(1, 0), p(7, 0), p(8, 0));
@@ -2331,6 +2430,8 @@ fn line_cubic_bezier_arrangement_retains_same_support_overlap_boundaries() {
     assert_eq!(report.cubic_breakpoints[0].len(), 2);
 }
 
+/// Degree elevation of the diagonal preserves affine parameters. Split at 1/4 and 3/4
+/// without additional algebraic overlap records.
 #[test]
 fn line_cubic_bezier_arrangement_splits_general_degree_elevated_overlap() {
     let curve = CubicBezier::new(p(0, 0), pq(8, 3, 8, 3), pq(16, 3, 16, 3), p(8, 8));
@@ -2586,6 +2687,9 @@ fn line_cubic_bezier_arrangement_promotes_exact_true_cubic_roots() {
     assert_eq!(report.cubic_fragments[1].curve.start(), &pq(1, 2, 1, 8));
 }
 
+/// The cubic crosses at 1/5, 1/2 and 4/5. Check all pair orders on both sources, the
+/// opposite interior extrema, and all three promotions despite an unresolved direct
+/// class.
 #[test]
 fn line_cubic_bezier_arrangement_orders_multiple_algebraic_breakpoints() {
     let curve = CubicBezier::new(
@@ -3051,6 +3155,8 @@ fn line_cubic_bezier_arrangement_splits_degree_elevated_overlap() {
     assert_eq!(report.cubic_breakpoints[0][2].parameter, rq(3, 4));
 }
 
+/// A point segment cannot order cubic events. The arrangement error must identify the
+/// line index.
 #[test]
 fn line_cubic_bezier_arrangement_rejects_degenerate_line_order() {
     let curve = CubicBezier::new(p(0, 0), p(2, 4), p(6, 4), p(8, 0));
@@ -3216,6 +3322,8 @@ fn line_rational_quadratic_bezier_intersection_keeps_general_nonmonotone_overlap
     assert!(report.support_overlap.is_none());
 }
 
+/// The horizontal secant cuts the unit-weight conic at (2, 3) and (6, 3). Check shared
+/// endpoints, family attribution, twin links and both face walks.
 #[test]
 fn line_rational_quadratic_bezier_arrangement_emits_homogeneous_fragments() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(4, 8), p(8, 0), r(1)).unwrap();
@@ -3290,6 +3398,8 @@ fn line_rational_quadratic_bezier_arrangement_emits_homogeneous_fragments() {
     }
 }
 
+/// Intersect y = 1 + x/2 with the unit-weight arch. Each source splits into three pieces
+/// at conic parameters 1/4 and 1/2.
 #[test]
 fn line_rational_quadratic_bezier_arrangement_splits_general_diagonal_secant() {
     let conic = strict_new!(RationalQuadraticBezier; p(0, 0), p(2, 4), p(4, 0), r(1)).unwrap();
@@ -14905,6 +15015,8 @@ proptest! {
         prop_assert_eq!(report.bezier_fragments[0].curve.end(), report.bezier_fragments[1].curve.start());
     }
 
+    /// Clip an elevated line to an interior interval of half its width. Integer division
+    /// shifts the left cut for odd half-widths. Both cuts must survive.
     #[test]
     fn line_quadratic_bezier_arrangement_generated_degree_elevated_overlaps_split(
         x0 in -20_i16..=20,
@@ -14935,6 +15047,8 @@ proptest! {
         prop_assert_eq!(report.bezier_breakpoints[0].len(), 4);
     }
 
+    /// Translation and positive scaling of 2t + t² preserve the inverse parameters 1/4
+    /// and 3/4 and leave the shorter line whole.
     #[test]
     fn line_quadratic_bezier_arrangement_generated_monotone_nonlinear_overlaps_split(
         x0 in -20_i16..=20,
@@ -14967,6 +15081,8 @@ proptest! {
         prop_assert_eq!(report.bezier_fragments.len(), 3);
     }
 
+    /// The cubic has height 3h·t(1−t). A horizontal secant at 9h/16 gives quarter and
+    /// three-quarter cuts on every generated arch.
     #[test]
     fn line_cubic_bezier_arrangement_generated_quadratic_secants_split(
         x0 in -20_i16..=20,
@@ -15003,6 +15119,9 @@ proptest! {
         prop_assert_eq!(report.cubic_fragments.len(), 3);
     }
 
+    /// Intersect (t, t³) with a horizontal line through a chosen interior tenth. Require
+    /// one isolated support root and both coordinate images in bounds even with an
+    /// unknown direct class.
     #[test]
     fn line_cubic_bezier_generated_true_cubic_support_roots_are_retained(
         numerator in 1_i64..=9,
@@ -15056,6 +15175,8 @@ proptest! {
         );
     }
 
+    /// Recover the chosen tenth on both sources from the cubic support root. Check both
+    /// sequences before using the exact promotion to split the line and cubic.
     #[test]
     fn line_cubic_bezier_arrangement_generated_true_cubic_roots_retain_algebraic_breakpoints(
         numerator in 1_i64..=9,
@@ -15114,6 +15235,8 @@ proptest! {
         prop_assert_eq!(report.cubic_fragments.len(), 2);
     }
 
+    /// A slope-one line through a chosen point of (t, t³) may meet it again. Require an
+    /// in-domain root with both coordinate images and a retained arrangement breakpoint.
     #[test]
     fn line_cubic_bezier_generated_general_true_cubic_support_roots_are_retained(
         numerator in 1_i64..=9,
@@ -15163,6 +15286,8 @@ proptest! {
         prop_assert!(has_retained_breakpoint);
     }
 
+    /// Put a shorter integer segment inside an elevated cubic line. Truncate both
+    /// quarter offsets downward and require both overlap boundaries to split the cubic.
     #[test]
     fn line_cubic_bezier_arrangement_generated_degree_elevated_overlaps_split(
         x0 in -20_i16..=20,
@@ -15194,6 +15319,8 @@ proptest! {
         prop_assert_eq!(report.cubic_breakpoints[0].len(), 4);
     }
 
+    /// Enclose a monotone nonlinear cubic in a longer line. Its endpoints cut only the
+    /// line. Extrapolated inverse roots must never enter the split sequences.
     #[test]
     fn line_cubic_bezier_generated_nonlinear_same_support_endpoint_overlap_splits(
         x0 in -20_i16..=20,
@@ -15280,6 +15407,8 @@ proptest! {
         );
     }
 
+    /// Recover the two quarter cuts of a horizontal weighted conic from their images.
+    /// The intervening segment stays whole.
     #[test]
     fn line_rational_quadratic_bezier_arrangement_generated_monotone_overlaps_split(
         x0 in -20_i16..=20,
@@ -15314,6 +15443,8 @@ proptest! {
         prop_assert_eq!(report.conic_fragments.len(), 3);
     }
 
+    /// The axis-only predicate declines a diagonal segment. The general arrangement
+    /// recovers the original quarter and three-quarter parameters on the weighted conic.
     #[test]
     fn line_rational_quadratic_bezier_arrangement_generated_general_monotone_overlaps_split(
         x0 in -20_i16..=20,
@@ -15355,6 +15486,9 @@ proptest! {
         prop_assert_eq!(report.conic_fragments.len(), 3);
     }
 
+    /// A returning conic visits the near boundary twice and the far boundary at its
+    /// apex. Require three ordered curve visits, a blocked line tie and just the
+    /// midpoint promotion.
     #[test]
     fn line_rational_quadratic_bezier_arrangement_generated_nonmonotone_overlaps_retain_evidence(
         x0 in -20_i16..=20,
@@ -15449,6 +15583,8 @@ proptest! {
         prop_assert_eq!(report.conic_breakpoints[0][1].parameter.clone(), rq(1, 2));
     }
 
+    /// Cut a cubic with arbitrary small integer controls at an interior tenth. Both
+    /// sides must meet at the evaluated point and preserve the two outer endpoints.
     #[test]
     fn cubic_bezier_arrangement_generated_split_preserves_endpoints(
         x0 in -20_i16..=20,

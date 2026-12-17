@@ -63,7 +63,9 @@ pub struct CurveArrangementCellVertex {
     /// Exact vertex coordinate.
     pub point: Point2,
     /// Outgoing half-edge indices in angular order. Shared tangents use
-    /// local branch order, with stable source order on coincident images.
+    /// local branch order. Tied branches sort by destination index. For
+    /// coincident spans between distinct vertices, edge order at the lower
+    /// vertex index reverses at the other end.
     pub outgoing_half_edges: Vec<usize>,
 }
 
@@ -94,6 +96,9 @@ pub enum CurveArrangementCellEdgeKind {
 /// A rational-quadratic edge indexes
 /// [`crate::mixed_conic_arrangement::LineRationalQuadraticBezierArrangementReport::conic_fragments`].
 /// For curved edges, `start` and `end` follow the first retained fragment.
+/// Equal or reversed native spans from different sources can share an edge.
+/// Each edge admits at most one fragment per curved source, so a split
+/// retracing contributes a separate edge for each visit.
 /// A full circle or a closed cubic with noncollinear controls has the same
 /// vertex at both ends and still contributes two directed half-edges.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -604,7 +609,8 @@ struct RationalQuadraticCellFragment {
 }
 
 /// Match endpoints, group duplicate native edges, order outgoing twins, then trace and
-/// classify walks. Preserve fragment indices even for a shared edge. Vertex and
+/// classify walks. Each family must supply all fragments of each source together.
+/// Preserve fragment indices even for a shared edge. Vertex and
 /// duplicate searches can take quadratic work. The predicate policy supplies no
 /// aggregate storage limit.
 fn build_curve_cell_graph_full(
@@ -652,13 +658,9 @@ fn build_curve_cell_graph_full(
             CurveArrangementCellEdgeKind::ExplicitArc,
             start,
             end,
-            |edge| {
-                explicit_arc_fragments_same_image(
-                    &arc_fragments[edge.fragments[0]],
-                    fragment,
-                    policy,
-                )
-            },
+            fragment.source_arc,
+            |i| arc_fragments[i].source_arc,
+            |first| explicit_arc_fragments_same_image(&arc_fragments[first], fragment, policy),
         ) {
             edge.fragments.push(fragment_index);
         } else {
@@ -682,13 +684,9 @@ fn build_curve_cell_graph_full(
             CurveArrangementCellEdgeKind::QuadraticBezier,
             start,
             end,
-            |edge| {
-                quadratic_fragments_same_image(
-                    &bezier_fragments[edge.fragments[0]],
-                    fragment,
-                    policy,
-                )
-            },
+            fragment.source_curve,
+            |i| bezier_fragments[i].source_curve,
+            |first| quadratic_fragments_same_image(&bezier_fragments[first], fragment, policy),
         ) {
             edge.fragments.push(fragment_index);
         } else {
@@ -729,9 +727,9 @@ fn build_curve_cell_graph_full(
             CurveArrangementCellEdgeKind::CubicBezier,
             start,
             end,
-            |edge| {
-                cubic_fragments_same_image(&cubic_fragments[edge.fragments[0]], fragment, policy)
-            },
+            fragment.source_curve,
+            |i| cubic_fragments[i].source_curve,
+            |first| cubic_fragments_same_image(&cubic_fragments[first], fragment, policy),
         ) {
             edge.fragments.push(fragment_index);
         } else {
@@ -755,9 +753,9 @@ fn build_curve_cell_graph_full(
             CurveArrangementCellEdgeKind::RationalQuadraticBezier,
             start,
             end,
-            |edge| {
-                conic_fragments_same_image(&conic_fragments[edge.fragments[0]], fragment, policy)
-            },
+            fragment.source_curve,
+            |i| conic_fragments[i].source_curve,
+            |first| conic_fragments_same_image(&conic_fragments[first], fragment, policy),
         ) {
             edge.fragments.push(fragment_index);
         } else {
@@ -871,29 +869,29 @@ fn curve_vertex_index(
     Ok(index)
 }
 
-/// Find an already materialized duplicate native curve edge.
-///
-/// This is the bounded overlap-traversal extension for exact retained cell
-/// graphs. After arrangement refinement, a certified overlap may appear as two
-/// fragments with identical endpoint vertices and identical retained curve
-/// objects, possibly reversed. Merging those duplicates gives the half-edge
-/// scheduler one topological carrier for the shared span, just as the line
-/// arrangement already does for collinear overlaps. The predicate remains
-/// deliberately structural: it accepts only exact native curve equality and
-/// refuses broader algebraic overlap ownership, retaining curve objects rather
-/// than sampled polylines.
+/// Match equal or reversed native spans across sources, keeping one visit
+/// per source on each edge. Builders emit fragments grouped by source, so
+/// only the last contributor can belong to the incoming source. Compare the
+/// geometry against the first contributor, which defines the edge traversal.
+/// A common support or matching endpoints alone do not establish equality.
 fn find_duplicate_curve_edge(
     edges: &mut [CurveArrangementCellEdge],
     kind: CurveArrangementCellEdgeKind,
     start: usize,
     end: usize,
-    mut same_image: impl FnMut(&CurveArrangementCellEdge) -> bool,
+    source: usize,
+    source_of: impl Fn(usize) -> usize,
+    mut same_image: impl FnMut(usize) -> bool,
 ) -> Option<&mut CurveArrangementCellEdge> {
     edges.iter_mut().find(|edge| {
         edge.kind == kind
             && ((edge.start == start && edge.end == end)
                 || (edge.start == end && edge.end == start))
-            && same_image(edge)
+            && edge
+                .fragments
+                .last()
+                .is_some_and(|&last| source_of(last) != source)
+            && same_image(edge.fragments[0])
     })
 }
 
@@ -919,16 +917,12 @@ fn homogeneous_point_equal(
         && real_equal(&left.w, &right.w, policy)
 }
 
-/// Match separate sources by circle, endpoint order and sweep direction, including
-/// reversal.
+/// Match arcs by circle, endpoint order and sweep direction, including reversal.
 fn explicit_arc_fragments_same_image(
     left: &ExplicitArcArrangementFragment,
     right: &ExplicitArcArrangementFragment,
     policy: PredicatePolicy,
 ) -> bool {
-    if left.source_arc == right.source_arc {
-        return false;
-    }
     let same_circle = point_equal(left.arc.center(), right.arc.center(), policy)
         && real_equal(left.arc.radius(), right.arc.radius(), policy);
     if !same_circle {
@@ -943,16 +937,12 @@ fn explicit_arc_fragments_same_image(
     same_orientation || opposite_orientation
 }
 
-/// Merge equal or reversed controls across distinct sources. Keep separate visits of
-/// one source distinct.
+/// Match all three quadratic controls in either traversal direction.
 fn quadratic_fragments_same_image(
     left: &QuadraticBezierRealFragment,
     right: &QuadraticBezierRealFragment,
     policy: PredicatePolicy,
 ) -> bool {
-    if left.source_curve == right.source_curve {
-        return false;
-    }
     let same_orientation = point_equal(left.curve.start(), right.curve.start(), policy)
         && point_equal(left.curve.control(), right.curve.control(), policy)
         && point_equal(left.curve.end(), right.curve.end(), policy);
@@ -962,16 +952,12 @@ fn quadratic_fragments_same_image(
     same_orientation || opposite_orientation
 }
 
-/// Compare all four controls across different sources, swapping the interior pair for
-/// reverse traversal.
+/// Compare all four controls, swapping the interior pair for reverse traversal.
 fn cubic_fragments_same_image(
     left: &CubicBezierRealFragment,
     right: &CubicBezierRealFragment,
     policy: PredicatePolicy,
 ) -> bool {
-    if left.source_curve == right.source_curve {
-        return false;
-    }
     let same_orientation = point_equal(left.curve.start(), right.curve.start(), policy)
         && point_equal(left.curve.control0(), right.curve.control0(), policy)
         && point_equal(left.curve.control1(), right.curve.control1(), policy)
@@ -983,16 +969,12 @@ fn cubic_fragments_same_image(
     same_orientation || opposite_orientation
 }
 
-/// Compare restricted homogeneous triples across different sources in either traversal
-/// direction.
+/// Compare restricted homogeneous triples in either traversal direction.
 fn conic_fragments_same_image(
     left: &RationalQuadraticCellFragment,
     right: &RationalQuadraticCellFragment,
     policy: PredicatePolicy,
 ) -> bool {
-    if left.source_curve == right.source_curve {
-        return false;
-    }
     let same_orientation =
         homogeneous_point_equal(&left.start_control, &right.start_control, policy)
             && homogeneous_point_equal(&left.control, &right.control, policy)
@@ -1133,7 +1115,20 @@ fn compare_curve_half_edge_angle(
                     conic_fragments,
                 )
             };
-            branch(left).compare(branch(right), policy)
+            let order = branch(left).compare(branch(right), policy)?;
+            // Coincident edges must be adjacent in opposite orders at their
+            // two ends. Otherwise a walk can switch sides of the shared
+            // span and cancel a genuine face against its exterior. Vertex
+            // indices choose a consistent end without a new scalar decision.
+            let a = &half_edges[left];
+            let b = &half_edges[right];
+            Some(order.then_with(|| a.to.cmp(&b.to)).then_with(|| {
+                if a.from > a.to {
+                    b.edge.cmp(&a.edge)
+                } else {
+                    a.edge.cmp(&b.edge)
+                }
+            }))
         }
     }
 }

@@ -187,7 +187,8 @@ impl Departure {
     /// Compare signed curvature first. If equal, compare successive graph
     /// coefficients. Distinct regular algebraic branches of degrees at most
     /// three have intersection multiplicity at most nine by Bézout's theorem.
-    /// Tied local images retain their source order and separate provenance.
+    /// Return equality for tied local images. The scheduler orders their
+    /// separate edges consistently at both ends of a shared span.
     pub(super) fn compare(mut self, mut other: Self, policy: PredicatePolicy) -> Option<Ordering> {
         let a = self.cusp_side(policy)?;
         let b = other.cusp_side(policy)?;

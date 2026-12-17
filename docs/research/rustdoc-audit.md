@@ -55034,6 +55034,65 @@ Local evidence branch `rustdoc-real-test-docs-20261217` at
 `81d3a11abb1bebbb5841be6e6efe7ceb86c21599` retains `docs/evidence/2026-12-17-real-test-docs`
 (42 files, 2,272,383 bytes, digest `1dbf6df51b291a14e443126ac42e874e0655dcab3fd422fea73a0eb08237b834`).
 
+## Hyperpath coincident visits and directed walks (17 December 2026)
+
+P8 and P16–P19 apply to native fragments after the caller supplies the
+required cuts. All four new cases in
+`crates/hyperpath/tests/bezier_cells.rs` failed on `7e58d8e91`.
+Inserting the left half of x = 12t(1−t) before the split full source
+put all three fragments on one edge. With the return first, the two
+visits remained separate. The same source could contribute twice when
+the first fragment belonged to a different source.
+
+Reviewed the edge insertion and outgoing order in
+`crates/hyperpath/src/curve_cell.rs` and ties in
+`crates/hyperpath/src/curve_cell/departure.rs`. The single-family
+builders emit each source's fragments together. Mixed adapters preserve
+that order. The last contributor therefore identifies whether the
+incoming source has already used an edge. The first contributor still
+defines geometry and traversal. This adds no storage or scalar comparison.
+Tested both input orders and two retraced sources under both policies
+for quadratics, degree-elevated cubics and unit-weight conics.
+
+Reusing either quadratic half beside the retraced source and a cap
+lost both faces. A line and its quadratic copy did the same. Equal
+local branches had the same order at both ends, joining the two
+directed walks. Group ties by destination, reversing edge order at the
+higher indexed endpoint. For the cap, x = 3 − 4t + t² and y = 6t(1−t)
+give doubled areas ±6. With five coincident chords the old graph had
+the expected areas but crossed extra edges. Verify all twelve successor
+links in two-edge cycles, including the four zero-area walks. This
+requires fully split spans. It does not decide general overlap ownership.
+See `docs/MIGRATIONS.md` and `crates/hyperpath/CHANGELOG.md`.
+
+Reviewed 33 fixed and 12 generated cases in
+`crates/hyperpath/tests/path_primitives.rs` for segment decisions,
+line and Bézier schedules, containment, inverse images, promotions and
+blocked sequences. The disjoint lens test formerly sent its rays above
+the right minimum of zero. Retain those crossings and exercise actual
+tangencies at heights 1/4, 3/8 and 1/3. Assert the representative and
+the exact minimum. Require the left witness in the triple-root case too.
+
+Default and all-feature runs passed 630 and 634 tests including doctests.
+Private HTML and JSON, test expansion and all-target Clippy passed in
+both configurations. The primitive harness rose from 150 to 195 of 444
+documented tests. All 45 Bézier cell tests and 13 library tests have
+prose. The regular library inventory counted 196/196 named items in
+the cell module and 17/17 in departure excluding generated trait
+members. Across the crate 1,143 derived members lacked individual
+prose in each build. Scope, integration hashes, inventory tests and
+workspace formatting passed. Detached fuzz Clippy and builds passed.
+Replayed five fixed inputs on each of four arrangement targets.
+
+On x86_64 Linux with rustc 1.100.0 the local default dev rlib grew
+from 15,158,560 to 15,173,932 bytes with debug information disabled.
+Retain the correctness change. No release size or timing claim.
+Full CI remains waived.
+
+Local evidence branch `rustdoc-path-test-docs-20261217` at
+`2cfeff0c95c00b133ced441d5bb0166977bc15c7` retains `docs/evidence/2026-12-17-path-test-docs`
+(60 files, 2,187,902 bytes, digest `9c546d4faaae7385028508003dd62b0c135b20cf651b492e24d1126d62ccbc38`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55056,11 +55115,12 @@ Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.
 
-Continue the Hyperpath audit with the remaining 294 expanded primitive
-tests, including the line and Bézier schedules. Check repeated order
-comparisons in the larger schedulers, omitted area walks, traversal of
-coincident supports and transport of represented visits into later
-operations.
+Continue the Hyperpath audit with the remaining 249 expanded primitive
+tests, including tangent chains, PCB clearances and feed schedules.
+Check repeated order comparisons in the larger schedulers, walks
+omitted on unresolved conic areas and transport of represented visits
+into later operations. Examine partially split coincident supports
+and the distinction between an undecided and a reversed board bound.
 
 Continue Hypercircuit with cumulative candidate storage, cancellation
 inside clearance checks and diagnostic detail for polygon containment

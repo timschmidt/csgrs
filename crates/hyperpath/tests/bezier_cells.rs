@@ -1383,3 +1383,122 @@ fn unresolved_departure_blocks_cell_order() {
         );
     }
 }
+
+/// The retraced x coordinate 12t(1−t) has two visits to [0, 3]. The single
+/// visit has exactly the controls of its left half. Each source may contribute
+/// at most one visit per edge, regardless of which source arrives first.
+#[test]
+fn coincident_bezier_sources_preserve_each_retraced_visit() {
+    for policy in POLICIES {
+        let half = BezierParameter::new(1, 2).unwrap();
+        for order in [[0, 1], [1, 0], [1, 1]] {
+            let events = order.map(|i| if i == 0 { vec![] } else { vec![half] });
+            let quadratics = order.map(|i| {
+                let (control, end) = [(3, 3), (6, 0)][i];
+                QuadraticBezier::new(p(0, 0), p(control, 0), p(end, 0))
+            });
+            let cubics = order.map(|i| {
+                let (a, b, end) = [(2, 3, 3), (4, 4, 0)][i];
+                CubicBezier::new(p(0, 0), p(a, 0), p(b, 0), p(end, 0))
+            });
+            let conics = quadratics.clone().map(|q| {
+                RationalQuadraticBezier::new(
+                    q.start().clone(),
+                    q.control().clone(),
+                    q.end().clone(),
+                    r(1),
+                    policy,
+                )
+                .unwrap()
+            });
+            let q = arrange_quadratic_beziers(&quadratics, &events, policy).unwrap();
+            let c = arrange_cubic_beziers(&cubics, &events, policy).unwrap();
+            let w = arrange_rational_quadratic_beziers(&conics, &events, policy).unwrap();
+            let expected = match order {
+                [0, 1] => [vec![0, 1], vec![2]],
+                [1, 0] => [vec![0, 2], vec![1]],
+                _ => [vec![0, 2], vec![1, 3]],
+            };
+            for graph in [&q.cell_graph, &c.cell_graph, &w.cell_graph] {
+                assert_eq!(
+                    graph.edges.iter().map(|e| &e.fragments).collect::<Vec<_>>(),
+                    expected.each_ref()
+                );
+                assert_eq!(graph.vertices.len(), 2);
+                assert_eq!(graph.half_edges.len(), 4);
+                assert!(graph.faces.is_empty());
+                assert!(graph.loop_roles.is_empty());
+            }
+        }
+    }
+}
+
+/// The split return follows the same chord in both directions. The cap
+/// above it has width three and height 6t(1−t), hence doubled area six.
+/// The coincident departures must keep both nonzero walks intact.
+#[test]
+fn retraced_chord_preserves_cap_walks() {
+    for policy in POLICIES {
+        let half = BezierParameter::new(1, 2).unwrap();
+        let retrace = QuadraticBezier::new(p(0, 0), p(6, 0), p(0, 0));
+        let cut = arrange_quadratic_beziers(std::slice::from_ref(&retrace), &[vec![half]], policy)
+            .unwrap();
+        let cap = QuadraticBezier::new(p(3, 0), p(1, 3), p(0, 0));
+        for part in &cut.fragments {
+            let report = arrange_quadratic_beziers(
+                &[retrace.clone(), part.curve.clone(), cap.clone()],
+                &[vec![half], vec![], vec![]],
+                policy,
+            )
+            .unwrap();
+            assert_eq!(report.cell_graph.edges.len(), 3);
+            check_faces(&report.cell_graph, r(6));
+        }
+    }
+}
+
+/// A line and its degree-elevated copy remain different edge kinds.
+/// Both border the same zero-area walk. The quadratic cap still has
+/// doubled area six in either direction of the line.
+#[test]
+fn line_and_quadratic_chords_preserve_cap_walks() {
+    for policy in POLICIES {
+        for (a, b) in [(0, 3), (3, 0)] {
+            let line = LinePathSegment::new(p(a, 0), p(b, 0), policy).unwrap();
+            let chord = QuadraticBezier::new(p(0, 0), Point2::new(rq(3, 2), r(0)), p(3, 0));
+            let cap = QuadraticBezier::new(p(3, 0), p(1, 3), p(0, 0));
+            let report =
+                arrange_line_segments_with_quadratic_beziers(&[line], &[chord, cap], policy)
+                    .unwrap();
+            assert_eq!(report.cell_graph.edges.len(), 3);
+            check_faces(&report.cell_graph, r(6));
+        }
+    }
+}
+
+/// Five distinct collinear parameterizations force the larger rank buffer.
+/// At each end their order must reverse, leaving four zero-area walks and
+/// the two directed walks around the cap, independent of input order.
+#[test]
+fn coincident_chord_order_reverses_at_the_other_vertex() {
+    for policy in POLICIES {
+        let mut curves = (1..=5)
+            .map(|x| QuadraticBezier::new(p(0, 0), Point2::new(rq(x, 2), r(0)), p(3, 0)))
+            .collect::<Vec<_>>();
+        curves.push(QuadraticBezier::new(p(3, 0), p(1, 3), p(0, 0)));
+        for _ in 0..2 {
+            let report =
+                arrange_quadratic_beziers(&curves, &vec![vec![]; curves.len()], policy).unwrap();
+            let graph = &report.cell_graph;
+            assert_eq!(graph.edges.len(), 6);
+            check_faces(graph, r(6));
+            assert!(graph.faces.iter().all(|face| face.half_edges.len() == 2));
+            for (i, half) in graph.half_edges.iter().enumerate() {
+                let next = &graph.half_edges[half.next.unwrap()];
+                assert_eq!(next.next, Some(i));
+                assert_ne!(half.edge, next.edge);
+            }
+            curves.reverse();
+        }
+    }
+}

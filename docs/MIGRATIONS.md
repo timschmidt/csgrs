@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath coincident cell edges (2026-12-17)
+
+Rebuild cached curve cell graphs from the original sources and cuts.
+An edge now retains at most one visit from each curved source. A
+retraced curve split at its turn can therefore contribute two edges
+even when another curve covers the same span.
+
+Coincident edges between distinct vertices occur in opposite orders
+at their ends. This can change half-edge successors and recover
+nonzero faces. Use fragment references to recover source traversal.
+The outgoing order alone does not assign overlap ownership.
+
 ## HyperBREP bilinear section archives (2026-12-17)
 
 New plane sections of bilinear patches can encode the same exact
