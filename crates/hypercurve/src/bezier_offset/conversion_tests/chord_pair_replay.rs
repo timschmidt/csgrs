@@ -633,3 +633,102 @@ fn pair_refinement_preserves_exhaustion() {
         }
     }
 }
+
+/// The secant 2x+y=21/10 cuts the upper unit circle at
+/// x=(42±sqrt(59))/50. Both contacts lie inside the finite
+/// witness. Increasing x and decreasing y describe the same walk.
+fn descending_secant(policy: &CurveContext) -> (BezierAlgebraicChord2, [CurvePoint2; 2]) {
+    let circle = synthetic_independent_unit_cusp_semicircle(policy);
+    let BezierParameter2::Algebraic(u) =
+        algebraic_parameter(vec![-r!(1 / 2), Real::zero(), Real::one()])
+    else {
+        panic!("expected a retained root")
+    };
+    let start = RationalBezierAlgebraicPointImage2::from_retained_expression(
+        u.clone(),
+        parameter_representation(&u, policy),
+        vec![Real::zero(), Real::from(-1)],
+        vec![r!(21 / 10), Real::from(2)],
+        vec![Real::one()],
+        "descending secant",
+    );
+    let base = BezierAlgebraicChord2::from_certified_monotone_axis_endpoints(
+        start.into(),
+        Point2::new(Real::from(2), -r!(19 / 10)).into(),
+        Axis2::X,
+        true,
+        policy,
+    );
+    let BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
+        contacts,
+        parameter_map,
+    } = decided_ok(circle.oblique_chord_intersections_in_domain(&base, true, policy))
+    else {
+        panic!("expected intersections")
+    };
+    assert_eq!(contacts.len(), 2);
+    let cut = |i: usize| parameter_map.contact_evidence(&contacts[i]).1;
+    (base, [cut(0), cut(1)])
+}
+
+/// Ordering by the larger coordinate separation selects y here.
+/// The finite subchord still follows the increasing-x support.
+#[test]
+fn oblique_cut_traversal_follows_the_attached_support() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (base, [lo, hi]) = descending_secant(&policy);
+        assert_eq!(
+            decided_ok(BezierAlgebraicChord2::point_axis_order(
+                &lo,
+                &hi,
+                Axis2::X,
+                &policy
+            )),
+            Less
+        );
+        assert_eq!(
+            decided_ok(BezierAlgebraicChord2::point_axis_order(
+                &lo,
+                &hi,
+                Axis2::Y,
+                &policy
+            )),
+            Greater
+        );
+        for (a, b, reversed) in [(lo.clone(), hi.clone(), false), (hi, lo, true)] {
+            let piece = decided_ok(
+                BezierAlgebraicChord2::try_new_from_certified_distinct_endpoints(a, b, &policy),
+            );
+            assert!(piece.shares_retained_support(&base));
+            assert_eq!(piece.retained_support_orientation_is_reversed(), reversed);
+            assert_eq!(
+                piece.reversed().retained_support_orientation_is_reversed(),
+                !reversed
+            );
+            assert_eq!(piece.shared_tangent_orientation(&base), Some(reversed));
+            assert_eq!(
+                piece.shared_tangent_orientation(&base.reversed()),
+                Some(!reversed)
+            );
+        }
+    }
+}
+
+/// The secant direction is a positive multiple of (1,−2), so
+/// its dot with the parent is positive until one traversal flips.
+#[test]
+fn oblique_cut_tangent_dot_preserves_traversal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let (base, [lo, hi]) = descending_secant(&policy);
+        let piece = decided_ok(
+            BezierAlgebraicChord2::try_new_from_certified_distinct_endpoints(lo, hi, &policy),
+        );
+        for (line, expected) in [
+            (&piece, RealSign::Positive),
+            (&piece.reversed(), RealSign::Negative),
+        ] {
+            assert_eq!(decided_ok(line.tangent_dot_sign(&base, &policy)), expected);
+            assert_eq!(decided_ok(base.tangent_dot_sign(line, &policy)), expected);
+        }
+    }
+}

@@ -50152,6 +50152,72 @@ Local evidence branch `rustdoc-chord-pair-replay-20261216` at
 `8da2173853171b33df25f7e2902bf8dfbb96f0f1` retains `docs/evidence/2026-12-16-chord-pair-replay`
 (63 files, 1,798,365 bytes, digest `45e14d86bd6389abf41ae8953e92f909b3e0b6b4da2146b853563f392c5d3e9a`).
 
+## Oblique circle-contact chords and support traversal (16 December 2026)
+
+At `3f430b15bbfa370e3d0ff6b680044b03baadc5b0` reproduced the two distinct
+failures of the traversal test and the downstream tangent predicate.
+Checked P8–P11, P14, P19 and P37 for a nonzero chord joining selected
+circle contacts that share an affine support. No public signature
+or storage layout changed.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord.rs` reviewed
+endpoint equality, selection of a monotone axis, retained unit tangents,
+cardinal proofs and attachment of the contact support. Checked how
+reversal, trimming, merging, translations, offsets and affine maps
+carry that axis. In `crates/hypercurve/src/bezier_offset.rs` reviewed
+the shared chord record and the interval scheduling that can choose a
+different coordinate for a subchord. In
+`crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`
+traced traversal through the retained direction, collinearity and
+cross/dot predicates.
+
+The two upper unit circle intersections with 2x+y = 21/10 have
+x = (42±√59)/50. From the smaller root to the larger, x increases
+and y decreases. The support used x and the contact chord chose y.
+Comparing those direction flags declared a reversal and gave a negative
+dot sign for two positive multiples of (1,−2). When axes differ, compare
+the support tangent on the chosen coordinate and carry the resulting
+orientation to the support axis. If the tangent gives no strict sign,
+try direct order of the two contacts on the support axis. A resource
+refusal stops that fallback. An equal coordinate cannot certify the
+traversal.
+
+In `crates/hypercurve/src/bezier_offset/conversion_tests/chord_pair_replay.rs`
+retained the two failures as separate tests. Check both coordinate
+orders, both endpoint orders, reversed pieces, support reversal and both
+dot argument orders under both policies. The tests exercise the internal
+distinct-endpoint constructor and do not prescribe a scheduling heuristic.
+
+Both private Rustdoc builds passed with warnings denied. Checked the
+rendered chord and shared data pages, the expanded helper and all 29
+tests in the module, and 35 generated methods per configuration including
+the chord data clone and debug field order. The two inventories closed
+nine more declaration gaps with no additions. Hypercurve retains 1,806
+default and 1,807 all-feature library declaration gaps, none public.
+The offset root accounts for 270. Expanded tests have prose on
+1,276/2,352 and 1,341/2,417 cases respectively. Other configurations,
+derived members, re-exports, remaining tests and semantic review are open.
+
+Formatting, Hypercurve all-feature library and test Clippy with warnings
+denied, and 25 inventory tool tests passed. Debug passed 214 focused
+tests per configuration and eight additional all-feature cases. Release
+passed 240 library tests, 65 intersections, 57 SVG replays, 15 selected
+incidence cases and 14 polynomial charts. Downstream passed 30 HyperBREP
+and three HyperDRC cases. The overlap workload completed 250
+iterations and each of four corner workloads completed ten. Nine fresh release processes
+for the two oblique cases and the nested determinant reached at most
+15,476 KiB including the harness. No comparative performance claim
+follows. Full workflow checks were waived by the owner.
+
+The secant proves the mixed-coordinate failure and the corrected traversal.
+It does not exhaust unavailable tangent signs, near-coincident contacts
+or policy transitions through the certified support builders. Continue
+the work refusal and dependency checks there and in the affine consumers.
+
+Local evidence branch `rustdoc-chord-contact-axis-20261216` at
+`19ddec35ec685495865e1652d88e173a1e606b37` retains `docs/evidence/2026-12-16-chord-contact-axis`
+(37 files, 730,224 bytes, digest `d47118b8edea9da653f8c83e251c14c8654c5a9169af991822948cf92f66456b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

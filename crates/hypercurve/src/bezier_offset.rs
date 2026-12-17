@@ -6480,10 +6480,16 @@ fn strict_common_retained_line_unit_tangent(
     Some(((&direction_x / &norm).ok()?, (&direction_y / norm).ok()?))
 }
 
+/// Shared endpoints, traversal chart and construction evidence of one
+/// nondegenerate straight segment. Its support can extend past either end.
 #[derive(Clone, Debug)]
 struct BezierAlgebraicChordData2 {
+    /// First stored endpoint, visited last when reversed.
     start: CurvePoint2,
+    /// Second stored endpoint, visited first when reversed.
     end: CurvePoint2,
+    /// Strictly monotone coordinate in traversal order. An attached
+    /// segment uses the same component as its retained support.
     parameter_axis: BezierAlgebraicChordParameterAxis2,
     /// Proof that the other coordinate is constant, so `parameter_axis`
     /// determines the complete cardinal traversal direction.
@@ -6501,8 +6507,13 @@ struct BezierAlgebraicChordData2 {
     /// offset joins use these to deflate known double roots while retaining
     /// the complete residual supporting-line solve.
     parallel_tangent_contacts: Option<Arc<[crate::bezier::BezierParallelLineTangentContact2]>>,
+    /// Immediate line witness for replaying incidence and direction.
+    /// Its finite extent need not contain this segment.
     source: Option<BezierAlgebraicChord2>,
+    /// Swap stored endpoints on access. The chart and tangent already
+    /// describe the resulting traversal.
     reversed: bool,
+    /// Predicate context retained at construction for subsequent replay.
     policy: CurveContext,
 }
 

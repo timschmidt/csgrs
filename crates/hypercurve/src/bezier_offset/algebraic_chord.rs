@@ -249,6 +249,10 @@ impl BezierAlgebraicChord2 {
         Ok(Classification::Decided(chord))
     }
 
+    /// Use an existing equality result and select an injective coordinate.
+    /// Strict order also proves distinctness when equality is unresolved.
+    /// Two circle contacts on one support inherit its coordinate so that
+    /// later reversal and tangent queries compare the same component.
     pub(super) fn try_new_with_endpoint_equality(
         start: CurvePoint2,
         end: CurvePoint2,
@@ -397,6 +401,41 @@ impl BezierAlgebraicChord2 {
                 .then(|| first.retained_support().clone())
         } else {
             None
+        };
+        let parameter_axis = if let Some(support) = &retained_contact_support
+            && support.data.parameter_axis.axis != parameter_axis.axis
+        {
+            // On a descending line, increasing x and decreasing y agree.
+            // Compare the two walks on the chosen component before moving
+            // the traversal sign to the support's injective coordinate.
+            let mut axis = support.data.parameter_axis;
+            match decided!(
+                crate::policy::optional_predicate(
+                    support.tangent_axis_sign(parameter_axis.axis, policy)?
+                ),
+                Ok
+            ) {
+                Some(sign @ (RealSign::Positive | RealSign::Negative)) => {
+                    let reversed =
+                        (sign == RealSign::Positive) != parameter_axis.coordinate_increases;
+                    axis.coordinate_increases ^= reversed;
+                }
+                Some(RealSign::Zero) | None => {
+                    axis.coordinate_increases = match decided!(
+                        Self::point_axis_order(&start, &end, axis.axis, policy)?,
+                        Ok
+                    ) {
+                        std::cmp::Ordering::Less => true,
+                        std::cmp::Ordering::Greater => false,
+                        std::cmp::Ordering::Equal => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+                        }
+                    };
+                }
+            }
+            axis
+        } else {
+            parameter_axis
         };
         // A strict coordinate order is itself a complete noncoincidence proof.
         // This matters when endpoints inhabit independent selected fields: a
@@ -1027,6 +1066,8 @@ impl BezierAlgebraicChord2 {
         Ok(None)
     }
 
+    /// Compare traversal with the immediate support. Attached chords
+    /// use the support's injective coordinate, including after reversal.
     pub(super) fn retained_support_orientation_is_reversed(&self) -> bool {
         self.data.parameter_axis.coordinate_increases
             != self
