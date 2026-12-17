@@ -55404,6 +55404,38 @@ Local evidence branch `rustdoc-plane-storage-20261217` at
 `d28974249383cb1ac652dd98b08e5e662dae6489` retains `docs/evidence/2026-12-17-plane-storage`
 (31 files, 2,083,388 bytes, digest `450ad93d9ebf88d94bc59dd07c2b65e46246e576fe788521bf7a96cf783d7e4b`).
 
+## Hypermesh public re-exports (17 December 2026)
+
+Reviewed `crates/hypermesh/src/lib.rs` and the point hierarchy export
+in `crates/hypermesh/src/bvh.rs` against `70169cec45b35c434720978f15b4cf38cf3d1c29`.
+Checked the roles against the defining modules. Split grouped exports
+to describe each role individually, including predicate receipts,
+construction history, oriented boundary records, display projections,
+sampling limits, winding transitions and shared Boolean roots. The
+root also documents the crate-visible trace macro import. This review
+covers the re-exports, separate from full source review of their targets.
+
+Public Rustdoc JSON had local import prose on 4/83 items before and
+83/83 afterwards in default and all-feature builds. In each pair all
+1,786 item records matched after excluding spans and import docs.
+All local path IDs and the multiset of 1,263 path descriptions matched.
+The hidden library inventories retain 310 declaration gaps elsewhere and
+339 derived members without local prose. All 316 visible derived methods
+on 126 defining pages passed the rendered checks.
+
+Both configurations passed public and private Rustdoc, all-target Clippy
+and two doctests each. Formatting, 115 review hashes, 14 scope tests,
+five registration checks and staged replay passed. The builds used
+matching Rust sources with preceding evidence entries recorded separately.
+Full workflow checks were waived.
+
+The optimized all-feature competitive test for dense crossing-grid
+exhaustion passed under both policies in 55.21 seconds.
+
+Local evidence branch `rustdoc-mesh-exports-20261217` at
+`1aa3e4c450a4cae944277f3b2062950fa6c84875` retains `docs/evidence/2026-12-17-mesh-exports`
+(20 files, 922,654 bytes, digest `59e13b83cd7c6678c525b1850b2e749bdd6111b0f17a953fc17b84a0d0b5b7dc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

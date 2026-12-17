@@ -7,6 +7,7 @@
 mod extent;
 use extent::Extent;
 pub(crate) mod point;
+/// Query an immutable point snapshot by source index. Changed coordinates require a fresh scan.
 pub use point::ExactPointBvh;
 
 use crate::Point3;
