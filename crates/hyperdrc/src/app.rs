@@ -795,6 +795,8 @@ fn progress_check_item(
 /// waiver governance after matching the returned findings.
 /// Register exported IPC points only for board checks. Keep file axes
 /// for Gerber evidence and Excellon drill comparisons.
+/// For solder keepout review on supplied boards, require a certified
+/// maximum of the selective and wave distances before testing any pad.
 fn run_checks(
     selected_checks: &[Check],
     config: &config::RuleConfig,
@@ -2649,10 +2651,13 @@ fn run_checks(
                     }
                 }
                 Check::SelectiveWaveSolderKeepoutReadiness => {
-                    let keepout = if crate::scalar::ge(
+                    if boards.is_empty() {
+                        return Ok(());
+                    }
+                    let keepout = if crate::scalar::try_compare(
                         &rules.assembly.selective_solder_keepout,
                         &rules.assembly.wave_solder_keepout,
-                    ) {
+                    )?.is_ge() {
                         &rules.assembly.selective_solder_keepout
                     } else {
                         &rules.assembly.wave_solder_keepout
@@ -9351,6 +9356,98 @@ pub(crate) mod tests {
         assert!(!should_fail_on_findings(true, 1));
     }
 
+    /// A unit pad starts one millimeter beyond a plated drill of radius one.
+    /// Only the larger of two definite keepouts reaches it. An unresolved
+    /// ordering must not silently choose the second threshold.
+    #[test]
+    fn solder_keepout_requires_a_decided_maximum() {
+        use crate::CheckExecutionStatus::{Failed, NotApplicable, Passed, Uncertain};
+        use crate::Scalar;
+        use crate::geometry::{polygons_to_profile, rect_polygon};
+
+        let mut board = make_board_model(&["F.Cu"], false, true);
+        board.drills[0].net = Some("PIN".into());
+        board.drills[0].diameter = 2.into();
+        board.copper[0].net = Some("OTHER".into());
+        board.copper[0].location = [crate::scalar::scalar("3.5"), 1.into()];
+        board.copper[0].region =
+            polygons_to_profile(vec![rect_polygon([3.5, 1.], [1., 1.], 0.)], None);
+        let cli = Cli::parse_from(["hyperdrc", "--kicad-pcb", &board.source]);
+        let boards = [board];
+        let (_, ipc) = super::ipc::load(&[], &boards, vec![None]).unwrap();
+        let check = Check::SelectiveWaveSolderKeepoutReadiness;
+        let run = |targets: &[kicad::BoardModel], selective, wave| {
+            let mut rules = default_rules();
+            rules.assembly.selective_solder_keepout = selective;
+            rules.assembly.wave_solder_keepout = wave;
+            let (findings, coverage) = super::run_checks(
+                &[check],
+                &config::RuleConfig::default(),
+                &rules,
+                &[],
+                &cli,
+                &super::GerberSelection::default(),
+                &[],
+                targets,
+                &[],
+                &[],
+                SourceGridFacts::UNKNOWN,
+                &ipc,
+                &PackageInputs::default(),
+            )
+            .unwrap();
+            assert_eq!(coverage.checks.len(), 1);
+            let record = &coverage.checks[0];
+            assert_eq!(record.check, check.slug());
+            assert_eq!(record.finding_count, findings.len());
+            if record.status == Uncertain {
+                assert_eq!(record.reason, findings[0].message);
+            }
+            (record.status, findings)
+        };
+        for (a, b) in [(3, 0), (0, 3)] {
+            let (status, findings) = run(&boards, a.into(), b.into());
+            assert_eq!(status, Failed);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].check, check.slug());
+            assert_eq!(findings[0].total_area, 1.);
+        }
+        let zero = crate::test_support::terminal_zero(Scalar::zero());
+        let (status, findings) = run(&[], zero.clone(), Scalar::zero());
+        assert_eq!(status, NotApplicable);
+        assert!(findings.is_empty());
+        let (status, findings) = run(&boards, zero, Scalar::zero());
+        assert_eq!(status, Uncertain);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].check, "geometry-uncertainty");
+        assert!(
+            findings[0]
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("scalar-comparison")
+        );
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                let (status, findings) = run(&boards, Scalar::zero(), Scalar::zero());
+                assert_eq!(status, Uncertain);
+                assert_eq!(findings.len(), 1);
+                assert_eq!(findings[0].check, "geometry-uncertainty");
+                let message = findings[0].message.as_deref().unwrap();
+                assert!(message.contains("scalar-comparison"));
+                assert!(message.contains("budget exhausted"));
+            },
+        );
+        assert!(denied.result.is_err());
+        let (status, findings) = run(&boards, Scalar::zero(), Scalar::zero());
+        assert_eq!(status, Passed);
+        assert!(findings.is_empty());
+    }
+
+    /// Supply one empty pad per layer with an optional outline and plated drill.
     fn make_board_model(
         copper_layers: &[&str],
         has_outline: bool,
@@ -9396,6 +9493,7 @@ pub(crate) mod tests {
         }
     }
 
+    /// Resolve the default rule deck without any command-line overrides.
     fn default_rules() -> config::EffectiveRules {
         config::effective_rules(
             &config::RuleConfig::default(),

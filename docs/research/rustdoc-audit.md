@@ -53076,6 +53076,40 @@ Local evidence branch `rustdoc-hyperdrc-inputs-20261217` at
 `7425b8b71790b2d4d0b2f38f16d5418b887818dc` retains `docs/evidence/2026-12-17-hyperdrc-inputs`
 (22 files, 143,187 bytes, digest `f4ab57f677c1d430085343f6d5e35edf7098523ebac006e4e569b76e0af3d625`).
 
+## HyperDRC solder clearance comparison (17 December 2026)
+
+Base `01f0d97d8e22a5e5e94bbea498c02a723ead7923`. P6, P8, P30 and P37. Partial review
+of the file runner in `crates/hyperdrc/src/app.rs` and the assembly
+guidance in `crates/hyperdrc/src/checks/README.md`. The combined
+solder check used the wave distance whenever the selective distance
+was not proved greater or equal. This conflated a smaller value with
+an undecided order. The original and extended regression both reported
+`Passed` instead of `Uncertain` for the shared sine-addition zero
+compared with a literal zero. This is an internal effective-rule
+witness. The file parser admits exact numeric literals and no equivalent
+ordinary CLI failure has been demonstrated.
+
+With a board, require the existing strict scalar comparison before
+selecting either distance. The runner preserves an unavailable
+comparison as a geometry finding with the requested check and records
+its reason in coverage. With no board, skip the unnecessary comparison.
+The public kernel continues to accept one distance. The shared
+coverage format and execution version are unchanged.
+
+The unchanged extended test covers both orders of 0 and 3 mm, a unit
+pad one millimeter from the drill boundary, an absent board, the
+unresolved comparison, pre-existing work exhaustion and an equal
+scalar retry in a fresh scope. All 50 selected tests and five
+doctests passed. Checked workspace formatting, all-feature HyperDRC
+library and test Clippy, both private HTML builds, 715 derived methods
+per build and the test expansion. The application inventory still
+lists 347 declarations and one non-derived trait member without
+attached prose. Full workflows remain waived.
+
+Local evidence branch `rustdoc-solder-selection-20261217` at
+`59ebe41f30a939ded71adb74f55111d4f49319fa` retains `docs/evidence/2026-12-17-solder-selection`
+(19 files, 139,928 bytes, digest `19800d99ba78f590ad32f1b8f68d9ec37537ad720354010e56f5394abdc12c35`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

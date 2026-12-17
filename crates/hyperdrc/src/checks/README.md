@@ -1105,6 +1105,14 @@ double-sided SMT, fixture-focused, hand-assembly, selective-solder, wave-solder,
 press-fit, and conformal-coating reviews can use different defaults without
 changing check code.
 
+For boards supplied to the file runner, the combined solder check uses
+the larger of `assembly.selective_solder_keepout` and
+`assembly.wave_solder_keepout`. Both are distances in millimeters.
+If the required comparison is undecided or refused, the runner records
+geometry uncertainty before reviewing any pad. With no boards the
+check has no target and skips the comparison. Direct callers of
+`selective_wave_solder_keepout_readiness` supply one distance.
+
 ## Artifact Checks
 
 [`artifacts.rs`](artifacts.rs) owns `production-artifact-readiness`.
