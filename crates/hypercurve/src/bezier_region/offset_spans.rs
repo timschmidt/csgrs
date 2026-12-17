@@ -2775,6 +2775,7 @@ pub(super) fn append_exact_offset_join(
     style: &OffsetCornerStyle2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<()>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let tangents = previous
         .end_tangent
         .as_ref()
@@ -2822,6 +2823,9 @@ pub(super) fn append_exact_offset_join(
                     "opposite-source-overlap",
                 );
             }
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(_) => {}
         }
     }
@@ -2853,7 +2857,7 @@ pub(super) fn append_exact_offset_join(
         // turn the radii select the minor arc without that tangent. A
         // collinear or unresolved pair cannot certify this sweep.
         if matches!(style, OffsetCornerStyle2::Round)
-            && let Some(turn) = offset_end_source_turn(previous, next, policy)?
+            && let Some(turn) = decided!(offset_end_source_turn(previous, next, policy)?, Ok)
         {
             let Some(side) = real_sign(distance, policy) else {
                 return Ok(Classification::Uncertain(UncertaintyReason::RealSign));

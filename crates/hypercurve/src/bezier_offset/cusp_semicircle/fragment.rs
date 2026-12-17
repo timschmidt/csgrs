@@ -3227,6 +3227,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
     /// A clipped inward cut must be strictly inside the trim. Extensions may use the
     /// complementary chart and the diameter antipode. A distance beyond the diameter
     /// gives no cut. Unresolved signs or parameter order can block the construction.
+    /// Refusal to enclose a cut for the distance check stops the operation
+    /// before a fallback can publish a different decision.
     pub(in crate::bezier_offset) fn endpoint_chord_setback_cut_internal(
         &self,
         start_endpoint: bool,
@@ -3238,6 +3240,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         Classification<Option<(BezierAlgebraicCuspSemicircleParameter2, CurvePoint2, bool)>>,
     > {
         self.validate_policy(policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_policy(policy), Ok);
         let radius_squared =
             self.data.semicircle.radial_distance() * self.data.semicircle.radial_distance();
         let remaining = Real::from(4_i8) * radius_squared - setback * setback;
@@ -3263,11 +3267,8 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         {
             let corner = self.endpoint_point_evidence(start_endpoint, policy)?;
             let opposite = self.endpoint_point_evidence(!start_endpoint, policy)?;
-            match (corner, opposite) {
-                (
-                    Classification::Decided(Some(corner)),
-                    Classification::Decided(Some(opposite)),
-                ) => {
+            match decided!(crate::policy::optional_predicate(corner.zip(opposite)), Ok) {
+                Some((Some(corner), Some(opposite))) => {
                     match algebraic_point_distance_squared_at_most(
                         &corner,
                         &opposite,
@@ -3285,6 +3286,9 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
                         }
                         Classification::Decided(true) => {
                             return Ok(Classification::Decided(None));
+                        }
+                        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                            return Ok(Classification::Uncertain(reason));
                         }
                         Classification::Uncertain(_) => false,
                     }

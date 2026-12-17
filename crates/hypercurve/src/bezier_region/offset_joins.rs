@@ -13,7 +13,10 @@ pub(super) fn exact_offset_join_band_semantics(
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<(bool, bool)>> {
-    if offset_ends_meet_at_tangent_junction(previous, next, distance, policy) {
+    if decided!(
+        offset_ends_meet_at_tangent_junction(previous, next, distance, policy),
+        Ok
+    ) {
         return Ok(Classification::Decided((true, true)));
     }
     let endpoint_reason = match previous.offset_end.same_point(&next.offset_start, policy) {
@@ -24,6 +27,9 @@ pub(super) fn exact_offset_join_band_semantics(
             return Ok(Classification::Decided((true, true)));
         }
         Classification::Decided(false) => None,
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return Ok(Classification::Uncertain(reason));
+        }
         Classification::Uncertain(reason) => Some(reason),
     };
     // Inner and outer joins are a property of the source path's turn. With
@@ -33,7 +39,7 @@ pub(super) fn exact_offset_join_band_semantics(
     // side. Offset tangents can run against their source where the offset
     // exceeds the curvature radius, so they decide only when the offset ends
     // are collinear with V.
-    let turn = match offset_end_source_turn(previous, next, policy)? {
+    let turn = match decided!(offset_end_source_turn(previous, next, policy)?, Ok) {
         Some(turn) => turn,
         None => {
             let Some((previous_tangent, next_tangent)) = previous
@@ -56,7 +62,7 @@ pub(super) fn exact_offset_join_band_semantics(
         Some(distance) => distance,
         None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
     };
-    Ok(Classification::Decided((
+    Ok(crate::policy::decided_after_work((
         exact_sign_product(turn, distance) == RealSign::Positive,
         turn == RealSign::Positive,
     )))
@@ -72,41 +78,47 @@ pub(super) fn exact_offset_join_band_semantics(
 /// `V +/- d n`, `2|d|` apart. A certified enclosure placing the ends closer
 /// than `|d|` on both axes therefore decides the first case. Equal generated
 /// points can be expensive to compare exactly, whereas this needs only
-/// coarse boxes.
+/// coarse boxes. A false result declines sharing. A resource refusal
+/// stops the caller before it can try another proof.
 fn offset_ends_meet_at_tangent_junction(
     previous: &ExactOffsetSpan2,
     next: &ExactOffsetSpan2,
     distance: &Real,
     policy: &CurveContext,
-) -> bool {
+) -> Classification<bool> {
+    decided!(crate::policy::decided_after_work(()));
     let Some((previous_tangent, next_tangent)) = previous
         .end_tangent
         .as_ref()
         .zip(next.start_tangent.as_ref())
     else {
-        return false;
+        return Classification::Decided(false);
     };
-    if curve_tangent_cross_sign(previous_tangent, next_tangent, policy)
-        != Classification::Decided(RealSign::Zero)
+    if decided!(crate::policy::optional_predicate(curve_tangent_cross_sign(
+        previous_tangent,
+        next_tangent,
+        policy
+    ))) != Some(RealSign::Zero)
     {
-        return false;
+        return Classification::Decided(false);
     }
     let Some(separation) = distance.exact_rational_ref().map(|_| distance.abs()) else {
-        return false;
+        return Classification::Decided(false);
     };
     for refinement_steps in [0_usize, 4, 16] {
-        let (Classification::Decided(first), Classification::Decided(second)) = (
-            crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
-                &previous.offset_end,
-                refinement_steps,
-                policy,
-            ),
+        let bounds = crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
+            &previous.offset_end,
+            refinement_steps,
+            policy,
+        )
+        .zip(
             crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
                 &next.offset_start,
                 refinement_steps,
                 policy,
             ),
-        ) else {
+        );
+        let Some((first, second)) = decided!(crate::policy::optional_predicate(bounds)) else {
             continue;
         };
         let closer =
@@ -128,10 +140,10 @@ fn offset_ends_meet_at_tangent_junction(
             second.min().y(),
             second.max().y(),
         ) {
-            return true;
+            return crate::policy::decided_after_work(true);
         }
     }
-    false
+    crate::policy::decided_after_work(false)
 }
 
 /// Carries a proved smooth junction into the connectors of adjacent bands.
@@ -144,12 +156,14 @@ fn offset_ends_meet_at_tangent_junction(
 /// adjacent bands build one normal connector from two unrelated endpoint
 /// representations, and the arrangement must prove their coincidence by
 /// refinement. Callers supply consecutive spans of one certified connected
-/// source loop.
+/// source loop. On refusal discard the operation-local span list, which
+/// may already share earlier junctions.
 pub(super) fn share_exact_offset_band_endpoints(
     spans: &mut [ExactOffsetSpan2],
     distance: &Real,
     policy: &CurveContext,
-) {
+) -> Classification<()> {
+    decided!(crate::policy::decided_after_work(()));
     let strict = policy.strict_counterpart();
     let policy = &strict;
     for index in 0..spans.len() {
@@ -183,17 +197,24 @@ pub(super) fn share_exact_offset_band_endpoints(
         } else {
             continue;
         };
-        if !offset_ends_meet_at_tangent_junction(&spans[index], &spans[next], distance, policy) {
+        if !decided!(offset_ends_meet_at_tangent_junction(
+            &spans[index],
+            &spans[next],
+            distance,
+            policy
+        )) {
             continue;
         }
         let point = point.clone();
         spans[index].offset_end = point.clone();
         spans[next].offset_start = point;
     }
+    crate::policy::decided_after_work(())
 }
 
 /// Signs `cross(previous.offset_end - V, next.offset_start - V)` for the
-/// shared source vertex `V`, or `None` when it is zero or undecided.
+/// shared source vertex V. Zero and ordinary predicate declines allow
+/// the tangent fallback. Resource failures remain uncertain.
 ///
 /// Both displacements are the same signed distance times their respective
 /// left unit normals. Their cross is the source tangent cross scaled by
@@ -202,7 +223,8 @@ pub(super) fn offset_end_source_turn(
     previous: &ExactOffsetSpan2,
     next: &ExactOffsetSpan2,
     policy: &CurveContext,
-) -> CurveResult<Option<RealSign>> {
+) -> CurveResult<Classification<Option<RealSign>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let vertex = &previous.source_end;
     if let (Some(vertex), Some(first), Some(second)) = (
         vertex.coordinates(),
@@ -215,23 +237,32 @@ pub(super) fn offset_end_source_turn(
             &(first.y() - vertex.y()),
             &(second.x() - vertex.x()),
         );
-        return Ok(match real_sign(&cross, policy) {
-            Some(sign @ (RealSign::Positive | RealSign::Negative)) => Some(sign),
-            Some(RealSign::Zero) | None => None,
-        });
+        return Ok(crate::policy::decided_after_work(
+            match real_sign(&cross, policy) {
+                Some(sign @ (RealSign::Positive | RealSign::Negative)) => Some(sign),
+                Some(RealSign::Zero) | None => None,
+            },
+        ));
     }
-    let Classification::Decided(radial) =
-        crate::BezierAlgebraicChord2::try_new(vertex.clone(), previous.offset_end.clone(), policy)?
-    else {
-        return Ok(None);
+    let Some(radial) = decided!(
+        crate::policy::optional_predicate(crate::BezierAlgebraicChord2::try_new(
+            vertex.clone(),
+            previous.offset_end.clone(),
+            policy
+        )?,),
+        Ok
+    ) else {
+        return Ok(Classification::Decided(None));
     };
     Ok(
-        match radial.oriented_support_side(&next.offset_start, policy)? {
-            Classification::Decided(crate::classify::LineSide::Left) => Some(RealSign::Positive),
-            Classification::Decided(crate::classify::LineSide::Right) => Some(RealSign::Negative),
-            Classification::Decided(crate::classify::LineSide::On)
-            | Classification::Uncertain(_) => None,
-        },
+        crate::policy::optional_predicate(
+            radial.oriented_support_side(&next.offset_start, policy)?,
+        )
+        .map(|side| match side {
+            Some(crate::classify::LineSide::Left) => Some(RealSign::Positive),
+            Some(crate::classify::LineSide::Right) => Some(RealSign::Negative),
+            Some(crate::classify::LineSide::On) | None => None,
+        }),
     )
 }
 
@@ -243,6 +274,7 @@ pub(super) fn exact_offset_spans_form_reversal(
     next: &ExactOffsetSpan2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let Some((previous_tangent, next_tangent)) = previous
         .end_tangent
         .as_ref()
@@ -1346,6 +1378,10 @@ pub(super) fn append_exact_round_join(
     Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
 }
 
+/// Use the chord’s signed normal to anchor a join of at most half a circle.
+/// A minor sweep selects its other end from the incident circle tangent.
+/// Reverse the result when the chord follows the circle. Check the endpoint
+/// outside the anchor before publishing a fragment tangent at both ends.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn append_selected_circle_chord_round_join(
     fragments: &mut Vec<BezierSplitFragment2>,
@@ -1461,6 +1497,10 @@ pub(super) fn append_selected_circle_chord_round_join(
     Ok(Classification::Decided(()))
 }
 
+/// Join two tangent supports about the original vertex. Try the represented
+/// unit normal for a single-field center and otherwise retain the anchor
+/// chord. A minor sweep needs the companion direction, a half turn uses
+/// the opposite diameter end. Check both incidences before appending.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn append_selected_chord_pair_round_join(
     fragments: &mut Vec<BezierSplitFragment2>,
@@ -1600,6 +1640,9 @@ pub(super) fn append_selected_chord_pair_round_join(
     Ok(Classification::Decided(()))
 }
 
+/// Append a represented miter leg as an affine quadratic, retaining its
+/// analytic parallel contacts. Equal endpoints require no piece. A denied
+/// scope or unresolved squared length leaves the output untouched.
 pub(super) fn append_exact_line_join_with_parallel_tangencies(
     fragments: &mut Vec<BezierSplitFragment2>,
     from: &Point2,
@@ -1607,7 +1650,10 @@ pub(super) fn append_exact_line_join_with_parallel_tangencies(
     parallel_tangent_contacts: Vec<BezierParallelLineTangentContact2>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<()>> {
-    match is_zero(&from.distance_squared(to), policy) {
+    decided!(crate::policy::decided_after_work(()), Ok);
+    let coincident = is_zero(&from.distance_squared(to), policy);
+    decided!(crate::policy::decided_after_work(()), Ok);
+    match coincident {
         Some(true) => Ok(Classification::Decided(())),
         Some(false) => {
             let line = LineSeg2::try_new(from.clone(), to.clone())?;
@@ -1619,6 +1665,7 @@ pub(super) fn append_exact_line_join_with_parallel_tangencies(
                     parallel_tangent_contacts,
                 )
             };
+            decided!(crate::policy::decided_after_work(()), Ok);
             fragments.push(materialized_offset_fragment(BezierSubcurve2::Quadratic(
                 curve,
             )));
@@ -1628,7 +1675,44 @@ pub(super) fn append_exact_line_join_with_parallel_tangencies(
     }
 }
 
+/// Connect two offset ends, keeping both legs or restoring the caller’s
+/// original prefix if either leg fails. The limit is inclusive and measures
+/// apex distance from the source vertex in units of absolute offset.
+/// An inner join supplies no limit. A refused scope cannot commit a join.
 pub(super) fn append_exact_miter_join(
+    fragments: &mut Vec<BezierSplitFragment2>,
+    previous: &ExactOffsetSpan2,
+    next: &ExactOffsetSpan2,
+    distance: &Real,
+    limit: Option<&Real>,
+    turn_sign: RealSign,
+    distance_sign: RealSign,
+    policy: &CurveContext,
+) -> CurveResult<Classification<()>> {
+    let prefix = fragments.len();
+    let result = crate::policy::classify_result_with_work(|| {
+        append_miter_geometry(
+            fragments,
+            previous,
+            next,
+            distance,
+            limit,
+            turn_sign,
+            distance_sign,
+            policy,
+        )
+    });
+    if !matches!(result, Ok(Classification::Decided(()))) {
+        fragments.truncate(prefix);
+    }
+    result
+}
+
+/// Try retained tangent supports unless all three points and both
+/// directions are represented. In the vector case solve the two-line
+/// determinant directly. Parallel lines and over-limit intersections
+/// use the transverse connector without tangent contact metadata.
+fn append_miter_geometry(
     fragments: &mut Vec<BezierSplitFragment2>,
     previous: &ExactOffsetSpan2,
     next: &ExactOffsetSpan2,
@@ -1774,32 +1858,56 @@ pub(super) fn append_exact_miter_join(
     )
 }
 
+/// Recover the source derivative at a scalar parameter, reversing it for
+/// negative traversal. Its length need not be one. A selected parameter
+/// without a scalar view declines this route and a zero traversal sign
+/// on the scalar path violates the regular-span invariant.
 pub(super) fn exact_retained_parallel_represented_tangent(
     parallel: &BezierParallel2,
     parameter: &BezierParameter2,
     source_direction: RealSign,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<(Real, Real)>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let Some(parameter) = parameter.scalar() else {
         return Ok(Classification::Decided(None));
     };
     let tangent = decided!(parallel.source_tangent_at(parameter, policy)?, Ok);
-    Ok(Classification::Decided(Some(match source_direction {
-        RealSign::Positive => tangent,
-        RealSign::Negative => (-tangent.0, -tangent.1),
-        RealSign::Zero => {
-            return Err(CurveError::Topology(
-                "a retained parallel tangent had zero traversal direction".into(),
-            ));
-        }
-    })))
+    Ok(crate::policy::decided_after_work(Some(
+        match source_direction {
+            RealSign::Positive => tangent,
+            RealSign::Negative => (-tangent.0, -tangent.1),
+            RealSign::Zero => {
+                return Err(CurveError::Topology(
+                    "a retained parallel tangent had zero traversal direction".into(),
+                ));
+            }
+        },
+    )))
 }
 
+/// Admit a stored direction before reusing it as a tangent support.
+/// The chord stays shared and the consuming query inherits its qualification.
+fn retained_tangent_chord(
+    chord: &crate::BezierAlgebraicChord2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<crate::BezierAlgebraicChord2>> {
+    chord.validate_policy(policy)?;
+    Ok(chord.consume_policy(policy).map(|()| chord.clone()))
+}
+
+/// Construct a directed supporting chord using an endpoint displacement,
+/// a retained chord or a selected circle tangent. A circular point without
+/// a represented direction has no route here. Failed proofs on a supported
+/// route return their classification or error inside the outer option.
 pub(super) fn exact_offset_retained_tangent_support(
     tangent: &CurveTangent2,
     endpoint: &CurvePoint2,
     policy: &CurveContext,
 ) -> Option<CurveResult<Classification<crate::BezierAlgebraicChord2>>> {
+    if let Classification::Uncertain(reason) = crate::policy::decided_after_work(()) {
+        return Some(Ok(Classification::Uncertain(reason)));
+    }
     if let Some(direction) = tangent.circular_represented_direction() {
         return exact_offset_retained_tangent_support(
             &CurveTangent2::RepresentedDirection(direction),
@@ -1874,7 +1982,7 @@ pub(super) fn exact_offset_retained_tangent_support(
                 policy,
             )
         })()),
-        CurveTangent2::AlgebraicChord(chord) => Some(Ok(Classification::Decided(chord.clone()))),
+        CurveTangent2::AlgebraicChord(chord) => Some(retained_tangent_chord(chord, policy)),
         CurveTangent2::SelectedCircularEndpoint {
             fragment, at_start, ..
         }
@@ -1900,6 +2008,10 @@ pub(super) fn exact_offset_retained_tangent_support(
     }
 }
 
+/// Return a directed support and whether the join anchor is its traversal
+/// end. A retained offset chord already has the correct support. Otherwise
+/// construct a witness starting at the chosen offset endpoint, including
+/// for a collapsed span whose source tangent remains available.
 pub(super) fn exact_offset_span_retained_tangent_support(
     span: &ExactOffsetSpan2,
     at_start: bool,
@@ -1914,7 +2026,10 @@ pub(super) fn exact_offset_span_retained_tangent_support(
         // The offset span itself is the authoritative finite subset of this
         // tangent support. Reuse it so a later miter intersection retains the
         // same support identity used by Boolean regularization.
-        return Some(Ok(Classification::Decided((chord.clone(), !at_start))));
+        return Some(
+            retained_tangent_chord(chord, policy)
+                .map(|result| result.map(|chord| (chord, !at_start))),
+        );
     }
     // A carrier may collapse its finite offset image while still retaining an
     // authored endpoint tangent for the adjacent inner join.  The tangent is
@@ -1934,6 +2049,12 @@ pub(super) fn exact_offset_span_retained_tangent_support(
         .map(|result| result.map(|classification| classification.map(|chord| (chord, false))))
 }
 
+/// Use the turn and signed offset to order the apex on both supports.
+/// A reversal has no finite apex and joins the opposite normal ends directly.
+/// For a finite limit try strict distance bounds, then the unit-tangent
+/// identity, then a permitted qualified comparison. Resource refusal is
+/// terminal at every stage. Only missing support routes decline dispatch.
+/// The calling miter operation owns rollback of a partially built pair.
 pub(super) fn append_retained_support_miter_join(
     fragments: &mut Vec<BezierSplitFragment2>,
     previous: &ExactOffsetSpan2,
@@ -1945,31 +2066,31 @@ pub(super) fn append_retained_support_miter_join(
     policy: &CurveContext,
 ) -> Option<CurveResult<Classification<()>>> {
     let previous_support = exact_offset_span_retained_tangent_support(previous, false, policy)?;
-    let next_support = exact_offset_span_retained_tangent_support(next, true, policy)?;
-    Some((|| {
-        let previous_support = match previous_support {
-            Err(error) => {
+    let previous_support = match previous_support {
+        Err(error) => {
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "curve-region-exact-offset-miter-error",
+                "previous-support",
+            );
+            return Some(Err(error));
+        }
+        Ok(classification) => match classification {
+            Classification::Decided(chord) => chord,
+            Classification::Uncertain(reason) => {
                 #[cfg(feature = "dispatch-trace")]
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
-                    "curve-region-exact-offset-miter-error",
+                    "curve-region-exact-offset-miter-blocker",
                     "previous-support",
                 );
-                return Err(error);
+                return Some(Ok(Classification::Uncertain(reason)));
             }
-            Ok(classification) => match classification {
-                Classification::Decided(chord) => chord,
-                Classification::Uncertain(reason) => {
-                    #[cfg(feature = "dispatch-trace")]
-                    hyperreal::dispatch_trace::record(
-                        "hypercurve",
-                        "curve-region-exact-offset-miter-blocker",
-                        "previous-support",
-                    );
-                    return Ok(Classification::Uncertain(reason));
-                }
-            },
-        };
+        },
+    };
+    let next_support = exact_offset_span_retained_tangent_support(next, true, policy)?;
+    Some((|| {
         let next_support = match next_support {
             Err(error) => {
                 #[cfg(feature = "dispatch-trace")]
@@ -1995,6 +2116,18 @@ pub(super) fn append_retained_support_miter_join(
         };
         let (previous_support, previous_anchor_at_end) = previous_support;
         let (next_support, next_anchor_at_end) = next_support;
+        if turn_sign == RealSign::Zero {
+            return append_exact_algebraic_line_join(
+                fragments,
+                &previous.offset_end,
+                &next.offset_start,
+                None,
+                None,
+                false,
+                [false; 2],
+                policy,
+            );
+        }
         let displacement_sign = exact_sign_product(turn_sign, distance_sign);
         let first_order = match displacement_sign {
             RealSign::Positive => std::cmp::Ordering::Less,
@@ -2064,6 +2197,9 @@ pub(super) fn append_retained_support_miter_join(
                 &strict_policy,
             ) {
                 Classification::Decided(within_limit) => Classification::Decided(within_limit),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {
                     if let (
                         Some(CurveTangent2::RepresentedDirection(previous_tangent)),
@@ -2129,6 +2265,7 @@ pub(super) fn append_retained_support_miter_join(
                     }
                 }
             };
+            decided!(crate::policy::decided_after_work(()), Ok);
             let within_limit = match within_limit {
                 Classification::Uncertain(reason) if policy.permits_approximate_512() => {
                     match crate::bezier_offset::algebraic_point_distance_squared_at_most(
@@ -2137,8 +2274,10 @@ pub(super) fn append_retained_support_miter_join(
                         &maximum_squared,
                         policy,
                     ) {
-                        decided @ Classification::Decided(_) => decided,
-                        Classification::Uncertain(_) => Classification::Uncertain(reason),
+                        Classification::Uncertain(retry) if !retry.is_resource_failure() => {
+                            Classification::Uncertain(reason)
+                        }
+                        result => result,
                     }
                 }
                 classification => classification,
@@ -2240,6 +2379,9 @@ pub(super) fn append_retained_support_miter_join(
     })())
 }
 
+/// Order certified points on the infinite support, allowing extension past
+/// the witness segment. Only a nonempty oriented leg takes the contact list.
+/// An equal pair emits nothing and an uncertain comparison blocks the join.
 pub(super) fn append_retained_support_miter_leg(
     fragments: &mut Vec<BezierSplitFragment2>,
     support: &crate::BezierAlgebraicChord2,
@@ -2259,10 +2401,12 @@ pub(super) fn append_retained_support_miter_leg(
     }
 }
 
+/// Return the signed planar determinant in operand order, without normalization.
 pub(super) fn offset_vector_cross(first: &(Real, Real), second: &(Real, Real)) -> Real {
     &first.0 * &second.1 - &first.1 * &second.0
 }
 
+/// Combine signs of two factors, including an exact zero in either position.
 pub(super) const fn exact_sign_product(first: RealSign, second: RealSign) -> RealSign {
     match (first, second) {
         (RealSign::Zero, _) | (_, RealSign::Zero) => RealSign::Zero,
@@ -2275,6 +2419,7 @@ pub(super) const fn exact_sign_product(first: RealSign, second: RealSign) -> Rea
     }
 }
 
+/// Negate a directed sign, leaving a zero cross or dot product unchanged.
 pub(super) const fn exact_sign_reverse(sign: RealSign) -> RealSign {
     match sign {
         RealSign::Negative => RealSign::Positive,
@@ -2283,6 +2428,10 @@ pub(super) const fn exact_sign_reverse(sign: RealSign) -> RealSign {
     }
 }
 
+/// Sign the tangent crossed with the supplied vector using its projection
+/// onto the radius. The clockwise quarter-turn preserves the projection
+/// sign and the counterclockwise turn negates it. An unavailable linear
+/// comparison leaves the sign uncertain.
 pub(super) fn exact_circular_tangent_cross_vector(
     point: &CurvePoint2,
     circle: &crate::rational_bezier::RationalQuadraticCircle2,
@@ -2317,6 +2466,10 @@ pub(super) fn exact_circular_tangent_cross_vector(
     }
 }
 
+/// Determine whether collinear chord directions agree (+1) or oppose (−1).
+/// Try represented unit vectors under strict predicates before consulting
+/// the chord relations. Transverse directions or a zero dot at a parallel
+/// contact have no factor and give boundary uncertainty.
 pub(super) fn exact_algebraic_chord_parallel_factor(
     reference: &crate::BezierAlgebraicChord2,
     candidate: &crate::BezierAlgebraicChord2,
@@ -2370,6 +2523,9 @@ pub(super) fn exact_algebraic_chord_parallel_factor(
     }
 }
 
+/// Transport a chord contact sign to a represented parallel vector.
+/// Require a vanishing cross and use only the sign of the dot product.
+/// A transverse or zero vector supplies no usable factor.
 pub(super) fn exact_algebraic_chord_vector_factor(
     reference: &crate::BezierAlgebraicChord2,
     candidate: &(Real, Real),
@@ -2395,6 +2551,10 @@ pub(super) fn exact_algebraic_chord_vector_factor(
     }
 }
 
+/// Sign the chord tangent crossed or dotted with the oriented parallel.
+/// Prefer a certified vector, otherwise evaluate a linear combination on
+/// the selected carriers. Convert from parallel derivative to traversal
+/// using the source direction and derivative scale. Collapse blocks this step.
 pub(super) fn exact_algebraic_chord_retained_parallel_relation(
     chord: &crate::BezierAlgebraicChord2,
     parallel: &BezierParallel2,
@@ -2465,6 +2625,10 @@ pub(super) fn exact_algebraic_chord_retained_parallel_relation(
     ))
 }
 
+/// Sign both products with the oriented parallel first. Use a represented
+/// source derivative when possible. Otherwise adjust the selected parallel
+/// derivative by its scale and reverse the cross for operand order.
+/// The joint result requires both signs even for a cross-only caller.
 pub(super) fn exact_retained_parallel_tangent_cross_and_dot_vector(
     parallel: &BezierParallel2,
     parameter: &BezierParameter2,
@@ -2515,6 +2679,9 @@ pub(super) fn exact_retained_parallel_tangent_cross_and_dot_vector(
     ))
 }
 
+/// Compare two parallel traversal tangents. If either parameter lacks a
+/// scalar view, sign both products on the source pair and multiply by the
+/// two traversal senses. An undecided sign blocks the joint result.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn exact_retained_parallel_tangent_pair_cross_and_dot(
     first_parallel: &BezierParallel2,
@@ -2575,6 +2742,10 @@ pub(super) fn exact_retained_parallel_tangent_pair_cross_and_dot(
     }
 }
 
+/// Compare the selected circle endpoint with the incident source parallel.
+/// A transverse cross suffices. For parallel tangents seek a dot sign,
+/// including through overlap on the original source range. Without a local
+/// cross or an overlap proof, preserve the local uncertainty when available.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn exact_selected_circle_retained_parallel_tangent_cross_and_dot(
     source_fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -2658,6 +2829,10 @@ pub(super) fn exact_selected_circle_retained_parallel_tangent_cross_and_dot(
     }
 }
 
+/// Compare circle endpoints through a shared pair, their original circles,
+/// then unit-step tangent chords. A route without a witness permits the
+/// next one. An undecided relation stops the search. A nonzero cross
+/// can exclude opposition without a dot sign.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn exact_selected_circle_pair_tangent_cross_and_dot(
     first_source: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -2792,6 +2967,9 @@ pub(super) fn exact_current_selected_circle_pair_tangent_cross_and_dot(
     }
 }
 
+/// Only a zero cross with a negative dot proves opposition. A transverse
+/// cross rules it out. When parallel, distinguish an absent dot proof
+/// from a zero dot indicating a degenerate direction.
 pub(super) fn exact_offset_tangent_relation_is_opposite(
     relation: Classification<(RealSign, Option<RealSign>)>,
 ) -> Classification<bool> {
@@ -2815,6 +2993,10 @@ pub(super) fn exact_offset_tangent_relation_is_opposite(
     }
 }
 
+/// Sign the oriented turn from the first traversal tangent to the second.
+/// Use stored tangency, represented radial rotations and family-specific
+/// chord or selected-parameter evidence. Swapping arguments negates
+/// the cross. Parallelism alone does not distinguish a reversal.
 pub(super) fn curve_tangent_cross_sign(
     first: &CurveTangent2,
     second: &CurveTangent2,
@@ -3391,6 +3573,10 @@ pub(super) fn curve_tangent_cross_sign(
     }
 }
 
+/// Decide whether the two directions are parallel and point in opposite
+/// senses. A certified transverse pair needs no further dot test. Shared
+/// contacts and some parallel kernels supply a joint relation. Unsupported
+/// pairs or a missing direction proof can leave the decision uncertain.
 pub(super) fn curve_tangents_are_opposite(
     first: &CurveTangent2,
     second: &CurveTangent2,
@@ -3839,6 +4025,8 @@ pub(super) fn curve_tangents_are_opposite(
     }
 }
 
+/// Recognize exact component cancellation without a predicate call.
+/// Opposite directions of unequal magnitude still need a geometric test.
 pub(super) fn offset_vectors_are_structurally_opposite(
     first: &(Real, Real),
     second: &(Real, Real),
@@ -3847,16 +4035,29 @@ pub(super) fn offset_vectors_are_structurally_opposite(
         && (&first.1 + &second.1).zero_status() == hyperreal::ZeroKnowledge::Zero
 }
 
+/// A unique non-anchor tangency on one admitted rational arc chart.
+/// Keep the two parameters and their common point together so that the
+/// source cut and the new fillet reuse the same selected endpoint.
 pub(super) struct RetainedDeferredArcContact2 {
+    /// Local parameter in the selected authored or complementary arc chart.
     pub(super) source_parameter: CurveParameter2,
+    /// Whether the source parameter equals the chart’s admitted zero endpoint.
     pub(super) source_at_start: bool,
+    /// Whether the source parameter equals the chart’s admitted unit endpoint.
     pub(super) source_at_end: bool,
+    /// Shared point evidence assigned to the arc cut and terminal fillet cut.
     pub(super) point: CurvePoint2,
+    /// Contact parameter on the chosen fillet half.
     pub(super) fillet_parameter: crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
+    /// Zero for the initial semicircle, one for its complementary half.
     pub(super) fillet_half: u8,
 }
 
+/// Boundary pieces returned after resolving the circular side of a
+/// deferred fillet. The caller also retains the updated source cut.
 pub(super) struct RetainedDeferredArcFilletResult2 {
+    /// Oriented fillet pieces up to the selected circular contact.
     pub(super) fillet_fragments: Vec<BezierSplitFragment2>,
+    /// Explicit arc pieces when the updated cut alone cannot encode the trim or extension.
     pub(super) arc_replacement: Option<Vec<BezierSplitFragment2>>,
 }

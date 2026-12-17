@@ -5062,8 +5062,14 @@ impl CurveRegion2 {
                 ));
             }
 
-            share_exact_offset_band_endpoints(&mut spans, &signed_left_distance, policy);
-            share_exact_offset_band_endpoints(&mut opposite_spans, &opposite_distance, policy);
+            decided!(
+                share_exact_offset_band_endpoints(&mut spans, &signed_left_distance, policy),
+                Ok
+            );
+            decided!(
+                share_exact_offset_band_endpoints(&mut opposite_spans, &opposite_distance, policy),
+                Ok
+            );
 
             for span_index in 0..spans.len() {
                 let previous_index = (span_index + spans.len() - 1) % spans.len();

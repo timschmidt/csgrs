@@ -12955,20 +12955,24 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
 /// interval arithmetic.  STRICT therefore returns uncertainty when equality
 /// cannot be proved, while APPROXIMATE_512 applies its one permitted terminal
 /// equality decision only after the complete 512-step enclosure.
+/// Work or storage refusal stops refinement and cannot authorize that terminal.
 pub(crate) fn algebraic_point_distance_squared_at_most(
     first: &CurvePoint2,
     second: &CurvePoint2,
     maximum_squared: &Real,
     policy: &CurveContext,
 ) -> Classification<bool> {
+    decided!(crate::policy::decided_after_work(()));
     if let (Some(first), Some(second)) = (first.coordinates(), second.coordinates()) {
-        return match compare_reals(&first.distance_squared(second), maximum_squared, policy) {
-            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {
-                Classification::Decided(true)
-            }
-            Some(std::cmp::Ordering::Greater) => Classification::Decided(false),
-            None => Classification::Uncertain(UncertaintyReason::Ordering),
-        };
+        return crate::policy::classification_after_work(
+            match compare_reals(&first.distance_squared(second), maximum_squared, policy) {
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {
+                    Classification::Decided(true)
+                }
+                Some(std::cmp::Ordering::Greater) => Classification::Decided(false),
+                None => Classification::Uncertain(UncertaintyReason::Ordering),
+            },
+        );
     }
 
     let squared_difference_bounds =
@@ -12996,13 +13000,12 @@ pub(crate) fn algebraic_point_distance_squared_at_most(
 
     let mut terminal_refined = false;
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-        let (Classification::Decided(first), Classification::Decided(second)) = (
-            algebraic_chord_endpoint_bounds_refined(first, refinement_steps, policy),
+        let bounds = algebraic_chord_endpoint_bounds_refined(first, refinement_steps, policy).zip(
             algebraic_chord_endpoint_bounds_refined(second, refinement_steps, policy),
-        ) else {
+        );
+        let Some((first, second)) = decided!(crate::policy::optional_predicate(bounds)) else {
             continue;
         };
-        terminal_refined |= refinement_steps == 512;
         let Some((x_lower, x_upper)) = squared_difference_bounds(
             first.min().x(),
             first.max().x(),
@@ -13021,18 +13024,20 @@ pub(crate) fn algebraic_point_distance_squared_at_most(
         };
         let lower = x_lower + y_lower;
         let upper = x_upper + y_upper;
+        terminal_refined = refinement_steps == 512;
         if matches!(
             compare_reals(&upper, maximum_squared, &CurveContext::STRICT),
             Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
         ) {
-            return Classification::Decided(true);
+            return crate::policy::decided_after_work(true);
         }
         if compare_reals(&lower, maximum_squared, &CurveContext::STRICT)
             == Some(std::cmp::Ordering::Greater)
         {
-            return Classification::Decided(false);
+            return crate::policy::decided_after_work(false);
         }
     }
+    decided!(crate::policy::decided_after_work(()));
     if terminal_refined && policy.permits_approximate_512() {
         policy.observe_approximate_512();
         Classification::Decided(true)

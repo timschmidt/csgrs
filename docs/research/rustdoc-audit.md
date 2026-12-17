@@ -50360,6 +50360,73 @@ Local evidence branch `rustdoc-chord-joins-20261216` at
 `d2c99411dc2d58404cc85e0844f7d9ab07fbbcfb` retains `docs/evidence/2026-12-16-chord-joins`
 (36 files, 754,352 bytes, digest `2db861cf0756b856d4fa92fb070bbb31325d70c799f6b23a54226727cc3f0770`).
 
+## Offset miter limits and endpoint sharing (16 December 2026)
+
+Reviewed P6, P8–P11, P14, P19 and P35–P37 on
+`2a4841ceba1d23e83a2837429c40eb79366230c4`. The parent failed 15 of 17 cases
+in `crates/hypercurve/src/bezier_region/tests/miter_joins.rs`. The two
+controls already passed. For an outer right angle at unit distance, the
+apex (1,1) lies at distance √2. Test 7/5, √2 and 3/2 under both policies
+and all four combinations of represented and retained supports. The
+inner left turn retains (−1,1) regardless of the outer limit. Check
+each directed leg and both copies of each interior endpoint.
+
+In `crates/hypercurve/src/bezier_region/offset_joins.rs`, traced band
+sharing, the signed turn, support construction, tangent contacts,
+represented line publication and both miter routes. A retained reversal
+has parallel supports and distinct normal ends. Connect them directly.
+A refused second leg used to leave the first appended. Restore the
+original prefix on error or uncertainty. A missing next support cannot
+hide an incompatible first support. Check retained qualification and
+work even for an available anchor or a zero-length leg.
+
+In `crates/hypercurve/src/bezier_region/offset_spans.rs` followed the
+turn through the style dispatcher. In `crates/hypercurve/src/bezier_region.rs`
+checked both signed passes. A refused sharing pass abandons its local
+spans, including any earlier shared points. In
+`crates/hypercurve/src/bezier_offset.rs` checked the represented distance
+comparison and selected-point enclosures. Refused refinement at the
+squared bound 1/2 previously became ordering uncertainty. Require
+actual squared bounds before the permitted terminal comparison. In
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/fragment.rs`
+traced endpoint chord setbacks through the diameter test and distance
+fallback. Even a cut beyond the diameter uses the retained circle.
+
+Reviewed the remaining undocumented turn, reversal, round join and
+deferred contact declarations, including the contact fields read by
+`crates/hypercurve/src/curve_corner_chain.rs`. In
+`crates/hypercurve/src/bezier_region/tests.rs` checked ordered tangent
+families, joint versus cross-only decisions, selected circle fixtures
+and the smooth-junction test. Added denial, unchanged endpoints and
+retry to that test. Reused two selected fixtures from
+`crates/hypercurve/src/bezier_region/tests/chord_joins.rs`.
+
+Private Rustdoc with warnings denied passed in both modes. Checked
+rendered prose, the expanded module and its three helpers, and 36
+generated chord and cache methods per mode. Closed 34 declaration gaps
+in the join module and four existing test gaps without additions.
+Expanded test coverage is 1,334/2,400 default and 1,399/2,465 with all
+features. Hypercurve retains 1,752/1,753 declaration gaps, none public,
+and 1,066 test gaps in each mode. The counts do not establish semantic
+coverage across configurations.
+
+Formatting, all-feature library and test Clippy and 25 tool tests passed.
+Debug passed 211 cases per mode. Release passed 228 library cases, 14
+qualified region queries, two policy cases, 34 SVG replays, 17
+promotion cases and 19 incidence cases. HyperBREP passed 30 cases and
+HyperDRC three. The overlap workload completed 250 iterations and four
+editing workloads completed ten each. Nine fresh test processes peaked
+at 13,912 KiB including the harness. No comparative performance or
+memory claim follows. Full workflow checks were waived for this session.
+
+Continue with retained policy replay in chord cross and dot products,
+shared endpoints and the corresponding region tangent shortcuts. Trace
+resource failures through the optional contact and overlap fallbacks.
+
+Local evidence branch `rustdoc-miter-joins-20261216` at
+`deb5d16255012e7d3ce98062dcf017b1e4f219e9` retains `docs/evidence/2026-12-16-miter-joins`
+(50 files, 1,041,873 bytes, digest `34fc5c94de0332c0218e8439585a4ad104369d66063583e9585167062fa4667c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -4738,6 +4738,7 @@ fn direct_mixed_and_retained_parallel_pairs_share_the_fillet_kernel() {
     }
 }
 
+/// Isolate the positive root of 2t² − 1 between 2/3 and 3/4 under the requested policy.
 fn sqrt_half_algebraic_parameter(policy: &CurveContext) -> BezierParameter2 {
     let polynomial = BezierParameterPolynomial::try_new_power_basis_with_policy(
         vec![Real::from(-1_i8), Real::zero(), Real::from(2_i8)],
@@ -4807,8 +4808,8 @@ enum SelectedCircleFilletNeighbor2 {
     DirectBezier,
 }
 
-/// Evaluate (t², 0) at the isolated positive root of 2t²−1. Keep the
-/// selector alongside the exact center (1/2, 0) for related constructions.
+/// Evaluate the rational quadratic (t², 0) at the positive root of 2t² − 1.
+/// Keep the selector alongside the exact center (1/2, 0) for related constructions.
 fn selected_circle_fixture_center(policy: &CurveContext) -> (BezierParameter2, CurvePoint2) {
     let center_parameter = sqrt_half_algebraic_parameter(policy);
     let BezierParameter2::Algebraic(parameter) = &center_parameter else {
@@ -7557,6 +7558,9 @@ fn independent_pair_native_fillet(policy: &CurveContext, reversed: bool) -> Curv
     }
 }
 
+/// Offset an independently selected fillet by 1/200 of its radius in both
+/// traversals. Require the cross at every available junction and an
+/// opposition decision for each parallel pair, including circle pairs.
 #[test]
 fn pair_native_offset_join_tangents_remain_exact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7620,6 +7624,8 @@ fn pair_native_offset_join_tangents_remain_exact() {
     }
 }
 
+/// Find the first incident selected radial frame on the outer fixture loop
+/// and return the corner index and unsigned radius used for subsequent edits.
 fn pair_radial_corner(region: &CurveRegion2) -> (usize, Real) {
     let fragments = region.boundary_loops()[0].fragments();
     (0..fragments.len())
@@ -16088,6 +16094,9 @@ fn parallel_vector_opposition_preserves_ordered_signs_and_policy() {
     }
 }
 
+/// An unresolved dot must not qualify the represented transverse decision.
+/// The parallel kernel currently requests both signs. Check its strict
+/// decline and qualified result, then restore the strict requirement.
 #[test]
 fn joint_tangent_query_preserves_cross_only_certainty() {
     let z = (Real::e() + Real::one()).sin()
@@ -16142,6 +16151,9 @@ fn joint_tangent_query_preserves_cross_only_certainty() {
     }
 }
 
+/// Construct one of six traversal witnesses along a signed coordinate axis.
+/// Use a vector, source parallel, chord, radial tangent, selected circle or
+/// chord-normal contact. The selected cases use the same algebraic center.
 fn tangent_family_with_cardinal_direction(
     family: u8,
     dx: i32,
@@ -16230,6 +16242,9 @@ fn tangent_family_with_cardinal_direction(
     }
 }
 
+/// Exercise both orders of every cardinal family pair. Compare with the
+/// integer cross and dot signs and preserve the known unsupported parallel
+/// and contact pair and the boundary case for transverse chord contacts.
 #[test]
 fn ordered_tangent_families_preserve_opposition_frontier() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -16272,6 +16287,9 @@ fn ordered_tangent_families_preserve_opposition_frontier() {
     }
 }
 
+/// At a line-to-circle junction, replace the procedural endpoint by the
+/// circle’s point only for matching tangents. Opposite offsets remain
+/// twice the absolute distance apart, even at 10⁻⁹. Retry after denial.
 #[test]
 fn offset_band_endpoints_share_only_certified_smooth_circle_contacts() {
     for opposite in [false, true] {
@@ -16323,7 +16341,17 @@ fn offset_band_endpoints_share_only_certified_smooth_circle_contacts() {
             spans[0].offset_end = retained.clone();
             let circle_start = spans[1].offset_start.clone();
             assert_ne!(retained, circle_start);
-            share_exact_offset_band_endpoints(&mut spans, &distance, &policy);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    share_exact_offset_band_endpoints(&mut spans, &distance, &policy),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(spans[0].offset_end, retained);
+            assert_eq!(spans[1].offset_start, circle_start);
+            crate::test_support::decided(share_exact_offset_band_endpoints(
+                &mut spans, &distance, &policy,
+            ));
             if opposite {
                 // The common source point has opposite tangents. The offsets
                 // stay 2d apart even for a very small positive distance.
@@ -16579,3 +16607,6 @@ fn point_location_winding_checks_both_counter_limits() {
 
 /// Check policy replay and atomic publication of offset connectors.
 mod chord_joins;
+
+/// Miter thresholds, retained anchors, reversal and work refusal.
+mod miter_joins;

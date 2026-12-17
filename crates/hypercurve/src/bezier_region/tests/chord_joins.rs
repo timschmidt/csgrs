@@ -5,7 +5,7 @@ use crate::test_support::{after_denial, decided_ok};
 use crate::{BezierAlgebraicChord2, PredicatePolicy, evaluate_under};
 
 /// A retained translation from the origin to (1,0) with qualified evidence.
-fn selected_start() -> CurvePoint2 {
+pub(super) fn selected_start() -> CurvePoint2 {
     let transform = crate::Similarity2::try_from_real_affine(
         Real::one(),
         Real::zero(),
@@ -105,7 +105,7 @@ fn join_preserves_denial_then_retries() {
 }
 
 /// A qualified horizontal chord with represented endpoints.
-fn qualified_chord() -> BezierAlgebraicChord2 {
+pub(super) fn qualified_chord() -> BezierAlgebraicChord2 {
     evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         let policy = CurveContext::APPROXIMATE_512;
         policy.observe_approximate_512();
