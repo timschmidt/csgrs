@@ -536,8 +536,9 @@ pub struct RationalQuadraticBezierArrangementReport {
     /// retain fragment identity, half-edges are sorted by exact homogeneous
     /// endpoint tangents, and nonzero faces replay the same rational conic
     /// Green-integral evidence used by mixed line/conic cell scheduling.
-    /// A walk whose area or sign cannot be certified is omitted from
-    /// the face list. Its edges remain available for examination.
+    /// A walk whose area or sign cannot be certified appears in
+    /// [`CurveArrangementCellGraph::unresolved_walks`] and blocks
+    /// containment depth for every bounded face.
     pub cell_graph: CurveArrangementCellGraph,
 }
 

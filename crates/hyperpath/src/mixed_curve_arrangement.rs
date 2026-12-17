@@ -378,8 +378,8 @@ pub struct LineMixedBezierArrangementReport {
     pub fragment_separations: Vec<MixedCurveFragmentSeparation>,
     /// An unknown line/quadratic pair suppresses this graph. Unresolved
     /// conic or cubic contacts can retain endpoint incidence with no
-    /// successors, faces or roles. Even a linked graph omits walks with
-    /// undecidable signed area.
+    /// successors, faces or roles. A linked graph records missing area
+    /// decisions in [`CurveArrangementCellGraph::unresolved_walks`].
     pub cell_graph: CurveArrangementCellGraph,
     /// Cached exact facts for the retained schedule.
     pub facts: LineMixedBezierArrangementFacts,
@@ -485,7 +485,7 @@ pub fn arrange_line_segments_with_mixed_curves(
                 &cubic_report.events,
                 &cubic_report.exact_algebraic_breakpoint_promotions,
             ) {
-            WalkMode::SkipUnavailable
+            WalkMode::RetainUnresolved
         } else {
             WalkMode::IncidenceOnly
         };

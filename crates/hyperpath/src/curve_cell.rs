@@ -1,14 +1,17 @@
 //! Assemble half-edge walks from exact source fragments and replay their
 //! signed areas and nesting. Callers supply the splits at all required
 //! intersections. A graph does not certify that these splits were complete.
-//! The conic and mixed builders can omit walks whose area is unavailable.
-//! Separate loop-role blockers record undecided containment of retained faces.
+//! The conic and mixed builders retain unresolved walks separately. A
+//! missing area decision blocks containment depth for positive-area faces.
 
 mod departure;
 
 use std::cmp::Ordering;
 
-use hyperlimit::{Point2, PredicatePolicy, Sign, compare_reals, orient2, point2_equal};
+use hyperlimit::{
+    Escalation, Point2, PredicateOutcome, PredicatePolicy, RefinementNeed, Sign, compare_reals,
+    orient2, point2_equal,
+};
 use hyperreal::Real;
 use hypersolve::{
     AlgebraicRootPolynomialImageReport, AlgebraicRootPolynomialImageStatus,
@@ -47,9 +50,9 @@ pub enum CurveArrangementCellError {
         /// Vertex whose local order or closed walk could not be certified.
         vertex: usize,
     },
-    /// Exact Green-integral face-area replay was unavailable for a retained edge.
+    /// A required Green integral or its sign could not be established.
     UndecidableCellArea {
-        /// Starting edge of the walk whose integral could not be completed.
+        /// Starting edge of the walk whose signed area could not be classified.
         edge: usize,
     },
 }
@@ -154,9 +157,8 @@ pub enum CurveArrangementCellFaceClass {
 /// container must have greater area and contain the interior witness.
 /// The area comparison excludes children that also contain that witness.
 /// Callers must supply all required intersections before using these roles.
-/// An isolated nonzero native face is a
-/// special depth-zero case: their retained Green-area face already proves a
-/// material loop and no containment ray is needed. Boundary hits, tangent ray
+/// A single positive-area walk has depth zero only when every other
+/// walk has a certified area sign or cancels. Boundary hits, tangent ray
 /// contacts, and genuinely cubic ray equations whose represented roots cannot
 /// certify parameter, image, and derivative predicates stay
 /// [`Uncertain`](Self::Uncertain). Retained topology may be classified
@@ -183,7 +185,7 @@ pub enum CurveArrangementLoopRoleClass {
 /// Why a native loop role is uncertain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CurveArrangementLoopRoleBlocker {
-    /// The face has zero or undecidable signed area.
+    /// Another walk lacks an area decision and could affect nesting parity.
     Area,
     /// No representative point was certified strictly inside the face.
     Representative,
@@ -253,6 +255,31 @@ pub struct CurveArrangementCellFace {
     pub class: CurveArrangementCellFaceClass,
 }
 
+/// Closed walk whose doubled signed area could not be classified.
+///
+/// Follow [`CurveArrangementHalfEdge::next`] from the recorded half-edge
+/// back to itself to recover the walk, including bridge traversals. Each
+/// direction has its own record when both are unresolved.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CurveArrangementUnresolvedWalk {
+    /// At least one edge contribution was unavailable.
+    Integral {
+        /// First directed edge whose Green integral could not be constructed.
+        half_edge: usize,
+    },
+    /// The full integral is available, but its sign is undecided.
+    Sign {
+        /// Initial directed edge of the sum in traversal order.
+        half_edge: usize,
+        /// Exact sum of edge integrals after canceling opposite traversals.
+        signed_area_twice: Real,
+        /// Additional capability requested by the comparison with zero.
+        needed: RefinementNeed,
+        /// Stage where the comparison stopped.
+        stage: Escalation,
+    },
+}
+
 /// Retained exact cell graph for line, explicit circular-arc, polynomial
 /// Bezier, and homogeneous rational-quadratic conic fragments.
 ///
@@ -269,11 +296,15 @@ pub struct CurveArrangementCellGraph {
     pub edges: Vec<CurveArrangementCellEdge>,
     /// Directed half-edges, two per retained edge.
     pub half_edges: Vec<CurveArrangementHalfEdge>,
-    /// Walks with certified nonzero area. Conic and mixed-family graphs
-    /// can omit walks with unresolved area or sign, so an empty list
-    /// alone cannot establish that no closed walks exist.
+    /// Walks with certified nonzero area. Check [`Self::unresolved_walks`]
+    /// and successor availability before treating this list as complete.
     pub faces: Vec<CurveArrangementCellFace>,
-    /// Exact native loop containment/material role reports for retained faces.
+    /// Linked walks without a certified area decision, in discovery order.
+    /// Incidence-only graphs have no successors and leave both lists empty.
+    pub unresolved_walks: Vec<CurveArrangementUnresolvedWalk>,
+    /// One report per retained face. Unresolved walks block bounded roles
+    /// with [`CurveArrangementLoopRoleBlocker::Area`] unless a more specific
+    /// failure already prevents classification.
     pub loop_roles: Vec<CurveArrangementLoopRoleReport>,
 }
 
@@ -286,6 +317,7 @@ impl CurveArrangementCellGraph {
             edges: Vec::new(),
             half_edges: Vec::new(),
             faces: Vec::new(),
+            unresolved_walks: Vec::new(),
             loop_roles: Vec::new(),
         }
     }
@@ -394,7 +426,7 @@ pub(crate) fn build_line_cubic_cell_graph(
 }
 
 /// Preserve line, arc and polynomial fragments and homogeneous conic controls in one
-/// graph. The caller can withhold walks or skip those with unavailable areas.
+/// graph. The caller can withhold walks or retain unresolved area decisions.
 pub(crate) fn build_line_mixed_bezier_cell_graph(
     line_fragments: &[MixedLineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
@@ -536,7 +568,7 @@ pub(crate) fn build_rational_quadratic_cell_graph(
         &[],
         &[],
         &converted_conics,
-        WalkMode::SkipUnavailable,
+        WalkMode::RetainUnresolved,
         policy,
     )
 }
@@ -586,8 +618,8 @@ pub(crate) enum WalkMode {
     IncidenceOnly,
     /// Propagate unavailable integrals or signs as graph construction errors.
     RequireAvailable,
-    /// Keep connectivity but omit walks with unresolved area or sign.
-    SkipUnavailable,
+    /// Keep connectivity and report unresolved walks separately from faces.
+    RetainUnresolved,
 }
 
 /// Retain affine endpoints for incidence and the restricted homogeneous polynomial for
@@ -813,7 +845,7 @@ fn build_curve_cell_graph_full(
         });
     }
     assign_curve_half_edge_successors(&vertices, &mut half_edges);
-    let faces = curve_cell_faces(
+    let (faces, unresolved_walks) = curve_cell_faces(
         &vertices,
         &edges,
         &half_edges,
@@ -830,6 +862,7 @@ fn build_curve_cell_graph_full(
         &edges,
         &half_edges,
         &faces,
+        &unresolved_walks,
         line_fragments,
         arc_fragments,
         bezier_fragments,
@@ -843,6 +876,7 @@ fn build_curve_cell_graph_full(
         edges,
         half_edges,
         faces,
+        unresolved_walks,
         loop_roles,
     })
 }
@@ -1353,9 +1387,16 @@ fn curve_cell_faces(
     conic_fragments: &[RationalQuadraticCellFragment],
     walk_mode: WalkMode,
     policy: PredicatePolicy,
-) -> Result<Vec<CurveArrangementCellFace>, CurveArrangementCellError> {
+) -> Result<
+    (
+        Vec<CurveArrangementCellFace>,
+        Vec<CurveArrangementUnresolvedWalk>,
+    ),
+    CurveArrangementCellError,
+> {
     let mut visited = vec![false; half_edges.len()];
     let mut faces = Vec::new();
+    let mut unresolved = Vec::new();
     for start in 0..half_edges.len() {
         if visited[start] {
             continue;
@@ -1395,45 +1436,60 @@ fn curve_cell_faces(
             conic_fragments,
             policy,
         );
-        let Some(area) = area else {
-            if walk_mode == WalkMode::SkipUnavailable {
+        let area = match area {
+            Ok(area) => area,
+            Err(half_edge) if walk_mode == WalkMode::RetainUnresolved => {
+                unresolved.push(CurveArrangementUnresolvedWalk::Integral { half_edge });
                 continue;
             }
-            return Err(CurveArrangementCellError::UndecidableCellArea {
-                edge: half_edges[start].edge,
-            });
-        };
-        match compare_reals(&area, &Real::zero(), policy).value() {
-            Some(Ordering::Equal) => continue,
-            Some(Ordering::Greater) => faces.push(CurveArrangementCellFace {
-                half_edges: cycle,
-                signed_area_twice: area,
-                class: CurveArrangementCellFaceClass::Bounded,
-            }),
-            Some(Ordering::Less) => faces.push(CurveArrangementCellFace {
-                half_edges: cycle,
-                signed_area_twice: area,
-                class: CurveArrangementCellFaceClass::Exterior,
-            }),
-            None if walk_mode == WalkMode::SkipUnavailable => continue,
-            None => {
-                return Err(CurveArrangementCellError::UndecidableCellOrder {
-                    vertex: half_edges[start].from,
+            Err(_) => {
+                return Err(CurveArrangementCellError::UndecidableCellArea {
+                    edge: half_edges[start].edge,
                 });
             }
-        }
+        };
+        let class = match compare_reals(&area, &Real::zero(), policy) {
+            PredicateOutcome::Decided { value, .. } => match value {
+                Ordering::Equal => continue,
+                Ordering::Greater => CurveArrangementCellFaceClass::Bounded,
+                Ordering::Less => CurveArrangementCellFaceClass::Exterior,
+            },
+            PredicateOutcome::Unknown { needed, stage }
+                if walk_mode == WalkMode::RetainUnresolved =>
+            {
+                unresolved.push(CurveArrangementUnresolvedWalk::Sign {
+                    half_edge: start,
+                    signed_area_twice: area,
+                    needed,
+                    stage,
+                });
+                continue;
+            }
+            PredicateOutcome::Unknown { .. } => {
+                return Err(CurveArrangementCellError::UndecidableCellArea {
+                    edge: half_edges[start].edge,
+                });
+            }
+        };
+        faces.push(CurveArrangementCellFace {
+            half_edges: cycle,
+            signed_area_twice: area,
+            class,
+        });
     }
-    Ok(faces)
+    Ok((faces, unresolved))
 }
 
 /// Classify simple nested or disjoint walks by the parity of strictly enclosing loops.
-/// A lone bounded face has depth zero even if no representative is available.
+/// Unresolved walks may be containers. Only a complete walk inventory can
+/// establish depth zero for a lone bounded face without a representative.
 #[allow(clippy::too_many_arguments)]
 fn curve_loop_role_reports(
     vertices: &[CurveArrangementCellVertex],
     edges: &[CurveArrangementCellEdge],
     half_edges: &[CurveArrangementHalfEdge],
     faces: &[CurveArrangementCellFace],
+    unresolved_walks: &[CurveArrangementUnresolvedWalk],
     line_fragments: &[LineArrangementFragment],
     arc_fragments: &[ExplicitArcArrangementFragment],
     bezier_fragments: &[QuadraticBezierRealFragment],
@@ -1459,7 +1515,7 @@ fn curve_loop_role_reports(
             continue;
         }
 
-        if bounded_face_count == 1 {
+        if bounded_face_count == 1 && unresolved_walks.is_empty() {
             // An isolated nonzero native face has containment depth zero
             // without needing a ray against any other loop. This is still
             // Yap's exact-object boundary: the face already exists only after
@@ -1509,7 +1565,10 @@ fn curve_loop_role_reports(
         };
 
         let mut containers = Vec::new();
-        let mut blocker = None;
+        // Preserve proved containers even when another walk could change
+        // the final parity. A local failure retains its own diagnostic.
+        let mut blocker =
+            (!unresolved_walks.is_empty()).then_some(CurveArrangementLoopRoleBlocker::Area);
         for (other_index, other_face) in faces.iter().enumerate() {
             if other_index == face_index
                 || other_face.class == CurveArrangementCellFaceClass::Exterior
@@ -1593,8 +1652,7 @@ fn curve_loop_role_reports(
     reports
 }
 
-/// Record a failed representative search without inventing a point or containment
-/// depth.
+/// Record a blocker before a representative or containment depth has been established.
 fn uncertain_loop_role(
     face: usize,
     blocker: CurveArrangementLoopRoleBlocker,
@@ -1999,8 +2057,8 @@ fn cycle_without_canceling_twins(
         .collect()
 }
 
-/// Sum oriented Green integrals in walk order. A single unavailable contribution
-/// prevents a complete area.
+/// Sum oriented Green integrals in walk order. On failure return the first
+/// directed edge whose contribution was unavailable.
 #[allow(clippy::too_many_arguments)]
 fn signed_curve_face_area_twice(
     cycle: &[usize],
@@ -2013,7 +2071,7 @@ fn signed_curve_face_area_twice(
     cubic_fragments: &[CubicBezierRealFragment],
     conic_fragments: &[RationalQuadraticCellFragment],
     policy: PredicatePolicy,
-) -> Option<Real> {
+) -> Result<Real, usize> {
     let mut area = Real::zero();
     for half_edge in cycle {
         area += signed_curve_half_edge_area_twice(
@@ -2027,9 +2085,10 @@ fn signed_curve_face_area_twice(
             cubic_fragments,
             conic_fragments,
             policy,
-        )?;
+        )
+        .ok_or(*half_edge)?;
     }
-    Some(area)
+    Ok(area)
 }
 
 /// Check boundary membership before counting a line crossing. A nonhorizontal segment

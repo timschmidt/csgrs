@@ -14,6 +14,33 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperpath unresolved walks (17 December 2026)
+
+Retain the [walk evidence](rustdoc-audit.md#hyperpath-unresolved-walks-17-december-2026)
+to prevent a hole from becoming material when the enclosing conic lacks
+an integral. On x86-64 Linux the graph grew from 120 to 144 bytes. The
+vector is empty until a walk fails. Its records refer to existing directed
+edges and keep the exact sum alive if only the sign comparison failed.
+The number of records cannot exceed the directed edge count. Expression
+storage depends on the retained scalar graphs.
+
+Compared with `3329f0b18`, the development measurement binary grew from
+8,667,736 to 8,673,600 bytes. The complete two-lens case had identical
+requested heap metrics in six calls per policy. Its median time over
+the last five calls was 3.70 then 3.65 ms under strict policy and 3.69
+then 3.62 ms under the permissive policy. Other jobs ran concurrently.
+The incomplete lens and small diamond previously lost evidence. Both
+now request one extra 256-byte allocation. Retaining the diamond sums
+increased peak live requests by up to 5,096 bytes and retained requests
+by up to 10,248 bytes. After result destruction the measured balances
+matched the parent. All six dispatch comparisons agreed.
+
+The measurements concern one serial Linux test process per revision,
+including construction of the arrangement report from four prepared
+curves. They establish no speedup, stack limit or deployed memory bound.
+Recheck the cost of retaining exact sums on long walks and large sets
+of unresolved components at the next phase or release review.
+
 ### Hyperreal repeated quotients (17 December 2026)
 
 Retain [indexed quotient recovery](rustdoc-audit.md#hyperreal-repeated-quotients-17-december-2026).

@@ -589,6 +589,7 @@ fn retraced_cubic_keeps_inverse_visits_without_scheduling_a_walk() {
                     assert!(!graph.half_edges.is_empty());
                     assert!(graph.half_edges.iter().all(|h| h.next.is_none()));
                     assert!(graph.faces.is_empty());
+                    assert!(graph.unresolved_walks.is_empty());
                     assert!(graph.loop_roles.is_empty());
                 }
             }
@@ -1427,6 +1428,7 @@ fn coincident_bezier_sources_preserve_each_retraced_visit() {
                 assert_eq!(graph.vertices.len(), 2);
                 assert_eq!(graph.half_edges.len(), 4);
                 assert!(graph.faces.is_empty());
+                assert!(graph.unresolved_walks.is_empty());
                 assert!(graph.loop_roles.is_empty());
             }
         }
@@ -1499,6 +1501,203 @@ fn coincident_chord_order_reverses_at_the_other_vertex() {
                 assert_ne!(half.edge, next.edge);
             }
             curves.reverse();
+        }
+    }
+}
+
+/// Travel from left to right above the chord for positive r. Negating r
+/// supplies the lower return with the same endpoints and opposite traversal.
+fn lens_cap(r: i64, weight: Real, policy: PredicatePolicy) -> RationalQuadraticBezier {
+    RationalQuadraticBezier::new(p(-r, 0), p(0, 2 * r), p(r, 0), weight, policy).unwrap()
+}
+
+/// The unit-weight inner parabolas bound `|y| <= 1 - x²`. Throughout
+/// `|x| <= 1` both outer caps are at least 63/8 from the chord at unit
+/// weight. Increasing the upper weight keeps that cap outside the inner
+/// box. Losing its integral cannot turn the inner hole into material.
+#[test]
+fn missing_outer_conic_area_never_promotes_a_hole_to_material() {
+    use hyperpath::{
+        CurveArrangementLoopRoleBlocker as Blocker, CurveArrangementLoopRoleClass as Role,
+    };
+    for policy in POLICIES {
+        for (weight, complete) in [
+            (Real::one(), true),
+            (Real::one() + hidden_positive(), false),
+        ] {
+            let curves = [
+                lens_cap(8, weight, policy),
+                lens_cap(-8, Real::one(), policy),
+                lens_cap(1, Real::one(), policy),
+                lens_cap(-1, Real::one(), policy),
+            ];
+            let graph = arrange_rational_quadratic_beziers(
+                &curves,
+                &[vec![], vec![], vec![], vec![]],
+                policy,
+            )
+            .unwrap()
+            .cell_graph;
+            assert_eq!(graph.edges.len(), 4);
+            assert_eq!(graph.half_edges.len(), 8);
+            let inner = graph
+                .loop_roles
+                .iter()
+                .find(|role| graph.faces[role.face].signed_area_twice == rq(16, 3))
+                .unwrap();
+            assert_ne!(inner.class, Role::Material);
+            if complete {
+                assert_eq!(graph.faces.len(), 4);
+                assert!(graph.unresolved_walks.is_empty());
+                assert_eq!(inner.class, Role::Hole);
+                assert_eq!(inner.containment_depth, Some(1));
+            } else {
+                check_faces(&graph, rq(16, 3));
+                assert_eq!(
+                    graph.unresolved_walks,
+                    [
+                        hyperpath::CurveArrangementUnresolvedWalk::Integral { half_edge: 0 },
+                        hyperpath::CurveArrangementUnresolvedWalk::Integral { half_edge: 1 },
+                    ]
+                );
+                for edge in 0..2 {
+                    let next = graph.half_edges[edge].next.unwrap();
+                    assert_eq!(graph.half_edges[next].edge, 1);
+                    assert_eq!(graph.half_edges[next].next, Some(edge));
+                }
+                assert_eq!(inner.class, Role::Uncertain);
+                assert_eq!(inner.blocker, Some(Blocker::Area));
+                assert_eq!(inner.containment_depth, None);
+                assert!(inner.representative.is_some());
+            }
+        }
+    }
+}
+
+/// The middle lens still encloses the smallest one. Its proof survives
+/// the unresolved outer integral, but one proved container cannot settle
+/// the parity of a list that may be missing another.
+#[test]
+fn incomplete_conic_nesting_preserves_the_known_container() {
+    use hyperpath::{
+        CurveArrangementLoopRoleBlocker as Blocker, CurveArrangementLoopRoleClass as Role,
+    };
+    for policy in POLICIES {
+        let curves = [8, -8, 3, -3, 1, -1].map(|r| {
+            let weight = if r == 8 {
+                Real::one() + hidden_positive()
+            } else {
+                Real::one()
+            };
+            lens_cap(r, weight, policy)
+        });
+        let graph = arrange_line_segments_with_rational_quadratic_beziers(&[], &curves, policy)
+            .unwrap()
+            .cell_graph;
+        assert_eq!(graph.unresolved_walks.len(), 2);
+        assert_eq!(graph.faces.len(), 4);
+        assert_eq!(graph.loop_roles.len(), 4);
+        let bounded = |area| {
+            graph
+                .loop_roles
+                .iter()
+                .find(|role| graph.faces[role.face].signed_area_twice == area)
+                .unwrap()
+        };
+        let middle = bounded(r(48));
+        let inner = bounded(rq(16, 3));
+        assert!(middle.containers.is_empty());
+        assert_eq!(inner.containers, [middle.face]);
+        for role in [middle, inner] {
+            assert_eq!(role.class, Role::Uncertain);
+            assert_eq!(role.blocker, Some(Blocker::Area));
+            assert_eq!(role.containment_depth, None);
+            assert!(role.representative.is_some());
+        }
+        assert_eq!(
+            graph
+                .loop_roles
+                .iter()
+                .filter(|role| role.class == Role::Exterior)
+                .count(),
+            2
+        );
+    }
+}
+
+/// Each unit-weight conic traces the same straight edge as its polynomial
+/// counterpart. The diagonals have length 2a for a = 2⁻³⁶⁰ + 2⁻²⁰⁴⁸.
+/// The signs of the doubled areas ±4a² require finer precision than the
+/// initial comparison. Replay both sums between 2⁻⁷¹⁸ and 2⁻⁷¹⁷ in magnitude.
+#[test]
+fn unresolved_walk_sign_retains_its_integral_and_is_not_a_vertex_failure() {
+    use hyperlimit::{Escalation, RefinementNeed};
+    use hyperpath::{BezierArrangementError, CurveArrangementUnresolvedWalk};
+    use hyperreal::RealSign;
+    for policy in POLICIES {
+        let a = r(2).powi_i64(-360).unwrap() + hidden_positive();
+        let point = |x, y| Point2::new(r(x) * a.clone(), r(1) + r(y) * a.clone());
+        let points = [point(1, 0), point(0, 1), point(-1, 0), point(0, -1)];
+        let mut conics = Vec::new();
+        let mut polynomials = Vec::new();
+        for i in 0..4 {
+            let start = &points[i];
+            let end = &points[(i + 1) % 4];
+            conics.push(
+                RationalQuadraticBezier::new(
+                    start.clone(),
+                    start.clone(),
+                    end.clone(),
+                    r(1),
+                    policy,
+                )
+                .unwrap(),
+            );
+            polynomials.push(QuadraticBezier::new(
+                start.clone(),
+                start.clone(),
+                end.clone(),
+            ));
+        }
+        let cuts = [vec![], vec![], vec![], vec![]];
+        let graph = arrange_rational_quadratic_beziers(&conics, &cuts, policy)
+            .unwrap()
+            .cell_graph;
+        assert_eq!(graph.half_edges.len(), 8);
+        assert!(graph.faces.is_empty());
+        assert!(graph.loop_roles.is_empty());
+        assert_eq!(graph.unresolved_walks.len(), 2);
+        assert_eq!(
+            arrange_quadratic_beziers(&polynomials, &cuts, policy).unwrap_err(),
+            BezierArrangementError::UndecidableCellArea { edge: 0 }
+        );
+        let lower = r(2).powi_i64(-718).unwrap();
+        for (i, walk) in graph.unresolved_walks.iter().enumerate() {
+            let CurveArrangementUnresolvedWalk::Sign {
+                half_edge,
+                signed_area_twice,
+                needed,
+                stage,
+            } = walk
+            else {
+                panic!("every edge has a polynomial integral")
+            };
+            assert_eq!(*half_edge, i);
+            assert_eq!(*needed, RefinementNeed::RealRefinement);
+            assert_eq!(*stage, Escalation::Undecided);
+            let area = if i == 0 {
+                signed_area_twice.clone()
+            } else {
+                -signed_area_twice.clone()
+            };
+            assert_eq!(
+                (area.clone() - lower.clone()).refine_sign_until(-4096),
+                Some(RealSign::Positive)
+            );
+            assert_eq!(
+                (r(2) * lower.clone() - area).refine_sign_until(-1024),
+                Some(RealSign::Positive)
+            );
         }
     }
 }

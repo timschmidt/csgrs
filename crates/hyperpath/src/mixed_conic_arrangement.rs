@@ -389,7 +389,8 @@ pub struct LineRationalQuadraticBezierArrangementReport {
     pub conic_fragments: Vec<RationalQuadraticBezierRealFragment>,
     /// Incidence of native fragments. An unknown pair leaves every
     /// half-edge successor unset and both face and role lists empty.
-    /// Otherwise walks with unavailable area or sign can still be omitted.
+    /// Linked walks with unavailable area or sign appear in
+    /// [`CurveArrangementCellGraph::unresolved_walks`] and block bounded roles.
     pub cell_graph: CurveArrangementCellGraph,
     /// Cached exact facts for the retained schedule.
     pub facts: LineRationalQuadraticBezierArrangementFacts,
@@ -485,7 +486,7 @@ pub fn arrange_line_segments_with_rational_quadratic_beziers(
     let line_fragments = build_line_fragments(&line_breakpoints, policy)?;
     let conic_fragments = build_conic_fragments(&conic_breakpoints, curves, policy)?;
     let walk_mode = if conic_events_allow_walks(&events) {
-        WalkMode::SkipUnavailable
+        WalkMode::RetainUnresolved
     } else {
         WalkMode::IncidenceOnly
     };

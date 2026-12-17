@@ -55176,6 +55176,58 @@ Local evidence branch `rustdoc-board-bounds-20261217` at
 `b4a25893f65e9d1839ee0d6cc8642d5d7a00e1fd` retains `docs/evidence/2026-12-17-board-bounds`
 (38 files, 1,425,846 bytes, digest `2fc1f6163c29d8237eff7f436a4a5f0f2fae73dfb3465b2ca0d5d03e8218e7bd`).
 
+## Hyperpath unresolved walks (17 December 2026)
+
+Base `3329f0b18f10a3770ed3b3bbbf2021fa5a0633eb`. P6 and P19 apply when using
+linked curve walks as evidence of nesting. With a middle weight of
+1 + 2⁻²⁰⁴⁸ on the upper outer cap the conic scheduler lost both outer
+integrals. It reported the inner hole as material at depth zero. On a
+diamond with equal diagonals of length 2(2⁻³⁶⁰ + 2⁻²⁰⁴⁸) the conic
+graph lost both undecided sums and the polynomial scheduler reported
+vertex order failure after the comparisons had already succeeded.
+
+Reviewed walk assembly, integral propagation and containment in
+`crates/hyperpath/src/curve_cell.rs`, exports in
+`crates/hyperpath/src/lib.rs` and the handoffs in
+`crates/hyperpath/src/bezier_arrangement.rs`,
+`crates/hyperpath/src/mixed_conic_arrangement.rs` and
+`crates/hyperpath/src/mixed_curve_arrangement.rs`. Linked partial
+graphs retain a directed edge per blocked walk. A failed integral
+identifies its first missing contribution. An undecided sign retains
+the sum, need and stage. Existing representatives and proved containers
+survive without a final depth when the list could be incomplete.
+Required area failures identify an edge. See `docs/MIGRATIONS.md`
+and `crates/hyperpath/CHANGELOG.md`.
+
+The regressions in `crates/hyperpath/tests/bezier_cells.rs` check the
+complete and incomplete lens pair, three nested lenses with one
+known container, two directions of each blocked walk and the diamond
+sums under both policies. Finer sign checks place the oriented
+magnitudes strictly between 2⁻⁷¹⁸ and 2⁻⁷¹⁷. Incidence-only graphs and
+canceled walks have no blocked area records. Separate mixed probes
+can still stop earlier at the envelope or separation checks.
+These changes do not certify the missing integral.
+
+Default and all-feature tests including doctests passed (635 and 640).
+Both builds documented 48 cell and 444 primitive bodies plus 18 and
+13 harness declarations. Private docs, exports and 1,095 rendered
+derived methods per configuration passed, as did public all-feature
+exports. Of 5,095 library entries only 1,150 derived members lacked
+direct prose, including 55 hidden equality markers. Both all-target
+Clippy runs, HyperDRC and Hypercircuit layout checks, detached fuzz
+Clippy and build, 20 fixed arrangement executions, formatting, 115
+review hashes and 19 inventory tests passed. Full CI waived.
+
+Discarded an initial measurement that reused a build. After cleaning
+between revisions the parent reproduced the incorrect role and the
+graph sizes differed by 24 bytes. Six dispatch snapshots agreed.
+See [the heap and size record](feature-tradeoffs.md#hyperpath-unresolved-walks-17-december-2026)
+for retained evidence cost and limitations.
+
+Local evidence branch `rustdoc-unresolved-walks-20261217` at
+`af834847731b324406090672b02838fd1d7015da` retains `docs/evidence/2026-12-17-unresolved-walks`
+(43 files, 1,549,487 bytes, digest `e380be614afb520472b3a54aa585e11d0db68a7ecff3c6aa0df8df1d6ed985ec`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55198,9 +55250,10 @@ Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.
 
-In Hyperpath check repeated order comparisons in the larger schedulers, walks
-omitted on unresolved conic areas and transport of represented visits
-into later operations. Examine partially split coincident supports.
+In Hyperpath check repeated order comparisons in the larger schedulers
+and transport of represented visits into later operations. Examine
+partially split coincident supports. Follow mixed envelope refusals for
+weights near one and separation of stationary collinear conic edges.
 
 Continue Hypercircuit with cumulative candidate storage, cancellation
 inside clearance checks and diagnostic detail for polygon containment

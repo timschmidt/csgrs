@@ -141,7 +141,7 @@ pub use curve_cell::{
     CurveArrangementCellEdge, CurveArrangementCellEdgeKind, CurveArrangementCellError,
     CurveArrangementCellFace, CurveArrangementCellFaceClass, CurveArrangementCellGraph,
     CurveArrangementCellVertex, CurveArrangementHalfEdge, CurveArrangementLoopRoleBlocker,
-    CurveArrangementLoopRoleClass, CurveArrangementLoopRoleReport,
+    CurveArrangementLoopRoleClass, CurveArrangementLoopRoleReport, CurveArrangementUnresolvedWalk,
 };
 /// Line contacts split quadratics at native real parameters, including separate
 /// visits to one point.

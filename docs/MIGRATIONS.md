@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath cell walks with unresolved area (2026-12-17)
+
+Include `unresolved_walks` in literal construction and exhaustive patterns
+for `CurveArrangementCellGraph`. Use `CurveArrangementCellGraph::empty()`
+for a graph with no incidence. A conic or mixed graph can have linked
+half-edges even when its face list is incomplete. Check for missing
+successors and unresolved walks before relying on the face inventory.
+
+Match `CurveArrangementUnresolvedWalk::Integral` to locate the first
+missing contribution. The `Sign` variant retains the exact doubled area
+and the reason comparison with zero stopped. Follow `next` from the
+recorded directed edge to replay either walk. While any such walk
+remains, retained bounded faces have uncertain roles. A representative
+or a list of proved containers does not establish the final depth.
+
+Schedulers that require complete areas now report an undecided area
+sign as `UndecidableCellArea { edge }`. Reserve `UndecidableCellOrder`
+for failures of local ordering.
+
 ## Hyperpath rectangular board bounds (2026-12-17)
 
 Update callers of `PcbBoardOutline::new` that expect `&'static str` to
