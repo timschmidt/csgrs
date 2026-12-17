@@ -50580,6 +50580,91 @@ Local evidence branch `rustdoc-collinear-replay-20261216` at
 `9aa7e5e46f711dfa9602262af21b4dc0094e1ebb` retains `docs/evidence/2026-12-16-collinear-replay`
 (57 files, 1,126,661 bytes, digest `206d15b62e80ed1d68ef18e871de4d92c5da1f11014dd1e4168fb400647c1d71`).
 
+## Projective side signs and finite chord contacts (16 December 2026)
+
+Reviewed P6, P8–P11, P14–P15, P19–P20 and P35–P37 against
+`9d48859c8d3749340be05072ad7c989092fe59cf`. On this parent, 28 of 31
+cases failed. Nineteen returned certified certainty despite a retained
+qualification, three missed work refusal and one accepted incompatible
+replay. Two side signs were reversed, a pair failed to straddle and a
+finite crossing disappeared. Supplying a support-only system directly
+to the private finite contact helper panicked. The controls cover an
+ordinary lower endpoint, a positive endpoint frame and denied projection.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`
+traced support-line construction, tangent determinants, single-point
+side tests and paired refinement. A homogeneous line evaluation has the
+affine sign only after accounting for the query weight. Normalize the
+point to a positive weight and transport the traversal separately.
+For the scalar and paired interval ladders a qualified tie requires
+the determinant interval at 512 steps. Endpoint boxes alone cannot
+supply that evidence. Check work outcomes before trying another field.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord.rs` reviewed
+cardinal comparisons and signed tangent setbacks. The joint-field
+caller consumes the retained permission before comparing coordinates
+strictly. An intermediate version consumed it again inside the strict
+pass and refused the qualified cardinal case. In
+`crates/hypercurve/src/bezier_offset/recursive_quadratic.rs` checked
+signed point import, normalization, contact frames and third-axis
+elimination. The dense continuation handles an unsupported bounded
+strategy. A vanishing resultant can come from another conjugate, so
+the selected fiber still needs a separate test.
+
+Traced the recursive rational system in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs`
+and the support, endpoint and candidate paths in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs`.
+The flat fallback uses affine coordinates over one. Both endpoint
+differences must lift for a finite system. A candidate needing absent
+differences now returns unsupported. Retrying with both differences
+recovers the visit at t=1/2 on (−1,4t−1). A denied scope cannot publish
+an empty set. Corrected the description of the retained circle shortcut
+after following arc recognition, parameter recovery and the short line
+witness. The witness supplies direction and support. The source span
+and finite chord supply the two domain checks.
+
+Reviewed `crates/hypercurve/src/bezier_offset/conversion_tests/side_replay.rs`
+in full and the related parallel, projection, conjugate and radial cases in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. For t>0 with
+t²=1/2, controls (0,2) and (1,2) with weights (−1,−2) select (x,2),
+x=2t/(1+t). Join this point to the generated intersection of x=0 and
+y=−1. The diagonal from (−2,−2) to (3,3) must cross that chord once at
+(u,u), u=2t/(3+t). The test checks exact point equality, operand order
+and reversal under both policies. A directly represented lower endpoint
+already passed on the parent.
+
+Private Rustdoc and rendered checks passed with warnings denied in
+both modes. Checked the expanded helpers and 55 generated methods per
+mode, including seven in the recursive systems and their inputs. Closed
+ten declaration gaps and twelve existing test gaps. Added 31 documented
+tests. No new missing identities appeared. Hypercurve still has
+1,687/1,688 declaration gaps (default/all features), none public in
+these inventories, and 43 handwritten trait member gaps per mode.
+Expanded tests have prose on 1,426/2,474 and 1,491/2,539 cases.
+The surrounding files and remaining configurations still need review.
+
+Formatting, all-feature Hypercurve library and test Clippy and 25
+Rustdoc tooling tests passed. Debug passed 347 tests in each mode. Release
+passed 364 library cases, a separate overlapping group of 79 Boolean and region cases
+and 120 integration cases. HyperBREP passed 30 and HyperDRC three.
+After correcting the circle prose, repeated the 31 new cases and the
+short line test in each debug mode. The rational overlap benchmark
+completed 250 iterations and four corner editing workloads completed
+ten each. Twelve fresh release processes covering four cases peaked
+at 17,084 KiB including the harness. These results establish fixture
+completion only. The owner waived full workflow checks.
+
+Continue with the certified tangent side and procedural normal side
+paths, shared-endpoint enclosures, monotone parallel and closed endpoint
+contacts. Check how refused work reaches the retained circle inverse
+and its general fallback. Trace the remaining rational projection
+consumers through both Boolean operand orders.
+
+Local evidence branch `rustdoc-projective-sides-20261216` at
+`86cd15b79c61b9a3a3163454dea55ea50a0b9eed` retains `docs/evidence/2026-12-16-projective-sides`
+(77 files, 1,853,553 bytes, digest `26fe3dd957940a4ddf019c92e57dce4b4fe43e39b24b2413bc44d3b3d5cc7c86`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

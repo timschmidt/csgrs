@@ -1308,6 +1308,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         Ok(Classification::Decided(Some(frame)))
     }
 
+    /// Pull the parallel's unsquared incidence, source weight and tangent
+    /// products into the chord's recursive field. A support-only request may
+    /// use an older collinear frame. Finite clipping requires both endpoint
+    /// differences in the chosen chart. An unavailable lift blocks that
+    /// system. The caller still has to certify the target domain and sheet.
     #[track_caller]
     pub(in crate::bezier_offset) fn recursive_projective_parallel_system_with_frame(
         &self,
@@ -1316,13 +1321,15 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         build_coordinate_differences: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveProjectiveChordParallelSystem2>>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let compact_frame = if !build_coordinate_differences {
-            match self.compact_recursive_projective_parallel_support_frame(policy)? {
-                Classification::Decided(frame) => frame,
-                // This is a representation fast path.  A field-capacity or
-                // predicate miss must not reduce the complete generic path.
-                Classification::Uncertain(_) => None,
-            }
+            decided!(
+                crate::policy::optional_specialization(
+                    self.compact_recursive_projective_parallel_support_frame(policy)?
+                ),
+                Ok
+            )
         } else {
             None
         };
@@ -1463,14 +1470,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                             )
                         })
                     };
-                let coordinate_differences = build_coordinate_differences
-                    .then(|| {
-                        Some([
-                            coordinate_difference(start_coordinate, &start.denominator)?,
-                            coordinate_difference(end_coordinate, &end.denominator)?,
-                        ])
-                    })
-                    .flatten();
+                // A finite system needs both endpoint comparisons. A failed
+                // lift must decline the entire system, just like incidence.
+                let coordinate_differences = if build_coordinate_differences {
+                    Some([
+                        coordinate_difference(start_coordinate, &start.denominator)?,
+                        coordinate_difference(end_coordinate, &end.denominator)?,
+                    ])
+                } else {
+                    None
+                };
                 Some((
                     if zero_distance {
                         BezierRecursiveQuadraticParallelExpression2::new(
@@ -1522,6 +1531,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         clip_to_finite_chord: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChordParallelIntersections2>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let Classification::Uncertain(reason) = parallel.certify_source_frame_in_domain(
             domain,
             frame_tangent.map(Arc::as_ref),
@@ -1596,6 +1607,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         clip_to_finite_chord: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChordParallelIntersections2>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let (candidates, original_projection_is_discrete) = match system
             .parameters(domain, policy)?
         {
@@ -1706,6 +1719,13 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         )
     }
 
+    /// Replay candidate parameters against the original positive-speed
+    /// parallel. Reuse selected norm or projected root evidence only for
+    /// the relation it proves. Reject poles, unresolved sheets and collapsed
+    /// tangents. A finite request uses both endpoint differences to exclude
+    /// outside visits and retain endpoint identity. Correct the tangent signs
+    /// for the derivative scale before publishing a complete contact list.
+    /// A refused scope blocks publication even for an empty list.
     pub(in crate::bezier_offset) fn recursive_projective_parallel_contacts(
         &self,
         parallel: &BezierParallel2,
@@ -1717,6 +1737,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         clip_to_finite_chord: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChordParallelIntersections2>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let projection = match evidence {
             BezierRecursiveParallelCandidateEvidence2::Projected(projection) => Some(projection),
             _ => None,
@@ -1880,14 +1902,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             };
             let point = CurvePoint2::from(point);
             let chord_parameter = if clip_to_finite_chord {
+                let Some(differences) = &system.coordinate_differences else {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+                };
                 let mut coordinate_signs = [RealSign::Zero; 2];
-                for (sign, difference) in coordinate_signs.iter_mut().zip(
-                    system
-                        .coordinate_differences
-                        .as_ref()
-                        .expect("the all-roots system retains finite-chord coordinates")
-                        .iter(),
-                ) {
+                for (sign, difference) in coordinate_signs.iter_mut().zip(differences) {
                     *sign = match policy.strict_predicate_pass(|| expression_sign(difference))? {
                         Classification::Decided(sign) => product_sign(sign, weight_sign),
                         Classification::Uncertain(reason) => {
@@ -1948,7 +1967,7 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             "algebraic-chord-parallel-kernel",
             "recursive-projective",
         );
-        Ok(Classification::Decided(
+        Ok(crate::policy::decided_after_work(
             BezierAlgebraicChordParallelIntersections2::Contacts(contacts),
         ))
     }
@@ -2101,11 +2120,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             classification_after_work, optional_predicate, optional_specialization,
         };
 
-        if hypersolve::work_budget::exhaustion().is_some() {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if clip_to_finite_chord
             && frame_tangent.is_none()
             && let SelectedThirdAxisDomain2::Finite(range) = domain
@@ -2433,15 +2449,14 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         }))
     }
 
-    /// Replays every finite contact between this retained chord and an
-    /// arbitrary rational Bezier without adjoining its finite-boundary fields.
+    /// Intersect the infinite directed line with the retained circle. The
+    /// witness segment can be shorter than the chord. Recover parameters
+    /// on the source span and clip hits to this finite chord, skipping any
+    /// source parameter already owned by the caller. The oriented line and
+    /// arc tangent determine the turn at each visit.
     ///
-    /// The stable support's first endpoint field is eliminated into a
-    /// bivariate polynomial by Hypersolve, its second endpoint field is
-    /// eliminated into source-parameter candidates, and every candidate is
-    /// replayed against the selected root triple before the current finite
-    /// boundary admits it as topology evidence. One optional source parameter
-    /// may be omitted when authored adjacency already owns it.
+    /// A missing arc or inconclusive inverse can return `None` for general
+    /// line contact. A decided empty list rules out further contacts.
     pub(in crate::bezier_offset) fn exact_line_retained_circle_intersections(
         &self,
         line: &LineSeg2,
@@ -2558,6 +2573,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Option<[BezierRecursiveQuadraticProjectivePoint2; 2]>> {
+        use crate::policy::{optional_predicate, optional_specialization};
+        self.validate_policy(policy)?;
+        if !admit_optional_projection(self.consume_policy(policy))? {
+            return Ok(None);
+        }
         for (contact_endpoint, center_endpoint, contact_at_start) in [
             (self.start(), self.end(), true),
             (self.end(), self.start(), false),
@@ -2566,9 +2586,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 continue;
             };
             let (map, contact) = point.map_contact();
-            let center = match map.data.semicircle.center_point_evidence(policy)? {
-                Classification::Decided(center) => center,
-                Classification::Uncertain(_) => continue,
+            let Some(center) = require_projection(optional_predicate(
+                map.data.semicircle.center_point_evidence(policy)?,
+            ))?
+            else {
+                continue;
             };
             let same_center = if center_endpoint == &center {
                 true
@@ -2577,15 +2599,19 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                 CurvePoint2(CurvePointData2::Algebraic(second)),
             ) = (center_endpoint, &center)
             {
-                match policy
-                    .strict_predicate_pass(|| first.same_retained_rational_point(second, policy))?
-                {
-                    Some(Classification::Decided(equal)) => equal,
-                    Some(Classification::Uncertain(_)) | None => matches!(
+                let same = policy
+                    .strict_predicate_pass(|| first.same_retained_rational_point(second, policy))?;
+                let retained = match same {
+                    Some(decision) => require_projection(optional_predicate(decision))?,
+                    None => None,
+                };
+                if let Some(equal) = retained {
+                    equal
+                } else {
+                    require_projection(optional_predicate(
                         policy
                             .strict_predicate_pass(|| center_endpoint.same_point(&center, policy)),
-                        Classification::Decided(true)
-                    ),
+                    ))? == Some(true)
                 }
             } else {
                 false
@@ -2593,9 +2619,11 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             if !same_center {
                 continue;
             }
-            let frame = match map.recursive_contact_frame(contact, policy)? {
-                Classification::Decided(Some(frame)) => frame,
-                Classification::Decided(None) | Classification::Uncertain(_) => continue,
+            let Some(frame) = require_projection(optional_specialization(
+                map.recursive_contact_frame(contact, policy)?,
+            ))?
+            else {
+                continue;
             };
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -2623,6 +2651,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicChordParallelRecursiveFrame2>>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let (
             CurvePoint2(CurvePointData2::AlgebraicChordParallel(start)),
             CurvePoint2(CurvePointData2::AlgebraicChordParallel(end)),
@@ -2752,6 +2782,8 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<[BezierRecursiveQuadraticProjectivePoint2; 2]>>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let ([start, end], [start_sign, end_sign]) = if let Some(points) =
             self.recursive_cusp_contact_frame_endpoints(policy)?
         {
@@ -2804,13 +2836,18 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             } else {
                 recursive_projective_evidence_points(&evidence, policy)
             }?;
+            let recursive = crate::policy::classification_after_work(recursive);
             let recursive = if policy.permits_approximate_512()
+                && !recursive.is_resource_failure()
                 && !matches!(&recursive, Classification::Decided(Some(_)))
             {
                 // The endpoint tuple is still exact: import its selected
                 // coordinate witnesses into a flat dense base.  Run this
                 // bridge with approximation suppressed so no terminal
                 // equality can select a persistent representation.
+                // This import represents affine coordinates over one.
+                // The signed weights belonged to the discarded chart.
+                denominator_signs.fill(RealSign::Positive);
                 policy.strict_predicate_pass(|| {
                     represented_projective_evidence_points(&evidence, policy)
                 })?
@@ -2856,6 +2893,6 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             }
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         }
-        Ok(Classification::Decided(Some([start, end])))
+        Ok(crate::policy::decided_after_work(Some([start, end])))
     }
 }

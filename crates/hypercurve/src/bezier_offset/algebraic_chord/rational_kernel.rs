@@ -60,6 +60,8 @@ impl BezierAlgebraicChord2 {
         source: &RationalBezier2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveProjectiveChordRationalSystem2>>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         // Boolean clipping can replace one finite endpoint with a correlated
         // contact while preserving the exact authored supporting line in the
         // chord's source chain. Incidence depends only on that line, so import

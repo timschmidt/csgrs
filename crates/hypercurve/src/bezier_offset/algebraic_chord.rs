@@ -2099,6 +2099,9 @@ impl BezierAlgebraicChord2 {
         )
     }
 
+    /// Borrow a stored cardinal direction or try to prove one using strict
+    /// predicates. Bounded passes use stored evidence alone. Absence leaves
+    /// the direction open, including when a proof could not finish.
     pub(super) fn strict_axis_direction(
         &self,
         policy: &CurveContext,
@@ -2137,6 +2140,7 @@ impl BezierAlgebraicChord2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurvePoint2>> {
         self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let endpoint = if at_end { self.end() } else { self.start() };
         if let Some((tangent_x, tangent_y)) = self.certified_unit_tangent() {
             return Self::translated_endpoint(
@@ -2156,7 +2160,26 @@ impl BezierAlgebraicChord2 {
         )))
     }
 
+    /// Use the caller's certified traversal direction to reduce the side
+    /// test to one perpendicular coordinate. Try correlated points, then a
+    /// constant ordinate or abscissa, then full point order. Preserve a
+    /// resource refusal and the dependency on the retained axis.
     pub(super) fn axis_oriented_side(
+        &self,
+        point: &CurvePoint2,
+        direction: BezierAlgebraicChordAxisDirection2,
+        policy: &CurveContext,
+    ) -> Option<Classification<crate::classify::LineSide>> {
+        if let Classification::Uncertain(reason) = self.consume_policy(policy) {
+            return Some(Classification::Uncertain(reason));
+        }
+        self.admitted_axis_oriented_side(point, direction, policy)
+    }
+
+    /// Compare against a cardinal support whose policy the caller already
+    /// consumed. This also lets the joint-field query suppress approximate
+    /// comparisons without trying to consume the same qualification twice.
+    fn admitted_axis_oriented_side(
         &self,
         point: &CurvePoint2,
         direction: BezierAlgebraicChordAxisDirection2,
@@ -2170,25 +2193,49 @@ impl BezierAlgebraicChord2 {
         // a retained constant support coordinate needs only one scalar query;
         // complete point-to-point replay can otherwise promote both Cartesian
         // coordinates and the point's local root into independent fields.
-        let retained_order = policy.bounded_exact_predicate_pass(|| {
-            Self::point_axis_order(point, self.start(), constant_axis, policy)
-        });
-        let order = match retained_order {
-            Ok(decided @ Classification::Decided(_)) => decided,
-            Ok(Classification::Uncertain(_)) | Err(_) => {
-                if let Ok(Some(coordinate)) = policy.bounded_exact_predicate_pass(|| {
-                    self.constant_axis_coordinate(constant_axis, policy)
-                }) && let Ok(Classification::Decided(order)) =
-                    Self::point_axis_order_to_real(point, constant_axis, &coordinate, policy)
-                {
-                    return Some(Classification::Decided(
-                        direction.line_side_from_perpendicular_order(order),
-                    ));
-                }
-                Self::point_axis_order(point, self.start(), constant_axis, policy).ok()?
+        let compare = || Self::point_axis_order(point, self.start(), constant_axis, policy);
+        let side = |order| direction.line_side_from_perpendicular_order(order);
+        match optional_coordinate_proof(policy.bounded_exact_predicate_pass(compare)) {
+            Classification::Decided(Some(order)) => {
+                return Some(Classification::Decided(side(order)));
             }
+            Classification::Uncertain(reason) => return Some(Classification::Uncertain(reason)),
+            Classification::Decided(None) => {}
+        }
+        let coordinate = policy
+            .bounded_exact_predicate_pass(|| self.constant_axis_coordinate(constant_axis, policy));
+        match coordinate {
+            Ok(Some(value)) => match optional_coordinate_proof(Self::point_axis_order_to_real(
+                point,
+                constant_axis,
+                &value,
+                policy,
+            )) {
+                Classification::Decided(Some(order)) => {
+                    return Some(Classification::Decided(side(order)));
+                }
+                Classification::Uncertain(reason) => {
+                    return Some(Classification::Uncertain(reason));
+                }
+                Classification::Decided(None) => {}
+            },
+            Err(CurveError::UncertainFiniteCurveProjection { reason })
+                if reason.is_resource_failure() =>
+            {
+                return Some(Classification::Uncertain(reason));
+            }
+            _ => {}
+        }
+        let order = match compare() {
+            Ok(order) => order,
+            Err(CurveError::UncertainFiniteCurveProjection { reason })
+                if reason.is_resource_failure() =>
+            {
+                Classification::Uncertain(reason)
+            }
+            Err(_) => return None,
         };
-        Some(order.map(|order| direction.line_side_from_perpendicular_order(order)))
+        Some(crate::policy::classification_after_work(order.map(side)))
     }
 
     /// Classifies a represented point against a procedural displaced support

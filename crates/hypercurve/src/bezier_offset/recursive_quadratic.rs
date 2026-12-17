@@ -576,6 +576,9 @@ pub(super) fn recursive_quadratic_parallel_expression_root_by_interval(
     None
 }
 
+/// Embed the retained rational image in a one-parameter base field.
+/// Keep the original signed weight. A failed tensor or field construction
+/// leaves this compact representation unavailable.
 pub(super) fn recursive_projective_algebraic_point_source(
     point: &RationalBezierAlgebraicPointImage2,
 ) -> Option<BezierRecursiveQuadraticProjectivePoint2> {
@@ -1297,6 +1300,7 @@ pub(super) fn positive_recursive_projective_evidence_points(
     evidence: &[&CurvePoint2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierRecursiveQuadraticProjectivePoint2>>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let points = match recursive_projective_evidence_points(evidence, policy)? {
         Classification::Decided(Some(points)) => points,
         other => return Ok(other),
@@ -1309,7 +1313,7 @@ pub(super) fn positive_recursive_projective_evidence_points(
         );
         positive.push(orient_recursive_projective_point_positive(point, sign)?);
     }
-    Ok(Classification::Decided(Some(positive)))
+    Ok(crate::policy::decided_after_work(Some(positive)))
 }
 
 /// Imports fixed affine points through their selected coordinate witnesses
@@ -2320,6 +2324,9 @@ pub(crate) fn recursive_projective_point_rational_axis_parameters(
     Ok(Classification::Decided(Some(retained)))
 }
 
+/// Require contact and center to belong to the declared field, then
+/// orient their weights independently. A mismatched field is a topology
+/// error. An undecided weight prevents publication of the pair.
 pub(super) fn normalize_recursive_contact_frame(
     frame: BezierRecursiveQuadraticChordContactFrame2,
 ) -> CurveResult<Classification<BezierRecursiveQuadraticChordContactFrame2>> {
@@ -2341,6 +2348,9 @@ pub(super) fn normalize_recursive_contact_frame(
     ))
 }
 
+/// Transport a known denominator sign to a positive homogeneous chart.
+/// Negating all three entries preserves the affine point. Zero weight or
+/// an unrepresentable rescaling is reported as a topology error.
 pub(super) fn orient_recursive_projective_point_positive(
     mut point: BezierRecursiveQuadraticProjectivePoint2,
     denominator_sign: RealSign,
@@ -2372,6 +2382,9 @@ pub(super) fn orient_recursive_projective_point_positive(
     }
 }
 
+/// Orient a finite projective point whose denominator is already proved
+/// nonzero. Use that certificate for sign refinement and propagate an
+/// unresolved sign. A structural zero contradicts the input contract.
 pub(super) fn positive_recursive_projective_point(
     point: BezierRecursiveQuadraticProjectivePoint2,
 ) -> CurveResult<Classification<BezierRecursiveQuadraticProjectivePoint2>> {
@@ -2658,6 +2671,10 @@ pub(super) fn selected_trivariate_third_axis_parameters(
     )
 }
 
+/// Enumerate candidates on the requested third-axis domain. Only an
+/// unsupported bounded elimination permits the dense tensor continuation.
+/// The degree limit controls the first strategy. Work refusal and undecided
+/// coefficients retain their original classifications.
 pub(super) fn selected_trivariate_third_axis_parameters_with_resultant_limit(
     polynomial: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -2693,6 +2710,12 @@ pub(super) fn selected_trivariate_third_axis_parameters_with_resultant_limit(
     selected_dense_last_axis_parameters(&polynomial, &sources, domain, policy)
 }
 
+/// Reduce the first two axes modulo their defining polynomials before
+/// eliminating them. Use direct substitutions where available and apply
+/// the requested degree ceiling to general resultant construction. When
+/// the eliminant vanishes, test the selected fiber itself to distinguish
+/// a whole component from conjugate degeneracy. Isolated candidates still
+/// require replay in the original equation.
 pub(super) fn selected_trivariate_third_axis_parameters_bounded(
     polynomial: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,

@@ -4408,6 +4408,8 @@ fn retained_chord_rejects_collinear_winding_rays_outside_its_finite_extent() {
     }
 }
 
+/// The line witness stops at y=1. Keep the radius-two endpoint at y=2
+/// unless the caller already owns its source parameter.
 #[test]
 fn exact_radial_chord_replays_a_retained_circle_endpoint_contact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -25971,6 +25973,7 @@ fn recursive_circle_queries_preserve_tangent_scale_and_local_roots() {
     }
 }
 
+/// Keep owned secant contacts across exterior parameter ranges without forcing a global projection.
 #[test]
 fn recursive_chord_parallel_retains_owned_roots_across_exterior_ranges() {
     let half = r!(1 / 2);
@@ -26064,6 +26067,7 @@ fn recursive_chord_parallel_retains_owned_roots_across_exterior_ranges() {
     }
 }
 
+/// A translated endpoint no longer certifies the original parameter as a contact.
 #[test]
 fn translated_parallel_endpoint_does_not_certify_source_incidence() {
     let half = r!(1 / 2);
@@ -26118,6 +26122,7 @@ fn translated_parallel_endpoint_does_not_certify_source_incidence() {
     }
 }
 
+/// Clip the parabola offset to each finite secant after rejecting roots on the opposite normal sheet.
 #[test]
 fn recursive_chord_parallel_local_roots_reject_conjugates_and_clip_exactly() {
     let half = r!(1 / 2);
@@ -26258,6 +26263,7 @@ fn recursive_chord_parallel_local_roots_reject_conjugates_and_clip_exactly() {
     }
 }
 
+/// Use t² = √(1+t²) at the selected quartic roots to check zero and perturbations of size 2⁻⁶⁰⁰.
 #[test]
 fn recursive_parallel_expression_signs_keep_the_selected_speed_sheet() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -26415,6 +26421,7 @@ fn recursive_parallel_expression_signs_stop_on_component_resource_failure() {
     }
 }
 
+/// Reject the exterior weight zero and the stationary cubic parameter without an alternative frame.
 #[test]
 fn recursive_parallel_expression_signs_reject_poles_and_zero_speed() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -31010,6 +31017,7 @@ fn trivariate_multiply(
     TrivariatePolynomial { coefficients }
 }
 
+/// Build a polynomial of degree at most one per axis, with the third exponent varying fastest.
 fn trivariate_multi_affine(coefficients: [i8; 8]) -> TrivariatePolynomial {
     TrivariatePolynomial {
         coefficients: (0..2)
@@ -31026,6 +31034,7 @@ fn trivariate_multi_affine(coefficients: [i8; 8]) -> TrivariatePolynomial {
     }
 }
 
+/// Multiply a nonempty list of multi-affine factors in the supplied order for exact projection tests.
 fn trivariate_multi_affine_product<const N: usize>(factors: [[i8; 8]; N]) -> TrivariatePolynomial {
     factors
         .map(trivariate_multi_affine)
@@ -38167,6 +38176,7 @@ fn rank_independent_projection_crosses_the_dense_trivariate_boundary_exactly() {
     }
 }
 
+/// Recover the square of the selected cube root of one half when the initial degree ceiling is two.
 #[test]
 fn selected_trivariate_projection_cold_continuation_removes_degree_cap() {
     let half = r!(1 / 2);
@@ -39055,6 +39065,7 @@ fn procedural_endpoint_chord_replays_complete_parallel_contacts() {
     }
 }
 
+/// The vertical secant meets the quarter-unit parabola offset at its start in either traversal.
 #[test]
 fn recursive_projective_chord_replays_nonzero_analytic_parallel() {
     let parallel =
@@ -39117,6 +39128,7 @@ fn recursive_projective_chord_replays_nonzero_analytic_parallel() {
     }
 }
 
+/// A collapsed conjugate diagonal cannot supply an intersection on the selected nondegenerate chord.
 #[test]
 fn recursive_projective_chord_rejects_constant_conjugate_norm_component() {
     // The two endpoint parameters are the distinct roots of
@@ -39162,6 +39174,7 @@ fn recursive_projective_chord_rejects_constant_conjugate_norm_component() {
     }
 }
 
+/// Recover the selected local roots when foreign endpoint tuples make the global norm vanish.
 #[test]
 fn recursive_projective_chord_retains_positive_degree_selected_conjugate_fiber() {
     // The independent endpoint fields admit foreign conjugate tuples on
@@ -39426,6 +39439,7 @@ fn selected_dense_kernel_projects_cubic_past_foreign_wide_components() {
     }
 }
 
+/// The opposite circle sheet collapses to the origin while the selected arc has one isolated crossing.
 #[test]
 fn recursive_chord_parallel_zero_norm_midpoint_is_not_a_component() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -39518,6 +39532,7 @@ fn recursive_chord_parallel_zero_norm_midpoint_is_not_a_component() {
     }
 }
 
+/// Distinguish the selected horizontal parallel from its opposite even though both satisfy the squared relation.
 #[test]
 fn recursive_projective_chord_replays_identically_zero_norm_sheet() {
     let horizontal = |height: i8, policy: &CurveContext| match BezierAlgebraicChord2::try_new(
@@ -61990,3 +62005,6 @@ mod tangent_replay;
 
 /// Finite line intersections and passage between collinear charts.
 mod collinear_replay;
+
+/// Retained line orientation, signed projective points and shared side decisions.
+mod side_replay;

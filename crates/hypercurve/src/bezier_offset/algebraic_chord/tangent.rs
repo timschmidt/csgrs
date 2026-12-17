@@ -5,14 +5,18 @@ use super::*;
 impl BezierAlgebraicChord2 {
     /// The same determinant serves scalar support queries and the batched
     /// pair kernel, including retained joint fields transported by similarity.
+    /// Consume the traversal first, then require a strict comparison. Without
+    /// a cardinal or joint-field proof the caller can try another predicate.
     pub(in crate::bezier_offset) fn joint_field_oriented_side(
         &self,
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<crate::classify::LineSide>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         policy.strict_predicate_pass(|| {
             if let Some(direction) = self.certified_axis_direction()
-                && let Some(side) = self.axis_oriented_side(point, direction, policy)
+                && let Some(side) = self.admitted_axis_oriented_side(point, direction, policy)
             {
                 // A construction-certified cardinal support needs one exact
                 // coordinate comparison. Independent coordinate boxes cannot
@@ -1584,23 +1588,30 @@ impl BezierAlgebraicChord2 {
     /// differential identity, while other procedural supports retain one
     /// anchor and an undisplaced direction so normalized translations are
     /// never introduced merely to cancel them again.
+    /// A missing chart may decline. A resource refusal is a projection error.
     pub(in crate::bezier_offset) fn recursive_projective_support_line(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Option<BezierRecursiveQuadraticProjectivePoint2>> {
+        self.validate_policy(policy)?;
+        if !admit_optional_projection(self.consume_policy(policy))? {
+            return Ok(None);
+        }
         if let (
             CurvePoint2(CurvePointData2::AnalyticParallel(start)),
             CurvePoint2(CurvePointData2::AnalyticParallel(end)),
         ) = (self.start(), self.end())
+            && let Some(line) = require_projection(crate::policy::optional_specialization(
+                start.recursive_tangent_line_to(end, policy)?,
+            ))?
         {
-            match start.recursive_tangent_line_to(end, policy)? {
-                Classification::Decided(Some(line)) => return Ok(Some(line)),
-                Classification::Decided(None) | Classification::Uncertain(_) => {}
-            }
+            return Ok(Some(line));
         }
-        let frame = match self.recursive_projective_endpoints_with_direction(policy)? {
-            Classification::Decided(Some(frame)) => frame,
-            Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
+        let Some(frame) = require_projection(crate::policy::optional_specialization(
+            self.recursive_projective_endpoints_with_direction(policy)?,
+        ))?
+        else {
+            return Ok(None);
         };
         let [anchor, _] = frame.displaced;
         let [direction_start, direction_end] = frame.direction_endpoints;
@@ -1632,6 +1643,9 @@ impl BezierAlgebraicChord2 {
         permit_recursive_norm: bool,
         policy: &CurveContext,
     ) -> CurveResult<Option<RealSign>> {
+        if !admit_optional_projection(self.admit_tangent_pair(other, policy)?)? {
+            return Ok(None);
+        }
         let first_support = self.retained_support();
         let second_support = other.retained_support();
         let (Some(first), Some(second)) = (
@@ -1714,40 +1728,39 @@ impl BezierAlgebraicChord2 {
                 second_extensions.len(),
             );
         }
-        let (first, second) = match direct_join {
-            Classification::Decided(Some((_, first, second))) => (first, second),
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                let field = first.denominator.field();
-                let merged = recursive_merge_projective_point_fields(
-                    &field,
-                    std::slice::from_ref(&first),
-                    &second,
-                    policy,
-                )?;
-                #[cfg(test)]
-                if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
-                    eprintln!(
-                        "support tangent cross source-union={}",
-                        match &merged {
-                            Classification::Decided(Some(_)) => "joined",
-                            Classification::Decided(None) => "none",
-                            Classification::Uncertain(_) => "uncertain",
+        let (first, second) =
+            match require_projection(crate::policy::optional_specialization(direct_join))? {
+                Some((_, first, second)) => (first, second),
+                None => {
+                    let field = first.denominator.field();
+                    let merged = recursive_merge_projective_point_fields(
+                        &field,
+                        std::slice::from_ref(&first),
+                        &second,
+                        policy,
+                    )?;
+                    #[cfg(test)]
+                    if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
+                        eprintln!(
+                            "support tangent cross source-union={}",
+                            match &merged {
+                                Classification::Decided(Some(_)) => "joined",
+                                Classification::Decided(None) => "none",
+                                Classification::Uncertain(_) => "uncertain",
+                            }
+                        );
+                    }
+                    match require_projection(crate::policy::optional_specialization(merged))? {
+                        Some((_, mut first, second)) => {
+                            let first = first
+                                .pop()
+                                .expect("one support line enters a two-line field merge");
+                            (first, second)
                         }
-                    );
-                }
-                match merged {
-                    Classification::Decided(Some((_, mut first, second))) => {
-                        let first = first
-                            .pop()
-                            .expect("one support line enters a two-line field merge");
-                        (first, second)
-                    }
-                    Classification::Decided(None) | Classification::Uncertain(_) => {
-                        return Ok(None);
+                        None => return Ok(None),
                     }
                 }
-            }
-        };
+            };
         let Some(cross) = first.x.multiply(&second.y).and_then(|positive| {
             first
                 .y
@@ -1794,21 +1807,25 @@ impl BezierAlgebraicChord2 {
         if std::env::var_os("HYPERCURVE_DEBUG_PAIR_SCALAR").is_some() {
             eprintln!("support tangent cross compact-sign={sign:?}");
         }
-        match sign {
-            Classification::Decided(sign) => Ok(Some(orient(sign))),
-            Classification::Uncertain(_) => Ok(None),
-        }
+        require_projection(crate::policy::optional_predicate(sign.map(orient)))
     }
 
     /// Signs one retained point against the compact support line before the
     /// generic three-point kernel imports two independently materialized
     /// support endpoints. This is especially important for analytic tangent
     /// supports, whose shared speed radical otherwise appears twice.
+    /// Orient the query weight positively before signing the homogeneous
+    /// dot product. Reversing a retained traversal negates the result.
+    /// Pair points use their separate three-line determinant.
     pub(in crate::bezier_offset) fn recursive_support_line_oriented_side(
         &self,
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Option<crate::classify::LineSide>> {
+        self.validate_policy(policy)?;
+        if !admit_optional_projection(self.consume_policy(policy))? {
+            return Ok(None);
+        }
         if matches!(point, CurvePoint2(CurvePointData2::AlgebraicChordPair(_))) {
             return Ok(None);
         }
@@ -1816,12 +1833,17 @@ impl BezierAlgebraicChord2 {
         let Some(line) = support.recursive_projective_support_line(policy)? else {
             return Ok(None);
         };
-        let point = match recursive_projective_evidence_points(&[point], policy)? {
-            Classification::Decided(Some(mut points)) => points
-                .pop()
-                .expect("one recursive point query retains one projective point"),
-            Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
+        // The homogeneous dot product has the affine side sign only
+        // when the point's denominator is positive.
+        let Some(mut points) = require_projection(crate::policy::optional_specialization(
+            positive_recursive_projective_evidence_points(&[point], policy)?,
+        ))?
+        else {
+            return Ok(None);
         };
+        let point = points
+            .pop()
+            .expect("one recursive point query retains one projective point");
         let reverse = self.retained_support_orientation_is_reversed();
         let side = |mut sign| {
             if reverse {
@@ -1895,8 +1917,9 @@ impl BezierAlgebraicChord2 {
             }
         }
         if !policy.has_bounded_exact_predicate_budget()
-            && let Classification::Decided(Some((_, line, point))) =
-                line.joined_pair(&point, policy)?
+            && let Some((_, line, point)) = require_projection(
+                crate::policy::optional_specialization(line.joined_pair(&point, policy)?),
+            )?
             && let Some(incidence) = line
                 .x
                 .multiply(&point.x)
@@ -1966,6 +1989,8 @@ impl BezierAlgebraicChord2 {
         certified_nonzero: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<crate::classify::LineSide>>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let Some(side) = self.recursive_support_line_oriented_side(point, policy)? {
             return Ok(Classification::Decided(Some(side)));
         }
@@ -2015,11 +2040,7 @@ impl BezierAlgebraicChord2 {
     ) -> CurveResult<Classification<crate::classify::LineSide>> {
         use crate::policy::{classification_after_work, optional_specialization};
         self.validate_policy(policy)?;
-        if hypersolve::work_budget::exhaustion().is_some() {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
+        decided!(self.consume_policy(policy), Ok);
         let decided_side = |side| Ok(classification_after_work(Classification::Decided(side)));
         if [self.start(), self.end()]
             .into_iter()
@@ -2082,7 +2103,6 @@ impl BezierAlgebraicChord2 {
             else {
                 continue;
             };
-            terminal_refined |= refinement_steps == 512;
             let strict = &CurveContext::STRICT;
             let start_x = real_interval_from_axis(&start, Axis2::X);
             let start_y = real_interval_from_axis(&start, Axis2::Y);
@@ -2097,6 +2117,7 @@ impl BezierAlgebraicChord2 {
             }) else {
                 continue;
             };
+            terminal_refined |= refinement_steps == 512;
             if compare_reals(&cross.lower, &Real::zero(), strict)
                 == Some(std::cmp::Ordering::Greater)
             {
@@ -2212,20 +2233,15 @@ impl BezierAlgebraicChord2 {
     /// Classify both chords' endpoints against the opposite oriented support.
     /// A separating proof can finish the pair before every side is known.
     /// Try bounded exact evidence first and keep a resource refusal from either
-    /// pass. Both chords must be valid under the caller's retained policy.
+    /// pass. Validate and consume both retained policies before using
+    /// shared storage, axis directions or separation certificates.
     pub(in crate::bezier_offset) fn pair_sides_by_refinement(
         &self,
         other: &Self,
         retain_structural_incidence: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChordPairSides2>> {
-        self.validate_policy(policy)?;
-        other.validate_policy(policy)?;
-        if hypersolve::work_budget::exhaustion().is_some() {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
+        decided!(self.admit_tangent_pair(other, policy)?, Ok);
         let classify = || {
             self.pair_sides_in_current_pass(other, retain_structural_incidence, policy)
                 .map(crate::policy::classification_after_work)
@@ -2241,8 +2257,9 @@ impl BezierAlgebraicChord2 {
 
     /// Share the four endpoint bounds and replay construction incidence when
     /// requested. The shared-box ladder tries levels 0, 2, 4 and 8 in a bounded
-    /// pass. In the full pass, boxes at level 512 allow the approximate policy
-    /// to treat remaining sides as on-support and record that observation.
+    /// pass. In the full pass, complete determinant intervals at level 512
+    /// allow the approximate policy to treat unresolved sides as on-support
+    /// and record that observation.
     fn pair_sides_in_current_pass(
         &self,
         other: &Self,
@@ -3043,18 +3060,22 @@ impl BezierAlgebraicChord2 {
             }
             Ok(Classification::Decided(()))
         };
-        let interval_side = |start: &Aabb2, end: &Aabb2, point: &Aabb2| {
+        let interval_side = |start: &Aabb2, end: &Aabb2, point: &Aabb2, complete: &mut bool| {
             let start_x = real_interval_from_axis(start, Axis2::X);
             let start_y = real_interval_from_axis(start, Axis2::Y);
             let delta_x = real_interval_from_axis(end, Axis2::X).subtract(&start_x);
             let delta_y = real_interval_from_axis(end, Axis2::Y).subtract(&start_y);
             let point_x = real_interval_from_axis(point, Axis2::X).subtract(&start_x);
             let point_y = real_interval_from_axis(point, Axis2::Y).subtract(&start_y);
-            let cross = delta_x.multiply(&point_y).and_then(|first| {
+            let Some(cross) = delta_x.multiply(&point_y).and_then(|first| {
                 delta_y
                     .multiply(&point_x)
                     .map(|second| first.subtract(&second))
-            })?;
+            }) else {
+                // Missing interval products cannot justify an approximate tie.
+                *complete = false;
+                return None;
+            };
             if compare_reals(&cross.lower, &zero, strict) == Some(std::cmp::Ordering::Greater) {
                 return Some(crate::classify::LineSide::Left);
             }
@@ -3093,7 +3114,7 @@ impl BezierAlgebraicChord2 {
             else {
                 continue;
             };
-            terminal_refined |= refinement_steps == 512;
+            terminal_refined = refinement_steps == 512;
             let bounds = first_start
                 .union(&first_end)
                 .zip(second_start.union(&second_end));
@@ -3119,12 +3140,20 @@ impl BezierAlgebraicChord2 {
             let second_bounds = [&second_start, &second_end];
             for index in 0..2 {
                 if first_sides[index].is_none() {
-                    first_sides[index] =
-                        interval_side(&second_start, &second_end, first_bounds[index]);
+                    first_sides[index] = interval_side(
+                        &second_start,
+                        &second_end,
+                        first_bounds[index],
+                        &mut terminal_refined,
+                    );
                 }
                 if second_sides[index].is_none() {
-                    second_sides[index] =
-                        interval_side(&first_start, &first_end, second_bounds[index]);
+                    second_sides[index] = interval_side(
+                        &first_start,
+                        &first_end,
+                        second_bounds[index],
+                        &mut terminal_refined,
+                    );
                 }
             }
             if let Some(sides) = decided_sides(&first_sides, &second_sides) {
