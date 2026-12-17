@@ -53394,6 +53394,53 @@ Local evidence branch `rustdoc-drawing-evidence-20261217` at
 `36fe8d113860c8ff2530cb8137c32f795fa1f5b6` retains `docs/evidence/2026-12-17-drawing-evidence`
 (52 files, 859,861 bytes, digest `1e2283b710d064675354620080d3553d9b7e93ddb437746a868a1ffc4ee1e375`).
 
+## HyperDRC raster evidence for drawings and previews (17 December 2026)
+
+Base `2bca75f9dd9078580c2656e85e2593f2735c8add`. P6, P19, P26, P30 and P37.
+Reviewed the former readers in `crates/hyperdrc/src/app.rs` and
+`crates/hyperdrc/src/app/drawing.rs`, the two dispatchers and the
+existing preview and drawing witnesses. Reviewed all of
+`crates/hyperdrc/src/app/raster.rs` and
+`crates/hyperdrc/src/app/raster_tests.rs`. The surrounding application
+review remains partial. Updated the source guide, image input scope in
+the design readiness plan and the migration for diagnostic consumers.
+
+Nine regressions failed on the base beside three passing controls.
+A separate probe reproduced the unsigned OS/2 row count error.
+All ten now pass unchanged. Both paths check source, warning sequence
+and dimensions. The fixtures include every shorter prefix of valid
+headers in five formats, mismatched suffixes, JPEG frame boundaries,
+duplicate TIFF dimensions, bitmap layouts, WebP extent and area limits,
+a halfway decimal, a tiny ratio and the full unsigned 32-bit product.
+The CLI manifest reports retained the same five images under discovered
+preview and explicit assembly roles. A PNG named as JPEG produced both a
+mismatch and a PNG summary. A frame after JPEG end produced no summary.
+
+The shared reader uses fixed buffers and seeks over gaps. A JPEG marker
+walk can still be linear in input size. It preserves exact pixel counts
+and the integer fraction alongside a display rounded to nearest with
+ties to even. A fraction replaces a display that would round to zero.
+Header evidence establishes neither complete payloads nor dimensional
+geometry. No geometry algorithm or public Rust signature changed.
+
+The default and docs.rs private builds each checked 13 rendered passages
+and 714 derived methods on 260 pages. All 15 raster library items have
+prose in both ordinary and hidden inventories. Library declaration
+gaps fell from 147 to 138 in `app.rs`. The application test build
+retains 139 gaps. Expanded tests have prose on 2,136 of 2,275
+registrations, including all 120 in the two application test sources.
+These counts measure presence separately from semantic review.
+
+Workspace formatting and all-feature HyperDRC library and test Clippy
+passed, along with 200 debug library tests, three integration tests,
+five doctests and 101 optimized tests including the original 91
+controls and the timed Gerber package smoke case. Full workflows
+remain waived.
+
+Local evidence branch `rustdoc-raster-evidence-20261217` at
+`18241c79519ed266c93e67aeeb81541054095254` retains `docs/evidence/2026-12-17-raster-evidence`
+(45 files, 522,146 bytes, digest `0c9cfa33b4ead68cf457f80694ce1a92e579bfd15ba9e9f5878df711e2d8cfe2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -142,7 +142,11 @@ The source tree follows a few explicit boundaries:
   Broken groups, unmatched components and numeric failures suppress bounds.
 - Binary CAD files get a presence warning. PDF, PostScript/EPS and HPGL
   counts are substring matches and can include comments or label text.
-  Raster dimensions come from headers. Automatic discovery excludes known
+  [Raster evidence](app/raster.rs) reports encoded pixel counts and the
+  exact width/height ratio for drawings and previews. A recognized header
+  that disagrees with the suffix gets a separate warning. The reader
+  skips pixel decoding and display transforms.
+- Automatic discovery excludes known
   drawing and raster suffixes from Gerber and IPC-D-356 keyword matching.
   A drawing role or review hint is still required for sidecar discovery.
 - Test and inspection handoff diagnostics include SVF/JTAG boundary-scan command

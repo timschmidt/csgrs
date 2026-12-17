@@ -5,6 +5,20 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC raster reports (2026-12-17)
+
+Regenerate drawing and preview reports. For a recognized header with
+a conflicting suffix, expect `drawing::raster-format-mismatch` or
+`manufacturing-handoff::review-image-format-mismatch` before the
+summary. The summary names the detected format. Missing, contradictory
+or zero dimensions can now yield `-unknown-dimensions`. Core BMP and
+simple WebP headers can now supply dimensions.
+
+Read `ratio=width/height` for the exact pixel ratio. The `aspect` display
+rounds to six decimal places with ties to even and uses the fraction
+when rounding would display zero. A header summary does not certify a
+complete image or a physical measurement.
+
 ## HyperDRC drawing evidence (2026-12-17)
 
 Regenerate package reports and check the input roles. During discovery,

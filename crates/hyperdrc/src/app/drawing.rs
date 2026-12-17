@@ -1,12 +1,12 @@
 //! File evidence for fabrication, assembly and routing drawings.
 //!
-//! These readers load entire files and emit warnings for human review.
+//! Raster files use header probes. Other text readers load entire files.
 //! The checks of drawing filenames and byte sizes run independently.
 
 mod dxf;
 mod svg;
 
-use super::{PackageInputs, image_dimension_evidence, image_header_dimensions, review_image_label};
+use super::{PackageInputs, raster};
 use crate::io;
 use crate::report::{Diagnostic, Severity};
 
@@ -58,11 +58,11 @@ fn drawing_artifact_kind_diagnostics(
                 diagnostics.extend(hpgl_drawing_diagnostics(&file.path, role_label, &source))
             }
             ext if io::is_review_image_extension(ext) => {
-                diagnostics.extend(raster_drawing_diagnostics(
+                diagnostics.extend(raster::diagnostics(
                     &file.path,
-                    role_label,
                     &source,
-                    &extension,
+                    ext,
+                    Some(role_label),
                 ))
             }
             "dwg" | "dxb" | "sat" | "sab" | "acis" => diagnostics.push(Diagnostic {
@@ -210,45 +210,6 @@ fn hpgl_drawing_diagnostics(
             severity: Severity::Warning,
             code: "drawing::hpgl-unreadable".to_string(),
             message: format!("{role_label} HPGL/plot sidecar could not be read: {error}"),
-        }],
-    }
-}
-
-/// Label by extension but probe the bytes for dimensions using the shared
-/// image readers. Distinguish an inaccessible file from an unknown size.
-fn raster_drawing_diagnostics(
-    path: &std::path::Path,
-    role_label: &str,
-    source: &str,
-    extension: &str,
-) -> Vec<Diagnostic> {
-    match std::fs::read(path) {
-        Ok(bytes) => match image_header_dimensions(&bytes) {
-            Some((width, height)) => vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::raster-summary".to_string(),
-                message: format!(
-                    "{role_label} {} parser evidence: {}; raster drawings are retained for visual review and not imported as dimensional geometry",
-                    review_image_label(extension),
-                    image_dimension_evidence(width, height)
-                ),
-            }],
-            None => vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::raster-unknown-dimensions".to_string(),
-                message: format!("{role_label} raster drawing dimensions could not be read"),
-            }],
-        },
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "drawing::raster-unreadable".to_string(),
-            message: format!("{role_label} raster drawing sidecar could not be read: {error}"),
         }],
     }
 }

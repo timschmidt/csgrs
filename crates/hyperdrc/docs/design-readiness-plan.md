@@ -1769,10 +1769,29 @@ well-maintained exporter.
 - Image inputs: PNG/TIFF renderings from Gerber, KiCad, or vendor viewers can be
   used for visual regression tests, ML-assisted review, or review overlays.
   Package images with render, preview, screenshot, viewer, visual, raster, or
-  image filenames are discovered as manufacturing handoff sidecars. PNG, JPEG,
-  TIFF, BMP, and WebP files get header-only width, height, pixel-count, and
-  aspect-ratio diagnostics both as visual handoff files and as drawing sidecars.
-  They should not be the source of truth for dimensional checks.
+  image filenames are discovered as manufacturing handoff sidecars.
+  The [same header reader](../src/app/raster.rs) serves drawings and
+  previews. It reports encoded width, height, pixel count and width/height
+  ratio before display transforms. Dimensional checks exclude these images.
+  The probes cover the following headers.
+  - [PNG](https://www.w3.org/TR/png-3/#11IHDR) requires the first IHDR
+    body. [JPEG](https://www.w3.org/Graphics/JPEG/itu-t81.pdf) requires
+    a complete first frame header before the first scan or end marker.
+    Deferred height remains unknown.
+  - [Classic TIFF](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf)
+    uses the first directory's unique inline SHORT or LONG dimensions
+    in either byte order. BigTIFF and later directories are outside the probe.
+  - BMP accepts the 12-byte [core header](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapcoreheader)
+    plus the 16 or 64-byte [OS/2 layouts](https://github.com/bitwiseworks/os2tk45/blob/master/h/pmbitmap.h)
+    and 40, 52, 56, 108 or 124-byte [Windows info layouts](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader).
+    Top-down storage still yields a positive row count.
+  - [WebP](https://www.rfc-editor.org/rfc/rfc9649.html) uses the first
+    VP8 key frame, VP8L header or VP8X canvas.
+
+  The reader buffers a fixed amount of data and seeks over gaps. JPEG
+  marker scanning can take time proportional to file length. A summary
+  establishes only the header fields. Checksums, payload completeness,
+  decodability and physical scale remain unchecked.
 - Pick-and-place variants and assembly drawings: many CMs require only refdes,
   X, Y, rotation, and side for centroid data. Generic centroid tables plus
   common KiCad `.pos`, Altium CSV, and JLCPCB CPL header/side-value schemas are
