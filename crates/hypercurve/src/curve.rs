@@ -5672,14 +5672,25 @@ pub(crate) fn solve_exact_fillet_corner(
     )
 }
 
+/// Source of a directed line used to locate a fillet center. The
+/// support can determine incidence but an authored parameter or a
+/// retained chord may still be required to recover the actual trim.
 #[derive(Clone, Copy)]
 enum FilletLinearSource2<'a> {
+    /// Cartesian segment or exact linear image of a quadratic.
     Native {
+        /// Directed segment supplying the unit tangent and normal.
         source: &'a LineSeg2,
+        /// Original parameterization when the line came from a quadratic.
         parameterization: Option<&'a QuadraticBezier2>,
+        /// Construction contacts shared with analytic parallels.
         parallel_tangent_contacts: &'a [crate::bezier::BezierParallelLineTangentContact2],
     },
-    AlgebraicChord(&'a crate::BezierAlgebraicChord2),
+    /// Preserve the original finite domain behind a support witness.
+    AlgebraicChord(
+        /// Selected endpoints, direction evidence and replay policy.
+        &'a crate::BezierAlgebraicChord2,
+    ),
 }
 
 #[cfg(test)]

@@ -308,6 +308,10 @@ impl FilletConstraintBinding2<'_> {
     }
 }
 
+/// Test one selected center on coincident supports. Preserve the known
+/// opposed tangents for semicircle reconstruction, then check the cuts
+/// against all supplied constraints. Excluded placements and degenerate
+/// candidates have distinct no-solution reasons.
 #[allow(clippy::too_many_arguments)]
 fn constrained_coincident_fillet_at_center(
     offsets: [&FilletOffsetCarrier2<'_, '_>; 2],
@@ -3941,6 +3945,9 @@ mod tests {
         }
     }
 
+    /// Coincident quarter circles with opposite traversal cannot share
+    /// a fillet center on the requested normal sheets. Exercise the
+    /// retained parallel independently of circular promotion.
     #[test]
     fn collapsed_parallel_fillet_requires_the_original_circle_normal() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

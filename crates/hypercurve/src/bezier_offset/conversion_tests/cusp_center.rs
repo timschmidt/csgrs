@@ -7,7 +7,7 @@ use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
 /// A scalar center can still depend on the construction of a qualified
 /// chord frame. Build the circle in a separate observation from its reuse.
-fn qualified_center_circle() -> BezierAlgebraicCuspSemicircle2 {
+pub(super) fn qualified_center_circle() -> BezierAlgebraicCuspSemicircle2 {
     let policy = CurveContext::APPROXIMATE_512;
     evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();

@@ -720,6 +720,9 @@ fn mixed_curve_path_fillet_accepts_every_non_arc_family_pair() {
     }
 }
 
+/// A unit fillet joins the horizontal line at (3,0) and the source
+/// semicircle at (4,1). Reversing the path swaps the two contacts and
+/// keeps the trimmed circle on the opposite side of the inserted arc.
 #[test]
 fn mixed_curve_path_fillet_preserves_arc_family_and_exact_tangency() {
     let source_arc = CircularArc2::try_from_center(p(5, 0), p(5, 2), p(5, 1), true).unwrap();
@@ -1421,6 +1424,10 @@ fn exact_arc_chamfer_solver_preserves_both_major_sweep_cuts() {
     }
 }
 
+/// For radius 1/2 the trimmed line–arc center is (1−√2,1/2). Between
+/// the two unit arcs the new center lies 3/2 from both old centers.
+/// Check reversal, the extra solutions admitted by extension and a
+/// clockwise radius-two solution across the original centers.
 #[test]
 fn exact_native_arc_fillet_solver_handles_every_native_pair_order() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1980,6 +1987,9 @@ fn retained_circular_corner_recognition_uses_the_shared_approximate_terminal() {
     }
 }
 
+/// A collapsed offset still permits one trim on the line–arc path.
+/// Distinguish degenerate contacts on one circle from disjoint center
+/// loci. Two major sweeps must retain both distinct isolated solutions.
 #[test]
 fn exact_native_arc_fillet_solver_classifies_collapsed_and_coincident_offsets() {
     let line_arc = CurvePath2::try_new(vec![
@@ -2065,6 +2075,9 @@ fn exact_native_arc_fillet_solver_classifies_collapsed_and_coincident_offsets() 
     }
 }
 
+/// Perturb unit radius by a zero whose sign cannot be certified here.
+/// Strict placement must report the blocked sign. The 512-bit policy
+/// admits one trim and must report that it consumed the terminal.
 #[test]
 fn exact_native_arc_fillet_uses_only_the_shared_approximate_terminal() {
     let path = CurvePath2::try_new(vec![
@@ -3946,6 +3959,10 @@ candidates.pop().unwrap()
         prop_assert_eq!(filleted.curves()[2].start().coordinates().expect("native endpoint").clone(), p(0, radius));
     }
 
+    /// Vary the source radius and positive rational design radius with
+    /// enough line length for trimming. Under strict predicates the sole
+    /// solution must preserve both contacts, the squared design radius,
+    /// and the source center and far endpoint.
     #[test]
     fn exact_line_arc_fillets_retain_rational_radius_across_source_scales(
         source_radius in 1_i32..16,

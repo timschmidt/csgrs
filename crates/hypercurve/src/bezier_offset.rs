@@ -2560,19 +2560,34 @@ pub(crate) fn high_degree_quadratic_selected_fiber_parameter_for_test(
     })
 }
 
+/// Replay data for a selected circle cut by a horizontal or vertical
+/// line. A contact supplies the branch sign of the square root. The
+/// weight and both parameter selections must accompany each numerator.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleAxisChordParameterMapSystem2 {
+    /// Polynomial of the support parameter, or one for an exact scalar.
     incidence: BivariatePolynomial,
+    /// Squared chord half-length times the square of the common weight.
     discriminant: BivariatePolynomial,
+    /// Radial projection distinguishing the two diameter endpoints.
     diameter_side: BezierAlgebraicCuspTwoTermExpression2,
+    /// Squared radius times the contact and frame weights for radial tests.
     radius_squared_denominator: BivariatePolynomial,
+    /// Product of the normalized circle and support point weights.
     common_denominator: BivariatePolynomial,
+    /// Center abscissa numerator at the common weight.
     center_x: BivariatePolynomial,
+    /// Center ordinate numerator at the common weight.
     center_y: BivariatePolynomial,
+    /// Contact abscissa numerator with its signed radical term.
     point_x: BezierAlgebraicCuspTwoTermExpression2,
+    /// Contact ordinate numerator with its signed radical term.
     point_y: BezierAlgebraicCuspTwoTermExpression2,
+    /// Selected parameter defining the circle frame on the first axis.
     cusp_parameter: BezierParameter2,
+    /// Selected line witness on the second axis, independent of the frame.
     support_parameter: BezierParameter2,
+    /// Oriented unit tangent selecting the order of the two roots.
     direction: BezierAlgebraicChordAxisDirection2,
 }
 
@@ -9247,6 +9262,9 @@ fn algebraic_point_oriented_line_side(
     )
 }
 
+/// Sign the radial residual for two selected rational images. Clear
+/// their common denominator and square it, so reversing either weight
+/// sign leaves the physical squared-distance comparison unchanged.
 fn algebraic_point_circle_residual_sign(
     center: &RationalBezierAlgebraicPointPredicate2<'_>,
     point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13141,132 +13159,168 @@ pub(crate) fn algebraic_point_distance_squared_at_most(
     }
 }
 
+/// Sign a single squared-distance enclosure for a supporting circle.
+/// Each coordinate difference must have a square enclosure. Missing
+/// either square leaves no residual on which to use a policy terminal.
+/// A complete enclosure permits strict separation or singleton equality
+/// first. Only the last permitted step may consume a qualified zero.
+fn circle_residual_from_bounds(
+    point: &Aabb2,
+    center: &Aabb2,
+    radius_squared: &RealInterval,
+    terminal: bool,
+    policy: &CurveContext,
+) -> Classification<RealSign> {
+    use crate::policy::decided_after_work;
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let square = |axis| {
+        real_interval_from_axis(point, axis)
+            .subtract(&real_interval_from_axis(center, axis))
+            .square()
+    };
+    let Some(residual) =
+        square(Axis2::X).and_then(|x| square(Axis2::Y).map(|y| x.add(&y).subtract(radius_squared)))
+    else {
+        return crate::policy::classification_after_work(Classification::Uncertain(
+            UncertaintyReason::Ordering,
+        ));
+    };
+    let zero = Real::zero();
+    if compare_reals(&residual.lower, &zero, &CurveContext::STRICT) == Some(Greater) {
+        return decided_after_work(RealSign::Positive);
+    }
+    if compare_reals(&residual.upper, &zero, &CurveContext::STRICT) == Some(Less) {
+        return decided_after_work(RealSign::Negative);
+    }
+    if compare_reals(&residual.lower, &zero, &CurveContext::STRICT) == Some(Equal)
+        && compare_reals(&residual.upper, &zero, &CurveContext::STRICT) == Some(Equal)
+    {
+        return decided_after_work(RealSign::Zero);
+    }
+    decided!(decided_after_work(()));
+    if terminal && policy.permits_approximate_512() {
+        policy.observe_approximate_512();
+        Classification::Decided(RealSign::Zero)
+    } else {
+        Classification::Uncertain(UncertaintyReason::Ordering)
+    }
+}
+
 /// Signs one retained affine point's squared-distance residual against a
 /// represented circle without flattening the point's selected field.
 ///
 /// A native selected expression is evaluated in its own field. More deeply
 /// retained points use short strict enclosures before shared-field radial
 /// replay, which can prove exact incidence. The complete refinement fallback
-/// permits only APPROXIMATE_512 to turn a terminal overlap into equality.
+/// permits only APPROXIMATE_512 to turn an unresolved residual into
+/// equality after both squares have been enclosed. Admission and work
+/// refusal apply even to constant points and early separations.
 pub(crate) fn retained_point_circle_incidence_sign(
     point: &CurvePoint2,
     center: &Point2,
     radius_squared: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    match point {
-        CurvePoint2(CurvePointData2::RationalImage(_)) => {
-            return common_point_circle_residual_sign(
-                point,
-                &center.clone().into(),
-                radius_squared,
-                policy,
-            );
-        }
-        CurvePoint2(CurvePointData2::Polynomial(point)) => {
-            return point.circle_residual_sign(center, radius_squared, policy);
-        }
-        CurvePoint2(CurvePointData2::Exact(point)) => {
-            return Ok(
-                real_sign(&(point.distance_squared(center) - radius_squared), policy).map_or(
-                    Classification::Uncertain(UncertaintyReason::RealSign),
-                    Classification::Decided,
-                ),
-            );
-        }
-        CurvePoint2(CurvePointData2::Algebraic(point)) => {
-            let point = decided!(point.predicate_evaluator(policy)?, Ok);
-            let (x, y, denominator) = point.coordinate_polynomials();
-            let dx = polynomial_subtract(x, &polynomial_scale(denominator, center.x()));
-            let dy = polynomial_subtract(y, &polynomial_scale(denominator, center.y()));
-            let residual = polynomial_subtract(
-                &polynomial_add(
-                    &polynomial_multiply(&dx, &dx),
-                    &polynomial_multiply(&dy, &dy),
-                ),
-                &polynomial_scale(
-                    &polynomial_multiply(denominator, denominator),
-                    radius_squared,
-                ),
-            );
-            return signed_coefficients_at_parameter(&residual, point.retained_parameter(), policy);
-        }
-        CurvePoint2(CurvePointData2::AnalyticParallel(point)) => {
-            return point.circle_residual_sign_to_exact(center, radius_squared, policy);
-        }
-        CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
-        | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-        | CurvePoint2(CurvePointData2::Similarity(_) | CurvePointData2::Endpoint(_)) => {}
-    }
-
-    let radius = RealInterval {
-        lower: radius_squared.clone(),
-        upper: radius_squared.clone(),
-    };
-    let exact = |value: &Real| RealInterval {
-        lower: value.clone(),
-        upper: value.clone(),
-    };
-    let mut terminal_refined = false;
-    for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-        // Independent boxes cannot generally prove exact incidence. Reuse
-        // selected-root and radical relations after the cheap separation
-        // checks, without consuming an approximate terminal in this optional
-        // path or projecting independent Cartesian coordinates.
-        if refinement_steps == 8
-            && let Classification::Decided(Some(sign)) = policy.strict_predicate_pass(|| {
-                recursive_projective_point_evidence_circle_residual_sign(
+    use crate::policy::{classify_result_with_work, optional_predicate, optional_specialization};
+    classify_result_with_work(|| {
+        match point {
+            CurvePoint2(CurvePointData2::RationalImage(_)) => {
+                return common_point_circle_residual_sign(
                     point,
-                    &CurvePoint2::from(center.clone()),
+                    &center.clone().into(),
                     radius_squared,
                     policy,
+                );
+            }
+            CurvePoint2(CurvePointData2::Polynomial(point)) => {
+                return point.circle_residual_sign(center, radius_squared, policy);
+            }
+            CurvePoint2(CurvePointData2::Exact(point)) => {
+                return Ok(
+                    real_sign(&(point.distance_squared(center) - radius_squared), policy).map_or(
+                        Classification::Uncertain(UncertaintyReason::RealSign),
+                        Classification::Decided,
+                    ),
+                );
+            }
+            CurvePoint2(CurvePointData2::Algebraic(point)) => {
+                let point = decided!(point.predicate_evaluator(policy)?, Ok);
+                let (x, y, denominator) = point.coordinate_polynomials();
+                let dx = polynomial_subtract(x, &polynomial_scale(denominator, center.x()));
+                let dy = polynomial_subtract(y, &polynomial_scale(denominator, center.y()));
+                let residual = polynomial_subtract(
+                    &polynomial_add(
+                        &polynomial_multiply(&dx, &dx),
+                        &polynomial_multiply(&dy, &dy),
+                    ),
+                    &polynomial_scale(
+                        &polynomial_multiply(denominator, denominator),
+                        radius_squared,
+                    ),
+                );
+                return signed_coefficients_at_parameter(
+                    &residual,
+                    point.retained_parameter(),
+                    policy,
+                );
+            }
+            CurvePoint2(CurvePointData2::AnalyticParallel(point)) => {
+                return point.circle_residual_sign_to_exact(center, radius_squared, policy);
+            }
+            CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
+            | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
+            | CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
+            | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
+            | CurvePoint2(CurvePointData2::Similarity(_) | CurvePointData2::Endpoint(_)) => {}
+        }
+
+        decided!(point.validate_image(policy)?, Ok);
+        let radius = RealInterval {
+            lower: radius_squared.clone(),
+            upper: radius_squared.clone(),
+        };
+        let center_bounds = Aabb2::from_point(center.clone());
+        for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
+            // Only a strict radial relation may terminate the optional
+            // shared-field pass before the full refinement schedule.
+            if refinement_steps == 8
+                && let Some(sign) = decided!(
+                    optional_specialization(policy.strict_predicate_pass(|| {
+                        recursive_projective_point_evidence_circle_residual_sign(
+                            point,
+                            &CurvePoint2::from(center.clone()),
+                            radius_squared,
+                            policy,
+                        )
+                    })?),
+                    Ok
                 )
-            })?
-        {
-            return Ok(Classification::Decided(sign));
+            {
+                return Ok(Classification::Decided(sign));
+            }
+            let Some(bounds) = decided!(
+                optional_predicate(algebraic_chord_endpoint_bounds_refined(
+                    point,
+                    refinement_steps,
+                    policy
+                )),
+                Ok
+            ) else {
+                continue;
+            };
+            let result = circle_residual_from_bounds(
+                &bounds,
+                &center_bounds,
+                &radius,
+                refinement_steps == 512,
+                policy,
+            );
+            if result.is_decided() || result.is_resource_failure() {
+                return Ok(result);
+            }
         }
-        let Classification::Decided(bounds) =
-            algebraic_chord_endpoint_bounds_refined(point, refinement_steps, policy)
-        else {
-            continue;
-        };
-        terminal_refined |= refinement_steps == 512;
-        let delta =
-            |axis, coordinate| real_interval_from_axis(&bounds, axis).subtract(&exact(coordinate));
-        let Some(residual) = delta(Axis2::X, center.x()).square().and_then(|x| {
-            delta(Axis2::Y, center.y())
-                .square()
-                .map(|y| x.add(&y).subtract(&radius))
-        }) else {
-            continue;
-        };
-        let zero = Real::zero();
-        if compare_reals(&residual.lower, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Greater)
-        {
-            return Ok(Classification::Decided(RealSign::Positive));
-        }
-        if compare_reals(&residual.upper, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Less)
-        {
-            return Ok(Classification::Decided(RealSign::Negative));
-        }
-        if compare_reals(&residual.lower, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Equal)
-            && compare_reals(&residual.upper, &zero, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal)
-        {
-            return Ok(Classification::Decided(RealSign::Zero));
-        }
-    }
-    if terminal_refined && policy.permits_approximate_512() {
-        policy.observe_approximate_512();
-        Ok(Classification::Decided(RealSign::Zero))
-    } else {
         Ok(Classification::Uncertain(UncertaintyReason::Ordering))
-    }
+    })
 }
 
 /// Signs one exact retained point projection relative to an algebraic query

@@ -2779,6 +2779,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             )
         {
             let strict_incidence = self.strict_point_incidence_sign(point, policy)?;
+            if strict_incidence.is_resource_failure() {
+                return Ok(strict_incidence);
+            }
             if strict_incidence == Classification::Decided(RealSign::Zero) {
                 // A zero discriminant gives the axis support exactly one
                 // circle contact. A retained chord endpoint is already
@@ -2851,7 +2854,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         clip_to_finite_chord: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleChordIntersections2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         chord.validate_policy(policy)?;
+        decided!(self.consume_frame_policy(policy)?, Ok);
+        decided!(chord.consume_policy(policy), Ok);
         let Some(direction) = chord.certified_axis_direction() else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
@@ -2864,6 +2870,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             for refinement_steps in [0, 2, 4, 8] {
                 let circle = match self.conservative_bounds_refined(refinement_steps, policy)? {
                     Classification::Decided(bounds) => bounds,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => continue,
                 };
                 let start = match algebraic_chord_endpoint_bounds_refined(
@@ -2872,6 +2881,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                     policy,
                 ) {
                     Classification::Decided(bounds) => bounds,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => continue,
                 };
                 let end = match algebraic_chord_endpoint_bounds_refined(
@@ -2880,6 +2892,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                     policy,
                 ) {
                     Classification::Decided(bounds) => bounds,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(_) => continue,
                 };
                 let (circle_min, circle_max, start_min, start_max, end_min, end_max) =
@@ -2957,8 +2972,13 @@ impl BezierAlgebraicCuspSemicircle2 {
             for (index, endpoint) in [(0, chord.start()), (1, chord.end())] {
                 if endpoint_projection_signs[index].is_none() {
                     endpoint_inside_circle[index] = matches!(
-                        self.strict_point_incidence_sign(endpoint, policy)?,
-                        Classification::Decided(RealSign::Negative)
+                        decided!(
+                            crate::policy::optional_predicate(
+                                self.strict_point_incidence_sign(endpoint, policy)?
+                            ),
+                            Ok
+                        ),
+                        Some(RealSign::Negative)
                     );
                 }
             }

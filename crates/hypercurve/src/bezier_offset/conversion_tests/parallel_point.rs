@@ -18,7 +18,7 @@ fn unit_point(policy: &CurveContext) -> BezierAnalyticParallelPoint2 {
 }
 
 /// Finish the qualifying operation before testing subsequent consumers.
-fn qualified_point() -> BezierAnalyticParallelPoint2 {
+pub(super) fn qualified_point() -> BezierAnalyticParallelPoint2 {
     let policy = CurveContext::APPROXIMATE_512;
     let point = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();

@@ -50822,6 +50822,142 @@ Local evidence branch `rustdoc-chord-winding-20261216` at
 `19177e5bb8c410903282ba0f93e4e6b62fb23c8c` retains `docs/evidence/2026-12-16-chord-winding`
 (67 files, 1,543,048 bytes, digest `fbec5bb3887bcfabe0df57204e7bc65cd011ccf5eca8d16edb83e8c8577e056d`).
 
+## Circle incidence and fillet center supports (17 December 2026)
+
+Hypercurve owns the sign of |P−C|²−r² on retained points and the use
+of that sign to clip a chord or admit a fillet center. P6, P8–P11,
+P14–P15, P17–P20 and P35–P37 apply. An isolated archive of
+`5bbe1f82356710f2a6c8b338fd7eb569a56f402f` failed 16 of 23 new tests.
+Four comparisons lost a qualification, two incomplete squares and
+one strict filter consumed an approximate equality, and other cases
+lost work refusals or published results after refusal. The seven
+controls include a complete qualified residual, an admitted normal
+with an exact radius and a tangent outside the finite segment.
+
+Reviewed `crates/hypercurve/src/bezier_offset/conversion_tests/circle_residual.rs`
+and `crates/hypercurve/src/curve_fillet_centers/offset_tests.rs` in full.
+The first has 17 tests and three helpers. The second has six tests.
+A 3–4–5 triangle fixes the exact radial signs. On the upper unit half,
+y=1 is tangent at (0,1), outside the segment x in [1,3]. A point with
+an unresolved x sign can have a coordinate box without a square
+enclosure. Retain the complete residual control separately. Neither a
+short refinement nor a strict filter may use the terminal equality.
+
+In `crates/hypercurve/src/bezier_offset.rs`, reviewed selected radial
+comparisons, the axis contact map and the shared squared enclosure.
+In `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`, reviewed
+whole-circle incidence, displaced points, refinement and the strict
+filter. The construction policy admits the original point and circle.
+The predicate policy controls new center and radius decisions in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`.
+The axis clipping path in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+consumes both inputs before using projected bounds. It stops on a
+resource failure, as does the optional recursive sign in
+`crates/hypercurve/src/bezier_offset/rational_form.rs`.
+
+Reviewed source and offset preparation through the center-locus
+variants, plus center membership in
+`crates/hypercurve/src/curve_fillet_centers.rs`. Check an exact chord
+substituted by a line again at each observation. A unit left offset of
+(t,t²) has derivative scale 1−2/(1+4t²)^(3/2), negative at zero and
+positive at one. A zero work budget during singularity analysis used
+to publish a prepared carrier. A fresh solve at fillet radius 1/4 must
+retain both distances 5/4 and 3/4. A circular offset collapsing to a
+point still requires its own contact selection. Traced linear sources
+in `crates/hypercurve/src/curve.rs`, coincident centers and collapsed
+contacts in `crates/hypercurve/src/curve_fillet.rs`.
+
+Reused test inputs from
+`crates/hypercurve/src/bezier_offset/conversion_tests/chord_contact_replay.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests/cusp_center.rs`,
+`crates/hypercurve/src/bezier_offset/conversion_tests/normal_replay.rs`
+and `crates/hypercurve/src/bezier_offset/conversion_tests/parallel_point.rs`.
+Reviewed the affected incidence tests in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` and the oblique
+fillet family. That fixture selects centers or contacts five ways in
+both directions, modes and policies on native and retained sources.
+It checks contact identity and empty symmetric differences after
+reconstruction and, for a center constraint, after a further offset.
+
+Private HTML and JSON builds passed with warnings denied in both modes.
+Compared 75 generated methods per configuration to their expansions,
+including the axis map and six fillet methods. Checked the compiler's
+field equality assertion separately. Closed 95 declaration and four
+existing test gaps with no additions. Hypercurve has 1,519/1,520
+remaining declaration gaps (default/all features), none public in
+these inventories, and 43 handwritten trait member gaps in each mode.
+Expanded library tests have prose on 1,535/2,567 and 1,600/2,632 cases.
+These inventories leave the repository-wide semantic audit open.
+
+Formatting, all-feature Hypercurve library and test Clippy, and 25
+Rustdoc tooling tests passed. Debug passed 528 cases per feature mode.
+Release passed 549 library tests, a separate overlapping group of 79
+Boolean and region tests and 120 integration cases. HyperBREP passed
+30 and HyperDRC three. A duplicate default invocation was stopped
+after its separate run had started. The two complete debug runs
+matched by test name.
+
+Rational overlap completed 250 iterations and four editing workloads
+completed ten each. Twelve fresh processes for four circle cases
+peaked at 16,444 KiB including the harness. For the oblique fillet family
+alone, alternating release runs used 323.73 and 324.78 user seconds
+on the parent and 323.07 and 317.47 on this revision. Peak process
+RSS reached 33,748 and 33,764 KiB respectively. These two samples
+per build on a shared host support no general performance claim.
+
+Also reviewed the historical records
+`crates/hypercurve/benchmarks/checkpoints/2026-08-04-native-arc-fillet-solver.json`
+and
+`crates/hypercurve/benchmarks/checkpoints/2026-08-07-derived-circle-incidence-identity.json`
+in full under P36–P37. The former describes a previous dispatch graph.
+Today `solve_exact_fillet_corner` uses the line solver for two line
+sources and `solve_carrier_fillet_corner` otherwise, after handling a
+zero radius. Corrected the peak heap interpretation only. Three peaks
+fell but automatic CurveRegion line/arc solving used 144.73 KiB versus
+142.97 KiB with supplied parameters. The regression in
+`scripts/test-hypercurve-checkpoints.py` checks all four pairs against
+their own controls, including the direction shown in the summary.
+Recomputed the historical derived-circle counters by subtracting the
+disabled process and dividing by 33. The identity uses the given
+source-circle relation before adding translation. These checks verify
+stored arithmetic only. Eleven current release tests exercised both
+named oblique regressions, major sweeps, native pair orders, contacts,
+collapsed offsets, reconstruction and reuse.
+
+Reviewed and documented the nine related integration tests and two
+helpers across three targets. In
+`crates/hypercurve/tests/hypercurve_curve.rs`, the line–arc center
+(1−√2,1/2) is at distance 3/2 from the source center (1,0).
+The randomized scale test retains the original center and checks
+the requested squared radius. In
+`crates/hypercurve/tests/hypercurve_curve_intersection.rs`, the
+restricted arc overlaps itself with orientation determined by the
+two reversals. Its original neighbors give isolated tangent contacts.
+The test in `crates/hypercurve/tests/hypercurve_curve_region_promotion.rs`
+reconstructs the rounded region and requires empty XOR with the
+independent contour. The oblique case uses a rotated translation
+(1/100,11/200) and bevel-offsets the intersection. Before and after
+expansions in both modes gave 2→7 of 49, 7→9 of 65 and 0→2 of
+108 documented tests respectively. These three files gained only prose.
+The remaining cases in those targets still need review.
+Both modes passed the nine tests. All three targets passed all-feature
+Clippy. Direct `cargo rustdoc --test` lacked the Hypercurve import.
+Using the integration compiler's dependency arguments, Rustdoc
+rendered all three private targets in both modes with warnings denied.
+Checked the two helper pages and the expanded test descriptions.
+The owner waived full workflow validation.
+
+Continue with the remaining 193 declaration gaps in the offset root,
+selected radial frames, oblique contact maps, closed endpoint ownership,
+parallel point parameter visits and the general circle inverse. Check
+how late refusals and qualification travel through center enumeration
+and final placement on retained fillet charts.
+
+Local evidence branch `rustdoc-circle-incidence-20261217` at
+`362b40d59e3c08f23a0b8e0001e063df325b4b91` retains `docs/evidence/2026-12-17-circle-incidence`
+(87 files, 1,550,620 bytes, digest `9ea3f2b0029632443f528228cf42f31977f481e963cf778d4db14133f1914d73`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

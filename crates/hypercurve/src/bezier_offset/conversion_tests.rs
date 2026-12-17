@@ -8318,6 +8318,9 @@ fn algebraic_chord_retains_independent_endpoint_fields_under_both_policies() {
     }
 }
 
+/// The transformed diagonal has squared distance two from (3,−2).
+/// Check both orientations and the same point through a chord endpoint.
+/// All three radial signs must remain certified.
 #[test]
 fn represented_circle_incidence_replays_retained_similarity_points() {
     let half = r!(1 / 2);
@@ -8393,6 +8396,9 @@ fn represented_circle_incidence_replays_retained_similarity_points() {
     }
 }
 
+/// The retained point has unit radius. A complete squared enclosure with
+/// an unresolved angle-addition identity admits only a qualified terminal.
+/// Neither a strict pass nor a later observation can inherit that decision.
 #[test]
 fn represented_circle_retained_point_incidence_observes_requested_policy() {
     let center = pt!(2, -3);
@@ -11644,6 +11650,9 @@ fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
     }
 }
 
+/// Keep the selected contact behind one shared pointer. Exercise finite
+/// axis clipping and compare each contact with a perpendicular support
+/// in both traversal directions.
 #[test]
 fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
     assert_eq!(
@@ -62045,3 +62054,6 @@ mod procedural_replay;
 
 /// Finite chord winding, traversal receipts and omitted origin contacts.
 mod winding_replay;
+
+/// Replay of the supporting-circle predicate across retained point families.
+mod circle_residual;

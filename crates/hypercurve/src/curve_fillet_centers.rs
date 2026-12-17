@@ -3,6 +3,8 @@
 use super::*;
 
 impl FilletLinearSource2<'_> {
+    /// Borrow the original Cartesian support, including a promoted linear
+    /// Bézier. A retained chord may only have a separate support witness.
     pub(super) const fn native_line(&self) -> Option<&LineSeg2> {
         match self {
             Self::Native { source, .. } => Some(source),
@@ -10,6 +12,7 @@ impl FilletLinearSource2<'_> {
         }
     }
 
+    /// Recover the finite selected chord when a line is standing in for it.
     pub(super) const fn algebraic_chord(&self) -> Option<&crate::BezierAlgebraicChord2> {
         match self {
             Self::Native { .. } => None,
@@ -17,6 +20,8 @@ impl FilletLinearSource2<'_> {
         }
     }
 
+    /// Borrow the contact records used to recover a tangency without
+    /// inverting the translated line or its original parallel again.
     pub(super) fn parallel_tangent_contacts(
         &self,
     ) -> &[crate::bezier::BezierParallelLineTangentContact2] {
@@ -30,14 +35,30 @@ impl FilletLinearSource2<'_> {
     }
 }
 
+/// A source of center loci obtained by changing a signed normal distance.
+/// Keep its finite chart, traversal and original parameter authority so
+/// a contact on the center locus can be checked on the incident curve.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum FilletParallelSource2<'a> {
-    Direct(ExactCornerBezier2<'a>),
-    Retained(&'a crate::BezierParallelFragment2),
-    Selected(&'a crate::bezier_split::BezierSelectedFiberFragment2),
+    /// Use an authored Bézier or native span with no prior offset.
+    Direct(
+        /// Span whose source chart runs from zero to one.
+        ExactCornerBezier2<'a>,
+    ),
+    /// Reuse a finite analytic parallel with its original range.
+    Retained(
+        /// Trimmed parallel carrying the traversal flag.
+        &'a crate::BezierParallelFragment2,
+    ),
+    /// Retain a fiber cut whose parameter need not be scalar.
+    Selected(
+        /// Selected branch and endpoint records.
+        &'a crate::bezier_split::BezierSelectedFiberFragment2,
+    ),
 }
 
 impl<'a> FilletParallelSource2<'a> {
+    /// Recover the source family and chart for trimming at a center contact.
     pub(super) fn corner_carrier(self) -> ExactCornerCarrier2<'a> {
         match self {
             Self::Direct(ExactCornerBezier2::Direct(source)) => ExactCornerCarrier2::Bezier(source),
@@ -49,6 +70,7 @@ impl<'a> FilletParallelSource2<'a> {
         }
     }
 
+    /// Whether traversal runs against increasing parameter in the stored range.
     pub(super) const fn is_reversed(self) -> bool {
         match self {
             Self::Direct(_) => false,
@@ -57,6 +79,8 @@ impl<'a> FilletParallelSource2<'a> {
         }
     }
 
+    /// Borrow a retained analytic parallel only when its original fragment
+    /// is available directly. Selected fibers use their own parameter chart.
     pub(super) const fn retained(&self) -> Option<&crate::BezierParallelFragment2> {
         match self {
             Self::Direct(_) => None,
@@ -65,6 +89,8 @@ impl<'a> FilletParallelSource2<'a> {
         }
     }
 
+    /// Use the unit interval for direct spans or the original analytic range.
+    /// Selected cuts need the more general curve parameter carrier.
     pub(super) fn parameter_range(&self) -> Option<BezierParameterRange2> {
         match self {
             Self::Direct(_) => Some(BezierParameterRange2::new_validated(
@@ -76,6 +102,8 @@ impl<'a> FilletParallelSource2<'a> {
         }
     }
 
+    /// Return the finite source limits in increasing chart order, including
+    /// selected endpoints that cannot be represented by Bézier parameters.
     pub(super) fn curve_parameter_range(&self) -> crate::CurveParameterRange2 {
         match self {
             Self::Direct(_) => crate::CurveParameterRange2::from_bezier_range(
@@ -120,6 +148,9 @@ impl<'a> FilletParallelSource2<'a> {
         ))
     }
 
+    /// Continue away from the corner on the incident side of the support.
+    /// Reverse the direction on reversed fragments. Report an invalid or
+    /// undecidable continuation with the original family.
     pub(super) fn incident_domain(
         &self,
         support: &BezierParallel2,
@@ -127,12 +158,7 @@ impl<'a> FilletParallelSource2<'a> {
         family: CurveFamily2,
         policy: &CurveContext,
     ) -> ExactCurveResult<crate::bezier_offset::BezierParallelIncidentDomain2> {
-        let source_reversed = match self {
-            Self::Direct(_) => false,
-            Self::Retained(source) => source.is_reversed(),
-            Self::Selected(source) => source.is_reversed(),
-        };
-        let extends_toward_higher_parameter = previous != source_reversed;
+        let extends_toward_higher_parameter = previous != self.is_reversed();
         let direction = if extends_toward_higher_parameter {
             crate::BezierParameterRayDirection2::Increasing
         } else {
@@ -157,6 +183,9 @@ impl<'a> FilletParallelSource2<'a> {
         }
     }
 
+    /// Locate a cut relative to the incident end in the source chart.
+    /// An internal partition may own its boundary even when an authored
+    /// trim would exclude the same endpoint. Extension still needs a domain test.
     pub(super) fn parameter_placement(
         &self,
         parameter: &CurveParameter2,
@@ -198,13 +227,8 @@ impl<'a> FilletParallelSource2<'a> {
             placement,
             parameter,
             || {
-                let reversed = match self {
-                    Self::Direct(_) => false,
-                    Self::Retained(source) => source.is_reversed(),
-                    Self::Selected(source) => source.is_reversed(),
-                };
                 let range = self.curve_parameter_range();
-                if previous != reversed {
+                if previous != self.is_reversed() {
                     range.end().clone()
                 } else {
                     range.start().clone()
@@ -215,6 +239,9 @@ impl<'a> FilletParallelSource2<'a> {
         )
     }
 
+    /// Admit trims and corner contacts immediately. An extension must also
+    /// lie on the certified incident continuation. Missing continuation
+    /// evidence blocks the query and an exterior parameter returns false.
     pub(super) fn parameter_is_admissible(
         &self,
         parameter: &CurveParameter2,
@@ -265,6 +292,9 @@ impl<'a> FilletParallelSource2<'a> {
         }
     }
 
+    /// Compare the original one-sided tangent with the center locus at this
+    /// parameter. Include source reversal. A vanishing scale leaves no
+    /// orientation witness and an unresolved sign blocks the comparison.
     pub(super) fn support_reverses_source_at(
         &self,
         support: &BezierParallel2,
@@ -316,6 +346,8 @@ impl<'a> FilletParallelSource2<'a> {
             .map(|(source, center)| (source != center) != reversed))
     }
 
+    /// Return the current signed distance from the base span, zero for a
+    /// direct curve. Reversal is accounted for when selecting an offset.
     pub(super) fn parallel_distance(&self) -> Real {
         match self {
             Self::Direct(_) => Real::zero(),
@@ -330,17 +362,29 @@ impl<'a> FilletParallelSource2<'a> {
 /// authored domain places that contact after transport to the source chart.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FilletContactDomain2 {
-    AuthoredCurve(CurveCornerMode2),
-    SourceChart(CurveCornerMode2),
+    /// Enforce the original trim boundaries.
+    AuthoredCurve(
+        /// Mode on the complete authored curve.
+        CurveCornerMode2,
+    ),
+    /// Allow a surviving internal boundary to own a trim.
+    SourceChart(
+        /// Mode to use before transport to the authored curve.
+        CurveCornerMode2,
+    ),
 }
 
 impl FilletContactDomain2 {
+    /// Read the requested trim or extension mode in either placement chart.
     pub(crate) const fn mode(self) -> CurveCornerMode2 {
         match self {
             Self::AuthoredCurve(mode) | Self::SourceChart(mode) => mode,
         }
     }
 
+    /// Keep an existing placement. Only an unplaced source-chart contact
+    /// may be restored as a trim by proving equality with the incident limit.
+    /// Evaluate the endpoint lazily and propagate a failed comparison.
     pub(super) fn with_boundary_contact(
         self,
         placement: Option<CornerPlacement2>,
@@ -366,27 +410,44 @@ impl FilletContactDomain2 {
     }
 }
 
+/// Source geometry prepared for one or more signed fillet offsets.
+/// A cheap support can enumerate centers while the original carrier
+/// still owns finite placement and parameter recovery.
 pub(super) enum PreparedFilletCarrier2<'a> {
+    /// Translate a represented support by its directed left unit normal.
     Line {
+        /// Original line, promoted line or selected chord for contact recovery.
         source: FilletLinearSource2<'a>,
         /// Only retained algebraic chords need an owned represented support;
         /// native line sources are already their own support.
         chord_support: Option<LineSeg2>,
+        /// Horizontal component of the directed unit tangent.
         unit_x: Real,
+        /// Vertical component of the directed unit tangent.
         unit_y: Real,
     },
+    /// Use concentric circles until the center locus collapses to a point.
     Arc {
+        /// Native arc or rational chart with its actual finite range.
         source: ExactCornerArc2,
+        /// Unsigned radius of the original support.
         radius: Real,
     },
+    /// Keep the selected circle frame through offset and contact recovery.
     AlgebraicCusp {
+        /// The incident half and its surviving boundary interval.
         source: &'a crate::BezierAlgebraicCuspSemicircleFragment2,
     },
+    /// A finite chord whose direction needs retained endpoint evidence.
     AlgebraicChord {
+        /// Oriented chord used to construct the signed parallel.
         source: &'a crate::BezierAlgebraicChord2,
     },
+    /// Vary the normal distance on the original parameterized span.
     Parallel {
+        /// Source chart and traversal used to admit a candidate contact.
         source: FilletParallelSource2<'a>,
+        /// Existing normal offset, at distance zero for a direct span.
         parallel: BezierParallel2,
         /// Possible traversal directions relative to the increasing source
         /// parameter. Each selected contact certifies its actual direction.
@@ -394,13 +455,40 @@ pub(super) enum PreparedFilletCarrier2<'a> {
     },
 }
 
+/// A straight support can replace a finite chord for center construction.
+/// Replay its direction receipt each time the source or its offset enters
+/// a new observation, including when the support has Cartesian endpoints.
+fn admit_fillet_chord(
+    source: &crate::BezierAlgebraicChord2,
+    family: CurveFamily2,
+    policy: &CurveContext,
+) -> ExactCurveResult<()> {
+    source
+        .validate_policy(policy)
+        .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?;
+    ExactCurveError::decided_for(
+        CurveOperation2::Fillet,
+        family,
+        source.consume_policy(policy),
+    )
+}
+
 impl<'a> PreparedFilletCarrier2<'a> {
+    /// Prepare a corner operand without selecting a center. Recover a
+    /// directed line from a chord only with support evidence and keep the
+    /// chord for finite tests. A polynomial carrier without a Bézier chart
+    /// is unsupported. Work refusal and unresolved normalizations block preparation.
     pub(super) fn new(
         carrier: ExactCornerCarrier2<'a>,
         family: CurveFamily2,
         domain: FilletContactDomain2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
+        ExactCurveError::decided_for(
+            CurveOperation2::Fillet,
+            family,
+            crate::policy::decided_after_work(()),
+        )?;
         match carrier {
             ExactCornerCarrier2::Polynomial(_) => Err(ExactCurveError::blocked(
                 CurveOperation2::Fillet,
@@ -466,12 +554,13 @@ impl<'a> PreparedFilletCarrier2<'a> {
                     CurveOperation2::Fillet,
                     family,
                 )?;
-                Ok(Self::parallel(
+                Self::parallel(
                     FilletParallelSource2::Direct(source),
                     parallel,
                     domain,
+                    family,
                     policy,
-                ))
+                )
             }
             ExactCornerCarrier2::NativeBezierSpan(fragment) => {
                 let source = ExactCornerBezier2::NativeSpan(fragment);
@@ -481,15 +570,17 @@ impl<'a> PreparedFilletCarrier2<'a> {
                     CurveOperation2::Fillet,
                     family,
                 )?;
-                Ok(Self::parallel(
+                Self::parallel(
                     FilletParallelSource2::Direct(source),
                     parallel,
                     domain,
+                    family,
                     policy,
-                ))
+                )
             }
             ExactCornerCarrier2::AlgebraicCusp(source) => Ok(Self::AlgebraicCusp { source }),
             ExactCornerCarrier2::AlgebraicChord(source) => {
+                admit_fillet_chord(source, family, policy)?;
                 let canonical_axis_support = if let Some(direction) =
                     source.certified_axis_direction()
                     && let Some(coordinate) = source
@@ -536,27 +627,35 @@ impl<'a> PreparedFilletCarrier2<'a> {
                     unit_y,
                 })
             }
-            ExactCornerCarrier2::AnalyticParallel(source) => Ok(Self::parallel(
+            ExactCornerCarrier2::AnalyticParallel(source) => Self::parallel(
                 FilletParallelSource2::Retained(source),
                 source.parallel().clone(),
                 domain,
+                family,
                 policy,
-            )),
-            ExactCornerCarrier2::SelectedFiber(source) => Ok(Self::parallel(
+            ),
+            ExactCornerCarrier2::SelectedFiber(source) => Self::parallel(
                 FilletParallelSource2::Selected(source),
                 source.parallel_carrier(),
                 domain,
+                family,
                 policy,
-            )),
+            ),
         }
     }
 
-    pub(super) fn parallel(
+    /// Schedule both normal directions unless a direct span, affine line or
+    /// bounded singularity analysis supplies a single sign. An extension can
+    /// cross further cusps. Every actual contact still checks its local side.
+    /// Ordinary uncertainty keeps both directions available. A refused
+    /// work or storage request stops the solve before publishing a carrier.
+    fn parallel(
         source: FilletParallelSource2<'a>,
         parallel: BezierParallel2,
         domain: FilletContactDomain2,
+        family: CurveFamily2,
         policy: &CurveContext,
-    ) -> Self {
+    ) -> ExactCurveResult<Self> {
         let mut directions = [Some(RealSign::Positive), Some(RealSign::Negative)];
         if parallel.distance() == &Real::zero() || parallel.has_exact_affine_line_parameterization()
         {
@@ -597,20 +696,30 @@ impl<'a> PreparedFilletCarrier2<'a> {
                     Ok(Classification::Decided(common))
                 },
             );
-            if let Ok(Classification::Decided(Some(sign))) = constant {
+            let evidence = constant.map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Fillet, family, cause)
+            })?;
+            if let Some(sign) = ExactCurveError::decided_for(
+                CurveOperation2::Fillet,
+                family,
+                crate::policy::optional_specialization(evidence),
+            )? {
                 directions = [Some(sign), None];
             }
         }
         if source.is_reversed() {
             directions = directions.map(|sign| sign.map(reverse_fillet_sign));
         }
-        Self::Parallel {
+        Ok(Self::Parallel {
             source,
             parallel,
             directions,
-        }
+        })
     }
 
+    /// For a parallel pair solve, constrain the derivative scale on the
+    /// retained side of the contact. Check which signed offset produced the
+    /// center support and reject a distance inconsistent with both choices.
     pub(super) fn component_normal_constraint(
         &self,
         offset: &FilletOffsetCarrier2<'_, '_>,
@@ -649,6 +758,9 @@ impl<'a> PreparedFilletCarrier2<'a> {
         )))
     }
 
+    /// Verify the original normal orientation at the retained parameter.
+    /// A zero scale blocks the contact and a wrong orientation rejects it.
+    /// Other carrier families do not have a parallel sheet to select.
     pub(super) fn accepts_offset_contact(
         &self,
         offset: &FilletOffsetCarrier2<'_, '_>,
@@ -692,6 +804,8 @@ impl<'a> PreparedFilletCarrier2<'a> {
         Ok(self.accepts_offset_direction(offset, sign, signed_distance))
     }
 
+    /// Match a known nonzero derivative sign to the signed distance that
+    /// built this center locus, accounting for reversed source traversal.
     pub(super) fn accepts_offset_direction(
         &self,
         offset: &FilletOffsetCarrier2<'_, '_>,
@@ -758,12 +872,21 @@ impl<'a> PreparedFilletCarrier2<'a> {
         Ok(self.accepts_offset_direction(offset, scale_sign, signed_distance))
     }
 
+    /// Construct candidate center loci at a signed left distance. A circle
+    /// can collapse to its center or pass through it with negative signed
+    /// radius. A parallel may supply two normal directions. Empty slots
+    /// denote unused alternatives. A blocked construction yields no candidates.
     pub(super) fn offsets<'b>(
         &'b self,
         signed_distance: &Real,
         family: CurveFamily2,
         policy: &CurveContext,
     ) -> ExactCurveResult<[Option<FilletOffsetCarrier2<'a, 'b>>; 2]> {
+        ExactCurveError::decided_for(
+            CurveOperation2::Fillet,
+            family,
+            crate::policy::decided_after_work(()),
+        )?;
         let offset = match self {
             Self::Line {
                 source,
@@ -771,6 +894,9 @@ impl<'a> PreparedFilletCarrier2<'a> {
                 unit_x,
                 unit_y,
             } => {
+                if let Some(chord) = source.algebraic_chord() {
+                    admit_fillet_chord(chord, family, policy)?;
+                }
                 let source_support = source
                     .native_line()
                     .or(chord_support.as_ref())
@@ -863,6 +989,7 @@ impl<'a> PreparedFilletCarrier2<'a> {
                 Ok(FilletOffsetCarrier2::AlgebraicCusp { source, support })
             }
             Self::AlgebraicChord { source } => {
+                admit_fillet_chord(source, family, policy)?;
                 let support = source
                     .parallel_left_retained(signed_distance.clone(), policy)
                     .map_err(|cause| {
@@ -899,34 +1026,60 @@ impl<'a> PreparedFilletCarrier2<'a> {
     }
 }
 
+/// A candidate locus of centers for one signed fillet radius. Each
+/// variant retains the incident source needed for contact reconstruction.
+/// Membership alone does not establish a valid trim or a unique fillet.
 pub(super) enum FilletOffsetCarrier2<'a, 'b> {
+    /// A translated straight support, possibly longer or shorter than the cut.
     Line {
+        /// Incident carrier that owns finite placement.
         source: FilletLinearSource2<'a>,
+        /// Translated witness for the infinite line.
         support: LineSeg2,
+        /// Horizontal component of the unit tangent before normal rotation.
         unit_x: &'b Real,
+        /// Vertical component of the unit tangent before normal rotation.
         unit_y: &'b Real,
+        /// Signed shift along the left normal.
         signed_distance: Real,
     },
+    /// Noncollapsed concentric continuation of a circular source.
     Arc {
+        /// Original finite sweep or selected rational chart.
         source: &'b ExactCornerArc2,
+        /// Positive radius used to recover a source contact by radial scaling.
         source_radius: &'b Real,
+        /// Nonzero center-locus radius with sign for past-center contacts.
         signed_radius: Real,
     },
+    /// A collapsed support fixes a center but still leaves contact selection open.
     Point {
+        /// Only possible center, with its retained construction evidence.
         point: CurvePoint2,
+        /// Prepared circle whose contact must be selected separately.
         source: &'b PreparedFilletCarrier2<'a>,
     },
+    /// One candidate normal sheet on the original span.
     Parallel {
+        /// Parameter authority for trim, reversal and extension.
         source: FilletParallelSource2<'a>,
+        /// Parallel at the combined signed distance for this sheet.
         support: BezierParallel2,
     },
+    /// A surviving selected semicircle and its incident source.
     AlgebraicCusp {
+        /// Original supporting circle, branch and interval.
         source: &'a crate::BezierAlgebraicCuspSemicircleFragment2,
+        /// Noncollapsed offset fragment used for center incidence.
         support: crate::BezierAlgebraicCuspSemicircleFragment2,
     },
+    /// A parallel built directly from retained line evidence.
     AlgebraicChord {
+        /// Oriented incident chord used to recover a trim or extension.
         source: &'a crate::BezierAlgebraicChord2,
+        /// Translated directed chord carrying the candidate center locus.
         support: crate::BezierAlgebraicChord2,
+        /// Normal shift from the original chord to its translated support.
         signed_distance: Real,
         /// Whether the support witness endpoints are the authored finite
         /// domain. A canonical line witness can name only the infinite
@@ -5189,6 +5342,11 @@ pub(super) fn fillet_offset_centers(
     Ok(centers)
 }
 
+/// Test a proposed center against its offset support. Native lines and
+/// arcs use the infinite line and whole circle. Parallel contacts retain
+/// their range and optional incident extension. Selected chords use finite
+/// membership and extended cusp arcs use the whole supporting circle.
+/// Carry the failing family through a work refusal or unresolved predicate.
 pub(super) fn point_on_fillet_offset(
     point: &CurvePoint2,
     support: &FilletOffsetCarrier2<'_, '_>,
@@ -5197,13 +5355,17 @@ pub(super) fn point_on_fillet_offset(
     family: CurveFamily2,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    let decided = |classification| match classification {
-        Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
+    ExactCurveError::decided_for(
+        CurveOperation2::Fillet,
+        family,
+        crate::policy::decided_after_work(()),
+    )?;
+    let decided = |classification| {
+        ExactCurveError::decided_for(
             CurveOperation2::Fillet,
             family,
-            reason,
-        )),
+            crate::policy::classification_after_work(classification),
+        )
     };
     match support {
         FilletOffsetCarrier2::Point { point: other, .. } => {
@@ -5213,37 +5375,32 @@ pub(super) fn point_on_fillet_offset(
             source,
             signed_radius,
             ..
-        } => match crate::bezier_offset::retained_point_circle_incidence_sign(
-            point,
-            source.support().center(),
-            &(signed_radius * signed_radius),
-            policy,
-        )
-        .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?
-        {
-            Classification::Decided(RealSign::Zero) => Ok(true),
-            Classification::Decided(RealSign::Positive | RealSign::Negative) => Ok(false),
-            Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-                CurveOperation2::Fillet,
-                family,
-                reason,
-            )),
-        },
-        FilletOffsetCarrier2::Line { support, .. } => {
+        } => decided(
+            crate::bezier_offset::retained_point_circle_incidence_sign(
+                point,
+                source.support().center(),
+                &(signed_radius * signed_radius),
+                policy,
+            )
+            .map_err(|cause| ExactCurveError::invalid(CurveOperation2::Fillet, family, cause))?
+            .map(|sign| sign == RealSign::Zero),
+        ),
+        FilletOffsetCarrier2::Line {
+            source, support, ..
+        } => {
+            if let Some(chord) = source.algebraic_chord() {
+                admit_fillet_chord(chord, family, policy)?;
+            }
             if let Some(point) = point.coordinates() {
                 let (dx, dy) = support.delta();
                 let from_start = point.delta_from(support.start());
-                return crate::classify::is_zero(
-                    &(&dx * &from_start.1 - &dy * &from_start.0),
-                    policy,
-                )
-                .ok_or_else(|| {
-                    ExactCurveError::blocked(
-                        CurveOperation2::Fillet,
-                        family,
-                        crate::UncertaintyReason::RealSign,
-                    )
-                });
+                return decided(
+                    crate::classify::is_zero(&(&dx * &from_start.1 - &dy * &from_start.0), policy)
+                        .map_or(
+                            Classification::Uncertain(crate::UncertaintyReason::RealSign),
+                            Classification::Decided,
+                        ),
+                );
             }
             let chord = match crate::BezierAlgebraicChord2::try_new(
                 CurvePoint2::from(support.start().clone()),
@@ -6336,3 +6493,8 @@ pub(super) fn line_unit_direction(
         .map_err(|cause| ExactCurveError::invalid(operation, family, CurveError::from(cause)))?;
     Ok((unit_x, unit_y, length))
 }
+
+/// Checks on the prepared center loci and their point predicates.
+#[cfg(test)]
+#[path = "curve_fillet_centers/offset_tests.rs"]
+mod offset_tests;

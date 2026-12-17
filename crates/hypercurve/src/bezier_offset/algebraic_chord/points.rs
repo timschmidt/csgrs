@@ -4785,10 +4785,14 @@ impl BezierAlgebraicChordParallelPoint2 {
     /// term by `2|d|r`. At a zero bound, equality would require `R` parallel
     /// to `N`, equivalently `R·D = 0` for the source chord direction `D`.
     /// Strict refinement rules that equality out without flattening fields.
+    /// For a displacement from the center, the length comparison and
+    /// center equality use the predicate policy. Construction evidence
+    /// still requires admission under the original caller's policy.
     pub(in crate::bezier_offset) fn concentric_circle_incidence_sign(
         &self,
         semicircle: &BezierAlgebraicCuspSemicircle2,
         policy: &CurveContext,
+        predicate_policy: &CurveContext,
     ) -> CurveResult<Option<Classification<RealSign>>> {
         if let Classification::Uncertain(reason) = self.consume_policy(policy) {
             return Ok(Some(Classification::Uncertain(reason)));
@@ -4809,11 +4813,17 @@ impl BezierAlgebraicChordParallelPoint2 {
                 }
             };
             if source_point.shares_storage(&center)
-                || source_point.same_point(&center, policy) == Classification::Decided(true)
+                || match source_point.same_point(&center, predicate_policy) {
+                    Classification::Decided(equal) => equal,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Some(Classification::Uncertain(reason)));
+                    }
+                    Classification::Uncertain(_) => false,
+                }
             {
                 let residual = &self.data.distance * &self.data.distance
                     - semicircle.radial_distance() * semicircle.radial_distance();
-                return Ok(Some(match real_sign(&residual, policy) {
+                return Ok(Some(match real_sign(&residual, predicate_policy) {
                     Some(sign) => Classification::Decided(sign),
                     None => Classification::Uncertain(UncertaintyReason::RealSign),
                 }));
@@ -4887,12 +4897,7 @@ impl BezierAlgebraicChordParallelPoint2 {
         let point = CurvePoint2::from(source.clone());
         let center = CurvePoint2::from(source_semicircle.center_point_image(policy)?);
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let (
-                Classification::Decided(point),
-                Classification::Decided(center),
-                Classification::Decided(chord_start),
-                Classification::Decided(chord_end),
-            ) = (
+            let bounds = (
                 algebraic_chord_endpoint_bounds_refined(&point, refinement_steps, policy),
                 algebraic_chord_endpoint_bounds_refined(&center, refinement_steps, policy),
                 algebraic_chord_endpoint_bounds_refined(
@@ -4905,7 +4910,20 @@ impl BezierAlgebraicChordParallelPoint2 {
                     refinement_steps,
                     policy,
                 ),
-            )
+            );
+            for bound in [&bounds.0, &bounds.1, &bounds.2, &bounds.3] {
+                if let Classification::Uncertain(reason) = bound
+                    && reason.is_resource_failure()
+                {
+                    return Ok(Some(Classification::Uncertain(*reason)));
+                }
+            }
+            let (
+                Classification::Decided(point),
+                Classification::Decided(center),
+                Classification::Decided(chord_start),
+                Classification::Decided(chord_end),
+            ) = bounds
             else {
                 continue;
             };

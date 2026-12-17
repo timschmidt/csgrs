@@ -1458,6 +1458,9 @@ fn expected_line_circle_chamfer(line_contact: Point2, circle_contact: Point2) ->
     .unwrap()
 }
 
+/// Construct the expected closed boundary independently of the solver.
+/// The radius-1/2 center lies above the line and left of the edited
+/// vertex, selecting the negative square root in its x coordinate.
 fn expected_line_circle_fillet() -> Contour2 {
     // The two circle centers are 3/2 apart. Their tangency lies 2/3
     // of the way from the original unit-circle center to the new center.
@@ -1480,6 +1483,9 @@ fn expected_line_circle_fillet() -> Contour2 {
     .unwrap()
 }
 
+/// Rebuild with even–odd fill, then check both the generated region and
+/// its reconstruction against the supplied locations and an independent
+/// region. Each comparison must certify an empty symmetric difference.
 fn assert_corner_region_survives_boundary_paths(
     region: &CurveRegion2,
     expected: CurveRegion2,
@@ -1589,6 +1595,9 @@ fn unified_region_native_chamfer_uses_arc_sweep_evidence() {
     }
 }
 
+/// Trim the line and clockwise unit arc with a single radius-1/2
+/// fillet under both policies. Check that the corner leaves the region
+/// and the exact rounded boundary survives reconstruction.
 #[test]
 fn unified_region_native_fillet_retains_certified_arc_contacts() {
     let curved = Contour2::try_new(vec![
@@ -3454,6 +3463,11 @@ fn translated_algebraic_round_regions_boolean_through_cusp_chord_contacts() {
     }
 }
 
+/// Rotate the rounded rectangle and its translation by the same 3–4–5
+/// rotation. Replay oblique contacts on both carriers, require four
+/// nonempty Boolean results and bevel-offset the intersection. With
+/// tracing, check that chord sides avoid the approximate terminal and
+/// the next offset reuses the selected circle–chord tangent.
 #[test]
 fn rotated_algebraic_round_regions_boolean_through_oblique_three_field_contacts() {
     let radius = q(1, 20);

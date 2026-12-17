@@ -3962,6 +3962,10 @@ fn equivalent_top_level_families_complete_independent_region_booleans() {
     }
 }
 
+/// Intersect two copies of a selected radius-1/4 fillet, then repeat on
+/// an interior restriction. Reversing exactly one copy must reverse the
+/// single overlap. Both endpoint correspondences must replay exactly
+/// without introducing isolated contacts.
 #[test]
 fn generated_fillet_arcs_intersect_themselves_after_restriction_and_reversal() {
     use hypercurve::CurveCornerMode2;
@@ -4070,6 +4074,10 @@ fn generated_fillet_arcs_intersect_themselves_after_restriction_and_reversal() {
     }
 }
 
+/// Each trimmed neighbor of a line–quadratic fillet must meet the arc
+/// once with zero tangent cross product and no overlap. Swap operands
+/// and reverse each traversal independently, then reconstruct the same
+/// contact from both reported parameters under both policies.
 #[test]
 fn generated_fillet_arcs_keep_tangent_contacts_with_their_trimmed_neighbors() {
     use hypercurve::CurveCornerMode2;

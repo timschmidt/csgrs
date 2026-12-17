@@ -1907,86 +1907,109 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// supporting circle. Construction identities and short exact enclosure
     /// checks precede replay in the least shared retained field, which can
     /// prove incidence even when independent Cartesian bounds cannot.
+    /// Both halves share the whole circle. This test does not establish
+    /// membership in a particular sweep. Consume the point and frame
+    /// before using a shared support and preserve resource failures.
     pub(crate) fn retained_point_incidence_sign(
         &self,
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = point {
-            let (map, _) = point.map_contact();
-            map.validate_policy(policy)?;
-            if self.shares_structural_supporting_circle(&map.data.semicircle) {
+        use crate::policy::{
+            classify_result_with_work, optional_predicate, optional_specialization,
+        };
+        classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(policy)?, Ok);
+            if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(contact)) = point {
+                contact.map_contact().0.validate_policy(policy)?;
+            }
+            decided!(point.validate_image(policy)?, Ok);
+            if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(contact)) = point
+                && self
+                    .shares_structural_supporting_circle(&contact.map_contact().0.data.semicircle)
+            {
                 return Ok(Classification::Decided(RealSign::Zero));
             }
-        }
-        if let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point)) = point {
-            match point.concentric_circle_incidence_sign(self, policy)? {
-                Classification::Decided(Some(sign)) => {
+            if let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(derived)) = point
+                && let Some(sign) = decided!(
+                    optional_specialization(
+                        derived.concentric_circle_incidence_sign(self, policy)?
+                    ),
+                    Ok
+                )
+            {
+                return Ok(Classification::Decided(sign));
+            }
+            if let CurvePoint2(CurvePointData2::AlgebraicChordParallel(parallel)) = point {
+                if let Some(sign) =
+                    parallel.concentric_circle_incidence_sign(self, policy, policy)?
+                {
+                    return Ok(sign);
+                }
+                // Replay displacement in its own field before materializing
+                // a coordinate frame.
+                if let Some(center) =
+                    decided!(optional_predicate(self.center_point_evidence(policy)?), Ok)
+                    && let Some(sign) = decided!(
+                        optional_specialization(
+                            recursive_projective_point_evidence_circle_residual_sign(
+                                point,
+                                &center,
+                                &(self.radial_distance() * self.radial_distance()),
+                                policy,
+                            )?
+                        ),
+                        Ok
+                    )
+                {
                     return Ok(Classification::Decided(sign));
                 }
-                Classification::Decided(None) => {}
-                Classification::Uncertain(_) => {}
+                if let Some(sign) = decided!(
+                    optional_predicate(
+                        self.represented_point_incidence_sign(point, policy, policy)?
+                    ),
+                    Ok
+                ) {
+                    return Ok(Classification::Decided(sign));
+                }
             }
-        }
-        if let CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) = point
-            && let Some(sign) = point.concentric_circle_incidence_sign(self, policy)?
-        {
-            return Ok(sign);
-        }
-        if matches!(
-            point,
-            CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-        ) {
-            // The chord/parallel point's own recursive field can replay the
-            // circle residual without materializing a coordinate frame.
-            if let Classification::Decided(center) = self.center_point_evidence(policy)?
-                && let Classification::Decided(Some(sign)) =
-                    recursive_projective_point_evidence_circle_residual_sign(
+            let refined =
+                self.retained_point_incidence_sign_by_refinement(point, policy, 4, false)?;
+            if refined.is_decided() || refined.is_resource_failure() {
+                return Ok(refined);
+            }
+            if let Some(center) =
+                decided!(optional_predicate(self.center_point_evidence(policy)?), Ok)
+                && let Some(sign) = decided!(
+                    optional_predicate(common_point_circle_residual_sign(
                         point,
                         &center,
                         &(self.radial_distance() * self.radial_distance()),
                         policy,
-                    )?
+                    )?),
+                    Ok
+                )
             {
                 return Ok(Classification::Decided(sign));
             }
-            match self.represented_point_incidence_sign(point, policy, policy)? {
-                decided @ Classification::Decided(_) => return Ok(decided),
-                Classification::Uncertain(_) => {}
+            if let Some(center) =
+                decided!(optional_predicate(self.center_point_evidence(policy)?), Ok)
+                && let Some(sign) = decided!(
+                    optional_specialization(
+                        recursive_projective_point_evidence_circle_residual_sign(
+                            point,
+                            &center,
+                            &(self.radial_distance() * self.radial_distance()),
+                            policy,
+                        )?
+                    ),
+                    Ok
+                )
+            {
+                return Ok(Classification::Decided(sign));
             }
-        }
-        let refined = self.retained_point_incidence_sign_by_refinement(point, policy, 4, false)?;
-        if matches!(refined, Classification::Decided(_)) {
-            return Ok(refined);
-        }
-        if let Classification::Decided(center) = self.center_point_evidence(policy)? {
-            match common_point_circle_residual_sign(
-                point,
-                &center,
-                &(self.radial_distance() * self.radial_distance()),
-                policy,
-            )? {
-                Classification::Decided(sign) => return Ok(Classification::Decided(sign)),
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    return Ok(Classification::Uncertain(
-                        UncertaintyReason::BudgetExhausted,
-                    ));
-                }
-                Classification::Uncertain(_) => {}
-            }
-        }
-        if let Classification::Decided(center) = self.center_point_evidence(policy)?
-            && let Classification::Decided(Some(sign)) =
-                recursive_projective_point_evidence_circle_residual_sign(
-                    point,
-                    &center,
-                    &(self.radial_distance() * self.radial_distance()),
-                    policy,
-                )?
-        {
-            return Ok(Classification::Decided(sign));
-        }
-        self.retained_point_incidence_sign_by_refinement(point, policy, 512, true)
+            self.retained_point_incidence_sign_by_refinement(point, policy, 512, true)
+        })
     }
 
     /// Inverts a certified point on this complete supporting circle. The
@@ -2334,6 +2357,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(incidence)
     }
 
+    /// Compare the retained point and center in separate coordinate boxes
+    /// up to the requested depth. Only a complete squared residual at 512
+    /// permits the caller's optional terminal. A short pass can certify
+    /// separation or singleton equality and otherwise leaves the sign open.
     pub(super) fn retained_point_incidence_sign_by_refinement(
         &self,
         point: &CurvePoint2,
@@ -2347,71 +2374,48 @@ impl BezierAlgebraicCuspSemicircle2 {
             lower: radius_squared.clone(),
             upper: radius_squared,
         };
-        let mut terminal_refined = false;
+        use crate::policy::optional_predicate;
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
             if refinement_steps > maximum_refinement_steps {
                 break;
             }
-            let (Classification::Decided(point), Classification::Decided(center)) = (
-                algebraic_chord_endpoint_bounds_refined(
-                    point,
-                    refinement_steps,
-                    construction_policy,
+            let (Some(point), Some(center)) = (
+                decided!(
+                    optional_predicate(algebraic_chord_endpoint_bounds_refined(
+                        point,
+                        refinement_steps,
+                        construction_policy
+                    )),
+                    Ok
                 ),
-                algebraic_chord_endpoint_bounds_refined(
-                    &center,
-                    refinement_steps,
-                    construction_policy,
+                decided!(
+                    optional_predicate(algebraic_chord_endpoint_bounds_refined(
+                        &center,
+                        refinement_steps,
+                        construction_policy
+                    )),
+                    Ok
                 ),
             ) else {
                 continue;
             };
-            terminal_refined |= refinement_steps == 512;
-            let delta = |axis| {
-                real_interval_from_axis(&point, axis)
-                    .subtract(&real_interval_from_axis(&center, axis))
-            };
-            let delta_x = delta(Axis2::X);
-            let delta_y = delta(Axis2::Y);
-            let Some(residual) = delta_x.square().and_then(|x| {
-                delta_y
-                    .square()
-                    .map(|y| x.add(&y).subtract(&radius_squared))
-            }) else {
-                continue;
-            };
-            let zero = Real::zero();
-            if compare_reals(&residual.lower, &zero, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Greater)
-            {
-                return Ok(Classification::Decided(RealSign::Positive));
-            }
-            if compare_reals(&residual.upper, &zero, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Less)
-            {
-                return Ok(Classification::Decided(RealSign::Negative));
-            }
-            if compare_reals(&residual.lower, &zero, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal)
-                && compare_reals(&residual.upper, &zero, &CurveContext::STRICT)
-                    == Some(std::cmp::Ordering::Equal)
-            {
-                return Ok(Classification::Decided(RealSign::Zero));
+            let result = circle_residual_from_bounds(
+                &point,
+                &center,
+                &radius_squared,
+                permit_terminal_approximation && refinement_steps == 512,
+                construction_policy,
+            );
+            if result.is_decided() || result.is_resource_failure() {
+                return Ok(result);
             }
         }
-        if permit_terminal_approximation
-            && terminal_refined
-            && construction_policy.permits_approximate_512()
-        {
-            construction_policy.observe_approximate_512();
-            Ok(Classification::Decided(RealSign::Zero))
-        } else {
-            Ok(Classification::Uncertain(UncertaintyReason::Ordering))
-        }
+        Ok(Classification::Uncertain(UncertaintyReason::Ordering))
     }
 
-    /// Returns only a reusable STRICT incidence sign for an optional
-    /// broad-phase certificate.
+    /// Try a strict radial comparison for clipping. The sign can depend
+    /// on previously qualified construction data, but this filter may
+    /// never turn an unresolved distance into a new tangency.
     ///
     /// `construction_policy` validates the point's carrier identity, while the
     /// exact radial residual is tried first, followed by bounded interval
@@ -2424,50 +2428,57 @@ impl BezierAlgebraicCuspSemicircle2 {
         point: &CurvePoint2,
         construction_policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if let CurvePoint2(CurvePointData2::AlgebraicChordParallel(parallel)) = point
-            && let Some(sign) =
-                parallel.concentric_circle_incidence_sign(self, construction_policy)?
-        {
-            return Ok(sign);
-        }
-        if matches!(
-            point,
-            CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-        ) {
-            let refined = self.retained_point_incidence_sign_by_refinement(
-                point,
-                construction_policy,
-                4,
-                false,
-            )?;
-            if matches!(refined, Classification::Decided(_)) {
-                return Ok(refined);
+        crate::policy::classify_result_with_work(|| {
+            decided!(self.consume_frame_policy(construction_policy)?, Ok);
+            decided!(point.validate_image(construction_policy)?, Ok);
+            if let CurvePoint2(CurvePointData2::AlgebraicChordParallel(parallel)) = point
+                && let Some(sign) = parallel.concentric_circle_incidence_sign(
+                    self,
+                    construction_policy,
+                    &construction_policy.strict_counterpart(),
+                )?
+            {
+                return Ok(sign);
             }
-            return self.represented_point_incidence_sign(
+            if matches!(
                 point,
-                construction_policy,
-                &construction_policy.strict_counterpart(),
-            );
-        }
-        let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(derived)) = point else {
-            return self.retained_point_incidence_sign_by_refinement(
-                point,
-                construction_policy,
-                4,
-                false,
-            );
-        };
-        derived.data.source.validate_policy(construction_policy)?;
-        if let Some(sign) = derived.equal_radius_pair_other_circle_incidence_sign(self)? {
-            return Ok(Classification::Decided(sign));
-        }
-        if let Some(sign) = derived
-            .unshifted_concentric_circle_incidence_residual(self)
-            .and_then(|residual| real_sign(&residual, &CurveContext::STRICT))
-        {
-            return Ok(Classification::Decided(sign));
-        }
-        self.retained_point_incidence_sign_by_refinement(point, construction_policy, 4, false)
+                CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
+            ) {
+                let refined = self.retained_point_incidence_sign_by_refinement(
+                    point,
+                    construction_policy,
+                    4,
+                    false,
+                )?;
+                if refined.is_decided() || refined.is_resource_failure() {
+                    return Ok(refined);
+                }
+                return self.represented_point_incidence_sign(
+                    point,
+                    construction_policy,
+                    &construction_policy.strict_counterpart(),
+                );
+            }
+            let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(derived)) = point else {
+                return self.retained_point_incidence_sign_by_refinement(
+                    point,
+                    construction_policy,
+                    4,
+                    false,
+                );
+            };
+            derived.data.source.validate_policy(construction_policy)?;
+            if let Some(sign) = derived.equal_radius_pair_other_circle_incidence_sign(self)? {
+                return Ok(Classification::Decided(sign));
+            }
+            if let Some(sign) = derived
+                .unshifted_concentric_circle_incidence_residual(self)
+                .and_then(|residual| real_sign(&residual, &CurveContext::STRICT))
+            {
+                return Ok(Classification::Decided(sign));
+            }
+            self.retained_point_incidence_sign_by_refinement(point, construction_policy, 4, false)
+        })
     }
 
     /// Proves that the complete supporting circle misses an exact outer box.

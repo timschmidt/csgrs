@@ -575,19 +575,18 @@ pub(super) fn common_point_circle_residual_sign(
 ) -> CurveResult<Classification<RealSign>> {
     // A native circle contact already retains a compact common field. Use
     // that authority before constructing general query-pair coordinates.
-    match recursive_projective_point_evidence_circle_residual_sign(
-        point,
-        center,
-        radius_squared,
-        policy,
-    )? {
-        Classification::Decided(Some(sign)) => return Ok(Classification::Decided(sign)),
-        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
-        Classification::Decided(None) | Classification::Uncertain(_) => {}
+    if let Some(sign) = decided!(
+        crate::policy::optional_specialization(
+            recursive_projective_point_evidence_circle_residual_sign(
+                point,
+                center,
+                radius_squared,
+                policy
+            )?
+        ),
+        Ok
+    ) {
+        return Ok(Classification::Decided(sign));
     }
     let [dx, dy] = decided!(common_point_displacement(point, center, policy)?, Ok);
     for form in [&dx, &dy] {

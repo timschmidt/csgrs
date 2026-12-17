@@ -9,7 +9,7 @@ use std::cmp::Ordering::{Equal, Greater, Less};
 /// The chord through C=(1,2) has direction (1,1). Its unit left normal
 /// is (-t,t) with t the positive root of 2t²=1. Retain the interior cut
 /// P=C+(-t,t) in that same field on the upper unit half.
-fn normal_cut(
+pub(super) fn normal_cut(
     qualified: bool,
 ) -> (
     Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
@@ -397,7 +397,7 @@ fn concentric_radius_replays_displacement() {
     .into_unverified();
     assert_eq!(
         qualified_replay(|| Ok(displacement
-            .concentric_circle_incidence_sign(data.semicircle_carrier(), &policy)?
+            .concentric_circle_incidence_sign(data.semicircle_carrier(), &policy, &policy)?
             .unwrap())),
         RealSign::Zero
     );

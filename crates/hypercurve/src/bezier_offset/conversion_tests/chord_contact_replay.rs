@@ -8,7 +8,7 @@ use std::cmp::Ordering::{Equal, Greater, Less};
 
 /// Select the upper intersection (0,1) in a separate observation. The
 /// arithmetic of a later query alone cannot reproduce this dependency.
-fn qualified_vertical_contact() -> BezierAlgebraicCuspChordPoint2 {
+pub(super) fn qualified_vertical_contact() -> BezierAlgebraicCuspChordPoint2 {
     let policy = CurveContext::APPROXIMATE_512;
     let point = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();

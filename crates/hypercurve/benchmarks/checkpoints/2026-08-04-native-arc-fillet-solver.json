@@ -299,7 +299,7 @@
       "candidate_temporary_change_percent": -67.428022,
       "candidate_peak_change_percent": -7.655807
     },
-    "interpretation": "exact automatic center solving can increase short-lived canonical-Real traffic, especially for CurvePath arc/arc, but live heap remains bounded and below the corresponding parameter lane; certified-point materialization sharply reduces CurveRegion traffic"
+    "interpretation": "Automatic center solving increased temporary allocations most for CurvePath arc/arc. Peak heap changes relative to supplied parameters were CurvePath line/arc -5.16%, CurvePath arc/arc -15.03%, CurveRegion line/arc +1.23% and CurveRegion arc/arc -2.94%. Certified-point materialization reduced CurveRegion arc/arc allocation calls by 41.85% relative to the earlier automatic solver."
   },
   "representative_linked_size": {
     "benchmark": "curve_region_boolean_batch",
