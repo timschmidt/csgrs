@@ -140,9 +140,14 @@ def check_reviewed_sources(report):
 
 
 def check_registered_tests(expanded):
-    """Check test functions omitted by Rustdoc using the compiler's libtest inventory."""
+    """Require documentation for every registration in the supplied expansion.
+
+    Also require the known source files below to contribute tests so an
+    incomplete expansion cannot silently pass for those modules.
+    """
     sources = {
         "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs", "bezier_region/tests.rs",
+        "bezier_offset/conversion_tests.rs",
         "bezier_offset/conversion_tests/chord_contact_replay.rs",
         "curve_corner_cuts.rs", "curve_fillet.rs",
         "curve_region_boolean/certified_successor_tests.rs",
@@ -154,8 +159,8 @@ def check_registered_tests(expanded):
         path = Path(source).as_posix().rsplit("crates/hypercurve/src/", 1)[-1]
         if path in sources:
             seen.add(path)
-            if not documented:
-                errors.append(f"{source}:{line}: missing test documentation for {name}")
+        if not documented:
+            errors.append(f"{source}:{line}: missing test documentation for {name}")
     errors.extend(f"missing test source {path}" for path in sorted(sources - seen))
     if errors:
         raise SystemExit("\n".join(errors))

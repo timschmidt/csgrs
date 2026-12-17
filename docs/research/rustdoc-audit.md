@@ -52674,6 +52674,42 @@ Local evidence branch `rustdoc-hypercurve-exports-20261217` at
 `255e4d21cef6ceb4af33f87e36170de4d3c72d11` retains `docs/evidence/2026-12-17-hypercurve-exports`
 (33 files, 410,138 bytes, digest `152ef3e126e61208a293b83ee41102fdf66e965fadc8cbee4aace5f647a09edf`).
 
+## Hypercurve test registrations (17 December 2026)
+
+Base `d3c14f783869c4533c15fc4cf36d9fbc1940477b`. For P15 and P17–P20, read the assertions of the remaining
+239 undocumented registrations in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Documented
+the selected roots, retained evidence, domain limits and outcomes
+actually checked, including fallback, reversal, replay and follow-on
+operations. All original lines remain in order. Only Rustdoc was added
+to the fixture source.
+
+`scripts/test-hypercurve-rustdoc.py` checks every registered test in the
+supplied compiler expansion and still requires the known test sources.
+The former check passed both earlier expansions and an omission outside
+its list in each new expansion. The revised check reported all 239
+omissions and the deliberately removed capsule test description in
+both configurations. Registration names and source paths matched
+before and after.
+
+Documented 2,817 of 2,817 default and 2,883 of 2,883 all-feature
+Hypercurve library test functions on this host. Separate private JSON
+inventories still show 1,636 and 1,673 derived members without direct
+prose plus 43 and 48 additional test-only derived members. These counts
+do not establish complete semantic, target or generated API review.
+
+Passed 16 default controls and 10 doctests per configuration. The first
+optimized all-feature run passed 238 tests and skipped the long analytic
+Boolean case. Repeated the complete selection with ignored tests enabled
+and verified all 239 names passed. Formatting, Hypercurve all-feature
+library and test Clippy with warnings denied, private HTML and JSON,
+test expansions and focused script checks passed. Full workflows remain
+waived. No whole-file or performance claim.
+
+Local evidence branch `rustdoc-hypercurve-registrations-20261217` at
+`d76a4c352e8bd5752247b1c75d1e5fb4fe62fa5e` retains `docs/evidence/2026-12-17-hypercurve-registrations`
+(27 files, 472,552 bytes, digest `7628a4a6ee03bdc86d854c002cacbcd335137c703f90c0744aa0ca26fbf3065a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52910,8 +52946,8 @@ point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
 Keep comparing private test and library inventories with matching features.
-The separate libtest inventory still needs 239 conversion test descriptions in
-`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Exercise
+Reconcile the derived trait members with their owners and rendered
+documentation, including members generated only under test. Exercise
 denial during retained-circle parameter recovery, crossing derivative
 evaluation and contact ordering after earlier successful roots.
 Check growth in the rational factor search and the dense moment

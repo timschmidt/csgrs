@@ -10167,6 +10167,8 @@ fn cardinal_algebraic_parallel_projects_source_coordinates_exactly() {
     }
 }
 
+/// Intersect procedural offsets at `(1,1)` and check crossing signs and overlap
+/// orientation. Two rebuilt chords sharing an endpoint must remain distinct supports.
 #[test]
 fn retained_offset_chord_pair_intersects_the_physical_supports() {
     let chord = |start: Point2, end: Point2, policy: &CurveContext| {
@@ -10567,6 +10569,8 @@ fn noninjective_collinear_chord_overlap_partitions_every_monotone_branch() {
     }
 }
 
+/// Keep the third contact over the chord’s recursive coefficient field. Reject the
+/// in-range conjugate produced by eliminating the independent endpoint fields.
 #[test]
 fn independent_field_chord_retains_a_third_contact_in_its_recursive_field() {
     let half = r!(1 / 2);
@@ -13688,6 +13692,8 @@ fn pair_radial_incident_circle_retains_its_component() {
     }
 }
 
+/// Replay a selected circular component with the rational cache enabled and disabled.
+/// Require overlap without isolated contacts in both traversal directions.
 #[test]
 fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -16756,6 +16762,8 @@ fn mapped_point_inversion_maps_zero_image_parameter_components_directly() {
     }
 }
 
+/// Invert a transverse cut from its incident point on the rational and analytic
+/// overlap carriers. Require a nonzero tangent cross on each contact.
 #[test]
 fn transverse_mapped_cut_inverts_by_point_on_all_overlap_carriers() {
     let four_fifths = r!(4 / 5);
@@ -16879,6 +16887,8 @@ fn transverse_mapped_cut_inverts_by_point_on_all_overlap_carriers() {
     }
 }
 
+/// Transport a transverse contact with an algebraic target parameter through
+/// similarities. Recover the corresponding angular cut from the mapped point.
 #[test]
 fn similarity_transported_transverse_mapped_cut_inverts_by_point() {
     let half = r!(1 / 2);
@@ -16992,6 +17002,8 @@ fn similarity_transported_transverse_mapped_cut_inverts_by_point() {
     }
 }
 
+/// Recover an overlap parameter from a transverse selected-fiber contact. Check that
+/// its derived point shares the retained parameter even without a cached point.
 #[test]
 fn selected_fiber_transverse_mapped_cut_inverts_by_point() {
     let half = r!(1 / 2);
@@ -17221,6 +17233,8 @@ fn selected_fiber_transverse_mapped_cut_inverts_by_point() {
     }
 }
 
+/// At `t=1/2` the tangent `(4,3)` puts the unit left parallel at `(−3/10,3/5)`. Check
+/// inversion on the selected quarter using that transverse point.
 #[test]
 fn selected_fiber_analytic_transverse_cut_inverts_by_point() {
     let half = r!(1 / 2);
@@ -17443,6 +17457,9 @@ fn nonrepresented_center_analytic_quarter_source(center_x: &Real) -> RationalBez
     )
 }
 
+/// Require an oriented shared span between independent encodings of a circle without a
+/// represented center. Disable the cached rational shortcut and exclude isolated
+/// contacts.
 #[test]
 fn independently_encoded_nonrepresented_analytic_circle_publishes_overlap() {
     let third = r!(1 / 3);
@@ -17562,6 +17579,8 @@ fn independently_encoded_nonrepresented_analytic_circle_publishes_overlap() {
     }
 }
 
+/// Find an interior contact on a noncircular analytic parallel with an independently
+/// encoded circle. Require an isolated crossing without rational conversion.
 #[test]
 fn independently_encoded_nonrepresented_noncircular_analytic_contact_completes() {
     let third = r!(1 / 3);
@@ -18227,6 +18246,8 @@ fn independent_two_radical_zero_rejects_squared_conjugate() {
     );
 }
 
+/// Offset a semicircle bounded by two mapped analytic cuts. Scale one source by `1+t`
+/// to require the two-radical complement proof while keeping the same image.
 #[test]
 fn algebraic_cusp_semicircle_reoffsets_two_analytic_parallel_mapped_cuts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -18483,6 +18504,8 @@ fn algebraic_cusp_semicircle_reoffsets_two_analytic_parallel_mapped_cuts() {
     }
 }
 
+/// Reverse the semicircle at a parallel endpoint contact. Check the endpoint label and
+/// oriented tangent cross together.
 #[test]
 fn algebraic_cusp_semicircle_parallel_endpoint_respects_reversal() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -18975,6 +18998,8 @@ fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
     }
 }
 
+/// Offset a lens assembled from mapped circle-pair contacts. Verify shared vertex
+/// identity and the tangent cross signs at the incident cuts.
 #[test]
 fn algebraic_cusp_semicircle_reoffsets_pair_mapped_lens() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -19241,6 +19266,8 @@ fn algebraic_cusp_semicircle_reoffsets_pair_mapped_lens() {
     }
 }
 
+/// Carry nested chord-derived cuts across a same-direction overlap. Check source
+/// parameter order and preserve the mapped cap through another offset.
 #[test]
 fn algebraic_cusp_semicircle_reoffsets_nested_chord_mapped_cap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -19707,6 +19734,8 @@ assert!(unexpected_contacts.is_empty(), "unexpected contacts");
     }
 }
 
+/// Prove the common oblique direction `(4/5,−3/5)` from independent endpoint fields.
+/// Keep the chord and selected arc usable for another cap offset.
 #[test]
 fn algebraic_cusp_semicircle_reoffsets_independent_field_oblique_chord_cap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -20105,6 +20134,8 @@ fn algebraic_cusp_semicircle_reoffsets_independent_field_oblique_chord_cap() {
     }
 }
 
+/// Check exact start-to-end tangency on branch zero. Distinguish the disjoint and
+/// coincident supporting-circle cases.
 #[test]
 fn algebraic_cusp_semicircle_pair_handles_tangent_disjoint_and_coincident_supports() {
     let transform = |translation_x, reflect_y| {
@@ -21008,6 +21039,8 @@ fn algebraic_cusp_semicircle_pair_maps_full_partial_and_endpoint_only_overlap() 
     }
 }
 
+/// Transport a correlated partition cut through a filled-region offset. Preserve
+/// endpoint tangency evidence on its owning piece.
 #[test]
 fn curve_region_offset_transports_an_internal_correlated_circle_partition() {
     let quarter_turn_to_origin = Similarity2::try_from_real_affine(
@@ -21329,6 +21362,9 @@ fn curve_region_offset_transports_an_internal_correlated_circle_partition() {
     }
 }
 
+/// Compare strict and qualified coalescing of a selected circle partition. Keep the
+/// exact rational identity separate from the case that consumes the approximate
+/// terminal.
 #[test]
 fn selected_circle_partition_coalescing_obeys_terminal_policy() {
     let half = r!(1 / 2);
@@ -22682,6 +22718,8 @@ fn selected_circle_forward_winding_preserves_work_refusal() {
     }
 }
 
+/// Count signed forward ray crossings using half-open ownership at semicircle
+/// endpoints. A ray starting on the boundary must report boundary uncertainty.
 #[test]
 fn algebraic_cusp_semicircle_forward_ray_obeys_half_open_winding() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -22728,6 +22766,8 @@ fn algebraic_cusp_semicircle_forward_ray_obeys_half_open_winding() {
     }
 }
 
+/// Bound a circle of radius `1/4` centered on the source parallel at `t=±√2`. Use the
+/// known source speed three to check both coordinate extents.
 #[test]
 fn selected_circle_bounds_cover_exterior_parallel_centers() {
     let half = r!(1 / 2);
@@ -22803,6 +22843,8 @@ fn selected_circle_bounds_cover_exterior_parallel_centers() {
     }
 }
 
+/// Check that exact point images on a selected semicircle lie within both coordinate
+/// intervals of its conservative box.
 #[test]
 fn algebraic_cusp_semicircle_conservative_bounds_contain_exact_images() {
     let quarter = r!(1 / 4);
@@ -22846,6 +22888,9 @@ fn algebraic_cusp_semicircle_conservative_bounds_contain_exact_images() {
     }
 }
 
+/// Evaluate the rational circle system at a shared source parameter. Require the
+/// incidence and half-plane boundary equations to vanish and verify the tangent
+/// relation.
 #[test]
 fn algebraic_cusp_circle_rational_system_replays_shared_source_endpoint() {
     let half = r!(1 / 2);
@@ -23204,6 +23249,8 @@ fn circle_parallel_overlap_retains_selected_boundaries_and_policy() {
     }
 }
 
+/// Clip a rational circle component with mixed isolated and shared contacts. Count
+/// both kinds under independent source and range reversal.
 #[test]
 fn rational_circle_component_adapter_preserves_mixed_evidence_when_clipped() {
     let target = rational_circle_with_isolated_visit();
@@ -23287,6 +23334,8 @@ fn rational_circle_component_adapter_preserves_mixed_evidence_when_clipped() {
     }
 }
 
+/// Clip three angular cells inside the same semicircle. Shared stationary endpoints
+/// must stay in their cells without extra point contacts.
 #[test]
 fn rational_circle_component_clipping_keeps_shared_boundaries_in_their_cells() {
     let quarter_turn = Similarity2::try_from_real_affine(
@@ -23342,6 +23391,8 @@ fn rational_circle_component_clipping_keeps_shared_boundaries_in_their_cells() {
     }
 }
 
+/// Trim an overlap to a contact and replay its point. Retain shared interior parameter
+/// evidence when scalar conversion declines.
 #[test]
 fn clipped_circle_contact_reuses_its_interior_parameter_authority() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -23419,6 +23470,8 @@ fn clipped_circle_contact_reuses_its_interior_parameter_authority() {
     }
 }
 
+/// Map `3/4` across a quarter-turn to `1/3` or the reversed `2/3`. Check the inverse
+/// and shared cut identity on reconstruction.
 #[test]
 fn reconstructed_circle_overlap_reuses_parameter_identity_and_inverse() {
     let quarter_turn = Similarity2::try_from_real_affine(
@@ -23740,6 +23793,8 @@ fn selected_circle_endpoint_image_replay_tracks_qualification() {
     ));
 }
 
+/// Exchange the traversal labels of the two endpoints while keeping inclusion flags
+/// attached to the ascending parameter interval.
 #[test]
 fn selected_circle_parameter_location_preserves_ascending_range_inclusions_when_reversed() {
     use BezierAlgebraicCuspSemicircleIncidentLocation2::{End, Interior, Start};
@@ -23917,6 +23972,8 @@ fn synthetic_reducible_cusp_semicircle(
     }
 }
 
+/// Classify interior, exterior and boundary points of a region bounded by an algebraic
+/// cusp semicircle. Keep the selected boundary representation.
 #[test]
 fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -24090,6 +24147,8 @@ fn curve_region_retains_and_classifies_an_algebraic_cusp_semicircle() {
     }
 }
 
+/// Clip partially coincident cusp arcs to their shared parameter range. Verify both
+/// ends and retain the algebraic intersection in the Boolean result.
 #[test]
 fn curve_region_boolean_clips_correlated_partial_cusp_overlaps() {
     let quarter_turn_to_origin = Similarity2::try_from_real_affine(
@@ -24199,6 +24258,8 @@ fn curve_region_boolean_clips_correlated_partial_cusp_overlaps() {
     }
 }
 
+/// Regularize a simple cusp loop with an unmaterialized parameter field. Check the
+/// adjacent parallel contacts and exclude spurious overlap.
 #[test]
 fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_field() {
     let quarter = r!(1 / 4);
@@ -24420,6 +24481,8 @@ fn simple_general_algebraic_cusp_loop_regularizes_without_materializing_its_fiel
     }
 }
 
+/// Test disk membership against independent roots `√(1/3)` and `√(1/2)`. Separate
+/// interior, exterior and boundary without assuming the same selected parameter.
 #[test]
 fn algebraic_cusp_disk_classifies_an_independent_selected_root_directly() {
     let half = r!(1 / 2);
@@ -24509,6 +24572,8 @@ fn algebraic_cusp_disk_classifies_an_independent_selected_root_directly() {
     }
 }
 
+/// Classify a region assembled from distinct mapped endpoint fields. Reject stale
+/// rational map evidence after an unsupported transform.
 #[test]
 fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
     let half = r!(1 / 2);
@@ -24744,6 +24809,8 @@ fn independent_field_collinear_chord_side(
         .unwrap()
 }
 
+/// Substitute `−3t/2+7/11` in each ordered axis pair. Compare the reduced and original
+/// polynomial values at the same rational triple.
 #[test]
 fn trivariate_affine_axis_substitution_preserves_all_axis_orders() {
     let polynomial = TrivariatePolynomial {
@@ -24801,6 +24868,8 @@ fn trivariate_affine_axis_substitution_preserves_all_axis_orders() {
     }
 }
 
+/// Eliminate the sum or product axis and verify direct evaluation for every
+/// permutation of the three coordinates.
 #[test]
 fn trivariate_binary_axis_substitutions_preserve_all_axis_orders() {
     let polynomial = TrivariatePolynomial {
@@ -24867,6 +24936,8 @@ fn trivariate_binary_axis_substitutions_preserve_all_axis_orders() {
     }
 }
 
+/// Compare the specialized multi-affine box sign with a full Bernstein conversion
+/// before refinement and after two and eight steps.
 #[test]
 fn multi_affine_box_sign_matches_generic_bernstein_conversion() {
     let parameters = [
@@ -25002,6 +25073,8 @@ fn dense_test_polynomial(coefficients: &[i8]) -> DenseTensorPolynomial {
     .unwrap()
 }
 
+/// Preserve scalar double-root degree and take only one norm for a single active
+/// radical. The identically zero case must stay zero.
 #[test]
 fn dense_projection_does_not_square_an_absent_radical() {
     let zero = dense_test_polynomial(&[0]);
@@ -25069,6 +25142,8 @@ fn dense_projection_does_not_square_an_absent_radical() {
     );
 }
 
+/// Check projected coefficients when a radical term vanishes through its radicand. Do
+/// not lose roots of the radicand itself.
 #[test]
 fn dense_projection_keeps_roots_of_vanishing_radicands() {
     for (first, second, product, first_radicand, second_radicand, expected) in [
@@ -25093,6 +25168,8 @@ fn dense_projection_keeps_roots_of_vanishing_radicands() {
     }
 }
 
+/// Activate each radical separately with either sign. Require only the authored root
+/// `(5−sign)/10` after projection and replay.
 #[test]
 fn dense_projection_single_radical_replays_the_authored_sheet() {
     let map = exact_chord_normal_dense_test_map();
@@ -25142,6 +25219,8 @@ fn dense_projection_single_radical_replays_the_authored_sheet() {
     }
 }
 
+/// Vary all sixteen coefficient masks and include zero radicands. Check the projected
+/// zero test against direct evaluation on all four sign choices.
 #[test]
 fn dense_projection_zero_set_matches_all_four_conjugates() {
     let components = [
@@ -25206,6 +25285,8 @@ fn dense_projection_zero_set_matches_all_four_conjugates() {
     }
 }
 
+/// Compare the rational, two linear radical and product coefficients of a specialized
+/// square with a full field multiplication.
 #[test]
 fn dense_two_radical_square_matches_general_field_product() {
     let expression = TwoSquareRootExpression {
@@ -25232,6 +25313,8 @@ fn dense_two_radical_square_matches_general_field_product() {
     assert_eq!(square.product, general.product);
 }
 
+/// Check sharing of zero coefficients in a radical tower. Addition by zero,
+/// multiplication by zero or one and squaring one should reuse existing values.
 #[test]
 fn recursive_field_shares_zero_towers_and_folds_identities() {
     let scalar =
@@ -25263,6 +25346,9 @@ fn recursive_field_shares_zero_towers_and_folds_identities() {
     assert!(Arc::ptr_eq(&one.square().unwrap().data, &one.data));
 }
 
+/// Compare chord incidence with independently allocated coefficient fields. Verify
+/// strict sign and oriented side through shifts, reversal and a negative homogeneous
+/// gauge.
 #[test]
 fn retained_chord_incidence_replays_independently_allocated_coefficient_fields() {
     let half = r!(1 / 2);
@@ -25392,6 +25478,8 @@ fn retained_chord_incidence_replays_independently_allocated_coefficient_fields()
     }
 }
 
+/// Prevent approximate equality of generators from authorizing an exact field
+/// embedding when strict comparison remains undecided.
 #[test]
 fn recursive_field_embeddings_do_not_consume_approximate_generator_equalities() {
     let epsilon = Real::from(2_i8).powi_i64(-600).unwrap();
@@ -25459,6 +25547,8 @@ fn recursive_field_embeddings_do_not_consume_approximate_generator_equalities() 
     }
 }
 
+/// Embed polynomial square roots along each retained axis and check the nonnegative
+/// branch by an exact residual in the target field.
 #[test]
 fn retained_polynomial_base_roots_select_the_nonnegative_sheet_on_any_axis() {
     let half = r!(1 / 2);
@@ -25857,6 +25947,8 @@ fn analytic_axis_order_reuses_polynomial_speed_across_reduced_tangent_fields() {
     }
 }
 
+/// Use `β³=α` to compare the abscissas of `(α,1)` and `(β³,β)` in the first point’s
+/// field. Include translations and a negative gauge.
 #[test]
 fn analytic_axis_order_replays_a_local_root_in_the_other_points_field() {
     let half = r!(1 / 2);
@@ -25984,6 +26076,8 @@ fn analytic_axis_order_replays_a_local_root_in_the_other_points_field() {
     }
 }
 
+/// At `t=1/√2` combine normal and tangent displacements. Verify coordinate and circle
+/// predicates on the positive speed sheet across signed homogeneous weights.
 #[test]
 fn analytic_axis_and_circle_predicates_keep_positive_frame_sheet_and_weight_sign() {
     let half = r!(1 / 2);
@@ -26046,6 +26140,8 @@ fn analytic_axis_and_circle_predicates_keep_positive_frame_sheet_and_weight_sign
     }
 }
 
+/// Distinguish a stationary cubic endpoint with zero displacement from an undefined
+/// nonzero normal. A rational pole remains excluded even at zero distance.
 #[test]
 fn analytic_scalar_predicates_distinguish_stationary_points_from_source_poles() {
     let origin = Point2::new(Real::zero(), Real::zero());
@@ -26101,6 +26197,8 @@ fn analytic_scalar_predicates_distinguish_stationary_points_from_source_poles() 
     }
 }
 
+/// Prove that `(t³,t)` has abscissa `1/2` at a locally selected root. Preserve
+/// equality under negative and transcendental homogeneous scaling.
 #[test]
 fn analytic_axis_predicates_replay_local_polynomial_roots() {
     let scalar =
@@ -26857,6 +26955,8 @@ fn recursive_parallel_expression_signs_reject_poles_and_zero_speed() {
     }
 }
 
+/// Recover exact polynomial signs using a retained root equation. Also resolve
+/// `(t−1)⁶+1` by narrowing an initially inconclusive interval.
 #[test]
 fn recursive_polynomial_predicates_reuse_the_retained_field_relation() {
     let scalar =
@@ -27081,6 +27181,8 @@ fn recursive_ordered_field_isolation_does_not_guess_polynomial_degree() {
     }
 }
 
+/// Keep the quadratic root certified by opposite endpoint signs when optional
+/// refinement cannot determine the leading sign. Check the retained coefficients.
 #[test]
 fn quadratic_crossing_retains_its_root_when_optional_refinement_is_uncertain() {
     let one = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
@@ -27131,6 +27233,8 @@ fn quadratic_crossing_retains_its_root_when_optional_refinement_is_uncertain() {
     }
 }
 
+/// Deflate the endpoint of `t(t³−δ)` and keep the positive root distinct from zero
+/// even when its isolator still touches that endpoint.
 #[test]
 fn recursive_polynomial_isolators_keep_the_selected_root_after_endpoint_deflation() {
     let scalar =
@@ -31154,6 +31258,8 @@ fn dense_chord_normal_retains_rational_contacts_and_circle_components() {
     }
 }
 
+/// Substitute `±√2` in either axis of `(k²−2)x²+kx−1` with `x=∛(1/2)`. Require the
+/// sign of the selected branch.
 #[test]
 fn dense_tuple_sign_binds_exact_points_and_preserves_the_selected_root() {
     let mut source = bezier_parameter_root_representation(&algebraic_parameter(vec![
@@ -31190,6 +31296,8 @@ fn dense_tuple_sign_binds_exact_points_and_preserves_the_selected_root() {
     }
 }
 
+/// Bind the exact value `√2` in a dense tuple and require the corresponding algebraic
+/// relation to vanish.
 #[test]
 fn dense_tuple_point_sources_keep_their_algebraic_relations() {
     let point = Real::from(2).sqrt().unwrap();
@@ -31217,6 +31325,8 @@ fn dense_tensor_from_terms(
     DenseTensorPolynomial::try_new(dimensions.to_vec(), coefficients).unwrap()
 }
 
+/// Reduce a four-axis polynomial by its selected root relations and require a
+/// certified zero.
 #[test]
 fn quadrivariate_selected_tuple_sign_reduces_axis_relations_exactly() {
     let parameters = four_selected_square_root_parameters();
@@ -31240,6 +31350,8 @@ fn quadrivariate_selected_tuple_sign_reduces_axis_relations_exactly() {
     );
 }
 
+/// Check that refinement separates a positive four-variable expression from zero under
+/// strict predicates.
 #[test]
 fn quadrivariate_selected_tuple_sign_separates_an_ordinary_nonzero_value() {
     let parameters = four_selected_square_root_parameters();
@@ -31267,6 +31379,8 @@ fn quadrivariate_selected_tuple_sign_separates_an_ordinary_nonzero_value() {
     );
 }
 
+/// Correlate repeated selections on the first and fourth axes to certify `(d−a)²=0`
+/// after independent reductions leave it unresolved.
 #[test]
 fn quadrivariate_selected_tuple_sign_recovers_an_even_correlated_root() {
     let parameters = four_selected_square_root_parameters();
@@ -31300,6 +31414,8 @@ fn quadrivariate_selected_tuple_sign_recovers_an_even_correlated_root() {
     }
 }
 
+/// Evaluate `(a−d)(1+a¹⁹b²⁰c²⁰d¹⁹)` beyond 131072 dense coefficients. Equal
+/// independently selected roots must give zero.
 #[test]
 fn rank_independent_quadrivariate_projection_crosses_the_old_dense_boundary_exactly() {
     let twentieth_root = |denominator: i8| {
@@ -32164,6 +32280,8 @@ fn quadratic_axis_factorization_rejects_a_nonsquare_discriminant() {
     );
 }
 
+/// Sign a quadratic product from its nonzero factors and require the negative result
+/// in the selected triple.
 #[test]
 fn quadratic_factor_sign_multiplies_exact_nonzero_factor_signs() {
     let negative = TrivariatePolynomial {
@@ -32199,6 +32317,8 @@ fn quadratic_factor_sign_multiplies_exact_nonzero_factor_signs() {
     );
 }
 
+/// Permute the linear and nonlinear axes of a common-root relation. Require its
+/// resultant to certify zero in each order.
 #[test]
 fn trivariate_linear_resultant_certifies_every_axis_order() {
     let (parameters, base) = nonaffine_three_field_chord_fixture();
@@ -32229,6 +32349,8 @@ fn trivariate_linear_resultant_certifies_every_axis_order() {
     }
 }
 
+/// Add the foreign factor `x²−1/2` to the defining equation. The vanishing resultant
+/// must not certify the wrong selected root.
 #[test]
 fn trivariate_linear_resultant_rejects_a_foreign_conjugate() {
     let (mut parameters, polynomial) = nonaffine_three_field_chord_fixture();
@@ -32298,6 +32420,8 @@ fn trivariate_linear_resultant_rejects_a_foreign_conjugate() {
     );
 }
 
+/// Reduce each axis in turn to two coefficients and compare evaluation against the
+/// original tensor.
 #[test]
 fn trivariate_quotient_reduction_preserves_every_axis() {
     let polynomial = TrivariatePolynomial {
@@ -32340,6 +32464,8 @@ fn trivariate_quotient_reduction_preserves_every_axis() {
     }
 }
 
+/// Use defining polynomial reduction to prove a nonlinear relation vanishes on three
+/// selected fields for each choice of axis.
 #[test]
 fn defining_polynomial_reduction_certifies_nonlinear_three_field_zero() {
     let (parameters, mut polynomial) = nonaffine_three_field_chord_fixture();
@@ -32362,6 +32488,8 @@ fn defining_polynomial_reduction_certifies_nonlinear_three_field_zero() {
     }
 }
 
+/// Hide the product relation behind three nonzero linear factors. Verify exact zero
+/// with each cubic root in the product slot.
 #[test]
 fn multiplicative_cubic_three_field_zero_is_exact_in_every_axis_order() {
     let half = r!(1 / 2);
@@ -32428,6 +32556,8 @@ fn multiplicative_cubic_three_field_zero_is_exact_in_every_axis_order() {
     }
 }
 
+/// Reject a multiplication relation when the selected target root differs from the
+/// actual product.
 #[test]
 fn multiplicative_root_relation_rejects_a_different_selected_root() {
     let half = r!(1 / 2);
@@ -32445,6 +32575,8 @@ fn multiplicative_root_relation_rejects_a_different_selected_root() {
     ));
 }
 
+/// Check the addition relation against both the exact scalar result and a foreign
+/// target.
 #[test]
 fn exact_real_parameter_relation_accepts_the_exact_arithmetic_status() {
     let left_value = (Real::one() / Real::pi()).unwrap();
@@ -32495,6 +32627,8 @@ fn square_free_cubic_lift_retains_top_slice_content() {
     assert_axis_factorizations(&product, 0, &factorizations);
 }
 
+/// For `a³=1/20` and `b³=1/30`, identify the selected sum by its degree-nine equation
+/// and exclude a foreign root across axis orders.
 #[test]
 fn additive_cubic_three_field_zero_is_exact_in_every_axis_order() {
     let twentieth = r!(1 / 20);
@@ -32667,6 +32801,8 @@ fn projected_three_field_candidate_retains_selected_root_correlation() {
     );
 }
 
+/// Specialize `(t−a)²+(b²−1/3)t³` at the selected factor of a reducible root. Recover
+/// the double root after the cubic coefficient vanishes.
 #[test]
 fn selected_pair_subresultant_certifies_an_even_root_after_selected_degree_drop() {
     let half = r!(1 / 2);
@@ -38183,6 +38319,8 @@ fn pair_radial_circle_retains_rational_circle_components() {
     }
 }
 
+/// Strip independent axis factors from a three-field incidence. Require an exact zero
+/// after direct root reduction and binary-relation tests decline.
 #[test]
 fn separable_axis_content_exposes_rational_three_field_zero_exactly() {
     let parameters = nonlinear_rational_three_field_parameters();
@@ -38236,6 +38374,8 @@ fn separable_axis_content_exposes_rational_three_field_zero_exactly() {
     }
 }
 
+/// Multiply `ab−c(a+b)` by the positive coupled factor `1+ab+ac+bc`. Check exact zero
+/// when individual axes have no useful content.
 #[test]
 fn quadratic_coupled_factor_rational_three_field_zero_is_exact() {
     let parameters = nonlinear_rational_three_field_parameters();
@@ -38295,6 +38435,8 @@ fn quadratic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Square the coupled cofactor to hide the incidence in a cubic product. Require a
+/// certified zero despite repeated factors and no removable axis content.
 #[test]
 fn repeated_cubic_coupled_factor_rational_three_field_zero_is_exact() {
     let parameters = nonlinear_rational_three_field_parameters();
@@ -38387,6 +38529,8 @@ fn square_free_cubic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePoly
     (parameters, polynomial)
 }
 
+/// Multiply the incidence by two distinct positive factors. Check both the bounded
+/// factor sign and the full predicate on the square-free cubic.
 #[test]
 fn square_free_cubic_coupled_factor_rational_three_field_zero_is_exact() {
     let (parameters, polynomial) = square_free_cubic_coupled_fixture();
@@ -38424,6 +38568,8 @@ fn quartic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     (parameters, trivariate_multiply(&cubic, &positive))
 }
 
+/// Raise the coupled product to degree four on every axis with a positive factor. Keep
+/// the exact selected zero in both sign paths.
 #[test]
 fn quartic_coupled_factor_rational_three_field_zero_is_exact() {
     let (parameters, polynomial) = quartic_coupled_fixture();
@@ -38453,6 +38599,8 @@ fn quartic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Extend the quartic by a positive multi-affine factor and require the bounded sign
+/// proof and full quintic calculation to recover zero.
 #[test]
 fn quintic_coupled_factor_rational_three_field_zero_is_exact() {
     let (parameters, quartic) = quartic_coupled_fixture();
@@ -38496,6 +38644,8 @@ fn sextic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     )
 }
 
+/// Add two positive factors to the quartic incidence. Check the selected zero at
+/// degree six on each axis.
 #[test]
 fn sextic_coupled_factor_rational_three_field_zero_is_exact() {
     let (parameters, polynomial) = sextic_coupled_fixture();
@@ -38533,6 +38683,8 @@ fn septic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     (parameters, trivariate_multiply(&sextic, &positive))
 }
 
+/// Increase each axis degree of the sextic by one. Verify that both the bounded
+/// factorization and the complete sign decision retain the original zero.
 #[test]
 fn septic_coupled_factor_rational_three_field_zero_is_exact() {
     let (parameters, polynomial) = septic_coupled_fixture();
@@ -38570,6 +38722,8 @@ fn octic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     (parameters, trivariate_multiply(&septic, &positive))
 }
 
+/// Check the selected zero at degree eight after multiplication by a polynomial with
+/// positive constant and nonnegative coefficients.
 #[test]
 fn octic_coupled_factor_rational_three_field_zero_is_exact() {
     let (parameters, polynomial) = octic_coupled_fixture();
@@ -38599,6 +38753,8 @@ fn octic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Build a degree-nine coupled product from the cubic incidence and positive factors.
+/// Require exact zero from both the bounded and full sign paths.
 #[test]
 fn bounded_nonic_coupled_factor_rational_three_field_zero_is_exact() {
     let (parameters, cubic) = square_free_cubic_coupled_fixture();
@@ -38637,6 +38793,8 @@ fn bounded_nonic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Exercise a `27 × 27 × 26` coefficient tensor beyond the bounded trivariate path.
+/// Require the selected sign even though the reduced polynomial is nonzero.
 #[test]
 fn rank_independent_projection_crosses_the_dense_trivariate_boundary_exactly() {
     let half = r!(1 / 2);
@@ -38775,6 +38933,8 @@ fn selected_trivariate_projection_cold_continuation_removes_degree_cap() {
     }
 }
 
+/// Use `β=1−α` and `γ=α−1/2` for `α²=1/2`. Prove the independently represented points
+/// on the axes and diagonal are collinear.
 #[test]
 fn translated_distinct_field_chord_zero_is_exact_in_strict() {
     let half = r!(1 / 2);
@@ -38803,6 +38963,8 @@ fn translated_distinct_field_chord_zero_is_exact_in_strict() {
     }
 }
 
+/// Place independent cuts at `α`, `α/2` and `α/3`. Certify strict collinearity using
+/// `αβ=γ(α+β)`.
 #[test]
 fn scaled_distinct_field_chord_zero_is_exact_in_strict() {
     let half = r!(1 / 2);
@@ -38831,6 +38993,8 @@ fn scaled_distinct_field_chord_zero_is_exact_in_strict() {
     }
 }
 
+/// Select `γ=αβ/(α+β)` from `x⁴−10x²+1` with `α=√(1/2)` and `β=√(1/3)`. Check
+/// collinearity without a rational affine correspondence.
 #[test]
 fn nonaffine_distinct_field_chord_zero_is_exact_in_strict() {
     let half = r!(1 / 2);
@@ -38864,6 +39028,8 @@ fn nonaffine_distinct_field_chord_zero_is_exact_in_strict() {
     }
 }
 
+/// Evaluate all four Booleans on nested disks with independent cusp fields. Check the
+/// empty difference, retained algebraic boundaries and two point classifications.
 #[test]
 fn nested_independent_cusp_disks_complete_all_region_booleans() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -38924,6 +39090,8 @@ fn nested_independent_cusp_disks_complete_all_region_booleans() {
     }
 }
 
+/// Replay a rational quarter-circle component against distinct selected factors of the
+/// cusp equation. A foreign component must not authorize overlap.
 #[test]
 fn algebraic_cusp_circle_degenerate_projection_is_filtered_at_the_selected_root() {
     // This rational reparameterization has homogeneous Bernstein controls
@@ -44862,6 +45030,8 @@ fn analytic_parallel_point_retains_tangent_displacement_in_one_frame() {
     assert_eq!(bounds.max(), &expected);
 }
 
+/// Elevate an upper half-ellipse with an infinite middle control. Recover the original
+/// parameter after affine mapping, reversal and signed homogeneous rescaling.
 #[test]
 fn projective_quadratic_conic_inverse_survives_elevation_and_reversal() {
     let selected = algebraic_parameter(vec![
@@ -44941,6 +45111,8 @@ fn projective_quadratic_conic_inverse_survives_elevation_and_reversal() {
     }
 }
 
+/// Invert a quadratic conic directly in the retained point field with positive or
+/// negative weights. Check that the finite chart excludes exterior parameters.
 #[test]
 fn quadratic_conic_inverse_reuses_retained_point_field() {
     let half = r!(1 / 2);
@@ -45012,6 +45184,8 @@ fn quadratic_conic_inverse_reuses_retained_point_field() {
     }
 }
 
+/// Select the northwest quarter’s root from a quartic containing both radial branches.
+/// Reuse the irrational point’s coordinate and branch evidence.
 #[test]
 fn irrational_circle_source_points_reuse_coordinate_and_branch_evidence() {
     let fifth = r!(1 / 5);
@@ -45089,6 +45263,8 @@ fn irrational_circle_source_points_reuse_coordinate_and_branch_evidence() {
     }
 }
 
+/// Filter a parallel against a circle without losing the multiple root at `t=2`, where
+/// both terms vanish at the right normal `(2,−1)/√5`.
 #[test]
 fn recursive_parallel_interval_filter_preserves_exact_zeros() {
     let source = QuadraticBezier2::new(
@@ -45138,6 +45314,8 @@ fn recursive_parallel_interval_filter_preserves_exact_zeros() {
     }
 }
 
+/// Touch the quarter-unit offset of `(u,u²)` at `u=1/√2`. Recover tangency and
+/// orientation in the field of the retained circle center.
 #[test]
 fn chord_normal_parallel_contacts_reuse_the_retained_center_field() {
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -45281,6 +45459,8 @@ fn chord_normal_parallel_contacts_reuse_the_retained_center_field() {
     }
 }
 
+/// Compare analytic predicate images with cold and populated scalar caches. Keep the
+/// original selected field available to subsequent predicates.
 #[test]
 fn analytic_predicate_image_keeps_its_native_field_after_scalar_cache_warms() {
     let parameter = algebraic_parameter(vec![Real::from(-1_i8), Real::zero(), Real::from(2_i8)]);
@@ -45308,6 +45488,8 @@ fn analytic_predicate_image_keeps_its_native_field_after_scalar_cache_warms() {
     }
 }
 
+/// Reverse the parallel and vary circle traversal separately. Check the contact
+/// parameter and oriented cross against the retained crossing evidence.
 #[test]
 fn retained_circle_crossing_proofs_keep_circle_and_parallel_orientation() {
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -45390,6 +45572,8 @@ fn retained_circle_crossing_proofs_keep_circle_and_parallel_orientation() {
     }
 }
 
+/// Infer tangency from multiplicity on regular translated lines. At a cusp with zero
+/// derivative leave the tangent sign unavailable.
 #[test]
 fn unseeded_circle_tangency_reuses_multiplicity_only_on_regular_branches() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -45739,6 +45923,8 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
     }
 }
 
+/// Recover a recursive circle frame at the intersection of independent displaced
+/// chords. Check the center and oriented unit normal under both gauges.
 #[test]
 fn chord_normal_recursive_frame_retains_center_and_oriented_unit_normal() {
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -45875,6 +46061,8 @@ fn chord_normal_recursive_frame_retains_center_and_oriented_unit_normal() {
     }
 }
 
+/// Embed polynomial and rational normal frames at scalar and selected parameters.
+/// Preserve the source root and positive speed branch through weight negation.
 #[test]
 fn parallel_normal_recursive_frame_preserves_source_parameter_and_positive_speed() {
     let half = r!(1 / 2);
@@ -45995,6 +46183,8 @@ fn parallel_normal_recursive_frame_preserves_source_parameter_and_positive_speed
     }
 }
 
+/// Construct a circle at the cusp of the half-unit parallel of `(t,t²)`. The original
+/// normal at zero remains defined when the center locus stops.
 #[test]
 fn selected_parallel_normal_circle_accepts_a_center_locus_cusp() {
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -46122,6 +46312,8 @@ fn selected_parallel_normal_circle_accepts_a_center_locus_cusp() {
     }
 }
 
+/// Check compact storage and the selected center parameter of a parallel-normal
+/// circle. Verify represented point images against the retained construction.
 #[test]
 fn selected_parallel_normal_circle_retains_every_represented_point_exactly() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1));
@@ -46238,6 +46430,8 @@ fn selected_parallel_normal_circle_retains_every_represented_point_exactly() {
     }
 }
 
+/// Locate the unique radial tangency on the intended semicircle and require zero
+/// cross. The complementary half must exclude it.
 #[test]
 fn selected_parallel_normal_radial_tangent_excludes_the_complementary_half() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
@@ -46297,6 +46491,8 @@ fn selected_parallel_normal_radial_tangent_excludes_the_complementary_half() {
     }
 }
 
+/// Replay a tangent with an exact center parameter. Resolve ownership between
+/// complementary halves and verify the contact one unit left of the center.
 #[test]
 fn selected_parallel_normal_tangent_replay_accepts_an_exact_center_parameter() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
@@ -46390,6 +46586,8 @@ fn selected_parallel_normal_tangent_replay_accepts_an_exact_center_parameter() {
     }
 }
 
+/// Check concentric circles built from a common parallel normal. Separate shared
+/// spans, diameter endpoint contacts and unequal-radius disjointness.
 #[test]
 fn selected_parallel_normal_circle_pair_decides_every_concentric_case() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1));
@@ -46442,6 +46640,8 @@ fn selected_parallel_normal_circle_pair_decides_every_concentric_case() {
     }
 }
 
+/// Check that a one-word selected fiber retains strict scalar order and exact
+/// equalities without materializing the global norm.
 #[test]
 fn selected_fiber_scalar_is_compact_exact_and_ordered_without_a_norm() {
     let half = r!(1 / 2);
@@ -46485,6 +46685,8 @@ fn selected_fiber_scalar_is_compact_exact_and_ordered_without_a_norm() {
     }
 }
 
+/// Apply the requested bounded resultant schedule to an incident fiber. On
+/// continuation compare the recovered parameter with the retained algebraic cut.
 #[test]
 fn incident_selected_fiber_projection_honors_the_requested_resultant_schedule() {
     let half = r!(1 / 2);
@@ -46564,6 +46766,8 @@ fn incident_selected_fiber_projection_honors_the_requested_resultant_schedule() 
     }
 }
 
+/// Promote selected roots from finite isolators that straddle a unit boundary. Check
+/// both exterior shifts and the unshifted value.
 #[test]
 fn selected_scalar_promotion_uses_its_finite_isolator() {
     let half = r!(1 / 2);
@@ -46613,6 +46817,8 @@ fn selected_scalar_promotion_uses_its_finite_isolator() {
     }
 }
 
+/// Shift norm roots by `±3` and reverse traversal. Recover both rational and algebraic
+/// exterior parameters in their original chart.
 #[test]
 fn selected_norm_isolation_preserves_exterior_exact_and_algebraic_roots() {
     let half = r!(1 / 2);
@@ -46757,6 +46963,8 @@ fn degenerate_fiber_projection_cannot_discard_an_exterior_selected_root() {
     }
 }
 
+/// Use parallel tangents `(u,1)` and `(v−shift,1)` to invert `v=u+shift`. Test
+/// exterior ranges without a cached overlap correspondence.
 #[test]
 fn tangent_inverse_retains_exterior_selected_domain_evidence() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -46837,6 +47045,8 @@ fn tangent_inverse_retains_exterior_selected_domain_evidence() {
     }
 }
 
+/// Recover the independent line contact `y=1/2` on a rational quarter circle. Check
+/// the inverse at `2−√3`.
 #[test]
 fn finite_circle_tangent_inverse_replays_independent_cuts() {
     use crate::curve_intersection::CurveCircleOverlap2 as Overlap;
@@ -48088,6 +48298,8 @@ fn finite_circle_components_replay_pair_radial_and_recursive_inverses() {
     }
 }
 
+/// Place both selected limits beyond the pole at `3/2` while their outer envelope
+/// still contains it. Require the actual range’s weight sign in either order.
 #[test]
 fn denominator_sign_excludes_a_pole_outside_selected_bounds() {
     let half = r!(1 / 2);
@@ -48188,6 +48400,8 @@ fn denominator_sign_excludes_a_pole_outside_selected_bounds() {
     }
 }
 
+/// Retain two selected boundary roots on the finite fiber and exclude the additional
+/// root at `3/2` in the larger discovery envelope.
 #[test]
 fn finite_fiber_roots_keep_selected_boundary_ownership() {
     let half = r!(1 / 2);
@@ -48251,6 +48465,8 @@ fn finite_fiber_roots_keep_selected_boundary_ownership() {
     }
 }
 
+/// Filter the projected roots `1/5`, `1/2` and `4/5` against a selected fiber cell.
+/// Only the middle component belongs.
 #[test]
 fn bounded_general_resultant_isolates_only_the_requested_selected_fiber_range() {
     let half = r!(1 / 2);
@@ -48296,6 +48512,8 @@ fn bounded_general_resultant_isolates_only_the_requested_selected_fiber_range() 
     }
 }
 
+/// Exercise the bounded depth stop during fiber isolation. Check that the general
+/// continuation recovers the required roots.
 #[test]
 fn selected_fiber_root_isolation_rejoins_uncapped_depth() {
     let half = r!(1 / 2);
@@ -48386,6 +48604,9 @@ fn selected_fiber_root_isolation_rejoins_uncapped_depth() {
     }
 }
 
+/// Let the retained root become exact between 64 and 128 refinements while the
+/// dependent cut stays irrational. Certify residuals of both signs at magnitude
+/// `2⁻¹⁰⁰`.
 #[test]
 fn selected_fiber_predicate_handles_a_retained_root_becoming_exact_after_64_steps() {
     let half = r!(1 / 2);
@@ -48535,6 +48756,8 @@ fn selected_fiber_comparison_reuses_high_degree_affine_root_identity() {
     }
 }
 
+/// Compose the negative-denominator map `(α+1)/(1−2α)` with a complement. Recover the
+/// common source and preserve comparison signs.
 #[test]
 fn selected_fiber_comparison_replays_composed_projective_charts_with_signed_denominators() {
     let BezierParameter2::Algebraic(retained) =
@@ -48612,6 +48835,8 @@ fn selected_fiber_comparison_replays_composed_projective_charts_with_signed_deno
     }
 }
 
+/// Use the transformed scalar equation to prove `√2 α=1` when a bounded chart
+/// comparison cannot sign the local residual.
 #[test]
 fn selected_fiber_chart_uncertainty_preserves_exact_coefficient_replay() {
     let BezierParameter2::Algebraic(retained) =
@@ -48653,6 +48878,8 @@ fn selected_fiber_chart_uncertainty_preserves_exact_coefficient_replay() {
     }
 }
 
+/// Recover the unique unit root `1/2` on the first bisection and check order against
+/// the other fiber after the representation changes.
 #[test]
 fn selected_fiber_comparison_accepts_a_newly_represented_root() {
     let half = r!(1 / 2);
@@ -48778,6 +49005,8 @@ fn selected_fiber_import_and_refinement_retain_the_known_scalar_representation()
     }
 }
 
+/// Distinguish `α` from `α+1` despite overlapping isolators and a shared polynomial
+/// root. Also verify equality across separate selectors for the same value.
 #[test]
 fn selected_fiber_equality_requires_selected_root_containment() {
     let half = r!(1 / 2);
@@ -48841,6 +49070,8 @@ fn selected_fiber_equality_requires_selected_root_containment() {
     }
 }
 
+/// Select `α/2` and `α` from one fiber. Only the second cut can satisfy the diagonal
+/// identity.
 #[test]
 fn selected_fiber_diagonal_identity_preserves_distinct_root_ownership() {
     let half = r!(1 / 2);
@@ -48906,6 +49137,8 @@ fn selected_fiber_diagonal_identity_preserves_distinct_root_ownership() {
     }
 }
 
+/// Prove a residual of `2⁻⁶⁰⁰` positive at `u²=α`. Strict refinement must continue
+/// beyond the approximate terminal when the boxes still overlap zero.
 #[test]
 fn selected_fiber_predicate_sign_refines_past_the_policy_terminal_under_strict() {
     let half = r!(1 / 2);
@@ -48990,6 +49223,8 @@ fn selected_fiber_predicate_sign_refines_past_the_policy_terminal_under_strict()
     }
 }
 
+/// Exclude extraneous norm roots at both open ends of the initial discovery bracket
+/// without losing the selected interior root.
 #[test]
 fn selected_norm_carriers_exclude_foreign_endpoint_roots() {
     let half = r!(1 / 2);
@@ -49104,6 +49339,8 @@ fn selected_norm_carriers_exclude_foreign_endpoint_roots() {
     }
 }
 
+/// Force a second isolation pass with another interior norm root. Preserve
+/// multiplicity and keep foreign endpoint roots out of the count.
 #[test]
 fn selected_norm_carriers_preserve_repeated_interior_roots() {
     let defining = vec![-r!(1 / 2), Real::zero(), Real::one()];
@@ -49227,6 +49464,8 @@ fn selected_norm_carriers_preserve_repeated_interior_roots() {
     }
 }
 
+/// Require exact equality after the cold selected-norm continuation passes 128
+/// refinements. Check the continuation trace when enabled.
 #[test]
 fn selected_fiber_norm_isolation_refines_past_the_old_limit() {
     let half = r!(1 / 2);
@@ -49318,6 +49557,8 @@ fn selected_fiber_norm_isolation_refines_past_the_old_limit() {
     }
 }
 
+/// Fold constant scalar images to π and refine nontrivial images and quotients beyond
+/// the initial schedule without assuming a rational affine relation.
 #[test]
 fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     let constant = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::pi()]).unwrap();
@@ -49606,6 +49847,8 @@ fn represented_scalar_images_and_quotients_refine_past_the_old_limit() {
     }
 }
 
+/// Exercise the switch from a blocked bounded projection to cold coordinate
+/// materialization. Validate both images and the exact zero ordinate.
 #[test]
 fn resource_blocked_selected_analytic_point_materializes_at_cold_boundary() {
     let half = r!(1 / 2);
@@ -49643,6 +49886,8 @@ fn resource_blocked_selected_analytic_point_materializes_at_cold_boundary() {
     }
 }
 
+/// Use the retained square speed of a degree-fifteen source to reduce shifted normal
+/// and tangent images locally. Check the resulting degree-nine abscissa.
 #[test]
 fn correlated_degree_fifteen_selected_square_speed_points_reduce_locally() {
     let half = r!(1 / 2);
@@ -49790,6 +50035,8 @@ fn correlated_degree_fifteen_nonsquare_speed_points_project_final_images() {
     }
 }
 
+/// Round-trip selected cuts through affine and decreasing projective charts. Correctly
+/// reverse the isolator bounds without forcing global projection.
 #[test]
 fn selected_fiber_affine_chart_round_trip_avoids_global_projection() {
     let half = r!(1 / 2);
@@ -49858,6 +50105,8 @@ fn selected_fiber_affine_chart_round_trip_avoids_global_projection() {
     }
 }
 
+/// Recover a selected fiber after applying a projective map and its inverse even when
+/// independent scalar projection remains unavailable.
 #[test]
 fn selected_fiber_projective_chart_round_trip_avoids_global_projection() {
     let half = r!(1 / 2);
@@ -49895,6 +50144,8 @@ fn selected_fiber_projective_chart_round_trip_avoids_global_projection() {
     }
 }
 
+/// Start with overlapping enclosures of mixed native parameters. Refine the original
+/// cuts until a common separating scalar is available.
 #[test]
 fn common_scalar_gap_refines_mixed_native_parameters_without_projection() {
     let half = r!(1 / 2);
@@ -50026,6 +50277,8 @@ fn common_scalar_gap_refines_mixed_native_parameters_without_projection() {
     }
 }
 
+/// Order selected cuts from distinct fields even when neither fits the bounded global
+/// projection. Verify strict comparisons from the retained representations.
 #[test]
 fn selected_fiber_distinct_fields_order_before_bounded_global_projection() {
     let half = r!(1 / 2);
@@ -50063,6 +50316,8 @@ fn selected_fiber_distinct_fields_order_before_bounded_global_projection() {
     }
 }
 
+/// Keep strict comparison unresolved for independent selections. Equality obtained at
+/// the −512 terminal must carry the approximate receipt.
 #[test]
 fn selected_fiber_distinct_field_equality_uses_only_the_512_bit_terminal() {
     let half = r!(1 / 2);
@@ -50247,6 +50502,8 @@ fn check_selected_fiber_offset_coalescence() {
     }
 }
 
+/// Build a normal frame under a permissive request that uses only exact decisions.
+/// Verify its retained strict policy and replay the midpoint.
 #[test]
 fn selected_parallel_normal_circle_retains_strict_replay_after_exact_approximate_request() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1));
@@ -50279,6 +50536,8 @@ fn selected_parallel_normal_circle_retains_strict_replay_after_exact_approximate
     ));
 }
 
+/// Classify points and horizontal ray crossings directly on the selected half. Check
+/// the signed contribution from the left and zero from the right.
 #[test]
 fn selected_parallel_normal_circle_uses_direct_exact_winding() {
     let support =
@@ -50427,6 +50686,8 @@ fn selected_parallel_contact_map_orders_the_exact_angular_parameter() {
     }
 }
 
+/// Clip a local parallel by a root already present in its coefficient field.
+/// Distinguish the intended formula branch from its conjugate and nearby cuts.
 #[test]
 fn local_parallel_endpoint_clipping_reuses_a_coefficient_root() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -50661,6 +50922,8 @@ fn local_parallel_endpoint_clipping_reuses_a_coefficient_root() {
     }
 }
 
+/// Use the exact positive witness for a scaled `√2` when all scheduled dyadic
+/// enclosures contain zero. Check that both policies retain the sign.
 #[test]
 fn recursive_local_isolation_reuses_exact_signs_below_interval_precision() {
     let scalar = |value| DenseTensorPolynomial::try_new(vec![], vec![value]).unwrap();
@@ -50805,6 +51068,8 @@ fn recursive_parameter_projection_preserves_refusal_before_cache_publication_and
     }
 }
 
+/// Project two recursively isolated parameters after further refinement. A chart
+/// created before projection must still refer to the same selected root.
 #[test]
 fn recursive_parameter_projection_preserves_roots_through_refinement_and_charts() {
     let half = r!(1 / 2);
@@ -51224,6 +51489,8 @@ fn retained_parallel_contact_keeps_local_root_through_angular_and_point_queries(
     }
 }
 
+/// Locate one rational-target contact on a selected normal circle. Check the retained
+/// parameter and positive tangent cross with no overlap.
 #[test]
 fn selected_parallel_normal_circle_intersects_rational_curves_exactly() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1));
@@ -51315,6 +51582,8 @@ fn selected_parallel_normal_circle_intersects_rational_curves_exactly() {
     }
 }
 
+/// Refine the center parameter to the exact value `1/2`. Recover both irrational
+/// contacts with `x=0` on the selected half under reversal.
 #[test]
 fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact() {
     let half = r!(1 / 2);
@@ -51460,6 +51729,8 @@ fn selected_parallel_normal_circle_keeps_contacts_when_center_refines_to_exact()
     }
 }
 
+/// Keep general rational contacts in the selected center fiber with compact contact
+/// handles. Check the isolated evidence without a component.
 #[test]
 fn selected_parallel_normal_circle_retains_general_rational_contacts_in_one_fiber() {
     let support =
@@ -51610,6 +51881,8 @@ fn selected_parallel_normal_circle_retains_general_rational_contacts_in_one_fibe
     }
 }
 
+/// Keep the interior line cut as a recursive quadratic scalar and reuse it as an
+/// incident endpoint on a different nonlinear carrier.
 #[test]
 fn selected_center_line_contact_stays_in_recursive_quadratic_solver() {
     let half = r!(1 / 2);
@@ -52013,6 +52286,8 @@ fn selected_center_line_contact_stays_in_recursive_quadratic_solver() {
     }
 }
 
+/// Use a rational source with weight `1+t` and horizontal derivative at `√(1/2)`.
+/// Recover the tangent line contact in the retained recursive field.
 #[test]
 fn weighted_selected_center_tangent_line_stays_recursive() {
     let ratio =
@@ -52156,6 +52431,8 @@ fn weighted_selected_center_tangent_line_stays_recursive() {
     }
 }
 
+/// Find nonlinear cuts at distance `1/16` from a recursive projective center. Preserve
+/// the contacts under parameter rescaling and translation to `[2,3]`.
 #[test]
 fn recursive_projective_center_projects_complete_nonlinear_fixed_distance() {
     let half = r!(1 / 2);
@@ -52768,6 +53045,8 @@ fn genuine_parallel_algebraic_ray_replays_the_unsquared_branch() {
     }
 }
 
+/// Recover the same-direction circular overlap on a rationalizable analytic quarter.
+/// Require one shared component without isolated visits.
 #[test]
 fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_components() {
     let half = r!(1 / 2);
@@ -53285,6 +53564,8 @@ fn selected_parallel_normal_circle_reuses_rationalized_analytic_parallel_compone
     }
 }
 
+/// Use `α²+α=1/2` to select a circle centered at `(1/2,0)`. Keep the positive speed
+/// component through incident extension and reversal.
 #[test]
 fn selected_parallel_normal_incident_circle_selects_the_positive_speed_component() {
     let half = r!(1 / 2);
@@ -53376,6 +53657,8 @@ fn selected_parallel_normal_incident_circle_selects_the_positive_speed_component
     }
 }
 
+/// Intersect `[2s,2s+2]` with the unit circle centered at `1/4+2s`. Keep the local cut
+/// at `5/4+2s` for interior and exterior charts.
 #[test]
 fn selected_source_range_retains_incident_endpoint_and_contacts_locally() {
     let half = r!(1 / 2);
@@ -53485,6 +53768,8 @@ fn selected_source_range_retains_incident_endpoint_and_contacts_locally() {
     }
 }
 
+/// Retain a selected base that refines to `1/2`. Exercise exact exterior values and
+/// the irrational solution `√(3/2)` on `[1,2]`.
 #[test]
 fn selected_fiber_interval_supports_exact_and_nonexact_exterior_roots() {
     let half = r!(1 / 2);
@@ -53580,6 +53865,8 @@ fn selected_fiber_interval_supports_exact_and_nonexact_exterior_roots() {
     }
 }
 
+/// Saturate the repeated foreign component at `u=−1` where the image equation vanishes
+/// identically. Keep the selected image of `u=α`.
 #[test]
 fn selected_polynomial_image_saturates_a_foreign_repeated_source_component() {
     let half = r!(1 / 2);
@@ -53639,6 +53926,8 @@ fn selected_polynomial_image_saturates_a_foreign_repeated_source_component() {
     }
 }
 
+/// Reject a vanishing norm when only the conjugate center-speed component is zero. The
+/// authored expression `1+√1` is strictly positive.
 #[test]
 fn selected_parallel_normal_positive_dimensional_projection_rejects_conjugate_components() {
     let half = r!(1 / 2);
@@ -53861,6 +54150,8 @@ fn selected_fiber_positive_dimensional_projection_reports_authored_continuum() {
     }
 }
 
+/// Request a setback of `1/100` from a high-degree algebraic center. Require a decided
+/// nonempty fiber of candidate cuts.
 #[test]
 fn algebraic_center_fixed_distance_projects_complete_high_degree_fiber() {
     let half = r!(1 / 2);
@@ -53932,6 +54223,8 @@ fn zero_offset_source_distance_preserves_stationary_parameters() {
     }
 }
 
+/// Find both quarter-unit setbacks of `(t²,t)` around the center defined by
+/// `α¹¹=1/4096`. Keep both local fibers when the search interval reverses.
 #[test]
 fn fixed_distance_retains_selected_candidates_in_both_range_orientations() {
     let half = r!(1 / 2);
@@ -54007,6 +54300,8 @@ fn fixed_distance_retains_selected_candidates_in_both_range_orientations() {
     }
 }
 
+/// Extend the regular parabola toward decreasing parameters. Recover the mate at `−α`
+/// satisfying squared distance two from the point at `α=√(1/2)`.
 #[test]
 fn algebraic_center_fixed_distance_covers_adjacent_and_incident_ray() {
     let half = r!(1 / 2);
@@ -54058,6 +54353,8 @@ fn algebraic_center_fixed_distance_covers_adjacent_and_incident_ray() {
     }
 }
 
+/// Stop the decreasing extension of `(t²,0)` at the stationary parameter zero. The
+/// distance mate at `−√(3/2)` belongs to a different regular branch.
 #[test]
 fn algebraic_center_fixed_distance_stops_before_speed_barrier() {
     let half = r!(1 / 2);
@@ -54086,6 +54383,8 @@ fn algebraic_center_fixed_distance_stops_before_speed_barrier() {
     }
 }
 
+/// Keep the nonlinear incident cut at distance `√2` from a selected fiber center.
+/// Require the candidates to retain their local fiber evidence.
 #[test]
 fn selected_fiber_center_retains_nonlinear_fixed_distance_incident_cut() {
     let half = r!(1 / 2);
@@ -54152,6 +54451,8 @@ fn selected_fiber_center_retains_nonlinear_fixed_distance_incident_cut() {
     }
 }
 
+/// Find nearby cuts on the nonlinear carrier at distance `1/10` despite a blocked
+/// high-degree scalar projection. Keep at least two selected fibers.
 #[test]
 fn high_degree_quadratic_selected_center_stays_local_on_nonlinear_carrier() {
     let half = r!(1 / 2);
@@ -54192,6 +54493,8 @@ fn high_degree_quadratic_selected_center_stays_local_on_nonlinear_carrier() {
     }
 }
 
+/// Correlate quadratic fibers over a degree-65 base at the even contact `(v−u)²=0`
+/// without converting both to degree-130 scalar projections.
 #[test]
 fn selected_fiber_pair_tangent_correlation_stays_in_degree_130_local_field() {
     let half = r!(1 / 2);
@@ -54258,6 +54561,8 @@ fn selected_fiber_pair_tangent_correlation_stays_in_degree_130_local_field() {
     }
 }
 
+/// Check the subresultant against the selected negative image. A shared positive
+/// conjugate cannot establish the required correspondence.
 #[test]
 fn selected_fiber_pair_subresultant_rejects_foreign_image_conjugate() {
     let half = r!(1 / 2);
@@ -54316,6 +54621,8 @@ fn selected_fiber_pair_subresultant_rejects_foreign_image_conjugate() {
     }
 }
 
+/// Deflate `(4u²−α)²` and `(8v²−2α)²` and prove the chosen roots agree despite the
+/// different repeated relations.
 #[test]
 fn selected_fiber_pair_correlation_deflates_repeated_fibers() {
     let half = r!(1 / 2);
@@ -54380,6 +54687,8 @@ fn selected_fiber_pair_correlation_deflates_repeated_fibers() {
     }
 }
 
+/// Deflate the root at zero without admitting the derivative’s extra double root at
+/// one. The original broad isolator cannot select a unique critical point.
 #[test]
 fn selected_fiber_deflation_excludes_foreign_critical_roots() {
     let half = r!(1 / 2);
@@ -54428,6 +54737,8 @@ fn selected_fiber_deflation_excludes_foreign_critical_roots() {
     ));
 }
 
+/// Replay the two-normal distance relation at setback `√17/2`. Require the nonlinear
+/// solution to retain its selected fiber.
 #[test]
 fn selected_fiber_center_replays_nonlinear_two_normal_fixed_distance() {
     let half = r!(1 / 2);
@@ -54483,6 +54794,8 @@ fn selected_fiber_center_replays_nonlinear_two_normal_fixed_distance() {
     }
 }
 
+/// Remove the conjugate radius-two circle component from the squared projection.
+/// Recover the authored 60-degree cut on the 270-degree rational chart.
 #[test]
 fn selected_fiber_fixed_distance_descends_from_conjugate_circle_component() {
     // This rational quadratic traverses 270 degrees of the unit circle
@@ -54589,6 +54902,8 @@ fn selected_fiber_fixed_distance_descends_from_conjugate_circle_component() {
     }
 }
 
+/// Use the `(3,4)` tangent at `1/2` to locate the unit parallel at `(−1/2,0)`. Keep
+/// the transverse intersection in the selected center fiber.
 #[test]
 fn selected_parallel_normal_circle_intersects_genuinely_analytic_parallel_in_one_fiber() {
     let half = r!(1 / 2);
@@ -55006,6 +55321,8 @@ fn selected_parallel_normal_circle_intersects_genuinely_analytic_parallel_in_one
     }
 }
 
+/// Map the incident root back through its affine chart. Verify the exact exterior
+/// value two and keep the original selected parameter evidence.
 #[test]
 fn algebraic_selected_fiber_incident_chart_preserves_affine_authority() {
     let half = r!(1 / 2);
@@ -55055,6 +55372,8 @@ fn algebraic_selected_fiber_incident_chart_preserves_affine_authority() {
     }
 }
 
+/// Clip the analytic source between nearby cuts with rational tangent charts `10/19`
+/// and `9/19`. Use the retained transverse contacts in region Booleans.
 #[test]
 #[ignore = "long exact end-to-end benchmark; about 326 seconds in an unoptimized all-feature build"]
 fn selected_fiber_genuinely_analytic_contacts_complete_region_booleans() {
@@ -55230,6 +55549,8 @@ fn selected_fiber_genuinely_analytic_contacts_complete_region_booleans() {
     }
 }
 
+/// Require six retained overlaps between the rational circle boundaries with no pair
+/// blockers. Use the mapped cusp cuts in the resulting regions.
 #[test]
 fn selected_fiber_rational_circle_overlaps_complete_region_booleans() {
     let half = r!(1 / 2);
@@ -55393,6 +55714,8 @@ fn selected_fiber_rational_circle_overlaps_complete_region_booleans() {
     }
 }
 
+/// Check the six mapped overlaps of analytic circular boundaries. Require complete
+/// Boolean evidence and preserve the selected angular cuts.
 #[test]
 fn selected_fiber_analytic_circle_overlaps_complete_region_booleans() {
     let half = r!(1 / 2);
@@ -55569,6 +55892,8 @@ fn selected_fiber_analytic_circle_overlaps_complete_region_booleans() {
     }
 }
 
+/// Scale a quadratic’s half-unit parallel to unit distance. Verify transformed
+/// positions and derivatives together with the original source family.
 #[test]
 fn exact_parallel_similarity_transports_points_derivatives_and_structure() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 2), pt!(3, 1));
@@ -55632,6 +55957,8 @@ fn exact_parallel_similarity_transports_points_derivatives_and_structure() {
     assert_eq!(reconstructed, transformed);
 }
 
+/// Reflect and scale a left parallel to signed distance `−6`. Preserve the exact line
+/// image and compare transformed points.
 #[test]
 fn exact_parallel_reflection_negates_scaled_left_distance() {
     let source =
@@ -56163,6 +56490,8 @@ fn rational_component_certificate_replays_equations_branch_and_poles() {
     }
 }
 
+/// Vary the norm residual at a tangency between two overlap cells. Count the boundary
+/// pair only when the selected branch owns it.
 #[test]
 fn parallel_pair_component_selector_owns_a_selected_tangent_event() {
     let identity = BivariatePolynomial::new(vec![
@@ -56231,6 +56560,8 @@ fn parallel_pair_component_selector_owns_a_selected_tangent_event() {
     }
 }
 
+/// Keep one ordered half of a self-overlap. Match `[0,1/2]` against the reversed
+/// `[1,1/2]` without duplicating the exchanged pair.
 #[test]
 fn parallel_self_component_selector_keeps_one_ordered_half() {
     let complement = BivariatePolynomial::new(vec![
@@ -56295,6 +56626,8 @@ fn parallel_self_component_selector_keeps_one_ordered_half() {
     }
 }
 
+/// Split a reducible support at its tangent boundary `4u=t`. Continue testing the
+/// second factor independently over the authored square.
 #[test]
 fn parallel_pair_selector_splits_a_reducible_boundary_factor() {
     // The first support 4u-t=0 is also the tangent/projection boundary.
@@ -56375,6 +56708,8 @@ fn parallel_pair_selector_splits_a_reducible_boundary_factor() {
     }
 }
 
+/// Extend each parameter independently and check diagonal, shifted and axis-aligned
+/// components. Exclude the two regularity barriers themselves.
 #[test]
 fn parameter_domains_limit_component_charts() {
     let zero = Real::zero();
@@ -56504,6 +56839,8 @@ fn positive_component_selector_system(
     }
 }
 
+/// Require both extensions for `t=u+2` but only the first for the residual
+/// `(5/4,1/2)`. Keep their domain checks independent.
 #[test]
 fn parameter_domains_retain_isolated_constraints() {
     let zero = Real::zero();
@@ -56615,6 +56952,8 @@ fn parameter_domains_retain_isolated_constraints() {
     }
 }
 
+/// Restrict the two axes to disjoint cells that exclude `t=u`. Recover the isolated
+/// pair still owned by both charts under translation.
 #[test]
 fn parameter_domains_retain_finite_residuals_without_unowned_components() {
     let ratio = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -56759,6 +57098,8 @@ fn parameter_domains_retain_finite_residuals_without_unowned_components() {
     }
 }
 
+/// Transport a selected diagonal root of `(t−shift)²=1/2` while all open cells are
+/// excluded. Preserve events at closed finite boundaries.
 #[test]
 fn parameter_domains_retain_chart_events_and_closed_finite_boundaries() {
     let ratio = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -56882,6 +57223,8 @@ fn parameter_domains_retain_chart_events_and_closed_finite_boundaries() {
     }
 }
 
+/// Use irrational exact scalar endpoints for the finite chart. Require both the shared
+/// component and its selected events to survive the change of coordinates.
 #[test]
 fn finite_component_charts_accept_nonrational_exact_scalar_bounds() {
     let one = Real::one();
@@ -56956,6 +57299,8 @@ fn finite_component_charts_accept_nonrational_exact_scalar_bounds() {
     }
 }
 
+/// Clip incident correspondences strictly before their regularity barriers. Verify the
+/// distinction between retained and excluded cells for axis supports too.
 #[test]
 fn incident_component_charts_clip_exact_regular_barriers() {
     let support_before_barriers = BivariatePolynomial::new(vec![
@@ -57125,6 +57470,8 @@ fn incident_component_charts_clip_exact_regular_barriers() {
     }
 }
 
+/// Exclude open cells with opposing tangent signs and retain only owned zeros of
+/// `(v²−1/2)(v−3/2)`. Count each once after clipping and extension.
 #[test]
 fn parameter_component_domains_own_selected_events_once() {
     let one = Real::one();
@@ -57258,6 +57605,8 @@ fn parameter_component_domains_own_selected_events_once() {
     }
 }
 
+/// Transport one isolated event through an incident chart. Verify the returned pair
+/// against the support and selection equations with no shared cell.
 #[test]
 fn incident_component_charts_transport_an_isolated_selected_event() {
     let support = BivariatePolynomial::new(vec![
@@ -57359,6 +57708,8 @@ fn incident_component_charts_transport_an_isolated_selected_event() {
     }
 }
 
+/// Split the component into two cells, keeping the quarter points and excluding the
+/// midpoint. Preserve isolated residual contacts alongside the cells.
 #[test]
 fn complete_component_queries_keep_split_cells_and_residual_contacts() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -57453,6 +57804,8 @@ fn complete_component_queries_keep_split_cells_and_residual_contacts() {
     }
 }
 
+/// Clip the axis component at `√(1/8)` and `1−√(1/8)`. Include both ends and omit the
+/// open selector event at `1/2`.
 #[test]
 fn axis_components_keep_exact_clipped_ends_and_open_selector_events() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -57503,6 +57856,8 @@ fn axis_components_keep_exact_clipped_ends_and_open_selector_events() {
     }
 }
 
+/// After component analysis retain the isolated incident pair `(5/4,1/4)` without
+/// reporting a shared support.
 #[test]
 fn incident_constraint_retains_isolated_roots_after_component_analysis() {
     let support = BivariatePolynomial::new(vec![
@@ -57565,6 +57920,8 @@ fn incident_constraint_retains_isolated_roots_after_component_analysis() {
     }
 }
 
+/// Exercise incident pair projection on a component created by normal displacement.
+/// Check both a varying correspondence and an axis component.
 #[test]
 fn incident_pair_projection_accepts_a_non_source_radical_component() {
     let source = |height| {
@@ -57747,6 +58104,8 @@ fn incident_pair_projection_accepts_a_non_source_radical_component() {
     }
 }
 
+/// Recover the shared displaced line with exterior correspondence `u=t−1`. The two
+/// original lines are disjoint.
 #[test]
 fn incident_non_source_parallel_overlap_reaches_the_common_projection() {
     let line = |start_x: i8, height: i8, distance: i8| {
@@ -57850,6 +58209,8 @@ fn incident_non_source_parallel_overlap_reaches_the_common_projection() {
     }
 }
 
+/// Keep the compact polynomial for an algebraic regularity barrier. Verify the
+/// defining residual and root identity.
 #[test]
 fn algebraic_incident_barrier_retains_its_exact_compact_root() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -57937,6 +58298,8 @@ fn algebraic_incident_barrier_retains_its_exact_compact_root() {
     }
 }
 
+/// Map and clip both sides of `u=t²` on its monotone branch. Clipping the two axis
+/// intervals independently would retain unrelated pairs.
 #[test]
 fn nonlinear_parameter_component_maps_and_clips_its_exact_branch() {
     // u=t^2 is monotone on the authored square but is not an affine or
@@ -58110,6 +58473,8 @@ fn nonlinear_parameter_component_maps_and_clips_its_exact_branch() {
     }
 }
 
+/// Keep `v=u²` over the same selected `α` with `α⁹=1/2` and `u¹⁵=α`. Avoid
+/// materializing a degree-135 projection.
 #[test]
 fn nonlinear_parameter_component_maps_a_degree_135_selected_scalar_locally() {
     let half = r!(1 / 2);
@@ -58173,6 +58538,8 @@ fn nonlinear_parameter_component_maps_a_degree_135_selected_scalar_locally() {
     }
 }
 
+/// Transport the selected upper branch of two intersecting correspondences through
+/// sixteen chart changes. Keep the original support allocation and rank proof.
 #[test]
 fn finite_component_transport_composes_maps_without_rebasing_its_proof() {
     let policy = CurveContext::STRICT;
@@ -58285,6 +58652,8 @@ fn finite_component_transport_composes_maps_without_rebasing_its_proof() {
     );
 }
 
+/// Evaluate `2v=u` using a recursive projective scalar. Recover the image in the same
+/// coefficient field without a new global root.
 #[test]
 fn nonlinear_parameter_component_maps_recursive_projective_scalars_locally() {
     let fraction =
@@ -58500,6 +58869,8 @@ fn nonlinear_parameter_component_maps_recursive_projective_scalars_locally() {
     }
 }
 
+/// Recover the displaced overlap from its radical relation with no shared source
+/// component. Require complete evidence without isolated contacts.
 #[test]
 fn non_source_parallel_overlap_replays_the_radical_component() {
     let line = |height: i8| {
@@ -58562,6 +58933,8 @@ fn non_source_parallel_overlap_replays_the_radical_component() {
     }
 }
 
+/// Check how odd, even and endpoint zeros partition rational correspondences. Preserve
+/// the excluded midpoint between the two retained cells.
 #[test]
 fn rational_component_partitions_odd_even_and_endpoint_branch_zeros() {
     let identity_equation = BivariatePolynomial::new(vec![
@@ -58683,6 +59056,8 @@ fn rational_component_partitions_odd_even_and_endpoint_branch_zeros() {
     }
 }
 
+/// Trigger the bounded degree limit on component extraction. Require the uncapped
+/// continuation to recover the shared geometry.
 #[test]
 fn bounded_component_extraction_rejoins_the_uncapped_authority() {
     let t = BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]);
@@ -58783,6 +59158,8 @@ fn bounded_component_extraction_rejoins_the_uncapped_authority() {
     }
 }
 
+/// Discard the branch where the selector vanishes identically. Keep the surviving
+/// overlap through `3/4` without extra isolated pairs.
 #[test]
 fn rational_component_system_discards_only_the_identically_zero_branch() {
     let zero_branch = BivariatePolynomial::new(vec![
@@ -58833,6 +59210,8 @@ fn rational_component_system_discards_only_the_identically_zero_branch() {
     }
 }
 
+/// Preserve one shared span and the residual candidate `(1/4,3/4)` in the same
+/// rational component solve.
 #[test]
 fn rational_component_system_retains_residual_isolated_candidates() {
     let quarter = r!(1 / 4);
@@ -58885,6 +59264,8 @@ fn rational_component_system_retains_residual_isolated_candidates() {
     }
 }
 
+/// Exclude a pair rejected by the component’s branch equation even when the residual
+/// system independently proposes it.
 #[test]
 fn branch_zero_component_pair_suppresses_the_same_residual_candidate() {
     let half = r!(1 / 2);
@@ -58958,6 +59339,8 @@ fn branch_zero_component_pair_suppresses_the_same_residual_candidate() {
     }
 }
 
+/// Retain a same-direction rational correspondence with irrational coefficients. Check
+/// the full first interval and the exact endpoint relation.
 #[test]
 fn nonrational_rational_parameter_component_uses_exact_real_coefficients() {
     let alpha = r!(1 / 2).sqrt().unwrap();
@@ -59003,6 +59386,8 @@ fn nonrational_rational_parameter_component_uses_exact_real_coefficients() {
     }
 }
 
+/// Recover the smooth unit-square branch of `u²+u=√(1/2)t` together with its
+/// nonrational endpoint.
 #[test]
 fn nonrational_implicit_parameter_component_uses_exact_real_coefficients() {
     // u^2 + u - sqrt(1/2)t = 0 has one smooth branch in the authored
@@ -59088,6 +59473,8 @@ fn nonrational_implicit_parameter_component_uses_exact_real_coefficients() {
     }
 }
 
+/// Separate the two quadratic branches into oppositely oriented overlaps. Crossing the
+/// branch partition must produce no extra isolated pair.
 #[test]
 fn rational_component_system_enumerates_split_quadratic_components() {
     let first_component = BivariatePolynomial::new(vec![
@@ -59157,6 +59544,7 @@ fn rational_component_system_enumerates_split_quadratic_components() {
     }
 }
 
+/// Report a repeated component only once and keep its isolated-pair list empty.
 #[test]
 fn rational_component_system_deduplicates_repeated_components() {
     let component = BivariatePolynomial::new(vec![
@@ -59191,6 +59579,8 @@ fn rational_component_system_deduplicates_repeated_components() {
     }
 }
 
+/// Recover both distinct branches of a cubic fiber despite a repeated factor. Preserve
+/// their orientations without duplicate point evidence.
 #[test]
 fn rational_component_system_enumerates_repeated_cubic_fibers() {
     let repeated = BivariatePolynomial::new(vec![
@@ -59241,6 +59631,7 @@ fn rational_component_system_enumerates_repeated_cubic_fibers() {
     }
 }
 
+/// Collapse three copies of the same cubic fiber to a single same-direction overlap.
 #[test]
 fn rational_component_system_deduplicates_triple_cubic_fibers() {
     let component = BivariatePolynomial::new(vec![
@@ -59279,6 +59670,8 @@ fn rational_component_system_deduplicates_triple_cubic_fibers() {
     }
 }
 
+/// Follow a folded implicit correspondence to its boundary. Preserve the parameter
+/// endpoints as part of the overlap.
 #[test]
 fn implicit_parameter_component_transports_a_boundary_fold() {
     let component = BivariatePolynomial::new(vec![
@@ -59324,6 +59717,8 @@ fn implicit_parameter_component_transports_a_boundary_fold() {
     }
 }
 
+/// Check increasing and decreasing implicit graphs by matching their endpoint cuts in
+/// the expected orientation.
 #[test]
 fn regular_implicit_parameter_components_transport_monotone_graphs() {
     let components = [
@@ -59404,6 +59799,8 @@ fn regular_implicit_parameter_components_transport_monotone_graphs() {
     }
 }
 
+/// Split `u²+u=t²−t+2` at its algebraic minimum over `t=1/2`. Keep the descending and
+/// ascending cells on either side.
 #[test]
 fn regular_implicit_parameter_component_partitions_turning_events() {
     // H(t,u)=u^2+u-t^2+t-2 has one regular graph in the square. It
@@ -59459,6 +59856,8 @@ fn regular_implicit_parameter_component_partitions_turning_events() {
     }
 }
 
+/// Order the two interior turns at `1/4` and `3/4` and retain all three monotone
+/// portions of the lifted cubic graph.
 #[test]
 fn regular_implicit_parameter_component_sorts_multiple_turning_events() {
     // With f(t)=3/2+t^3/3-t^2/2+3t/16, H=u^2+u-f(t) has
@@ -59520,6 +59919,8 @@ fn regular_implicit_parameter_component_sorts_multiple_turning_events() {
     }
 }
 
+/// Recognize the boundary tangency of `u²+u=(t−1/2)²` as the shared minimum of two
+/// valid closed-domain cells.
 #[test]
 fn regular_implicit_parameter_component_retains_a_lifted_boundary_tangency() {
     // H(t,u)=u^2+u-(t-1/2)^2 has one regular graph that touches u=0
@@ -59572,6 +59973,8 @@ fn regular_implicit_parameter_component_retains_a_lifted_boundary_tangency() {
     }
 }
 
+/// Use fiber order to pair endpoints of two disjoint graphs satisfying
+/// `u²−u+(t²+t)/16=0`. Check their opposite monotone directions.
 #[test]
 fn regular_implicit_parameter_component_transports_multiple_monotone_graphs() {
     // H(t,u)=u^2-u+(t^2+t)/16 has two disjoint regular graphs over
@@ -59636,6 +60039,8 @@ fn regular_implicit_parameter_component_transports_multiple_monotone_graphs() {
     }
 }
 
+/// Assign both turns over `t=1/2` to their correct branches using exact fiber order.
+/// The two graphs reverse in opposite directions.
 #[test]
 fn regular_implicit_parameter_component_partitions_multiple_turning_graphs() {
     // H(t,u)=u^2-u+1/16+(t-1/2)^2/32 has two disjoint regular graphs.
@@ -59712,6 +60117,8 @@ fn regular_implicit_parameter_component_partitions_multiple_turning_graphs() {
     }
 }
 
+/// Split the closed parameter circle of radius `1/4` at its two projection folds and
+/// two lifted turns. Require four exact cells.
 #[test]
 fn regular_implicit_parameter_cells_partition_a_closed_oval() {
     // H(t,u)=(t-1/2)^2+(u-1/2)^2-1/16. Neither parameter is a
@@ -59775,6 +60182,8 @@ fn regular_implicit_parameter_cells_partition_a_closed_oval() {
     }
 }
 
+/// Partition the oval with squared radius `1/8`. Check event neighborhoods at
+/// irrational fold fibers and turning coordinates.
 #[test]
 fn regular_implicit_parameter_cells_partition_an_algebraic_oval() {
     // H(t,u)=(t-1/2)^2+(u-1/2)^2-1/8 has irrational retained
@@ -59844,6 +60253,8 @@ fn regular_implicit_parameter_cells_partition_an_algebraic_oval() {
     }
 }
 
+/// Evaluate the exact critical fibers of an oval with nonrational coefficients. Check
+/// the selected roots and resulting cell partition.
 #[test]
 fn regular_implicit_parameter_cells_partition_a_nonrational_coefficient_oval() {
     let alpha = r!(1 / 8).sqrt().unwrap();
@@ -59930,6 +60341,8 @@ fn regular_implicit_parameter_cells_partition_a_nonrational_coefficient_oval() {
     }
 }
 
+/// Separate two ovals with coincident critical abscissas. Connect the folds and turns
+/// by rank without crossing between components.
 #[test]
 fn regular_implicit_parameter_cells_connect_multiple_disjoint_ovals() {
     // Two disjoint circles share every retained critical fiber. Exact
@@ -60028,6 +60441,8 @@ fn positive_dimensional_branch_gate_distinguishes_shared_support_from_crossings(
     }
 }
 
+/// Remove factors on which the selector vanishes identically. Check both complete
+/// removal and the four surviving cells of the quotient.
 #[test]
 fn implicit_component_discards_zero_branch_factors_and_keeps_the_quotient() {
     let lower = BivariatePolynomial::new(vec![
@@ -60086,6 +60501,8 @@ fn implicit_component_discards_zero_branch_factors_and_keeps_the_quotient() {
     }
 }
 
+/// Clip `u=2t−1/2` at the transverse crossings of `u=0` and `u=1`. Retain `[1/4,3/4]`
+/// without isolated pairs.
 #[test]
 fn regular_implicit_parameter_cells_clip_transverse_domain_crossings() {
     // H(t,u)=u-2t+1/2 enters u=0 at t=1/4 and exits u=1 at
@@ -60127,6 +60544,8 @@ fn regular_implicit_parameter_cells_clip_transverse_domain_crossings() {
     }
 }
 
+/// Retain the single boundary point `(1/2,0)` where an exterior circle touches the
+/// square. No one-dimensional cell lies inside.
 #[test]
 fn regular_implicit_parameter_cells_retain_an_isolated_boundary_point() {
     // H(t,u)=(t-1/2)^2+(u+1/4)^2-1/16 touches the square only
@@ -60163,6 +60582,8 @@ fn regular_implicit_parameter_cells_retain_an_isolated_boundary_point() {
     }
 }
 
+/// Split the cusp `(u−1/2)²=(t−1/2)³` into two right-hand branches ending at the same
+/// singular pair. Exclude left incidence.
 #[test]
 fn implicit_parameter_cells_partition_an_interior_cusp() {
     // H(t,u)=(u-1/2)^2-(t-1/2)^3 has one singular vertex, no
@@ -60216,6 +60637,8 @@ fn implicit_parameter_cells_partition_an_interior_cusp() {
     }
 }
 
+/// Square the cusp equation and require the same two geometric branches. Avoid
+/// publishing duplicate cells for the repeated factor.
 #[test]
 fn repeated_implicit_cusp_retains_one_square_free_branch_set() {
     // Squaring the cusp equation changes algebraic multiplicity, not its
@@ -60271,6 +60694,8 @@ fn repeated_implicit_cusp_retains_one_square_free_branch_set() {
     }
 }
 
+/// Restrict `u²=t³` to the unit square. Retain only the positive branch from the
+/// singular corner to `(1,1)`.
 #[test]
 fn implicit_parameter_cells_clip_a_cusp_on_the_domain_corner() {
     // H(t,u)=u^2-t^3 has two real cusp half-branches, but the square
@@ -60315,6 +60740,8 @@ fn implicit_parameter_cells_clip_a_cusp_on_the_domain_corner() {
     }
 }
 
+/// Cut both real branches at the node `(1/2,1/2)` and preserve all four incident
+/// pieces of the irreducible support.
 #[test]
 fn implicit_parameter_cells_split_every_branch_at_an_interior_node() {
     // H(t,u)=(u-1/2)^2-(t-1/2)^2(t+1)/4 is irreducible over the
@@ -60368,6 +60795,8 @@ fn implicit_parameter_cells_split_every_branch_at_an_interior_node() {
     }
 }
 
+/// Keep `(1/2,1/2)` as the sole real solution of a sum of squares. The isolated
+/// singularity has no incident arc.
 #[test]
 fn implicit_parameter_cells_retain_an_isolated_singular_point() {
     // H(t,u)=(t-1/2)^2+(u-1/2)^2 has one real point and no real
@@ -60404,6 +60833,8 @@ fn implicit_parameter_cells_retain_an_isolated_singular_point() {
     }
 }
 
+/// Decline a two-range overlap for `u=0`. Its constant second parameter requires
+/// separate point-image evidence from the parent intersection.
 #[test]
 fn implicit_parameter_cells_defer_a_boundary_coincident_component() {
     // H(t,u)=u coincides with an authored square edge and cannot be
@@ -60432,6 +60863,8 @@ fn implicit_parameter_cells_defer_a_boundary_coincident_component() {
     }
 }
 
+/// Rank the two algebraic turns above `t=1/√3` by local root counting. Keep each
+/// critical pair attached to its own graph.
 #[test]
 fn regular_implicit_parameter_component_ranks_algebraic_multi_graph_turns() {
     // H(t,u)=u^2-u+1/16+(t^3-t)/64 has two regular graphs whose
@@ -60493,6 +60926,8 @@ fn regular_implicit_parameter_component_ranks_algebraic_multi_graph_turns() {
     }
 }
 
+/// Pair separately projected algebraic coordinates of the turn at `t=1/√3` by checking
+/// `u²+u=t³−t+2`.
 #[test]
 fn regular_implicit_parameter_component_pairs_coupled_algebraic_turning_event() {
     // H(t,u)=u^2+u-t^3+t-2 has one turning event at t=1/sqrt(3).
@@ -60553,6 +60988,8 @@ fn regular_implicit_parameter_component_pairs_coupled_algebraic_turning_event() 
     }
 }
 
+/// Split at the isolated branch zero `u=1/2`. Record the excluded pair and retain the
+/// open start and closed end of the surviving span.
 #[test]
 fn regular_implicit_parameter_component_partitions_at_an_isolated_branch_zero() {
     let component = BivariatePolynomial::new(vec![
@@ -60595,6 +61032,8 @@ fn regular_implicit_parameter_component_partitions_at_an_isolated_branch_zero() 
     }
 }
 
+/// Partition a branch at a repeated zero, an endpoint and a cusp. Check the excluded
+/// pairs and the limits of each retained cell.
 #[test]
 fn implicit_component_partitions_even_endpoint_and_singular_branch_zeros() {
     let component = BivariatePolynomial::new(vec![
@@ -60712,6 +61151,8 @@ fn implicit_component_partitions_even_endpoint_and_singular_branch_zeros() {
     }
 }
 
+/// Apply a strictly negative selector to a regular component. Exclude the entire
+/// branch without generating isolated contacts.
 #[test]
 fn regular_implicit_parameter_component_discards_the_opposite_branch() {
     let component = BivariatePolynomial::new(vec![
@@ -60740,6 +61181,8 @@ fn regular_implicit_parameter_component_discards_the_opposite_branch() {
     }
 }
 
+/// Reject the derivative zero at `u=1/4` as a critical point because it lies off the
+/// support. Recover the branch from `(0,3/4)` to `(1,1)`.
 #[test]
 fn regular_implicit_component_excludes_off_component_critical_points() {
     // H=16u^2-8u-3-2t-3t^2 has one unit-square branch from
@@ -60782,6 +61225,8 @@ fn regular_implicit_component_excludes_off_component_critical_points() {
     }
 }
 
+/// Extract a geometric branch once from two equations sharing its square. Preserve the
+/// separate residual constraints.
 #[test]
 fn repeated_implicit_component_multiplicity_is_not_topology() {
     // H=16u^2-8u-3-2t-3t^2 has one unit-square branch. Both equations
@@ -60853,6 +61298,8 @@ fn repeated_implicit_component_multiplicity_is_not_topology() {
     }
 }
 
+/// Reduce `(u²−t)²(u+t+1)³` to its square-free support. Verify the surviving factors
+/// despite their different multiplicities.
 #[test]
 fn implicit_component_reduction_removes_mixed_factor_multiplicities() {
     // H=(u^2-t)^2 (u+t+1)^3 has square-free support
@@ -60907,6 +61354,8 @@ fn implicit_component_reduction_removes_mixed_factor_multiplicities() {
     }
 }
 
+/// Keep the isolated pair `(1/4,3/4)` alongside the shared implicit span after
+/// removing the common component.
 #[test]
 fn regular_implicit_component_retains_residual_isolated_candidates() {
     let component = BivariatePolynomial::new(vec![
@@ -60963,6 +61412,8 @@ fn regular_implicit_component_retains_residual_isolated_candidates() {
     }
 }
 
+/// Filter `u=t/4` and `u=1−t/4` independently by `2u−1`. Retain the reversed branch on
+/// the positive side.
 #[test]
 fn rational_component_system_filters_split_components_independently() {
     // u=t/4 lies wholly on the negative branch of 2u-1, while
@@ -61009,6 +61460,8 @@ fn rational_component_system_filters_split_components_independently() {
     }
 }
 
+/// Use Bernstein bounds only for strict exclusion on the unit square. An opaque
+/// positive scalar must not trigger refinement inside this optional shortcut.
 #[test]
 fn bivariate_bernstein_sign_excludes_only_strict_unit_square_misses() {
     let positive = BivariatePolynomial::new(vec![
@@ -61044,6 +61497,8 @@ fn bivariate_bernstein_sign_excludes_only_strict_unit_square_misses() {
     );
 }
 
+/// Keep zeros on box boundaries. Certify `2−3x+2x²` by its positive Bernstein controls
+/// when interval Horner evaluation contains zero.
 #[test]
 fn bivariate_parameter_box_sign_keeps_boundary_zeros_and_bernstein_fallback() {
     let half = r!(1 / 2);
@@ -61225,6 +61680,8 @@ fn rational_component_probe_is_not_an_authoritative_negative() {
     }
 }
 
+/// Convert the identity polynomial to degree-80 Bernstein form. Check every
+/// coefficient against `i/80` even when intermediate binomials exceed a machine word.
 #[test]
 fn power_to_bernstein_remains_exact_beyond_u64_binomials() {
     let degree = 80_usize;
@@ -61243,6 +61700,7 @@ fn power_to_bernstein_remains_exact_beyond_u64_binomials() {
     }
 }
 
+/// Recover `t+t²` as a polynomial square root while preserving the zero constant term.
 #[test]
 fn polynomial_square_root_preserves_even_origin_valuation() {
     let coefficients = [
@@ -61258,6 +61716,7 @@ fn polynomial_square_root_preserves_even_origin_valuation() {
     );
 }
 
+/// Reject a polynomial square root of `t+t²` because its root at zero has odd order.
 #[test]
 fn polynomial_square_root_rejects_odd_origin_valuation() {
     assert_eq!(
@@ -61270,6 +61729,8 @@ fn polynomial_square_root_rejects_odd_origin_valuation() {
     );
 }
 
+/// Exceed the initial lift budget on `t³=1/2` and recover the exact constant fiber
+/// coordinate `u=1/2` on continuation.
 #[test]
 fn bounded_parameter_lifts_rejoin_the_uncapped_authority() {
     // The common solution is `t^3 = 1/2`, `u = 1/2`. The cubic retained
@@ -61345,6 +61806,8 @@ fn bounded_parameter_lifts_rejoin_the_uncapped_authority() {
     }
 }
 
+/// Count the shared double root `β=α²` after specializing at `α³=1/2`. A sign-change
+/// test alone would miss the contact.
 #[test]
 fn specialized_common_fiber_counts_even_multiplicity_in_a_coupled_system() {
     // alpha = cbrt(1/2), beta = alpha^2 = cbrt(1/4). The two equations
@@ -61399,6 +61862,8 @@ fn specialized_common_fiber_counts_even_multiplicity_in_a_coupled_system() {
     }
 }
 
+/// Specialize a coupled cubic system in both directions. The product of defining
+/// equations drops out and leaves the common relation `b=a²`.
 #[test]
 fn specialized_common_fiber_replays_degree_drops_in_either_orientation() {
     let alpha = algebraic_parameter(vec![
@@ -61507,6 +61972,8 @@ fn specialized_common_fiber_replays_degree_drops_in_either_orientation() {
     }
 }
 
+/// Compare sibling parallels by the difference of their signed distances. Common
+/// ancestry alone cannot establish coincident chords.
 #[test]
 fn sibling_normal_offsets_of_one_chord_keep_their_separation() {
     // Two procedural left-normal offsets of one base chord are parallel but
@@ -61861,6 +62328,8 @@ fn independently_selected_quartic_root(lower: Real) -> BezierAlgebraicParameter2
     .unwrap()
 }
 
+/// Fill the equality cache with six isolators for the same quartic root. Preserve
+/// separate selector identities and reject stale matches after chart changes.
 #[test]
 fn recursive_native_equality_cache_saturates_and_separates_changed_charts() {
     use std::cmp::Ordering;
@@ -62055,6 +62524,8 @@ fn recursive_native_comparison_exhaustion_retries_without_caching_failure() {
     }
 }
 
+/// Compare native and recursive representations with root multiplicities one through
+/// three. Check equality under both positive and negative coefficient scaling.
 #[test]
 fn recursive_native_comparison_preserves_odd_and_even_multiplicity() {
     use std::cmp::Ordering;
@@ -62130,6 +62601,8 @@ fn recursive_native_comparison_preserves_odd_and_even_multiplicity() {
     }
 }
 
+/// Keep equality reached at the approximate terminal out of the exact cache. A
+/// subsequent strict comparison must retain its own decision requirements.
 #[test]
 fn recursive_native_approximate_terminal_never_caches_exact_equality() {
     let zero = crate::test_support::terminally_unresolved_zero();
@@ -62335,6 +62808,8 @@ fn recursive_formula_comparisons_replay_equivalent_extension_towers() {
     );
 }
 
+/// Permute the retained source order and check the formula’s value. Decline the local
+/// proof when ordered bases differ and keep the fallback usable.
 #[test]
 fn recursive_formula_source_order_preserves_value_and_typed_local_decline() {
     use std::cmp::Ordering;
@@ -62411,6 +62886,8 @@ fn recursive_formula_source_order_preserves_value_and_typed_local_decline() {
     }
 }
 
+/// Translate a retained point under both policies. Preserve inherited qualification
+/// alongside any approximation consumed by translation.
 #[test]
 fn exact_point_translation_retains_consumed_and_inherited_policies() {
     let outcome = crate::evaluate_under(crate::PredicatePolicy::APPROXIMATE_512, || {
@@ -62522,6 +62999,8 @@ fn qualified_chord_displacement_retains_direction_dependency() {
     assert_eq!(outcome.certainty(), crate::CurveCertainty::Certified);
 }
 
+/// Use a mapped circle cut as a radial ray after a concentric offset. Reverse
+/// traversal and the signed displacement together and retain the endpoint evidence.
 #[test]
 fn mapped_circle_cut_ray_retains_concentric_offsets_and_reversal() {
     use crate::tests::decided;
