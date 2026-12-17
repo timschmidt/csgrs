@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperpath rectangular board bounds (2026-12-17)
+
+Update callers of `PcbBoardOutline::new` that expect `&'static str` to
+accept `hyperpath::BoardBoundsError`. Match `Reversed(axis)` for a proved
+negative extent. Handle `Unresolved { axis, needed, stage }` as a missing
+order proof and retain that diagnostic when propagating the failure.
+Only the reversal keeps the previous display message.
+
+The constructor still checks x first and stops on the first failure.
+Both policies require certified order. Equal coordinates are valid.
+
 ## Hyperpath coincident cell edges (2026-12-17)
 
 Rebuild cached curve cell graphs from the original sources and cuts.

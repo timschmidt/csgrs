@@ -14,12 +14,12 @@ use hyperlimit::{
 };
 use hyperreal::{Problem, Real, RealExactSetFacts, RealSign, SymbolicDependencyMask};
 
-/// Coordinate axis used by an axis-aligned path segment.
+/// Planar coordinate used to describe segment direction or identify a board bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Axis {
-    /// X varies while Y is constant.
+    /// Horizontal coordinate. On an x-aligned segment, y is constant.
     X,
-    /// Y varies while X is constant.
+    /// Vertical coordinate. On a y-aligned segment, x is constant.
     Y,
 }
 

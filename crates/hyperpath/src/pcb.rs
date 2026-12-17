@@ -12,8 +12,8 @@
 use std::cmp::Ordering;
 
 use hyperlimit::{
-    Point2, PredicatePolicy, SegmentIntersection, classify_segment_intersection_with_facts,
-    compare_reals,
+    Escalation, Point2, PredicateOutcome, PredicatePolicy, RefinementNeed, SegmentIntersection,
+    classify_segment_intersection_with_facts, compare_reals,
 };
 use hyperreal::{Real, RealExactSetFacts};
 
@@ -222,14 +222,12 @@ pub struct PcbTrace {
     facts: PcbTraceFacts,
 }
 
-/// Exact axis-aligned PCB board outline.
+/// Closed rectangular board with certified coordinate order.
 ///
-/// This is the first board-edge carrier for routing certification. It models
-/// the common rectangular board-envelope rule exactly and keeps arbitrary board
-/// contours for the later arrangement layer. The split follows Yap's exact
-/// object/predicate boundary: a router may propose traces from grid search, but
-/// edge clearance is accepted only after exact comparison against retained
-/// outline coordinates.
+/// The two corners can describe a segment or a single point. Edge rules
+/// such as [trace clearance](check_trace_board_clearance) compare against
+/// these coordinates directly. For polygonal boards use
+/// [`PcbConvexBoardOutline`] or [`PcbOrthogonalBoardOutline`] as applicable.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbBoardOutline {
     /// Lower included corner of the rectangular board in both coordinates.
@@ -239,6 +237,39 @@ pub struct PcbBoardOutline {
     /// Scalar representation facts for the retained outline coordinates.
     exact: RealExactSetFacts,
 }
+
+/// First coordinate that blocks construction of a [`PcbBoardOutline`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BoardBoundsError {
+    /// The proposed minimum provably exceeds the maximum on this axis.
+    Reversed(
+        /// Coordinate with a strictly negative extent.
+        Axis,
+    ),
+    /// The certified comparison could not establish the order in either direction.
+    Unresolved {
+        /// Coordinate whose order still needs proof.
+        axis: Axis,
+        /// Further capability requested by the scalar predicate.
+        needed: RefinementNeed,
+        /// Stage reported by the unsuccessful comparison.
+        stage: Escalation,
+    },
+}
+
+impl std::fmt::Display for BoardBoundsError {
+    /// Name the affected axis and distinguish an invalid interval from missing proof.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Reversed(Axis::X) => "board outline x bounds must be ordered",
+            Self::Reversed(Axis::Y) => "board outline y bounds must be ordered",
+            Self::Unresolved { axis: Axis::X, .. } => "board outline x bound order is unresolved",
+            Self::Unresolved { axis: Axis::Y, .. } => "board outline y bound order is unresolved",
+        })
+    }
+}
+
+impl std::error::Error for BoardBoundsError {}
 
 /// Orientation of a retained convex PCB board contour.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -419,20 +450,37 @@ pub struct PcbCardinalRectPad {
 }
 
 impl PcbBoardOutline {
-    /// Require certified coordinate order on both axes. Zero extents are admitted.
-    pub fn new(min: Point2, max: Point2, policy: PredicatePolicy) -> Result<Self, &'static str> {
+    /// Retain the supplied corners when both coordinates satisfy `min <= max`.
+    /// The comparison disables the approximate terminal even for a permissive
+    /// policy. Certified equality admits zero extent.
+    ///
+    /// # Errors
+    ///
+    /// Check x before y and stop at the first [reversed](BoardBoundsError::Reversed)
+    /// or [unresolved](BoardBoundsError::Unresolved) interval.
+    pub fn new(
+        min: Point2,
+        max: Point2,
+        policy: PredicatePolicy,
+    ) -> Result<Self, BoardBoundsError> {
         let policy = policy.certified_only();
-        if !matches!(
-            compare_reals(&min.x, &max.x, policy).value(),
-            Some(Ordering::Less | Ordering::Equal)
-        ) {
-            return Err("board outline x bounds must be ordered");
-        }
-        if !matches!(
-            compare_reals(&min.y, &max.y, policy).value(),
-            Some(Ordering::Less | Ordering::Equal)
-        ) {
-            return Err("board outline y bounds must be ordered");
+        for (axis, low, high) in [(Axis::X, &min.x, &max.x), (Axis::Y, &min.y, &max.y)] {
+            match compare_reals(low, high, policy) {
+                PredicateOutcome::Decided {
+                    value: Ordering::Greater,
+                    ..
+                } => {
+                    return Err(BoardBoundsError::Reversed(axis));
+                }
+                PredicateOutcome::Decided { .. } => {}
+                PredicateOutcome::Unknown { needed, stage } => {
+                    return Err(BoardBoundsError::Unresolved {
+                        axis,
+                        needed,
+                        stage,
+                    });
+                }
+            }
         }
         let exact = Real::exact_set_facts([&min.x, &min.y, &max.x, &max.y]);
         Ok(Self { min, max, exact })
@@ -1239,14 +1287,16 @@ pub struct PadBoardClearanceReport {
     pub copper_gap: Option<Real>,
 }
 
-/// Report for one trace-pair clearance check.
+/// Result of checking a trace against other copper, a drill or a board.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TraceClearanceReport {
     /// Classification status.
     pub status: ClearanceStatus,
-    /// Centerline intersection, if it was decided.
+    /// Relation between two trace centerlines when the pair check established one.
     pub centerline_intersection: Option<SegmentIntersection>,
-    /// Exact distance gap used by specialized axis-aligned checks.
+    /// Optional centerline separation between traces, or the signed centerline
+    /// margin for a rectangular board. The latter can be a failing edge
+    /// witness. Neither measurement subtracts the trace radius.
     pub axis_gap: Option<Real>,
 }
 
@@ -1651,10 +1701,11 @@ pub fn check_trace_cardinal_rect_pad_clearance(
 ///
 /// The trace centerline must stay inside the rectangle shrunk by
 /// `trace_width / 2 + required_clearance`. The implementation compares doubled
-/// margins against `trace_width + 2 * clearance`, avoiding square roots and
-/// avoiding a division in the predicate decision. This is the rectangular-board
-/// analogue of exact swept trace clearance; arbitrary board contours should be
-/// routed through exact polygon/arc arrangements.
+/// margins against `trace_width + 2 * clearance`. Supply nonnegative clearance.
+/// Equality passes. The optional gap measures the undoubled centerline
+/// margin, either the first proved violation or the certified minimum.
+/// Unresolved endpoint extrema or an undecided rule without a proved
+/// violation give [`ClearanceStatus::Unknown`].
 pub fn check_trace_board_clearance(
     trace: &PcbTrace,
     board: &PcbBoardOutline,

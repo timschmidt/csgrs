@@ -55132,6 +55132,50 @@ Local evidence branch `rustdoc-path-primitives-20261217` at
 `1e1cb619a4e2fbb56a27e2b18e8c40a79b9e956d` retains `docs/evidence/2026-12-17-path-primitives`
 (36 files, 1,458,117 bytes, digest `7c1efe946293e3c61d64718042890be4cb0f90d01bbc9a3fb4141eb7676fc6c2`).
 
+## Rectangular board order and clearance reuse (17 December 2026)
+
+At `f3b7dbf6b511b5d32b097f110ad40dd75499adce` the three existing board and construction
+checks passed. A new public regression failed because an unresolved
+positive displacement of 2⁻²⁰⁴⁸ got the same string as a proved reversal.
+Hyperpath owns the admission of two closed corners. P6, P8 and P19
+require a separate failure for missing order proof before trace, pad
+or drill checks can use these bounds.
+
+Reviewed the rectangle and trace margin path in
+`crates/hyperpath/src/pcb.rs`, axis meaning in
+`crates/hyperpath/src/segment.rs`, and exports in
+`crates/hyperpath/src/lib.rs`. `BoardBoundsError` distinguishes a reversal
+from the undecided axis, refinement need and predicate stage. The return
+type changes in the unreleased API. See `docs/MIGRATIONS.md` and
+`crates/hyperpath/CHANGELOG.md`. The x then y order, certified policy
+and retained coordinates are unchanged.
+
+In `crates/hyperpath/tests/path_primitives.rs` the logarithm identity
+now requires the typed uncertainty and both rational reversals identify
+their axes. In `crates/hyperpath/tests/pcb_clearance_certainty.rs`
+tested both orders of the hidden displacement on each axis, display
+messages, first failure and zero-width trace reuse on both line boards
+and a point. Under both policies the rational trace counted one order
+comparison on x rejection and two on y rejection or acceptance, before
+and after the change.
+
+Default and all-feature tests including doctests passed (632 and 637).
+All 444 primitive and 27 or 28 clearance bodies have expanded descriptions.
+The respective harnesses had 13 and seven documented declarations.
+Private docs and exports, public all-feature exports and 1,092 derived
+methods on 372 pages passed per applicable build. Only 1,147 derived
+members lacked direct docs among 5,082 library entries, including 55
+compiler-hidden equality markers. Formatting, both all-target Clippy
+runs, detached fuzz Clippy and build, 16 pad replays, 115 review hashes
+and 19 inventory tests passed. HyperDRC, Hypercircuit layout and the
+standalone path comparisons passed all-target checks. Eight serial
+path comparisons passed with 85 verified exactCorelib inputs and
+temporary MPFR development files. Full CI waived.
+
+Local evidence branch `rustdoc-board-bounds-20261217` at
+`b4a25893f65e9d1839ee0d6cc8642d5d7a00e1fd` retains `docs/evidence/2026-12-17-board-bounds`
+(38 files, 1,425,846 bytes, digest `2fc1f6163c29d8237eff7f436a4a5f0f2fae73dfb3465b2ca0d5d03e8218e7bd`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55156,8 +55200,7 @@ native span validation on larger profiles.
 
 In Hyperpath check repeated order comparisons in the larger schedulers, walks
 omitted on unresolved conic areas and transport of represented visits
-into later operations. Examine partially split coincident supports
-and the distinction between an undecided and a reversed board bound.
+into later operations. Examine partially split coincident supports.
 
 Continue Hypercircuit with cumulative candidate storage, cancellation
 inside clearance checks and diagnostic detail for polygon containment

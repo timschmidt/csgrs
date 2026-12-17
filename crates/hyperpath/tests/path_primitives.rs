@@ -330,6 +330,9 @@ fn compound_segment_predicates_honor_the_caller_policy() {
 /// detour, time or ordered box. Check the specific diagnostic at each entry point.
 #[test]
 fn strict_policy_rejects_unresolved_scalar_construction_guards() {
+    use hyperlimit::{Escalation, RefinementNeed};
+    use hyperpath::BoardBoundsError;
+
     let undecidable_zero = ((Real::pi() * Real::e()).ln().unwrap())
         - (Real::pi().ln().unwrap() + Real::e().ln().unwrap());
     let segment = strict_segment!(p(0, 0), p(10, 0));
@@ -398,7 +401,11 @@ fn strict_policy_rejects_unresolved_scalar_construction_guards() {
             Point2::new(right, r(1)),
         )
         .unwrap_err(),
-        "board outline x bounds must be ordered"
+        BoardBoundsError::Unresolved {
+            axis: Axis::X,
+            needed: RefinementNeed::RealRefinement,
+            stage: Escalation::Undecided,
+        }
     );
 }
 
@@ -7304,6 +7311,8 @@ fn pcb_trace_oriented_rect_pad_clearance_reports_rotated_overlap() {
 /// bounds.
 #[test]
 fn pcb_board_outline_rejects_reversed_bounds() {
+    use hyperpath::BoardBoundsError;
+
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
 
     assert_eq!(board.min(), &p(0, 0));
@@ -7311,11 +7320,11 @@ fn pcb_board_outline_rejects_reversed_bounds() {
     assert!(board.exact_facts().all_exact_rational);
     assert_eq!(
         strict_new!(PcbBoardOutline; p(10, 0), p(0, 10)).unwrap_err(),
-        "board outline x bounds must be ordered"
+        BoardBoundsError::Reversed(Axis::X)
     );
     assert_eq!(
         strict_new!(PcbBoardOutline; p(0, 10), p(10, 0)).unwrap_err(),
-        "board outline y bounds must be ordered"
+        BoardBoundsError::Reversed(Axis::Y)
     );
 }
 

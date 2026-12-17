@@ -124,6 +124,104 @@ fn board_bounds_require_certified_order() {
     }
 }
 
+/// The positive displacement is smaller than the terminal resolution.
+/// Swapping the bounds changes the true order but leaves both comparisons
+/// unresolved. A unit displacement proves a reversal on the same axis.
+#[test]
+fn board_order_explains_each_blocked_axis() {
+    use hyperlimit::{Escalation, RefinementNeed};
+    use hyperpath::{Axis, BoardBoundsError};
+    let tiny = hidden_positive();
+    for policy in POLICIES {
+        for (axis, name, near, reversed) in [
+            (
+                Axis::X,
+                "x",
+                Point2::new(tiny.clone(), Real::zero()),
+                point(1, 0),
+            ),
+            (
+                Axis::Y,
+                "y",
+                Point2::new(Real::zero(), tiny.clone()),
+                point(0, 1),
+            ),
+        ] {
+            let fail = |min, max| PcbBoardOutline::new(min, max, policy).unwrap_err();
+            let invalid = fail(reversed, point(0, 0));
+            assert_eq!(invalid, BoardBoundsError::Reversed(axis));
+            assert_eq!(
+                invalid.to_string(),
+                format!("board outline {name} bounds must be ordered")
+            );
+            for error in [fail(near.clone(), point(0, 0)), fail(point(0, 0), near)] {
+                assert_eq!(
+                    error,
+                    BoardBoundsError::Unresolved {
+                        axis,
+                        needed: RefinementNeed::RealRefinement,
+                        stage: Escalation::Undecided,
+                    }
+                );
+                assert_eq!(
+                    error.to_string(),
+                    format!("board outline {name} bound order is unresolved")
+                );
+            }
+        }
+        // Failure on x takes precedence even when the y interval is reversed.
+        assert!(matches!(
+            PcbBoardOutline::new(Point2::new(tiny.clone(), Real::one()), point(0, 0), policy),
+            Err(BoardBoundsError::Unresolved { axis: Axis::X, .. })
+        ));
+    }
+}
+
+/// A trace of zero width on a collapsed board exactly meets a zero
+/// clearance requirement. A positive clearance fails at the same edge.
+#[test]
+fn board_zero_extents_retain_closed_trace_clearance() {
+    use hyperpath::check_trace_board_clearance;
+    for policy in POLICIES {
+        for max in [point(0, 2), point(2, 0), point(0, 0)] {
+            let board = PcbBoardOutline::new(point(0, 0), max.clone(), policy).unwrap();
+            let trace = board_test_trace(point(0, 0), max, policy);
+            for (rule, expected) in [
+                (Real::zero(), ClearanceStatus::CertifiedClear),
+                (Real::one(), ClearanceStatus::ClearanceViolation),
+            ] {
+                let report = check_trace_board_clearance(&trace, &board, &rule, policy);
+                assert_eq!(report.status, expected);
+                assert_eq!(report.axis_gap, Some(Real::zero()));
+            }
+        }
+    }
+}
+
+/// Only the horizontal rejection can skip the second rational comparison.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn board_bounds_stop_at_the_first_failed_comparison() {
+    use hyperreal::dispatch_trace;
+    for policy in POLICIES {
+        for (min, count) in [(point(1, 1), 1), (point(0, 1), 2), (point(0, 0), 2)] {
+            dispatch_trace::reset();
+            let result = dispatch_trace::with_recording(|| {
+                PcbBoardOutline::new(min.clone(), point(0, 0), policy)
+            });
+            assert_eq!(result.is_ok(), min == point(0, 0));
+            let trace = dispatch_trace::take_trace();
+            let calls = trace
+                .dispatch
+                .iter()
+                .filter(|row| row.layer == "hyperlimit")
+                .map(|row| (row.operation, row.path, row.count))
+                .collect::<Vec<_>>();
+            assert_eq!(calls, [("compare_reals", "exact-rational", count)]);
+        }
+    }
+}
+
 /// Uniform local turns do not imply simplicity for the star inscribed in this convex pentagon.
 #[test]
 fn strictly_convex_outline_rejects_crossed_star() {

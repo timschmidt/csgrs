@@ -2,6 +2,10 @@
 
 ## [0.3.0] - Unreleased
 
+`PcbBoardOutline::new` now returns `BoardBoundsError`. A reversed
+interval and an unresolved comparison identify the affected axis
+separately. An unresolved order retains the predicate's reason and stage.
+
 Retraced Bézier fragments keep separate visits even when another source
 contributes the span first. Coincident edges between distinct vertices
 now reverse order at the opposite endpoint, preserving face walks around
