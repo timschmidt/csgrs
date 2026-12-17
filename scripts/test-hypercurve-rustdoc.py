@@ -54,7 +54,10 @@ def check_reviewed_sources(report):
         "bezier_region/tests.rs",
         "bezier_offset/conversion_tests.rs",
         "curve.rs",
+        "curve_corner_cuts.rs",
         "curve_evaluation.rs",
+        "curve_fillet.rs",
+        "curve_fillet_centers.rs",
         "curve_vector.rs",
         "rational_bezier_general/circle_incidence_tests.rs",
     ):

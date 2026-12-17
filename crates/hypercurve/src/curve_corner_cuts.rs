@@ -2,6 +2,8 @@
 
 use super::*;
 
+/// Compare two represented chart coordinates under the caller's policy. Attribute
+/// unresolved order to the operation and original curve family.
 pub(super) fn compare_corner_parameter(
     left: &Real,
     right: &Real,
@@ -14,6 +16,8 @@ pub(super) fn compare_corner_parameter(
     })
 }
 
+/// Classify a scalar in the open unit interval as a trim. Only an incoming cut above one
+/// or an outgoing cut below zero can extend the traversal. Exclude both endpoints.
 pub(super) fn corner_parameter_placement(
     parameter: &Real,
     previous: bool,
@@ -36,6 +40,8 @@ pub(super) fn corner_parameter_placement(
     Ok(None)
 }
 
+/// Place a Bézier root by refining against zero and one. Admit strict trims and
+/// permitted continuations at the incident end, preserving undecided order.
 pub(super) fn bezier_corner_parameter_placement(
     parameter: &BezierParameter2,
     previous: bool,
@@ -71,6 +77,8 @@ pub(super) fn bezier_corner_parameter_placement(
     Ok(None)
 }
 
+/// Compare a retained region parameter with the unit endpoints in its own field. Select
+/// strict trims or outward extensions and leave endpoint ownership to the caller.
 pub(super) fn curve_region_corner_parameter_placement(
     parameter: &CurveParameter2,
     previous: bool,
@@ -106,6 +114,8 @@ pub(super) fn curve_region_corner_parameter_placement(
     Ok(None)
 }
 
+/// Evaluate a represented parameter on the original source or its signed parallel,
+/// preserving invalid geometry and undecided predicates separately.
 pub(super) fn decided_parallel_point(
     parallel: &BezierParallel2,
     parameter: &Real,
@@ -129,6 +139,9 @@ pub(super) fn decided_parallel_point(
     }
 }
 
+/// Recover an exact source contact from a parallel's parameter. A procedural image
+/// requires a proved nonzero denominator. Preserve poles, unresolved denominator
+/// decisions and resource refusals at the calling operation.
 pub(super) fn bezier_parallel_source_point_evidence(
     parallel: &BezierParallel2,
     parameter: &BezierParameter2,
@@ -153,29 +166,31 @@ pub(super) fn bezier_parallel_source_point_evidence(
     .map_err(|cause| ExactCurveError::invalid(operation, family, cause))?
     {
         Classification::Decided(point) => return Ok(point),
-        Classification::Uncertain(crate::UncertaintyReason::Boundary) => {
-            return Err(ExactCurveError::blocked(
-                operation,
-                family,
-                crate::UncertaintyReason::Boundary,
-            ));
+        Classification::Uncertain(reason)
+            if reason == crate::UncertaintyReason::Boundary || reason.is_resource_failure() =>
+        {
+            return Err(ExactCurveError::blocked(operation, family, reason));
         }
         Classification::Uncertain(_) => {}
     }
-    {
-        // A selected fiber can have non-rational coefficients even though the
-        // source curve is rational. Keep the source point in the same procedural
-        // normalized-frame carrier used by analytic parallels instead of rejecting
-        // an exact parameter merely because a one-field coordinate image was not
-        // profitable to materialize.
-        Ok(CurvePoint2::from(crate::BezierAnalyticParallelPoint2::new(
-            parallel.with_distance(Real::zero()),
-            parameter.clone(),
-            policy,
-        )))
-    }
+    // A procedural point can avoid projecting a selected coordinate, but
+    // it still needs a nonzero denominator in the original source chart.
+    curve_evaluation::validate_rational_point(
+        &rational_source,
+        &parameter.clone().into(),
+        family,
+        &policy.strict_counterpart(),
+    )
+    .map_err(|error| error.with_operation(operation))?;
+    Ok(CurvePoint2::from(crate::BezierAnalyticParallelPoint2::new(
+        parallel.with_distance(Real::zero()),
+        parameter.clone(),
+        policy,
+    )))
 }
 
+/// Choose the source or offset contact at a retained parameter. Use direct source
+/// evaluation for Bézier parameters and zero distance for other source selections.
 pub(super) fn curve_region_parallel_point_evidence(
     parallel: &BezierParallel2,
     parameter: &CurveParameter2,
@@ -201,6 +216,8 @@ pub(super) fn curve_region_parallel_point_evidence(
     analytic_parallel_point_evidence(parallel, parameter, operation, family, policy)
 }
 
+/// Borrow the parallel's rational definition by cloning its handle, or promote
+/// polynomial controls to a rational evaluator without changing the parameter.
 pub(super) fn bezier_parallel_rational_source(
     parallel: &BezierParallel2,
     operation: CurveOperation2,
@@ -218,6 +235,8 @@ pub(super) fn bezier_parallel_rational_source(
     .map_err(|cause| ExactCurveError::invalid(operation, family, cause))
 }
 
+/// Dispatch a chord setback to the prepared incident support. Pass the logical run flag
+/// to cusp cuts so a contact beyond one fragment can still belong to the run.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn corner_chamfer_cuts(
     carrier: ExactCornerCarrier2<'_>,
@@ -347,6 +366,9 @@ pub(super) fn corner_chamfer_cuts(
     }
 }
 
+/// Intersect the selected polynomial branch with the setback circle and retain strict
+/// interior contacts. Zero keeps the junction. A positive extension request blocks
+/// because the finite branch supplies no continuation.
 #[allow(clippy::too_many_arguments)]
 fn polynomial_chamfer_cuts(
     branch: &crate::PolynomialCurveBranch2,
@@ -412,6 +434,9 @@ fn polynomial_chamfer_cuts(
     Ok(cuts)
 }
 
+/// Use the cusp's endpoint frame for chord setbacks, including the complementary chart.
+/// A logical run may own an inward support cut beyond this fragment. Only explicit
+/// permission enables an outward cut.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn algebraic_cusp_chamfer_cuts(
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -502,6 +527,8 @@ pub(super) fn algebraic_cusp_chamfer_cuts(
     Ok(cuts)
 }
 
+/// Displace the exact chord endpoint along its unit tangent, testing the inward contact
+/// and any authorized outward contact against the oriented chord domain.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn algebraic_chord_chamfer_cuts(
     chord: &crate::BezierAlgebraicChord2,
@@ -566,6 +593,8 @@ pub(super) fn algebraic_chord_chamfer_cuts(
     Ok(cuts)
 }
 
+/// Evaluate a scalar offset contact directly. For a selected parameter retain the
+/// parallel and its parameter together, blocking unsupported point representations.
 pub(super) fn analytic_parallel_point_evidence(
     parallel: &BezierParallel2,
     parameter: &CurveParameter2,
@@ -592,6 +621,8 @@ pub(super) fn analytic_parallel_point_evidence(
     })
 }
 
+/// Compare the contact with both retained source bounds before applying the incident
+/// traversal's trim and extension rules.
 pub(super) fn retained_parallel_corner_parameter_placement(
     parameter: &CurveParameter2,
     fragment: &crate::BezierParallelFragment2,
@@ -623,6 +654,8 @@ pub(super) fn retained_parallel_corner_parameter_placement(
     ))
 }
 
+/// Classify a strict interior contact as a trim. Reversal exchanges the high and low
+/// continuation rays. A boundary contact is excluded here.
 pub(super) fn retained_parallel_corner_orders_placement(
     start_order: std::cmp::Ordering,
     end_order: std::cmp::Ordering,
@@ -642,6 +675,8 @@ pub(super) fn retained_parallel_corner_orders_placement(
     .then_some(CornerPlacement2::Extension)
 }
 
+/// Refine both endpoint comparisons in the selected chart, admitting strict interiors
+/// and only the authorized continuation at the traversal's incident end.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn selected_fiber_corner_parameter_placement(
     parameter: &CurveParameter2,
@@ -677,6 +712,8 @@ pub(super) fn selected_fiber_corner_parameter_placement(
     .then_some(CornerPlacement2::Extension))
 }
 
+/// Solve fixed chord distance from the selected corner on its own support, retaining
+/// each allowed parameter with the corresponding analytic point.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn selected_fiber_chamfer_cuts(
     fragment: &crate::bezier_split::BezierSelectedFiberFragment2,
@@ -750,6 +787,8 @@ pub(super) fn selected_fiber_chamfer_cuts(
     Ok(cuts)
 }
 
+/// Find fixed-distance contacts on a normal parallel in source units. Respect reversed
+/// traversal when choosing the outward ray and keep zero setback at the junction.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn analytic_parallel_chamfer_cuts(
     fragment: &crate::BezierParallelFragment2,
@@ -832,6 +871,9 @@ pub(super) fn analytic_parallel_chamfer_cuts(
     Ok(cuts)
 }
 
+/// Intersect the native span with the setback circle and optionally search the incident
+/// exterior ray. Recover exact source points and map parameters back to the authored
+/// chart.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bezier_chamfer_cuts(
     source: ExactCornerBezier2<'_>,
@@ -925,6 +967,9 @@ pub(super) fn bezier_chamfer_cuts(
     Ok(cuts)
 }
 
+/// Construct circular setbacks by circle incidence for represented corners or exact
+/// radial rotation for selected corners. A diameter gives one point and larger chords
+/// give none. Filter candidates by the incident sweep.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn arc_chamfer_cuts(
     arc: ExactCornerArc2,
@@ -1087,6 +1132,9 @@ pub(super) fn circular_setback_points(
     })
 }
 
+/// Place a known circular incidence using sweep membership and an interior fraction.
+/// Require continuation through the original corner for extensions. Delegate retained
+/// rational charts to their own inverse map.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn arc_corner_cut_from_incident_point(
     arc: &ExactCornerArc2,
@@ -1159,6 +1207,9 @@ pub(super) fn arc_corner_cut_from_incident_point(
     Ok(None)
 }
 
+/// Apply fillet contact ownership to a point already on the circle. Distinguish endpoint
+/// permissions, deferred junction markers and complementary sweep extensions. Keep
+/// selected evidence for reconstruction.
 pub(crate) fn arc_fillet_cut_from_incident_point(
     arc: &ExactCornerArc2,
     point: CurvePoint2,
@@ -1250,6 +1301,8 @@ pub(crate) fn arc_fillet_cut_from_incident_point(
     }
 }
 
+/// Validate the supporting circle before taking the exact square root of its stored
+/// squared radius.
 pub(super) fn exact_corner_arc_radius(
     arc: &CircularArc2,
     operation: CurveOperation2,
@@ -1262,6 +1315,8 @@ pub(super) fn exact_corner_arc_radius(
         .map_err(|cause| ExactCurveError::invalid(operation, family, cause.into()))
 }
 
+/// Check that extending to the proposed on-circle point in the existing sweep direction
+/// passes through the old junction.
 pub(super) fn arc_extension_contains_corner(
     arc: &CircularArc2,
     point: &Point2,
@@ -1299,6 +1354,9 @@ pub(super) fn arc_extension_contains_corner(
     }
 }
 
+/// Divide positive setback by segment length to obtain the affine displacement. Keep
+/// strict interior cuts and, when allowed, the opposite ray. Zero preserves the
+/// junction.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn line_chamfer_cuts(
     line: &LineSeg2,
@@ -1373,16 +1431,26 @@ pub(super) fn line_chamfer_cuts(
     Ok(cuts)
 }
 
+/// Reconstructed incident traversal before it is spliced into a path.
 pub(super) enum MaterializedCornerSide2 {
-    One(Curve2),
+    /// A single curve covers the surviving side.
+    One(
+        /// Trimmed, unchanged or extended incident curve.
+        Curve2,
+    ),
+    /// The spline stays intact and a continued end span supplies the extra traversal.
     SplineExtension {
+        /// Original spline in its authored knot domain.
         source: Curve2,
+        /// Exact continuation of the incident span beyond its original knot interval.
         extension: Curve2,
+        /// Place the extension after the incoming spline or before the outgoing spline.
         previous: bool,
     },
 }
 
 impl MaterializedCornerSide2 {
+    /// Return the number of additional slots needed beyond the original incident curve.
     pub(super) const fn extra_curve_count(&self) -> usize {
         match self {
             Self::One(_) => 0,
@@ -1390,6 +1458,8 @@ impl MaterializedCornerSide2 {
         }
     }
 
+    /// Move this side into the output in traversal order, keeping a spline continuation
+    /// next to the connector.
     pub(super) fn append_to(self, curves: &mut Vec<Curve2>) {
         match self {
             Self::One(curve) => curves.push(curve),
@@ -1407,13 +1477,35 @@ impl MaterializedCornerSide2 {
     }
 }
 
+/// Ordered remainder of a single closed curve after both cuts at its seam, excluding the
+/// new connector.
 pub(super) enum MaterializedCornerBody2 {
-    One(Curve2),
-    Two(Curve2, Curve2),
-    Three(Curve2, Curve2, Curve2),
+    /// One interval suffices for the entire remainder.
+    One(
+        /// Traversal from the outgoing cut to the incoming cut.
+        Curve2,
+    ),
+    /// A spline has one exterior continuation and a surviving original interval.
+    Two(
+        /// First piece, starting at the outgoing cut.
+        Curve2,
+        /// Second piece, ending at the incoming cut.
+        Curve2,
+    ),
+    /// Both spline ends extend, with the original traversal between them.
+    Three(
+        /// Continuation before the first knot.
+        Curve2,
+        /// Original spline in its authored domain.
+        Curve2,
+        /// Continuation after the last knot.
+        Curve2,
+    ),
 }
 
 impl MaterializedCornerBody2 {
+    /// Join the two reconstructed spline sides without duplicating the source. Requires
+    /// at least one extension and the incoming and outgoing roles assigned at the seam.
     pub(super) fn from_spline_sides(
         next: MaterializedCornerSide2,
         previous: MaterializedCornerSide2,
@@ -1451,6 +1543,7 @@ impl MaterializedCornerBody2 {
         }
     }
 
+    /// Count the slots needed for the remainder before inserting the seam connector.
     pub(super) const fn curve_count(&self) -> usize {
         match self {
             Self::One(_) => 1,
@@ -1459,6 +1552,8 @@ impl MaterializedCornerBody2 {
         }
     }
 
+    /// Move the surviving pieces into the destination from the outgoing cut to the
+    /// incoming cut.
     pub(super) fn append_to(self, curves: &mut Vec<Curve2>) {
         match self {
             Self::One(curve) => curves.push(curve),
@@ -1468,6 +1563,9 @@ impl MaterializedCornerBody2 {
     }
 }
 
+/// Rebuild the traversal between the two cuts on a single curve. Join spline
+/// continuations around the original chart, use affine Bézier extension where supported
+/// and recover arc trim parameters from incidence.
 pub(super) fn materialize_single_curve_corner_body(
     curve: &Curve2,
     previous: &CornerCut2,
@@ -1528,6 +1626,9 @@ pub(super) fn materialize_single_curve_corner_body(
         .map(MaterializedCornerBody2::One)
 }
 
+/// Invert the certified Cartesian contact on the arc. Deferred endpoint markers cannot
+/// supply the parameter needed for lineage. Block missing coordinates or an undecided
+/// inverse.
 pub(super) fn materialized_arc_cut_parameter(
     curve: &Curve2,
     arc: &CircularArc2,
@@ -1555,6 +1656,9 @@ pub(super) fn materialized_arc_cut_parameter(
     }
 }
 
+/// Represent an extended spline by its original traversal and a continuation of the
+/// first or last native span. Require a represented cut and map its authored knot value
+/// to local units.
 pub(super) fn materialize_corner_side(
     curve: &Curve2,
     cut: &CornerCut2,
@@ -1626,6 +1730,9 @@ pub(super) fn materialize_corner_side(
     })
 }
 
+/// Materialize a direct polynomial or rational Bézier interval, including permitted
+/// exterior parameters. Preserve a blocked restriction and reject unsupported native
+/// families.
 pub(super) fn materialize_affine_corner_subcurve(
     curve: &Curve2,
     start: &Real,
@@ -1659,6 +1766,9 @@ pub(super) fn materialize_affine_corner_subcurve(
     }
 }
 
+/// Reconstruct one native side using the certified cut. Preserve the junction for zero
+/// setback, retain circular incidence on trims and continue supported lines, circles or
+/// affine Bézier charts for extensions.
 pub(super) fn materialize_corner_cut(
     curve: &Curve2,
     cut: &CornerCut2,
@@ -1751,20 +1861,41 @@ pub(super) fn materialize_corner_cut(
                 )
             })?;
             if let Some(line) = exact_linear_corner_line(curve) {
-                let extended = if previous {
-                    LineSeg2::try_new(line.start().clone(), point.clone())
+                // An outward contact continues the original traversal. The
+                // opposite endpoint still owns its tangencies, while the
+                // old junction is now strictly inside the extended segment.
+                let (start, end, retained) = if previous {
+                    (
+                        line.start().clone(),
+                        point.clone(),
+                        crate::BezierEndpoint::Start,
+                    )
                 } else {
-                    LineSeg2::try_new(point.clone(), line.end().clone())
-                }
-                .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))?;
-                Ok(match curve.geometry() {
-                    Some(CurveGeometry2::QuadraticBezier(source))
-                        if source.retained_exact_line_image().is_some() =>
-                    {
-                        Curve2::from(QuadraticBezier2::from_line_segment(extended))
-                    }
-                    _ => Curve2::from(extended),
-                })
+                    (
+                        point.clone(),
+                        line.end().clone(),
+                        crate::BezierEndpoint::End,
+                    )
+                };
+                let extended = line
+                    .fragment_between_with_certified_direction(start, end, false)
+                    .map_err(|cause| ExactCurveError::invalid(operation, curve.family(), cause))?;
+                let Some(CurveGeometry2::QuadraticBezier(source)) = curve.geometry() else {
+                    return Ok(Curve2::from(extended));
+                };
+                let contacts: Vec<_> = source
+                    .retained_parallel_line_tangent_contacts()
+                    .iter()
+                    .filter(|contact| contact.line_endpoint() == retained)
+                    .cloned()
+                    .collect();
+                Ok(Curve2::from(if contacts.is_empty() {
+                    QuadraticBezier2::from_line_segment(extended)
+                } else {
+                    QuadraticBezier2::from_line_segment_with_parallel_tangent_contacts(
+                        extended, contacts,
+                    )
+                }))
             } else if let Some(CurveGeometry2::CircularArc(arc)) = curve.geometry() {
                 Ok(Curve2::from(if previous {
                     CircularArc2::new_with_certified_radius(
@@ -1828,6 +1959,8 @@ pub(super) fn materialize_corner_cut(
     }
 }
 
+/// Require decided internal joins and closing seam before a closed-path edit. Attribute
+/// invalid joins or unresolved connectivity to the requested operation.
 pub(super) fn certify_closed_path(
     path: &CurvePath2,
     operation: CurveOperation2,
@@ -1845,6 +1978,8 @@ pub(super) fn certify_closed_path(
     }
 }
 
+/// Require a strict interior split in the given chart. Distinguish an invalid cut from a
+/// blocked endpoint comparison.
 pub(super) fn validate_strict_split_parameter(
     domain_start: &Real,
     parameter: &Real,
@@ -1870,6 +2005,8 @@ pub(super) fn validate_strict_split_parameter(
     }
 }
 
+/// Require a nonempty ascending restriction inside the closed source domain, preserving
+/// an ordering blocker when any comparison is unresolved.
 pub(super) fn validate_subcurve_range(
     domain_start: &Real,
     start: &Real,
@@ -1898,5 +2035,187 @@ pub(super) fn validate_subcurve_range(
             family,
             crate::UncertaintyReason::Ordering,
         )),
+    }
+}
+
+/// Verify the blockers and retained point images consumed by corner edits.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::UncertaintyReason;
+    use crate::test_support::{
+        after_denial, assert_same_point, point as p, sqrt_half_parameter,
+        terminally_unresolved_zero,
+    };
+
+    /// The source is (2t, 2t²). Even a warm root image cannot satisfy a
+    /// refused operation. The retry must give (√2, 1) on the source.
+    #[test]
+    fn selected_source_contact_preserves_work_refusal() {
+        let curve = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 2));
+        let parallel = curve.parallel_left(Real::one()).unwrap();
+        let parameter = BezierParameter2::Algebraic(sqrt_half_parameter());
+        let family = CurveFamily2::QuadraticBezier;
+        let expected = CurvePoint2::from(Point2::new(Real::from(2).sqrt().unwrap(), Real::one()));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for operation in [CurveOperation2::Chamfer, CurveOperation2::Fillet] {
+                let contact = || {
+                    bezier_parallel_source_point_evidence(
+                        &parallel, &parameter, operation, family, &policy,
+                    )
+                };
+                assert_same_point(&contact().unwrap(), &expected, &policy);
+                after_denial(|| {
+                    assert!(matches!(contact(), Err(ExactCurveError::Blocked(blocker))
+                        if blocker.reason() == UncertaintyReason::BudgetExhausted
+                            && blocker.operation() == operation
+                            && blocker.family() == Some(family)));
+                });
+                assert_same_point(&contact().unwrap(), &expected, &policy);
+            }
+        }
+    }
+
+    /// At t = 1/√2 the weight polynomial 1 + (u − 2)t² is u/2.
+    /// A known pole and an unresolved zero both prevent a finite image.
+    #[test]
+    fn selected_source_contact_requires_nonzero_denominator() {
+        let parameter = BezierParameter2::Algebraic(sqrt_half_parameter());
+        let policy = CurveContext::STRICT;
+        let family = CurveFamily2::RationalBezier;
+        for (u, known_pole) in [(Real::zero(), true), (terminally_unresolved_zero(), false)] {
+            let source = RationalBezier2::try_new(
+                vec![p(0, 0), p(1, 0), p(2, 2)],
+                vec![Real::one(), Real::one(), u - Real::one()],
+            )
+            .unwrap();
+            let Classification::Uncertain(reason) =
+                crate::rational_bezier_general::exact_contact_point_evidence(
+                    &source, &parameter, &policy,
+                )
+                .unwrap()
+            else {
+                panic!("a zero denominator cannot define a finite contact");
+            };
+            if known_pole {
+                assert_eq!(reason, UncertaintyReason::Boundary);
+            }
+            let parallel = source.parallel_left(Real::zero()).unwrap();
+            let operation = CurveOperation2::Chamfer;
+            let evidence = bezier_parallel_source_point_evidence(
+                &parallel, &parameter, operation, family, &policy,
+            );
+            assert!(
+                matches!(evidence, Err(ExactCurveError::Blocked(blocker))
+                if blocker.operation()==operation && blocker.family()==Some(family) && blocker.reason()==reason),
+                "expected {reason:?} instead of a source point (known pole = {known_pole})"
+            );
+        }
+    }
+
+    /// Extending a signed offset through a chamfer must retain the same
+    /// support and compose another offset in the current traversal.
+    #[test]
+    fn extended_chamfer_line_keeps_the_signed_offset() {
+        check_line_extension(false);
+    }
+
+    /// A promoted line keeps the tangent at the surviving endpoint.
+    /// The old corner becomes interior and cannot own an endpoint proof.
+    #[test]
+    fn extended_chamfer_quadratic_keeps_only_the_surviving_contact() {
+        check_line_extension(true);
+    }
+
+    /// Extend (0, 1)→(4, 1) to (9, 1) and (4, 1)→(4, 6) back to
+    /// (4, −5). Both setbacks exceed the respective finite lengths, so
+    /// there is exactly one solution in either path direction.
+    fn check_line_extension(promote: bool) {
+        use crate::BezierEndpoint::{End, Start};
+        use crate::bezier::BezierParallelLineTangentContact2 as Contact;
+        use crate::test_support::{certified, scalar};
+        let base = LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap();
+        let offset = base.offset_left(Real::one()).unwrap();
+        let first = if promote {
+            let start = QuadraticBezier2::new(p(0, 1), p(2, 1), p(4, 3))
+                .parallel_left(Real::zero())
+                .unwrap();
+            let end = QuadraticBezier2::new(p(0, 3), p(2, 1), p(4, 1))
+                .parallel_left(Real::zero())
+                .unwrap();
+            Curve2::from(
+                QuadraticBezier2::from_line_segment_with_parallel_tangent_contacts(
+                    offset.clone(),
+                    vec![
+                        Contact::new(start, Real::zero(), Start, false),
+                        Contact::new(end, Real::one(), End, false),
+                    ],
+                ),
+            )
+        } else {
+            Curve2::from(offset.clone())
+        };
+        let path = CurvePath2::try_new(vec![
+            first,
+            LineSeg2::try_new(p(4, 1), p(4, 6)).unwrap().into(),
+        ])
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for reversed in [false, true] {
+                let path = if reversed {
+                    path.reversed().unwrap()
+                } else {
+                    path.clone()
+                };
+                let (incoming, outgoing) = if reversed { (6, 5) } else { (5, 6) };
+                let solutions = certified(
+                    path.chamfer_vertex_by_setbacks_with_policy(
+                        1,
+                        scalar(incoming),
+                        scalar(outgoing),
+                        CurveCornerMode2::TrimOrExtend,
+                        &policy,
+                    )
+                    .unwrap(),
+                );
+                let CurveCornerSolutions2::Unique(result) = solutions else {
+                    panic!("expected two extensions")
+                };
+                let [first, connector, last] = result.curves() else {
+                    panic!("expected one connector")
+                };
+                let (a, b) = if reversed {
+                    (p(4, -5), p(9, 1))
+                } else {
+                    (p(9, 1), p(4, -5))
+                };
+                assert_eq!(connector.start().coordinates(), Some(&a));
+                assert_eq!(connector.end().coordinates(), Some(&b));
+                let extended = if reversed { last } else { first };
+                if promote {
+                    let Some(CurveGeometry2::QuadraticBezier(curve)) = extended.geometry() else {
+                        panic!("lost quadratic")
+                    };
+                    let [contact] = curve.retained_parallel_line_tangent_contacts() else {
+                        panic!("expected one surviving tangent")
+                    };
+                    assert_eq!(contact.line_endpoint(), if reversed { End } else { Start });
+                    assert_eq!(
+                        contact.parallel().point_at(contact.parameter()).unwrap(),
+                        p(0, 1)
+                    );
+                }
+                let line = exact_linear_corner_line(extended).unwrap();
+                assert!(line.shares_support_line(&offset));
+                let repeated = line.offset_left(scalar(2)).unwrap();
+                let expected = base
+                    .offset_left(scalar(if reversed { -1 } else { 3 }))
+                    .unwrap();
+                assert_eq!(
+                    repeated.retained_offset_relation(&expected, &policy),
+                    Some(crate::segment::RetainedLineRelation2::Coincident)
+                );
+            }
+        }
     }
 }

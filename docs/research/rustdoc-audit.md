@@ -52225,6 +52225,67 @@ Local evidence branch `rustdoc-curve-dispatch-20261217` at
 `fb8303600ab040742dbb6489ee35d2db77095193` retains `docs/evidence/2026-12-17-curve-dispatch`
 (80 files, 1,037,278 bytes, digest `ba5e2d27023452cd1ccaf29292256d4bcfe7272efa87f8b7ad484565ddf932d3`).
 
+## Hypercurve corner contacts, extension and fillet charts (17 December 2026)
+
+Base `46f51db5c9dbb95e616820e3e05e6aa3614ddbd3`. Hypercurve owns
+corner selection, admission of contact points and reconstruction of the
+incident supports (P14, P17–P20). P37 covers the descriptions and examples.
+Read `crates/hypercurve/src/curve_corner_cuts.rs`, traced the selected
+source evidence into chamfer and fillet edits, and reviewed the undocumented
+declarations, chart selection, coincident and collapsed contacts and test
+cases in `crates/hypercurve/src/curve_fillet.rs` and
+`crates/hypercurve/src/curve_fillet_centers.rs`. The latter reviews cover
+the affected sections. They do not establish closure of all pairs.
+
+Four regression tests failed before repair.
+
+- At the selected positive root of `2t² − 1`, the source `(2t, 2t²)`
+  gives `(√2, 1)`. The fallback constructed a procedural point even
+  after a work refusal. The test warms the proof, checks the blocker,
+  operation and family for both edits, then retries under both policies.
+- For weight `1 + (u − 2)t²` at that root, known zero and an unresolved
+  zero for `u` distinguish a proved pole from an undecided sign. The
+  latter escaped as a point. Preserve boundary and resource refusals
+  and require the existing strict denominator guard before retaining
+  a procedural definition. Neither case licenses cancellation.
+- Extending two incident lines by chord setbacks 5 and 6 should give
+  contacts `(9, 1)` and `(4, −5)`. Reconstruction lost the offset support
+  on the native line and the surviving tangent on its affine quadratic
+  representation. Both now use the oriented fragment constructor. The
+  quadratic keeps only contacts on the unchanged endpoint. Check both
+  traversals and policies and apply a further left offset of 2. Its signed
+  distance from the original support is 3 forward and −1 in reverse.
+
+The `CurveFillet2::new` example distinguishes two extension solutions
+from a single exact center selection. It checks both trim points. The
+private library and test inventories close 157 declarations and 21 test
+descriptions without adding gaps. All 35 registered cases in these files
+have descriptions in each expansion. In `scripts/test-hypercurve-rustdoc.py`,
+monitor all three source paths. Removing the selected source helper's
+description from both JSON reports previously passed the comparison.
+It now fails the direct source check.
+
+Focused checks passed under the owner's full workflow waiver. The default
+build ran 22 unit and 19 integration cases. The optimized all-feature
+build ran 115 unit and 138 integration cases including dispatch, repeated
+offsets and a second chamfer of the generated chord. The archived comparison
+checks executable Rust against the test build after the final documentation
+additions. Workspace formatting, Hypercurve all-feature library and test
+Clippy with warnings denied, 25 tool tests, 10 doctests per configuration,
+private HTML and JSON, harness reports and expanded test inventories passed.
+
+Default and all-feature expansions document 2,100 of 2,766 and 2,165 of
+2,831 tests respectively. Both still lack descriptions on 214 non-public
+declarations, 12 trait implementation members and 666 registered tests.
+Separate inventories record 1,636 and 1,673 derived members, 237 and 286
+named re-exports and 43 and 48 additional harness-derived members.
+The checks do not establish full source or configuration coverage or
+a performance bound.
+
+Local evidence branch `rustdoc-corner-cuts-20261217` at
+`b4fde421de66cb1896d43f573a5f40eac64a905d` retains `docs/evidence/2026-12-17-corner-cuts`
+(51 files, 800,605 bytes, digest `a55ad0f147c25d7bd5b9e3f3a707c8debe24856536faa4683a1bd7a60869fe21`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

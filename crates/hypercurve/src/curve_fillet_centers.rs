@@ -1089,6 +1089,9 @@ pub(super) enum FilletOffsetCarrier2<'a, 'b> {
 }
 
 impl FilletOffsetCarrier2<'_, '_> {
+    /// Recover the radial from one incident support and its center witness. Keep the
+    /// orientation and signed distance of the selected normal or concentric frame.
+    /// Return no frame when its required parameter is absent.
     pub(super) fn retained_fillet_frame(
         &self,
         anchor_is_previous: bool,
@@ -1390,18 +1393,33 @@ impl FilletOffsetCarrier2<'_, '_> {
 /// cut. Its unit tangent chord retains that side without reconstructing a
 /// vanishing hodograph; the scale orients the original offset's traversal.
 pub(super) struct FilletSourceFrame2 {
+    /// Directed chord encoding the surviving one-sided tangent when the ordinary
+    /// derivative vanishes.
     pub(super) tangent: crate::BezierAlgebraicChord2,
+    /// Sign relating the regular source frame to the original offset's traversal at this
+    /// contact.
     pub(super) derivative_scale: RealSign,
 }
 
+/// One solution of the center equations with the source coordinates and incidence
+/// relations needed to recover the tangencies.
 pub(super) struct FilletCenterWitness2 {
+    /// Optional one-sided frames for stationary contacts on the incoming and outgoing
+    /// sources.
     pub(super) source_frames: [Option<FilletSourceFrame2>; 2],
+    /// Common point of the center loci in its retained coordinate field.
     pub(super) point: CurvePoint2,
+    /// Available parameter of this center on the incoming offset support.
     pub(super) previous_parameter: Option<CurveParameter2>,
+    /// Available parameter of this center on the outgoing offset support.
     pub(super) next_parameter: Option<CurveParameter2>,
+    /// Tangent signs and construction data available for selecting a reconstruction
+    /// frame.
     pub(super) retained_anchor_evidence: Option<RetainedFilletAnchorEvidence2>,
 }
 
+/// Negate the sign of an oriented relation after reversing one direction, preserving
+/// zero.
 pub(super) const fn reverse_fillet_sign(sign: RealSign) -> RealSign {
     match sign {
         RealSign::Positive => RealSign::Negative,
@@ -1410,6 +1428,8 @@ pub(super) const fn reverse_fillet_sign(sign: RealSign) -> RealSign {
     }
 }
 
+/// Combine a change of signed radius with the original circle's traversal reversal.
+/// Reject a zero radius and block an unresolved orientation.
 pub(super) fn retained_fillet_cusp_support_reverses_source(
     source: &crate::BezierAlgebraicCuspSemicircleFragment2,
     support: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -1437,6 +1457,7 @@ pub(super) fn retained_fillet_cusp_support_reverses_source(
 }
 
 impl FilletCenterWitness2 {
+    /// Borrow the available center coordinate for the requested incident side.
     pub(super) fn parameter(&self, previous: bool) -> Option<&CurveParameter2> {
         if previous {
             self.previous_parameter.as_ref()
@@ -1446,24 +1467,43 @@ impl FilletCenterWitness2 {
     }
 }
 
+/// Coincident center supports requiring domain intersection and possibly an additional
+/// contact constraint.
 pub(super) enum FilletCenterCoincidence2 {
+    /// The participating carriers already supply the support descriptions for the
+    /// coincidence solve.
     Support,
     /// A represented chart of the original retained chord's support. Its
     /// original endpoint fields continue to own finite-domain admission.
-    LinearSource(LineSeg2),
+    LinearSource(
+        /// Directed segment used to solve on the chord's line while the original chord
+        /// retains its endpoint constraints.
+        LineSeg2,
+    ),
 }
 
+/// Results of intersecting two center loci, keeping isolated witnesses separate from
+/// continuous components and support coincidences.
 #[derive(Default)]
 pub(super) struct FilletCenters2 {
+    /// First isolated witness, stored inline for singleton intersections.
     pub(super) first: Option<FilletCenterWitness2>,
+    /// Second inline slot for a second line-circle or circle-circle intersection.
     pub(super) second: Option<FilletCenterWitness2>,
+    /// Further isolated witnesses in discovery order.
     pub(super) overflow: Vec<FilletCenterWitness2>,
+    /// Parameter correspondences that may leave one or more free contact coordinates.
     pub(super) components: Vec<crate::bezier_offset::CurveParameterComponent2>,
+    /// Shared support evidence for the specialized coincidence solver, when present.
     pub(super) coincident: Option<FilletCenterCoincidence2>,
+    /// Record a domain exclusion so an empty solve can distinguish it from the absence
+    /// of a tangent circle.
     pub(super) outside_domain: bool,
 }
 
 impl FilletCenters2 {
+    /// Append an isolated center in solve order, allocating overflow storage only after
+    /// filling both inline slots.
     pub(super) fn push(&mut self, witness: FilletCenterWitness2) {
         if self.first.is_none() {
             self.first = Some(witness);
@@ -1474,6 +1514,8 @@ impl FilletCenters2 {
         }
     }
 
+    /// Visit isolated witnesses in insertion order. Component constraints and
+    /// coincidences are handled separately.
     pub(super) fn iter(&self) -> impl Iterator<Item = &FilletCenterWitness2> {
         self.first
             .iter()
@@ -1481,6 +1523,8 @@ impl FilletCenters2 {
             .chain(self.overflow.iter())
     }
 
+    /// Borrow isolated witnesses mutably for transport of parameters and orientation
+    /// evidence in solve order.
     pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = &mut FilletCenterWitness2> {
         self.first
             .iter_mut()
@@ -1489,6 +1533,9 @@ impl FilletCenters2 {
     }
 }
 
+/// Enumerate the left then right center loci, checking contact domains, normal
+/// orientation and request constraints. Resolve coincident supports and continuous
+/// families before reporting candidates or a specific exclusion.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_carrier_fillet_corner(
     previous: ExactCornerCarrier2<'_>,
@@ -1775,6 +1822,8 @@ pub(super) fn solve_carrier_fillet_corner(
     Ok(candidates.finish(empty_reason))
 }
 
+/// Expose the selected circle fragment's parameter bounds in the shared curve chart
+/// without projecting either selection.
 pub(super) fn retained_fillet_cusp_fragment_range(
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
 ) -> crate::CurveParameterRange2 {
@@ -1784,6 +1833,8 @@ pub(super) fn retained_fillet_cusp_fragment_range(
     )
 }
 
+/// Require a decided positive-length test, preserving an invalid correspondence or
+/// unresolved predicate as a fillet failure.
 pub(super) fn retained_fillet_positive_overlap(
     result: crate::CurveResult<Classification<bool>>,
     family: CurveFamily2,
@@ -1800,6 +1851,8 @@ pub(super) fn retained_fillet_positive_overlap(
     }
 }
 
+/// Test positive-length coincidence after clipping the circular side to its retained
+/// fragment and the mapped side to the supplied interval.
 pub(super) fn retained_fillet_cusp_mapped_overlap_is_positive(
     cusp: &crate::BezierAlgebraicCuspSemicircleFragment2,
     overlap: &crate::bezier_offset::BezierAlgebraicCuspSemicircleMappedOverlap2,
@@ -1817,6 +1870,8 @@ pub(super) fn retained_fillet_cusp_mapped_overlap_is_positive(
     )
 }
 
+/// Clip a circle-pair correspondence to both selected fragments. A shared endpoint alone
+/// does not establish a family of centers.
 pub(super) fn retained_fillet_cusp_pair_overlap_is_positive(
     first: &crate::BezierAlgebraicCuspSemicircleFragment2,
     second: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -1924,6 +1979,9 @@ pub(super) fn retained_fillet_pair_contact_rational_point_on_arc(
     Ok(None)
 }
 
+/// Construct the finite interval used to clip an incident ray against an ascending
+/// overlap. Use the first barrier or the overlap's far bound. Equal bounds exclude
+/// positive length. The caller still intersects this interval with the correspondence.
 pub(super) fn retained_fillet_incident_overlap_range(
     overlap: &crate::CurveParameterRange2,
     domain: &crate::bezier_offset::BezierParallelIncidentDomain2,
@@ -1955,6 +2013,8 @@ pub(super) fn retained_fillet_incident_overlap_range(
     )
 }
 
+/// Refine the relative order of two exact overlap limits, preserving comparison failures
+/// under the incident family.
 pub(super) fn retained_fillet_curve_region_parameter_order(
     first: &CurveParameter2,
     second: &CurveParameter2,
@@ -2057,6 +2117,8 @@ pub(super) fn retained_fillet_arc_cusp_overlap_is_positive(
     Ok(false)
 }
 
+/// Test the selected correspondence over the authored analytic interval first and then
+/// any admitted continuation, always clipping the circle to its selected fragment.
 pub(super) fn retained_selected_fillet_overlap_is_positive(
     overlap: &crate::bezier_offset::BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2,
     analytic_range: &crate::CurveParameterRange2,
@@ -2092,6 +2154,9 @@ pub(super) fn retained_selected_fillet_overlap_is_positive(
     )
 }
 
+/// Filter a circle and parallel contact by both domains and adjust tangent signs for
+/// support reversals. Store the center parameters in traversal order and orient the
+/// retained cross product from the analytic anchor.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn retain_cusp_parallel_fillet_contact(
     centers: &mut FilletCenters2,
@@ -2200,6 +2265,9 @@ pub(super) fn retain_cusp_parallel_fillet_contact(
     Ok(())
 }
 
+/// Intersect a pair of noncollapsed offset carriers, preserving finite contacts, overlap
+/// components, coincidence evidence and domain exclusions. Collapsed point offsets
+/// require prior constraint handling.
 pub(super) fn fillet_offset_centers(
     previous: &FilletOffsetCarrier2<'_, '_>,
     next: &FilletOffsetCarrier2<'_, '_>,
@@ -6051,6 +6119,9 @@ pub(super) fn fillet_cut_from_center(
     }
 }
 
+/// Undo the signed normal displacement of the center and locate its foot on the original
+/// chord. Reuse an available offset parameter to check placement before recovering the
+/// source coordinate.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn algebraic_chord_fillet_cut_from_center(
     source: &crate::BezierAlgebraicChord2,
@@ -6112,6 +6183,8 @@ pub(super) fn algebraic_chord_fillet_cut_from_center(
     )
 }
 
+/// Require a known normal-offset relation and use its reversal to choose the incident
+/// ray. Accept a certified interior directly or compare the exact chord endpoints.
 pub(super) fn algebraic_chord_parallel_parameter_placement(
     source: &crate::BezierAlgebraicChord2,
     parameter: &crate::bezier_offset::BezierAlgebraicChordParameter2,
@@ -6162,6 +6235,8 @@ pub(super) fn algebraic_chord_parallel_parameter_placement(
     .then_some(CornerPlacement2::Extension))
 }
 
+/// Recover a chord coordinate for a point already known to lie on its support, admitting
+/// only strict trims or permitted outward continuation.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn algebraic_chord_corner_cut_from_support_point(
     source: &crate::BezierAlgebraicChord2,
@@ -6206,6 +6281,8 @@ pub(super) fn algebraic_chord_corner_cut_from_support_point(
     }))
 }
 
+/// Project an incident point onto the directed line in affine units using the dot
+/// product divided by squared length. Incidence is the caller's responsibility.
 pub(super) fn line_parameter_at_point(
     line: &LineSeg2,
     point: &Point2,
@@ -6271,6 +6348,8 @@ pub(super) fn algebraic_chord_domain_matches_line_witness(
     Ok(equal(source.start(), &witness_end)? && equal(source.end(), &witness_start)?)
 }
 
+/// Lift a line with caller-certified distinct endpoints to a selected chord, retaining
+/// construction errors and unresolved predicates.
 pub(super) fn algebraic_chord_from_line_support(
     line: &LineSeg2,
     operation: CurveOperation2,
@@ -6291,6 +6370,9 @@ pub(super) fn algebraic_chord_from_line_support(
     }
 }
 
+/// Intersect signed line offsets for a connected corner. Trim-only uses the turn's side
+/// and extension tests both sides. Reject parallel tangents and filter surviving cuts by
+/// the supplied constraints.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_line_fillet_corner(
     previous: &LineSeg2,
@@ -6442,6 +6524,8 @@ pub(super) fn solve_line_fillet_corner(
     }))
 }
 
+/// Return a unit direction and positive length, using structural axis signs when
+/// available. Reject zero length and block an unresolved squared norm.
 pub(super) fn line_unit_direction(
     dx: &Real,
     dy: &Real,

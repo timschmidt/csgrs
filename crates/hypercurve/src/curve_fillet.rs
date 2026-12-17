@@ -7,10 +7,16 @@ use super::*;
 pub enum CurveFilletContact2 {
     /// Selects one location in the incident input curve's parameter chart.
     /// Retained algebraic parameters keep their source and root evidence.
-    Parameter(CurveParameter2),
+    Parameter(
+        /// Selected source location, including its original chart dependencies.
+        CurveParameter2,
+    ),
     /// Selects every incident source location at this exact point.
     /// This also names circular extension contacts outside the authored chart.
-    Point(CurvePoint2),
+    Point(
+        /// Exact point shared by every matching visit to the incident support.
+        CurvePoint2,
+    ),
 }
 
 /// Exact design data for a circular fillet.
@@ -29,7 +35,42 @@ pub struct CurveFillet2 {
 }
 
 impl CurveFillet2 {
-    /// Requests every admissible fillet of this radius.
+    /// Request every admissible fillet of this radius, initially leaving
+    /// the center and both contacts free.
+    ///
+    /// Construction stores the radius without a sign test. When editing a
+    /// valid path corner, a negative radius gives [`CurveError::InvalidCornerOptions`],
+    /// zero gives [`CurveCornerNoSolution2::ZeroDesignValue`] and an undecided
+    /// sign blocks the edit. If a continuous family remains, the solver
+    /// reports [`CurveError::FilletConstraintRequired`].
+    ///
+    /// With extension allowed, a right angle admits centers on both sides
+    /// of the turn. Select the inner one by its exact center.
+    ///
+    /// ```
+    /// use hypercurve::{
+    ///     CurveCornerMode2, CurveCornerSolutions2, CurveFillet2, CurveGeometry2,
+    ///     CurvePath2, LineSeg2, Point2,
+    /// };
+    ///
+    /// let p = |x: i32, y: i32| Point2::from_values(x, y);
+    /// let path = CurvePath2::try_new(vec![
+    ///     LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap().into(),
+    ///     LineSeg2::try_new(p(4, 0), p(4, 4)).unwrap().into(),
+    /// ]).unwrap();
+    /// let mode = CurveCornerMode2::TrimOrExtend;
+    /// let mut request = CurveFillet2::new(1.into());
+    /// assert_eq!(path.fillet_vertex(1, &request, mode).unwrap().candidate_count(), 2);
+    ///
+    /// request.center = Some(p(3, 1).into());
+    /// let CurveCornerSolutions2::Unique(edited) = path.fillet_vertex(1, &request, mode).unwrap()
+    /// else { panic!("expected one inner fillet") };
+    /// let Some(CurveGeometry2::CircularArc(arc)) = edited.curves()[1].geometry()
+    /// else { panic!("expected a circular connector") };
+    /// assert_eq!(arc.center(), &p(3, 1));
+    /// assert_eq!(arc.start(), &p(3, 0));
+    /// assert_eq!(arc.end(), &p(4, 1));
+    /// ```
     pub fn new(radius: Real) -> Self {
         Self {
             radius,
@@ -38,11 +79,15 @@ impl CurveFillet2 {
         }
     }
 
+    /// Report whether any center or incident contact was supplied in addition to the
+    /// radius.
     pub(crate) fn has_constraints(&self) -> bool {
         self.center.is_some() || self.contacts.iter().any(Option::is_some)
     }
 }
 
+/// Identify a family still requiring a selection constraint before a finite fillet can
+/// be published.
 fn constraint_required(family: CurveFamily2) -> ExactCurveError {
     ExactCurveError::invalid(
         CurveOperation2::Fillet,
@@ -51,6 +96,8 @@ fn constraint_required(family: CurveFamily2) -> ExactCurveError {
     )
 }
 
+/// Require decided coincidence between two exact points, propagating the unresolved
+/// predicate with the incident family.
 fn fillet_point_matches(
     actual: &CurvePoint2,
     requested: &CurvePoint2,
@@ -67,6 +114,8 @@ fn fillet_point_matches(
     }
 }
 
+/// Invert a nonconstant affine parameter map without clipping extension contacts to the
+/// unit interval. Preserve invalid division and blocked images.
 fn inverse_fillet_parameter(
     parameter: &CurveParameter2,
     scale: &Real,
@@ -89,14 +138,23 @@ fn inverse_fillet_parameter(
     }
 }
 
+/// Decide whether the solver's cut parameter identifies an actual source visit or may be
+/// a placeholder for a geometric contact.
 #[derive(Clone, Copy)]
 pub(crate) enum FilletContactChart2 {
+    /// An ordinary cut carries its local coordinate for comparison with the mapped
+    /// request.
     Parameter,
+    /// An interior circular rational cut can distinguish repeated visits, while an
+    /// extension can carry only a marker.
     RationalCircle,
+    /// The sweep owns contact incidence and its deferred cut need not carry a parameter.
     CircularSweep,
 }
 
 impl FilletContactChart2 {
+    /// Classify a prepared rational circle first, then a native arc, and use ordinary
+    /// parameter matching on other sources.
     pub(crate) fn for_curve(curve: &Curve2, rational_circle: bool) -> Self {
         if rational_circle {
             Self::RationalCircle
@@ -107,6 +165,8 @@ impl FilletContactChart2 {
         }
     }
 
+    /// Allow parameter equality only when this chart preserves a source location for the
+    /// given cut placement.
     fn retains_parameter(self, cut: &CornerCut2) -> bool {
         match self {
             Self::Parameter => true,
@@ -119,14 +179,22 @@ impl FilletContactChart2 {
     }
 }
 
+/// Bind one fillet request to the incoming and outgoing source charts used by the
+/// current solve.
 pub(crate) struct FilletConstraintBinding2<'a> {
+    /// Radius and simultaneous center and contact constraints supplied for the edit.
     pub(crate) request: &'a CurveFillet2,
+    /// Original incident curves in previous and next traversal order.
     pub(crate) sources: [&'a Curve2; 2],
+    /// Optional scale and offset mapping each solve coordinate into its input chart.
     pub(crate) maps: [Option<(&'a Real, &'a Real)>; 2],
+    /// Per-side rules for interpreting exact parameters and circular endpoint markers.
     pub(crate) charts: [FilletContactChart2; 2],
 }
 
 impl FilletConstraintBinding2<'_> {
+    /// Pull a requested coordinate back through the side's affine map or reuse it
+    /// unchanged when no map is needed.
     fn source_parameter(
         &self,
         axis: usize,
@@ -145,6 +213,8 @@ impl FilletConstraintBinding2<'_> {
         }
     }
 
+    /// Evaluate a requested contact in its authored chart for point matching. Direct
+    /// rational evaluators support extension parameters subject to denominator checks.
     fn parameter_point(
         &self,
         axis: usize,
@@ -197,6 +267,8 @@ impl FilletConstraintBinding2<'_> {
             .map_err(|error| error.with_operation(CurveOperation2::Fillet))
     }
 
+    /// Restrict a parallel's contact axis using an inverse chart or all exact preimages
+    /// of a requested point, including the authorized incident ray.
     fn parallel_contact_parameters(
         &self,
         axis: usize,
@@ -241,6 +313,8 @@ impl FilletConstraintBinding2<'_> {
         })
     }
 
+    /// Test the requested center and both contacts conjunctively, stopping at a proved
+    /// mismatch or a failed predicate.
     pub(super) fn matches(
         &self,
         corner: &FilletCorner2,
@@ -260,6 +334,8 @@ impl FilletConstraintBinding2<'_> {
         Ok(true)
     }
 
+    /// Compare exact source parameters when the cut preserves a visit. Otherwise compare
+    /// point images to handle deferred circles and promoted chord charts.
     fn matches_contact(
         &self,
         axis: usize,
@@ -1627,13 +1703,20 @@ fn selected_circle_cut_at_incident_point(
     }))
 }
 
+/// Pair the authored cut with its original location on the center locus for replaying
+/// the normal frame.
 struct FilletContactWitness2 {
+    /// Incident point, placement and available cut coordinate in the reconstruction
+    /// chart.
     cut: CornerCut2,
-    // Raw center-support coordinates must survive separately from the cut's
-    // authored/chart-mapped parameter so retained normal frames replay exactly.
+    /// Optional parameter on the center support before mapping the cut into the input
+    /// chart.
     center_parameter: Option<CurveParameter2>,
 }
 
+/// Collect all incident parameter values for a requested point. Deduplicate equal values
+/// while retaining distinct visits. A constant matching image leaves the entire axis
+/// available.
 fn fillet_point_parameters(
     support: &BezierParallel2,
     point: &CurvePoint2,
@@ -1701,12 +1784,22 @@ fn fillet_point_parameters(
     Ok(FilletContactSelection2::Parameters(unique))
 }
 
+/// Allowed source locations on one axis of a continuous fillet component.
 enum FilletContactSelection2 {
+    /// Every parameter remains admissible on this axis before applying the other
+    /// constraints.
     Any,
-    Parameters(Vec<CurveParameter2>),
+    /// Only the enumerated visits may participate. An empty list excludes this
+    /// component.
+    Parameters(
+        /// Distinct contact parameters in incidence order.
+        Vec<CurveParameter2>,
+    ),
 }
 
 impl FilletContactSelection2 {
+    /// Yield one unbound choice for a free axis or one choice per allowed parameter,
+    /// including no choices for an empty selection.
     fn alternatives(&self) -> impl Iterator<Item = Option<&CurveParameter2>> {
         let (any, parameters): (_, &[CurveParameter2]) = match self {
             Self::Any => (true, &[]),
@@ -2081,14 +2174,22 @@ fn regular_parallel_pair_center(
 /// Replays component constraints while the prepared offsets remain borrowed.
 /// No family result or copied center support escapes the carrier solver.
 pub(super) struct FilletComponentReplay2<'a, 'b> {
+    /// Incoming and outgoing offset supports sharing the component being constrained.
     offsets: [&'b FilletOffsetCarrier2<'a, 'b>; 2],
+    /// Traversal sense for the inserted arc from the first contact to the second.
     clockwise: bool,
+    /// Whether the center solver must preserve selected circular endpoints for
+    /// publication.
     retain_selected_circle_endpoints: bool,
+    /// Independent contact ownership and continuation permissions on both sources.
     domains: [FilletContactDomain2; 2],
+    /// Original source families for attributing invalid and unresolved predicates.
     families: [CurveFamily2; 2],
 }
 
 impl FilletComponentReplay2<'_, '_> {
+    /// Intersect each parallel component with the request and append surviving corners
+    /// once per parameter pair. A remaining continuum requires another constraint.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn solve(
         components: &[crate::bezier_offset::CurveParameterComponent2],
@@ -2147,6 +2248,8 @@ impl FilletComponentReplay2<'_, '_> {
         Ok(())
     }
 
+    /// Borrow the incident source description and center parallel on an axis already
+    /// admitted for component replay.
     fn parallel(&self, axis: usize) -> (FilletParallelSource2<'_>, &BezierParallel2) {
         let FilletOffsetCarrier2::Parallel { source, support } = self.offsets[axis] else {
             unreachable!("parameter components retain parallel center supports")
@@ -2154,6 +2257,8 @@ impl FilletComponentReplay2<'_, '_> {
         (*source, support)
     }
 
+    /// Derive the two contact selections in component coordinates. A center alone can
+    /// constrain either chart but cannot choose a representative of a constant image.
     fn contact_constraints(
         &self,
         binding: &FilletConstraintBinding2<'_>,
@@ -2200,6 +2305,8 @@ impl FilletComponentReplay2<'_, '_> {
         Ok(constraints)
     }
 
+    /// Invert a point over one component's regular chart, adding the incident
+    /// continuation only for an extended chart.
     fn point_parameters(
         &self,
         component: &crate::bezier_offset::CurveParameterComponent2,
@@ -2233,6 +2340,9 @@ impl FilletComponentReplay2<'_, '_> {
         )
     }
 
+    /// Constrain the correspondence, exclude empty or duplicate pairs and reconstruct a
+    /// corner from the selected source frames. Reject a selection that still has a free
+    /// parameter.
     fn select(
         &self,
         component: &crate::bezier_offset::CurveParameterComponent2,
@@ -2351,20 +2461,36 @@ impl FilletComponentReplay2<'_, '_> {
     }
 }
 
+/// Information needed to carry a local fillet solution back into its original connected
+/// path.
 #[derive(Debug)]
 pub(super) struct PathFilletPlacement2<'a> {
+    /// Unmodified traversal owning the two incident input charts.
     source: &'a CurvePath2,
+    /// Junction index used to insert the fillet, including a possible closing seam.
     vertex: usize,
+    /// Incoming and outgoing curve positions, which can coincide for a single closed
+    /// curve.
     indices: [usize; 2],
+    /// Composed scale and offset from each prepared parameter to its authored
+    /// coordinate.
     source_maps: [Option<(Real, Real)>; 2],
+    /// Sides requiring a final domain test after transport from a local authored span.
     strict_authored_bounds: [bool; 2],
+    /// Retained rational circle charts used to distinguish finite sweeps from
+    /// continuation.
     arcs: [Option<Arc<RetainedRationalCornerArc2>>; 2],
+    /// Original analytic parallels available for reconstruction after carrier promotion.
     promoted: [Option<&'a crate::BezierParallelFragment2>; 2],
+    /// Policy-qualified caches of the authored circular domains used for extension
+    /// checks.
     circular_domains:
         [Option<Arc<PolicyEvaluationCache<curve_corner_domain::AuthoredCircularDomain2>>>; 2],
 }
 
 impl<'a> PathFilletPlacement2<'a> {
+    /// Compose the inner preparation chart with the outer authored map on each side,
+    /// remembering which cuts need a strict domain check.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         source: &'a CurvePath2,
@@ -2400,6 +2526,8 @@ impl<'a> PathFilletPlacement2<'a> {
         }
     }
 
+    /// Bind the request to the original curves with the composed parameter maps and
+    /// per-side chart ownership.
     pub(super) fn constraints<'b>(
         &'b self,
         request: &'b CurveFillet2,
@@ -2420,6 +2548,9 @@ impl<'a> PathFilletPlacement2<'a> {
         }
     }
 
+    /// Map cuts to the original charts and reject contacts outside the required bounds
+    /// or circular extensions already owned by the authored sweep. Reconstruct only
+    /// surviving candidates.
     pub(super) fn publish(
         &self,
         mut corner: FilletCorner2,
@@ -2517,12 +2648,21 @@ impl<'a> PathFilletPlacement2<'a> {
     }
 }
 
+/// Geometric outcome of recovering incident tangencies for a candidate fillet center.
 pub(super) enum FilletCornerSelection2 {
-    Selected(FilletCorner2),
+    /// Both contacts survive and define an arc for reconstruction.
+    Selected(
+        /// Center, directed cuts and available radial evidence for the surviving arc.
+        FilletCorner2,
+    ),
+    /// At least one incidence fails its allowed contact domain.
     Outside,
+    /// The recovered contacts collapse the proposed connector.
     Degenerate,
 }
 
+/// Recover both cuts from a center witness, respecting per-side domains and deferred
+/// circular contacts, then check the resulting pair.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn fillet_corner_from_center(
     previous_offset: &FilletOffsetCarrier2<'_, '_>,
@@ -2580,6 +2720,9 @@ pub(super) fn fillet_corner_from_center(
     )
 }
 
+/// Exclude a collapsed arc using tangent evidence or exact point equality. Choose a
+/// radial frame that preserves the selected source and any deferred contact needed for
+/// reconstruction.
 fn fillet_corner_from_cuts(
     offsets: [&FilletOffsetCarrier2<'_, '_>; 2],
     center: &FilletCenterWitness2,
@@ -2943,6 +3086,8 @@ mod tests {
         )
     }
 
+    /// Select individual contacts from coincident circular center loci, including an
+    /// offset through the inner circle's center, in the authored charts.
     #[test]
     fn coincident_circular_fillet_constraints_complete_the_authored_chart_solutions() {
         let p = Point2::from_values;
@@ -3172,6 +3317,8 @@ mod tests {
         }
     }
 
+    /// Distinguish continuous families, isolated contacts and exclusions for quarters,
+    /// halves, full circles and overlapping major arcs.
     #[test]
     fn coincident_circular_fillet_domains_distinguish_families_and_isolated_contacts() {
         let p = Point2::from_values;
@@ -3290,6 +3437,8 @@ mod tests {
         }
     }
 
+    /// Clip coincident center supports to surviving rational intervals before requiring
+    /// a family constraint.
     #[test]
     fn coincident_circular_fillet_families_use_the_surviving_rational_intervals() {
         let p = Point2::from_values;
@@ -3383,6 +3532,8 @@ mod tests {
         }
     }
 
+    /// Use a center to select two solutions on distinct line charts, then use a contact
+    /// to isolate one of them.
     #[test]
     fn coincident_line_fillet_constraints_complete_the_authored_chart_solutions() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3519,6 +3670,8 @@ mod tests {
         }
     }
 
+    /// Recover unique contacts on coincident lines with nonlinear spline coordinates and
+    /// check tangent orientation through reversal.
     #[test]
     fn nonlinear_linear_fillet_components_retain_unique_contacts_and_tangents() {
         for rotated in [false, true] {
@@ -3681,6 +3834,8 @@ mod tests {
         }
     }
 
+    /// Exclude contacts touching only a remote endpoint even when local chart boundaries
+    /// are allowed.
     #[test]
     fn coincident_linear_fillet_domains_exclude_remote_endpoints() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3818,6 +3973,8 @@ mod tests {
         }
     }
 
+    /// Recover coincident line solutions from retained chords with independently
+    /// selected endpoint fields.
     #[test]
     fn coincident_retained_line_fillet_keeps_independent_endpoint_fields() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4007,6 +4164,8 @@ mod tests {
         }
     }
 
+    /// Replay the tangency at the origin for a reverse-running parabolic parallel and
+    /// require the correct side of the collapsed circle.
     #[test]
     fn collapsed_circle_parallel_fillet_replays_contacts_and_normal_sheets() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4150,6 +4309,8 @@ mod tests {
         }
     }
 
+    /// Retain two compatible visits to (0, 1) and exclude the oppositely directed middle
+    /// visit before selecting by parameter.
     #[test]
     fn collapsed_fillet_point_contacts_preserve_distinct_bezier_preimages() {
         // x(t)=(32/3)(t-1/4)(t-1/2)(t-3/4), y(t)=1-x(t)^2.
@@ -4266,6 +4427,8 @@ mod tests {
             .clone()
     }
 
+    /// Constrain a collapsed offset of a generated fillet circle and check recovery of
+    /// its contact evidence and circle support.
     #[test]
     fn collapsed_selected_circle_fillet_reuses_constrained_contacts_and_support() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4403,6 +4566,8 @@ mod tests {
         }
     }
 
+    /// Cross the selected circle seam, reject a remote endpoint and use the surviving
+    /// fillet in another region edit.
     #[test]
     fn collapsed_selected_circle_fillet_crosses_seams_and_reenters_region_editing() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4543,6 +4708,8 @@ mod tests {
         }
     }
 
+    /// Reconstruct a native circle fillet from selected contacts and compare the
+    /// resulting set with independently represented geometry.
     #[test]
     fn native_circle_fillet_retains_selected_contacts_through_reconstruction() {
         let p = Point2::from_values;
@@ -4722,6 +4889,8 @@ mod tests {
         }
     }
 
+    /// Require each free contact on a collapsed circular offset, preserve the half-disk
+    /// and resolve contradictory constraints before asking for more.
     #[test]
     fn collapsed_circle_fillet_requires_each_free_contact_and_preserves_exact_trims() {
         let center = Point2::from_values(0, 0);
@@ -4850,6 +5019,7 @@ mod tests {
         }
     }
 
+    /// Select a collapsed circular spline fillet using its original knot coordinates.
     #[test]
     fn collapsed_circular_spline_fillets_keep_authored_contact_parameters() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4928,6 +5098,8 @@ mod tests {
         }
     }
 
+    /// Require an isolated candidate to satisfy the center and both authored parameter
+    /// constraints together.
     #[test]
     fn isolated_fillet_constraints_are_conjunctive_and_use_input_parameters() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4972,6 +5144,8 @@ mod tests {
         }
     }
 
+    /// Check contact selection in the input knot domain across multiple promoted spline
+    /// charts.
     #[test]
     fn fillet_contacts_use_authored_spline_knots_across_multiple_charts() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5033,6 +5207,8 @@ mod tests {
         }
     }
 
+    /// Distinguish equal circular point images at different knots by counting the extra
+    /// traversal retained in the longer result.
     #[test]
     fn circular_spline_contact_parameters_distinguish_repeated_point_visits() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5133,6 +5309,8 @@ mod tests {
         }
     }
 
+    /// On the restricted line x = 4t², accept t = 1/2 for x = 1 and reject t = 3/4
+    /// despite promotion to a chord.
     #[test]
     fn promoted_line_contact_constraints_keep_the_nonlinear_source_chart() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5182,6 +5360,8 @@ mod tests {
         }
     }
 
+    /// Constrain a continuous family on joined parallels and require the chosen path
+    /// contacts to replay.
     #[test]
     fn joined_path_selects_and_replays_a_continuous_fillet_family() {
         let parameter = CurveParameter2::from(q(5, 9));
@@ -5351,6 +5531,8 @@ mod tests {
         }
     }
 
+    /// Select either contact at √5/4 on a continuous component and verify both
+    /// incidences of the unique certified arc.
     #[test]
     fn continuous_fillet_constraints_accept_arbitrary_exact_real_contacts() {
         let parameter =
@@ -5386,6 +5568,8 @@ mod tests {
         }
     }
 
+    /// Select a continuous fillet after region normalization and consume the result in
+    /// another corner edit and set operations.
     #[test]
     fn normalized_region_selects_and_reuses_a_continuous_fillet_family() {
         let parameter = CurveParameter2::from(q(5, 9));
