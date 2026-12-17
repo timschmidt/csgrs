@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit schematic source history (2026-12-17)
+
+`Design::add` now records an inline symbol definition before its
+placement. Both refer to the symbol constructor. Existing source maps
+still decode. Rebuild from the authoring program to obtain missing
+declaration sites. An old map alone cannot recover them.
+
+Treat generated wire IDs as opaque. After deleting or renaming wires
+or introducing a collision, `Design::connect` can use a larger suffix
+than the current wire count. Keep the ID of the actual replacement
+when updating sheet membership, presentation or external references.
+Automatic allocation never reissues an earlier generated ID in the
+same design. Manual edits can still reuse a key.
+
+Use `Design::check` to obtain ordered source locations. Two identical
+wire findings may now point to different endpoints. Keep both in
+validation order. The source map retains all recorded calls for a pin
+binding and the entry points for direct edits. It cannot identify the
+individual writes made through a mutable reference.
+
 ## Hypercircuit tuning search (2026-12-17)
 
 Add a `Search` arm to exhaustive matches on `LengthTuningIssue`,

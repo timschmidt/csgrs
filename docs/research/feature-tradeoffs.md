@@ -14,6 +14,37 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit schematic source history (17 December 2026)
+
+Retain [the provenance changes](rustdoc-audit.md#hypercircuit-schematic-source-history-17-december-2026).
+Each inline symbol now keeps its definition site independently of
+its placement. Automatic wire allocation retains a 128-bit counter
+per design and skips live collisions. Source-aware validation indexes
+endpoint findings as they occur. The index grows with the number of
+such findings. Looking up each target still scans the history.
+Review that cost on large invalid drawings at phase close.
+
+Compared all-feature Linux x86-64 development builds with `3f393e6d7`.
+The replay materialized a two-layer board under each policy, then
+built and validated a separate 128-resistor drawing with incremental
+signal connections and one batch ground connection. Its 254 wire
+IDs, semantic JSON and all 1,539 existing source entries matched.
+Both complete maps survived separate JSON round trips. The revised
+map grew from 225,372 to 245,358 bytes for 128 definition records.
+Both policies preserved certified board output and full dispatch counts.
+
+| Policy | Events | Requests before / after | Requested bytes before / after | Elapsed ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| STRICT | 106,873 | 129,832 / 130,472 | 19,256,606 / 19,468,354 | 402.41–451.72 / 404.84–425.72 |
+| APPROXIMATE_512 | 119,339 | 131,340 / 131,980 | 19,382,822 / 19,594,570 | 407.60–453.06 / 411.59–412.92 |
+
+Ranges cover three alternating process pairs, each timing one warm
+replay per policy. Trace runs were separate. Totals include
+reallocations and serialization. The development probe's linked text
+grew from 43,891,200 to 43,923,176 bytes and the corresponding library
+archive from 148,338,660 to 148,497,982 bytes. Peak memory, shipped
+size and performance on other drawings remain unmeasured.
+
 ### Hypercircuit cycle search (17 December 2026)
 
 Retain [the shared count search](rustdoc-audit.md#hypercircuit-cycle-search-17-december-2026).

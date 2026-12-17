@@ -54739,6 +54739,92 @@ Local evidence branch `rustdoc-circuit-cycles-20261217` at
 `22778c60ecdf726cdb58881dbf118304de8f6aba` retains `docs/evidence/2026-12-17-circuit-cycles`
 (79 files, 3,610,426 bytes, digest `dd6f67149f279d916ed9c5a8e6e459408061c0f5e977cc9f88aa6cc911009f22`).
 
+## Hypercircuit schematic source history (17 December 2026)
+
+On `3f393e6d7` the original 70 authoring, 13 schematic and four
+automatic drawing tests passed with layout enabled. Ten of the
+eleven final regressions failed in a separate parent checkout.
+The existing live-key collision check passed. The authoring layer
+owns the history and schematic validation owns endpoint resolution
+(P6, P19, P25–P27, P35–P37).
+
+### Declarations and edits
+
+Reviewed the whole new test module
+`crates/hypercircuit/tests/authoring/schematic_sources.rs` with its
+registration and reused fixtures in `crates/hypercircuit/tests/authoring.rs`.
+Reviewed the changed declaration, connection and diagnostic paths in
+`crates/hypercircuit/src/authoring.rs` and the validation and endpoint
+lookups in `crates/hypercircuit/src/schematic.rs`. Traced circuit binding
+through `crates/hypercircuit/src/model.rs`, identity generation in
+`crates/hypercircuit/src/identity.rs`, root exports in
+`crates/hypercircuit/src/lib.rs` and per-instance source maps in
+`crates/hypercircuit/src/project.rs`.
+
+Publish definition and placement traces together only after the part
+passes admission. A definition can outlive every placement. A generated
+wire suffix advances across requests even if drawing edits remove
+earlier wires. Check for collisions with live entries before binding
+pins. Increasing suffixes distinguish staged wires. Direct edits can
+still reuse a historical key. See the
+[migration notes](../MIGRATIONS.md#hypercircuit-schematic-source-history-2026-12-17).
+
+A public wire finding can omit the endpoint, and both ends can yield
+equal findings. During source-aware validation, associate the actual
+endpoint, selected placement and resolved net with the issue index.
+Plain validation keeps its report and needs no source index.
+Record the logical pin's binding history separately from the wire
+creation site. Include known definition, wire, symbol, port and net
+sites for dangling references. Direct edit sites only identify where
+mutable access was requested. No replay of arbitrary writes is implied.
+
+### Evidence
+
+The final affected runs passed 672 all-feature tests and one doctest,
+301 layout tests and 40 tests without default features. Rechecked
+authoring separately with layout and all features after separating the
+constructor sites in the missing-instance fixture. The two runs passed
+81 and 83 tests. Formatting, targeted Clippy with warnings denied and
+six examples in both configurations passed. Full CI was waived.
+The [development replay](feature-tradeoffs.md#hypercircuit-schematic-source-history-17-december-2026)
+compares unchanged semantic artifacts and existing source records
+separately from the additional definition evidence.
+
+Built private HTML and JSON and public all-feature documentation with
+warnings denied. Derived methods were checked on their defining pages.
+
+| Features | Sources | Documented non-derived items | Local fields | Root re-exports | Derived methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 24 | 3,631 | 1,564 | 314 | 1,126 |
+| Layout | 48 | 7,816 | 3,471 | 598 | 2,053 |
+| All | 64 | 10,705 | 4,691 | 787 | 3,110 |
+
+The hidden run still identified 361 undocumented compiler-generated
+`Eq::assert_fields_are_eq` methods among 3,471 derived methods.
+Checked 20, 35 and 35 rendered entries respectively, including the
+constructors and accessors of seven generated drawing IDs.
+`scripts/test-hypercircuit-rustdoc.py` rejected removal of each of
+those exports, five individual documentation omissions and an absent
+schematic source.
+
+With test configuration the all-feature library inventory included
+65 source files and 10,736 documented non-derived items. This includes
+the module and three helpers in `crates/hypercircuit/src/panel/tests.rs`.
+Private inventories checked 25 items in
+`crates/hypercircuit/src/bin/hypercircuit.rs` and 14 across the six
+examples. The standalone CLI documentation command needed the package
+version from Cargo's invocation. Retried with that value. The library
+and CLI together account for all 66 tracked Rust files under this
+crate's source directory. Expanded test entries matched 40 and 107
+library tests and 81 and 83 authoring tests. Both authoring harnesses
+also had 38 documented supporting items. The scope suite passed 14 tests
+and 115 integration hashes matched. This inventory does not establish
+whole-file review of the crate or repository.
+
+Local evidence branch `rustdoc-circuit-sources-20261217` at
+`9351a739a163f0daaef07d45da45060320107dc2` retains `docs/evidence/2026-12-17-circuit-sources`
+(86 files, 4,220,804 bytes, digest `6ab98e15021569712152c34c2029103ccdb8f9a93e4e45747700da71f0135bc3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54772,8 +54858,9 @@ operations.
 
 Continue Hypercircuit with cumulative candidate storage, cancellation
 inside clearance checks and diagnostic detail for polygon containment
-and generated line constructors. Trace source attribution for inline symbols after
-their placements are removed and for generated wires after rewiring.
+and generated line constructors. Check attribution for string-only
+sheet membership issues, manually reused drawing keys and duplicated
+placements on invalid sheets. Measure lookup cost with many failures.
 Check consumers beyond placement, routing and materialization
 that still collapse invalid or unresolved layouts into one error.
 Continue the HyperDRC application, configuration and policy reviews.

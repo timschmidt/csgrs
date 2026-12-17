@@ -4,7 +4,7 @@
 //! [`Design`] writes directly into [`Circuit`] and [`PcbLayout`], while typed
 //! handles keep string lookup at declaration boundaries.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -111,9 +111,9 @@ pub enum AuthoringTarget {
         /// Model key used by every instance of this definition.
         DeviceModelId,
     ),
-    /// Reusable schematic symbol definition.
+    /// Drawing definition, whether declared independently or inline on one part.
     SymbolDefinition(
-        /// Shared drawing key used by all its placed units.
+        /// Definition key retained independently of any surviving placement.
         SchematicSymbolDefinitionId,
     ),
     /// Logical component instance.
@@ -128,7 +128,8 @@ pub enum AuthoringTarget {
         /// Pin identity.
         pin: PinRef,
     },
-    /// One pin-to-net binding.
+    /// Binding history of one logical pin. Reconnecting the same pin after
+    /// a direct edit records another site under the same key.
     Connection {
         /// Owning instance.
         instance: CircuitInstanceId,
@@ -212,7 +213,7 @@ pub enum AuthoringTarget {
         /// Placed unit key, distinct from the shared symbol definition.
         SchematicSymbolId,
     ),
-    /// One typed schematic wire.
+    /// One generated schematic wire. Removing it leaves its history intact.
     Wire(
         /// Wire key generated while joining visible terminals.
         SchematicWireId,
@@ -2333,7 +2334,7 @@ pub struct Symbol {
     body_height: Real,
     /// Local terminals checked for duplicates and required pin coverage.
     pins: Vec<SymbolPin>,
-    /// Call site for the inline symbol placement.
+    /// Call site for both the inline definition and its placement.
     source: SourceLocation,
 }
 
@@ -3047,6 +3048,9 @@ pub struct Design {
     schematic: SchematicLayout,
     /// Physical declarations and board rules awaiting validation.
     layout: PcbLayout,
+    /// Lower bound for the next generated suffix. Direct drawing
+    /// edits cannot roll this back and associate another wire with its trace.
+    next_wire: u128,
     /// Declaration and mutation sites associated with retained identities.
     source_map: DesignSourceMap,
 }
@@ -3094,6 +3098,7 @@ impl Design {
             owner: NEXT_DESIGN_OWNER.fetch_add(1, Ordering::Relaxed),
             circuit: Circuit::new(circuit_id, TransientPolicy::Static, AdapterKind::Dc),
             schematic: SchematicLayout::default(),
+            next_wire: 0,
             layout,
             source_map,
         }
@@ -3126,7 +3131,9 @@ impl Design {
         &self.layout
     }
 
-    /// Returns Rust authoring provenance accumulated so far.
+    /// Return the ordered authoring history, including removed objects.
+    /// A key can have several sites after direct edits. The history does
+    /// not reconstruct changes made through a mutable reference.
     pub fn source_map(&self) -> &DesignSourceMap {
         &self.source_map
     }
@@ -4007,7 +4014,9 @@ impl Design {
 
     /// Insert the inline part and its generated definitions atomically. Reject
     /// conflicting model, symbol and footprint keys before publishing traces.
-    /// Check pad dimensions and board membership with `Self::check` or `Self::finish`.
+    /// An inline symbol records both a definition and a placement at its
+    /// constructor site. Either survives in the history if the other is removed.
+    /// Check pad dimensions and board membership with [`Self::check`] or [`Self::finish`].
     #[track_caller]
     pub fn add(&mut self, part: Part) -> Result<InstanceHandle, DesignBuildError> {
         let add_source = SourceLocation::caller();
@@ -4143,6 +4152,11 @@ impl Design {
                         });
                     }
                 }
+                pending_traces.push(AuthoringTrace {
+                    target: AuthoringTarget::SymbolDefinition(definition_id.clone()),
+                    action: AuthoringAction::Declare,
+                    source: symbol.source.clone(),
+                });
                 pending_traces.push(AuthoringTrace {
                     target: AuthoringTarget::Symbol(symbol_id.clone()),
                     action: AuthoringAction::Place,
@@ -5389,6 +5403,10 @@ impl Design {
 
     /// Connect typed pins to a retained net as one atomic request. Check
     /// each live instance, model and pin before committing any bindings or wires.
+    /// Join the first visible existing terminal and the visible new pins in
+    /// request order. Hidden pins receive logical bindings only. Generated
+    /// wire suffixes increase across successful requests, even after deletions.
+    /// Direct edits can still introduce duplicate or historical keys.
     #[track_caller]
     pub fn connect(
         &mut self,
@@ -5440,18 +5458,18 @@ impl Design {
         }
         wire_endpoints.extend(visible_endpoints);
         let mut staged_wires = Vec::new();
-        let mut next_wire = self.schematic.wires.len();
+        // Each advance either skips one live wire or stages one new wire.
+        // Both the live vector and the retained trace of every successful
+        // request fit in usize, so their product fits in u128.
+        let mut next_wire = self.next_wire.max(self.schematic.wires.len() as u128);
         for endpoints in wire_endpoints.windows(2) {
             let id = loop {
                 let candidate =
                     SchematicWireId::new(format!("{}.wire.{next_wire}", net.id.as_str()))
                         .map_err(|_| DesignBuildError::InvalidIdentifier)?;
                 next_wire += 1;
-                if !self.schematic.wires.iter().any(|wire| wire.id == candidate)
-                    && !staged_wires
-                        .iter()
-                        .any(|wire: &SchematicWire| wire.id == candidate)
-                {
+                // Increasing suffixes also distinguish every staged wire.
+                if !self.schematic.wires.iter().any(|wire| wire.id == candidate) {
                     break candidate;
                 }
             };
@@ -5474,6 +5492,9 @@ impl Design {
                 AuthoringAction::Connect,
                 source.clone(),
             );
+        }
+        if !staged_wires.is_empty() {
+            self.next_wire = next_wire;
         }
         for wire in staged_wires {
             self.source_map.push(
@@ -5905,16 +5926,45 @@ impl Design {
     /// Map drawing failures to authored symbols, definitions, wires and nets.
     /// Include every placement of a failed definition and fall back to the
     /// schematic source when there is no more specific recorded location.
-    fn schematic_issue_sources(&self, issue: &SchematicValidationIssue) -> Vec<SourceLocation> {
-        let targets = match issue {
+    /// For a wire endpoint use the lookup made by validation. Two findings
+    /// with identical public values can have different binding histories.
+    fn schematic_issue_sources(
+        &self,
+        issue: &SchematicValidationIssue,
+        origin: Option<&crate::schematic::EndpointOrigin<'_>>,
+    ) -> Vec<SourceLocation> {
+        let mut targets = match issue {
             SchematicValidationIssue::DuplicateSymbol(symbol)
-            | SchematicValidationIssue::SymbolDefinitionModelMismatch(symbol)
-            | SchematicValidationIssue::UnknownSymbolDefinition { symbol, .. }
-            | SchematicValidationIssue::UnknownPlacedSymbolUnit { symbol, .. } => {
+            | SchematicValidationIssue::UnknownSheetSymbol { symbol, .. }
+            | SchematicValidationIssue::SymbolDefinitionModelMismatch(symbol) => {
                 vec![AuthoringTarget::Symbol(symbol.clone())]
             }
+            SchematicValidationIssue::UnknownSymbolDefinition { symbol, definition }
+            | SchematicValidationIssue::UnknownPlacedSymbolUnit {
+                symbol, definition, ..
+            } => vec![
+                AuthoringTarget::Symbol(symbol.clone()),
+                AuthoringTarget::SymbolDefinition(definition.clone()),
+            ],
             SchematicValidationIssue::UnknownSymbolInstance(instance) => {
-                vec![AuthoringTarget::Instance(instance.clone())]
+                let mut targets = vec![AuthoringTarget::Instance(instance.clone())];
+                targets.extend(
+                    self.schematic
+                        .symbols
+                        .iter()
+                        .filter(|symbol| &symbol.instance == instance)
+                        .map(|symbol| AuthoringTarget::Symbol(symbol.id.clone())),
+                );
+                targets
+            }
+            SchematicValidationIssue::UnknownSheetPortPlacement { port, .. }
+            | SchematicValidationIssue::DuplicatePortPlacement(port)
+            | SchematicValidationIssue::UnknownPortPlacement(port) => {
+                vec![AuthoringTarget::Port(port.clone())]
+            }
+            SchematicValidationIssue::UnknownSheetPortNet { net, .. }
+            | SchematicValidationIssue::UnknownLabelNet { net, .. } => {
+                vec![AuthoringTarget::Net(net.clone())]
             }
             SchematicValidationIssue::DuplicateSymbolDefinition(definition)
             | SchematicValidationIssue::InvalidSymbolDefinitionName(definition)
@@ -5927,6 +5977,10 @@ impl Design {
             | SchematicValidationIssue::InvalidSymbolGraphic { definition, .. }
             | SchematicValidationIssue::UnknownSymbolDefinitionModel { definition, .. } => {
                 let mut targets = vec![AuthoringTarget::SymbolDefinition(definition.clone())];
+                if let SchematicValidationIssue::UnknownSymbolDefinitionModel { model, .. } = issue
+                {
+                    targets.push(AuthoringTarget::DeviceModel(model.clone()));
+                }
                 targets.extend(
                     self.schematic
                         .symbols
@@ -5936,11 +5990,9 @@ impl Design {
                 );
                 targets
             }
-            SchematicValidationIssue::UnboundWirePin { wire, symbol, .. } => vec![
-                AuthoringTarget::Wire(wire.clone()),
-                AuthoringTarget::Symbol(symbol.clone()),
-            ],
-            SchematicValidationIssue::DuplicateWire(wire)
+            SchematicValidationIssue::UnboundWirePin { wire, .. }
+            | SchematicValidationIssue::DuplicateWire(wire)
+            | SchematicValidationIssue::UnknownSheetWire { wire, .. }
             | SchematicValidationIssue::UnknownWirePinEndpoint { wire }
             | SchematicValidationIssue::UnknownWirePortEndpoint { wire }
             | SchematicValidationIssue::UnknownWireSheetPortEndpoint { wire }
@@ -5954,6 +6006,35 @@ impl Design {
             ],
             _ => Vec::new(),
         };
+        if let Some(origin) = origin {
+            match origin.endpoint {
+                SchematicEndpoint::Pin { symbol, pin } => {
+                    targets.push(AuthoringTarget::Symbol(symbol.clone()));
+                    if let Some(placed) = origin.symbol {
+                        targets.push(AuthoringTarget::SymbolDefinition(placed.definition.clone()));
+                        if matches!(
+                            issue,
+                            SchematicValidationIssue::UnboundWirePin { .. }
+                                | SchematicValidationIssue::WireEndpointNetMismatch { .. }
+                        ) {
+                            targets.push(AuthoringTarget::Connection {
+                                instance: placed.instance.clone(),
+                                pin: pin.clone(),
+                            });
+                        }
+                    }
+                }
+                SchematicEndpoint::Port(port) => targets.push(AuthoringTarget::Port(port.clone())),
+                SchematicEndpoint::SheetPort(_) | SchematicEndpoint::Junction(_) => {}
+            }
+            if matches!(
+                issue,
+                SchematicValidationIssue::WireEndpointNetMismatch { .. }
+            ) && let Some(net) = origin.net
+            {
+                targets.push(AuthoringTarget::Net(net.clone()));
+            }
+        }
         let uses_circuit = matches!(
             issue,
             SchematicValidationIssue::UnknownSymbolDefinitionModel { .. }
@@ -5977,11 +6058,17 @@ impl Design {
     /// Run structural validators in circuit, schematic and board order and
     /// correlate each issue to distinct call sites. Missing model, pin,
     /// instance and net references can also point to circuit edits made
-    /// before a root rename. This does not solve placement
+    /// before a root rename. Each wire endpoint finding follows its own
+    /// placement, binding history and resolved net where applicable.
+    /// Source lookup retains one borrowed record per endpoint finding and
+    /// scans the history for each affected target. This does not solve placement
     /// constraints, construct filled geometry or certify manufacturing readiness.
     pub fn check(&self) -> DesignCheckReport {
         let circuit = self.circuit.validate();
-        let schematic = self.schematic.validate(&self.circuit);
+        let mut endpoints = BTreeMap::new();
+        let schematic = self
+            .schematic
+            .validate_tracking_endpoints(&self.circuit, Some(&mut endpoints));
         let layout = self.layout.validate(&self.circuit);
         let diagnostics = circuit
             .issues
@@ -5996,8 +6083,9 @@ impl Design {
                     .issues
                     .iter()
                     .cloned()
-                    .map(|issue| DesignDiagnostic {
-                        sources: self.schematic_issue_sources(&issue),
+                    .enumerate()
+                    .map(|(index, issue)| DesignDiagnostic {
+                        sources: self.schematic_issue_sources(&issue, endpoints.get(&index)),
                         issue: DesignValidationIssue::Schematic(issue),
                     }),
             )

@@ -2926,3 +2926,6 @@ fn live_tuning_rejects_ambiguous_targets() {
 
 #[path = "authoring/dimensions.rs"]
 mod dimensions;
+
+#[path = "authoring/schematic_sources.rs"]
+mod schematic_sources;

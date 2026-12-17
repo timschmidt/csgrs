@@ -43,6 +43,8 @@ def check(inventory, root):
         "SchematicSvgReport", "SchematicSymbol", "SchematicSymbolDefinition", "SchematicSymbolUnit",
         "SchematicValidationIssue", "SchematicValidationReport", "SchematicWire", "SchematicWireMetadata",
         "SchematicWireStyle",
+        "SchematicLabelId", "SchematicSheetId", "SchematicSheetLinkId", "SchematicSheetPortId",
+        "SchematicSymbolDefinitionId", "SchematicSymbolId", "SchematicWireId",
         "SchematicAutoLayoutPolicy", "SchematicAutoLayoutError",
         "SchematicAutoLayoutReport", "SchematicAutoPlacementEvidence",
     })

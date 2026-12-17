@@ -252,6 +252,10 @@
 
 ### Changed
 
+- Inline symbol definitions retain declaration sites after removal of
+  their placements. Generated wires retain distinct IDs after rewiring.
+  Drawing diagnostics now distinguish the two endpoints of a wire.
+  See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-schematic-source-history-2026-12-17).
 - Negotiated routing counts distinct grid coordinates and can traverse
   sparse edges longer than its expansion allowance. It preserves undecided
   grid, refinement, direction and pair measurements. Escape rules retain

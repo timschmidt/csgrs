@@ -963,6 +963,18 @@ impl SchematicValidationReport {
     }
 }
 
+/// Endpoint responsible for a finding, borrowed only during this validation.
+/// The issue index distinguishes equal findings on opposite ends of one wire.
+#[derive(Clone, Copy)]
+pub(crate) struct EndpointOrigin<'a> {
+    /// The actual reference, even when its placement is missing.
+    pub(crate) endpoint: &'a SchematicEndpoint,
+    /// Placement used for a pin lookup, if one was found.
+    pub(crate) symbol: Option<&'a SchematicSymbol>,
+    /// Net resolved at the endpoint before comparison with the wire.
+    pub(crate) net: Option<&'a NetId>,
+}
+
 impl SchematicLayout {
     /// Resolves a reusable symbol definition by stable identity.
     pub fn symbol_definition(
@@ -993,6 +1005,18 @@ impl SchematicLayout {
     /// geometric predicates fail validation with their refinement request.
     /// This checks neither routing clearance nor the fidelity of an export.
     pub fn validate(&self, circuit: &Circuit) -> SchematicValidationReport {
+        self.validate_tracking_endpoints(circuit, None)
+    }
+
+    /// Run the same structural checks for plain and source-aware callers.
+    /// When requested, index just the endpoint findings in validation order.
+    /// Reuse the placement and binding selected here, including on malformed
+    /// drawings with duplicate keys. The caller supplies an empty index.
+    pub(crate) fn validate_tracking_endpoints<'a>(
+        &'a self,
+        circuit: &'a Circuit,
+        mut origins: Option<&mut BTreeMap<usize, EndpointOrigin<'a>>>,
+    ) -> SchematicValidationReport {
         let mut issues = Vec::new();
         let net_ids = circuit
             .nets
@@ -1156,22 +1180,27 @@ impl SchematicLayout {
                     net: wire.net.clone(),
                 });
             }
-            validate_endpoint(
-                self,
-                circuit,
-                wire,
-                &wire.from,
-                &sheet_membership,
-                &mut issues,
-            );
-            validate_endpoint(
-                self,
-                circuit,
-                wire,
-                &wire.to,
-                &sheet_membership,
-                &mut issues,
-            );
+            for endpoint in [&wire.from, &wire.to] {
+                let first = issues.len();
+                let mut origin = EndpointOrigin {
+                    endpoint,
+                    symbol: None,
+                    net: None,
+                };
+                validate_endpoint(
+                    self,
+                    circuit,
+                    wire,
+                    &mut origin,
+                    &sheet_membership,
+                    &mut issues,
+                );
+                if let Some(index) = origins.as_deref_mut() {
+                    for i in first..issues.len() {
+                        index.insert(i, origin);
+                    }
+                }
+            }
         }
 
         let mut label_ids = BTreeSet::new();
@@ -1562,15 +1591,16 @@ fn validate_sheet_hierarchy(
 /// Resolve one endpoint in the drawing and then in the circuit. Require a
 /// binding for a visible pin even if the model allows it to be left unwired.
 /// A free junction contributes its wire's own net without a page lookup.
-fn validate_endpoint(
-    layout: &SchematicLayout,
-    circuit: &Circuit,
-    wire: &SchematicWire,
-    endpoint: &SchematicEndpoint,
+/// Keep the resolved placement even when the pin or binding is missing.
+fn validate_endpoint<'a>(
+    layout: &'a SchematicLayout,
+    circuit: &'a Circuit,
+    wire: &'a SchematicWire,
+    origin: &mut EndpointOrigin<'a>,
     sheet_membership: &SheetMembership,
     issues: &mut Vec<SchematicValidationIssue>,
 ) {
-    let endpoint_net = match endpoint {
+    let endpoint_net = match origin.endpoint {
         SchematicEndpoint::Pin { symbol, pin } => {
             let Some(symbol) = layout
                 .symbols
@@ -1582,6 +1612,7 @@ fn validate_endpoint(
                 });
                 return;
             };
+            origin.symbol = Some(symbol);
             if !layout
                 .symbol_unit(symbol)
                 .is_some_and(|unit| unit.pins.iter().any(|candidate| &candidate.pin == pin))
@@ -1652,6 +1683,7 @@ fn validate_endpoint(
         }
         SchematicEndpoint::Junction(_) => Some(&wire.net),
     };
+    origin.net = endpoint_net;
     if endpoint_net.is_some_and(|net| net != &wire.net) {
         issues.push(SchematicValidationIssue::WireEndpointNetMismatch {
             wire: wire.id.clone(),
