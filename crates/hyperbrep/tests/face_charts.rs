@@ -1,4 +1,4 @@
-//! Public chart availability and native replay of partitioned spherical faces.
+//! Public chart availability and native replay of sphere and revolution trims.
 
 use hyperbrep::{
     ArchiveLimits, GeometryError, Matrix4, Point3, RawModel, Real, SolidPointLocation,
@@ -187,6 +187,87 @@ fn reversed_cap_keeps_the_pole_inside_the_minuend() {
                 }
                 FacePairTrim::NoContact if z == 16 => {}
                 trim => panic!("unexpected trim for center at z = {z}: {trim:?}"),
+            }
+        }
+    }
+}
+
+/// The line (1, t, 0), −1 ≤ t ≤ 1, sweeps a quarter turn. Both halves
+/// contain (3/4, 3/4), at t = ±sqrt(1/8). Reversal and an interior knot
+/// must preserve this overlap, even after native reconstruction.
+#[test]
+fn folded_quarter_turn_survives_native_replay() {
+    use hyperbrep::{Curve3, Vector3, WorkBudget};
+    use hypercurve::{Curve2, CurvePath2, LineSeg2, Point2, RegionPointLocation};
+    use hypersolve::work_budget::{CancellationToken, WorkKind, with_cancellable_budget};
+    let square = [(-4, -4), (4, -4), (4, 4), (-4, 4)].map(|(x, y)| Point2::from_values(x, y));
+    let path = CurvePath2::try_new(
+        (0..4)
+            .map(|i| {
+                Curve2::from(
+                    LineSeg2::try_new(square[i].clone(), square[(i + 1) % 4].clone()).unwrap(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let plane =
+        builder::planar_face(&path, &[], Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    let plane = plane.faces().next().unwrap();
+    let point = |y: i32| Point3::new(1.into(), y.into(), 0.into());
+    let line = Curve3::line(point(-1), point(1)).unwrap();
+    let bezier =
+        Curve3::rational_bezier(vec![point(-1), point(0), point(1)], vec![Real::one(); 3]).unwrap();
+    let spline = Curve3::nurbs(
+        1,
+        vec![point(-1), point(0), point(1)],
+        vec![Real::one(); 3],
+        [2, 2, 5, 9, 9].map(Real::from).to_vec(),
+    )
+    .unwrap();
+    for profile in [line.reversed().unwrap(), line, bezier, spline] {
+        let patch = builder::revolution_patch(
+            profile,
+            Point3::origin(),
+            Vector3::z(),
+            0.into(),
+            (Real::pi() / Real::from(2)).unwrap(),
+        )
+        .unwrap();
+        let json = patch.model().to_json().unwrap();
+        let cold = RawModel::from_json(&json, &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        let face = cold.faces().next().unwrap();
+        let token = CancellationToken::new();
+        token.cancel();
+        let denied = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            boolean::intersect_faces(plane, face)
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::Cancellation);
+        for (a, b) in [(plane, face), (face, plane)] {
+            let pair = boolean::intersect_faces(a, b).unwrap().unwrap();
+            let FacePairTrim::SurfaceRegion {
+                region,
+                covers_contained_face: true,
+                ..
+            } = pair.details().trim()
+            else {
+                panic!("expected complete quarter turn")
+            };
+            for (n, expected) in [
+                (2, RegionPointLocation::Outside),
+                (3, RegionPointLocation::Inside),
+                (4, RegionPointLocation::Boundary),
+            ] {
+                let x = (Real::from(n) / Real::from(4)).unwrap();
+                assert_eq!(
+                    region
+                        .classify_point(&Point2::new(x.clone(), x).into())
+                        .unwrap(),
+                    expected
+                );
             }
         }
     }

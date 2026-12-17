@@ -2,6 +2,9 @@
 
 ## [0.4.0] - Unreleased
 
+- `RationalBezier2::axis_monotone_parameters` returns exact cuts for
+  splitting a rational span into pieces monotone in one coordinate.
+  Algebraic cuts keep their root selections.
 - A displaced chord close to tangency can meet a selected circle
   twice. The solver now checks the contact count against the exact
   discriminant and isolates all roots if the numeric guide misses one.

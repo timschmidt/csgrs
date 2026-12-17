@@ -184,7 +184,18 @@ impl<'a> FacePairIntersectionRef<'a> {
 ///
 /// For isolated carrier points, spherical caps and bands include their
 /// rim latitudes. At a sphere pole or cone tip, any retained longitude
-/// suffices. This point test does not recover isolated contacts omitted
+/// suffices. The same rule applies where a plane normal to a revolution
+/// axis meets the profile on the axis. With affine chart edges, any
+/// visit in the closed profile range suffices. The relation retains its
+/// selected witness even when the trim reports represented coordinates.
+///
+/// A coplanar revolution with meridian and latitude edges can fold
+/// over itself. Its planar region combines the sheets separated at
+/// radial turns, counting multiply covered material once. This requires
+/// represented cuts and projectable sides. Constant-radius spans, missing
+/// charts or unsupported projections can prevent a region result.
+///
+/// The point test does not recover isolated contacts omitted
 /// by curve clipping. Strict predicate and geometry failures propagate
 /// as [`BooleanError`].
 pub fn intersect_faces(

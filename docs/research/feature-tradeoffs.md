@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP revolution trims (17 December 2026)
+
+Keep the [axis and fold corrections](rustdoc-audit.md#hyperbrep-revolution-trims-17-december-2026).
+One pass over the outer chart bounds the possible axis visits. Without
+a retained witness, a profile inverse may still be needed. Planar
+projection checks every meridian against each strip between adjacent
+levels. A rational span of degree `n` uses a degree `2n` squared-radius
+quotient. Each additional regular sheet can require another planar
+union. Review the cost of multiple knots, holes and folds at phase close.
+
+The parent lost contacts and canceled material. It supplies no matched
+completion measurement. The Linux x86-64 development face chart test
+executable occupied 80,365,680 bytes. Two processes each constructed and
+reloaded four profiles and tested cancellation and both operand orders.
+They peaked at 36,240 and 36,276 KiB resident including the harness.
+These figures establish no release size, stack or allocation bound.
+
 ### HyperBREP polar trims (17 December 2026)
 
 Keep the [closed point test](rustdoc-audit.md#hyperbrep-polar-trims-17-december-2026).

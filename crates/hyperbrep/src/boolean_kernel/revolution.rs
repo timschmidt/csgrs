@@ -1,4 +1,8 @@
-//! Full-turn product-domain Booleans preserve the owning planar region.
+//! Full-turn product-domain Booleans and plane cuts of finite revolution faces.
+//!
+//! For normal plane sections an entire latitude can map to one point.
+//! Coplanar sweeps can cover a region several times. Resolve both cases
+//! in the finite chart before returning spatial contacts or planar regions.
 //!
 //! A common exact axis is proved before projecting either profile. The same
 //! Hypercurve operation handles native and retained curves; the ordinary solid
@@ -216,4 +220,184 @@ fn orient_revolution_model(
         [origin.x.clone(), origin.y.clone(), origin.z.clone()],
     );
     Ok(model.transformed(&transform)?)
+}
+
+/// The rotation fixes a point on its axis for every angle. A closed
+/// connected outer wire attains every profile parameter between its
+/// extrema, and holes cannot remove the outer boundary. Ordinary affine
+/// meridians and latitudes attain those extrema at vertices. Keep the
+/// inverse selections when testing all visits against the closed range.
+pub(super) fn axis_in_trim(
+    model: &ArenaModel,
+    face: FaceId,
+    profile: &Curve3,
+    contact: &crate::GeometricPoint3,
+    point: &Point3,
+) -> Result<bool, GeometryError> {
+    let Some(outer) = model.face(face).expect("validated face").outer() else {
+        return Ok(true);
+    };
+    let wire = model.wire(outer).expect("validated outer wire");
+    let mut range: Option<(Real, Real)> = None;
+    for id in wire.edge_uses() {
+        let edge_use = model.edge_use(*id).expect("validated edge use");
+        let line = model
+            .pcurve(edge_use.pcurve())
+            .expect("validated pcurve")
+            .line_segment()
+            .ok_or(GeometryError::UnsupportedPcurveContour)?;
+        for v in [line.start().y(), line.end().y()] {
+            range = Some(match range {
+                None => (v.clone(), v.clone()),
+                Some((lo, hi)) => (exact_min(&lo, v)?, exact_max(&hi, v)?),
+            });
+        }
+    }
+    let (lo, hi) = range.expect("validated nonempty wire");
+    let range = crate::ParameterRange::new(lo.into(), hi.into())?;
+    // The carrier can retain just one of several visits. A retained
+    // visit proves membership, but a discarded visit cannot disprove it.
+    if let Some((source, visit)) = contact.curve_source()
+        && profile.shares_parameterization(source)
+        && range.contains(visit)?
+    {
+        return Ok(true);
+    }
+    profile.parameters_of(point)?.meets_subrange(&range)
+}
+
+/// Project a coplanar revolution as the union of its regular sheets.
+/// The planar Jacobian changes sign when the radius turns. Projecting
+/// only the outer boundary can therefore cancel multiply covered points.
+/// Split at every such turn and every chart vertex. Between consecutive
+/// levels the validated meridians have constant angular order and pair
+/// by parity, including around holes. Missing image proofs give no region.
+/// Propagate ordering, projection and Boolean failures.
+pub(super) fn planar_image(
+    model: &ArenaModel,
+    id: FaceId,
+    plane: &Surface,
+) -> Result<Option<CurveRegion2>, GeometryError> {
+    let surface = face_surface(model, id);
+    let face = model.face(id).expect("validated revolution face");
+    let Some(outer) = face.outer() else {
+        return Ok(None);
+    };
+    let mut levels = Vec::new();
+    let mut sides = Vec::new();
+    for wire in std::iter::once(&outer).chain(face.inner()) {
+        for usage in model.wire(*wire).expect("validated wire").edge_uses() {
+            let usage = model.edge_use(*usage).expect("validated edge use");
+            let Some(line) = model
+                .pcurve(usage.pcurve())
+                .expect("validated pcurve")
+                .line_segment()
+            else {
+                return Ok(None);
+            };
+            let (a, b) = (line.start(), line.end());
+            let (lo, hi) = match exact_order(a.y(), b.y())? {
+                Ordering::Equal => continue,
+                Ordering::Less => (a.y(), b.y()),
+                Ordering::Greater => (b.y(), a.y()),
+            };
+            if exact_order(a.x(), b.x())? != Ordering::Equal {
+                return Ok(None);
+            }
+            insert_sorted_parameter(&mut levels, lo.clone())?;
+            insert_sorted_parameter(&mut levels, hi.clone())?;
+            sides.push((a.x(), lo, hi));
+        }
+    }
+    let (Some(lo), Some(hi)) = (levels.first(), levels.last()) else {
+        return Ok(None);
+    };
+    let range = crate::ParameterRange::new(lo.clone().into(), hi.clone().into())?;
+    let Some(cuts) = surface.planar_revolution_cuts(&range)? else {
+        return Ok(None);
+    };
+    for cut in cuts {
+        insert_sorted_parameter(&mut levels, cut)?;
+    }
+    let mut result: Option<CurveRegion2> = None;
+    for pair in levels.windows(2) {
+        let (lo, hi) = (&pair[0], &pair[1]);
+        let mut angles = Vec::new();
+        for &(angle, start, end) in &sides {
+            if exact_order(start, lo)? != Ordering::Greater
+                && exact_order(end, hi)? != Ordering::Less
+            {
+                insert_sorted_parameter(&mut angles, angle.clone())?;
+            }
+        }
+        let (spans, remainder) = angles.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Ok(None);
+        }
+        for [start, end] in spans {
+            let turns = if exact_order(&(end - start), &Real::tau())? == Ordering::Less {
+                vec![start.clone(), end.clone()]
+            } else {
+                // A full orbit has two regular half-turn charts.
+                vec![start.clone(), start + Real::pi(), start + Real::tau()]
+            };
+            for interval in turns.windows(2) {
+                let Some(piece) = planar_sheet(surface, plane, &interval[0], &interval[1], lo, hi)?
+                else {
+                    return Ok(None);
+                };
+                result = Some(match result {
+                    None => piece,
+                    Some(previous) => previous.boolean_region(&piece, BooleanOp::Union)?,
+                });
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// A strictly monotone radius distinguishes profile parameters. Less
+/// than one turn distinguishes all longitudes except at the axis, where
+/// the collapsed latitude contributes no edge. Project the four directed
+/// sides into the plane, declining unsupported conic images.
+fn planar_sheet(
+    surface: &Surface,
+    plane: &Surface,
+    start: &Real,
+    end: &Real,
+    lo: &Real,
+    hi: &Real,
+) -> Result<Option<CurveRegion2>, GeometryError> {
+    let origin = plane.plane_origin().expect("plane section");
+    let (x, y) = plane.plane_directions().expect("plane section");
+    let mut edges = Vec::with_capacity(4);
+    for (v, u, reverse) in [(lo, end, false), (hi, start, true)] {
+        match surface.revolution_latitude_curve(v, start.clone(), end.clone()) {
+            Ok(arc) => edges.push(if reverse { arc.reversed()? } else { arc }),
+            Err(GeometryError::SingularSurfaceParameter) => {}
+            Err(error) => return Err(error),
+        }
+        let meridian = surface.revolution_meridian_curve(u)?.subcurve(lo, hi)?;
+        edges.push(if reverse {
+            meridian.reversed()?
+        } else {
+            meridian
+        });
+    }
+    let mut projected = Vec::with_capacity(edges.len());
+    for edge in edges {
+        let Some(curve) = crate::geometry::project_curve_to_plane_frame(&edge, origin, x, y)?
+        else {
+            return Ok(None);
+        };
+        projected.push(curve);
+    }
+    let path = CurvePath2::try_new(projected)?;
+    Ok(Some(
+        CurveRegion2::try_from_boundary_paths_with_loop_semantics(
+            &[path],
+            &[CurveRegionLoopRole::Material],
+            &[FillRule::NonZero],
+        )?,
+    ))
 }

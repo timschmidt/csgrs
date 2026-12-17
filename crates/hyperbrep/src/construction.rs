@@ -5872,6 +5872,7 @@ mod tests {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    mod revolution_trim;
     mod shell_admission;
 
     /// Check the box measures and bounds and require opposite uses of each shared spatial

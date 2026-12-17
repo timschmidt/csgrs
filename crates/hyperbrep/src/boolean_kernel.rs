@@ -3807,28 +3807,12 @@ fn trim_face_pair_intersection(
         );
     }
     if let SurfaceSurfaceIntersection::Point(point) = intersection {
-        return trim_point_contact(
-            first_model,
-            first_face,
-            second_model,
-            second_face,
-            point
-                .try_coordinates()
-                .ok_or(GeometryError::UnsupportedSelectedEvaluation)?,
-        );
+        return trim_point_contact(first_model, first_face, second_model, second_face, point);
     }
     if let SurfaceSurfaceIntersection::Points(points) = intersection {
         let mut retained = Vec::new();
         for point in points {
-            match trim_point_contact(
-                first_model,
-                first_face,
-                second_model,
-                second_face,
-                point
-                    .try_coordinates()
-                    .ok_or(GeometryError::UnsupportedSelectedEvaluation)?,
-            )? {
+            match trim_point_contact(first_model, first_face, second_model, second_face, point)? {
                 FacePairTrim::PointContact(point) => retained.push(point),
                 FacePairTrim::NoContact => {}
                 FacePairTrim::Unresolved(reason) => {
@@ -4147,14 +4131,18 @@ fn planar_boundary_contact(
     })
 }
 
-/// Build the projected filled set from oriented paths, assigning the outer path to
-/// material and each inner path to a hole with nonzero winding. Forward missing paths
-/// and propagate projection and region admission failures.
+/// Union regular sheets of a coplanar revolution to preserve multiply
+/// covered material. Other projections use the oriented outer and inner
+/// paths with nonzero winding. Return no region for a missing image and
+/// propagate geometric and planar Boolean errors.
 fn project_face_region_to_plane(
     model: &ArenaModel,
     face: FaceId,
     plane: &Surface,
 ) -> Result<Option<CurveRegion2>, GeometryError> {
+    if face_surface(model, face).kind() == crate::SurfaceKind::Revolution {
+        return revolution::planar_image(model, face, plane);
+    }
     let Some(paths) = project_face_boundary_paths_to_plane(model, face, plane)? else {
         return Ok(None);
     };
@@ -4722,15 +4710,7 @@ fn trim_intersection_components(
 
     let mut point_contacts = Vec::new();
     for point in components.points() {
-        match trim_point_contact(
-            first_model,
-            first_face,
-            second_model,
-            second_face,
-            point
-                .try_coordinates()
-                .ok_or(GeometryError::UnsupportedSelectedEvaluation)?,
-        )? {
+        match trim_point_contact(first_model, first_face, second_model, second_face, point)? {
             FacePairTrim::PointContact(point) => point_contacts.push(point),
             FacePairTrim::NoContact => {}
             FacePairTrim::Unresolved(reason) => return Ok(FacePairTrim::Unresolved(reason)),
@@ -6189,7 +6169,10 @@ fn coplanar_boundary_split_traces(
     Ok(Classification::Decided(Some(traces)))
 }
 
-/// Check a known carrier point against both closed trims. Missing inverse support
+/// Check a known carrier point against both closed trims. For a normal
+/// plane section, recover a selected axis point by incidence and check
+/// every profile visit until a retained longitude exists. Other cases
+/// require coordinates on the supplied point. Missing inverse support
 /// gives unavailable. When both classifications are available, one proved miss
 /// suffices even if the other is uncertain. Retain a point only on two affirmative
 /// decisions.
@@ -6198,8 +6181,31 @@ fn trim_point_contact(
     first_face: FaceId,
     second_model: &ArenaModel,
     second_face: FaceId,
-    point: &Point3,
+    contact: &crate::GeometricPoint3,
 ) -> Result<FacePairTrim, GeometryError> {
+    for (model, face, other, opposite) in [
+        (first_model, first_face, second_model, second_face),
+        (second_model, second_face, first_model, first_face),
+    ] {
+        if let Some((point, profile)) = face_surface(model, face)
+            .revolution_section_point(face_surface(other, opposite), contact)?
+        {
+            if !revolution::axis_in_trim(model, face, profile, contact, &point)? {
+                return Ok(FacePairTrim::NoContact);
+            }
+            return Ok(
+                match point_in_supported_face_trim(other, opposite, &point)? {
+                    Some(Classification::Decided(true)) => FacePairTrim::PointContact(point),
+                    Some(Classification::Decided(false)) => FacePairTrim::NoContact,
+                    Some(Classification::Uncertain(reason)) => FacePairTrim::Unresolved(reason),
+                    None => FacePairTrim::NotAvailable,
+                },
+            );
+        }
+    }
+    let point = contact
+        .try_coordinates()
+        .ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
     let Some(first) = point_in_supported_face_trim(first_model, first_face, point)? else {
         return Ok(FacePairTrim::NotAvailable);
     };
@@ -17300,7 +17306,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            trim_point_contact(&model, face, &model, face, &p(0, 0, 2)).unwrap(),
+            trim_point_contact(&model, face, &model, face, &p(0, 0, 2).into()).unwrap(),
             FacePairTrim::PointContact(_)
         ));
         assert!(matches!(

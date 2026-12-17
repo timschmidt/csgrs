@@ -879,9 +879,21 @@ A selected off-axis point without those coordinates still fails with
 `UnrepresentablePoint`. The entire profile in the plane gives
 `ContainedSurface` on the revolution operand. Partial intervals and
 distinct profile visits to one positive radius remain unsupported.
-These [carrier results](../../../docs/research/rustdoc-audit.md#hyperbrep-revolution-and-sphere-sections-16-december-2026)
-do not guarantee a face trim. A required inverse on the revolution
-can still leave `FacePairTrim::NotAvailable`.
+For an axis point on a trimmed face with affine chart edges, any
+profile visit in the outer wire's closed profile range suffices. The
+cutting plane's trim must also contain the axis point. The carrier
+retains a selected witness even when the point trim reports coordinates.
+
+For a coplanar sweep bounded by meridians and latitudes, the planar
+image is the union of sheets split at radial turns and chart levels.
+This counts doubly covered material once. The
+[face tests](../../../docs/research/rustdoc-audit.md#hyperbrep-revolution-trims-17-december-2026)
+cover line, circle, rational Bézier and NURBS examples. The
+[carrier relation](../../../docs/research/rustdoc-audit.md#hyperbrep-revolution-and-sphere-sections-16-december-2026)
+alone cannot guarantee a trim. Constant-radius spans and unsupported
+projections can leave `FacePairTrim::NotAvailable`. A required radial
+cut without a scalar view can block subdivision with
+`UnrepresentableParameter`.
 
 Coaxial revolution/revolution intersections project each supported meridian
 into a common exact `(radius, axial-height)` frame after proving every affine

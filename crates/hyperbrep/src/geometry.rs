@@ -8057,6 +8057,37 @@ fn intersect_plane_extrusion(
     )))
 }
 
+impl RevolutionSurface {
+    /// Project onto the unit axis. On an axis-normal cutting plane the
+    /// result is independent of the chosen plane point.
+    fn axis_projection(&self, point: &Point3) -> Point3 {
+        let height = (point - &self.axis_origin).dot(&self.axis);
+        self.axis_origin.clone() + self.axis.clone() * height
+    }
+}
+
+impl Surface {
+    /// Recover the represented axis point of a known normal section.
+    /// Check the original point, including a selected profile evaluation,
+    /// before using the projected coordinates. Other pairs give no witness.
+    pub(crate) fn revolution_section_point(
+        &self,
+        plane: &Surface,
+        point: &GeometricPoint3,
+    ) -> GeometryResult<Option<(Point3, &Curve3)>> {
+        let SurfaceGeometry::Revolution(surface) = &self.data.geometry else {
+            return Ok(None);
+        };
+        let Some(origin) = plane.plane_origin() else {
+            return Ok(None);
+        };
+        let center = surface.axis_projection(origin);
+        Ok(point
+            .coincides_with(&(&center).into())?
+            .then_some((center, &surface.profile)))
+    }
+}
+
 /// A plane normal to the axis preserves every revolution orbit that
 /// meets it. Solve once on the finite profile. A complete overlap gives
 /// containment. Partial overlaps and repeated positive radii need additional
@@ -8096,8 +8127,7 @@ fn intersect_plane_revolution(
         let Some(coordinates) = point.point.try_coordinates() else {
             // The cut is normal to the unit axis. Its unique axis point is
             // the orthogonal projection of any plane point onto that axis.
-            let height = (&plane.origin - &surface.axis_origin).dot(&surface.axis);
-            let center = surface.axis_origin.clone() + surface.axis.clone() * height;
+            let center = surface.axis_projection(&plane.origin);
             if !point.point.coincides_with(&center.into())? {
                 return Err(GeometryError::UnrepresentablePoint);
             }

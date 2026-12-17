@@ -2542,6 +2542,34 @@ impl RationalBezier2 {
         .map(|classification| classification.map(|monotone| *monotone))
     }
 
+    /// Return cuts sufficient to make the chosen coordinate monotone on
+    /// each remaining interval of the local unit chart. An already monotone
+    /// or constant coordinate needs no cuts. Otherwise the list can include
+    /// endpoint roots and stationary points without a direction change.
+    /// Selected roots retain their isolators even without a scalar view.
+    /// Denominator, ordering and isolation failures propagate.
+    pub fn axis_monotone_parameters(&self, axis: Axis2) -> ExactCurveResult<Vec<BezierParameter2>> {
+        let candidates = crate::policy::classify_result_with_work(|| {
+            self.axis_extremum_parameters_classified(
+                axis,
+                &crate::CurveParameterRange2::unit(),
+                &crate::policy::principal_context(),
+            )
+        })
+        .map_err(|cause| {
+            ExactCurveError::invalid(
+                CurveOperation2::Classification,
+                CurveFamily2::RationalBezier,
+                cause,
+            )
+        })?;
+        ExactCurveError::decided_for(
+            CurveOperation2::Classification,
+            CurveFamily2::RationalBezier,
+            candidates,
+        )
+    }
+
     /// Stationary candidates in the unit source chart, with a denominator
     /// proof on the active range. The caller must filter candidates to that
     /// range before evaluating them. Constant coordinates need no candidates.
@@ -9219,6 +9247,64 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The first coordinate (2t − 1)² reverses at one half, while
+    /// the second is constant. Degree elevation must preserve both facts.
+    /// A denied query cannot publish a cached success or poison a retry.
+    #[test]
+    fn monotone_cuts_retain_the_stationary_parameter() {
+        let base = RationalBezier2::try_new(
+            [1, -1, 1]
+                .map(|x| Point2::new(Real::from(x), Real::zero()))
+                .to_vec(),
+            vec![Real::one(); 3],
+        )
+        .unwrap();
+        for curve in [base.clone(), base.elevated_to_degree(5).unwrap()] {
+            let denied = || {
+                crate::test_support::after_denial(|| {
+                    assert!(matches!(
+                        curve.axis_monotone_parameters(Axis2::X),
+                        Err(ExactCurveError::Blocked(b))
+                            if b.reason() == UncertaintyReason::BudgetExhausted
+                                && b.family() == Some(CurveFamily2::RationalBezier)
+                                && b.operation() == CurveOperation2::Classification
+                    ));
+                })
+            };
+            denied();
+            let cuts = curve.axis_monotone_parameters(Axis2::X).unwrap();
+            denied();
+            assert_eq!(cuts.len(), 1);
+            let half = (Real::one() / Real::from(2)).unwrap();
+            let cut = crate::CurveParameter2::from(cuts[0].clone());
+            assert_eq!(cut.compare(&half.into()).unwrap(), Ordering::Equal);
+            assert!(curve.axis_monotone_parameters(Axis2::Y).unwrap().is_empty());
+        }
+    }
+
+    /// The derivative of 2t⁴ − 4t vanishes at the unique real root of
+    /// 2t³ − 1. Keep the cubic selection between 3/4 and 4/5.
+    #[test]
+    fn monotone_cuts_keep_an_unrepresented_cubic_turn() {
+        let curve = RationalBezier2::try_new(
+            [0, -1, -2, -3, -2]
+                .map(|x| Point2::new(Real::from(x), Real::zero()))
+                .to_vec(),
+            vec![Real::one(); 5],
+        )
+        .unwrap();
+        let cuts = curve.axis_monotone_parameters(Axis2::X).unwrap();
+        let [BezierParameter2::Algebraic(root)] = cuts.as_slice() else {
+            panic!("expected one isolated cubic root")
+        };
+        assert!(root.represented_exact_point().unwrap().is_none());
+        let cut = crate::CurveParameter2::from(cuts[0].clone());
+        let lower = (Real::from(3) / Real::from(4)).unwrap();
+        let upper = (Real::from(4) / Real::from(5)).unwrap();
+        assert_eq!(cut.compare(&lower.into()).unwrap(), Ordering::Greater);
+        assert_eq!(cut.compare(&upper.into()).unwrap(), Ordering::Less);
     }
 
     /// Prevent an approximate monotonicity decision from certifying injectivity on a

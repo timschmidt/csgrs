@@ -90,6 +90,29 @@ fn source_component_point(
 }
 
 impl CurveParameterLocation {
+    /// Does any visit survive a closed restriction of the queried domain?
+    /// Compare selected parameters directly. Clip continuous components
+    /// with the planar owner's endpoint rules. A later proved visit can
+    /// settle an undecided comparison, while hard errors propagate.
+    pub(crate) fn meets_subrange(&self, range: &ParameterRange) -> GeometryResult<bool> {
+        match self {
+            Self::None => Ok(false),
+            Self::EntireDomain => Ok(true),
+            Self::Parameters(visits) => any_proved(visits.iter().map(|v| range.contains(v))),
+            Self::Components(components) => {
+                let clip = hypercurve::CurveParameterRange2::try_new(
+                    range.start().curve_parameter(),
+                    range.end().curve_parameter(),
+                )?;
+                any_proved(components.iter().map(|component| {
+                    Ok(component
+                        .affine_image_restricted(&Real::one(), &Real::zero(), &clip)?
+                        .is_some())
+                }))
+            }
+        }
+    }
+
     /// Tests membership in the complete inverse locus, retaining continuous
     /// components and their open ends. Membership alone does not select a
     /// unique source germ or an isolated contact for a topology edit. A later
@@ -150,6 +173,27 @@ pub(super) fn spatial_components(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The inverse of zero contains [2, 5] and the isolated visit at 11.
+    /// A restriction can meet the interval, its endpoint or the last visit.
+    #[test]
+    fn closed_restriction_keeps_intervals_and_isolated_visits() {
+        let curve = Curve3::nurbs(
+            1,
+            [0, 0, 1, 0]
+                .map(|x| Point3::new(x.into(), 0.into(), 0.into()))
+                .to_vec(),
+            vec![Real::one(); 4],
+            [2, 2, 5, 8, 11, 11].map(Real::from).to_vec(),
+        )
+        .unwrap();
+        let locus = curve.parameters_of(Point3::origin()).unwrap();
+        assert!(matches!(locus, CurveParameterLocation::Components(_)));
+        for (a, b, meets) in [(3, 4, true), (5, 6, true), (6, 10, false), (10, 11, true)] {
+            let range = ParameterRange::new(Real::from(a).into(), Real::from(b).into()).unwrap();
+            assert_eq!(locus.meets_subrange(&range).unwrap(), meets);
+        }
+    }
 
     /// Later membership evidence cannot consume an exhausted or invalid comparison.
     #[test]

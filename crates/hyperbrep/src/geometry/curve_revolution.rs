@@ -1,4 +1,4 @@
-//! Complete contacts between rational spatial curves and full revolutions.
+//! Rational curve contacts and radial subdivision of planar revolutions.
 //!
 //! A point lies on the full revolution of a profile about an axis exactly when
 //! its squared axis distance and axial height equal those of some profile
@@ -8,6 +8,8 @@
 //! `(|D|^2 - (a·D)^2, (a·D) W, W^2)`. Each isolated contact or closed overlap
 //! between quotient spans maps back to the spatial curve's parameter chart.
 //! A blocked span pair prevents publication of the assembled contact set.
+//! For a profile of constant height, the same quotient locates the turns
+//! in squared radius that separate the planar sweep into regular sheets.
 
 use super::curve_extrusion::classify_one_sided;
 use super::curve_plane::{assemble, classify_derivative};
@@ -171,6 +173,100 @@ fn image(controls: &[HomogeneousPoint3], surface: &RevolutionSurface) -> Geometr
     })
 }
 
+impl Surface {
+    /// For a revolution contained in a plane normal to its axis, partition
+    /// the profile into pieces of strictly monotone radius. A constant
+    /// radius produces only a circle and cannot certify a filled face.
+    /// Preserve the authored chart across spline knots. Missing represented
+    /// cuts inside the trim and unsupported families prevent boundary
+    /// reconstruction. Discard excluded roots before asking for a scalar.
+    pub(crate) fn planar_revolution_cuts(
+        &self,
+        range: &ParameterRange,
+    ) -> GeometryResult<Option<Vec<Real>>> {
+        let SurfaceGeometry::Revolution(surface) = &self.data.geometry else {
+            return Ok(None);
+        };
+        let curve = &surface.profile;
+        let mut cuts = Vec::new();
+        match &curve.data.geometry {
+            CurveGeometry3::Line(line) => {
+                let direction = &line.end - &line.start;
+                let offset = &surface.axis_origin - &line.start;
+                let foot = (direction.dot(&offset) / direction.norm_squared())?;
+                if range.contains_real(&foot)? {
+                    cuts.push(foot);
+                }
+            }
+            CurveGeometry3::CircleArc(arc) => {
+                // Differentiating |center + r(x cos t + y sin t) − origin|²
+                // leaves a scalar sine and cosine equation. The axial
+                // coordinate is constant throughout this section.
+                let delta = &arc.center - &surface.axis_origin;
+                match intersect_ellipse_arc_scalar_equation(
+                    curve,
+                    arc,
+                    delta.dot(&arc.y),
+                    -delta.dot(&arc.x),
+                    Real::zero(),
+                )? {
+                    CurveSurfaceIntersection::Points(points) => {
+                        for p in points {
+                            if !range.contains(&p.parameter)? {
+                                continue;
+                            }
+                            cuts.push(
+                                p.parameter
+                                    .try_real()
+                                    .ok_or(GeometryError::UnrepresentableParameter)?
+                                    .clone(),
+                            );
+                        }
+                    }
+                    CurveSurfaceIntersection::None => {}
+                    _ => return Ok(None),
+                }
+            }
+            _ => {
+                let Some(spans) = spans(curve)? else {
+                    return Ok(None);
+                };
+                for span in spans {
+                    if Parameter::from_real(&span.start + &span.length).compare(range.start())?
+                        != Ordering::Greater
+                        || Parameter::from_real(span.start.clone()).compare(range.end())?
+                            != Ordering::Less
+                    {
+                        continue;
+                    }
+                    if range.contains_real(&span.start)? {
+                        cuts.push(span.start.clone());
+                    }
+                    let Image::Curve(quotient) = image(&span.controls, surface)? else {
+                        return Ok(None);
+                    };
+                    let Some(CurveGeometry2::RationalBezier(radial)) = quotient.geometry() else {
+                        return Ok(None);
+                    };
+                    for cut in radial.axis_monotone_parameters(hypercurve::Axis2::X)? {
+                        if !range.contains(&span.global(Parameter::from_bezier(cut.clone()))?)? {
+                            continue;
+                        }
+                        let local = match cut {
+                            hypercurve::BezierParameter2::Exact(value) => value,
+                            hypercurve::BezierParameter2::Algebraic(root) => root
+                                .represented_exact_point()?
+                                .ok_or(GeometryError::UnrepresentableParameter)?,
+                        };
+                        cuts.push(&span.start + &span.length * local);
+                    }
+                }
+            }
+        }
+        Ok(Some(cuts))
+    }
+}
+
 /// Complete exact contacts of a line, rational Bézier or NURBS curve with the
 /// full revolution of a line, rational Bézier or NURBS profile. Returns `None`
 /// for other curve or profile families.
@@ -321,4 +417,31 @@ fn intersect_spans(
         }
     }
     assemble(curve, points, overlaps)
+}
+
+/// The sole interior turn of the positive radius 4 + 2t⁴ − 4t
+/// lies strictly after 1/2. A trim ending at 1/2 needs no scalar cut.
+#[test]
+fn discard_excluded_derivative_root_before_subdivision() {
+    let profile = Curve3::rational_bezier(
+        [4, 3, 2, 1, 2]
+            .map(|x| Point3::new(x.into(), 0.into(), 0.into()))
+            .to_vec(),
+        vec![Real::one(); 5],
+    )
+    .unwrap();
+    let surface = Surface::revolution(profile, Point3::origin(), Vector3::z()).unwrap();
+    crate::context::strict(|| {
+        let interval = |hi: Real| ParameterRange::new(Real::zero().into(), hi.into()).unwrap();
+        let half = (Real::one() / Real::from(2)).unwrap();
+        assert!(matches!(
+            surface.planar_revolution_cuts(&interval(Real::one())),
+            Err(GeometryError::UnrepresentableParameter)
+        ));
+        let cuts = surface
+            .planar_revolution_cuts(&interval(half))
+            .unwrap()
+            .unwrap();
+        assert!(cuts.iter().all(|v| v == &Real::zero()));
+    });
 }

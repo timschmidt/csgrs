@@ -53932,6 +53932,129 @@ Local evidence branch `rustdoc-polar-trims-20261217` at
 `44b3aadfec58ff1665f99ea5547f7b347e596f3b` retains `docs/evidence/2026-12-17-polar-trims`
 (50 files, 1,852,112 bytes, digest `84142109190bda518f4db59e27c7ac82168618d47a77948195e930110cbe66f5`).
 
+## HyperBREP revolution trims (17 December 2026)
+
+P6, P14, P15, P17–P20 and P35–P37. On `47c1ca7ef`, an ordinary
+quarter-turn chart crossing the axis gave `NotAvailable` for a normal
+plane section. Its selected cubic counterpart failed with
+`UnsupportedSelectedEvaluation`. A coplanar fold classified a point
+covered twice as outside. The original probes and three failing
+assertions are in the evidence record.
+
+### Closed axis contacts
+
+Reviewed the normal-plane solver and axis projection in
+`crates/hyperbrep/src/geometry.rs` and the singleton, multiple-point,
+mixed and contained trim paths in `crates/hyperbrep/src/boolean_kernel.rs`.
+The intersection of a normal plane with the unit axis determines
+one represented point. Require incidence with the original contact
+before using it. The carrier keeps the original selection. Test the
+plane trim separately.
+
+In `crates/hyperbrep/src/boolean_kernel/revolution.rs` the connected
+outer wire reaches every profile value between its extrema. Affine
+edges attain those extrema at endpoints. Holes leave the outer boundary
+in the closed set. Every angle at such a visit gives the same axis
+point. A retained source parameter can prove membership. Otherwise
+check all inverse visits, including a later return to the same point.
+Read the restriction and membership logic in
+`crates/hyperbrep/src/geometry/parameter_components.rs`. A separate
+NURBS test intersects the mixed locus `[2,5] ∪ {11}` with four closed
+ranges. This does not add partial profile overlaps to the plane solver.
+
+### Planar image
+
+Reviewed the quotient construction and radial cuts in
+`crates/hyperbrep/src/geometry/curve_revolution.rs` and the axis
+monotonicity and stationary-root paths in
+`crates/hypercurve/src/rational_bezier_general.rs`. The new
+`RationalBezier2::axis_monotone_parameters` reuses the unit-chart
+certificate and derivative isolator. Checked the entry in
+`crates/hypercurve/CHANGELOG.md`. Tests cover degree elevation,
+a constant coordinate, denied work before and after success and the
+unrepresented turn of `2t⁴ − 4t`.
+
+For a line, split at the perpendicular foot. For a circle use the
+zeros of the radial derivative. For native rational spans use the
+squared radius in the original parameter, cutting at knots and
+mapping isolated roots back to the authored chart. Between successive
+levels, meridian crossings pair by parity. A strictly monotone radius
+identifies the profile parameter. A sweep shorter than one turn is
+injective there off the axis. Two half turns suffice for a complete
+orbit. Omit the collapsed latitude at zero radius. Union these images
+before plane clipping, so sheets of opposite orientation cannot cancel.
+
+Reviewed the public limits in `crates/hyperbrep/src/ownership/boolean.rs`.
+This path needs affine meridians and latitudes, represented interior
+cuts, projectable boundary curves and successful planar operations.
+Constant-radius spans and unsupported projections can leave the
+region unavailable. An unrepresented required cut can still block
+spatial subdivision. The regularized image proves no chart injectivity.
+Reviewed the affected rows in `crates/hyperbrep/docs/SUPPORT_MATRIX.md`.
+For `4 + 2t⁴ − 4t` the complete interval requires an unrepresented
+cut. The new geometry regression also checks the successful restriction
+to `[0,1/2]` after that failure.
+
+Read the new test module in
+`crates/hyperbrep/src/construction/tests/revolution_trim.rs` and its
+registration in `crates/hyperbrep/src/construction.rs`. The tests
+use the ordinary validated edge construction where necessary.
+The convenience builder and retained coordinate edges still require
+axis clearance. The line `(1,t,0)` for `−1 ≤ t ≤ 1` turned through
+`π/2` covers `(3/4,3/4)` twice. The angular width at radius `sec(a)`
+is `π/2 + 2a` for `0 ≤ a ≤ π/4`. Integration gives `3π/4 − 1`.
+The test compares exact values independently of expression structure.
+Other witnesses cover a circular fold, two sectors meeting at the
+axis, a point and an arc together, an excluded visit, a repeated visit
+and a selected cubic with budget exhaustion and retry.
+
+Reviewed the replay addition in `crates/hyperbrep/tests/face_charts.rs`.
+It rebuilds four profiles from native JSON, exercises cancellation
+and retries both operand orders. The line, its reversal, a Bézier
+and a nonunit NURBS chart agree on interior, exterior and boundary
+points. This is same-process replay. Zero solver allowance can still
+permit a line sweep that needs no counted refinement or promotion.
+
+### Verification
+
+From clean extracts, workspace formatting and warnings-denied Clippy
+passed on the all-feature HyperBREP library and tests and Hypercurve
+library. The final library run passed 438 HyperBREP tests, including
+the retained exclusion probe. The same production code passed 64
+integration tests in nine suites, including a separate process within
+the spatial parameter tests. Nine procedural revolution tests and the
+downstream HyperBREP IO revolution exchange test ran before replacing
+`chunks_exact` with fixed-size pairs in the planar projection in response
+to Clippy. Both versions reject a remainder. No-default-feature runs
+passed the nine new library regressions, the chart replay and the two
+Hypercurve cuts tests. The all-feature rational span run passed 79
+tests. All 16 doctests passed. See the
+[development costs](feature-tradeoffs.md#hyperbrep-revolution-trims-17-december-2026).
+Full CI was waived for this session.
+
+Private Rustdoc HTML and JSON with warnings denied covered both
+feature sets. Ordinary builds resolved all derived methods on their
+defining pages. Counts below include derived methods in named items.
+Hidden counts refer to the additional compiler-generated
+`Eq::assert_fields_are_eq` methods that lack rendered prose.
+
+| Crate and features | Named items | Rendered derived methods | Local fields | Hidden gaps |
+| --- | ---: | ---: | ---: | ---: |
+| HyperBREP all | 5,976 | 804 | 1,634 | 37 |
+| HyperBREP no defaults | 5,829 | 781 | 1,605 | 35 |
+| Hypercurve all | 15,012 | 1,673 | 3,443 | 45 |
+| Hypercurve no defaults | 14,283 | 1,636 | 3,309 | 40 |
+
+Checked eight rendered pages per configuration. The compiler-expanded
+registrations matched the test lists with documentation on 438 HyperBREP
+and 2,900 Hypercurve library tests and five face chart tests. Rustdoc
+JSON separately covered the integration module. This inventory does
+not establish complete line review of either crate.
+
+Local evidence branch `rustdoc-revolution-trims-20261217` at
+`67dba94d2b0add534df1371f4d7ad56f23d4ccfa` retains `docs/evidence/2026-12-17-revolution-trims`
+(113 files, 6,409,613 bytes, digest `949b0013dc995ad89d07baff48aabe801e24e9c8b8b24efc786a9bf68c4ffde9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -53941,8 +54064,10 @@ Review incidence proofs for nearest represented parameters.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases. Investigate the generic volume error
 for multiple covers and mixed spherical cap walls in distinct frames.
-Check how trimmed revolution faces consume axis contacts and coplanar
-containment. Review distinct chart lifts on coincident extrusion generators.
+Review distinct chart lifts on coincident extrusion generators, including
+repeated profile visits to the same point and visits separated along
+the extrusion direction. Check repeated folds and holes in planar
+revolution charts beyond the rectangular regression cases.
 Trace non-scalar clipping cuts and the
 fallback when `rational_curve_bounds_inside_unit_square` cannot obtain
 a certified box. Check whether any resource failure is lost there.
