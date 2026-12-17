@@ -486,10 +486,10 @@ fn report_components(
     Ok(shapes)
 }
 
-/// Collect all qualifying components of one regularized board intersection.
+/// Collect all qualifying components of one regularized board operation.
 /// Decide strict native area before projecting each component. A failure
 /// invalidates this pair's entire shape list.
-fn component_shapes_above(
+pub(super) fn component_shapes_above(
     components: &[std::sync::Arc<hypercurve::CurveRegion2>],
     layer: &str,
     min_area: &Scalar,

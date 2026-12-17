@@ -1,23 +1,24 @@
 //! Mechanical board-feature readiness checks.
 //!
-//! These checks sit between pure drill checks and full board-context checks:
-//! they need KiCad drill/copper context, but the primary design question is
-//! mechanical production intent around mounting holes, panel fixtures, and
-//! chassis attachment features.
+//! These checks interpret the KiCad board model in millimeters and square
+//! millimeters. Native geometry determines eligibility and contact. Finite
+//! report coordinates locate a finding and can themselves fail to project.
+//! Treat `geometry-uncertainty` as blocking even alongside valid warnings.
 //!
-//! Reliability note: parsed mounting-hole and panel geometry may omit hardware
+//! Parsed mounting-hole and panel geometry may omit hardware
 //! stackups, fixtures, plating notes, and chassis bonds. Treat suspect findings
 //! as prompts for mechanical drawing and fabrication-note verification.
 
+use super::board::selected_copper_features;
 use super::difference_for_check;
 use super::drill::keepout::DiskReview;
 use super::outline::{axis_aligned_outline_rect, feature_bounds_inside_rect};
 use super::spatial::DrillSpatialIndex;
 use super::spatial::native_radius_upper;
-use crate::geometry::{Rect, multipolygon_to_shapes_scalar, polygons_to_profile};
+use crate::Scalar;
+use crate::geometry::Rect;
 use crate::kicad::{BoardModel, CopperFeature, DrillFeature};
 use crate::report::{Severity, Violation};
-use crate::{LayerMetadata, PcbRegion, PcbRegionExt, Scalar};
 
 pub(super) mod bonding;
 /// Screen mounting intent using drill plating, net labels and native anchor distances.
@@ -47,85 +48,84 @@ pub fn mounting_hole_copper_keepout_readiness(
     DiskReview::Mounting.review(board, &holes, &copper, keepout, min_area)
 }
 
-/// Review mounting-hole screw/washer keepouts against the parsed board outline.
+/// Review non-plated board drills whose diameter is at least 1 mm and
+/// at least `edge_clearance`. Without an outline there is no review.
 ///
-/// Rectangular board outlines use an analytic containment fast path, while
-/// general outlines fall back to exact CSG difference. This keeps common board
-/// shapes cheap without weakening the release-review signal for enclosure,
-/// clamp, washer, and edge-clearance intent.
+/// Add the signed clearance to the drill radius. A resulting radius of
+/// zero gives empty material.
+/// A negative radius or an undecided required comparison produces uncertainty.
+/// A proved rectangular containment, including tangency, needs no subtraction.
+/// Otherwise subtract the native board, including its cutouts, and report
+/// outside components with area strictly above `min_area` in square millimeters.
+/// Only a warning requires finite polygons and a center marker. A local failure
+/// leaves independent holes in board order. Shared work denial blocks the batch.
 pub fn mounting_hole_edge_clearance_readiness(
     board: &BoardModel,
     edge_clearance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check(
-        "mounting-hole-edge-clearance-readiness",
-        &[&board.source],
-        || {
-            let Some(outline) = &board.board_outline else {
-                return Ok(Vec::new());
-            };
-            let outline_rect = axis_aligned_outline_rect(outline);
-            let mut violations = Vec::new();
-            let mut skipped_rect_inside = 0_usize;
-            let mut exact_difference_count = 0_usize;
-
-            for drill in likely_mounting_holes(board, edge_clearance)? {
-                if let Some(rect) = &outline_rect {
-                    if drill_keepout_inside_rect_scalar(drill, rect, edge_clearance) {
-                        skipped_rect_inside += 1;
-                        continue;
-                    }
-                    violations.push(mounting_hole_edge_violation(
-                        board,
-                        drill,
-                        edge_clearance,
-                        Vec::new(),
-                    )?);
-                    continue;
+    const CHECK: &str = "mounting-hole-edge-clearance-readiness";
+    let Some(outline) = &board.board_outline else {
+        return Vec::new();
+    };
+    super::review_board(board, CHECK, |findings| {
+        let rect = axis_aligned_outline_rect(outline);
+        let mut skipped = 0_usize;
+        let mut differences = 0_usize;
+        for drill in board.drills.iter().filter(|drill| !drill.plated) {
+            super::review_finding(board, CHECK, findings, || {
+                if !bonding::mounting_hole_eligible(drill, edge_clearance)? {
+                    return Ok(None);
+                }
+                let radius = super::drill::drill_radius_with_clearance(drill, edge_clearance)?;
+                if rect.as_ref().is_some_and(|bounds| {
+                    super::drill::drill_keepout_inside_rect(drill, bounds, &radius)
+                }) {
+                    skipped += 1;
+                    return Ok(None);
                 }
 
-                let keepout_region = drill_keepout(drill, edge_clearance)?;
-                exact_difference_count += 1;
-                let outside_outline = match difference_for_check(
-                    &keepout_region,
-                    outline,
-                    "mounting-hole-edge-clearance-readiness",
-                    vec![board.source.clone()],
-                ) {
-                    Ok(outside_outline) => outside_outline,
-                    Err(uncertainty) => return Ok(vec![*uncertainty]),
-                };
-                let shapes = multipolygon_to_shapes_scalar(
-                    &outside_outline.try_to_multipolygon()?,
+                let disk =
+                    super::drill::drill_keepout_region(drill, radius, "mounting-hole keepout")?;
+                differences += 1;
+                let outside = disk.try_difference(outline)?;
+                let shapes = super::board::component_shapes_above(
+                    outside.exact_component_regions()?,
+                    &board.source,
                     min_area,
                 )?;
                 if shapes.is_empty() {
-                    continue;
+                    return Ok(None);
                 }
-
-                violations.push(mounting_hole_edge_violation(
-                    board,
-                    drill,
-                    edge_clearance,
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    vec![board.source.clone()],
+                    None,
                     shapes,
-                )?);
+                    vec![drill.try_location_f64()?],
+                    Some(format!(
+                        "likely mounting-hole screw or washer keepout {edge_clearance:#.6} extends beyond the board outline; review enclosure, clamp, or edge-clearance intent",
+                        edge_clearance = edge_clearance.diagnostic_decimal(-256),
+                    )),
+                )))
+            });
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
             }
-
-            log::trace!(
-                "mounting-hole edge clearance readiness: source={} outline_fast_path={} skipped_rect_inside={} exact_difference_checks={} violations={} edge_clearance={edge_clearance:#.6} min_area={min_area:#.9}",
-                board.source,
-                outline_rect.is_some(),
-                skipped_rect_inside,
-                exact_difference_count,
-                violations.len(),
-                edge_clearance = edge_clearance.diagnostic_decimal(-256),
-                min_area = min_area.diagnostic_decimal(-256),
-            );
-
-            Ok(violations)
-        },
-    )
+        }
+        log::trace!(
+            "mounting-hole edge clearance readiness: source={} outline_fast_path={} skipped_rect_inside={} exact_difference_checks={} violations={} edge_clearance={edge_clearance:#.6} min_area={min_area:#.9}",
+            board.source,
+            rect.is_some(),
+            skipped,
+            differences,
+            findings.len(),
+            edge_clearance = edge_clearance.diagnostic_decimal(-256),
+            min_area = min_area.diagnostic_decimal(-256),
+        );
+        Ok(())
+    })
 }
 
 /// Screen plated and non-plated board holes for clustered hardware.
@@ -185,12 +185,11 @@ pub fn mounting_hole_distribution_readiness(
     })
 }
 
-/// Review edge-to-edge spacing between likely hardware holes.
-///
-/// Hardware holes are filtered first, then the shared drill spatial index
-/// provides broad-phase candidates before exact center and edge-spacing math.
-/// The finding remains a
-/// mechanical review prompt for screw heads, washers, standoffs, and breakout.
+/// Include both plating states at diameters at least the requested edge
+/// spacing clamped to [1, 3.2] mm. The shared index schedules unordered
+/// pairs. Warn when native center distance minus both radii is strictly
+/// below the original spacing. A negative gap indicates overlap. A failed
+/// required comparison or marker makes the board result uncertain.
 pub fn mounting_hole_spacing_readiness(
     board: &BoardModel,
     minimum_edge_spacing: &Scalar,
@@ -268,29 +267,28 @@ pub fn mounting_hole_spacing_readiness(
     })
 }
 
-/// Review parsed panel/rout graphics against the board outline.
+/// Check each panel or rout profile against the native board boundary.
+/// Missing panel data gives no finding. Supplied panel data without an
+/// outline produces one registration warning.
 ///
-/// IPC-2221B treats routed profiles and board mechanical definition as release
-/// package data, while IPC-7351B discusses fiducial/panel setup as part of the
-/// assembly datum system. This check keeps that review geometric: each parsed
-/// panel feature is measured against the board outline and reported when it is
-/// too far away to be credible tab-route, V-score, rail, or routed-panel
-/// evidence. Trace output records feature and exact boundary-distance counts so
-/// large decorative mechanical layers can be separated from real panelization
-/// issues during fixture triage.
+/// A boundary gap at or below `edge_distance` passes. A negative distance
+/// never matches. For a profile beyond the limit, require native area
+/// strictly above `min_area` before requesting any report coordinates.
+/// Keep repeated profiles and local failures in source order. Enumeration
+/// failure or shared work denial blocks the whole review.
 pub fn panel_feature_outline_readiness(
     board: &BoardModel,
     edge_distance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("panel-feature-outline-readiness", &[&board.source], || {
-        let Some(panel_features) = &board.panel_features else {
-            return Ok(Vec::new());
-        };
-
-        let Some(outline) = &board.board_outline else {
-            return Ok(vec![Violation::new(
-            "panel-feature-outline-readiness",
+    const CHECK: &str = "panel-feature-outline-readiness";
+    const PANEL: &str = "KiCad panel feature";
+    let Some(panel_features) = &board.panel_features else {
+        return Vec::new();
+    };
+    let Some(outline) = &board.board_outline else {
+        return vec![Violation::new(
+            CHECK,
             Severity::Warning,
             vec![board.source.clone()],
             None,
@@ -300,106 +298,102 @@ pub fn panel_feature_outline_readiness(
                 "KiCad panel or rout graphics were parsed, but no Edge.Cuts outline is available for edge proximity review"
                     .to_string(),
             ),
-        )]);
-        };
+        )];
+    };
 
-        let mut violations = Vec::new();
-        let mut feature_count = 0_usize;
+    super::review_board(board, CHECK, |findings| {
+        let profiles = panel_features.native_profiles()?;
+        if profiles.is_empty() {
+            return Ok(());
+        }
+        let boundary = super::distance::PreparedRegionBoundary::new(outline)?;
         let mut exact_boundary_count = 0_usize;
-        for polygon in panel_features.try_to_multipolygon()?.0 {
-            feature_count += 1;
-            exact_boundary_count += 1;
-            let feature = polygons_to_profile(
-                vec![polygon],
-                Some(LayerMetadata {
-                    name: "KiCad panel feature".to_string(),
-                }),
-            );
-            if crate::checks::boundaries_within_for_check(
-                &feature,
-                outline,
-                edge_distance,
-                "panel-feature-outline-readiness",
-                &[&board.source],
-                &mut violations,
-            ) != Some(false)
-            {
-                continue;
+        for profile in &profiles {
+            super::review_finding(board, CHECK, findings, || {
+                let feature = super::distance::PreparedRegionBoundary::new(&profile.region(PANEL))?;
+                exact_boundary_count += 1;
+                if feature.within(&boundary, edge_distance)? {
+                    return Ok(None);
+                }
+                let shapes = profile.shapes_above(PANEL, min_area)?;
+                if shapes.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(Violation::new(
+                    CHECK,
+                    Severity::Warning,
+                    vec![board.source.clone()],
+                    None,
+                    shapes,
+                    Vec::new(),
+                    Some(format!(
+                        "parsed panel/rout feature is more than {edge_distance:#.6} from the board outline; review tab-route, V-score, rail, or mechanical-layer intent",
+                        edge_distance = edge_distance.diagnostic_decimal(-256),
+                    )),
+                )))
+            });
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
             }
-
-            let shapes = multipolygon_to_shapes_scalar(&feature.try_to_multipolygon()?, min_area)?;
-            if shapes.is_empty() {
-                continue;
-            }
-
-            violations.push(Violation::new(
-            "panel-feature-outline-readiness",
-            Severity::Warning,
-            vec![board.source.clone()],
-            None,
-            shapes,
-            Vec::new(),
-            Some(format!(
-                "parsed panel/rout feature is more than {edge_distance:#.6} from the board outline; review tab-route, V-score, rail, or mechanical-layer intent",
-                edge_distance = edge_distance.diagnostic_decimal(-256),
-            )),
-        ));
         }
 
         log::trace!(
             "panel-feature outline readiness: source={} features={} exact_boundary_checks={} violations={} edge_distance={edge_distance:#.6} min_area={min_area:#.9}",
             board.source,
-            feature_count,
+            profiles.len(),
             exact_boundary_count,
-            violations.len(),
+            findings.len(),
             edge_distance = edge_distance.diagnostic_decimal(-256),
             min_area = min_area.diagnostic_decimal(-256),
         );
-        debug_assert!(exact_boundary_count <= feature_count);
-
-        Ok(violations)
+        Ok(())
     })
 }
 
-/// Review edge-reaching copper for explicit plated-edge or pullback intent.
+/// Review selected copper for material outside the board or a nearby
+/// edge-plating net. No outline gives no findings. An empty layer filter
+/// includes all copper. A rectangular outline can exclude proven interior
+/// features before the native boundary and difference queries.
 ///
-/// IPC-2221B and IPC-6012D both make board-edge fabrication details part of the
-/// release handoff: exposed edge copper may be intentional castellations,
-/// plated edges, card fingers, or a pullback omission. Rectangular outlines use
-/// an AABB edge classifier before exact difference geometry; general outlines
-/// use exact boundary distance. The check reports review findings rather than
-/// deciding that edge copper is electrically wrong.
+/// Report outside components of area strictly above `min_area` on any net.
+/// Without such a component, only a matching net label and a boundary gap
+/// at most `edge_distance` trigger a warning. A warning with confirmed proximity
+/// requires a finite anchor marker. Local refusals stay visible alongside independent
+/// findings. Shared work denial blocks the entire review.
 pub fn edge_plating_intent_readiness(
     board: &BoardModel,
     selected_layers: &[String],
     edge_distance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
-    crate::checks::run_geometry_check("edge-plating-intent-readiness", &[&board.source], || {
-        let Some(outline) = &board.board_outline else {
-            return Ok(Vec::new());
-        };
-
+    const CHECK: &str = "edge-plating-intent-readiness";
+    let Some(outline) = &board.board_outline else {
+        return Vec::new();
+    };
+    super::review_board(board, CHECK, |findings| {
         let outline_rect = axis_aligned_outline_rect(outline);
         let broad_phase_edge_distance = native_radius_upper(edge_distance);
-        let mut violations = Vec::new();
         let mut exact_boundary_count = 0_usize;
         let mut skipped_interior_count = 0_usize;
-        for feature in selected_copper_features(board, selected_layers) {
+        let copper = selected_copper_features(board, selected_layers);
+        for feature in &copper {
+            if hypersolve::work_budget::exhaustion().is_some() {
+                break;
+            }
             let boundary_candidate = if let Some(rect) = &outline_rect {
                 feature_near_rect_outline(feature, rect, broad_phase_edge_distance)
             } else {
                 true
             };
             let reaches_outline = boundary_candidate
-                && (crate::checks::boundaries_within_for_check(
+                && super::boundaries_within_for_check(
                     &feature.region,
                     outline,
                     edge_distance,
-                    "edge-plating-intent-readiness",
+                    CHECK,
                     &[&feature.layer],
-                    &mut violations,
-                ) == Some(true));
+                    findings,
+                ) == Some(true);
             exact_boundary_count += usize::from(boundary_candidate);
 
             if !reaches_outline
@@ -411,68 +405,77 @@ pub fn edge_plating_intent_readiness(
                 continue;
             }
 
-            let outside_outline = match difference_for_check(
-                &feature.region,
-                outline,
-                "edge-plating-intent-readiness",
-                vec![feature.layer.clone(), "KiCad Edge.Cuts".into()],
-            ) {
-                Ok(outside) => outside,
-                Err(uncertainty) => return Ok(vec![*uncertainty]),
+            let Some(outside) = super::record_result(
+                findings,
+                difference_for_check(
+                    &feature.region,
+                    outline,
+                    CHECK,
+                    vec![feature.layer.clone(), "KiCad Edge.Cuts".into()],
+                ),
+            ) else {
+                continue;
             };
-            let shapes =
-                multipolygon_to_shapes_scalar(&outside_outline.try_to_multipolygon()?, min_area)?;
-            if !reaches_outline && shapes.is_empty() {
+            let Some(shapes) = super::geometry_result_for_check(
+                outside.exact_component_regions().and_then(|parts| {
+                    super::board::component_shapes_above(parts, &feature.layer, min_area)
+                }),
+                CHECK,
+                &[&feature.layer, "KiCad Edge.Cuts"],
+                findings,
+            ) else {
+                continue;
+            };
+            if shapes.is_empty()
+                && !(reaches_outline && looks_edge_plating_net(feature.net.as_deref()))
+            {
                 continue;
             }
-
-            if shapes.is_empty() && !looks_edge_plating_net(feature.net.as_deref()) {
-                continue;
-            }
-
-            // IPC-2221B treats edge contacts, plated edges, and board-outline copper
-            // as fabrication notes that need explicit mechanical intent. This check
-            // does not decide whether edge copper is wrong; it catches geometry that
-            // should be paired with an edge-plating, castellation, bevel, or copper
-            // pullback instruction before release.
-            violations.push(Violation::new(
-            "edge-plating-intent-readiness",
-            Severity::Warning,
-            vec![feature.layer.clone()],
-            None,
-            shapes,
-            if reaches_outline {
-                vec![feature.try_location_f64()?]
+            let locations = if reaches_outline {
+                let Some(marker) = super::geometry_result_for_check(
+                    feature.try_location_f64(),
+                    CHECK,
+                    &[&feature.layer],
+                    findings,
+                ) else {
+                    continue;
+                };
+                vec![marker]
             } else {
                 Vec::new()
-            },
-            Some(format!(
-                "{:?} copper on net {:?} reaches or crosses the board outline; review edge-plating, castellation, bevel, or copper-pullback fabrication intent",
-                feature.kind, feature.net
-            )),
-        ));
-        }
+            };
 
+            findings.push(Violation::new(
+                CHECK,
+                Severity::Warning,
+                vec![feature.layer.clone()],
+                None,
+                shapes,
+                locations,
+                Some(format!(
+                    "{:?} copper on net {:?} reaches or crosses the board outline; review edge-plating, castellation, bevel, or copper-pullback fabrication intent",
+                    feature.kind, feature.net
+                )),
+            ));
+        }
         log::trace!(
             "edge-plating intent readiness: source={} copper={} outline_fast_path={} skipped_interior={} exact_boundary_checks={} violations={}",
             board.source,
-            selected_copper_features(board, selected_layers).len(),
+            copper.len(),
             outline_rect.is_some(),
             skipped_interior_count,
             exact_boundary_count,
-            violations.len()
+            findings.len()
         );
-
-        Ok(violations)
+        Ok(())
     })
 }
 
-/// Review edge-to-edge pitch between likely castellated holes.
-///
-/// IPC-6012D and IPC-2221B frame plated through-hole and edge features as
-/// fabrication capability/intent data. This check first classifies plated holes
-/// near the board outline, then applies the shared drill spatial index before
-/// exact center and edge-spacing math.
+/// Review plated holes whose centers lie within one drill radius plus
+/// `minimum_edge_spacing` of a material or cutout edge. Without an outline
+/// there are no candidates. The same spacing sets the strict warning
+/// threshold for the signed edge gap of each indexed pair. A failed native
+/// query or required marker makes the board result uncertain.
 pub fn castellation_pitch_readiness(
     board: &BoardModel,
     minimum_edge_spacing: &Scalar,
@@ -542,21 +545,6 @@ pub fn castellation_pitch_readiness(
     })
 }
 
-fn likely_mounting_holes<'a>(
-    board: &'a BoardModel,
-    clearance_hint: &Scalar,
-) -> Result<Vec<&'a DrillFeature>, crate::PcbGeometryUncertainty> {
-    crate::operations::evaluate("mounting-hole eligibility", Some(&board.source), || {
-        let mut holes = Vec::new();
-        for drill in board.drills.iter().filter(|drill| !drill.plated) {
-            if bonding::mounting_hole_eligible(drill, clearance_hint)? {
-                holes.push(drill);
-            }
-        }
-        Ok(holes)
-    })
-}
-
 /// Preserve board order and both plating states. Clamp the diameter
 /// cutoff with checked comparisons and retain equality at either limit.
 fn likely_hardware_holes<'a>(
@@ -582,6 +570,9 @@ fn likely_hardware_holes<'a>(
     Ok(holes)
 }
 
+/// Keep plated drills in source order using an inclusive center distance
+/// to the prepared native boundary. A negative search radius matches
+/// nothing. Reject invalid diameters and propagate undecided membership.
 fn plated_edge_holes<'a>(
     board: &'a BoardModel,
     edge_distance: &Scalar,
@@ -650,81 +641,8 @@ fn feature_near_rect_outline(
     inside_gap <= edge_distance
 }
 
-fn drill_keepout(
-    drill: &DrillFeature,
-    keepout: &Scalar,
-) -> Result<PcbRegion, crate::PcbGeometryUncertainty> {
-    let radius = crate::scalar::half(&drill.diameter) + keepout;
-    Ok(PcbRegion::new(
-        crate::geometry::circle_region(
-            &[drill.location[0].clone(), drill.location[1].clone()],
-            &(radius),
-        )?,
-        Some(LayerMetadata {
-            name: "mounting-hole keepout".to_string(),
-        }),
-    ))
-}
-
-fn drill_keepout_inside_rect_scalar(
-    drill: &DrillFeature,
-    rect: &Rect<f64>,
-    clearance: &Scalar,
-) -> bool {
-    let Some([min_x, min_y, max_x, max_y]) = rect_bounds_scalar(rect) else {
-        return false;
-    };
-    let drill_radius = crate::scalar::half(&drill.diameter);
-    let radius = drill_radius + clearance;
-    crate::scalar::ge(&(&drill.location[0] - &radius), &min_x)
-        && crate::scalar::le(&(&drill.location[0] + &radius), &max_x)
-        && crate::scalar::ge(&(&drill.location[1] - &radius), &min_y)
-        && crate::scalar::le(&(&drill.location[1] + &radius), &max_y)
-}
-
-fn rect_bounds_scalar(rect: &Rect<f64>) -> Option<[Scalar; 4]> {
-    Some([
-        Scalar::try_from(rect.min().x).ok()?,
-        Scalar::try_from(rect.min().y).ok()?,
-        Scalar::try_from(rect.max().x).ok()?,
-        Scalar::try_from(rect.max().y).ok()?,
-    ])
-}
-
-fn mounting_hole_edge_violation(
-    board: &BoardModel,
-    drill: &DrillFeature,
-    edge_clearance: &Scalar,
-    shapes: Vec<crate::report::ViolationPolygon>,
-) -> Result<Violation, crate::PcbGeometryUncertainty> {
-    Ok(Violation::new(
-        "mounting-hole-edge-clearance-readiness",
-        Severity::Warning,
-        vec![board.source.clone()],
-        None,
-        shapes,
-        vec![drill.try_location_f64()?],
-        Some(format!(
-            "likely mounting-hole screw or washer keepout {edge_clearance:#.6} extends beyond the board outline; review enclosure, clamp, or edge-clearance intent",
-            edge_clearance = edge_clearance.diagnostic_decimal(-256),
-        )),
-    ))
-}
-
-fn selected_copper_features<'a>(
-    board: &'a BoardModel,
-    selected_layers: &[String],
-) -> Vec<&'a CopperFeature> {
-    board
-        .copper
-        .iter()
-        .filter(|feature| {
-            selected_layers.is_empty()
-                || selected_layers.iter().any(|layer| layer == &feature.layer)
-        })
-        .collect()
-}
-
+/// Recognize ASCII case-insensitive ground, earth, chassis and shield
+/// fragments or the entire label `0v`. This heuristic cannot prove bonding.
 fn looks_ground_or_chassis_net(net: &str) -> bool {
     let normalized = net.to_ascii_lowercase();
     normalized.contains("gnd")
@@ -735,6 +653,8 @@ fn looks_ground_or_chassis_net(net: &str) -> bool {
         || normalized == "0v"
 }
 
+/// Match castellation and edge-plating fragments ignoring ASCII case.
+/// An absent name cannot trigger a proximity-only warning.
 fn looks_edge_plating_net(net: Option<&str>) -> bool {
     let Some(net) = net else {
         return false;
@@ -750,6 +670,8 @@ fn looks_edge_plating_net(net: Option<&str>) -> bool {
 }
 
 #[cfg(test)]
+/// Exercise hardware selection, native edge decisions, report failures
+/// and the work limits on large sparse boards.
 mod tests {
     use crate::LayerMetadata;
     use crate::geometry::{circle_polygon, polygons_to_profile};
@@ -765,6 +687,7 @@ mod tests {
         panel_feature_outline_readiness,
     };
 
+    /// Locate the large unbonded hole while excluding the small drill.
     #[test]
     fn mounting_hole_grounding_readiness_reports_unreferenced_large_npth() {
         let board = board_with(
@@ -779,6 +702,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[10.0, 10.0]]);
     }
 
+    /// Accept a nearby chassis anchor for the non-plated mounting hole.
     #[test]
     fn mounting_hole_grounding_readiness_accepts_nearby_chassis_copper() {
         let board = board_with(
@@ -789,6 +713,7 @@ mod tests {
         assert!(mounting_hole_grounding_readiness(&board, &[], &scalar("1.0")).is_empty());
     }
 
+    /// Bound the search for a lone mounting hole among 2,000 distant ground features.
     #[test]
     fn mounting_hole_grounding_readiness_culls_sparse_ground_fields() {
         let copper = (0..2_000)
@@ -813,6 +738,7 @@ mod tests {
         );
     }
 
+    /// Report the signal intrusion and exclude the closer ground feature.
     #[test]
     fn mounting_hole_copper_keepout_reports_non_ground_copper_intrusion() {
         let board = board_with(
@@ -834,6 +760,7 @@ mod tests {
         assert_eq!(violations[0].layers, vec!["F.Cu"]);
     }
 
+    /// Exclude back-layer copper when the selection is front-only.
     #[test]
     fn mounting_hole_copper_keepout_respects_selected_layers() {
         let board = board_with(
@@ -863,6 +790,7 @@ mod tests {
         );
     }
 
+    /// Retain one local intrusion among 2,000 distant pads within the time limit.
     #[test]
     fn mounting_hole_copper_keepout_culls_sparse_copper_fields() {
         let mut copper_features = (0..2_000)
@@ -893,6 +821,256 @@ mod tests {
         );
     }
 
+    /// A failed tangent comparison cannot prove that the disk extends outside.
+    #[test]
+    fn mounting_edge_unresolved_tangency_is_uncertain() {
+        let mut hole = npth([1., 5.], 2.);
+        hole.location[0] =
+            &hole.location[0] + crate::test_support::terminal_zero(crate::Scalar::zero());
+        let mut board = board_with(vec![], vec![hole]);
+        board.board_outline = Some(outline());
+        let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &0.into());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].check, "geometry-uncertainty");
+        assert_eq!(hits[0].layers, [board.source]);
+    }
+
+    /// For a unit disk centered on the left edge, only half the disk lies outside.
+    #[test]
+    fn mounting_edge_rectangle_uses_native_area() {
+        let mut board = board_with(vec![], vec![npth([0., 5.], 2.)]);
+        board.board_outline = Some(outline());
+        assert!(mounting_hole_edge_clearance_readiness(&board, &0.into(), &2.into()).is_empty());
+        let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &1.into());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].check, "mounting-hole-edge-clearance-readiness");
+        assert_eq!(hits[0].locations, [[0., 5.]]);
+        assert_eq!(hits[0].polygons.len(), 1);
+        assert!(hits[0].polygons[0].exterior.iter().all(|p| p[0] <= 0.));
+    }
+
+    /// A negative expanded radius is invalid, even for a center inside the board.
+    #[test]
+    fn mounting_edge_negative_radius_cannot_pass_rectangular_containment() {
+        let mut board = board_with(vec![], vec![npth([5., 5.], 2.)]);
+        board.board_outline = Some(outline());
+        let hits = mounting_hole_edge_clearance_readiness(&board, &(-2).into(), &0.into());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].check, "geometry-uncertainty");
+        assert!(
+            hits[0]
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("negative keepout radius")
+        );
+    }
+
+    /// A collapsed disk has no material even if its center lies off the board.
+    #[test]
+    fn mounting_edge_zero_radius_is_empty() {
+        let mut board = board_with(vec![], vec![npth([-3., 5.], 2.)]);
+        board.board_outline = Some(outline());
+        assert!(mounting_hole_edge_clearance_readiness(&board, &(-1).into(), &0.into()).is_empty());
+    }
+
+    /// A local eligibility refusal must preserve both independent outside disks.
+    #[test]
+    fn mounting_edge_keeps_valid_neighbors() {
+        let mut unknown = npth([5., 5.], 1.);
+        unknown.diameter =
+            &unknown.diameter + crate::test_support::terminal_zero(crate::Scalar::zero());
+        let mut board = board_with(
+            vec![],
+            vec![npth([-2., 5.], 2.), unknown, npth([12., 5.], 2.)],
+        );
+        board.board_outline = Some(outline());
+        let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &0.into());
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].check, "mounting-hole-edge-clearance-readiness");
+        assert_eq!(hits[0].locations, [[-2., 5.]]);
+        assert_eq!(hits[1].check, "geometry-uncertainty");
+        assert_eq!(hits[2].check, hits[0].check);
+        assert_eq!(hits[2].locations, [[12., 5.]]);
+    }
+
+    /// A closed-disk tangency is allowed, and denied work cannot poison a retry.
+    #[test]
+    fn mounting_edge_tangency_retries_after_denial() {
+        let mut board = board_with(vec![], vec![npth([1., 5.], 2.)]);
+        board.board_outline = Some(outline());
+        let run = || mounting_hole_edge_clearance_readiness(&board, &0.into(), &0.into());
+        assert!(run().is_empty());
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                let hits = run();
+                assert_eq!(hits.len(), 1);
+                assert_eq!(hits[0].check, "geometry-uncertainty");
+                assert!(
+                    hits[0]
+                        .message
+                        .as_deref()
+                        .unwrap()
+                        .contains("budget exhausted")
+                );
+            },
+        );
+        assert!(denied.result.is_err());
+        assert!(run().is_empty());
+    }
+
+    /// A unit disk too far away to plot still has area below four.
+    /// Request a display only if its native area requires a warning.
+    #[test]
+    fn mounting_edge_filters_area_before_projection() {
+        let mut hole = npth([0., 0.], 2.);
+        hole.location[0] = scalar("1e400");
+        let mut board = board_with(vec![], vec![hole]);
+        board.board_outline = Some(outline());
+        assert!(mounting_hole_edge_clearance_readiness(&board, &0.into(), &4.into()).is_empty());
+        let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &3.into());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].check, "geometry-uncertainty");
+    }
+
+    /// Apply native area before drawing. Only the middle source exceeds
+    /// the display range, and the two nearby warnings must keep their order.
+    #[test]
+    fn panel_outline_preserves_independent_profiles() {
+        use crate::geometry::{circle_region, regions_to_profile};
+        let mut board = board_with(vec![], vec![]);
+        board.board_outline = Some(outline());
+        let disk =
+            |x| crate::PcbRegion::new(circle_region(&[x, 5.into()], &1.into()).unwrap(), None);
+        let parts = regions_to_profile(
+            &[&disk(3.into()), &disk(scalar("1e400")), &disk(7.into())],
+            None,
+        )
+        .unwrap();
+        board.panel_features = Some(parts);
+        assert!(panel_feature_outline_readiness(&board, &0.into(), &4.into()).is_empty());
+        let hits = panel_feature_outline_readiness(&board, &0.into(), &3.into());
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].check, "panel-feature-outline-readiness");
+        assert_eq!(hits[1].check, "geometry-uncertainty");
+        assert_eq!(hits[1].layers, [board.source]);
+        assert_eq!(hits[2].check, hits[0].check);
+        assert!(hits[0].polygons[0].exterior.iter().all(|p| p[0] <= 4.));
+        assert!(hits[2].polygons[0].exterior.iter().all(|p| p[0] >= 6.));
+    }
+
+    /// A missing marker in one edge contact must not erase the other two.
+    #[test]
+    fn edge_plating_preserves_neighbors_of_unreportable_anchor() {
+        let pad = |y| copper("EDGE_PLATING", CopperKind::Pad, [0.5, y], 0.25);
+        let mut board = board_with(vec![pad(2.), pad(5.), pad(8.)], vec![]);
+        board.board_outline = Some(outline());
+        board.copper[1].location[0] = scalar("1e400");
+        let hits = edge_plating_intent_readiness(&board, &[], &scalar("0.25"), &0.into());
+        assert_eq!(hits.len(), 3);
+        assert_eq!(hits[0].check, "edge-plating-intent-readiness");
+        assert_eq!(hits[0].locations, [[0.5, 2.]]);
+        assert_eq!(hits[1].check, "geometry-uncertainty");
+        assert_eq!(hits[1].layers, ["F.Cu"]);
+        assert_eq!(hits[2].check, hits[0].check);
+        assert_eq!(hits[2].locations, [[0.5, 8.]]);
+    }
+
+    /// A remote unit disk lies outside the board but has area less than four.
+    /// The outside material needs a finite view only below its area.
+    #[test]
+    fn edge_plating_filters_area_before_projection() {
+        let mut pad = copper("SIG", CopperKind::Pad, [0., 0.], 1.);
+        pad.location[0] = scalar("1e400");
+        let native = crate::geometry::circle_region(&pad.location, &1.into()).unwrap();
+        pad.region = crate::PcbRegion::new(native, None);
+        let mut board = board_with(vec![pad], vec![]);
+        board.board_outline = Some(outline());
+        assert!(edge_plating_intent_readiness(&board, &[], &0.into(), &4.into()).is_empty());
+        let hits = edge_plating_intent_readiness(&board, &[], &0.into(), &3.into());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].check, "geometry-uncertainty");
+    }
+
+    /// A square cutout inside the disk is the entire outside component.
+    /// Reject equality at its exact unit area and report all four corners below it.
+    #[test]
+    fn mounting_edge_checks_cutout_material_and_strict_area() {
+        let mut board = board_with(vec![], vec![npth([5., 5.], 2.)]);
+        let cut = polygons_to_profile(
+            vec![crate::geometry::rect_polygon([5., 5.], [1., 1.], 0.)],
+            None,
+        );
+        board.board_outline = Some(outline().try_difference(&cut).unwrap());
+        assert!(mounting_hole_edge_clearance_readiness(&board, &0.into(), &1.into()).is_empty());
+        let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &scalar("0.999"));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].check, "mounting-hole-edge-clearance-readiness");
+        assert_eq!(hits[0].locations, [[5., 5.]]);
+        assert_eq!(hits[0].polygons.len(), 1);
+        let ring = &hits[0].polygons[0].exterior;
+        assert_eq!(ring.len(), 5);
+        assert_eq!(ring.first(), ring.last());
+        for x in [4.5, 5.5] {
+            for y in [4.5, 5.5] {
+                assert!(ring.contains(&[x, y]));
+            }
+        }
+    }
+
+    /// Retain duplicate profiles and a marker-only proximity hit across
+    /// shared denial. Equality at the panel gap limit suppresses both warnings.
+    #[test]
+    fn panel_and_plating_review_retry_with_warm_geometry() {
+        let pad = copper("CASTELLATED", CopperKind::Pad, [0.5, 5.], 0.25);
+        let mut board = board_with(vec![pad], vec![]);
+        board.board_outline = Some(outline());
+        let panel = crate::geometry::rect_polygon([5., 5.], [2., 2.], 0.);
+        board.panel_features = Some(polygons_to_profile(vec![panel.clone(), panel], None));
+        let panel = || panel_feature_outline_readiness(&board, &3.into(), &0.into());
+        let edge = || edge_plating_intent_readiness(&board, &[], &scalar("0.25"), &1.into());
+        let verify = || {
+            assert!(panel_feature_outline_readiness(&board, &4.into(), &0.into()).is_empty());
+            let panels = panel();
+            assert_eq!(panels.len(), 2);
+            for hit in panels {
+                assert_eq!(hit.check, "panel-feature-outline-readiness");
+                assert_eq!(hit.polygons.len(), 1);
+            }
+            let hits = edge();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].check, "edge-plating-intent-readiness");
+            assert_eq!(hits[0].locations, [[0.5, 5.]]);
+            assert!(hits[0].polygons.is_empty());
+        };
+        verify();
+        let denied = hypercurve::evaluate_with_budget(
+            crate::PREDICATE_POLICY,
+            hypercurve::WorkBudget::ZERO,
+            || {
+                crate::test_support::deny_refinement();
+                for hits in [panel(), edge()] {
+                    assert_eq!(hits.len(), 1);
+                    assert_eq!(hits[0].check, "geometry-uncertainty");
+                    assert_eq!(hits[0].layers, [board.source.clone()]);
+                    assert!(
+                        hits[0]
+                            .message
+                            .as_deref()
+                            .unwrap()
+                            .contains("budget exhausted")
+                    );
+                }
+            },
+        );
+        assert!(denied.result.is_err());
+        verify();
+    }
+
+    /// Report the circular cap outside the left edge of the square board.
     #[test]
     fn mounting_hole_edge_clearance_reports_keepout_beyond_outline() {
         let mut board = board_with(vec![], vec![npth([1.0, 5.0], 2.0)]);
@@ -913,6 +1091,7 @@ mod tests {
         );
     }
 
+    /// Separate absent outline data from a proved interior disk.
     #[test]
     fn mounting_hole_edge_clearance_allows_inset_or_missing_outline() {
         let mut board = board_with(vec![], vec![npth([5.0, 5.0], 2.0)]);
@@ -933,6 +1112,7 @@ mod tests {
         );
     }
 
+    /// Require the single escaping disk among 2,000 contained disks within the time limit.
     #[test]
     fn mounting_hole_edge_clearance_culls_sparse_rectangular_outline_holes() {
         let mut drills = (0..2_000)
@@ -961,6 +1141,7 @@ mod tests {
         );
     }
 
+    /// Flag a large mounting-net hole with neither a ground net nor nearby bonding copper.
     #[test]
     fn mounting_hole_plating_intent_reports_unbonded_large_plated_hole() {
         let board = board_with(vec![], vec![pth([10.0, 10.0], 3.2, Some("MOUNT"))]);
@@ -974,6 +1155,7 @@ mod tests {
         );
     }
 
+    /// Accept either a ground drill label or a nearby chassis anchor.
     #[test]
     fn mounting_hole_plating_intent_accepts_ground_net_or_nearby_bonding_copper() {
         let ground_net = board_with(vec![], vec![pth([10.0, 10.0], 3.2, Some("GND"))]);
@@ -990,6 +1172,7 @@ mod tests {
         );
     }
 
+    /// Bound the search for a plated mount among 2,000 distant ground zones.
     #[test]
     fn mounting_hole_plating_intent_culls_sparse_ground_fields() {
         let copper = (0..2_000)
@@ -1014,6 +1197,7 @@ mod tests {
         );
     }
 
+    /// Check both the lone support warning and the ordered pair of clustered anchors.
     #[test]
     fn mounting_hole_distribution_reports_single_or_clustered_holes() {
         let single = board_with(vec![], vec![npth([10.0, 10.0], 3.2)]);
@@ -1040,6 +1224,7 @@ mod tests {
         );
     }
 
+    /// Exclude small drills and accept two supports spanning more than the limit.
     #[test]
     fn mounting_hole_distribution_accepts_absent_or_well_spaced_holes() {
         let absent = board_with(vec![], vec![npth([0.0, 0.0], 0.5)]);
@@ -1052,6 +1237,7 @@ mod tests {
         assert!(mounting_hole_distribution_readiness(&spaced, &scalar("8.0")).is_empty());
     }
 
+    /// Bound the hull search on 2,000 supports that fit inside the required span.
     #[test]
     fn mounting_hole_distribution_culls_sparse_clustered_hole_fields() {
         let drills = (0..2_000)
@@ -1077,6 +1263,7 @@ mod tests {
         );
     }
 
+    /// Report the small positive gap between plated and unplated hardware.
     #[test]
     fn mounting_hole_spacing_reports_tight_hardware_holes() {
         let board = board_with(
@@ -1091,6 +1278,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 0.0], [3.4, 0.0]]);
     }
 
+    /// Exclude the tiny drill even though it lies near an eligible hole.
     #[test]
     fn mounting_hole_spacing_accepts_distant_or_tiny_holes() {
         let board = board_with(
@@ -1105,6 +1293,7 @@ mod tests {
         assert!(mounting_hole_spacing_readiness(&board, &scalar("0.5")).is_empty());
     }
 
+    /// Recover one close pair among 2,000 widely separated supports within the time limit.
     #[test]
     fn mounting_hole_spacing_culls_large_sparse_hole_fields() {
         let mut drills = (0..2_000)
@@ -1124,6 +1313,7 @@ mod tests {
         );
     }
 
+    /// Distinguish missing outline evidence from a feature far inside the board.
     #[test]
     fn panel_feature_outline_readiness_reports_missing_outline_or_interior_feature() {
         let mut missing_outline = board_with(vec![], vec![]);
@@ -1158,6 +1348,7 @@ mod tests {
         );
     }
 
+    /// Allow both absent graphics and a strip touching the left edge.
     #[test]
     fn panel_feature_outline_readiness_accepts_edge_adjacent_or_absent_features() {
         let absent = board_with(vec![], vec![]);
@@ -1179,6 +1370,7 @@ mod tests {
         );
     }
 
+    /// Find the isolated central graphic among 1,000 near-corner profiles within the time limit.
     #[test]
     fn panel_feature_outline_readiness_handles_sparse_panel_artwork() {
         let mut board = board_with(vec![], vec![]);
@@ -1212,6 +1404,7 @@ mod tests {
         );
     }
 
+    /// Exercise proximity on an edge-labeled net and outside material on a signal net.
     #[test]
     fn edge_plating_intent_readiness_reports_edge_intent_or_crossing_copper() {
         let mut edge_intent = board_with(
@@ -1238,6 +1431,7 @@ mod tests {
         );
     }
 
+    /// Ignore an interior signal and a back-layer contact excluded by the layer filter.
     #[test]
     fn edge_plating_intent_readiness_accepts_interior_or_selected_out_copper() {
         let mut interior = board_with(
@@ -1277,6 +1471,7 @@ mod tests {
         );
     }
 
+    /// Locate one edge contact among 2,000 interior segments within the time limit.
     #[test]
     fn edge_plating_intent_readiness_culls_sparse_rectangular_outline_fields() {
         let mut copper_features = (0..2_000)
@@ -1307,6 +1502,7 @@ mod tests {
         );
     }
 
+    /// Retain both markers when a plated pair at the left edge has too little clearance.
     #[test]
     fn castellation_pitch_readiness_reports_tight_edge_plated_holes() {
         let mut board = board_with(
@@ -1325,6 +1521,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 3.0], [0.0, 3.7]]);
     }
 
+    /// Exclude the interior plated hole and accept the separated edge pair.
     #[test]
     fn castellation_pitch_readiness_accepts_distant_or_interior_plated_holes() {
         let mut board = board_with(
@@ -1340,6 +1537,7 @@ mod tests {
         assert!(castellation_pitch_readiness(&board, &scalar("0.5")).is_empty());
     }
 
+    /// Find one tight pair on a tall board with 2,000 other plated holes within the time limit.
     #[test]
     fn castellation_pitch_readiness_culls_sparse_edge_hole_fields() {
         let mut drills = (0..2_000)
@@ -1369,6 +1567,7 @@ mod tests {
         );
     }
 
+    /// Retain input order and leave the outline and panel graphics absent.
     fn board_with(copper: Vec<CopperFeature>, drills: Vec<DrillFeature>) -> BoardModel {
         BoardModel {
             source: "board.kicad_pcb".to_string(),
@@ -1379,6 +1578,7 @@ mod tests {
         }
     }
 
+    /// Make a netless unplated hole from the exact binary fixture values.
     fn npth(location: [f64; 2], diameter: f64) -> DrillFeature {
         DrillFeature {
             location: [
@@ -1391,6 +1591,7 @@ mod tests {
         }
     }
 
+    /// Give a plated hole an optional net for bonding and castellation checks.
     fn pth(location: [f64; 2], diameter: f64, net: Option<&str>) -> DrillFeature {
         DrillFeature {
             location: [
@@ -1403,6 +1604,7 @@ mod tests {
         }
     }
 
+    /// Use the closed square from (0, 0) to (10, 10) without cutouts.
     fn outline() -> crate::PcbRegion {
         polygons_to_profile(
             vec![crate::geometry::rect_polygon([5.0, 5.0], [10.0, 10.0], 0.0)],
@@ -1412,6 +1614,8 @@ mod tests {
         )
     }
 
+    /// Center a native front-layer disk and its anchor at the supplied point.
+    /// The 32-segment ring is for reporting.
     fn copper(net: &str, kind: CopperKind, location: [f64; 2], radius: f64) -> CopperFeature {
         CopperFeature {
             layer: "F.Cu".to_string(),

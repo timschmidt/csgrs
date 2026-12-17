@@ -777,17 +777,28 @@ drill data. Grounding readiness looks for nearby ground/chassis copper as
 evidence of bonding intent; copper keepout readiness builds a circular
 screw/standoff keepout and reports intruding non-ground copper. Both mounting
 hole grounding and copper keepout use the shared copper spatial index before
-exact center-distance or keepout-overlap review. Edge-clearance readiness
-compares that same keepout against the parsed board outline and skips exact CSG
-difference for rectangular outlines when the circular keepout is fully inside
-the board rectangle.
+exact center-distance or keepout-overlap review.
+
+Edge-clearance readiness adds the signed clearance to the radius of each
+non-plated hole whose diameter reaches both 1 mm and the clearance. A negative
+result produces uncertainty. A zero radius gives empty material. A certified
+rectangle can prove containment of the closed disk, including tangency.
+Otherwise the check subtracts the native board, including cutouts. It reports
+outside components strictly above `min_area` and marks the drill center.
+For example, a unit disk centered midway along an edge of a 10 mm square
+has π/2 mm² outside. It warns at 1 mm² and passes at 2 mm².
+
 Mounting-hole grounding, copper keepout, plating-intent, spacing, panel-feature,
 and castellation-pitch traces now separate broad spatial candidates or parsed
 feature counts from exact distance, keepout, outline-distance, or edge-spacing
 checks so fixture runs can expose pathological mechanical packages directly.
-Panel-feature outline readiness checks that parsed route, tab, V-score, or rail
-graphics can be registered against the board outline instead of floating as
-unverifiable mechanical notes. Plating-intent readiness reports large plated
+Panel-feature outline readiness compares each retained route, tab, V-score
+or rail profile with the native outline. A boundary gap equal to the limit
+is allowed. A farther profile must exceed the area cutoff to produce a
+warning. Repeated profiles keep their source order. Panel data without
+an outline produces a registration warning.
+
+Plating-intent readiness reports large plated
 mounting-style holes without ground/chassis bonding evidence, also using the
 shared copper spatial index before exact center-distance review. Distribution
 readiness flags a lone eligible board hole or a maximum center distance
@@ -798,14 +809,19 @@ For tied diameters the first pair in counterclockwise hull order wins,
 starting at the least XY point. Coincident holes have no distinct pair.
 Spacing readiness reports hardware holes whose edge-to-edge gap is below
 the mechanical review clearance, using the shared drill spatial index before
-exact pair review. Edge-plating intent readiness flags selected copper that
-reaches or crosses the outline and should have explicit edge plating,
-castellation, bevel, or copper-pullback handoff; for rectangular outlines it
-uses an AABB edge-proximity classifier before falling back to exact boundary
-distance for general outlines. Castellation pitch readiness checks neighboring
-plated edge-hole
-candidates for tight edge-to-edge spacing after a rectangular-outline fast path
-or general exact outline-distance classifier and the same drill broad phase.
+exact pair review.
+
+Edge-plating intent readiness reports outside copper above the area cutoff
+on any selected net. A nearby castellation or plating label can also trigger
+a marker-only warning. Rectangular bounds can exclude interior features.
+The native boundary query decides proximity, including equality.
+For mounting-hole edge, panel-feature and edge-plating checks, a local
+geometry or display failure stays visible alongside independent warnings.
+Shared work denial blocks the board review.
+
+Castellation pitch readiness selects plated holes by native center distance
+to material and cutout edges, including the drill radius in the search.
+The shared drill index schedules pairs for the signed edge-gap comparison.
 
 ## Constraint Checks
 

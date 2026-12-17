@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC mechanical outline checks (2026-12-17)
+
+Regenerate mounting-hole edge, panel-feature outline and edge-plating
+reports and review affected waivers. The check names and signatures
+are unchanged. Finding counts, polygons and evidence identifiers can
+change.
+
+- A rectangular board now uses the same outside-area rule as other
+  outlines. Only proved containment skips subtraction. A warning
+  includes the outside components strictly above `min_area` and the
+  drill center. A negative expanded radius produces uncertainty and a
+  zero radius leaves no material. An inconclusive comparison alone
+  cannot establish a breach.
+- Panel graphics and outside copper now need finite report rings only
+  when they qualify for reporting. A nearby plating-labeled net can
+  still produce a marker without an outside polygon.
+- Review geometry uncertainty alongside independent findings. A failed
+  local check can coexist with other warnings for the same board.
+  Shared work denial blocks the board review.
+
 ## Hypercurve Bézier range equality (2026-12-17)
 
 Comparing a `BezierParameterRange2` with a `ParamRange` now compares

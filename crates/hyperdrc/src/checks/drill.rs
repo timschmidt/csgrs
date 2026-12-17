@@ -874,7 +874,11 @@ pub(super) fn drill_keepout_region(
 /// Prove containment of the closed disk using its validated native
 /// radius and all four exact extrema of the recognized rectangle.
 /// Any missing bound or comparison sends the drill to difference.
-fn drill_keepout_inside_rect(drill: &DrillFeature, rect: &Rect<f64>, radius: &Scalar) -> bool {
+pub(super) fn drill_keepout_inside_rect(
+    drill: &DrillFeature,
+    rect: &Rect<f64>,
+    radius: &Scalar,
+) -> bool {
     let (Ok(min_x), Ok(min_y), Ok(max_x), Ok(max_y)) = (
         Scalar::try_from(rect.min().x),
         Scalar::try_from(rect.min().y),

@@ -53110,6 +53110,58 @@ Local evidence branch `rustdoc-solder-selection-20261217` at
 `59ebe41f30a939ded71adb74f55111d4f49319fa` retains `docs/evidence/2026-12-17-solder-selection`
 (19 files, 139,928 bytes, digest `19800d99ba78f590ad32f1b8f68d9ec37537ad720354010e56f5394abdc12c35`).
 
+## Native mechanical outline review (17 December 2026)
+
+Base `6fd0ef4ac4fb7d29ce6081c5f62dfcf5f174fecf`. P6, P8, P30 and P37. Read all of
+`crates/hyperdrc/src/checks/mechanical.rs` and checked the affected
+callers and helpers in `crates/hyperdrc/src/app.rs`,
+`crates/hyperdrc/src/checks/board.rs`,
+`crates/hyperdrc/src/checks/drill.rs`, the native boundary and
+projection code, and the mounting eligibility rule. The original
+private harness lacked nine library descriptions and six descriptions
+for the test module and helpers. None of the 27 registered tests had
+prose. Six local helpers were removed while correcting the decision
+paths. Reused the shared copper selection, validated radius and disk,
+rectangle containment proof and strict component area filter.
+
+Five failures and three controls reproduced on the base. Rectangle
+containment failure could publish a definite warning for unresolved
+tangency. The shortcut also missed invalid negative radii, treated an
+empty disk outside the board as material and bypassed the area limit.
+A single undecided drill could erase independent findings. The
+extended probe added four failures involving premature report
+projection or discarded neighbors for mounting, panel and edge-plating
+checks. All ten new probe cases passed unchanged after the fixes.
+
+Only proven rectangle containment skips subtraction. The native
+difference includes board cutouts. The panel check prepares the
+outline once, retains source order and uses native profiles for gap
+and area. The plating check preserves local failures and filters
+outside material before projection. Added two further tests covering
+a unit square cutout at and below the area threshold, duplicate panel
+sources, an inclusive boundary gap, marker-only edge review, shared
+denial and retry. Updated `crates/hyperdrc/src/checks/README.md` and
+`docs/MIGRATIONS.md` for the changes to findings and waiver evidence.
+
+The KiCad CLI reported the exterior half of a unit disk at 1 mm² and
+suppressed it at 2 mm². Tangent and contained controls passed at zero.
+The baseline optimized suite passed 27 cases. On the final Rust code,
+55 selected debug tests, five doctests and 219 selected optimized tests
+passed, including all 39 mechanical cases with existing timing bounds.
+Formatting and HyperDRC all-feature library and test Clippy passed.
+Both private builds verified 715 derived methods, eleven page fragments,
+15 documented library items in this file and no direct gaps. The
+private harness contains 21 documented items and the expansion has
+39 documented tests in this file. Across HyperDRC, 1,990 of 2,203
+registered tests have descriptions. The 400 remaining declaration gaps
+in the library split between the application (347) and the manifest
+checks (53). This is a file review and focused validation. Full workflows
+remain waived. No general performance claim.
+
+Local evidence branch `rustdoc-mechanical-outline-20261217` at
+`d980101440acfe956be2f600f04f0611c98eb8bd` retains `docs/evidence/2026-12-17-mechanical-outline`
+(44 files, 285,337 bytes, digest `a4912714a91c5ede760edadafd7683c79ffe0ccc4eb5f3072ca65a555fc54fa0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
