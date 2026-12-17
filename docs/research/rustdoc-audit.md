@@ -52523,6 +52523,45 @@ Local evidence branch `rustdoc-boolean-carriers-20261217` at
 `7405b4500dcdb9c1ed369aa9983e6a7413d4c6b4` retains `docs/evidence/2026-12-17-boolean-carriers`
 (59 files, 955,986 bytes, digest `525bb14a7b14530d91ef7121fc9801bee2bc588ac3f952b14a69e9bdb9815837`).
 
+## Hypercurve analytic parallel decisions and conversion fixtures (17 December 2026)
+
+Base `4081598e79ba5b01c638aed92e197cb802823003`. For P14, P17–P20 and P37, traced
+source evaluation, derivative orientation, normal selection, weight checks
+and native point replay in `crates/hypercurve/src/bezier_offset/parallel.rs`.
+Checked the shared signed projection in `crates/hypercurve/src/bezier_offset.rs`,
+its consumers and the assertions behind 61 missing descriptions in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. These are scoped
+reviews, including both directions of a traversal and exterior parameters.
+
+Six new tests first failed because denied work still allowed affine and
+zero-distance decisions, unweighted finiteness, an optional decline or
+incorrect native replay. Guard the shared proofs and public derivative
+evaluation and preserve the analytic parallel family on replay. An absent
+orientation certificate still permits geometric fallback. A work or storage
+refusal blocks the projection. Check fresh retries, cached source data and
+a stationary endpoint with and without displacement. A seventh test exercises
+line projection order and the existing selected continuum fixture now also
+checks refusal before retry.
+
+Documented 22 helpers in the parallel module and the signed projection.
+Extend the private source checks to `bezier_offset/parallel.rs`. Both
+configurations rejected three omitted descriptions and covered all 68 new
+or newly documented conversion tests. The inventories still show 339
+registered tests, 51 nonpublic declarations and six handwritten trait
+members without descriptions per configuration, plus generated members
+and exports.
+
+Passed 88 default and 335 optimized all-feature tests, including all six
+retained Bézier SVG replay cases in the optimized selection. Formatting,
+Hypercurve all-feature library and test Clippy with warnings denied,
+10 doctests per configuration, both private HTML and JSON builds, compiler
+test expansions and focused script checks passed. Full workflows remain
+waived. No whole-file or performance claim.
+
+Local evidence branch `rustdoc-parallel-evaluation-20261217` at
+`472799512dc1e7a7b8f7769adfffd0511e71f8eb` retains `docs/evidence/2026-12-17-parallel-evaluation`
+(40 files, 640,006 bytes, digest `0322a08306ca2d2f7420a0ec25a99d356bcb355905d2dcf60a8a9d946827916b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52759,7 +52798,7 @@ point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
 Keep comparing private test and library inventories with matching features.
-The separate libtest inventory still needs 400 conversion test descriptions in
+The separate libtest inventory still needs 339 conversion test descriptions in
 `crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Exercise
 denial during retained-circle parameter recovery, crossing derivative
 evaluation and contact ordering after earlier successful roots.

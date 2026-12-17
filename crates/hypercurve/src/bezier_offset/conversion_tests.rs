@@ -809,6 +809,9 @@ fn domain_component_normal_constraints_follow_swapped_operands() {
     }
 }
 
+/// Clip finite and incident components using the original normal constraints. At a
+/// stationary source both literal and algebraically vanishing distances must select the
+/// positive identity scale.
 #[test]
 fn original_parallel_normal_constraints_clip_finite_and_incident_components() {
     let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
@@ -1841,6 +1844,8 @@ fn chord_rational_contact_ownership_preserves_selected_fiber_parameters() {
     }
 }
 
+/// Use `α⁶⁵=1/2` and `4β²=α` to bound the selected cut strictly below `1/2`. Verify
+/// signed vector products from the resulting source tangent, including reversal.
 #[test]
 fn vector_tangent_predicates_replay_general_parameter_authorities() {
     use RealSign::{Negative, Positive, Zero};
@@ -1948,6 +1953,8 @@ fn vector_tangent_predicates_replay_general_parameter_authorities() {
     }
 }
 
+/// Cancel the stationary factor in the tangent of `(t³,0)` at its endpoint. Keep the
+/// one-sided traversal signs when the source reverses.
 #[test]
 fn regularized_vector_tangent_owns_selected_stationary_endpoints() {
     use RealSign::{Negative, Positive, Zero};
@@ -7363,6 +7370,8 @@ fn native_pruning_certificates_require_the_consumed_parameter_range() {
     }
 }
 
+/// Use a selected fiber for the upper bound `1+√2`. Determine whether the finite chart
+/// owns the cusp under reversal without first materializing a Bézier parameter.
 #[test]
 fn finite_parallel_regularity_clips_against_selected_endpoint_authorities() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -25586,6 +25595,9 @@ fn selected_analytic_point_replays_reduced_and_opposite_frames_locally() {
     }
 }
 
+/// Embed reduced tangent coordinates into the selected point’s field. Compare tiny
+/// translations with certified order and avoid filling the independent point
+/// reconstruction cache.
 #[test]
 fn analytic_axis_order_reuses_polynomial_speed_across_reduced_tangent_fields() {
     let fraction = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -29696,6 +29708,9 @@ fn recursive_incidence_preserves_exterior_domains_and_pole_barriers() {
     }
 }
 
+/// Locate a selected exterior rational image in forward and reversed charts. Check that
+/// extension cannot cross the projective barrier to claim a point on a different
+/// component.
 #[test]
 fn retained_point_membership_preserves_domains_and_regular_barriers() {
     let half = r!(1 / 2);
@@ -29793,6 +29808,8 @@ fn retained_point_membership_preserves_domains_and_regular_barriers() {
     }
 }
 
+/// Visit both selected quartic preimages of a positive point on a retracing parabola or
+/// stop after one. Reject the negative point introduced by squaring.
 #[test]
 fn retained_point_incidence_visits_all_preimages_and_can_stop_at_one() {
     let half = r!(1 / 2);
@@ -29899,6 +29916,8 @@ fn retained_point_incidence_visits_all_preimages_and_can_stop_at_one() {
     }
 }
 
+/// Check each side of a retraced segment against its own normal. Keep uncertainty at an
+/// undefined stationary normal and recover the source midpoint at zero displacement.
 #[test]
 fn point_incidence_checks_regular_frames_at_each_isolated_contact() {
     let source = QuadraticBezier2::new(pt!(1, 0), pt!(-1, 0), pt!(1, 0));
@@ -38939,6 +38958,8 @@ fn algebraic_cusp_circle_degenerate_projection_is_filtered_at_the_selected_root(
     }
 }
 
+/// Check the one-word parallel handle and lazy differential cache. Clones share the
+/// complete object and a changed distance shares only the source kernel.
 #[test]
 fn exact_parallel_is_one_word_and_distances_share_lazy_source_kernel() {
     let source = QuadraticBezier2::new(
@@ -38986,6 +39007,9 @@ fn exact_parallel_is_one_word_and_distances_share_lazy_source_kernel() {
     }
 }
 
+/// Vary the positive perturbation of a cubic PH hodograph and compare three exact
+/// evaluations. A homogeneous representation must preserve degree five even without
+/// positive Bernstein weights.
 #[test]
 fn homogeneous_representation_avoids_ph_degree_inflation() {
     let ratio = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -39044,6 +39068,8 @@ fn homogeneous_representation_avoids_ph_degree_inflation() {
     }
 }
 
+/// Use the finite exterior branch `[2,3]` of a rational PH source with a pole in the
+/// unit chart. Recover its quarter-offset point exactly in both traversal directions.
 #[test]
 fn homogeneous_representation_retains_exterior_ph_branch() {
     let ratio = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -39102,6 +39128,9 @@ fn homogeneous_representation_retains_exterior_ph_branch() {
     }
 }
 
+/// Check offset evaluations at three parameters over signed distances including zero.
+/// Distances and repeated requests must reuse the same certified source speed
+/// polynomial.
 #[test]
 fn exact_parallel_distances_reuse_the_certified_source_speed() {
     let half = r!(1 / 2);
@@ -39184,6 +39213,8 @@ fn exact_parallel_distances_reuse_the_certified_source_speed() {
     }
 }
 
+/// Supply known contact multiplicities from two through four at parameter zero. Residual
+/// deflation must retain the tangent sign on the source and its unit parallel.
 #[test]
 fn certified_circle_tangent_remains_nontransverse_after_residual_deflation() {
     for distance in [0_i8, 1] {
@@ -39216,6 +39247,8 @@ fn certified_circle_tangent_remains_nontransverse_after_residual_deflation() {
     }
 }
 
+/// Cross a circle twice with each of three translated lines. Check negative radial
+/// derivative on entry and positive derivative on exit.
 #[test]
 fn circle_incidence_retains_oriented_transverse_signs() {
     for distance in [-1_i8, 0, 1] {
@@ -39243,6 +39276,8 @@ fn circle_incidence_retains_oriented_transverse_signs() {
     }
 }
 
+/// Locate the single circle contact at the stationary midpoint of a retracing quadratic.
+/// A zero displacement needs no unit normal there.
 #[test]
 fn source_circle_incidence_does_not_require_source_regularity() {
     let source = QuadraticBezier2::new(pt!(1, 0), pt!(-1, 0), pt!(1, 0));
@@ -39267,6 +39302,8 @@ fn source_circle_incidence_does_not_require_source_regularity() {
     }
 }
 
+/// Clip increasing and decreasing third-coordinate rays before their regularity
+/// barriers. Keep the nearer root and exclude the farther one in each direction.
 #[test]
 fn selected_third_axis_incident_domain_stops_before_the_regular_barrier() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -39307,6 +39344,8 @@ fn selected_third_axis_incident_domain_stops_before_the_regular_barrier() {
     }
 }
 
+/// Start a horizontal chord at a procedural point of a zero-offset parabola. Replay
+/// exactly one endpoint tangency at parameter zero for either chord direction.
 #[test]
 fn procedural_endpoint_chord_replays_complete_parallel_contacts() {
     let parallel =
@@ -39641,6 +39680,8 @@ fn recursive_projective_chord_retains_positive_degree_selected_conjugate_fiber()
     }
 }
 
+/// Select different roots of `8x²−8x+1` so coincident foreign tuples erase the ordinary
+/// resultant. Recover the selected cubic root `1/2` through the tagged norm path.
 #[test]
 fn selected_dense_kernel_projects_cubic_past_foreign_wide_components() {
     // For the two selected roots a<b of 8x^2-8x+1, the authored tuple
@@ -39871,6 +39912,9 @@ fn recursive_projective_chord_replays_identically_zero_norm_sheet() {
     }
 }
 
+/// Evaluate rational components on regular sides of a stationary point, including
+/// exterior intervals. The selected one-sided normal must survive reversal and prior
+/// cache use.
 #[test]
 fn regular_rational_parallel_components_select_exterior_speed_sheets() {
     let quarter = r!(1 / 4);
@@ -40129,6 +40173,8 @@ fn regular_rational_parallel_components_retain_exterior_collinear_bounds() {
     }
 }
 
+/// Place a cusp at `t=1/2` on a parallel of a PH curve stationary at zero. Adjacent
+/// regular ranges share one contact only when both own the cusp.
 #[test]
 fn regular_ph_branch_pairs_retain_exact_cusp_incidence() {
     // P'(t)=t^2(1-t^2,2t). At distance 25/128 the regularized
@@ -40239,6 +40285,8 @@ fn regular_ph_branch_pairs_retain_exact_cusp_incidence() {
     }
 }
 
+/// Cancel the common factor `2t−1` from the hodograph. Check the exact rational parallel
+/// of each side using the remaining speed `1+t²` and its correct orientation.
 #[test]
 fn regularized_nonconstant_ph_quotient_materializes_exact_component() {
     // P'(t)=(2t-1)(1-t^2,2t). The source is stationary at t=1/2,
@@ -40388,6 +40436,8 @@ fn regularized_nonconstant_ph_quotient_materializes_exact_component() {
     }
 }
 
+/// Use a chord with selected endpoints on a retraced line. Check the regularized frame,
+/// recursive endpoint evidence and reuse of the exact PH component.
 #[test]
 fn regularized_retracing_line_chord_publishes_exact_component() {
     let source = QuadraticBezier2::new(pt!(-1, 1), pt!(1, -1), pt!(-1, 1));
@@ -40488,6 +40538,8 @@ fn regularized_retracing_line_chord_publishes_exact_component() {
     }
 }
 
+/// Make leading-coefficient normalization unavailable on a retracing rational line.
+/// Equal tangent coordinates must still certify a constant direction `(1,1)`.
 #[test]
 fn opaque_retracing_line_uses_constant_direction_rank_component() {
     let epsilon = Real::new(
@@ -40763,6 +40815,8 @@ fn opaque_retracing_line_uses_constant_direction_rank_component() {
     }
 }
 
+/// Extend only the chord support of a finite disjoint pair. Both chord traversals must
+/// recover just the parallel midpoint while respecting the target interval.
 #[test]
 fn chord_parallel_extension_keeps_target_and_chord_domains_independent() {
     let parallel = QuadraticBezier2::new(pt!(1, -1), pt!(2, 0), pt!(4, 1))
@@ -40834,6 +40888,8 @@ fn chord_parallel_extension_keeps_target_and_chord_domains_independent() {
     }
 }
 
+/// Enumerate source–circle roots along each incident direction. Keep the expected
+/// contact before the first projective pole and exclude the far branch.
 #[test]
 fn incident_source_circle_stops_at_the_first_projective_pole() {
     let half = r!(1 / 2);
@@ -40888,6 +40944,8 @@ fn incident_source_circle_stops_at_the_first_projective_pole() {
     }
 }
 
+/// Continue a rational parabola toward its pole. Recover the circle contact at `t=3/2`
+/// on the incident branch.
 #[test]
 fn incident_rational_parabola_circle_retains_the_pre_pole_contact() {
     let half = r!(1 / 2);
@@ -40923,6 +40981,8 @@ fn incident_rational_parabola_circle_retains_the_pre_pole_contact() {
     }
 }
 
+/// Recover the exterior line hit at `6/5` on a parabolic parallel and verify algebraic
+/// contact parameters against the finite line bounds.
 #[test]
 fn incident_parabola_parallel_line_retains_the_regular_exterior_contact() {
     let half = r!(1 / 2);
@@ -41023,6 +41083,8 @@ fn incident_parabola_parallel_line_retains_the_regular_exterior_contact() {
     }
 }
 
+/// Use independent factors with unit roots `1/2` and `1/4` and exterior roots `±√2`.
+/// Extending one projection axis must leave the other axis unchanged.
 #[test]
 fn parallel_projection_keeps_independent_finite_and_extension_domains() {
     let zero = Real::zero();
@@ -41135,6 +41197,8 @@ fn parallel_projection_keeps_independent_finite_and_extension_domains() {
     }
 }
 
+/// Combine overlapping finite and incident domains of a cubic factorization. Count each
+/// algebraic or exterior root exactly once, including after reversing the chart.
 #[test]
 fn parallel_projection_owns_overlapping_domain_roots_once() {
     let one = Real::one();
@@ -41241,6 +41305,8 @@ fn parallel_projection_owns_overlapping_domain_roots_once() {
     }
 }
 
+/// Recover both support contacts where normal projection vanishes. The finite
+/// first-quadrant chart owns the cut at `3/4` and excludes the one at `1/4`.
 #[test]
 fn parallel_circle_intersections_retain_exceptional_inverse_fibers() {
     let quarter = r!(1 / 4);
@@ -41313,6 +41379,8 @@ fn parallel_circle_intersections_retain_exceptional_inverse_fibers() {
     }
 }
 
+/// Order the rational contact at `6/5` before the selected algebraic circle contact on
+/// the incident parabolic parallel.
 #[test]
 fn incident_parabola_parallel_circle_retains_exact_and_algebraic_contacts() {
     let half = r!(1 / 2);
@@ -41447,6 +41515,8 @@ fn algebraic_parallel_incident_domain_bridges_and_stops_at_speed_barrier() {
     }
 }
 
+/// Keep a coincident circular component on an incident extension through source
+/// reversal. A finite list of isolated cuts would lose the shared span.
 #[test]
 fn selected_circle_parallel_incident_coincidence_is_positive_dimensional() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -41507,6 +41577,9 @@ fn selected_circle_parallel_incident_coincidence_is_positive_dimensional() {
     }
 }
 
+/// Check the two opposite derivative orientations at the intersections of the unit
+/// parabola offset with `y=1`. Reuse a common orientation only on ranges that do not
+/// cross the intervening cusp.
 #[test]
 fn regular_parallel_orientation_reuse_rejects_ranges_crossing_cusps() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -41629,6 +41702,8 @@ fn regular_parallel_orientation_reuse_rejects_ranges_crossing_cusps() {
     }
 }
 
+/// Compare pointwise and polynomial derivative-scale signs at five cuts per source.
+/// Include zero and both signs of rational and radical distances.
 #[test]
 fn represented_derivative_scale_fast_path_matches_polynomial_certificate() {
     let point = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -41677,6 +41752,9 @@ fn represented_derivative_scale_fast_path_matches_polynomial_certificate() {
     }
 }
 
+/// Construct three normal displacements at an algebraic cubic cusp. Verify distance,
+/// midpoint, orthogonality and side in the retained field and decline an unrelated
+/// irrational parameter.
 #[test]
 fn general_algebraic_cusp_points_are_exact_rational_images() {
     let point = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -41989,6 +42067,8 @@ fn closed_parallel_secants_retain_endpoints_and_both_seam_parameters() {
     }
 }
 
+/// Under rotation, reversal, negative homogeneous weights and both offset signs, retain
+/// one closure contact between parameters zero and one with no overlapping span.
 #[test]
 fn closed_parallel_turn_certificate_retains_only_the_seam() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -42051,6 +42131,9 @@ fn closed_parallel_turn_certificate_retains_only_the_seam() {
     }
 }
 
+/// Distinguish a simple rational circle from a double traversal with the same curvature
+/// sign. The turn certificate must decline the multiple cover even for a regular outward
+/// offset.
 #[test]
 fn closed_parallel_turn_certificate_rejects_multiple_traversal() {
     // z=(a+i*b)/|a+i*b| turns by pi as a=t(1-t), b=2t-1.
@@ -42114,6 +42197,8 @@ fn closed_parallel_turn_certificate_rejects_multiple_traversal() {
     }
 }
 
+/// Remove the parameter diagonal of a cubic’s half-unit parallel. Keep the ordered
+/// transverse self-contact and compare with finite-domain replay.
 #[test]
 fn analytic_parallel_self_intersection_removes_the_parameter_diagonal() {
     let point = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -42180,6 +42265,8 @@ fn analytic_parallel_self_intersection_removes_the_parameter_diagonal() {
     }
 }
 
+/// Divide out the diagonal on a closed cubic before testing the residual equations for
+/// components. Closing the curve must introduce no extra parameter component.
 #[test]
 fn closed_source_diagonal_is_removed_before_residual_component_scan() {
     let point = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -42200,6 +42287,9 @@ fn closed_source_diagonal_is_removed_before_residual_component_scan() {
     ));
 }
 
+/// Compare residual factors by exact division in both directions. Intersections of the
+/// extracted common support with the radical norm must remain available as candidate
+/// pairs.
 #[test]
 fn radical_component_saturation_retains_norm_intersections() {
     let t = BivariatePolynomial::new(vec![vec![Real::zero()], vec![Real::one()]]);
@@ -42272,6 +42362,8 @@ fn radical_component_saturation_retains_norm_intersections() {
     }
 }
 
+/// Combine coincident spans of a selected cubic parallel with its distinct off-diagonal
+/// contacts. Replay the shared component without discarding isolated crossings.
 #[test]
 fn selected_structural_parallel_overlap_replays_off_diagonal_contacts() {
     let point = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -42345,6 +42437,8 @@ fn selected_structural_parallel_overlap_replays_off_diagonal_contacts() {
     }
 }
 
+/// Vary the two incident rays independently. Admit a transverse crossing only when both
+/// source parameters are owned and retain positive-dimensional components separately.
 #[test]
 fn parallel_contact_domains_keep_independent_extensions_and_components() {
     let line_parallel = |start, end, distance| {
@@ -42475,6 +42569,8 @@ fn parallel_contact_domains_keep_independent_extensions_and_components() {
     }
 }
 
+/// Restrict a loop whose visits to the origin are at `1/4` and `3/4`. Keep the ordered
+/// roles of exterior parameters even after caching finite-domain evidence.
 #[test]
 fn ordered_self_contact_domains_retain_axis_roles_after_restriction() {
     let ratio = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -42672,6 +42768,9 @@ fn ordered_self_contact_domains_retain_axis_roles_after_restriction() {
     }
 }
 
+/// Continue adjoining parabolic charts with unequal displacements. Their common source
+/// component must leave a complete residual query without a positive-dimensional offset
+/// overlap.
 #[test]
 fn incident_source_component_with_unequal_distances_retains_its_residual_system() {
     let first = QuadraticBezier2::new(pt!(0, 0), Point2::new(r!(1 / 2), Real::zero()), pt!(1, 1))
@@ -42732,6 +42831,8 @@ fn incident_source_component_with_unequal_distances_retains_its_residual_system(
     }
 }
 
+/// Recover the transverse self-contact of each rational parallel through its rational
+/// representation. Preserve the negative cross and a nonzero dot sign.
 #[test]
 fn exact_rational_parallel_self_intersections_reuse_rational_authority() {
     let point = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -42816,6 +42917,8 @@ fn direct_parallel_pair_branch(
     .unwrap()
 }
 
+/// Test closed contact, overlap and separation for translated charts. Retain the
+/// selected base root and dependent parameter without projecting to a degree-135 norm.
 #[test]
 fn finite_parallel_pair_components_obey_exact_domain_boundaries() {
     let half = r!(1 / 2);
@@ -42962,6 +43065,8 @@ fn finite_parallel_pair_components_obey_exact_domain_boundaries() {
     }
 }
 
+/// Combine zero and quarter-unit translations on exterior domains. Verify the ordered
+/// contact parameters and exclude a shared component.
 #[test]
 fn zero_distance_parallel_pairs_keep_exterior_contacts() {
     let quarter = r!(1 / 4);
@@ -43052,6 +43157,8 @@ fn zero_distance_parallel_pairs_keep_exterior_contacts() {
     }
 }
 
+/// Recover both intersections of a quarter-unit parabola parallel with `y=109/320` for
+/// either operand order and independent extensions.
 #[test]
 fn mixed_zero_parallel_pairs_replay_both_exterior_domain_roles() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -43157,6 +43264,8 @@ fn mixed_zero_parallel_pairs_replay_both_exterior_domain_roles() {
     }
 }
 
+/// Use a projective loop chart with visits at `−1/2` and `3/2` separated by a pole.
+/// Check ordered exterior domains under reversal and both weight signs.
 #[test]
 fn ordered_zero_parallel_domains_retain_exterior_loop_contacts() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -43240,6 +43349,8 @@ fn ordered_zero_parallel_domains_retain_exterior_loop_contacts() {
     }
 }
 
+/// Distinguish a folded overlap from a stationary diagonal and from homogeneous zeros at
+/// an excluded base point. Only genuine off-diagonal contacts may survive.
 #[test]
 fn ordered_zero_parallel_domains_select_folded_components_and_exclude_poles() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -43357,6 +43468,8 @@ fn ordered_zero_parallel_domains_select_folded_components_and_exclude_poles() {
     }
 }
 
+/// Restrict two regular branches of `(u,u²)` with `u=t³−t` that share a normal sheet.
+/// Keep the original filters on the overlapping nonrational offset in both orders.
 #[test]
 fn finite_analytic_self_components_retain_original_parameter_filters() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -43471,6 +43584,8 @@ fn finite_analytic_self_components_retain_original_parameter_filters() {
     }
 }
 
+/// Check the shared PH offset point at `t=±2`. Exercise either traversal and incident
+/// domains with cold and warmed rational component caches.
 #[test]
 fn ordered_ph_parallel_domains_retain_same_sheet_exterior_contacts() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -43580,6 +43695,8 @@ fn ordered_ph_parallel_domains_retain_same_sheet_exterior_contacts() {
     }
 }
 
+/// Reject a rational continuation’s apparent contact at `(0,3)` because the exterior
+/// parameter lies across a normal reversal from the cached unit branch.
 #[test]
 fn ordered_ph_parallel_domains_reject_a_cached_opposite_normal_contact() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -43639,6 +43756,8 @@ fn ordered_ph_parallel_domains_reject_a_cached_opposite_normal_contact() {
     }
 }
 
+/// Restrict the parallel of `((t−2)²,0)` on either side of the stationary parameter. A
+/// cached offset below the axis cannot own the branch above it.
 #[test]
 fn ordered_ph_parallel_domains_do_not_reuse_the_wrong_speed_sheet() {
     let quarter = r!(1 / 4);
@@ -43747,6 +43866,8 @@ fn ordered_ph_parallel_domains_do_not_reuse_the_wrong_speed_sheet() {
     }
 }
 
+/// Preserve the exterior crossing at `(−2/3,1/4)` despite a weight sign change across a
+/// pole. Exchange axes, reverse traversal and negate the homogeneous gauge.
 #[test]
 fn nonzero_parallel_pairs_replay_exterior_weight_signs() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -43886,6 +44007,8 @@ fn nonzero_parallel_pairs_replay_exterior_weight_signs() {
     }
 }
 
+/// Keep separate regular branches with opposite normals and exclude spurious contacts
+/// from a vanishing source derivative or a cancelled denominator.
 #[test]
 fn nonzero_parallel_domains_exclude_undefined_normals_and_poles() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -43996,6 +44119,8 @@ fn nonzero_parallel_domains_exclude_undefined_normals_and_poles() {
     }
 }
 
+/// Partition a shared parameter correspondence around an excluded pole. Closed
+/// rectangles touching only at that pole must produce no isolated contact there.
 #[test]
 fn nonzero_parallel_domains_partition_poles_on_components() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -44086,6 +44211,8 @@ fn nonzero_parallel_domains_partition_poles_on_components() {
     }
 }
 
+/// Allow regular exterior zero-offset contacts beyond a pole while excluding a removable
+/// base point where the homogeneous equations vanish against any cutter.
 #[test]
 fn zero_parallel_domains_exclude_projective_poles() {
     let fraction = |a, b| (Real::from(a) / Real::from(b)).unwrap();
@@ -44168,6 +44295,8 @@ fn zero_parallel_domains_exclude_projective_poles() {
     }
 }
 
+/// Check the two-normal relation on translated parabolas. Reject both a displacement of
+/// the wrong magnitude and a displacement on the opposite side.
 #[test]
 fn parallel_pair_tangent_replay_selects_norm_magnitude_and_direction() {
     let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 1));
@@ -44422,6 +44551,9 @@ fn represented_circle_contact_requires_its_selected_discriminant() {
     assert_eq!(parameter, BezierParameter2::Exact(Real::zero()));
 }
 
+/// Recover the exact unit directions of a chord between two tangent displacements at one
+/// selected source parameter. Check sign reversal with zero and radical normal
+/// distances.
 #[test]
 fn analytic_tangent_unit_direction_cancels_shared_point_fields() {
     let parameter = algebraic_parameter(vec![Real::from(-1), Real::zero(), Real::from(2)]);
@@ -53435,6 +53567,8 @@ fn selected_parallel_normal_positive_dimensional_projection_rejects_conjugate_co
     }
 }
 
+/// Use an identically vanishing selected circle equation to exercise the coincident
+/// component outcome. Refusal must still prevent publication until retry.
 #[test]
 fn selected_fiber_positive_dimensional_projection_reports_authored_continuum() {
     let half = r!(1 / 2);
@@ -53479,6 +53613,20 @@ fn selected_fiber_positive_dimensional_projection_reports_authored_continuum() {
             upper: alpha.interval().end().clone(),
             exact_root: None,
             distinct_root_count: 1,
+        });
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                target
+                    .selected_fiber_parallel_normal_positive_dimensional_projection(
+                        &center,
+                        &system,
+                        &CurveParameterRange2::unit(),
+                        None,
+                        &policy,
+                    )
+                    .unwrap(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ));
         });
         assert!(matches!(
             target
@@ -62415,3 +62563,250 @@ mod carrier_replay;
 
 /// Point equality and selected source recovery under refusal and retry.
 mod identity_replay;
+
+/// The left unit parallel of (2t,0) has tangent (2,0) and scale +1.
+/// Neither the affine shortcut nor cached differential data can make
+/// a decision inside a denied scope.
+#[test]
+fn affine_parallel_frame_refusal_precedes_cached_signs() {
+    let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap();
+    let parameter = CurveParameter2::from(Real::zero());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parallel = QuadraticBezier2::from_line_segment(line.clone())
+            .parallel_left(Real::one())
+            .unwrap();
+        let frame = || parallel.source_tangent_at(&Real::zero(), &policy).unwrap();
+        let sign = || {
+            parallel
+                .parallel_derivative_scale_sign(&parameter, &policy)
+                .unwrap()
+        };
+        let tangent = || {
+            parallel
+                .source_tangent_nonzero_at(&parameter, &policy)
+                .unwrap()
+        };
+        let products = || {
+            parallel
+                .vector_tangent_cross_and_dot_signs(&parameter, &Real::one(), &Real::one(), &policy)
+                .unwrap()
+        };
+        for _ in 0..2 {
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    [
+                        frame().map(drop),
+                        sign().map(drop),
+                        tangent().map(drop),
+                        products().map(drop)
+                    ],
+                    [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 4]
+                );
+            });
+            assert_eq!(
+                frame(),
+                Classification::Decided((Real::from(2), Real::zero()))
+            );
+            assert_eq!(sign(), Classification::Decided(RealSign::Positive));
+            assert_eq!(tangent(), Classification::Decided(true));
+            assert_eq!(
+                products(),
+                Classification::Decided((RealSign::Negative, RealSign::Positive))
+            );
+        }
+    }
+}
+
+/// A horizontal projection from (1,1) changes sign at t=1/2 on the
+/// unit left parallel of (2t,0). Both order queries must retry exactly.
+#[test]
+fn parallel_projection_order_preserves_work_refusal() {
+    let line = LineSeg2::try_new(pt!(1, 1), pt!(2, 1)).unwrap();
+    let range = CurveParameterRange2::unit();
+    let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
+    let half = (Real::one() / Real::from(2)).unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let parallel = source.parallel_left(Real::one()).unwrap();
+        for (t, expected) in [
+            (Real::zero(), std::cmp::Ordering::Less),
+            (half.clone(), std::cmp::Ordering::Equal),
+            (Real::one(), std::cmp::Ordering::Greater),
+        ] {
+            let parameter = BezierParameter2::Exact(t);
+            let orders = || {
+                [
+                    parallel
+                        .supporting_line_parameter_order(&parameter, &line, &policy)
+                        .unwrap(),
+                    parallel
+                        .supporting_line_parameter_order_on_regular_range(
+                            &parameter, &line, &range, &policy,
+                        )
+                        .unwrap(),
+                ]
+            };
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    orders(),
+                    [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 2]
+                )
+            });
+            assert_eq!(orders(), [Classification::Decided(expected); 2]);
+        }
+    }
+}
+
+/// Even trivial unit-domain proofs must refuse denied work. A fresh
+/// scope must distinguish a valid frame from a pole or stationary point.
+#[test]
+fn parallel_unit_domain_preserves_work_refusal() {
+    let one = [Real::one()];
+    let zero = [Real::zero()];
+    let root = [Real::one(), Real::from(-2)];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let proofs = || {
+            [
+                BezierParallel2::certify_finite_weight(None, &policy).unwrap(),
+                BezierParallel2::certify_finite_weight(Some(&one), &policy).unwrap(),
+                BezierParallel2::certify_finite_weight(Some(&root), &policy).unwrap(),
+                BezierParallel2::certify_regular_tangent_field(&one, &zero, &policy).unwrap(),
+                BezierParallel2::certify_regular_tangent_field(&root, &zero, &policy).unwrap(),
+            ]
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                proofs(),
+                [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 5]
+            )
+        });
+        let valid = Classification::Decided(());
+        let singular = Classification::Uncertain(UncertaintyReason::Boundary);
+        assert_eq!(proofs(), [valid, valid, singular, valid, singular]);
+    }
+}
+
+/// Evaluate both a zero offset and its left unit successor on a line.
+/// The derivative is unchanged, but its public result, the source point
+/// and the derivative orientation all require an active work scope.
+#[test]
+fn parallel_derivative_publication_respects_denial() {
+    let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
+    let t = Real::one();
+    for distance in [Real::zero(), Real::one()] {
+        let parallel = source.parallel_left(distance.clone()).unwrap();
+        crate::test_support::after_denial(|| {
+            assert!(
+                matches!(parallel.derivative_at(&t),Err(crate::ExactCurveError::Blocked(b))
+                if b.operation()==crate::CurveOperation2::Evaluation && b.family()==Some(crate::CurveFamily2::AnalyticParallel) && b.reason()==UncertaintyReason::BudgetExhausted)
+            );
+        });
+        let derivative = parallel.derivative_at(&t).unwrap();
+        assert_eq!(
+            (derivative.dx(), derivative.dy()),
+            (&Real::from(2), &Real::zero())
+        );
+        assert_eq!(
+            parallel.point_at(&t).unwrap(),
+            Point2::new(Real::from(2), distance)
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let proofs = || {
+                [
+                    parallel
+                        .derivative_at_with_policy(&t, &policy)
+                        .unwrap()
+                        .map(drop),
+                    parallel.source_point_at(&t, &policy).map(drop),
+                    parallel
+                        .parallel_derivative_scale_sign_at_exact(&t, &policy)
+                        .unwrap()
+                        .map(drop),
+                ]
+            };
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    proofs(),
+                    [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 3]
+                )
+            });
+            assert_eq!(proofs(), [Classification::Decided(()); 3]);
+        }
+    }
+}
+
+/// Optional orientation on the whole chart can decline a cusp, but
+/// refusal on the regular line must reach the chord intersection caller.
+#[test]
+fn parallel_orientation_envelope_preserves_refusal() {
+    let line = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0))
+        .parallel_left(Real::one())
+        .unwrap();
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let orientation = || line.certified_derivative_scale_sign_on_range(&range, &policy);
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                orientation(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ))
+        });
+        assert_eq!(orientation().unwrap(), Some(RealSign::Positive));
+    }
+}
+
+/// A zero offset may recover a stationary source point without a normal.
+/// Native replay must first observe refusal and retain the support family.
+/// Retrying the displaced version still requires a nonzero source tangent.
+#[test]
+fn stationary_parallel_replay_preserves_refusal_and_family() {
+    let source = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0));
+    let parameter = CurveParameter2::from(Real::zero());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for distance in [Real::zero(), Real::one()] {
+            let parallel = source.parallel_left(distance.clone()).unwrap();
+            let replay = || parallel.checked_native_point(&parameter, &policy);
+            crate::test_support::after_denial(|| {
+                assert!(matches!(replay(), Err(crate::ExactCurveError::Blocked(b))
+                    if b.operation()==crate::CurveOperation2::Evaluation && b.family()==Some(crate::CurveFamily2::AnalyticParallel) && b.reason()==UncertaintyReason::BudgetExhausted));
+            });
+            if distance == Real::zero() {
+                let point = replay().unwrap();
+                assert_eq!(
+                    point.same_point(&CurvePoint2::from(pt!(0, 0)), &policy),
+                    Classification::Decided(true)
+                );
+            } else {
+                assert!(matches!(
+                    replay(),
+                    Err(crate::ExactCurveError::Invalid {
+                        operation: crate::CurveOperation2::Evaluation,
+                        family: Some(crate::CurveFamily2::AnalyticParallel),
+                        cause: CurveError::InvalidCurveParameter
+                    })
+                ));
+            }
+        }
+    }
+}
+
+/// Work refusal prevents a zero-distance proof even when the distance
+/// is a literal. Check both translations and the zero-offset identity.
+#[test]
+fn parallel_identity_proof_requires_live_work() {
+    let source = QuadraticBezier2::new(pt!(0, 0), pt!(1, 0), pt!(2, 0));
+    for d in [-1, 0, 1] {
+        let parallel = source.parallel_left(Real::from(d)).unwrap();
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                parallel.strict_distance_is_zero(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(
+            parallel.strict_distance_is_zero(),
+            Classification::Decided(d == 0)
+        );
+    }
+}

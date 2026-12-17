@@ -17524,6 +17524,9 @@ fn parallel_line_neighbor_sign(
     }
 }
 
+/// Sign the projection from the line origin along its direction or, for a side test,
+/// across it. Restore the weight sign and compare squared magnitudes only for opposing
+/// source and normal terms. Reject poles and nonzero offsets without a usable tangent.
 fn signed_parallel_linear_projection_at_parameter(
     parallel: &BezierParallel2,
     parameter: &BezierParameter2,

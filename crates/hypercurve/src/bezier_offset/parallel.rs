@@ -37,40 +37,44 @@ impl BezierParallel2 {
     ) -> crate::ExactCurveResult<CurvePoint2> {
         let operation = crate::CurveOperation2::Evaluation;
         let family = crate::CurveFamily2::AnalyticParallel;
-        let invalid = |cause| crate::ExactCurveError::invalid(operation, family, cause);
-        if let Some(weight) = self.source_power_basis().map_err(invalid)?.weight {
-            let sign = crate::ExactCurveError::decided(
-                operation,
-                parameter.polynomial_sign(weight, policy).map_err(invalid)?,
-            )?;
-            if sign == RealSign::Zero {
+        crate::curve::curve_operation_with_work(operation, Some(family), || {
+            let invalid = |cause| crate::ExactCurveError::invalid(operation, family, cause);
+            if let Some(weight) = self.source_power_basis().map_err(invalid)?.weight {
+                let sign = crate::ExactCurveError::decided_for(
+                    operation,
+                    family,
+                    parameter.polynomial_sign(weight, policy).map_err(invalid)?,
+                )?;
+                if sign == RealSign::Zero {
+                    return Err(invalid(CurveError::InvalidCurveParameter));
+                }
+            }
+            let zero_distance = self.strict_distance_is_zero();
+            if zero_distance != Classification::Decided(true)
+                && !crate::ExactCurveError::decided_for(
+                    operation,
+                    family,
+                    self.source_tangent_nonzero_at(parameter, policy)
+                        .map_err(invalid)?,
+                )?
+            {
+                // A stationary source has no normal. Only a decided nonzero
+                // displacement makes this an invalid evaluation.
+                if let Classification::Uncertain(reason) = zero_distance {
+                    return Err(crate::ExactCurveError::blocked(operation, family, reason));
+                }
                 return Err(invalid(CurveError::InvalidCurveParameter));
             }
-        }
-        let zero_distance = self.strict_distance_is_zero();
-        if zero_distance != Classification::Decided(true)
-            && !crate::ExactCurveError::decided(
-                operation,
-                self.source_tangent_nonzero_at(parameter, policy)
-                    .map_err(invalid)?,
-            )?
-        {
-            // A stationary source has no normal. Only a decided nonzero
-            // displacement makes this an invalid evaluation.
-            if let Classification::Uncertain(reason) = zero_distance {
-                return Err(crate::ExactCurveError::blocked(operation, family, reason));
-            }
-            return Err(invalid(CurveError::InvalidCurveParameter));
-        }
-        BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
-            self.clone(),
-            parameter,
-            Real::zero(),
-            policy,
-        )
-        .map(CurvePoint2::from)
-        .ok_or_else(|| {
-            crate::ExactCurveError::blocked(operation, family, UncertaintyReason::Unsupported)
+            BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
+                self.clone(),
+                parameter,
+                Real::zero(),
+                policy,
+            )
+            .map(CurvePoint2::from)
+            .ok_or_else(|| {
+                crate::ExactCurveError::blocked(operation, family, UncertaintyReason::Unsupported)
+            })
         })
     }
 
@@ -92,6 +96,9 @@ impl BezierParallel2 {
         )
     }
 
+    /// Attach a signed left-normal distance to an existing source. Share all
+    /// distance-independent data and start with no certified PH materialization for this
+    /// offset.
     pub(super) fn from_shared_source(
         source: Arc<BezierParallelSourceData2>,
         distance: Real,
@@ -178,6 +185,9 @@ impl BezierParallel2 {
             .any(|axis| self.range_has_certified_injective_axis_on(axis, range, policy))
     }
 
+    /// Require strict unit-chart containment and monotonicity of the chosen source
+    /// coordinate. For a nonzero distance also require a regular source and no interior
+    /// parallel cusps. A declined proof leaves general incidence enabled.
     pub(crate) fn range_has_certified_injective_axis_on(
         &self,
         axis: Axis2,
@@ -245,36 +255,40 @@ impl BezierParallel2 {
     /// Rational sources use their homogeneous derivative numerator.  Its
     /// orientation agrees with the affine derivative because the omitted
     /// denominator is a positive square.
+    /// A zero weight or stationary tangent gives boundary uncertainty.
+    /// Denied work blocks the proof even with cached differential data.
     pub(crate) fn source_tangent_at(
         &self,
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(Real, Real)>> {
-        if let Some(source) = self.rational_source() {
-            let weight = Real::eval_poly(&source.homogeneous_power_basis()?.weight, parameter);
-            match real_sign(&weight, policy) {
-                Some(RealSign::Positive | RealSign::Negative) => {}
-                Some(RealSign::Zero) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+        crate::policy::classify_result_with_work(|| {
+            if let Some(source) = self.rational_source() {
+                let weight = Real::eval_poly(&source.homogeneous_power_basis()?.weight, parameter);
+                match real_sign(&weight, policy) {
+                    Some(RealSign::Positive | RealSign::Negative) => {}
+                    Some(RealSign::Zero) => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                    }
+                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
                 }
-                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
-        }
-        let differential = self.differential()?;
-        let tangent = (
-            Real::eval_poly(&differential.tangent_x, parameter),
-            Real::eval_poly(&differential.tangent_y, parameter),
-        );
-        let speed_squared = &tangent.0 * &tangent.0 + &tangent.1 * &tangent.1;
-        Ok(match real_sign(&speed_squared, policy) {
-            Some(RealSign::Positive) => Classification::Decided(tangent),
-            Some(RealSign::Zero) => Classification::Uncertain(UncertaintyReason::Boundary),
-            Some(RealSign::Negative) => {
-                return Err(CurveError::Topology(
-                    "Bezier source tangent squared norm was certified negative".to_owned(),
-                ));
-            }
-            None => Classification::Uncertain(UncertaintyReason::RealSign),
+            let differential = self.differential()?;
+            let tangent = (
+                Real::eval_poly(&differential.tangent_x, parameter),
+                Real::eval_poly(&differential.tangent_y, parameter),
+            );
+            let speed_squared = &tangent.0 * &tangent.0 + &tangent.1 * &tangent.1;
+            Ok(match real_sign(&speed_squared, policy) {
+                Some(RealSign::Positive) => Classification::Decided(tangent),
+                Some(RealSign::Zero) => Classification::Uncertain(UncertaintyReason::Boundary),
+                Some(RealSign::Negative) => {
+                    return Err(CurveError::Topology(
+                        "Bezier source tangent squared norm was certified negative".to_owned(),
+                    ));
+                }
+                None => Classification::Uncertain(UncertaintyReason::RealSign),
+            })
         })
     }
 
@@ -765,6 +779,9 @@ impl BezierParallel2 {
         )
     }
 
+    /// Sign the vector cross and dot products against the selected hodograph and apply
+    /// the parallel derivative orientation to both. A supplied nonzero scale sign avoids
+    /// recomputation. A zero scale leaves the tangent undefined.
     pub(super) fn vector_tangent_cross_and_dot_signs_with_tangent_field(
         &self,
         parameter: &CurveParameter2,
@@ -1151,6 +1168,8 @@ impl BezierParallel2 {
         )
     }
 
+    /// Enclose the unshifted point of this parallel at a retained Bézier cut. Pass the
+    /// refinement depth to the point bounds kernel and preserve its uncertainty.
     pub(crate) fn point_bounds_at_parameter(
         &self,
         parameter: &BezierParameter2,
@@ -1594,6 +1613,9 @@ impl BezierParallel2 {
         retained(&CurvePoint2::from(point.point_image().clone()), visitor)
     }
 
+    /// Clear the squared source weight in the circle equation and construct its
+    /// parameter polynomial. An identically zero equation has no isolated root list and
+    /// returns boundary uncertainty. Callers must check poles.
     pub(super) fn source_circle_polynomial(
         &self,
         center: &Point2,
@@ -2168,6 +2190,9 @@ impl BezierParallel2 {
         )
     }
 
+    /// Resolve a vanishing projection for a selected center. Try the authored equation
+    /// with certified polynomial speeds before the two-normal elimination. Distinguish
+    /// isolated candidates from a coincident circle component.
     pub(super) fn selected_fiber_parallel_normal_positive_dimensional_projection(
         &self,
         center: &BezierAlgebraicSelectedFiberParameter2,
@@ -3261,6 +3286,9 @@ impl BezierParallel2 {
             }))
     }
 
+    /// Isolate finite circle contacts using the supplied tangent field or source
+    /// hodograph. Check the weight and speed, select the signed normal sheet and retain
+    /// available radial derivative signs. Preserve certified tangencies after deflation.
     pub(super) fn circle_incidence_with_tangent_field(
         &self,
         center: &Point2,
@@ -3787,6 +3815,10 @@ impl BezierParallel2 {
         Ok(Classification::Decided(retained))
     }
 
+    /// Isolate fixed-distance candidates over a selected center. Use direct fiber
+    /// isolation for large center degrees and a bounded reduced projection otherwise.
+    /// Filter the finite range and append requested bridge and ray roots before the
+    /// incident barrier.
     pub(super) fn fixed_distance_candidate_parameters(
         &self,
         incidence: &BivariatePolynomial,
@@ -5514,6 +5546,9 @@ impl BezierParallel2 {
         ))
     }
 
+    /// Compare the projected parallel point with the line origin along its forward
+    /// direction. Return the sign as an order without requiring the point to lie on the
+    /// finite segment.
     pub(crate) fn supporting_line_parameter_order(
         &self,
         parameter: &BezierParameter2,
@@ -5530,6 +5565,9 @@ impl BezierParallel2 {
         }))
     }
 
+    /// Orient a regularized tangent field at a strict interior sample before ordering
+    /// the projected point along the line. Fall back to the source hodograph when no
+    /// reduced field is available.
     pub(crate) fn supporting_line_parameter_order_on_regular_range(
         &self,
         parameter: &BezierParameter2,
@@ -5562,6 +5600,9 @@ impl BezierParallel2 {
         }))
     }
 
+    /// For two scalar parameters, require a decided nonzero derivative cross product to
+    /// certify a transverse crossing. Unavailable coordinates or derivatives leave
+    /// transversality unproved.
     pub(super) fn certified_transverse_parallel_contact(
         &self,
         other: &Self,
@@ -5602,21 +5643,23 @@ impl BezierParallel2 {
         parameter: &CurveParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if self
-            .data
-            .source
-            .source
-            .has_exact_affine_line_parameterization()
-        {
-            return Ok(Classification::Decided(RealSign::Positive));
-        }
-        if let Some(parameter) = parameter
-            .as_bezier_parameter()
-            .and_then(BezierParameter2::scalar)
-        {
-            return self.parallel_derivative_scale_sign_at_exact(parameter, policy);
-        }
-        self.parallel_derivative_scale_sign_from_polynomials(parameter, policy)
+        crate::policy::classify_result_with_work(|| {
+            if self
+                .data
+                .source
+                .source
+                .has_exact_affine_line_parameterization()
+            {
+                return Ok(Classification::Decided(RealSign::Positive));
+            }
+            if let Some(parameter) = parameter
+                .as_bezier_parameter()
+                .and_then(BezierParameter2::scalar)
+            {
+                return self.parallel_derivative_scale_sign_at_exact(parameter, policy);
+            }
+            self.parallel_derivative_scale_sign_from_polynomials(parameter, policy)
+        })
     }
 
     /// Replays orientation at the contact, using the owned one-sided limit
@@ -5692,6 +5735,9 @@ impl BezierParallel2 {
         self.parallel_derivative_scale_sign_from_side(parameter, side, &strict)
     }
 
+    /// Use one-sided polynomial signs for the signed curvature term and, when needed,
+    /// its squared comparison with cubed speed squared. The caller owns the incident
+    /// side and source frame.
     pub(super) fn parallel_derivative_scale_sign_from_side(
         &self,
         parameter: &CurveParameter2,
@@ -5716,6 +5762,8 @@ impl BezierParallel2 {
 
     /// On a connected pole-free, regular, cusp-free range, the continuous
     /// scalar multiplying the source tangent is nonzero and has one sign.
+    /// Missing geometric evidence permits a local fallback. Work or storage
+    /// refusal blocks the enclosing projection.
     /// A sufficient proof on an outward envelope avoids adjoining contact
     /// parameters merely to rediscover this common derivative orientation.
     pub(super) fn certified_derivative_scale_sign_on_range(
@@ -5723,39 +5771,49 @@ impl BezierParallel2 {
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Option<RealSign>> {
-        policy.bounded_exact_predicate_pass(|| {
-            let domain = CurveParameterDomain2::new(range, None);
-            let Ok(Classification::Decided((_, [lower, upper]))) = domain.finite_envelope(policy)
-            else {
-                return Ok(None);
+        crate::policy::curve_result_with_work(|| {
+            use crate::policy::{
+                optional_coordinate_proof, optional_predicate, require_projection,
             };
-            let envelope =
-                CurveParameterRange2::new_validated(lower.clone().into(), upper.clone().into());
-            let Ok(Classification::Decided(analysis)) =
-                self.singularity_analysis_with_policy(&envelope, policy)
-            else {
-                return Ok(None);
-            };
-            if !analysis.source_is_regular() || !analysis.parallel_is_cusp_free() {
-                return Ok(None);
-            }
-            let sample = ((lower + upper) / Real::from(2_i8))?;
-            let sign = match self.parallel_derivative_scale_sign_at_exact(&sample, policy)? {
-                Classification::Decided(sign @ (RealSign::Positive | RealSign::Negative)) => sign,
-                Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
+            policy.bounded_exact_predicate_pass(|| {
+                let domain = CurveParameterDomain2::new(range, None);
+                let Some((_, [lower, upper])) =
+                    require_projection(optional_coordinate_proof(domain.finite_envelope(policy)))?
+                else {
+                    return Ok(None);
+                };
+                let envelope =
+                    CurveParameterRange2::new_validated(lower.clone().into(), upper.clone().into());
+                let Some(analysis) = require_projection(optional_coordinate_proof(
+                    self.singularity_analysis_with_policy(&envelope, policy),
+                ))?
+                else {
+                    return Ok(None);
+                };
+                if !analysis.source_is_regular() || !analysis.parallel_is_cusp_free() {
                     return Ok(None);
                 }
-            };
-            #[cfg(feature = "dispatch-trace")]
-            hyperreal::dispatch_trace::record(
-                "hypercurve",
-                "parallel-derivative-orientation",
-                "certified-regular-range",
-            );
-            Ok(Some(sign))
+                let sample = ((lower + upper) / Real::from(2_i8))?;
+                let Some(sign @ (RealSign::Positive | RealSign::Negative)) =
+                    require_projection(optional_predicate(
+                        self.parallel_derivative_scale_sign_at_exact(&sample, policy)?,
+                    ))?
+                else {
+                    return Ok(None);
+                };
+                #[cfg(feature = "dispatch-trace")]
+                hyperreal::dispatch_trace::record(
+                    "hypercurve",
+                    "parallel-derivative-orientation",
+                    "certified-regular-range",
+                );
+                Ok(Some(sign))
+            })
         })
     }
 
+    /// Recognize a source whose parameter is already affine on a nondegenerate line. Its
+    /// translated parallel retains the same derivative regardless of signed distance.
     pub(crate) fn has_exact_affine_line_parameterization(&self) -> bool {
         self.data
             .source
@@ -6163,63 +6221,67 @@ impl BezierParallel2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        let distance_sign = real_sign(self.distance(), policy);
-        if distance_sign == Some(RealSign::Zero) {
-            return Ok(Classification::Decided(RealSign::Positive));
-        }
-        let source = self.source_power_basis()?;
-        let differential = self.differential()?;
-        let tangent_x = Real::eval_poly(&differential.tangent_x, parameter);
-        let tangent_y = Real::eval_poly(&differential.tangent_y, parameter);
-        let tangent_derivative_x = Real::eval_poly(&differential.tangent_derivative_x, parameter);
-        let tangent_derivative_y = Real::eval_poly(&differential.tangent_derivative_y, parameter);
-        let speed_squared = &tangent_x * &tangent_x + &tangent_y * &tangent_y;
-        let speed = match real_sign(&speed_squared, policy) {
-            Some(RealSign::Negative) => {
-                return Err(CurveError::Topology(
-                    "parallel source speed squared was certified negative".into(),
-                ));
+        crate::policy::classify_result_with_work(|| {
+            let distance_sign = real_sign(self.distance(), policy);
+            if distance_sign == Some(RealSign::Zero) {
+                return Ok(Classification::Decided(RealSign::Positive));
             }
-            Some(sign) => sign,
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
-        let weight = source
-            .weight
-            .map(|weight| Real::eval_poly(weight, parameter));
-        if let Some(weight) = &weight {
-            match real_sign(weight, policy) {
-                Some(RealSign::Positive | RealSign::Negative) => {}
-                Some(RealSign::Zero) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            let source = self.source_power_basis()?;
+            let differential = self.differential()?;
+            let tangent_x = Real::eval_poly(&differential.tangent_x, parameter);
+            let tangent_y = Real::eval_poly(&differential.tangent_y, parameter);
+            let tangent_derivative_x =
+                Real::eval_poly(&differential.tangent_derivative_x, parameter);
+            let tangent_derivative_y =
+                Real::eval_poly(&differential.tangent_derivative_y, parameter);
+            let speed_squared = &tangent_x * &tangent_x + &tangent_y * &tangent_y;
+            let speed = match real_sign(&speed_squared, policy) {
+                Some(RealSign::Negative) => {
+                    return Err(CurveError::Topology(
+                        "parallel source speed squared was certified negative".into(),
+                    ));
                 }
+                Some(sign) => sign,
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            };
+            let weight = source
+                .weight
+                .map(|weight| Real::eval_poly(weight, parameter));
+            if let Some(weight) = &weight {
+                match real_sign(weight, policy) {
+                    Some(RealSign::Positive | RealSign::Negative) => {}
+                    Some(RealSign::Zero) => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                    }
+                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+                }
             }
-        }
-        if speed == RealSign::Zero {
-            return Ok(stationary_parallel_scale(self.distance(), distance_sign));
-        }
-        let curvature_cross =
-            &tangent_derivative_x * &tangent_y - &tangent_derivative_y * &tangent_x;
-        let mut signed_curvature = curvature_cross * self.distance();
-        if let Some(weight) = weight {
-            signed_curvature = signed_curvature * &weight * weight;
-        }
-        match real_sign(&signed_curvature, policy) {
-            Some(RealSign::Positive | RealSign::Zero) => {
-                Ok(Classification::Decided(RealSign::Positive))
+            if speed == RealSign::Zero {
+                return Ok(stationary_parallel_scale(self.distance(), distance_sign));
             }
-            Some(RealSign::Negative) => {
-                let squared_difference = &signed_curvature * &signed_curvature
-                    - &speed_squared * &speed_squared * &speed_squared;
-                Ok(match real_sign(&squared_difference, policy) {
-                    Some(RealSign::Positive) => Classification::Decided(RealSign::Negative),
-                    Some(RealSign::Negative) => Classification::Decided(RealSign::Positive),
-                    Some(RealSign::Zero) => Classification::Decided(RealSign::Zero),
-                    None => Classification::Uncertain(UncertaintyReason::RealSign),
-                })
+            let curvature_cross =
+                &tangent_derivative_x * &tangent_y - &tangent_derivative_y * &tangent_x;
+            let mut signed_curvature = curvature_cross * self.distance();
+            if let Some(weight) = weight {
+                signed_curvature = signed_curvature * &weight * weight;
             }
-            None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
+            match real_sign(&signed_curvature, policy) {
+                Some(RealSign::Positive | RealSign::Zero) => {
+                    Ok(Classification::Decided(RealSign::Positive))
+                }
+                Some(RealSign::Negative) => {
+                    let squared_difference = &signed_curvature * &signed_curvature
+                        - &speed_squared * &speed_squared * &speed_squared;
+                    Ok(match real_sign(&squared_difference, policy) {
+                        Some(RealSign::Positive) => Classification::Decided(RealSign::Negative),
+                        Some(RealSign::Negative) => Classification::Decided(RealSign::Positive),
+                        Some(RealSign::Zero) => Classification::Decided(RealSign::Zero),
+                        None => Classification::Uncertain(UncertaintyReason::RealSign),
+                    })
+                }
+                None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            }
+        })
     }
 
     /// Transport a source cross or dot sign to the oriented parallel.
@@ -6249,6 +6311,9 @@ impl BezierParallel2 {
         }))
     }
 
+    /// Return the oriented derivative cross sign for a scalar parallel–rational pair
+    /// only if both derivatives are decided and the cross is nonzero. A missing sign
+    /// does not certify tangency.
     pub(super) fn certified_transverse_contact_sign(
         &self,
         other: &RationalBezier2,
@@ -6281,6 +6346,9 @@ impl BezierParallel2 {
         }
     }
 
+    /// Share polynomial coordinate coefficients across distances. Preserve an affine
+    /// quadratic’s known degree instead of expanding its controls. A rational source
+    /// requires the homogeneous accessor.
     pub(super) fn polynomial_power_basis(&self) -> CurveResult<&(Vec<Real>, Vec<Real>)> {
         if let Some(power_basis) = self.data.source.polynomial_power_basis.get() {
             return Ok(power_basis);
@@ -6317,6 +6385,9 @@ impl BezierParallel2 {
             .expect("parallel polynomial basis was initialized"))
     }
 
+    /// Borrow source numerators and an optional denominator from the shared power basis.
+    /// Polynomial sources use implicit weight one and rational sources retain their
+    /// authored weight.
     pub(super) fn source_power_basis(&self) -> CurveResult<BezierParallelPowerBasisRef<'_>> {
         match self.source() {
             BezierParallelSource2::Quadratic(_) | BezierParallelSource2::Cubic(_) => {
@@ -6486,6 +6557,8 @@ impl BezierParallel2 {
         })
     }
 
+    /// Require the source denominator to stay nonzero throughout the closed unit chart.
+    /// Forward root isolation errors and uncertainty from the weight proof.
     pub(super) fn certify_finite_source(
         source: &BezierParallelPowerBasisRef<'_>,
         policy: &CurveContext,
@@ -6493,31 +6566,40 @@ impl BezierParallel2 {
         Self::certify_finite_weight(source.weight, policy)
     }
 
+    /// Accept implicit unit weight under live work. For an explicit weight isolate roots
+    /// on the closed unit interval. A zero polynomial or any root yields boundary
+    /// uncertainty.
     pub(super) fn certify_finite_weight(
         weight: Option<&[Real]>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<()>> {
-        let Some(weight) = weight else {
-            return Ok(Classification::Decided(()));
-        };
-        let weight_polynomial = match polynomial_from_coefficients(weight.to_vec(), policy)? {
-            Classification::Decided(Some(polynomial)) => polynomial,
-            Classification::Decided(None) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            }
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        };
-        Ok(
-            match weight_polynomial.isolate_unit_interval_roots_with_policy(policy)? {
-                Classification::Decided(roots) if roots.is_empty() => Classification::Decided(()),
-                Classification::Decided(_) => {
-                    Classification::Uncertain(UncertaintyReason::Boundary)
+        crate::policy::classify_result_with_work(|| {
+            let Some(weight) = weight else {
+                return Ok(Classification::Decided(()));
+            };
+            let weight_polynomial = match polynomial_from_coefficients(weight.to_vec(), policy)? {
+                Classification::Decided(Some(polynomial)) => polynomial,
+                Classification::Decided(None) => {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                 }
-                Classification::Uncertain(reason) => Classification::Uncertain(reason),
-            },
-        )
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+            };
+            Ok(
+                match weight_polynomial.isolate_unit_interval_roots_with_policy(policy)? {
+                    Classification::Decided(roots) if roots.is_empty() => {
+                        Classification::Decided(())
+                    }
+                    Classification::Decided(_) => {
+                        Classification::Uncertain(UncertaintyReason::Boundary)
+                    }
+                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                },
+            )
+        })
     }
 
+    /// Check the source tangent numerator for stationarity on the unit interval.
+    /// Rational callers must independently establish a finite denominator.
     pub(super) fn certify_regular_differential(
         differential: &BezierParallelDifferential2,
         policy: &CurveContext,
@@ -6529,6 +6611,9 @@ impl BezierParallel2 {
         )
     }
 
+    /// Isolate zeros of the tangent’s squared norm on the closed unit chart and check
+    /// positivity at zero. A stationary parameter or identically vanishing field
+    /// prevents a regularity certificate.
     pub(super) fn certify_regular_tangent_field(
         tangent_x: &[Real],
         tangent_y: &[Real],
@@ -6564,6 +6649,9 @@ impl BezierParallel2 {
         }
     }
 
+    /// Cache the source tangent polynomials and their derivatives for reuse at every
+    /// distance. For a rational coordinate `X/W` store `X′W − XW′`, leaving division by
+    /// `W²` and pole checks to consumers.
     pub(super) fn differential(&self) -> CurveResult<&BezierParallelDifferential2> {
         if let Some(differential) = self.data.source.differential.get() {
             return Ok(differential);
@@ -6619,13 +6707,12 @@ impl BezierParallel2 {
     /// Decide whether source evaluation exactly represents this parallel.
     /// An unresolved strict decision leaves the original signed distance in force.
     pub(crate) fn strict_distance_is_zero(&self) -> Classification<bool> {
-        match crate::classify::is_zero(self.distance(), &CurveContext::STRICT) {
-            Some(zero) => Classification::Decided(zero),
-            None if hypersolve::work_budget::exhaustion().is_some() => {
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        crate::policy::classify_with_work(|| {
+            match crate::classify::is_zero(self.distance(), &CurveContext::STRICT) {
+                Some(zero) => Classification::Decided(zero),
+                None => Classification::Uncertain(UncertaintyReason::RealSign),
             }
-            None => Classification::Uncertain(UncertaintyReason::RealSign),
-        }
+        })
     }
 
     /// Evaluates the retained source at any finite affine parameter.
@@ -6639,7 +6726,7 @@ impl BezierParallel2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> Classification<Point2> {
-        match self.source() {
+        crate::policy::classify_with_work(|| match self.source() {
             BezierParallelSource2::Quadratic(source) => {
                 Classification::Decided(source.point_at(parameter.clone()))
             }
@@ -6649,9 +6736,11 @@ impl BezierParallel2 {
             BezierParallelSource2::Rational(source) => {
                 source.point_at_affine_classified(parameter, policy)
             }
-        }
+        })
     }
 
+    /// Borrow the rational source when present so evaluation can enforce its explicit
+    /// weight guard. Polynomial sources need no stored denominator.
     pub(super) fn rational_source(&self) -> Option<&RationalBezier2> {
         match self.source() {
             BezierParallelSource2::Rational(source) => Some(source),
@@ -6746,8 +6835,11 @@ impl BezierParallel2 {
 
     /// Evaluates the exact first derivative at any finite affine parameter.
     ///
-    /// Fragment and operation ranges own admission. Source poles and undefined
-    /// normals remain excluded; regular-source cusps have an exact zero derivative.
+    /// Fragment and operation ranges determine admissible parameters. A source
+    /// pole is excluded. Zero distance returns the source derivative even at a
+    /// stationary point. Nonzero distance requires a defined source normal.
+    /// A cusp of the parallel on a regular source has an exact zero derivative.
+    /// Denied work blocks evaluation even for a translated line.
     pub fn derivative_at(&self, parameter: &Real) -> crate::ExactCurveResult<CurveDerivative2> {
         self.derivative_at_with_policy(parameter, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -6772,118 +6864,123 @@ impl BezierParallel2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveDerivative2>> {
-        if real_sign(self.distance(), policy) == Some(RealSign::Zero) {
-            return match self.source() {
-                BezierParallelSource2::Quadratic(_) | BezierParallelSource2::Cubic(_) => {
-                    let differential = self.differential()?;
-                    Ok(Classification::Decided(CurveDerivative2::new(
-                        Real::eval_poly(&differential.tangent_x, parameter),
-                        Real::eval_poly(&differential.tangent_y, parameter),
-                    )))
+        crate::policy::classify_result_with_work(|| {
+            if real_sign(self.distance(), policy) == Some(RealSign::Zero) {
+                return match self.source() {
+                    BezierParallelSource2::Quadratic(_) | BezierParallelSource2::Cubic(_) => {
+                        let differential = self.differential()?;
+                        Ok(Classification::Decided(CurveDerivative2::new(
+                            Real::eval_poly(&differential.tangent_x, parameter),
+                            Real::eval_poly(&differential.tangent_y, parameter),
+                        )))
+                    }
+                    BezierParallelSource2::Rational(source) => {
+                        Ok(source.derivative_at_affine_classified(parameter, policy))
+                    }
+                };
+            }
+            let differential = self.differential()?;
+            let weight = if let Some(source) = self.rational_source() {
+                let source = source.homogeneous_power_basis()?;
+                let weight = Real::eval_poly(&source.weight, parameter);
+                match real_sign(&weight, policy) {
+                    Some(RealSign::Positive | RealSign::Negative) => {}
+                    Some(RealSign::Zero) => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                    }
+                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
                 }
-                BezierParallelSource2::Rational(source) => {
-                    Ok(source.derivative_at_affine_classified(parameter, policy))
-                }
+                Some(weight)
+            } else {
+                None
             };
-        }
-        let differential = self.differential()?;
-        let weight = if let Some(source) = self.rational_source() {
-            let source = source.homogeneous_power_basis()?;
-            let weight = Real::eval_poly(&source.weight, parameter);
-            match real_sign(&weight, policy) {
-                Some(RealSign::Positive | RealSign::Negative) => {}
+            let tangent_x = Real::eval_poly(&differential.tangent_x, parameter);
+            let tangent_y = Real::eval_poly(&differential.tangent_y, parameter);
+            let tangent_derivative_x =
+                Real::eval_poly(&differential.tangent_derivative_x, parameter);
+            let tangent_derivative_y =
+                Real::eval_poly(&differential.tangent_derivative_y, parameter);
+            let speed_squared = &tangent_x * &tangent_x + &tangent_y * &tangent_y;
+            match real_sign(&speed_squared, policy) {
+                Some(RealSign::Positive) => {}
                 Some(RealSign::Zero) => {
                     return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
                 }
+                Some(RealSign::Negative) => {
+                    return Err(CurveError::Topology(
+                        "Bezier derivative squared norm was certified negative".to_owned(),
+                    ));
+                }
                 None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
-            Some(weight)
-        } else {
-            None
-        };
-        let tangent_x = Real::eval_poly(&differential.tangent_x, parameter);
-        let tangent_y = Real::eval_poly(&differential.tangent_y, parameter);
-        let tangent_derivative_x = Real::eval_poly(&differential.tangent_derivative_x, parameter);
-        let tangent_derivative_y = Real::eval_poly(&differential.tangent_derivative_y, parameter);
-        let speed_squared = &tangent_x * &tangent_x + &tangent_y * &tangent_y;
-        match real_sign(&speed_squared, policy) {
-            Some(RealSign::Positive) => {}
-            Some(RealSign::Zero) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-            }
-            Some(RealSign::Negative) => {
-                return Err(CurveError::Topology(
-                    "Bezier derivative squared norm was certified negative".to_owned(),
-                ));
-            }
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
-        let speed = speed_squared.clone().sqrt()?;
-        let speed_cubed = &speed_squared * &speed;
-        // For H=(X'W-XW', Y'W-YW'), S=H·H and C=H'_x H_y-H'_y H_x,
-        // JH' S-JH(H·H')=H C. Both coordinates therefore share one scalar:
-        // Q'=H*(1/W²+d C/S^(3/2)), with W=1 for a polynomial source.
-        let curvature = &tangent_derivative_x * &tangent_y - &tangent_derivative_y * &tangent_x;
-        let weight_squared = weight.map_or_else(Real::one, |weight| &weight * &weight);
-        let source_scale = (Real::one() / &weight_squared)?;
-        let normal_curvature = self.distance() * curvature;
-        let mut scale = &source_scale + (&normal_curvature / speed_cubed)?;
-        if scale.zero_status() != ZeroKnowledge::Zero
-            && scale.exact_rational_ref().is_none()
-            && let Ok(Some(certified_scale)) =
-                policy.bounded_exact_predicate_pass(|| -> CurveResult<Option<Real>> {
-                    let Some(sign @ (RealSign::Positive | RealSign::Negative)) =
-                        real_sign(&normal_curvature, policy)
-                    else {
-                        return Ok(None);
-                    };
-                    // K²=S³ determines the magnitude without a nested square
-                    // root. Its sign distinguishes a cusp from the opposite
-                    // normal sheet, where the derivative is twice P'.
-                    let signed_curvature = &normal_curvature * &weight_squared;
-                    let squared_difference = &signed_curvature * &signed_curvature
-                        - &speed_squared * &speed_squared * &speed_squared;
-                    let selected_scale = if sign == RealSign::Negative {
-                        Real::zero()
-                    } else {
-                        Real::from(2_i8) * &source_scale
-                    };
-                    match crate::classify::is_zero(&squared_difference, policy) {
-                        Some(true) => return Ok(Some(selected_scale)),
-                        Some(false) => return Ok(None),
-                        None => {}
-                    }
-                    if matches!(self.source(), BezierParallelSource2::Quadratic(_)) {
-                        let speed_squared = parallel_speed_squared_polynomial(differential);
-                        let mut curvature = parallel_signed_curvature_polynomial(
-                            differential,
-                            None,
-                            self.distance(),
-                        );
-                        if sign == RealSign::Positive {
-                            curvature = polynomial_scale(&curvature, &-Real::one());
+            let speed = speed_squared.clone().sqrt()?;
+            let speed_cubed = &speed_squared * &speed;
+            // For H=(X'W-XW', Y'W-YW'), S=H·H and C=H'_x H_y-H'_y H_x,
+            // JH' S-JH(H·H')=H C. Both coordinates therefore share one scalar:
+            // Q'=H*(1/W²+d C/S^(3/2)), with W=1 for a polynomial source.
+            let curvature = &tangent_derivative_x * &tangent_y - &tangent_derivative_y * &tangent_x;
+            let weight_squared = weight.map_or_else(Real::one, |weight| &weight * &weight);
+            let source_scale = (Real::one() / &weight_squared)?;
+            let normal_curvature = self.distance() * curvature;
+            let mut scale = &source_scale + (&normal_curvature / speed_cubed)?;
+            if scale.zero_status() != ZeroKnowledge::Zero
+                && scale.exact_rational_ref().is_none()
+                && let Ok(Some(certified_scale)) =
+                    policy.bounded_exact_predicate_pass(|| -> CurveResult<Option<Real>> {
+                        let Some(sign @ (RealSign::Positive | RealSign::Negative)) =
+                            real_sign(&normal_curvature, policy)
+                        else {
+                            return Ok(None);
+                        };
+                        // K²=S³ determines the magnitude without a nested square
+                        // root. Its sign distinguishes a cusp from the opposite
+                        // normal sheet, where the derivative is twice P'.
+                        let signed_curvature = &normal_curvature * &weight_squared;
+                        let squared_difference = &signed_curvature * &signed_curvature
+                            - &speed_squared * &speed_squared * &speed_squared;
+                        let selected_scale = if sign == RealSign::Negative {
+                            Real::zero()
+                        } else {
+                            Real::from(2_i8) * &source_scale
+                        };
+                        match crate::classify::is_zero(&squared_difference, policy) {
+                            Some(true) => return Ok(Some(selected_scale)),
+                            Some(false) => return Ok(None),
+                            None => {}
                         }
-                        if exact_quadratic_parallel_cusp_candidates(
-                            &speed_squared,
-                            &curvature,
-                            policy,
-                        )?
-                        .is_some_and(|candidates| candidates.iter().any(|cusp| cusp == parameter))
-                        {
-                            return Ok(Some(selected_scale));
+                        if matches!(self.source(), BezierParallelSource2::Quadratic(_)) {
+                            let speed_squared = parallel_speed_squared_polynomial(differential);
+                            let mut curvature = parallel_signed_curvature_polynomial(
+                                differential,
+                                None,
+                                self.distance(),
+                            );
+                            if sign == RealSign::Positive {
+                                curvature = polynomial_scale(&curvature, &-Real::one());
+                            }
+                            if exact_quadratic_parallel_cusp_candidates(
+                                &speed_squared,
+                                &curvature,
+                                policy,
+                            )?
+                            .is_some_and(|candidates| {
+                                candidates.iter().any(|cusp| cusp == parameter)
+                            }) {
+                                return Ok(Some(selected_scale));
+                            }
                         }
-                    }
-                    Ok(None)
-                })
-        {
-            // Reuse pointwise or represented selected-branch evidence without
-            // discovering a global root set or consuming approximation.
-            scale = certified_scale;
-        }
-        Ok(Classification::Decided(CurveDerivative2::new(
-            tangent_x * &scale,
-            tangent_y * scale,
-        )))
+                        Ok(None)
+                    })
+            {
+                // Reuse pointwise or represented selected-branch evidence without
+                // discovering a global root set or consuming approximation.
+                scale = certified_scale;
+            }
+            Ok(Classification::Decided(CurveDerivative2::new(
+                tangent_x * &scale,
+                tangent_y * scale,
+            )))
+        })
     }
 
     /// Isolates source singularities and parallel cusps on a closed exact range.
