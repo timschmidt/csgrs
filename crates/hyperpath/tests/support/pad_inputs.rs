@@ -3,7 +3,12 @@
 use hyperlimit::{Point2, PredicatePolicy};
 use hyperpath::{ClearanceStatus, LinePathSegment, NetId, PcbTrace, SweptLineSegment, TraceLayer};
 
+#[path = "pad_spacing.rs"]
+mod pad_spacing;
+
 use super::routing_inputs::r;
+/// Share the doubled-distance oracle with generated primitive cases.
+pub(super) use pad_spacing::spacing;
 
 /// Stay on the pad layer for even selectors, otherwise advance cyclically.
 /// The pad already reduced the original byte to a layer in 0..8.
@@ -35,21 +40,5 @@ pub(super) fn board_status(fits: bool) -> ClearanceStatus {
         ClearanceStatus::CertifiedClear
     } else {
         ClearanceStatus::ClearanceViolation
-    }
-}
-
-/// Classify an axial sweep against a rectangle dilated by a disk. Use
-/// doubled grid distances so odd widths and diameters stay exact. The
-/// first two arguments are nonnegative coordinate gaps from the centerline
-/// to the undilated rectangle, each already doubled. A point core gives a
-/// circle. Tangency shorts copper even when the requested spacing is zero.
-pub(super) fn spacing(dx: i64, dy: i64, diameter_sum: i64, clearance: i64) -> ClearanceStatus {
-    let distance_squared = dx * dx + dy * dy;
-    if distance_squared <= diameter_sum.pow(2) {
-        ClearanceStatus::NoShortViolation
-    } else if distance_squared < (diameter_sum + 2 * clearance).pow(2) {
-        ClearanceStatus::ClearanceViolation
-    } else {
-        ClearanceStatus::CertifiedClear
     }
 }

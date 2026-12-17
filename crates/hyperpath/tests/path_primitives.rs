@@ -43,6 +43,9 @@ macro_rules! strict_intent_via {
     };
 }
 
+#[path = "support/pad_spacing.rs"]
+mod pad_spacing;
+
 use hyperlimit::{
     Certainty, Point2, PredicateOutcome, PredicatePolicy, SegmentIntersection, compare_reals,
 };
@@ -4549,6 +4552,8 @@ fn line_rational_quadratic_bezier_arrangement_promotes_exact_algebraic_roots() {
     assert_eq!(report.conic_fragments.len(), 3);
 }
 
+/// Use axial vectors to check cross product, dot product and squared norm before
+/// classifying scale, reversal, a right angle and a zero vector.
 #[test]
 fn tangent_alignment_classifies_exact_vector_relations() {
     let east = p(4, 0);
@@ -4578,6 +4583,8 @@ fn tangent_alignment_classifies_exact_vector_relations() {
     );
 }
 
+/// At both ends of the arc the cubic derivative is three times the counterclockwise
+/// tangent. Alignment must ignore this positive scale.
 #[test]
 fn tangent_alignment_accepts_arc_and_bezier_hodographs() {
     let arc = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(3, 4), p(-3, 4), ArcDirection::Ccw)
@@ -4602,6 +4609,8 @@ fn tangent_alignment_accepts_arc_and_bezier_hodographs() {
     );
 }
 
+/// At (−3, 4) the outgoing cubic follows the incoming arc. Require both endpoint and
+/// orientation evidence in the G1 report.
 #[test]
 fn tangent_join_classifies_endpoint_and_g1_continuity() {
     let arc = strict_new!(ExplicitCircularArc; p(0, 0), r(5), p(3, 4), p(-3, 4), ArcDirection::Ccw)
@@ -4624,6 +4633,8 @@ fn tangent_join_classifies_endpoint_and_g1_continuity() {
     );
 }
 
+/// The segment displacement (−4, 3) matches the arc's counterclockwise tangent at (3,
+/// 4), giving a continuous join.
 #[test]
 fn tangent_join_accepts_line_to_arc_continuity() {
     let line = strict_segment!(p(7, 1), p(3, 4));
@@ -4646,6 +4657,8 @@ fn tangent_join_accepts_line_to_arc_continuity() {
     );
 }
 
+/// Distinguish separated endpoints, perpendicular directions at a common point and a
+/// vanishing incoming tangent.
 #[test]
 fn tangent_join_reports_mismatch_corner_and_degenerate_cases() {
     assert_eq!(
@@ -4683,6 +4696,8 @@ fn tangent_join_reports_mismatch_corner_and_degenerate_cases() {
     );
 }
 
+/// Replay the cross-product constraint for a multiple of (3, 4) and a vertical target
+/// giving residual 15.
 #[test]
 fn tangent_alignment_problem_certifies_exact_cross_residual() {
     let satisfied = tangent_alignment_problem(p(3, 4), p(6, 8));
@@ -4698,6 +4713,8 @@ fn tangent_alignment_problem_certifies_exact_cross_residual() {
     );
 }
 
+/// Both targets have zero cross product. The strict dot constraint accepts only the
+/// positive multiple.
 #[test]
 fn oriented_tangent_alignment_problem_rejects_opposite_direction() {
     let same = oriented_tangent_alignment_problem(p(3, 4), p(6, 8));
@@ -4707,6 +4724,8 @@ fn oriented_tangent_alignment_problem_rejects_opposite_direction() {
     assert!(certify_tangent_alignment_candidate(&opposite).has_certified_violation());
 }
 
+/// Perturb the endpoint and reverse the tangent independently. Either change must
+/// violate the previously satisfied G1 constraints.
 #[test]
 fn g1_join_problem_certifies_endpoint_and_oriented_tangent() {
     let satisfied = g1_join_problem(p(3, 4), p(-4, 3), p(3, 4), p(-8, 6));
@@ -4718,6 +4737,8 @@ fn g1_join_problem_certifies_endpoint_and_oriented_tangent() {
     assert!(certify_g1_join_candidate(&tangent_reversed).has_certified_violation());
 }
 
+/// Check both joins in a line, arc and cubic chain. Changing only the cubic's start
+/// tangent puts the first corner at the second join.
 #[test]
 fn tangent_chain_reports_all_g1_and_first_bad_join() {
     let line = strict_segment!(p(7, 1), p(3, 4));
@@ -4743,6 +4764,8 @@ fn tangent_chain_reports_all_g1_and_first_bad_join() {
     assert_eq!(broken_report.joins[1].class, TangentJoinClass::Corner);
 }
 
+/// Replay both joins through the solver. Moving only the final span's start must certify
+/// an endpoint violation at the second join.
 #[test]
 fn g1_chain_certification_replays_every_adjacent_join() {
     let line = strict_segment!(p(7, 1), p(3, 4));
@@ -4768,6 +4791,8 @@ fn g1_chain_certification_replays_every_adjacent_join() {
     assert!(broken_report.joins[1].has_certified_violation());
 }
 
+/// Check both endpoints and unnormalized tangents for a line, a quarter turn, polynomial
+/// spans of degree two and three and a weight-two conic.
 #[test]
 fn tangent_span_constructors_retain_primitive_endpoint_hodographs() {
     let line = strict_segment!(p(0, 0), p(3, 4));
@@ -6168,6 +6193,8 @@ fn explicit_circular_arc_offset_rejects_negative_distance_and_radius_collapse() 
     );
 }
 
+/// A centerline gap of five between width-two traces leaves three units of clearance.
+/// Require equality to pass and four to fail.
 #[test]
 fn pcb_clearance_certifies_same_layer_parallel_gap() {
     let first = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6181,6 +6208,8 @@ fn pcb_clearance_certifies_same_layer_parallel_gap() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A crossing between different nets on the same layer must report a short before
+/// testing the requested spacing.
 #[test]
 fn pcb_clearance_reports_no_short_before_spacing() {
     let first = trace(1, 0, p(0, 0), p(10, 0), 1);
@@ -6190,6 +6219,7 @@ fn pcb_clearance_reports_no_short_before_spacing() {
     assert_eq!(report.status, ClearanceStatus::NoShortViolation);
 }
 
+/// Identical crossing geometry is exempt when the nets agree or the layers differ.
 #[test]
 fn pcb_clearance_ignores_same_net_and_different_layer_pairs() {
     let first = trace(1, 0, p(0, 0), p(10, 0), 1);
@@ -6206,6 +6236,8 @@ fn pcb_clearance_ignores_same_net_and_different_layer_pairs() {
     );
 }
 
+/// A round pad and trace with unit radii leave three units of free space at center
+/// distance five.
 #[test]
 fn pcb_trace_pad_clearance_certifies_round_pad_gap() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6218,6 +6250,7 @@ fn pcb_trace_pad_clearance_certifies_round_pad_gap() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// Copper overlap is a short even when the spacing requirement is zero.
 #[test]
 fn pcb_trace_pad_clearance_reports_copper_overlap() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6227,6 +6260,7 @@ fn pcb_trace_pad_clearance_reports_copper_overlap() {
     assert_eq!(report.status, ClearanceStatus::NoShortViolation);
 }
 
+/// Reject a negative circular pad diameter and preserve the constructor diagnostic.
 #[test]
 fn pcb_pad_rejects_negative_diameter() {
     let error = strict_new!(PcbCircularPad; NetId(1), TraceLayer(0), p(0, 0), r(-1))
@@ -6234,6 +6268,7 @@ fn pcb_pad_rejects_negative_diameter() {
     assert_eq!(error, "pad diameter must be nonnegative");
 }
 
+/// Apply the via land gap only when the trace layer belongs to the inclusive span.
 #[test]
 fn pcb_trace_via_clearance_respects_layer_span() {
     let trace = trace(1, 1, p(0, 0), p(10, 0), 2);
@@ -6252,6 +6287,8 @@ fn pcb_trace_via_clearance_respects_layer_span() {
     );
 }
 
+/// Measure clearance to the two-unit drill inside a ten-unit land. Distinguish a missing
+/// diameter from an unrelated layer.
 #[test]
 fn pcb_trace_via_drill_clearance_uses_exact_hole_keepout() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6280,6 +6317,7 @@ fn pcb_trace_via_drill_clearance_uses_exact_hole_keepout() {
     );
 }
 
+/// A drill cutting into the trace is a short even at zero requested clearance.
 #[test]
 fn pcb_trace_via_drill_clearance_reports_drill_cutting_copper() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6292,6 +6330,7 @@ fn pcb_trace_via_drill_clearance_reports_drill_cutting_copper() {
     );
 }
 
+/// Reject a descending layer span before a board layer count is supplied.
 #[test]
 fn pcb_via_rejects_reversed_layer_span() {
     let error = strict_new!(PcbViaStack; NetId(1), TraceLayer(3), TraceLayer(2), p(0, 0), r(1))
@@ -6299,6 +6338,8 @@ fn pcb_via_rejects_reversed_layer_span() {
     assert_eq!(error, "via start layer must not be above end layer");
 }
 
+/// Classify through, blind, buried and single-layer spans on a four-layer board. Reject
+/// zero layers and an out-of-range endpoint.
 #[test]
 fn pcb_via_classifies_layer_transitions_against_board_stackup() {
     let through =
@@ -6340,6 +6381,8 @@ fn pcb_via_classifies_layer_transitions_against_board_stackup() {
     );
 }
 
+/// Count shared layers inclusively. Distinguish a single common layer from adjacency and
+/// check relative order on separated spans in both directions.
 #[test]
 fn pcb_via_classifies_layer_span_relations_exactly() {
     let first =
@@ -6426,6 +6469,8 @@ fn via_layer_span_counts_all_representable_layer_ids() {
     assert!(full.classify_layer_transition(u16::MAX).is_err());
 }
 
+/// The radius difference between a ten-unit land and four-unit drill meets a minimum of
+/// three exactly and fails four.
 #[test]
 fn pcb_via_annular_ring_certifies_fabrication_requirement() {
     let via =
@@ -6441,6 +6486,8 @@ fn pcb_via_annular_ring_certifies_fabrication_requirement() {
     );
 }
 
+/// Missing drill data takes precedence even over a negative minimum. Constructing a via
+/// with a negative diameter fails separately.
 #[test]
 fn pcb_via_annular_ring_reports_missing_and_invalid_inputs() {
     let without_drill =
@@ -6466,6 +6513,8 @@ fn pcb_via_annular_ring_reports_missing_and_invalid_inputs() {
     assert_eq!(negative_drill, "via drill diameter must be nonnegative");
 }
 
+/// Only the plated hole gets a ring verdict. Preserve distinct reports for a missing
+/// drill, mechanical hole and unspecified plating.
 #[test]
 fn pcb_via_drill_policy_separates_plated_nonplated_and_missing_intent() {
     let missing =
@@ -6524,6 +6573,8 @@ fn pcb_via_drill_policy_separates_plated_nonplated_and_missing_intent() {
     assert_eq!(unspecified_report.annular_ring, None);
 }
 
+/// A plated four-layer through via meets the ring minimum and saturates the aspect ratio
+/// limit of six.
 #[test]
 fn pcb_via_fabrication_policy_accepts_certified_plated_through_via() {
     let via =
@@ -6548,6 +6599,8 @@ fn pcb_via_fabrication_policy_accepts_certified_plated_through_via() {
     assert_eq!(report.acceptance, ViaFabricationAcceptance::Accepted);
 }
 
+/// Isolate four independent rejection reasons under a through-only policy, covering a
+/// blind span, thin ring, excessive aspect ratio and nonplated intent.
 #[test]
 fn pcb_via_fabrication_policy_reports_transition_annular_aspect_and_intent_failures() {
     let blind =
@@ -6612,6 +6665,8 @@ fn pcb_via_fabrication_policy_reports_transition_annular_aspect_and_intent_failu
     );
 }
 
+/// Missing drill evidence leaves acceptance unknown. Reject a span outside the stack and
+/// invalid layer count, thickness, aspect limit and ring minimum.
 #[test]
 fn pcb_via_fabrication_policy_reports_unknown_and_invalid_inputs() {
     let missing =
@@ -6669,6 +6724,8 @@ fn pcb_via_fabrication_policy_reports_unknown_and_invalid_inputs() {
     );
 }
 
+/// The lower pad edge lies five units above the centerline. After accounting for trace
+/// width the largest admissible gap is four.
 #[test]
 fn pcb_trace_rect_pad_clearance_certifies_non_circular_pad_gap() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6681,6 +6738,8 @@ fn pcb_trace_rect_pad_clearance_certifies_non_circular_pad_gap() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A rectangular pad reaching the trace centerline violates the no-short rule even at
+/// zero clearance.
 #[test]
 fn pcb_trace_rect_pad_clearance_reports_overlap() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6690,6 +6749,8 @@ fn pcb_trace_rect_pad_clearance_reports_overlap() {
     assert_eq!(report.status, ClearanceStatus::NoShortViolation);
 }
 
+/// Compare the five-unit gap along the flat side with a three-unit gap at the rounded
+/// corner, where the nearest centerline point is a trace endpoint.
 #[test]
 fn pcb_trace_rounded_rect_pad_clearance_certifies_corner_radius_gap() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6703,8 +6764,19 @@ fn pcb_trace_rounded_rect_pad_clearance_certifies_corner_radius_gap() {
     let violation =
         check_trace_rounded_rect_pad_clearance(&trace, &pad, &r(6), PredicatePolicy::STRICT);
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
+
+    // The nearest point on the inner rectangle is (3, 7). The endpoint
+    // distance is five, leaving three after subtracting both unit radii.
+    let corner = self::trace(1, 0, p(-5, 3), p(0, 3), 2);
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let gap = |d| check_trace_rounded_rect_pad_clearance(&corner, &pad, &r(d), policy).status;
+        assert_eq!(gap(3), ClearanceStatus::CertifiedClear);
+        assert_eq!(gap(4), ClearanceStatus::ClearanceViolation);
+    }
 }
 
+/// Check copper overlap both under the flat edge and diagonally across the lower-left
+/// corner of the rounded pad.
 #[test]
 fn pcb_trace_rounded_rect_pad_clearance_reports_corner_overlap() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6714,8 +6786,18 @@ fn pcb_trace_rounded_rect_pad_clearance_reports_corner_overlap() {
     let report =
         check_trace_rounded_rect_pad_clearance(&trace, &pad, &r(0), PredicatePolicy::STRICT);
     assert_eq!(report.status, ClearanceStatus::NoShortViolation);
+
+    // The endpoint (2, 0) is √2 from the corner center (3, 1).
+    let corner = self::trace(1, 0, p(-5, 0), p(2, 0), 2);
+    assert_eq!(
+        check_trace_rounded_rect_pad_clearance(&corner, &pad, &r(0), PredicatePolicy::STRICT)
+            .status,
+        ClearanceStatus::NoShortViolation
+    );
 }
 
+/// With zero corner radius the rounded and sharp rectangles give the same status at
+/// their exact spacing threshold.
 #[test]
 fn pcb_rounded_rect_pad_zero_radius_matches_rect_pad_predicate() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6729,6 +6811,8 @@ fn pcb_rounded_rect_pad_zero_radius_matches_rect_pad_predicate() {
     assert_eq!(rounded_report.status, rect_report.status);
 }
 
+/// A four-unit square with radius-two corners gives the same clearance status as a disk
+/// of diameter four.
 #[test]
 fn pcb_rounded_square_with_half_radius_matches_circular_pad_predicate() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6743,6 +6827,7 @@ fn pcb_rounded_square_with_half_radius_matches_circular_pad_predicate() {
     assert_eq!(rounded_report.status, circular_report.status);
 }
 
+/// Reject both a negative corner radius and a radius exceeding half the shorter side.
 #[test]
 fn pcb_rounded_rect_pad_rejects_invalid_radius() {
     let negative =
@@ -6762,6 +6847,8 @@ fn pcb_rounded_rect_pad_rejects_invalid_radius() {
     );
 }
 
+/// Two parallel spines eight units apart leave six units after subtracting both radii.
+/// Check the threshold and a stricter rule.
 #[test]
 fn pcb_trace_obround_pad_clearance_certifies_general_spine_gap() {
     let trace = trace(1, 0, p(0, 8), p(10, 8), 2);
@@ -6780,6 +6867,8 @@ fn pcb_trace_obround_pad_clearance_certifies_general_spine_gap() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A vertical spine and a diagonal spine each cross the horizontal trace. Both must
+/// report a short.
 #[test]
 fn pcb_trace_obround_pad_clearance_reports_diagonal_spine_overlap() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -6793,8 +6882,19 @@ fn pcb_trace_obround_pad_clearance_reports_diagonal_spine_overlap() {
 
     let report = check_trace_obround_pad_clearance(&trace, &pad, &r(0), PredicatePolicy::STRICT);
     assert_eq!(report.status, ClearanceStatus::NoShortViolation);
+
+    let diagonal = strict_new!(PcbObroundPad;
+        NetId(2), TraceLayer(0), strict_segment!(p(0, -5), p(10, 5)), r(2)
+    )
+    .unwrap();
+    assert_eq!(
+        check_trace_obround_pad_clearance(&trace, &diagonal, &r(0), PredicatePolicy::STRICT).status,
+        ClearanceStatus::NoShortViolation
+    );
 }
 
+/// A point spine yields a circular footprint. Verify the degeneracy fact and compare
+/// clearance at the three-unit boundary.
 #[test]
 fn pcb_degenerate_obround_pad_matches_circular_pad_predicate() {
     let trace = trace(1, 0, p(0, 6), p(10, 6), 2);
@@ -6814,6 +6914,7 @@ fn pcb_degenerate_obround_pad_matches_circular_pad_predicate() {
     );
 }
 
+/// Even a valid spine cannot admit a negative sweep diameter.
 #[test]
 fn pcb_obround_pad_rejects_negative_diameter() {
     let error = strict_new!(PcbObroundPad;
@@ -6826,6 +6927,8 @@ fn pcb_obround_pad_rejects_negative_diameter() {
     assert_eq!(error, "obround pad diameter must be nonnegative");
 }
 
+/// Preserve a clockwise diamond. Distinguish insufficient vertices, collinearity and a
+/// concave turn.
 #[test]
 fn pcb_convex_pad_validates_strict_convexity() {
     let diamond = strict_new!(PcbConvexPad;
@@ -6855,6 +6958,8 @@ fn pcb_convex_pad_validates_strict_convexity() {
     assert_eq!(nonconvex, BoardContourError::NonConvex);
 }
 
+/// The top vertex of the diamond is five units from the trace axis. Its clearance after
+/// the sweep is four.
 #[test]
 fn pcb_trace_convex_pad_clearance_certifies_polygon_gap() {
     let trace = trace(1, 0, p(-2, 10), p(2, 10), 2);
@@ -6872,6 +6977,8 @@ fn pcb_trace_convex_pad_clearance_certifies_polygon_gap() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A trace through the diamond shorts across nets. The same crossing on the pad's own
+/// net is exempt.
 #[test]
 fn pcb_trace_convex_pad_clearance_reports_overlap_and_not_applicable() {
     let crossing_trace = trace(1, 0, p(-10, 0), p(10, 0), 2);
@@ -6891,6 +6998,8 @@ fn pcb_trace_convex_pad_clearance_reports_overlap_and_not_applicable() {
     assert_eq!(skipped.status, ClearanceStatus::NotApplicable);
 }
 
+/// Retain the six rational corners and counterclockwise winding of an L-shaped pad.
+/// Reject diagonal and self-crossing edges separately.
 #[test]
 fn pcb_orthogonal_pad_validates_nonconvex_simple_footprints() {
     let pad = strict_new!(PcbOrthogonalPad;
@@ -6929,6 +7038,8 @@ fn pcb_orthogonal_pad_validates_nonconvex_simple_footprints() {
     assert_eq!(bowtie, BoardContourError::SelfIntersecting);
 }
 
+/// Distinguish copper in the lower leg from free space in the notch, insufficient
+/// spacing to its wall and a same-net exemption.
 #[test]
 fn pcb_trace_orthogonal_pad_clearance_handles_nonconvex_notches_exactly() {
     let pad = strict_new!(PcbOrthogonalPad;
@@ -6970,6 +7081,7 @@ fn pcb_trace_orthogonal_pad_clearance_handles_nonconvex_notches_exactly() {
     );
 }
 
+/// Reject negative width before deriving the rectangular copper bounds.
 #[test]
 fn pcb_rect_pad_rejects_negative_extent() {
     let error = strict_new!(PcbRectPad; NetId(1), TraceLayer(0), p(0, 0), r(-1), r(1))
@@ -6977,6 +7089,8 @@ fn pcb_rect_pad_rejects_negative_extent() {
     assert_eq!(error, "rect pad width must be nonnegative");
 }
 
+/// A quarter turn swaps the effective dimensions of an eight-by-two pad while retaining
+/// the supplied rotation.
 #[test]
 fn pcb_cardinal_rect_pad_swaps_effective_extents_exactly() {
     let pad = strict_new!(PcbCardinalRectPad;
@@ -6995,6 +7109,9 @@ fn pcb_cardinal_rect_pad_swaps_effective_extents_exactly() {
     assert_eq!(pad.rotation(), CardinalRotation::Deg90);
 }
 
+/// Turning the long side toward the trace reduces the available gap from six to three,
+/// crossing the required four-unit threshold. Check a diagonal trace against the rotated
+/// corner too.
 #[test]
 fn pcb_trace_cardinal_rect_pad_clearance_uses_rotated_extents() {
     let trace = trace(1, 0, p(0, 0), p(10, 0), 2);
@@ -7037,8 +7154,23 @@ fn pcb_trace_cardinal_rect_pad_clearance_uses_rotated_extents() {
         .status,
         ClearanceStatus::ClearanceViolation
     );
+
+    // The closest rotated corner (3, 7) has squared distance eight
+    // from y = x. A width-two trace leaves between one and two units.
+    let diagonal = self::trace(1, 0, p(0, 0), p(10, 10), 2);
+    let turned = strict_new!(PcbCardinalRectPad;
+        NetId(2), TraceLayer(0), p(2, 9), r(4), r(2), CardinalRotation::Deg90
+    )
+    .unwrap();
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let gap =
+            |d| check_trace_cardinal_rect_pad_clearance(&diagonal, &turned, &r(d), policy).status;
+        assert_eq!(gap(1), ClearanceStatus::CertifiedClear);
+        assert_eq!(gap(2), ClearanceStatus::ClearanceViolation);
+    }
 }
 
+/// A negative height is invalid even with the identity rotation.
 #[test]
 fn pcb_cardinal_rect_pad_rejects_negative_extent() {
     let error = strict_new!(PcbCardinalRectPad;
@@ -7054,6 +7186,8 @@ fn pcb_cardinal_rect_pad_rejects_negative_extent() {
     assert_eq!(error, "cardinal rect pad height must be nonnegative");
 }
 
+/// The local x axis (3/5, 4/5) has unit squared length and determines a counterclockwise
+/// perpendicular local y axis.
 #[test]
 fn pcb_oriented_rect_pad_accepts_exact_pythagorean_axis() {
     let pad = PcbOrientedRectPad::new(
@@ -7072,6 +7206,8 @@ fn pcb_oriented_rect_pad_accepts_exact_pythagorean_axis() {
     assert_eq!(pad.facts().local_x_length_squared, r(1));
 }
 
+/// Reject an unnormalized diagonal direction separately from a negative width in an
+/// otherwise valid frame.
 #[test]
 fn pcb_oriented_rect_pad_rejects_non_unit_axis_and_negative_extent() {
     let non_unit = PcbOrientedRectPad::new(
@@ -7102,6 +7238,8 @@ fn pcb_oriented_rect_pad_rejects_non_unit_axis_and_negative_extent() {
     assert_eq!(negative, "oriented rect pad width must be nonnegative");
 }
 
+/// In the pad frame the trace lies at y = 7. Subtracting half the pad height and half
+/// the trace width leaves clearance four.
 #[test]
 fn pcb_trace_oriented_rect_pad_clearance_certifies_rotated_gap() {
     let pad = PcbOrientedRectPad::new(
@@ -7133,6 +7271,8 @@ fn pcb_trace_oriented_rect_pad_clearance_certifies_rotated_gap() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A centerline on the rotated pad edge produces copper overlap despite zero requested
+/// spacing.
 #[test]
 fn pcb_trace_oriented_rect_pad_clearance_reports_rotated_overlap() {
     let pad = PcbOrientedRectPad::new(
@@ -7160,6 +7300,8 @@ fn pcb_trace_oriented_rect_pad_clearance_reports_rotated_overlap() {
     assert_eq!(report.status, ClearanceStatus::NoShortViolation);
 }
 
+/// Retain rational opposite corners and distinguish reversed horizontal and vertical
+/// bounds.
 #[test]
 fn pcb_board_outline_rejects_reversed_bounds() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7177,6 +7319,8 @@ fn pcb_board_outline_rejects_reversed_bounds() {
     );
 }
 
+/// The slanted board has four rational vertices and counterclockwise orientation. Reject
+/// short, flat and concave contours.
 #[test]
 fn pcb_convex_board_outline_validates_orientation_and_convexity() {
     let board =
@@ -7203,6 +7347,8 @@ fn pcb_convex_board_outline_validates_orientation_and_convexity() {
     );
 }
 
+/// Retain an eight-vertex notched board with rational coordinates. Reject a diagonal and
+/// a crossing with distinct contour errors.
 #[test]
 fn pcb_orthogonal_board_outline_validates_nonconvex_simple_contours() {
     let board = strict_new!(PcbOrthogonalBoardOutline; vec![
@@ -7242,6 +7388,8 @@ fn pcb_orthogonal_board_outline_validates_nonconvex_simple_contours() {
     );
 }
 
+/// A central trace fits the slanted board. Reject insufficient bottom clearance and a
+/// zero-width segment extending past the sloping boundary.
 #[test]
 fn pcb_trace_convex_board_clearance_certifies_slanted_edge_gap() {
     let board =
@@ -7267,6 +7415,8 @@ fn pcb_trace_convex_board_clearance_certifies_slanted_edge_gap() {
     );
 }
 
+/// Check clearance below a notch. Reject a nearby wide trace, a crossing with both ends
+/// inside and a segment entirely in the cutout.
 #[test]
 fn pcb_trace_orthogonal_board_clearance_handles_nonconvex_notches_exactly() {
     let board = strict_new!(PcbOrthogonalBoardOutline; vec![
@@ -7317,6 +7467,8 @@ fn pcb_trace_orthogonal_board_clearance_handles_nonconvex_notches_exactly() {
     );
 }
 
+/// Retain signed axis gaps of three, one and minus one while distinguishing sufficient
+/// space, copper at the edge and a centerline outside.
 #[test]
 fn pcb_trace_board_clearance_certifies_inside_gap_and_edge_violation() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7338,6 +7490,7 @@ fn pcb_trace_board_clearance_certifies_inside_gap_and_edge_violation() {
     assert_eq!(outside_report.axis_gap, Some(r(-1)));
 }
 
+/// Reject a negative board radius before testing trace or pad containment.
 #[test]
 fn pcb_circular_board_outline_rejects_negative_radius() {
     let error = strict_new!(PcbCircularBoardOutline; p(0, 0), r(-1))
@@ -7345,6 +7498,8 @@ fn pcb_circular_board_outline_rejects_negative_radius() {
     assert_eq!(error, "circular board radius must be nonnegative");
 }
 
+/// Both diagonal endpoints lie at radius five. A width-two trace inside radius ten
+/// leaves exactly four units of clearance.
 #[test]
 fn pcb_trace_circular_board_clearance_certifies_diagonal_endpoint_radius() {
     let board = strict_new!(PcbCircularBoardOutline; p(0, 0), r(10)).unwrap();
@@ -7359,6 +7514,8 @@ fn pcb_trace_circular_board_clearance_certifies_diagonal_endpoint_radius() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A point trace of radius four exceeds a radius-three board. Squaring the negative
+/// allowance must never admit it.
 #[test]
 fn pcb_trace_circular_board_clearance_rejects_impossible_allowance_before_squaring() {
     let board = strict_new!(PcbCircularBoardOutline; p(0, 0), r(3)).unwrap();
@@ -7369,6 +7526,8 @@ fn pcb_trace_circular_board_clearance_rejects_impossible_allowance_before_squari
     assert_eq!(report.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A pad centered five units from the disk center leaves clearance three after
+/// subtracting its radius. The predicate omits a numeric gap.
 #[test]
 fn pcb_circular_pad_circular_board_clearance_uses_exact_center_radius_sum() {
     let board = strict_new!(PcbCircularBoardOutline; p(0, 0), r(10)).unwrap();
@@ -7384,6 +7543,8 @@ fn pcb_circular_pad_circular_board_clearance_uses_exact_center_radius_sum() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// Reject a negative diameter. A positive capsule retains both spine endpoints, its
+/// diameter and rational nondegeneracy facts.
 #[test]
 fn pcb_obround_board_outline_rejects_negative_diameter_and_retains_facts() {
     let spine = strict_segment!(p(0, 0), p(20, 0));
@@ -7399,6 +7560,8 @@ fn pcb_obround_board_outline_rejects_negative_diameter_and_retains_facts() {
     assert_eq!(board.facts().degenerate_spine, Some(false));
 }
 
+/// Erode the capsule by the required gap and trace radius. Check equality along the side
+/// and at both caps, then exceed the side allowance.
 #[test]
 fn pcb_trace_obround_board_clearance_uses_exact_capsule_erosion() {
     let board =
@@ -7421,6 +7584,8 @@ fn pcb_trace_obround_board_clearance_uses_exact_capsule_erosion() {
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A point trace wider than the capsule fails even on the spine. The available radius is
+/// negative before squaring.
 #[test]
 fn pcb_obround_board_rejects_impossible_allowance_before_squaring() {
     let board =
@@ -7432,6 +7597,8 @@ fn pcb_obround_board_rejects_impossible_allowance_before_squaring() {
     assert_eq!(report.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// A pad one unit in radius touches the capsule side four units from the spine. Only
+/// zero clearance passes and the gap remains absent.
 #[test]
 fn pcb_circular_pad_obround_board_clearance_uses_exact_center_to_spine_distance() {
     let board =
@@ -7448,6 +7615,8 @@ fn pcb_circular_pad_obround_board_clearance_uses_exact_center_to_spine_distance(
     assert_eq!(violation.status, ClearanceStatus::ClearanceViolation);
 }
 
+/// Collapsing a capsule spine to a point must agree with a disk at the exact pad
+/// clearance and one unit beyond it.
 #[test]
 fn degenerate_obround_board_matches_circular_board_for_exact_pad_clearance() {
     let obround =
@@ -7480,6 +7649,8 @@ fn degenerate_obround_board_matches_circular_board_for_exact_pad_clearance() {
     );
 }
 
+/// Compare the drill radius against the center's signed edge gap. A missing drill leaves
+/// the gap absent and sets the missing-data flag.
 #[test]
 fn pcb_via_drill_board_clearance_certifies_edge_gap_and_missing_drill() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7516,6 +7687,8 @@ fn pcb_via_drill_board_clearance_certifies_edge_gap_and_missing_drill() {
     );
 }
 
+/// An exterior drill center reports a negative gap and a violation while retaining
+/// evidence that the drill exists.
 #[test]
 fn pcb_via_drill_board_clearance_reports_outside_board() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7528,6 +7701,8 @@ fn pcb_via_drill_board_clearance_reports_outside_board() {
     assert!(!report.missing_drill);
 }
 
+/// Subtract the pad radius from the center gap to distinguish a three-unit fit, a
+/// one-unit shortfall against two and overhanging copper.
 #[test]
 fn pcb_circular_pad_board_clearance_certifies_edge_gap() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7551,6 +7726,8 @@ fn pcb_circular_pad_board_clearance_certifies_edge_gap() {
     assert_eq!(outside_report.copper_gap, Some(r(-1)));
 }
 
+/// Use both half-extents. The centered rectangle has gap four and the translated one has
+/// gap one.
 #[test]
 fn pcb_rect_pad_board_clearance_uses_copper_edges() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7567,6 +7744,8 @@ fn pcb_rect_pad_board_clearance_uses_copper_edges() {
     assert_eq!(violation.copper_gap, Some(r(1)));
 }
 
+/// Rounding the corners preserves the outer extrema. Check the four-unit and one-unit
+/// gaps on a rectangular board.
 #[test]
 fn pcb_rounded_rect_pad_board_clearance_uses_outer_copper_bounds() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7587,6 +7766,8 @@ fn pcb_rounded_rect_pad_board_clearance_uses_outer_copper_bounds() {
     assert_eq!(violation.copper_gap, Some(r(1)));
 }
 
+/// The end caps extend two units beyond the spine, leaving a two-unit minimum gap at the
+/// vertical edges.
 #[test]
 fn pcb_obround_pad_board_clearance_uses_spine_extrema_plus_radius() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7607,6 +7788,8 @@ fn pcb_obround_pad_board_clearance_uses_spine_extrema_plus_radius() {
     assert_eq!(violation.copper_gap, Some(r(2)));
 }
 
+/// All four extreme vertices of a centered diamond lie five units from their nearest
+/// board edges.
 #[test]
 fn pcb_convex_pad_board_clearance_uses_vertex_extrema() {
     let board = strict_new!(PcbBoardOutline; p(-10, -10), p(10, 10)).unwrap();
@@ -7626,6 +7809,7 @@ fn pcb_convex_pad_board_clearance_uses_vertex_extrema() {
     assert_eq!(violation.copper_gap, Some(r(5)));
 }
 
+/// The lower and left extremes of the concave pad determine a one-unit gap to the board.
 #[test]
 fn pcb_orthogonal_pad_board_clearance_uses_vertex_extrema() {
     let board = strict_new!(PcbBoardOutline; p(-1, -1), p(10, 10)).unwrap();
@@ -7646,6 +7830,8 @@ fn pcb_orthogonal_pad_board_clearance_uses_vertex_extrema() {
     assert_eq!(violation.copper_gap, Some(r(1)));
 }
 
+/// The horizontal pad fits with two units to spare. A quarter turn puts its lower edge
+/// outside the board.
 #[test]
 fn pcb_cardinal_rect_pad_board_clearance_uses_rotated_extents() {
     let board = strict_new!(PcbBoardOutline; p(0, 0), p(20, 10)).unwrap();
@@ -7685,6 +7871,8 @@ fn pcb_cardinal_rect_pad_board_clearance_uses_rotated_extents() {
     );
 }
 
+/// The rotated height reaches 26/5 above the center. Check the exact remaining gap 24/5
+/// on both sides of the acceptance threshold.
 #[test]
 fn pcb_oriented_rect_pad_board_clearance_uses_rotated_corner_extrema() {
     let board = strict_new!(PcbBoardOutline; p(-10, -10), p(10, 10)).unwrap();
@@ -7710,6 +7898,8 @@ fn pcb_oriented_rect_pad_board_clearance_uses_rotated_corner_extrema() {
     assert_eq!(violation.copper_gap, Some(rq(24, 5)));
 }
 
+/// Reject a negative sweep width even on a valid unit segment and retain the
+/// constructor's diagnostic.
 #[test]
 fn swept_segment_rejects_negative_width() {
     let error = strict_new!(SweptLineSegment; strict_segment!(p(0, 0), p(1, 0)), r(-1))
@@ -7717,6 +7907,8 @@ fn swept_segment_rejects_negative_width() {
     assert_eq!(error, "swept path width must be nonnegative");
 }
 
+/// A distance of three moves the eastward segment to y = 3 on the left and y = −3 on the
+/// right, preserving endpoint order.
 #[test]
 fn axis_aligned_line_offset_preserves_exact_distance() {
     let segment = strict_segment!(p(0, 0), p(10, 0));
@@ -7735,6 +7927,8 @@ fn axis_aligned_line_offset_preserves_exact_distance() {
     assert_eq!(left.distance, r(3));
 }
 
+/// A left offset moves a westward segment south and a northward segment west. Check both
+/// translated endpoints.
 #[test]
 fn axis_aligned_line_offset_respects_reversed_and_vertical_direction() {
     let reversed = strict_segment!(p(10, 0), p(0, 0));
@@ -7753,6 +7947,8 @@ fn axis_aligned_line_offset_respects_reversed_and_vertical_direction() {
     assert_eq!(vertical_left.segment.end(), &p(-2, 10));
 }
 
+/// A diagonal falls outside the axial domain, a point has no direction for nonzero
+/// offset, and a negative distance fails validation.
 #[test]
 fn line_offset_rejects_invalid_candidates() {
     let diagonal = strict_segment!(p(0, 0), p(1, 1));
@@ -7781,6 +7977,8 @@ fn line_offset_rejects_invalid_candidates() {
     );
 }
 
+/// At the midpoint of two elevated lines check the signed, unnormalized normals and the
+/// exact left and right offset points.
 #[test]
 fn bezier_offset_samples_retain_exact_normal_facts() {
     let quadratic = QuadraticBezier::new(p(0, 0), p(5, 0), p(10, 0));
@@ -7817,6 +8015,8 @@ fn bezier_offset_samples_retain_exact_normal_facts() {
     );
 }
 
+/// A constant quadratic has no tangent for a positive offset. A regular quartic still
+/// rejects a negative distance.
 #[test]
 fn bezier_offset_samples_reject_invalid_inputs() {
     let degenerate = QuadraticBezier::new(p(1, 1), p(1, 1), p(1, 1));
@@ -7846,6 +8046,8 @@ fn bezier_offset_samples_reject_invalid_inputs() {
     );
 }
 
+/// A 20 by 12 pocket fits insets two and five. Verify both corner pairs and the
+/// geometric stop before the next step of three.
 #[test]
 fn rectangular_pocket_rings_returns_exact_insets() {
     let pocket = strict_new!(RectangularPocket; p(0, 0), p(20, 12)).unwrap();
@@ -7866,6 +8068,8 @@ fn rectangular_pocket_rings_returns_exact_insets() {
     assert!(pocket.exact_facts().all_exact_rational);
 }
 
+/// Separate reversed bounds and invalid tool, step and count inputs from a valid
+/// schedule truncated after two rings.
 #[test]
 fn rectangular_pocket_rings_rejects_invalid_inputs_and_respects_limit() {
     assert_eq!(
@@ -7891,6 +8095,8 @@ fn rectangular_pocket_rings_rejects_invalid_inputs_and_respects_limit() {
     assert_eq!(limited.stop, RectangularScheduleStop::LimitReached);
 }
 
+/// Trace all four directed sides of the first square and both legs of the
+/// horizontal-then-vertical link to the next minimum corner.
 #[test]
 fn rectangular_pocket_link_graph_emits_retained_ring_segments_and_doglegs() {
     let pocket = strict_new!(RectangularPocket; p(0, 0), p(10, 10)).unwrap();
@@ -7927,6 +8133,8 @@ fn rectangular_pocket_link_graph_emits_retained_ring_segments_and_doglegs() {
     assert_eq!(graph.links[1].segment.end(), &p(3, 3));
 }
 
+/// An oversized tool yields no rings. An exactly fitting tool yields a collapsed ring
+/// that the link builder rejects separately.
 #[test]
 fn rectangular_pocket_link_graph_rejects_empty_and_collapsed_rings() {
     assert_eq!(
@@ -7954,6 +8162,8 @@ fn rectangular_pocket_link_graph_rejects_empty_and_collapsed_rings() {
     );
 }
 
+/// The graph error must preserve the underlying ring scheduler's negative-radius
+/// diagnosis.
 #[test]
 fn rectangular_pocket_link_graph_reports_ring_input_errors() {
     assert_eq!(
@@ -7969,6 +8179,8 @@ fn rectangular_pocket_link_graph_reports_ring_input_errors() {
     );
 }
 
+/// A bead width of two places the first centerline one unit inward. Check horizontal
+/// pitches at 1, 3 and 5 and the first vertical span.
 #[test]
 fn rectangular_beads_returns_exact_centerlines() {
     let region = strict_new!(RectangularPocket; p(0, 0), p(10, 6)).unwrap();
@@ -8006,6 +8218,8 @@ fn rectangular_beads_returns_exact_centerlines() {
     assert_eq!(vertical.beads[0].segment.end(), &p(1, 6));
 }
 
+/// Zero width, spacing and count have distinct diagnostics. A positive count cap returns
+/// the retained prefix with its limit flag.
 #[test]
 fn rectangular_beads_rejects_invalid_inputs_and_respects_limit() {
     let region = strict_new!(RectangularPocket; p(0, 0), p(10, 10)).unwrap();
@@ -8058,6 +8272,8 @@ fn rectangular_beads_rejects_invalid_inputs_and_respects_limit() {
     assert_eq!(limited.stop, RectangularScheduleStop::LimitReached);
 }
 
+/// Alternate the direction of three horizontal deposition spans and connect them first
+/// on the right boundary and then on the left.
 #[test]
 fn rectangular_serpentine_infill_graph_links_exact_bead_endpoints() {
     let region = strict_new!(RectangularPocket; p(0, 0), p(10, 6)).unwrap();
@@ -8090,6 +8306,8 @@ fn rectangular_serpentine_infill_graph_links_exact_bead_endpoints() {
     assert_eq!(graph.links[1].connector.end(), &p(0, 5));
 }
 
+/// A bead wider than the available pitch extent leaves the infill builder without a path
+/// to link.
 #[test]
 fn rectangular_serpentine_infill_graph_rejects_empty_beads() {
     assert_eq!(
@@ -8106,6 +8324,8 @@ fn rectangular_serpentine_infill_graph_rejects_empty_beads() {
     );
 }
 
+/// Expand both corners by the specified margin. A near-edge footprint can cross the base
+/// even when the original overhang fits.
 #[test]
 fn rectangular_support_footprint_expands_and_classifies_exactly() {
     let overhang = strict_new!(RectangularPocket; p(4, 4), p(6, 6)).unwrap();
@@ -8136,6 +8356,7 @@ fn rectangular_support_footprint_expands_and_classifies_exactly() {
     assert_eq!(outside.status, SupportFootprintStatus::OutsideBase);
 }
 
+/// Reject a negative support margin before constructing a footprint.
 #[test]
 fn rectangular_support_footprint_rejects_negative_margin() {
     assert_eq!(
@@ -8150,6 +8371,8 @@ fn rectangular_support_footprint_rejects_negative_margin() {
     );
 }
 
+/// A positive overlap retains its rectangle and edge contact retains its segment. Only
+/// the separated pair has no intersection.
 #[test]
 fn rectangular_region_intersection_classifies_disjoint_touching_and_overlap() {
     let overlap = intersect_rectangular_regions(
@@ -8182,6 +8405,8 @@ fn rectangular_region_intersection_classifies_disjoint_touching_and_overlap() {
     assert!(disjoint.intersection.is_none());
 }
 
+/// Check all four remainder strips around an interior cut. Full coverage leaves none and
+/// edge-only contact preserves the entire subject.
 #[test]
 fn rectangular_region_difference_emits_positive_area_remainder_pieces() {
     let difference = subtract_rectangular_region(
@@ -8225,6 +8450,8 @@ fn rectangular_region_difference_emits_positive_area_remainder_pieces() {
     assert_eq!(touching.remainder[0].max(), &p(10, 10));
 }
 
+/// Three cuts remove 36, 4 and 20 square units from the stock. Check stage and total
+/// certificates, cut indices and positive remaining dimensions.
 #[test]
 fn rectangular_rest_material_graph_replays_multi_cut_area_exactly() {
     let stock = strict_new!(RectangularPocket; p(0, 0), p(10, 10)).unwrap();
@@ -8282,6 +8509,8 @@ fn rectangular_rest_material_graph_replays_multi_cut_area_exactly() {
     }
 }
 
+/// Reject an empty cutter list. Disjoint and touching cuts preserve all material. After
+/// full removal the next stage certifies an empty input.
 #[test]
 fn rectangular_rest_material_graph_handles_disjoint_touching_and_full_cover() {
     assert_eq!(
@@ -8334,6 +8563,7 @@ fn rectangular_rest_material_graph_handles_disjoint_touching_and_full_cover() {
     assert!(covered.stages[1].area_certification.all_satisfied());
 }
 
+/// Bind the first solver symbol to a 25-unit extension and replay 100 + 25 = 125.
 #[test]
 fn length_match_problem_certifies_exact_extension_candidate() {
     let model = length_match_problem(r(100), r(125), r(25));
@@ -8343,6 +8573,8 @@ fn length_match_problem_certifies_exact_extension_candidate() {
     assert_eq!(model.extra_length_symbol.0, 0);
 }
 
+/// A proposed extension of 20 falls five units short of the target. Require a certified
+/// violation.
 #[test]
 fn length_match_problem_reports_wrong_extension_as_violation() {
     let model = length_match_problem(r(100), r(125), r(20));
@@ -8351,6 +8583,8 @@ fn length_match_problem_reports_wrong_extension_as_violation() {
     assert!(report.has_certified_violation());
 }
 
+/// Sum the two axial legs before subtracting the other route's length. The signed skew
+/// is three and a target of four fails replay.
 #[test]
 fn differential_pair_skew_replays_exact_axis_lengths() {
     let first = vec![
@@ -8372,6 +8606,7 @@ fn differential_pair_skew_replays_exact_axis_lengths() {
     assert!(wrong.certification.has_certified_violation());
 }
 
+/// Distinguish a missing route from a diagonal segment outside the axial skew model.
 #[test]
 fn differential_pair_skew_rejects_empty_and_unsupported_routes() {
     let axis = vec![strict_segment!(p(0, 0), p(10, 0))];
@@ -8389,6 +8624,8 @@ fn differential_pair_skew_rejects_empty_and_unsupported_routes() {
     );
 }
 
+/// The two legs total 15. At feed five, time three satisfies the distance equation and
+/// time four violates it.
 #[test]
 fn constant_feed_time_replays_exact_axis_length() {
     let route = vec![
@@ -8406,6 +8643,8 @@ fn constant_feed_time_replays_exact_axis_length() {
     assert!(wrong.certification.has_certified_violation());
 }
 
+/// A semicircle of radius 10/π contributes ten units to a five-unit line. Check the time
+/// for their combined lengths independently of connectivity.
 #[test]
 fn mixed_path_constant_feed_replays_exact_arc_length() {
     let radius = (r(10) / Real::pi()).unwrap();
@@ -8429,6 +8668,8 @@ fn mixed_path_constant_feed_replays_exact_arc_length() {
     assert!(report.certification.all_satisfied());
 }
 
+/// The axial model distinguishes an empty route, negative and zero feed, negative time
+/// and unsupported diagonal geometry.
 #[test]
 fn constant_feed_time_rejects_invalid_inputs() {
     let route = vec![strict_segment!(p(0, 0), p(10, 0))];
@@ -8457,6 +8698,8 @@ fn constant_feed_time_rejects_invalid_inputs() {
     );
 }
 
+/// The mixed path model measures a (3, 4) displacement as five and certifies five time
+/// units at unit feed.
 #[test]
 fn mixed_path_feed_replay_accepts_exact_diagonal_line_elements() {
     let diagonal = vec![FeedPathElement::Line(strict_segment!(p(0, 0), p(3, 4),))];
@@ -8468,6 +8711,8 @@ fn mixed_path_feed_replay_accepts_exact_diagonal_line_elements() {
     assert!(report.certification.all_satisfied());
 }
 
+/// Check triangular timing for distance nine and trapezoidal timing for distance 100.
+/// Shortening the latter by one time unit violates replay.
 #[test]
 fn acceleration_limited_feed_time_replays_triangular_and_trapezoidal_profiles() {
     let triangular_route = vec![strict_segment!(p(0, 0), p(9, 0))];
@@ -8519,6 +8764,8 @@ fn acceleration_limited_feed_time_replays_triangular_and_trapezoidal_profiles() 
     assert!(wrong.certification.has_certified_violation());
 }
 
+/// Exact half turns add four and ten units respectively to the linear contributions.
+/// Check the triangular time and the jerk profile's two peaks.
 #[test]
 fn mixed_path_acceleration_and_jerk_feed_replay_accept_curves() {
     let radius = (r(4) / Real::pi()).unwrap();
@@ -8577,6 +8824,8 @@ fn mixed_path_acceleration_and_jerk_feed_replay_accept_curves() {
     assert!(jerk.certification.all_satisfied());
 }
 
+/// At distance 25 and acceleration four the peak just reaches ten. Check the boundary
+/// class and the separate input and geometry errors.
 #[test]
 fn acceleration_limited_feed_time_handles_boundary_and_rejects_invalid_inputs() {
     let route = vec![strict_segment!(p(0, 0), p(25, 0))];
@@ -8634,6 +8883,8 @@ fn acceleration_limited_feed_time_handles_boundary_and_rejects_invalid_inputs() 
     );
 }
 
+/// With unit jerk and four equal intervals of length two, peak feed is four and peak
+/// acceleration is two. Reject a shorter duration and tighter peak limits.
 #[test]
 fn symmetric_jerk_limited_feed_time_replays_cubic_s_curve_profile() {
     let route = vec![strict_segment!(p(0, 0), p(16, 0))];
@@ -8681,6 +8932,8 @@ fn symmetric_jerk_limited_feed_time_replays_cubic_s_curve_profile() {
     assert!(too_slow_for_limits.certification.has_certified_violation());
 }
 
+/// Check the axial jerk model's diagnostics for an empty route, nonpositive limits,
+/// negative duration and a diagonal span.
 #[test]
 fn symmetric_jerk_limited_feed_time_rejects_invalid_inputs() {
     let route = vec![strict_segment!(p(0, 0), p(32, 0))];
@@ -8796,6 +9049,8 @@ fn symmetric_jerk_limited_feed_time_rejects_invalid_inputs() {
     );
 }
 
+/// A radius-two turn at acceleration two permits speed two. Straight travel can reach
+/// the feed cap while reversal requires a stop.
 #[test]
 fn corner_lookahead_limits_certify_corners_g1_and_reversals() {
     let corner_spans = vec![
@@ -8885,6 +9140,8 @@ fn corner_lookahead_limits_certify_corners_g1_and_reversals() {
     );
 }
 
+/// Check empty input, feed and acceleration signs, the positive-radius requirement of
+/// the corner-only model and an endpoint mismatch.
 #[test]
 fn corner_lookahead_limits_reject_invalid_inputs_and_uncertified_joins() {
     let spans = vec![
@@ -8954,6 +9211,8 @@ fn corner_lookahead_limits_reject_invalid_inputs_and_uncertified_joins() {
     );
 }
 
+/// Two spans and two axes give independent ceilings of 10, 9 and 50/3. Check the
+/// limiting rows and replay a feed of 11 against the first axis.
 #[test]
 fn affine_axis_projection_selects_and_replays_distinct_exact_bottlenecks() {
     let projections = vec![
@@ -9018,6 +9277,8 @@ fn affine_axis_projection_selects_and_replays_distinct_exact_bottlenecks() {
     );
 }
 
+/// Reject absent and misshapen projections, negative absolute derivatives and a span
+/// with no active axis.
 #[test]
 fn affine_axis_projection_rejects_empty_mismatched_negative_and_stationary_inputs() {
     let axes = vec![
@@ -9071,6 +9332,8 @@ fn affine_axis_projection_rejects_empty_mismatched_negative_and_stationary_input
     );
 }
 
+/// Replay a stopped entry and exit with feed four at both right-angle corners. All three
+/// span transitions and both corner limits must certify.
 #[test]
 fn lookahead_feed_schedule_certifies_local_corner_and_span_speed_nodes() {
     let line0 = strict_segment!(p(0, 0), p(10, 0));
@@ -9115,6 +9378,8 @@ fn lookahead_feed_schedule_certifies_local_corner_and_span_speed_nodes() {
     assert_eq!(report.first_unsatisfied_span(), None);
 }
 
+/// From rest the first two reachable speeds are √2 and √202. Braking to rest over the
+/// last unit reduces the second to √2.
 #[test]
 fn lookahead_planner_propagates_exact_forward_and_reverse_reachability() {
     let line0 = strict_segment!(p(0, 0), p(1, 0));
@@ -9173,6 +9438,8 @@ fn lookahead_planner_propagates_exact_forward_and_reverse_reachability() {
     assert_eq!(planned.certification.first_unsatisfied_span(), None);
 }
 
+/// A straight join can pass at five despite zero radius. A reversal forces zero, and the
+/// caller can also require a stop at the straight join.
 #[test]
 fn lookahead_planner_distinguishes_g1_caller_stops_and_reversals() {
     let line0 = strict_segment!(p(0, 0), p(5, 0));
@@ -9235,6 +9502,8 @@ fn lookahead_planner_distinguishes_g1_caller_stops_and_reversals() {
     assert!(stopped.all_satisfied());
 }
 
+/// Reject an extra corner on a single span and a negative entry ceiling before
+/// constructing a speed proposal.
 #[test]
 fn lookahead_planner_rejects_invalid_policy_before_proposal() {
     let line = strict_segment!(p(0, 0), p(1, 0));
@@ -9279,6 +9548,8 @@ fn lookahead_planner_rejects_invalid_policy_before_proposal() {
     );
 }
 
+/// A permitted corner speed can exceed what the incoming unit span can reach. Check a
+/// separate violation of the radius constraint.
 #[test]
 fn lookahead_feed_schedule_reports_corner_and_transition_violations() {
     let line0 = strict_segment!(p(0, 0), p(1, 0));
@@ -9336,6 +9607,7 @@ fn lookahead_feed_schedule_reports_corner_and_transition_violations() {
     );
 }
 
+/// The schedule permits zero radius at a right-angle corner only with zero feed there.
 #[test]
 fn lookahead_zero_radius_represents_an_unblended_exact_stop() {
     let line0 = strict_segment!(p(0, 0), p(1, 0));
@@ -9389,6 +9661,8 @@ fn lookahead_zero_radius_represents_an_unblended_exact_stop() {
     );
 }
 
+/// For a single line check missing geometry, surplus corner data, a negative entry and
+/// zero process limits before replay.
 #[test]
 fn lookahead_feed_schedule_rejects_shape_and_invalid_process_inputs() {
     let line = strict_segment!(p(0, 0), p(10, 0));
@@ -9475,6 +9749,8 @@ fn lookahead_feed_schedule_rejects_shape_and_invalid_process_inputs() {
     );
 }
 
+/// Unit acceleration from rest for ten time units covers 50 and reaches feed ten. Retain
+/// the original proposal in the successful report.
 #[test]
 fn jerk_ramp_feed_schedule_certifies_constant_acceleration_span() {
     let line = strict_segment!(p(0, 0), p(50, 0));
@@ -9503,6 +9779,8 @@ fn jerk_ramp_feed_schedule_certifies_constant_acceleration_span() {
     assert_eq!(report.first_unsatisfied_span(), None);
 }
 
+/// Vary distance, terminal speed and jerk independently. The final ramp changes
+/// acceleration by four in three time units against a unit jerk cap.
 #[test]
 fn jerk_ramp_feed_schedule_reports_distance_velocity_and_jerk_violations() {
     let route = vec![FeedPathElement::Line(strict_segment!(p(0, 0), p(51, 0),))];
@@ -9572,6 +9850,8 @@ fn jerk_ramp_feed_schedule_reports_distance_velocity_and_jerk_violations() {
     assert!(jerk_report.spans[0].certification.has_certified_violation());
 }
 
+/// Reject an empty route, a missing ramp, negative feed, zero duration and zero feed or
+/// jerk ceilings before replaying the proposal.
 #[test]
 fn jerk_ramp_feed_schedule_rejects_shape_and_invalid_inputs() {
     let line = strict_segment!(p(0, 0), p(10, 0));
@@ -9651,6 +9931,8 @@ fn jerk_ramp_feed_schedule_rejects_shape_and_invalid_inputs() {
     );
 }
 
+/// Two ramps cover 100/3 and 500/3 units, meeting at feed ten and acceleration two.
+/// Check the total and the internal continuity row.
 #[test]
 fn multi_phase_jerk_ramp_schedule_certifies_length_sum_and_continuity() {
     let route = vec![FeedPathElement::Line(strict_segment!(p(0, 0), p(200, 0),))];
@@ -9695,6 +9977,8 @@ fn multi_phase_jerk_ramp_schedule_certifies_length_sum_and_continuity() {
     assert_eq!(report.elements[0].first_unsatisfied_phase(), None);
 }
 
+/// Locate a wrong total length, a one-unit feed jump and an inconsistent second ramp in
+/// their respective reports.
 #[test]
 fn multi_phase_jerk_ramp_schedule_reports_sum_continuity_and_phase_violations() {
     let base = vec![
@@ -9791,6 +10075,7 @@ fn multi_phase_jerk_ramp_schedule_reports_sum_continuity_and_phase_violations() 
     assert_eq!(phase_report.elements[0].first_unsatisfied_phase(), Some(1));
 }
 
+/// Distinguish an empty route and an empty phase list from a phase of zero path length.
 #[test]
 fn multi_phase_jerk_ramp_schedule_rejects_shape_and_invalid_phase_inputs() {
     let route = vec![FeedPathElement::Line(strict_segment!(p(0, 0), p(1, 0),))];
@@ -9846,6 +10131,8 @@ fn multi_phase_jerk_ramp_schedule_rejects_shape_and_invalid_phase_inputs() {
     );
 }
 
+/// Changing feed from two to four over twelve units requires two equal-time phases.
+/// Reversing the speed change swaps their distances and negates the peak acceleration.
 #[test]
 fn monotonic_jerk_planner_certifies_acceleration_and_deceleration() {
     let element = FeedPathElement::Line(strict_segment!(p(0, 0), p(12, 0)));
@@ -9889,6 +10176,8 @@ fn monotonic_jerk_planner_certifies_acceleration_and_deceleration() {
     assert!(decelerating.all_satisfied());
 }
 
+/// Equal positive boundary feeds divide the ten-unit span into two constant-speed phases
+/// lasting 5/2 each.
 #[test]
 fn monotonic_jerk_planner_keeps_equal_positive_feed_constant() {
     let element = FeedPathElement::Line(strict_segment!(p(0, 0), p(10, 0)));
@@ -9915,6 +10204,8 @@ fn monotonic_jerk_planner_keeps_equal_positive_feed_constant() {
     assert!(planned.all_satisfied());
 }
 
+/// A point span, two zero boundary feeds, an uncertifiable rapid transition and a
+/// negative initial feed have separate outcomes.
 #[test]
 fn monotonic_jerk_planner_rejects_stationary_or_uncertified_transitions() {
     let element = FeedPathElement::Line(strict_segment!(p(0, 0), p(1, 0)));
@@ -9973,6 +10264,8 @@ fn monotonic_jerk_planner_rejects_stationary_or_uncertified_transitions() {
     );
 }
 
+/// Three halvings lower the one positive G1 node from eight to one, allowing both
+/// adjacent unit spans to certify under unit jerk.
 #[test]
 fn jerk_feasible_lookahead_refines_one_g1_component_exactly() {
     let first = strict_segment!(p(0, 0), p(1, 0));
@@ -10015,6 +10308,8 @@ fn jerk_feasible_lookahead_refines_one_g1_component_exactly() {
     assert!(planned.all_satisfied());
 }
 
+/// An unblended corner remains stopped. Neither span has a positive boundary, so the
+/// plan supplies no monotonic transitions and leaves rest-to-rest travel open.
 #[test]
 fn jerk_feasible_lookahead_preserves_exact_corner_stops() {
     let first = strict_segment!(p(0, 0), p(1, 0));
@@ -10053,6 +10348,8 @@ fn jerk_feasible_lookahead_preserves_exact_corner_stops() {
     assert!(planned.all_satisfied());
 }
 
+/// Equal positive limits of eight on a unit span need no refinement. Require a retained
+/// transition even with a zero halving budget.
 #[test]
 fn jerk_feasible_lookahead_keeps_constant_positive_feed_without_refinement() {
     let line = strict_segment!(p(0, 0), p(1, 0));
@@ -10087,6 +10384,8 @@ fn jerk_feasible_lookahead_keeps_constant_positive_feed_without_refinement() {
     assert!(planned.all_satisfied());
 }
 
+/// A stopped corner separates two straight joins. Their respective feeds of eight and
+/// four reach one after three and two independent halvings.
 #[test]
 fn jerk_feasible_lookahead_refines_stop_separated_components_independently() {
     let first = strict_segment!(p(0, 0), p(1, 0));
@@ -10136,6 +10435,8 @@ fn jerk_feasible_lookahead_refines_stop_separated_components_independently() {
     assert!(planned.all_satisfied());
 }
 
+/// Two halvings cannot certify the unit spans around a node initially at eight. Return
+/// the refinement budget error without publishing a plan.
 #[test]
 fn jerk_feasible_lookahead_fails_closed_at_refinement_bound() {
     let first = strict_segment!(p(0, 0), p(1, 0));
@@ -10171,6 +10472,8 @@ fn jerk_feasible_lookahead_fails_closed_at_refinement_bound() {
     );
 }
 
+/// Two three-unit legs add six to the ten-unit baseline. Check each endpoint and certify
+/// the resulting length of 16.
 #[test]
 fn single_detour_meander_adds_exact_length_and_certifies_target() {
     let source = strict_segment!(p(0, 0), p(10, 0));
@@ -10197,6 +10500,8 @@ fn single_detour_meander_adds_exact_length_and_certifies_target() {
     );
 }
 
+/// A zero extension retains the original segment. Distinguish a negative request from an
+/// unsupported diagonal base.
 #[test]
 fn single_detour_meander_handles_zero_and_rejects_invalid_inputs() {
     let source = strict_segment!(p(0, 0), p(10, 0));
@@ -10221,6 +10526,8 @@ fn single_detour_meander_handles_zero_and_rejects_invalid_inputs() {
     );
 }
 
+/// Divide twelve units into three equal windows and add two units on each outward and
+/// return leg. Verify the 24-unit path length.
 #[test]
 fn multi_detour_meander_splits_source_and_certifies_exact_length() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10249,6 +10556,8 @@ fn multi_detour_meander_splits_source_and_certifies_exact_length() {
     );
 }
 
+/// On a descending segment left means increasing x. Check both detours and distinguish
+/// zero bumps from negative extension.
 #[test]
 fn multi_detour_meander_handles_vertical_reversed_and_rejects_bad_bumps() {
     let vertical = strict_segment!(p(0, 10), p(0, 0));
@@ -10295,6 +10604,8 @@ fn multi_detour_meander_handles_vertical_reversed_and_rejects_bad_bumps() {
     );
 }
 
+/// Successive horizontal runs at heights 2, −2 and 2 must preserve the requested
+/// twelve-unit extension.
 #[test]
 fn alternating_detour_meander_flips_sides_and_certifies_length() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10323,6 +10634,8 @@ fn alternating_detour_meander_flips_sides_and_certifies_length() {
     );
 }
 
+/// Keep the ordered amplitudes 1, 3 and 2 across three windows. Each contributes twice
+/// its value to the total length.
 #[test]
 fn nonuniform_detour_meander_retains_amplitudes_and_certifies_length() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10355,6 +10668,8 @@ fn nonuniform_detour_meander_retains_amplitudes_and_certifies_length() {
     );
 }
 
+/// Reject absent or negative amplitudes. Two zero amplitudes retain a single original
+/// segment with no added length.
 #[test]
 fn nonuniform_detour_meander_rejects_empty_and_negative_amplitudes() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10385,6 +10700,8 @@ fn nonuniform_detour_meander_rejects_empty_and_negative_amplitudes() {
     assert_eq!(zero.extra_length, Real::zero());
 }
 
+/// A rectangle blocks the first upper detour. Keep the obstacle and chosen sides, then
+/// replay the full length after switching that window.
 #[test]
 fn obstacle_aware_detour_meander_selects_clear_side_and_certifies_length() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10428,6 +10745,8 @@ fn obstacle_aware_detour_meander_selects_clear_side_and_certifies_length() {
     );
 }
 
+/// Check the exact first window and both blockage flags. Only that window must abandon
+/// the preferred left side.
 #[test]
 fn meander_placement_slots_report_exact_side_blockage() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10460,6 +10779,8 @@ fn meander_placement_slots_report_exact_side_blockage() {
     assert_eq!(report.slots[2].selected_side, Some(OffsetSide::Left));
 }
 
+/// A unit disk at (2, 2) blocks the first upper run. Retain the disk and choose right,
+/// left, left in window order.
 #[test]
 fn meander_keepout_slots_block_against_exact_circular_obstacles() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10488,6 +10809,8 @@ fn meander_keepout_slots_block_against_exact_circular_obstacles() {
     assert_eq!(report.slots[2].selected_side, Some(OffsetSide::Left));
 }
 
+/// A concave orthogonal keepout covers part of the first two preferred runs. Both must
+/// switch while the third remains left.
 #[test]
 fn meander_keepout_slots_block_against_exact_orthogonal_polygons() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10515,6 +10838,8 @@ fn meander_keepout_slots_block_against_exact_orthogonal_polygons() {
     assert_eq!(report.slots[2].selected_side, Some(OffsetSide::Left));
 }
 
+/// Route the first window below a circular keepout and retain the other preferred sides.
+/// The candidate still certifies at length 24.
 #[test]
 fn keepout_aware_detour_meander_routes_around_round_keepouts() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10557,6 +10882,8 @@ fn keepout_aware_detour_meander_routes_around_round_keepouts() {
     );
 }
 
+/// Two separated windows keep their own widths and amplitudes. Only the higher detour
+/// meets the rectangular obstacle.
 #[test]
 fn meander_candidate_slots_accept_arbitrary_windows_and_amplitudes() {
     let first = MeanderPlacementCandidate {
@@ -10591,6 +10918,8 @@ fn meander_candidate_slots_accept_arbitrary_windows_and_amplitudes() {
     assert_eq!(report.slots[1].selected_side, Some(OffsetSide::Right));
 }
 
+/// Keep both the distant rectangle and the disk. The disk blocks the second preferred
+/// run at height three.
 #[test]
 fn meander_candidate_slots_accept_mixed_keepout_shapes() {
     let first = MeanderPlacementCandidate {
@@ -10627,6 +10956,8 @@ fn meander_candidate_slots_accept_mixed_keepout_shapes() {
     assert_eq!(report.slots[1].selected_side, Some(OffsetSide::Right));
 }
 
+/// Check separate diagnoses for a diagonal base, a negative amplitude and an empty
+/// candidate list.
 #[test]
 fn meander_candidate_slots_reject_invalid_candidate_geometry() {
     let diagonal = MeanderPlacementCandidate {
@@ -10670,6 +11001,8 @@ fn meander_candidate_slots_reject_invalid_candidate_geometry() {
     );
 }
 
+/// Obstacles on both sides leave one reportable window with both flags set and no
+/// selected side.
 #[test]
 fn meander_placement_slots_report_conflicted_windows_without_committing_route() {
     let source = strict_segment!(p(0, 0), p(4, 0));
@@ -10697,6 +11030,8 @@ fn meander_placement_slots_report_conflicted_windows_without_committing_route() 
     assert_eq!(report.slots[0].selected_side, None);
 }
 
+/// Distinguish a blocked route from malformed box bounds, a negative radius, a diagonal
+/// polygon edge and a self-crossing orthogonal polygon.
 #[test]
 fn obstacle_aware_detour_meander_rejects_blocked_or_invalid_keepouts() {
     let source = strict_segment!(p(0, 0), p(12, 0));
@@ -10797,6 +11132,8 @@ fn obstacle_aware_detour_meander_rejects_blocked_or_invalid_keepouts() {
     );
 }
 
+/// Convert tenths to a trace of width 3/5 at y = 1. Export must recover the exact record
+/// with its original net and layer.
 #[test]
 fn specctra_grid_trace_import_preserves_exact_source_grid() {
     let record = specctra_grid_trace_record(SpecctraGridTraceRecord {
@@ -10824,6 +11161,8 @@ fn specctra_grid_trace_import_preserves_exact_source_grid() {
     );
 }
 
+/// A zero grid denominator prevents conversion. A negative width fails the trace import
+/// path with its own diagnostic.
 #[test]
 fn specctra_route_import_rejects_invalid_grid_and_negative_width() {
     let invalid_grid = specctra_grid_trace_record(SpecctraGridTraceRecord {
@@ -10854,6 +11193,8 @@ fn specctra_route_import_rejects_invalid_grid_and_negative_width() {
     assert_eq!(negative_width, SpecctraImportError::NegativeWidth);
 }
 
+/// Import a nonplated via on layers one through four from tenths. Verify the signed
+/// center coordinates, both diameters and drill intent.
 #[test]
 fn specctra_grid_via_import_preserves_exact_source_grid() {
     let record = specctra_grid_via_record(SpecctraGridViaRecord {
@@ -10889,6 +11230,8 @@ fn specctra_grid_via_import_preserves_exact_source_grid() {
     assert_eq!(via.drill_intent(), ViaDrillIntent::NonPlated);
 }
 
+/// Check independent import failures for descending layer order and a negative drill
+/// diameter.
 #[test]
 fn specctra_grid_via_import_rejects_invalid_geometry() {
     let reversed = specctra_grid_via_record(SpecctraGridViaRecord {
@@ -10922,6 +11265,8 @@ fn specctra_grid_via_import_rejects_invalid_geometry() {
     assert_eq!(negative_drill, SpecctraImportError::NegativeDiameter);
 }
 
+/// Round-trip two wires with different denominators and signed coordinates, then check
+/// that import preserves trace order and identifiers.
 #[test]
 fn specctra_grid_route_text_round_trips_canonical_records() {
     let records = vec![
@@ -10957,6 +11302,8 @@ fn specctra_grid_route_text_round_trips_canonical_records() {
     assert_eq!(route.traces()[1].layer(), TraceLayer(4));
 }
 
+/// A plated via at the wire endpoint keeps its layer span and intent when parsed and
+/// imported beside the trace.
 #[test]
 fn specctra_grid_route_text_round_trips_vias_and_wires() {
     let wire = SpecctraGridTraceRecord {
@@ -11001,6 +11348,8 @@ fn specctra_grid_route_text_round_trips_vias_and_wires() {
     assert_eq!(route.vias()[0].drill_intent(), ViaDrillIntent::Plated);
 }
 
+/// An east-to-north quarter turn on a half-unit grid must import as an arc of radius
+/// five and width two with no straight trace.
 #[test]
 fn specctra_grid_arc_wire_round_trips_and_retains_exact_arc() {
     let arc = SpecctraGridArcWireRecord {
@@ -11041,6 +11390,8 @@ fn specctra_grid_arc_wire_round_trips_and_retains_exact_arc() {
     assert!(route.traces().is_empty());
 }
 
+/// Keep a wire and its following arc separate through serialization and import. Verify
+/// the center in model coordinates.
 #[test]
 fn specctra_grid_route_text_round_trips_mixed_arc_records() {
     let wire = SpecctraGridTraceRecord {
@@ -11086,6 +11437,8 @@ fn specctra_grid_route_text_round_trips_mixed_arc_records() {
     assert_eq!(route.arcs()[0].arc.center(), &p(5, 2));
 }
 
+/// Round-trip a scoped box, an unscoped disk and a concave orthogonal polygon. Check the
+/// exact geometry after grid conversion and the dedicated serializer.
 #[test]
 fn specctra_grid_route_text_round_trips_retained_keepouts() {
     let rect = SpecctraGridKeepoutRecord {
@@ -11177,6 +11530,8 @@ fn specctra_grid_route_text_round_trips_retained_keepouts() {
     );
 }
 
+/// Retain a net-and-layer rule and a global rule in order. Convert their width and
+/// clearance using each rule's own denominator.
 #[test]
 fn specctra_grid_route_text_round_trips_retained_route_rules() {
     let scoped = SpecctraGridRouteRuleRecord {
@@ -11221,6 +11576,8 @@ fn specctra_grid_route_text_round_trips_retained_route_rules() {
     );
 }
 
+/// The trace selects the joint net and layer rule while the arc on another layer uses
+/// the net rule. Check the chosen indices and effective limits.
 #[test]
 fn specctra_route_rule_audit_selects_scoped_width_rules_for_traces_and_arcs() {
     let trace = specctra_grid_trace_record(SpecctraGridTraceRecord {
@@ -11318,6 +11675,8 @@ fn specctra_route_rule_audit_selects_scoped_width_rules_for_traces_and_arcs() {
     assert_eq!(report.items[1].effective_width, Some(rq(7, 10)));
 }
 
+/// Distinguish a ruled trace below minimum width from an unruled trace and reject a
+/// negative rule value before issuing an audit.
 #[test]
 fn specctra_route_rule_audit_reports_width_violations_unruled_items_and_bad_inputs() {
     let trace = specctra_grid_trace_record(SpecctraGridTraceRecord {
@@ -11388,6 +11747,8 @@ fn specctra_route_rule_audit_reports_width_violations_unruled_items_and_bad_inpu
     );
 }
 
+/// Each of three trace pairs inherits clearance five. Only the pair with centerline gap
+/// ten clears it. Locate the first failing pair.
 #[test]
 fn specctra_trace_rule_clearance_audit_replays_pairwise_retained_clearances() {
     let traces = [
@@ -11491,6 +11852,8 @@ fn specctra_trace_rule_clearance_audit_replays_pairwise_retained_clearances() {
     );
 }
 
+/// A rule on another net leaves no applicable clearance report. A ruled same-net pair is
+/// exempt, and invalid trace width still fails validation.
 #[test]
 fn specctra_trace_rule_clearance_audit_reports_unruled_same_net_and_bad_inputs() {
     let first = specctra_grid_trace_record(SpecctraGridTraceRecord {
@@ -11585,6 +11948,8 @@ fn specctra_trace_rule_clearance_audit_reports_unruled_same_net_and_bad_inputs()
     );
 }
 
+/// Preserve net and layer names beside the integer wire record. Import must retain the
+/// numeric net even with an alias.
 #[test]
 fn specctra_grid_route_text_round_trips_net_aliases() {
     let alias = SpecctraNetAlias {
@@ -11623,6 +11988,8 @@ fn specctra_grid_route_text_round_trips_net_aliases() {
     assert_eq!(route.traces()[0].net(), NetId(7));
 }
 
+/// Read quoted aliases and a nonplated via under nested session metadata. Ignore
+/// comments and unrelated placement data and reparse the retained records.
 #[test]
 fn specctra_grid_route_text_parses_quoted_aliases_comments_and_envelopes() {
     let input = r#"
@@ -11666,6 +12033,8 @@ fn specctra_grid_route_text_parses_quoted_aliases_comments_and_envelopes() {
     assert_eq!(reparsed, parsed);
 }
 
+/// Lower four path vertices into three directed wires sharing net, layer, width and
+/// grid. Confirm a physical width of two after import.
 #[test]
 fn specctra_path_wire_lowers_to_exact_consecutive_segments() {
     let text = "(pcb \"board\" (library ignored) (routes \
@@ -11712,6 +12081,9 @@ fn specctra_path_wire_lowers_to_exact_consecutive_segments() {
     assert_eq!(route.traces()[0].swept().width(), &r(2));
 }
 
+/// Exercise malformed records, invalid grids, alias collisions, rejected geometry and
+/// negative rule values. Omitted drill intent remains unspecified and an unknown token
+/// fails.
 #[test]
 fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
     assert_eq!(
@@ -11902,6 +12274,8 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
+    /// Equal ordinates give a short. Separated parallel centerlines report their exact
+    /// integer gap even when copper widths bridge it.
     #[test]
     fn horizontal_parallel_gap_matches_integer_coordinate_difference(
         y0 in -100_i16..=100,
@@ -11920,6 +12294,8 @@ proptest! {
         }
     }
 
+    /// At zero requested spacing copper touches or overlaps exactly when twice the axis
+    /// gap does not exceed trace width plus pad diameter.
     #[test]
     fn trace_pad_clearance_handles_generated_axis_gaps(
         gap in 0_i16..=100,
@@ -11944,6 +12320,8 @@ proptest! {
         }
     }
 
+    /// Compare doubled gap with trace width plus drill diameter, keeping the larger via
+    /// land out of the hole test.
     #[test]
     fn trace_via_drill_clearance_handles_generated_axis_gaps(
         gap in 0_i16..=100,
@@ -11970,6 +12348,8 @@ proptest! {
         }
     }
 
+    /// For ordered spans inside a generated stack, count both endpoints and classify
+    /// transitions by which exterior layers they reach.
     #[test]
     fn via_layer_transition_generated_spans_stay_in_board_stackup(
         board_layers in 1_u16..=16,
@@ -12001,6 +12381,8 @@ proptest! {
         }
     }
 
+    /// Intersect two inclusive integer intervals. Use the count and distance between
+    /// endpoints to decide overlap, contact, adjacency and direction of separation.
     #[test]
     fn via_layer_span_relation_generated_overlap_count_matches_interval_math(
         a_start in 0_u16..=16,
@@ -12054,6 +12436,8 @@ proptest! {
         }
     }
 
+    /// A plated land must cover the drill diameter plus twice the minimum annular width.
+    /// Check the retained intent and diameter as well.
     #[test]
     fn via_drill_policy_generated_plated_ring_matches_annular_requirement(
         land in 0_i16..=64,
@@ -12081,6 +12465,8 @@ proptest! {
         prop_assert_eq!(report.annular_ring, Some(expected));
     }
 
+    /// For plated through vias require both the integer ring inequality and thickness at
+    /// most drill diameter times the allowed ratio. A zero drill cannot meet that ratio.
     #[test]
     fn via_fabrication_policy_generated_through_vias_match_exact_rules(
         land in 0_i16..=96,
@@ -12143,6 +12529,8 @@ proptest! {
         );
     }
 
+    /// Round-trip one integer wire on a positive grid, including zero width and
+    /// coincident endpoints, and check its imported geometry.
     #[test]
     fn specctra_grid_route_text_round_trips_generated_integer_records(
         net in 0_u32..=128,
@@ -12167,9 +12555,20 @@ proptest! {
 
         let text = serialize_specctra_grid_trace_records(&records);
         prop_assert_eq!(parse_specctra_grid_trace_records(&text).unwrap(), records);
-        prop_assert_eq!(import_specctra_text_route(&text, PredicatePolicy::STRICT).unwrap().traces().len(), 1);
+        let route = import_specctra_text_route(&text, PredicatePolicy::STRICT).unwrap();
+        prop_assert_eq!(route.traces().len(), 1);
+        let trace = &route.traces()[0];
+        let d = i64::try_from(grid_denominator).unwrap();
+        prop_assert_eq!(trace.net(), NetId(net));
+        prop_assert_eq!(trace.layer(), TraceLayer(layer));
+        prop_assert_eq!(trace.swept().width(), &rq(i64::from(width), d));
+        let line = trace.swept().centerline();
+        prop_assert_eq!(line.start(), &pq(i64::from(start_x), d, i64::from(start_y), d));
+        prop_assert_eq!(line.end(), &pq(i64::from(end_x), d, i64::from(end_y), d));
     }
 
+    /// An east-to-north turn keeps its integer record and imports as a single native arc
+    /// with grid-scaled radius, endpoints and width.
     #[test]
     fn specctra_grid_arc_wire_generated_quarter_turns_retain_exact_carrier(
         net in 0_u32..=64,
@@ -12203,8 +12602,18 @@ proptest! {
         prop_assert_eq!(route.arcs().len(), 1);
         prop_assert_eq!(&route.arcs()[0].arc, &exact.arc);
         prop_assert_eq!(&route.arcs()[0].width, &exact.width);
+        let d = i64::try_from(grid_denominator).unwrap();
+        let arc = &route.arcs()[0].arc;
+        prop_assert_eq!(arc.center(), &p(0, 0));
+        prop_assert_eq!(arc.radius(), &rq(radius, d));
+        prop_assert_eq!(arc.start(), &pq(radius, d, 0, 1));
+        prop_assert_eq!(arc.end(), &pq(0, 1, radius, d));
+        prop_assert_eq!(arc.direction(), ArcDirection::Ccw);
+        prop_assert_eq!(&route.arcs()[0].width, &rq(i64::from(width), d));
     }
 
+    /// Three integer path points yield exactly two wires. The middle vertex must be the
+    /// first end and the next start even if vertices repeat.
     #[test]
     fn specctra_path_wire_generated_points_lower_to_segment_count(
         net in 0_u32..=64,
@@ -12232,6 +12641,8 @@ proptest! {
         prop_assert_eq!(parsed.traces[1].start_y, i64::from(y1));
     }
 
+    /// Round-trip a plated via with an ordered layer span, including a single layer.
+    /// Import preserves its intent independently of fabrication checks.
     #[test]
     fn specctra_grid_via_text_round_trips_generated_integer_records(
         net in 0_u32..=32,
@@ -12263,11 +12674,19 @@ proptest! {
         prop_assert_eq!(parsed.vias, records);
         prop_assert!(parsed.traces.is_empty());
         prop_assert_eq!(route.vias().len(), 1);
+        let d = i64::try_from(grid_denominator).unwrap();
+        let via = &route.vias()[0];
+        prop_assert_eq!(via.net(), NetId(net));
+        prop_assert_eq!(via.center(), &pq(i64::from(x), d, i64::from(y), d));
+        prop_assert_eq!(via.land_diameter(), &rq(i64::from(land), d));
+        prop_assert_eq!(via.drill_diameter(), Some(&rq(i64::from(drill), d)));
         prop_assert_eq!(route.vias()[0].start_layer(), TraceLayer(start_layer));
         prop_assert_eq!(route.vias()[0].end_layer(), TraceLayer(end_layer));
         prop_assert_eq!(route.vias()[0].drill_intent(), ViaDrillIntent::Plated);
     }
 
+    /// An alias-only record maps a generated NET name back to its numeric identifier
+    /// without creating traces or vias.
     #[test]
     fn specctra_grid_net_aliases_round_trip_generated_atoms(
         net in 0_u32..=128,
@@ -12293,6 +12712,8 @@ proptest! {
         prop_assert!(parsed.vias.is_empty());
     }
 
+    /// A generated layer name must survive an alias-only round trip without introducing
+    /// net names, traces or vias.
     #[test]
     fn specctra_grid_layer_aliases_round_trip_generated_atoms(
         layer in 0_u16..=128,
@@ -12319,6 +12740,8 @@ proptest! {
         prop_assert!(parsed.vias.is_empty());
     }
 
+    /// A layer-specific rectangular keepout can have a zero extent. Check its integer
+    /// record and imported exact bounds.
     #[test]
     fn specctra_grid_keepouts_round_trip_generated_rectangles(
         min_x in -100_i16..=100,
@@ -12342,9 +12765,17 @@ proptest! {
         let exact = specctra_grid_keepout_record(record.clone(), PredicatePolicy::STRICT).unwrap();
 
         prop_assert_eq!(parsed.keepouts, vec![record]);
+        let d = i64::from(denominator);
+        let bounds = MeanderObstacle {
+            min: pq(i64::from(min_x), d, i64::from(min_y), d),
+            max: pq(i64::from(min_x + width), d, i64::from(min_y + height), d),
+        };
+        prop_assert_eq!(&exact.keepout, &MeanderKeepout::Rectangular(bounds));
         prop_assert_eq!(import_specctra_keepout_record(&exact), exact.keepout);
     }
 
+    /// Store a positive rectangle as four ordered polygon vertices. Retain their order
+    /// and grid-scaled positions through import.
     #[test]
     fn specctra_grid_polygon_keepouts_round_trip_generated_rectangles(
         min_x in -100_i16..=100,
@@ -12369,9 +12800,17 @@ proptest! {
         let exact = specctra_grid_keepout_record(record.clone(), PredicatePolicy::STRICT).unwrap();
 
         prop_assert_eq!(parsed.keepouts, vec![record]);
+        let d = i64::from(denominator);
+        let vertices = vec![
+            pq(min_x, d, min_y, d), pq(max_x, d, min_y, d),
+            pq(max_x, d, max_y, d), pq(min_x, d, max_y, d),
+        ];
+        prop_assert_eq!(&exact.keepout, &MeanderKeepout::OrthogonalPolygon { vertices });
         prop_assert_eq!(import_specctra_keepout_record(&exact), exact.keepout);
     }
 
+    /// Vary net and layer scope independently. Width and clearance must reduce to the
+    /// exact ratios of the retained grid integers.
     #[test]
     fn specctra_grid_route_rules_round_trip_generated_integer_records(
         net in proptest::option::of(0_u32..=128),
@@ -12399,6 +12838,8 @@ proptest! {
         prop_assert_eq!(exact.width, rq(i64::from(width), denominator_i64));
     }
 
+    /// On a common grid compare the net-and-layer audit with integer width ordering. A
+    /// trace exactly at the minimum passes.
     #[test]
     fn specctra_route_rule_audit_generated_widths_match_integer_order(
         trace_width in 0_i16..=64,
@@ -12447,6 +12888,8 @@ proptest! {
         );
     }
 
+    /// Use twice the centerline gap to distinguish copper contact, insufficient spacing
+    /// and clearance. Equality at a positive required clearance passes.
     #[test]
     fn specctra_trace_rule_clearance_audit_generated_parallel_gaps_match_integer_oracle(
         gap in 0_i16..=128,
@@ -12739,6 +13182,8 @@ proptest! {
         );
     }
 
+    /// An elevated horizontal line has speed twice the control spacing. Its left offset
+    /// at the midpoint increases y by exactly the requested distance.
     #[test]
     fn bezier_offset_generated_linear_quadratics_have_exact_unit_normal_witness(
         step in 1_i16..=50,
@@ -12761,6 +13206,8 @@ proptest! {
         prop_assert_eq!(sample.offset_point, Some(p(step, distance)));
     }
 
+    /// Count all multiples of the stepover through half the side length, including a
+    /// final point ring when division is exact. Verify both corners at every inset.
     #[test]
     fn rectangular_pocket_rings_generated_square_count_matches_exact_half_width(
         size in 2_i16..=100,
@@ -12780,7 +13227,9 @@ proptest! {
 
         prop_assert_eq!(report.rings.len(), expected);
         prop_assert_eq!(report.stop, RectangularScheduleStop::GeometryExhausted);
-        for ring in &report.rings {
+        for (index, ring) in report.rings.iter().enumerate() {
+            prop_assert_eq!(ring.index, index);
+            prop_assert_eq!(&ring.inset, &r(index as i64 * stepover));
             prop_assert_eq!(ring.min.x.clone(), ring.inset.clone());
             prop_assert_eq!(ring.min.y.clone(), ring.inset.clone());
             prop_assert_eq!(ring.max.x.clone(), r(size) - ring.inset.clone());
@@ -12788,6 +13237,8 @@ proptest! {
         }
     }
 
+    /// Reject a collapsed last ring. Otherwise each square closes in four sides and a
+    /// two-leg link joins successive minimum corners.
     #[test]
     fn rectangular_pocket_link_graph_generated_square_links_preserve_ring_chain(
         size in 8_i16..=100,
@@ -12804,18 +13255,21 @@ proptest! {
             max_rings,
             PredicatePolicy::STRICT,
         ).unwrap();
+        let count = (((size - 2) / (2 * stepover) + 1) as usize).min(max_rings);
+        prop_assert_eq!(report.rings.len(), count);
         let positive_rings = report.rings.iter().take_while(|ring| {
             ring.min.x != ring.max.x && ring.min.y != ring.max.y
         }).count();
 
         if positive_rings == 0 || positive_rings != report.rings.len() {
-            prop_assert!(rectangular_pocket_link_graph(
+            prop_assert_eq!(2 + 2 * stepover * (count as i64 - 1), size);
+            prop_assert_eq!(rectangular_pocket_link_graph(
                 pocket,
                 r(1),
                 r(stepover),
                 max_rings,
                 PredicatePolicy::STRICT,
-            ).is_err());
+            ).unwrap_err(), PocketLinkGraphError::DegenerateRing);
             return Ok(());
         }
 
@@ -12826,6 +13280,7 @@ proptest! {
             max_rings,
             PredicatePolicy::STRICT,
         ).unwrap();
+        prop_assert_eq!(&graph.rings, &report.rings);
         prop_assert_eq!(graph.ring_segments.len(), graph.rings.len() * 4);
         prop_assert_eq!(
             graph.links.len(),
@@ -12847,9 +13302,11 @@ proptest! {
         }
     }
 
+    /// Count width-two centerlines one unit from each boundary or farther. Check the
+    /// pitch and full horizontal span of each retained bead.
     #[test]
     fn rectangular_beads_generated_horizontal_count_matches_exact_pitch(
-        height in 2_i16..=100,
+        height in 0_i16..=100,
         spacing in 1_i16..=20,
     ) {
         let height = i64::from(height);
@@ -12871,7 +13328,9 @@ proptest! {
 
         prop_assert_eq!(report.beads.len(), expected);
         prop_assert_eq!(report.stop, RectangularScheduleStop::GeometryExhausted);
-        for bead in &report.beads {
+        for (index, bead) in report.beads.iter().enumerate() {
+            prop_assert_eq!(bead.index, index);
+            prop_assert_eq!(&bead.pitch_position, &r(1 + index as i64 * spacing));
             prop_assert_eq!(bead.segment.start().x.clone(), r(0));
             prop_assert_eq!(bead.segment.end().x.clone(), r(10));
             prop_assert_eq!(bead.segment.start().y.clone(), bead.pitch_position.clone());
@@ -12879,6 +13338,8 @@ proptest! {
         }
     }
 
+    /// The generated height always fits a first bead. Check that every connector joins
+    /// the indexed deposition endpoints in sequence.
     #[test]
     fn rectangular_serpentine_infill_graph_generated_links_are_endpoint_continuous(
         height in 2_i16..=100,
@@ -12895,7 +13356,7 @@ proptest! {
             128,
             PredicatePolicy::STRICT,
         ).unwrap();
-        prop_assume!(!report.beads.is_empty());
+        prop_assert_eq!(report.beads.len(), ((height - 2) / spacing + 1) as usize);
         let expected_links = report.beads.len().saturating_sub(1);
         let graph = rectangular_serpentine_infill_graph(
             region,
@@ -12922,6 +13383,8 @@ proptest! {
         }
     }
 
+    /// Apply the margin to each bound independently, including flat and point overhangs.
+    /// The generated base contains every expanded footprint.
     #[test]
     fn rectangular_support_footprint_generated_margin_is_exact(
         x0 in 0_i16..=40,
@@ -12952,6 +13415,9 @@ proptest! {
         prop_assert_eq!(report.status, SupportFootprintStatus::ContainedInBase);
     }
 
+    /// Subtract a positive inner rectangle with equal margins. Check the intersection,
+    /// each remaining strip and the exact area removed, including full coverage at zero
+    /// margin.
     #[test]
     fn rectangular_region_set_algebra_generated_inner_cut_removes_exact_area(
         x0 in 0_i16..=20,
@@ -12988,12 +13454,39 @@ proptest! {
             report.intersection.as_ref().unwrap().max(),
             &p(x0 + inset + width, y0 + inset + height)
         );
+        let x1 = x0 + inset;
+        let x2 = x1 + width;
+        let x3 = x2 + inset;
+        let y1 = y0 + inset;
+        let y2 = y1 + height;
+        let y3 = y2 + inset;
+        if inset == 0 {
+            prop_assert!(report.remainder.is_empty());
+        } else {
+            let strips = [
+                (p(x0, y0), p(x1, y3)),
+                (p(x2, y0), p(x3, y3)),
+                (p(x1, y0), p(x2, y1)),
+                (p(x1, y2), p(x2, y3)),
+            ];
+            prop_assert_eq!(report.remainder.len(), strips.len());
+            for (piece, (low, high)) in report.remainder.iter().zip(strips) {
+                prop_assert_eq!(piece.min(), &low);
+                prop_assert_eq!(piece.max(), &high);
+            }
+        }
+        let remaining = report.remainder.iter().fold(r(0), |sum, piece| {
+            sum + piece.width() * piece.height()
+        });
+        prop_assert_eq!(r((x3 - x0) * (y3 - y0)) - remaining, r(width * height));
         for piece in &report.remainder {
             prop_assert_ne!(&piece.min().x, &piece.max().x);
             prop_assert_ne!(&piece.min().y, &piece.max().y);
         }
     }
 
+    /// Cut off the right and upper strips in sequence. Verify the remaining lower-left
+    /// rectangle, both area totals and each stage certificate.
     #[test]
     fn rectangular_rest_material_generated_cross_cuts_conserve_exact_area(
         width in 2_i16..=80,
@@ -13018,6 +13511,9 @@ proptest! {
         let expected_remaining = r(vertical_x * horizontal_y);
         let expected_removed = r(width * height - vertical_x * horizontal_y);
 
+        prop_assert_eq!(graph.remaining.len(), 1);
+        prop_assert_eq!(graph.remaining[0].min(), &p(0, 0));
+        prop_assert_eq!(graph.remaining[0].max(), &p(vertical_x, horizontal_y));
         prop_assert!(graph.all_area_certified());
         prop_assert_eq!(graph.remaining_area(), expected_remaining);
         prop_assert_eq!(graph.removed_area(), expected_removed);
@@ -13033,6 +13529,8 @@ proptest! {
         }
     }
 
+    /// A horizontal left offset preserves length and endpoint abscissas. Traversal
+    /// direction selects the signed change in height.
     #[test]
     fn horizontal_offset_preserves_generated_integer_axis_length(
         x0 in -100_i16..=100,
@@ -13052,6 +13550,10 @@ proptest! {
             PredicatePolicy::STRICT,
         ).unwrap();
 
+        let dy = if x1 > x0 { distance } else { -distance };
+        let expected_y = r(i64::from(y + dy));
+        prop_assert_eq!(&offset.segment.start().y, &expected_y);
+        prop_assert_eq!(&offset.segment.end().y, &expected_y);
         prop_assert_eq!(
             offset.segment.axis_length(PredicatePolicy::STRICT),
             segment.axis_length(PredicatePolicy::STRICT)
@@ -13066,6 +13568,8 @@ proptest! {
         );
     }
 
+    /// A single rectangular detour must add the requested length, including odd
+    /// extensions requiring a half-integer amplitude. Replay the target independently.
     #[test]
     fn single_detour_meander_generated_length_is_baseline_plus_extra(
         length in 1_i16..=200,
@@ -13091,6 +13595,8 @@ proptest! {
         );
     }
 
+    /// Compare the signed skew of a two-leg route and a straight one with the integer
+    /// sum of the legs minus the second length.
     #[test]
     fn differential_pair_skew_generated_axis_routes_certify_exact_difference(
         first_horizontal in 1_i16..=200,
@@ -13123,6 +13629,8 @@ proptest! {
         prop_assert!(report.certification.all_satisfied());
     }
 
+    /// Build the route from a positive integer rate times a positive integer duration
+    /// and require exact replay of that product.
     #[test]
     fn constant_feed_time_generated_axis_routes_certify_exact_product(
         feed_rate in 1_i16..=20,
@@ -13141,6 +13649,8 @@ proptest! {
         prop_assert!(report.certification.all_satisfied());
     }
 
+    /// Use distance aT²/4 and a feed ceiling twice the peak to force a triangular
+    /// rest-to-rest profile.
     #[test]
     fn acceleration_limited_feed_time_generated_triangular_profiles_certify(
         accel_scale in 1_i16..=8,
@@ -13164,6 +13674,8 @@ proptest! {
         prop_assert!(report.certification.all_satisfied());
     }
 
+    /// At unit acceleration the two ramps contribute the square of the maximum feed to
+    /// distance. A positive cruise interval forces a trapezoid.
     #[test]
     fn acceleration_limited_feed_time_generated_trapezoidal_profiles_certify(
         max_feed in 1_i16..=20,
@@ -13187,6 +13699,8 @@ proptest! {
         prop_assert!(report.certification.all_satisfied());
     }
 
+    /// For four intervals of duration q and jerk magnitude j, verify length 2jq³, peak
+    /// feed jq² and peak acceleration jq.
     #[test]
     fn symmetric_jerk_limited_feed_time_generated_profiles_certify(
         jerk in 1_i16..=6,
@@ -13213,6 +13727,8 @@ proptest! {
         prop_assert!(report.certification.all_satisfied());
     }
 
+    /// Scale all three axis limits by one positive rational derivative. Planning must
+    /// recover the original path limits exactly.
     #[test]
     fn affine_axis_projection_generated_exact_bottleneck_replays(
         derivative_numerator in 1_i16..=12,
@@ -13246,6 +13762,8 @@ proptest! {
         prop_assert_eq!(&planned.maximum_path_jerk, &expected_jerk);
     }
 
+    /// For a right-angle turn compare the replay verdict with both integer inequalities
+    /// on feed and centripetal acceleration.
     #[test]
     fn corner_lookahead_generated_centripetal_bound_matches_integer_oracle(
         feed in 0_i16..=30,
@@ -13272,6 +13790,8 @@ proptest! {
         prop_assert_eq!(report.all_satisfied(), expected);
     }
 
+    /// For one span require both feed caps and a change in squared speed bounded in
+    /// magnitude by twice acceleration times length.
     #[test]
     fn lookahead_feed_schedule_generated_span_bound_matches_integer_oracle(
         length in 1_i16..=50,
@@ -13307,6 +13827,8 @@ proptest! {
         prop_assert_eq!(report.all_satisfied(), expected);
     }
 
+    /// Replay both caller ceilings after planning one span and check that each selected
+    /// boundary feed stays within its respective limit.
     #[test]
     fn lookahead_planner_generated_single_spans_replay_every_limit(
         length in 1_i16..=50,
@@ -13353,6 +13875,8 @@ proptest! {
         ));
     }
 
+    /// Generate even durations and constant positive acceleration. Integrate velocity to
+    /// set the length and certify the span at its exact peak limits.
     #[test]
     fn jerk_ramp_generated_constant_acceleration_spans_certify(
         start_feed in 0_i16..=20,
@@ -13385,6 +13909,8 @@ proptest! {
         prop_assert!(report.all_satisfied());
     }
 
+    /// Opposite jerk phases cover one sixth and five sixths of the path. Preserve the
+    /// exact shared feed even when it is a half-integer.
     #[test]
     fn multi_phase_jerk_ramp_generated_two_phase_profiles_certify(
         acceleration in 1_i16..=8,
@@ -13431,6 +13957,8 @@ proptest! {
         prop_assert!(report.all_satisfied());
     }
 
+    /// Allow up to 32 halvings on one span. Neither boundary may increase and a
+    /// monotonic transition exists exactly when at least one stays positive.
     #[test]
     fn jerk_feasible_lookahead_generated_single_spans_replay_exactly(
         length in 1_i16..=20,
@@ -13483,6 +14011,8 @@ proptest! {
         ));
     }
 
+    /// Choose length as the sum of boundary feeds times one phase duration. Recover two
+    /// such phases with zero outer accelerations whenever either feed is positive.
     #[test]
     fn monotonic_jerk_planner_generated_boundaries_replay_exactly(
         start_feed in 0_i16..=20,
@@ -13604,6 +14134,8 @@ proptest! {
         prop_assert!(report.all_satisfied());
     }
 
+    /// For up to eight bumps verify total length and its certificate. Positive extension
+    /// gives three segments per bump and zero leaves one segment.
     #[test]
     fn multi_detour_meander_generated_length_is_baseline_plus_extra(
         length in 1_i16..=200,
@@ -13636,6 +14168,8 @@ proptest! {
         }
     }
 
+    /// For either starting side, alternating detours preserve the requested extension
+    /// and use three legs per bump unless the extension vanishes.
     #[test]
     fn alternating_detour_meander_generated_length_is_baseline_plus_extra(
         length in 1_i16..=200,
@@ -13674,6 +14208,8 @@ proptest! {
         }
     }
 
+    /// Three independent nonnegative amplitudes contribute twice their sum. Check both
+    /// the measured candidate length and the solver verdict.
     #[test]
     fn nonuniform_detour_meander_generated_length_is_baseline_plus_amplitudes(
         length in 1_i16..=200,
@@ -13704,6 +14240,8 @@ proptest! {
         );
     }
 
+    /// With no obstacles each positive detour stays left. Require the final length and
+    /// replay to agree with the requested extension.
     #[test]
     fn obstacle_aware_detour_meander_generated_empty_obstacles_keeps_preferred_side(
         length in 3_i16..=200,
@@ -13737,6 +14275,8 @@ proptest! {
         );
     }
 
+    /// Check slot indices and amplitudes even at zero amplitude. With neither side
+    /// blocked each slot keeps its preferred side.
     #[test]
     fn meander_placement_slots_generated_empty_obstacles_select_preferred_side(
         amplitude in 0_i16..=50,
@@ -13762,6 +14302,8 @@ proptest! {
         }
     }
 
+    /// The first upper run always passes through (5, 10). Every generated disk there
+    /// forces that window to the right.
     #[test]
     fn meander_keepout_slots_generated_round_obstacles_block_preferred_side(
         radius in 1_i16..=5,
@@ -13787,6 +14329,8 @@ proptest! {
         prop_assert_eq!(report.slots[0].selected_side, Some(OffsetSide::Right));
     }
 
+    /// Two windows with an optional gap retain their independent bases and amplitudes
+    /// and both choose right when unobstructed.
     #[test]
     fn meander_candidate_slots_generated_empty_obstacles_keep_amplitudes(
         length_a in 1_i16..=80,
@@ -14097,6 +14641,8 @@ proptest! {
         prop_assert_eq!(restored.arc, arc);
     }
 
+    /// Identity preserves both dimensions and a quarter turn swaps them, including zero
+    /// extents.
     #[test]
     fn cardinal_rect_pad_effective_extents_match_rotation(
         width in 0_i16..=100,
@@ -14127,6 +14673,8 @@ proptest! {
         }
     }
 
+    /// Both endpoints stay at least 20 units inside the square. Half-width plus required
+    /// spacing is at most 15 for either traversal.
     #[test]
     fn board_clearance_accepts_generated_interior_axis_traces(
         x0 in 20_i16..=80,
@@ -14156,6 +14704,8 @@ proptest! {
         );
     }
 
+    /// The square's four half-planes leave at least 20 units around the centerline,
+    /// exceeding every generated sweep and clearance.
     #[test]
     fn convex_board_clearance_accepts_generated_interior_axis_traces(
         x0 in 20_i16..=70,
@@ -14190,6 +14740,8 @@ proptest! {
         );
     }
 
+    /// The centerline stays at least 15 below the notch floor. The generated radius and
+    /// clearance require at most twelve.
     #[test]
     fn orthogonal_board_clearance_accepts_generated_lower_lobe_traces(
         x0 in 20_i16..=80,
@@ -14228,6 +14780,8 @@ proptest! {
         );
     }
 
+    /// Both endpoints lie within radius 20√2. Convexity keeps the entire centerline
+    /// there, leaving room for the sweep and clearance.
     #[test]
     fn circular_board_clearance_accepts_generated_interior_diagonal_traces(
         x0 in -20_i16..=20,
@@ -14257,6 +14811,8 @@ proptest! {
         );
     }
 
+    /// When both spines coincide, the trace fits at zero spacing exactly when its width
+    /// does not exceed the capsule diameter.
     #[test]
     fn obround_board_clearance_accepts_generated_spine_traces(
         length in 1_i16..=200,
@@ -14281,6 +14837,8 @@ proptest! {
         }
     }
 
+    /// At the spine midpoint compare twice the pad's distance to the spine with the
+    /// diameter difference. Reject an oversized pad before squaring.
     #[test]
     fn obround_board_pad_clearance_matches_integer_spine_distance(
         y in 0_i16..=60,
@@ -14310,6 +14868,8 @@ proptest! {
         }
     }
 
+    /// At least 20 units separate the drill center from each board edge. Radius plus
+    /// required gap never exceeds 15.
     #[test]
     fn via_drill_board_clearance_accepts_generated_interior_drills(
         x in 20_i16..=80,
@@ -14338,6 +14898,8 @@ proptest! {
         );
     }
 
+    /// Disk centers stay 30 units inside the square, accommodating up to ten units each
+    /// of radius and spacing.
     #[test]
     fn circular_pad_board_clearance_accepts_generated_interior_pads(
         x in 30_i16..=70,
@@ -14364,6 +14926,8 @@ proptest! {
         );
     }
 
+    /// A radial center distance of at most 20√2 leaves room for the largest generated
+    /// pad and gap inside the radius-50 board.
     #[test]
     fn circular_pad_circular_board_clearance_accepts_generated_interior_pads(
         x in -20_i16..=20,
@@ -14390,6 +14954,8 @@ proptest! {
         );
     }
 
+    /// Every center is at least 30 units inside. Each half-extent and the requested gap
+    /// consume at most ten each.
     #[test]
     fn rect_pad_board_clearance_accepts_generated_interior_pads(
         x in 30_i16..=70,
@@ -14418,6 +14984,8 @@ proptest! {
         );
     }
 
+    /// Restrict the corner radius to fit both dimensions. The entire bounding rectangle
+    /// fits the board with the requested margin.
     #[test]
     fn rounded_rect_pad_board_clearance_accepts_generated_interior_pads(
         x in 30_i16..=70,
@@ -14450,6 +15018,8 @@ proptest! {
         );
     }
 
+    /// A zero corner radius preserves the sharp rectangle's status. Use the signed
+    /// vertical copper gap as an independent check.
     #[test]
     fn rounded_rect_zero_radius_matches_rect_for_generated_trace_gaps(
         pad_y in 5_i16..=40,
@@ -14474,22 +15044,30 @@ proptest! {
             r(0),
         ).unwrap();
 
-        prop_assert_eq!(
-            check_trace_rounded_rect_pad_clearance(
-                &trace,
-                &rounded,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status,
-            check_trace_rect_pad_clearance(
-                &trace,
-                &rect,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status
+        let actual = check_trace_rounded_rect_pad_clearance(
+            &trace,
+            &rounded,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        let reference = check_trace_rect_pad_clearance(
+            &trace,
+            &rect,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        prop_assert_eq!(&actual, &reference);
+        let spacing = pad_spacing::spacing(
+            0,
+            2 * i64::from(pad_y),
+            2 + i64::from(height),
+            i64::from(clearance),
         );
+        prop_assert_eq!(actual, spacing);
     }
 
+    /// A point spine gives a disk. Compare both implementations with the gap obtained by
+    /// subtracting the two radii.
     #[test]
     fn degenerate_obround_matches_circular_pad_for_generated_axis_trace_gaps(
         pad_y in 5_i16..=40,
@@ -14510,22 +15088,30 @@ proptest! {
             r(i64::from(diameter)),
         ).unwrap();
 
-        prop_assert_eq!(
-            check_trace_obround_pad_clearance(
-                &trace,
-                &obround,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status,
-            check_trace_pad_clearance(
-                &trace,
-                &circular,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status
+        let actual = check_trace_obround_pad_clearance(
+            &trace,
+            &obround,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        let reference = check_trace_pad_clearance(
+            &trace,
+            &circular,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        prop_assert_eq!(&actual, &reference);
+        let spacing = pad_spacing::spacing(
+            0,
+            2 * i64::from(pad_y),
+            2 + i64::from(diameter),
+            i64::from(clearance),
         );
+        prop_assert_eq!(actual, spacing);
     }
 
+    /// Both spine ends stay at least 30 units inside the board, leaving room for both
+    /// caps even with coincident ends.
     #[test]
     fn obround_pad_board_clearance_accepts_generated_interior_axis_spines(
         x0 in 30_i16..=70,
@@ -14556,6 +15142,8 @@ proptest! {
         );
     }
 
+    /// Build a convex polygon from the four corners of an even-sided rectangle. Verify
+    /// both trace checks against the vertical gap.
     #[test]
     fn convex_rect_pad_matches_rect_for_generated_trace_gaps(
         pad_y in 5_i16..=40,
@@ -14590,22 +15178,30 @@ proptest! {
             ],
         ).unwrap();
 
-        prop_assert_eq!(
-            check_trace_convex_pad_clearance(
-                &trace,
-                &convex,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status,
-            check_trace_rect_pad_clearance(
-                &trace,
-                &rect,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status
+        let actual = check_trace_convex_pad_clearance(
+            &trace,
+            &convex,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        let reference = check_trace_rect_pad_clearance(
+            &trace,
+            &rect,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        prop_assert_eq!(&actual, &reference);
+        let spacing = pad_spacing::spacing(
+            0,
+            2 * i64::from(pad_y),
+            2 + i64::from(height),
+            i64::from(clearance),
         );
+        prop_assert_eq!(actual, spacing);
     }
 
+    /// The four orthogonal sides and the center-and-extents representation must give the
+    /// same verdict as the signed vertical gap.
     #[test]
     fn orthogonal_rect_pad_matches_rect_for_generated_trace_gaps(
         pad_y in 5_i16..=40,
@@ -14636,22 +15232,30 @@ proptest! {
             ],
         ).unwrap();
 
-        prop_assert_eq!(
-            check_trace_orthogonal_pad_clearance(
-                &trace,
-                &orthogonal,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status,
-            check_trace_rect_pad_clearance(
-                &trace,
-                &rect,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status
+        let actual = check_trace_orthogonal_pad_clearance(
+            &trace,
+            &orthogonal,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        let reference = check_trace_rect_pad_clearance(
+            &trace,
+            &rect,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        prop_assert_eq!(&actual, &reference);
+        let spacing = pad_spacing::spacing(
+            0,
+            2 * i64::from(pad_y),
+            2 + i64::from(height),
+            i64::from(clearance),
         );
+        prop_assert_eq!(actual, spacing);
     }
 
+    /// Diamond vertices extend at most 20 units from a center at least 30 inside the
+    /// board. A ten-unit margin can fit exactly.
     #[test]
     fn convex_pad_board_clearance_accepts_generated_interior_diamonds(
         x in 30_i16..=70,
@@ -14685,6 +15289,8 @@ proptest! {
         );
     }
 
+    /// Using the identity frame preserves rectangular clearance even for a zero extent.
+    /// Check both representations against the integer gap.
     #[test]
     fn oriented_rect_axis_aligned_matches_rect_for_generated_trace_gaps(
         pad_y in 5_i16..=40,
@@ -14710,22 +15316,30 @@ proptest! {
             PredicatePolicy::STRICT,
         ).unwrap();
 
-        prop_assert_eq!(
-            check_trace_oriented_rect_pad_clearance(
-                &trace,
-                &oriented,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status,
-            check_trace_rect_pad_clearance(
-                &trace,
-                &rect,
-                &r(i64::from(clearance)),
-                PredicatePolicy::STRICT,
-            ).status
+        let actual = check_trace_oriented_rect_pad_clearance(
+            &trace,
+            &oriented,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        let reference = check_trace_rect_pad_clearance(
+            &trace,
+            &rect,
+            &r(i64::from(clearance)),
+            PredicatePolicy::STRICT,
+        ).status;
+        prop_assert_eq!(&actual, &reference);
+        let spacing = pad_spacing::spacing(
+            0,
+            2 * i64::from(pad_y),
+            2 + i64::from(height),
+            i64::from(clearance),
         );
+        prop_assert_eq!(actual, spacing);
     }
 
+    /// Rotation by the (3/5, 4/5) frame bounds each projected half-extent by 14. The
+    /// board fits the translated pad and margin.
     #[test]
     fn oriented_rect_board_clearance_accepts_generated_pythagorean_interior_pads(
         x in -20_i16..=20,
@@ -14756,6 +15370,8 @@ proptest! {
         );
     }
 
+    /// Scale a nonzero integer vector in both directions. The sign of the multiplier
+    /// selects alignment or opposition.
     #[test]
     fn tangent_alignment_handles_generated_scaled_vectors(
         x in -50_i16..=50,
@@ -14778,6 +15394,8 @@ proptest! {
         );
     }
 
+    /// At an arbitrary shared endpoint, positive rescaling of the nonzero tangent
+    /// preserves both pieces of G1 evidence.
     #[test]
     fn tangent_join_accepts_generated_same_endpoint_scaled_vectors(
         x in -50_i16..=50,
@@ -14806,6 +15424,8 @@ proptest! {
         prop_assert_eq!(report.alignment, Some(TangentAlignment::SameDirection));
     }
 
+    /// Both endpoint tangents must equal the signed displacement, including zero when
+    /// the endpoints coincide.
     #[test]
     fn line_segment_generated_tangent_matches_endpoint_displacement(
         x0 in -100_i16..=100,
@@ -15613,6 +16233,8 @@ proptest! {
         prop_assert_eq!(report.fragments[1].curve.end(), curve.end());
     }
 
+    /// Converting an integer segment to a tangent span preserves endpoint order and the
+    /// same unnormalized displacement at each end.
     #[test]
     fn tangent_span_from_generated_line_retains_exact_displacement(
         x0 in -100_i16..=100,
@@ -15632,6 +16254,8 @@ proptest! {
         prop_assert_eq!(span.end_tangent, expected);
     }
 
+    /// A positive multiple of a nonzero integer vector gives an exactly vanishing cross
+    /// residual in the solver model.
     #[test]
     fn tangent_alignment_problem_certifies_generated_parallel_vectors(
         x in -20_i16..=20,
@@ -15649,6 +16273,8 @@ proptest! {
         prop_assert!(certify_tangent_alignment_candidate(&model).all_satisfied());
     }
 
+    /// Every negative multiple has a strictly negative dot product. Replay must certify
+    /// a violation despite parallelism.
     #[test]
     fn oriented_tangent_alignment_problem_rejects_generated_opposites(
         x in -20_i16..=20,
@@ -15666,6 +16292,8 @@ proptest! {
         prop_assert!(certify_tangent_alignment_candidate(&model).has_certified_violation());
     }
 
+    /// Generate coincident endpoints and a nonzero tangent with positive scale. All
+    /// endpoint and orientation constraints must certify together.
     #[test]
     fn g1_join_problem_certifies_generated_same_endpoint_scaled_tangent(
         x in -20_i16..=20,
@@ -15686,6 +16314,8 @@ proptest! {
         prop_assert!(certify_g1_join_candidate(&model).all_satisfied());
     }
 
+    /// A pair of supplied spans sharing position and direction has no failing join,
+    /// regardless of the positive speed ratio.
     #[test]
     fn tangent_chain_accepts_generated_two_span_g1_join(
         x in -20_i16..=20,
@@ -15721,6 +16351,8 @@ proptest! {
         prop_assert_eq!(report.first_non_g1_join(), None);
     }
 
+    /// Replay a single shared endpoint and proportional tangents through the chain
+    /// solver. Require success with no uncertified join.
     #[test]
     fn g1_chain_certifies_generated_two_span_g1_join(
         x in -20_i16..=20,

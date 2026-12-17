@@ -55093,6 +55093,45 @@ Local evidence branch `rustdoc-path-test-docs-20261217` at
 `2cfeff0c95c00b133ced441d5bb0166977bc15c7` retains `docs/evidence/2026-12-17-path-test-docs`
 (60 files, 2,187,902 bytes, digest `9c546d4faaae7385028508003dd62b0c135b20cf651b492e24d1126d62ccbc38`).
 
+## Hyperpath primitive tests and pad distances (17 December 2026)
+
+Base `385399305e9471828cdedee3780be34ea5bcd7f2`. Completed the source pass over
+`crates/hyperpath/tests/path_primitives.rs` with the remaining 172 fixed
+and 77 generated tests. Followed the tangent, PCB import, spacing,
+contour, cutting, timing and feed expectations through their consumers.
+Separated the integer rule in `crates/hyperpath/tests/support/pad_spacing.rs`
+from byte decoding in `crates/hyperpath/tests/support/pad_inputs.rs`,
+preserving the calculation and its replay callers. Five generated pad
+checks now compare with the rule directly in addition to comparing
+wrappers. Reviewed the affected dimensions, margins and missing evidence
+in `crates/hyperpath/src/pcb.rs`. Corrected six descriptions, including
+the obsolete limits on diagonal traces and general rotations.
+
+The regressions check native Specctra coordinates and extents, ring
+counts, pitch and rejection, retained strips and removed area on reuse.
+Flat-edge gaps alone missed the radial corner and a vertical spine did
+not exercise a diagonal spine crossing. Kept those cases and checked the
+additional geometries, including the squared gap of eight between
+`y = x` and the rotated rectangle corner (3, 7) under both policies.
+Production Rust changed only in documentation.
+
+Default and all-feature tests including doctests passed (630 and 634).
+The same 444 primitive names now have 444 documented expanded bodies
+in each build, up from 195. All four PCB replay bodies and all 13 and
+25 ordinary harness declarations respectively have direct descriptions.
+Private HTML, JSON, exports, 1,089 rendered derived methods per build
+and all-feature public exports passed. Of 5,069 private library entries,
+only 1,143 derived members lacked direct prose, including 54 hidden
+`assert_fields_are_eq` markers. Both all-target Clippy runs, detached
+fuzz Clippy and build, 16 fixed pad executions, formatting, 14 scope
+tests, five test-inventory checks and 115 integration hashes passed.
+The pre-ledger scope records 5,053 paths including 3,414 Rust files.
+These counts do not establish repository-wide review. Full CI waived.
+
+Local evidence branch `rustdoc-path-primitives-20261217` at
+`1e1cb619a4e2fbb56a27e2b18e8c40a79b9e956d` retains `docs/evidence/2026-12-17-path-primitives`
+(36 files, 1,458,117 bytes, digest `7c1efe946293e3c61d64718042890be4cb0f90d01bbc9a3fb4141eb7676fc6c2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -55115,9 +55154,7 @@ Check coverage of profiles without a certified injective
 coordinate and unresolved pair reports. Examine the cost of repeated
 native span validation on larger profiles.
 
-Continue the Hyperpath audit with the remaining 249 expanded primitive
-tests, including tangent chains, PCB clearances and feed schedules.
-Check repeated order comparisons in the larger schedulers, walks
+In Hyperpath check repeated order comparisons in the larger schedulers, walks
 omitted on unresolved conic areas and transport of represented visits
 into later operations. Examine partially split coincident supports
 and the distinction between an undecided and a reversed board bound.

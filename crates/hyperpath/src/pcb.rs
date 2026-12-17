@@ -398,11 +398,10 @@ pub enum CardinalRotation {
 
 /// Exact rectangular pad with a cardinal rotation.
 ///
-/// Many footprints use rectangular SMD pads rotated by 90 degree increments.
-/// Those rotations are exact: the local rectangle remains axis-aligned after
-/// swapping width and height. Arbitrary-angle rectangles should be promoted to
-/// exact polygon/arrangement geometry later, but cardinal rotations can be
-/// certified by the same squared-distance predicate as axis-aligned pads.
+/// The center and local dimensions remain fixed. A 90° or 270° turn
+/// exchanges the two board-axis extents. A 180° turn preserves them.
+/// For a general orientation specified by an exact unit vector, use
+/// [`crate::PcbOrientedRectPad`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcbCardinalRectPad {
     /// Electrical connectivity identifier used to exempt same-net copper from pair spacing.
@@ -759,7 +758,9 @@ impl PcbCardinalRectPad {
         self.rotation
     }
 
-    /// Return the exact axis-aligned equivalent under an explicit predicate policy.
+    /// Return the board-axis rectangle with the same copper, net and layer.
+    /// Recheck the effective extents under the supplied policy. A negative
+    /// or unresolved extent returns the corresponding dimension error.
     pub fn effective_rect(&self, policy: PredicatePolicy) -> Result<PcbRectPad, &'static str> {
         match self.rotation {
             CardinalRotation::Deg0 | CardinalRotation::Deg180 => PcbRectPad::new(
@@ -1511,10 +1512,11 @@ pub fn check_trace_via_drill_clearance(
 
 /// Check a straight trace against a closed axis-aligned rectangular pad.
 ///
-/// The checker compares exact squared distances to squared copper-overlap and
-/// clearance limits, avoiding square roots and primitive tolerances. It is a
-/// specialized exact predicate for common rectangular SMD pads; general pad
-/// outlines should later route through exact polygon/arc arrangements.
+/// Supply a nonnegative clearance. For different nets on the same layer,
+/// compare the segment's squared distance to the rectangle with the squared
+/// trace radius and the squared sum of radius and clearance. Copper contact
+/// counts as a short. Equality at positive clearance passes. A missing
+/// distance or unresolved comparison leaves the status unknown.
 pub fn check_trace_rect_pad_clearance(
     trace: &PcbTrace,
     pad: &PcbRectPad,
@@ -1623,12 +1625,12 @@ pub fn check_trace_rounded_rect_pad_clearance(
     }
 }
 
-/// Check an axis-aligned trace against a cardinally rotated rectangular pad.
+/// Check a straight trace against a cardinally rotated rectangular pad.
 ///
-/// Cardinal rotations are exact extent swaps, so this function lowers to the
-/// axis-aligned rectangular-pad predicate without introducing sine/cosine
-/// approximations. That gives practical footprint coverage while arbitrary pad
-/// rotations remain future polygon/arrangement work.
+/// Construct the [effective rectangle](PcbCardinalRectPad::effective_rect)
+/// and apply [`check_trace_rect_pad_clearance`] with the same nonnegative
+/// clearance and policy. Diagonal traces participate. If the effective
+/// rectangle cannot be certified, return [`ClearanceStatus::Unknown`].
 pub fn check_trace_cardinal_rect_pad_clearance(
     trace: &PcbTrace,
     pad: &PcbCardinalRectPad,
@@ -1930,10 +1932,10 @@ pub fn check_circular_pad_board_clearance(
 
 /// Check exact clearance from an axis-aligned rectangular pad to a board.
 ///
-/// This certifies common SMD pads against a rectangular board envelope by
-/// comparing exact copper-edge margins to the requested clearance. Arbitrary
-/// pad polygons and non-rectangular boards remain arrangement-kernel work; this
-/// specialized predicate keeps the high-volume cardinal case exact and cheap.
+/// Compare the four signed copper-edge margins to a nonnegative requirement.
+/// A violation reports the first failing margin. Success includes the minimum
+/// when its order is certified. Unavailable bounds or an undecided comparison
+/// against the rule without a proved violation leave the status unknown.
 pub fn check_rect_pad_board_clearance(
     pad: &PcbRectPad,
     board: &PcbBoardOutline,
@@ -1982,8 +1984,9 @@ pub fn check_rounded_rect_pad_board_clearance(
 
 /// Check exact clearance from a cardinally rotated rectangular pad to a board.
 ///
-/// The cardinal transform is an exact extent swap, so this lowers to the
-/// axis-aligned rectangular-pad predicate without trigonometric approximation.
+/// Revalidate the rotated extents and apply [`check_rect_pad_board_clearance`]
+/// with the supplied nonnegative clearance. Failed conversion leaves the
+/// status unknown and the gap absent.
 pub fn check_cardinal_rect_pad_board_clearance(
     pad: &PcbCardinalRectPad,
     board: &PcbBoardOutline,
