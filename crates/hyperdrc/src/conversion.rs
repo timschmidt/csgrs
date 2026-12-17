@@ -574,7 +574,7 @@ fn kicad_cli_drc_command(request: &ConversionRequest) -> Command {
 
 /// Share the expected JSON location between command construction and report discovery.
 fn kicad_drc_report_path(request: &ConversionRequest) -> PathBuf {
-    request.output_dir.join("kicad_drc.json")
+    request.output_dir.join(crate::io::KICAD_DRC_REPORT)
 }
 
 /// Request the fabrication drawing at `fab_drawing.dxf`.
@@ -1405,6 +1405,57 @@ mod tests {
             kicad_svg_args: Vec::new(),
             kicad_pdf_args: Vec::new(),
         }
+    }
+
+    /// A conversion can be the only source of a production table or
+    /// diagnostic. Include its origin, fingerprint and rendered commands
+    /// on every converted sidecar, including a DRC report read exactly once.
+    #[cfg(unix)]
+    #[test]
+    fn kicad_evidence_converted_inputs() {
+        use clap::Parser;
+        let dir = tempfile::tempdir().unwrap();
+        let request = scripted_request(
+            dir.path(),
+            r#"
+if [ "$2" = drc ]; then
+    printf '%s' '{"violations":[{"description":"probe","type":"fixture"}]}' > "$4"
+    printf '%s' '{"tracks":1}' > "$(dirname "$4")/statistics.json"
+    printf '%s' 'notes' > "$(dirname "$4")/readme.txt"
+fi"#,
+        );
+        let mut cli = crate::cli::Cli::parse_from([
+            "hyperdrc",
+            "--converter",
+            "kicad-cli",
+            "--check",
+            "file-manifest-readiness",
+            "--allow-findings",
+        ]);
+        cli.conversion_inputs = vec![request.input_dir.clone()];
+        cli.kicad_cli_bin = request.kicad_cli_bin;
+        cli.conversion_output_dir = request.output_dir;
+        let report = crate::app::run(cli).unwrap().report;
+        assert_eq!(report.inputs.len(), 3, "{:?}", report.inputs);
+        for input in &report.inputs {
+            assert_eq!(input.adapter, crate::io::IoAdapter::Conversion);
+            assert_eq!(input.origin.as_deref(), request.input_dir.to_str());
+            assert_eq!(
+                input.source_hash.as_ref(),
+                Some(&super::input_hash(&request.input_dir).unwrap())
+            );
+            assert_eq!(input.transformation_history.len(), 6);
+            assert!(input.transformation_history[0].contains("--version"));
+            assert!(input.transformation_history[5].contains("kicad_drc.json"));
+        }
+        assert_eq!(
+            report
+                .diagnostics
+                .iter()
+                .filter(|row| row.code == "kicad-drc::fixture")
+                .count(),
+            1
+        );
     }
 
     /// Only the KiCad DRC invocation admits code 5. A shared final digit is insufficient.

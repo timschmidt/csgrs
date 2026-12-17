@@ -173,6 +173,14 @@ The source tree follows a few explicit boundaries:
   destination. `--conversion-arg` goes to TransJLC or the Gerber export.
   Other KiCad stages have their own flags. Use a fresh destination to
   avoid attributing files from an earlier run to the current conversion.
+  Discovered sidecars carry the same input fingerprint and rendered
+  commands as the converted layers.
+- [KiCad JSON reports](app/kicad_reports.rs) supply diagnostics. A DRC
+  entry keeps its affected item descriptions and the line where the
+  entry starts. Excluded entries become warnings. Statistics count
+  matching fields, so a single `tracks` field with value 300 contributes
+  one match. The reader accepts unique decoded keys and at most 127
+  nested containers.
 - [`process_lifecycle.rs`](process_lifecycle.rs) owns child cleanup and
   pipe capture. On Unix the standalone CLI registers a single active
   converter group for interrupt handling. Embedders using `run` retain

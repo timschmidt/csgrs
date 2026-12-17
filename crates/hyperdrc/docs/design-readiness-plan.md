@@ -1631,22 +1631,34 @@ well-maintained exporter.
   `kicad-cli pcb export drill --format excellon` for `.kicad_pcb` inputs, and
   also writes a CSV `positions.pos` file with `kicad-cli pcb export pos` and an
   IPC-D-356 sidecar with `kicad-cli pcb export ipcd356`. KiCad CLI DRC is
-  captured with `kicad-cli pcb drc --format json`, and report entries are
-  surfaced as HyperDRC diagnostics. It tracks the generated Gerber directory as
+  captured with `kicad-cli pcb drc --format json`. The
+  [DRC report schema](https://schemas.kicad.org/drc.v1.json) separates
+  violations, unconnected items and schematic parity entries from affected
+  objects and ignored checks. HyperDRC reads these three arrays in that order,
+  keeping affected descriptions on the parent diagnostic. It also accepts
+  legacy flat arrays and single messages. Malformed entries and sections
+  receive warnings. This projection does not validate the complete schema.
+  DRC diagnostics stay separate from active and waived HyperDRC findings.
+  HyperDRC tracks the generated Gerber directory as
   converted provenance and recursively discovers converted drill, IPC-D-356, and
   centroid sidecars so Excellon, drill-readiness, electrical-test, placement,
   and artifact checks can consume them. Optional `--kicad-cli-review-exports`
   support writes DXF, SVG, and PDF drawing sidecars through KiCad CLI for
   fabrication/assembly review checks. Optional `--kicad-cli-handoff-exports`
-  support writes IPC-2581, ODB++, STEP, GLB, PLY, and JSON statistics handoff
-  files. IPC-2581 XML, GenCAD text, boundary-scan, flying-probe, AOI/ICT,
+  requests IPC-2581, ODB++, STEP, GLB, PLY, and JSON statistics handoff
+  files. The installed CLI must support every requested export, including
+  [`pcb export stats`](https://docs.kicad.org/master/en/cli/cli.html).
+  KiCad CLI 9.0.2 lacks that subcommand. IPC-2581 XML, GenCAD text,
+  boundary-scan, flying-probe, AOI/ICT,
   ODB++ package outputs, KiCad JSON statistics, STEP/STEPZ files, and mesh
   handoff outputs are discovered as manufacturing handoff sidecars. IPC-2581,
   GenCAD, KiCad statistics JSON, STEP text, mechanical mesh files, and
   test/inspection reports get lightweight parser-evidence diagnostics, including
-  common KiCad statistics layer, track, via, zone, and filled-zone key evidence,
-  while ODB++ is preserved as provenance until a full importer is practical.
-  This is the fastest path to high fidelity for formats that KiCad already owns.
+  common KiCad statistics layer, track, via, zone, and filled-zone key evidence.
+  Layer, track and via fields count unsigned integer tokens of any length.
+  Zone counts describe arrays. Filled-zone counts include either Boolean
+  value on direct zone objects. None of these counts validates the board.
+  ODB++ is preserved as provenance until a full importer is practical.
 - Gerber X2/X3 and Gerber job files through `gerber_parser` / `gerber-types`:
   mine attributes for layer role, net/component metadata, file function,
   polarity, aperture intent, board profile, drill map, and job-level manifest

@@ -31,8 +31,8 @@ const TABLE_KEYS: &[&str] = &[
     "results",
 ];
 
-/// A row or wrapper with unique decoded names in deterministic lexical order.
-type Object<'a> = BTreeMap<String, Value<'a>>;
+/// Object members with unique decoded names in deterministic lexical order.
+pub(super) type Object<'a> = BTreeMap<String, Value<'a>>;
 
 /// Retain the original token for each scalar and for objects used as
 /// indivisible cells. Only strings need unescaping at the table boundary.
@@ -84,7 +84,8 @@ impl<'de> Visitor<'de> for Members {
 
 impl<'a> Value<'a> {
     /// Parse one complete JSON document with unique object names and at
-    /// most 127 nested containers for table and mechanical diagnostics.
+    /// most 127 nested containers for table, mechanical and KiCad diagnostics.
+    /// Require valid Unicode even for strings outside the selected fields.
     pub(super) fn parse(bytes: &'a [u8]) -> Result<Self> {
         Self::read(serde_json::from_slice(bytes)?, 127)
     }
@@ -111,6 +112,11 @@ impl<'a> Value<'a> {
             }
             Ok(Self::Array(values))
         } else {
+            // RawValue checks escape syntax but can retain an unpaired
+            // surrogate. Decode only tokens that can contain such escapes.
+            if raw.starts_with('"') && raw.contains("\\u") {
+                serde_json::from_str::<String>(raw)?;
+            }
             Ok(Self::Scalar(raw))
         }
     }

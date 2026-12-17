@@ -478,6 +478,16 @@ fn is_drawing_extension(extension: &str) -> bool {
     )
 }
 
+/// Fixed filename shared by the KiCad converter and package discovery.
+pub(crate) const KICAD_DRC_REPORT: &str = "kicad_drc.json";
+
+/// Recognize the converter destination and board-specific export suffix
+/// in a lowercase filename. Other statistics hints have lower priority.
+pub(crate) fn is_kicad_statistics_name(name: &str) -> bool {
+    matches!(name, "statistics.json" | "stats.json" | "kicad-stats.json")
+        || name.ends_with("_statistics.json")
+}
+
 /// Identify a lowercase ODB++ archive name before interpreting artwork,
 /// inspection or netlist hints elsewhere in the name. This includes .tar.gz.
 pub(crate) fn is_odb_archive(name: &str) -> bool {
@@ -487,7 +497,8 @@ pub(crate) fn is_odb_archive(name: &str) -> bool {
             .is_some_and(|(_, ext)| matches!(ext, "zip" | "tgz" | "tar" | "gz"))
 }
 
-/// Exclude ODB++ archives and mechanical, drawing and raster suffixes on files named
+/// Exclude KiCad JSON reports, ODB++ archives and mechanical,
+/// drawing and raster suffixes on files named
 /// for a layer. Check other names for a known Gerber extension, a `gerber_`
 /// prefix or a `copper`, `silkscreen`, `soldermask`, `solderpaste` or
 /// `outline` substring. Matching ignores ASCII case. Include
@@ -502,7 +513,9 @@ pub fn is_gerber_path(path: &Path) -> bool {
         .extension()
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase);
-    if is_odb_archive(&lower)
+    if lower == KICAD_DRC_REPORT
+        || is_kicad_statistics_name(&lower)
+        || is_odb_archive(&lower)
         || extension.as_deref().is_some_and(|ext| {
             is_mechanical_3d_handoff_extension(ext)
                 || is_drawing_extension(ext)
@@ -540,7 +553,8 @@ pub fn is_gerber_path(path: &Path) -> bool {
 }
 
 /// Exclude Gerber candidates, then take the first matching extension
-/// or filename rule. ODB++ archives and mechanical, drawing and image suffixes precede
+/// or filename rule. Named KiCad JSON reports, ODB++ archives and
+/// mechanical, drawing and image suffixes precede
 /// IPC-D-356 hints. A non-UTF-8 filename contributes no keywords, though its extension
 /// may still match independently. Return `None` for unrecognized names.
 fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
@@ -559,7 +573,11 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    if is_odb_archive(&name) || is_mechanical_3d_handoff_extension(&extension) {
+    if name == KICAD_DRC_REPORT
+        || is_kicad_statistics_name(&name)
+        || is_odb_archive(&name)
+        || is_mechanical_3d_handoff_extension(&extension)
+    {
         return Some(IoRole::ManufacturingHandoff);
     }
     if is_drawing_extension(&extension) {
@@ -693,29 +711,29 @@ fn drawing_role(name: &str, allow_fabrication: bool) -> Option<IoRole> {
 }
 
 impl PackageSidecars {
+    /// Borrow every sidecar group once for sorting or attaching
+    /// conversion evidence without matching lossy display paths.
+    pub(crate) fn groups_mut(&mut self) -> [&mut Vec<DiscoveredFile>; 10] {
+        [
+            &mut self.excellon_files,
+            &mut self.ipc356_files,
+            &mut self.bom_files,
+            &mut self.centroid_files,
+            &mut self.netlist_files,
+            &mut self.fab_drawing_files,
+            &mut self.assembly_drawing_files,
+            &mut self.readme_files,
+            &mut self.rout_drawing_files,
+            &mut self.manufacturing_handoff_files,
+        ]
+    }
+
     /// Stably order each role by filesystem path. Equal paths retain
     /// discovery order, including entries from different origins.
     pub(crate) fn sort(&mut self) {
-        self.excellon_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.ipc356_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.bom_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.centroid_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.netlist_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.fab_drawing_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.assembly_drawing_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.readme_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.rout_drawing_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
-        self.manufacturing_handoff_files
-            .sort_by(|left, right| left.path.cmp(&right.path));
+        for files in self.groups_mut() {
+            files.sort_by(|left, right| left.path.cmp(&right.path));
+        }
     }
 }
 

@@ -53492,6 +53492,58 @@ Local evidence branch `rustdoc-odb-evidence-20261217` at
 `d2be4f0a8305c017a7bfd4ab28dbecbc23c511d7` retains `docs/evidence/2026-12-17-odb-evidence`
 (45 files, 615,886 bytes, digest `f55932424dda3db1060dd12c47497819d4fa670251bf6c2eaf4f1ab305755abf`).
 
+## HyperDRC KiCad diagnostics and conversion provenance (17 December 2026)
+
+Base `ad2ea0b74dda92de5a428d6ed29ba02b259adcee`. P6, P19, P26, P30 and P37.
+Reviewed both extracted files `crates/hyperdrc/src/app/kicad_reports.rs`
+and `crates/hyperdrc/src/app/kicad_reports_tests.rs`. In
+`crates/hyperdrc/src/app.rs` reviewed the prior KiCad walkers, conversion
+and manifest paths, report routing and associated parser assertions.
+Traced discovery and role grouping in `crates/hyperdrc/src/io.rs`, the
+command builders, output paths and Unix regression in
+`crates/hyperdrc/src/conversion.rs`, the shared raw JSON tree in
+`crates/hyperdrc/src/app/json_table.rs` and its table and glTF consumers.
+Surrounding files remain partially reviewed. Updated the source guide,
+readiness plan and migration.
+
+On the offset board KiCad 9.0.2 reported two violations and one
+unconnected item. The base CLI emitted seven KiCad diagnostics because
+four affected descriptions became separate errors. Conversion and
+directory replay now retain those descriptions on the three parent
+entries at JSON lines 34, 49 and 9. HyperDRC's own count stayed at eight.
+The DRC file appears once in the manifest. All converted roles retained
+one source fingerprint and the same six-command history. Discovery can
+include pre-existing files and does not prove which command wrote them.
+
+Thirteen tests failed on the initial base probe and fifteen on the
+expanded probe alongside three passing controls. The intermediate raw
+reader failed both Unicode cases, including one that passed on the base.
+All sixteen witnesses passed unchanged on the final implementation.
+Cases include exclusions, malformed sections, duplicate decoded keys,
+unpaired surrogate escapes in unselected values, routing and provenance.
+Statistics fixtures check large unsigned tokens, exponents and direct
+zone fields. This KiCad version lacks the statistics export command.
+The reader caps nesting at 127 containers and retains the document and
+tree in memory. No total work bound, schema certification, geometric
+validation or performance comparison is established.
+
+Missing application declarations fell from 110 to 84 in the library
+and 111 to 85 in the test build. The new reader has 22 documented
+authored items and one derived method. Each default and docs.rs private
+build checked 25 rendered passages and 714 derived methods on 260 pages.
+Expanded test registrations have prose on 2,169 of 2,308 tests including
+all 153 in the selected application, regression and conversion files.
+Inventory presence remains separate from line review.
+
+Workspace formatting, all-feature HyperDRC library and test Clippy,
+244 debug library tests, three integration tests, five doctests and 172
+optimized cases passed, including all 156 original optimized controls
+and the timed Gerber smoke fixture. Full workflows remain waived.
+
+Local evidence branch `rustdoc-kicad-evidence-20261217` at
+`5d1c1700109e3bc32a3ff91f32f7babb15a17452` retains `docs/evidence/2026-12-17-kicad-evidence`
+(55 files, 738,848 bytes, digest `669f681ce10d37eef7889befa13c10a8d459b659dfd60650d93d3f7cc23c5fe6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

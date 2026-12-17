@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC KiCad JSON diagnostics (2026-12-17)
+
+Regenerate report snapshots. Discovery recognizes `kicad_drc.json` as a
+manufacturing handoff. This filename and `*_statistics.json` take precedence
+over artwork and test keywords. Converted sidecars now include the source
+hash and transformation history in `inputs`. These fields describe the run
+that discovered the files. Use a clean destination for each conversion.
+
+Count one diagnostic per DRC entry, with affected descriptions in its
+message and its one-based JSON line when available. Excluded entries carry
+a warning and retain the supplied severity. Expect
+`kicad-drc::report-invalid-structure` for unsupported report shapes and
+`kicad-drc::report-invalid-entry` for malformed entries. Arbitrary nested
+descriptions no longer generate errors. Unknown severity labels default
+to error.
+
+Statistics summaries count unsigned integer fields without a machine-word
+limit. Only direct Boolean `filled` fields on objects in `zones` arrays
+contribute to `filled-zone-values`. KiCad reports reject duplicate decoded
+keys. JSON tables, glTF and KiCad reports reject unpaired surrogate escapes,
+including in unselected metadata.
+
 ## HyperDRC ODB++ handoff reports (2026-12-17)
 
 Regenerate reports and check the input roles. Discovery gives `odb`

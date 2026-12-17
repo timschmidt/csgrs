@@ -8,6 +8,9 @@ mod coverage;
 mod drawing;
 mod ipc;
 mod json_table;
+mod kicad_reports;
+#[cfg(test)]
+mod kicad_reports_tests;
 mod mechanical;
 mod odb;
 #[cfg(test)]
@@ -353,14 +356,17 @@ pub fn run(cli: Cli) -> Result<RunOutcome> {
                 &mut sidecars,
                 io::discover_package_sidecars_from_archives(&archive_packages)?,
             );
-            let converted_packages = conversion_outputs
-                .iter()
-                .map(|output| (output.source_dir.clone(), output.gerber_dir.clone()))
-                .collect::<Vec<_>>();
-            extend_package_sidecars(
-                &mut sidecars,
-                io::discover_package_sidecars_from_conversions(&converted_packages)?,
-            );
+            for output in &conversion_outputs {
+                let mut converted = io::discover_package_sidecars_from_conversions(&[(
+                    output.source_dir.clone(),
+                    output.gerber_dir.clone(),
+                )])?;
+                for file in converted.groups_mut().into_iter().flatten() {
+                    record_conversion(&mut file.source, output);
+                }
+                extend_package_sidecars(&mut sidecars, converted);
+            }
+            sidecars.sort();
             Ok(sidecars)
         })?;
         let package_inputs = status_activity("resolve package inputs", || {
@@ -3166,24 +3172,12 @@ fn package_inputs(cli: &Cli, discovered: io::PackageSidecars) -> PackageInputs {
     inputs
 }
 
-/// Append each discovered group, then sort by path within each role. Deduplication
-/// happens when resolving the package.
-fn extend_package_sidecars(target: &mut io::PackageSidecars, source: io::PackageSidecars) {
-    target.excellon_files.extend(source.excellon_files);
-    target.ipc356_files.extend(source.ipc356_files);
-    target.bom_files.extend(source.bom_files);
-    target.centroid_files.extend(source.centroid_files);
-    target.netlist_files.extend(source.netlist_files);
-    target.fab_drawing_files.extend(source.fab_drawing_files);
-    target
-        .assembly_drawing_files
-        .extend(source.assembly_drawing_files);
-    target.readme_files.extend(source.readme_files);
-    target.rout_drawing_files.extend(source.rout_drawing_files);
-    target
-        .manufacturing_handoff_files
-        .extend(source.manufacturing_handoff_files);
-    target.sort();
+/// Append each group in discovery order. The caller sorts the combined
+/// groups once before the package resolver takes the first match per path.
+fn extend_package_sidecars(target: &mut io::PackageSidecars, mut source: io::PackageSidecars) {
+    for (to, from) in target.groups_mut().into_iter().zip(source.groups_mut()) {
+        to.append(from);
+    }
 }
 
 /// Create direct source records without opening the files or supplying a parent
@@ -4189,20 +4183,8 @@ fn load_all_layers(
     }
     for output in conversion_outputs {
         for mut file in io::discover_gerber_dir(&output.gerber_dir)? {
-            let mut transformation_history = output
-                .steps
-                .iter()
-                .map(|step| step.command.clone())
-                .collect::<Vec<_>>();
-            if let Some(version) = &output.version {
-                transformation_history.insert(0, version.command.clone());
-            }
-            file.source = io::converted_gerber_file(file.path.clone(), &output.source_dir)
-                .source
-                .with_transformation_context(
-                    Some(output.input_hash.clone()),
-                    transformation_history,
-                );
+            file.source = io::converted_gerber_file(file.path.clone(), &output.source_dir).source;
+            record_conversion(&mut file.source, output);
             layer_files.push(file);
         }
     }
@@ -4210,6 +4192,23 @@ fn load_all_layers(
     load_discovered_layers(&layer_files)
 }
 
+/// Attach the input fingerprint and rendered commands to every file
+/// discovered in this conversion directory. The version probe is listed
+/// first for review even though it ran last. Existing files can be present,
+/// so this context does not prove a particular command wrote the file.
+fn record_conversion(source: &mut SourceRecord, output: &conversion::ConversionOutput) {
+    source.source_hash = Some(output.input_hash.clone());
+    source.transformation_history = output
+        .version
+        .iter()
+        .chain(&output.steps)
+        .map(|step| step.command.clone())
+        .collect();
+}
+
+/// Run one converter per supplied input in CLI order, forwarding the
+/// selected backend and options to numbered destinations. The first
+/// failure stops the batch. Earlier outputs may remain on disk.
 fn run_conversions(cli: &Cli) -> Result<Vec<conversion::ConversionOutput>> {
     cli.conversion_inputs
         .iter()
@@ -4258,6 +4257,9 @@ fn load_boards(files: &[PathBuf]) -> Result<(Vec<kicad::BoardModel>, ipc::Origin
     Ok((boards, origins))
 }
 
+/// Preserve resolved layers, board and waiver arguments, then the
+/// package sources grouped by role. These are source records for review,
+/// including conversion context where available, not content validation.
 fn input_manifest(
     cli: &Cli,
     layers: &[Layer],
@@ -4525,8 +4527,13 @@ fn parser_diagnostics(
     }
     for output in conversion_outputs {
         diagnostics.extend(converter_output_diagnostics(output));
-        if let Some(path) = &output.drc_report {
-            diagnostics.extend(kicad_drc_report_diagnostics(path));
+        if let Some(path) = &output.drc_report
+            && !package_inputs
+                .manufacturing_handoff_files
+                .iter()
+                .any(|file| file.path == *path)
+        {
+            diagnostics.extend(kicad_reports::drc(path));
         }
     }
     diagnostics.extend(manufacturing_handoff_diagnostics(
@@ -4537,9 +4544,11 @@ fn parser_diagnostics(
     diagnostics
 }
 
+/// Check for an accessible output directory and immediate Gerber
+/// candidates. A filename match establishes no parsing or export success.
 fn converter_output_diagnostics(output: &conversion::ConversionOutput) -> Vec<Diagnostic> {
     let source = output.gerber_dir.display().to_string();
-    if !output.gerber_dir.exists() {
+    if matches!(output.gerber_dir.try_exists(), Ok(false)) {
         return vec![Diagnostic {
             source,
             line: None,
@@ -4585,7 +4594,7 @@ fn handoff_warning(source: &str, code: &str, line: Option<usize>, message: Strin
 }
 
 /// Choose one warning reader for each discovered sidecar. Unpacked
-/// jobs and ODB++ archives precede other hints. Mechanical and
+/// jobs, ODB++ archives and named KiCad reports precede other hints. Mechanical and
 /// review image extensions take priority over name fragments.
 /// A file with no matching reader retains an explicit unknown warning.
 fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagnostic> {
@@ -4606,6 +4615,10 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
             .to_ascii_lowercase();
         if io::is_odb_archive(&name) || file.path.is_dir() {
             diagnostics.extend(odb::diagnostics(&file.path, &source, &extension));
+        } else if name == io::KICAD_DRC_REPORT {
+            diagnostics.extend(kicad_reports::drc(&file.path));
+        } else if io::is_kicad_statistics_name(&name) {
+            diagnostics.extend(kicad_reports::statistics(&file.path, &source));
         } else if io::is_mechanical_3d_handoff_extension(&extension) {
             diagnostics.extend(mechanical_3d_handoff_diagnostics(
                 &file.path, &source, &extension,
@@ -4632,7 +4645,7 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
                 || name.contains("stats")
                 || name.contains("kicad-stats"))
         {
-            diagnostics.extend(kicad_statistics_handoff_diagnostics(&file.path, &source));
+            diagnostics.extend(kicad_reports::statistics(&file.path, &source));
         } else if name.contains("odb") {
             diagnostics.extend(odb::diagnostics(&file.path, &source, &extension));
         } else {
@@ -4646,161 +4659,6 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
         }
     }
     diagnostics
-}
-
-fn kicad_statistics_handoff_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            return vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::kicad-statistics-unreadable".to_string(),
-                message: format!("KiCad statistics handoff file could not be read: {error}"),
-            }];
-        }
-    };
-    let value: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(value) => value,
-        Err(error) => {
-            return vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::kicad-statistics-invalid".to_string(),
-                message: format!("KiCad statistics handoff JSON could not be parsed: {error}"),
-            }];
-        }
-    };
-    let summary = json_value_summary(&value);
-    let board_summary = kicad_statistics_domain_summary(&value);
-    vec![
-        Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::kicad-statistics-present".to_string(),
-            message: "KiCad JSON statistics handoff is present; HyperDRC records parser evidence but does not import full board-statistics semantics yet".to_string(),
-        },
-        Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::kicad-statistics-summary".to_string(),
-            message: format!(
-                "KiCad statistics parser evidence: objects={}, arrays={}, numbers={}, strings={}, booleans={}, nulls={}, keys={}, layer-values={}, track-values={}, via-values={}, zone-arrays={}, filled-zone-values={}; review against board and manufacturing outputs until full statistics import is implemented",
-                summary.object_count,
-                summary.array_count,
-                summary.number_count,
-                summary.string_count,
-                summary.boolean_count,
-                summary.null_count,
-                summary.key_count,
-                board_summary.layer_value_count,
-                board_summary.track_value_count,
-                board_summary.via_value_count,
-                board_summary.zone_array_count,
-                board_summary.filled_zone_value_count
-            ),
-        },
-    ]
-}
-
-#[derive(Default)]
-struct JsonValueSummary {
-    object_count: usize,
-    array_count: usize,
-    number_count: usize,
-    string_count: usize,
-    boolean_count: usize,
-    null_count: usize,
-    key_count: usize,
-}
-
-fn json_value_summary(value: &serde_json::Value) -> JsonValueSummary {
-    fn visit(value: &serde_json::Value, summary: &mut JsonValueSummary) {
-        match value {
-            serde_json::Value::Object(object) => {
-                summary.object_count += 1;
-                summary.key_count += object.len();
-                for value in object.values() {
-                    visit(value, summary);
-                }
-            }
-            serde_json::Value::Array(array) => {
-                summary.array_count += 1;
-                for value in array {
-                    visit(value, summary);
-                }
-            }
-            serde_json::Value::Number(_) => summary.number_count += 1,
-            serde_json::Value::String(_) => summary.string_count += 1,
-            serde_json::Value::Bool(_) => summary.boolean_count += 1,
-            serde_json::Value::Null => summary.null_count += 1,
-        }
-    }
-
-    let mut summary = JsonValueSummary::default();
-    visit(value, &mut summary);
-    summary
-}
-
-#[derive(Default)]
-struct KiCadStatisticsDomainSummary {
-    layer_value_count: usize,
-    track_value_count: usize,
-    via_value_count: usize,
-    zone_array_count: usize,
-    filled_zone_value_count: usize,
-}
-
-fn kicad_statistics_domain_summary(value: &serde_json::Value) -> KiCadStatisticsDomainSummary {
-    fn visit(value: &serde_json::Value, summary: &mut KiCadStatisticsDomainSummary) {
-        match value {
-            serde_json::Value::Object(object) => {
-                for (key, value) in object {
-                    let normalized = key
-                        .chars()
-                        .filter(|character| character.is_ascii_alphanumeric())
-                        .collect::<String>()
-                        .to_ascii_lowercase();
-                    if matches!(normalized.as_str(), "layers" | "layercount")
-                        && value.as_u64().is_some()
-                    {
-                        summary.layer_value_count += 1;
-                    }
-                    if matches!(normalized.as_str(), "tracks" | "trackcount")
-                        && value.as_u64().is_some()
-                    {
-                        summary.track_value_count += 1;
-                    }
-                    if matches!(normalized.as_str(), "vias" | "viacount")
-                        && value.as_u64().is_some()
-                    {
-                        summary.via_value_count += 1;
-                    }
-                    if normalized == "zones" && value.as_array().is_some() {
-                        summary.zone_array_count += 1;
-                    }
-                    if normalized == "filled" && value.as_bool().is_some() {
-                        summary.filled_zone_value_count += 1;
-                    }
-                    visit(value, summary);
-                }
-            }
-            serde_json::Value::Array(array) => {
-                for value in array {
-                    visit(value, summary);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let mut summary = KiCadStatisticsDomainSummary::default();
-    visit(value, &mut summary);
-    summary
 }
 
 fn is_test_inspection_handoff_name(name: &str) -> bool {
@@ -5051,7 +4909,7 @@ fn test_inspection_table_summary(text: &str) -> Option<TestInspectionTableSummar
     };
     let headers = split_simple_table_row(header, delimiter)
         .into_iter()
-        .map(|header| normalize_test_inspection_header(&header))
+        .map(|header| normalized_field_name(&header))
         .collect::<Vec<_>>();
     if headers.len() < 2 {
         return None;
@@ -5159,9 +5017,10 @@ fn split_simple_table_row(line: &str, delimiter: char) -> Vec<String> {
     cells
 }
 
-fn normalize_test_inspection_header(header: &str) -> String {
+/// Compare statistics keys and inspection headers by lowercase ASCII
+/// letters and digits. Distinct source names can share this spelling.
+fn normalized_field_name(header: &str) -> String {
     header
-        .trim_matches('"')
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
         .collect::<String>()
@@ -6392,117 +6251,6 @@ fn text_artifact_kind_label(kind: checks::TextArtifactParserKind) -> &'static st
         checks::TextArtifactParserKind::Bom => "BOM",
         checks::TextArtifactParserKind::Centroid => "centroid",
         checks::TextArtifactParserKind::Netlist => "netlist",
-    }
-}
-
-fn kicad_drc_report_diagnostics(path: &PathBuf) -> Vec<Diagnostic> {
-    let source = path.display().to_string();
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            return vec![Diagnostic {
-                source,
-                line: None,
-                severity: Severity::Warning,
-                code: "kicad-drc::report-unreadable".to_string(),
-                message: format!("KiCad DRC report could not be read: {error}"),
-            }];
-        }
-    };
-    let value: serde_json::Value = match serde_json::from_str(&text) {
-        Ok(value) => value,
-        Err(error) => {
-            return vec![Diagnostic {
-                source,
-                line: None,
-                severity: Severity::Warning,
-                code: "kicad-drc::report-malformed-json".to_string(),
-                message: format!("KiCad DRC JSON report could not be parsed: {error}"),
-            }];
-        }
-    };
-
-    let mut diagnostics = Vec::new();
-    collect_kicad_drc_diagnostics(&source, &value, &mut diagnostics);
-    diagnostics
-}
-
-fn collect_kicad_drc_diagnostics(
-    source: &str,
-    value: &serde_json::Value,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    match value {
-        serde_json::Value::Array(items) => {
-            for item in items {
-                collect_kicad_drc_diagnostics(source, item, diagnostics);
-            }
-        }
-        serde_json::Value::Object(object) => {
-            if let Some(message) = kicad_drc_message(object) {
-                diagnostics.push(Diagnostic {
-                    source: source.to_string(),
-                    line: None,
-                    severity: kicad_drc_severity(object),
-                    code: kicad_drc_code(object),
-                    message,
-                });
-            }
-            for child in object.values() {
-                collect_kicad_drc_diagnostics(source, child, diagnostics);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn kicad_drc_message(object: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
-    for key in ["description", "message", "text", "title", "error"] {
-        if let Some(value) = object.get(key).and_then(|value| value.as_str()) {
-            let trimmed = value.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
-    }
-    None
-}
-
-fn kicad_drc_code(object: &serde_json::Map<String, serde_json::Value>) -> String {
-    for key in ["type", "code", "rule", "id"] {
-        if let Some(value) = object.get(key).and_then(|value| value.as_str()) {
-            let normalized = value
-                .trim()
-                .chars()
-                .map(|character| {
-                    if character.is_ascii_alphanumeric() {
-                        character.to_ascii_lowercase()
-                    } else {
-                        '-'
-                    }
-                })
-                .collect::<String>()
-                .trim_matches('-')
-                .to_string();
-            if !normalized.is_empty() {
-                return format!("kicad-drc::{normalized}");
-            }
-        }
-    }
-    "kicad-drc::violation".to_string()
-}
-
-fn kicad_drc_severity(object: &serde_json::Map<String, serde_json::Value>) -> Severity {
-    let severity = object
-        .get("severity")
-        .or_else(|| object.get("level"))
-        .and_then(|value| value.as_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if severity.contains("warn") || severity.contains("exclusion") || severity.contains("ignore") {
-        Severity::Warning
-    } else {
-        Severity::Error
     }
 }
 
