@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_on": "2026-12-16",
+  "updated_on": "2026-12-17",
   "plan": "DEVELOPMENT_PLAN.md",
   "research": "ALGORITHM_RESEARCH.md",
   "property_ledger": "../../../docs/properties-status.json",
@@ -6299,6 +6299,31 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-clipped-sweep-replay-16-december-2026",
       "limits": "One retry for predicate uncertainty. Scalar tower recognition can decline. Expression sizes, coefficient work and temporary storage are outside the solver counters."
+    },
+    {
+      "id": "common-translation-sweeps",
+      "source_base_revision": "b6b519641",
+      "properties": [
+        "P6",
+        "P14",
+        "P15",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P37"
+      ],
+      "change": "Prove common translation of fixed polygonal sections on one rational Bézier wall chart. Regularize the selected intervals and preserve the chart on rebuilt walls.",
+      "source": "../src/boolean_kernel/sweep.rs",
+      "regressions": [
+        "affine_sweep_cap_cut_reunion",
+        "monotone_sweep_cap_cut_reunion",
+        "replayed_sweep_interval_booleans",
+        "clipped_sweep_preserves_irrational_hole_walls",
+        "shared_cap_sweep_requires_motion_and_all_holes"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-sweep-reunion-17-december-2026",
+      "limits": "Requires certified sweep solids, matching material cycles, linear wall trims and positive transverse speed across the source. General wall intersections and parameter changes need other routes. No total resource bound."
     }
   ],
   "work_packages": [

@@ -44,6 +44,11 @@ pub(crate) use profile::check_native_loop;
 pub(crate) use profile::positive_radius;
 mod query;
 mod records;
+mod sweep;
+/// Fixed section relative to a candidate shared wall trajectory.
+pub(crate) use sweep::TranslationSection;
+/// Share exact coordinate reduction between sweep queries and reconstruction.
+pub(crate) use sweep::compact_sweep_coordinate;
 mod transfer;
 mod transform;
 mod validation;

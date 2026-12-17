@@ -793,6 +793,41 @@ The retry does not apply to budget exhaustion. The scalar reductions
 have input-dependent costs outside the solver's refinement and promotion
 counters. A further unresolved predicate still returns its typed error.
 
+### Common translation sweeps
+
+For two certified polygon sweeps, the Boolean kernel tries one longitudinal
+wall curve `P(t)` as a shared trajectory. A clipped spatial connector can
+have a fresh unit domain. The extrema of the wall trims in the tensor
+chart supply a candidate interval for each solid. The proof requires
+constant section axes and compares each certified connector with the
+restriction of `P` to that interval, allowing a constant translation of
+the controls and a common positive weight factor.
+
+Express each section relative to `P` by adding that translation to the
+spatial image of every local vertex. Compare the oriented exterior cycles
+and pair all hole cycles, allowing cyclic shifts. A cap partition can
+split a straight edge. Merge adjacent codirected collinear segments for
+comparison only. The model keeps the original wires.
+
+With strictly positive transverse speed over the entire source, each
+point on the swept section has a unique longitudinal coordinate. The
+same section on two intervals therefore reduces union, intersection and
+difference to regularized interval operations. Touching intervals join,
+their intersection is empty and subtraction removes no volume. A
+positive gap stays open. A surviving whole interval can reuse its solid.
+For a new interval, build the caps and connectors from the restricted
+motion, retain the full tensor controls and trim the wall pcurves in
+the original chart. Reduce derived frame and polygon coordinates with
+the exact quadratic reduction used for classification. This can cancel
+radicals from discarded cut planes before they enter every new wall.
+Unrecognized coordinates retain their exact expressions. Validate the
+completed model before returning it. The next operation can recover the
+same source after native replay.
+
+Cycle matching can take quadratic work. Changing axes, reversed or
+nonlinear parameter correspondences and unequal sections need other
+routes. A failed exact comparison or construction propagates its error.
+
 ## Queries and operations
 
 Exact face measurement integrates the actual carrier Jacobian. Planes,

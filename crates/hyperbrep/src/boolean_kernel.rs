@@ -13,6 +13,7 @@ mod coincident;
 mod periodic;
 mod revolution;
 pub(crate) mod sets;
+mod sweep;
 use periodic::periodic_face_trace_lifts;
 use revolution::coaxial_revolution_boolean;
 
@@ -7007,8 +7008,8 @@ pub fn difference(
 
 /// Compute a regularized pair result for validated solids under the caller's strict
 /// scope. XOR is composed above this layer. Try a box gap, analytic containment and
-/// primitive or common-axis reductions in order. A specialist can decline with
-/// `None`. Its error normally stops dispatch.
+/// primitive, common-axis and translated sweep reductions in order. A specialist
+/// can decline with `None`. Its error normally stops dispatch.
 ///
 /// For a failed prism reduction, partition and stitch a fresh intersection graph. If
 /// that also fails on incompatible slabs, try the product identities for certified
@@ -7077,6 +7078,15 @@ fn boolean(
         return Ok(result);
     }
     if let Some(result) = cone_frustum_interval_boolean(
+        first_model,
+        first_solid,
+        second_model,
+        second_solid,
+        operation,
+    )? {
+        return Ok(result);
+    }
+    if let Some(result) = sweep::sweep_interval_boolean(
         first_model,
         first_solid,
         second_model,

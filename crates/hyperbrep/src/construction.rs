@@ -2950,7 +2950,7 @@ pub fn sweep_curve_region(
         };
         let u_axes = vec![u; origins.len()];
         let v_axes = vec![v; origins.len()];
-        sweep_rational_bezier_frame_region(outer, holes, origins, u_axes, v_axes, weights)
+        sweep_rational_bezier_frame_region(outer, holes, origins, u_axes, v_axes, weights, None)
     })
 }
 
@@ -2989,8 +2989,78 @@ pub fn sweep_moving_frame_region(
             frame.u_axes,
             frame.v_axes,
             frame.weights,
+            None,
         )
     })
+}
+
+/// Retain a common longitudinal chart while reconstructing a translated
+/// polygon over a positive subinterval. Use the restricted path for the
+/// cap placements and connectors. The original controls on the walls let
+/// later cap cuts and reunions recover the same longitudinal coordinates.
+/// Compact derived coordinates before expanding them into every wall.
+/// Exact quadratic reduction has no independent total work limit.
+pub(crate) fn sweep_translation_interval(
+    section: &crate::topology::TranslationSection<'_>,
+    source: &Curve3,
+    start: Real,
+    end: Real,
+) -> Result<(ArenaModel, SolidId), ConstructionError> {
+    use crate::topology::compact_sweep_coordinate as reduce;
+
+    let direction = |axis: &Vector3| Vector3(axis.0.each_ref().map(reduce));
+    let offset = direction(&section.offset);
+    let polygon = |contour: &Contour2| {
+        contour
+            .segments()
+            .iter()
+            .map(|edge| Point2::new(reduce(edge.start().x()), reduce(edge.start().y())))
+            .collect::<Vec<_>>()
+    };
+    let outer = polygon(section.profile);
+    let holes = section.holes.iter().map(polygon).collect::<Vec<_>>();
+    let translated = |curve: &Curve3| {
+        let data = curve
+            .rational_bezier_geometry()
+            .ok_or(ConstructionError::UnsupportedSweepPath)?;
+        let points = data
+            .control_points
+            .iter()
+            .map(|point| point.clone() + &offset)
+            .collect::<Vec<_>>();
+        Ok::<_, ConstructionError>((points, data.weights.to_vec()))
+    };
+    let (origins, wall_weights) = translated(source)?;
+    let (control_points, weights) = translated(&source.subcurve(&start, &end)?)?;
+    let u_axes = vec![direction(&section.u); control_points.len()];
+    let v_axes = vec![direction(&section.v); control_points.len()];
+    sweep_rational_bezier_frame_region(
+        &outer,
+        &holes,
+        control_points,
+        u_axes,
+        v_axes,
+        weights,
+        Some(TranslationWalls {
+            origins,
+            weights: wall_weights,
+            start,
+            end,
+        }),
+    )
+}
+
+/// Full translation path and the positive longitudinal range selected
+/// by the cap planes. Only fixed axes are valid with this override.
+struct TranslationWalls {
+    /// Unrestricted frame origin controls.
+    origins: Vec<Point3>,
+    /// Positive weights before restriction.
+    weights: Vec<Real>,
+    /// Lower cap in the tensor chart.
+    start: Real,
+    /// Upper cap in the tensor chart.
+    end: Real,
 }
 
 /// Normalize polygon winding and nesting, prove frame area and
@@ -3005,6 +3075,7 @@ fn sweep_rational_bezier_frame_region(
     u_axes: Vec<Vector3>,
     v_axes: Vec<Vector3>,
     weights: Vec<Real>,
+    walls: Option<TranslationWalls>,
 ) -> Result<(ArenaModel, SolidId), ConstructionError> {
     let outer = normalize_profile(outer, true)?;
     let holes = holes
@@ -3183,11 +3254,17 @@ fn sweep_rational_bezier_frame_region(
         upper_wires,
     )?;
 
+    // Only a fixed translation can supply full wall controls alongside
+    // restricted connectors. De Casteljau restriction preserves the degree.
+    let (origins, weights, start, end) = match walls {
+        Some(walls) => (walls.origins, walls.weights, walls.start, walls.end),
+        None => (origins, weights, Real::zero(), Real::one()),
+    };
     let parameter_corners = [
-        CurvePoint2::new(Real::zero(), Real::zero()),
-        CurvePoint2::new(Real::one(), Real::zero()),
-        CurvePoint2::new(Real::one(), Real::one()),
-        CurvePoint2::new(Real::zero(), Real::one()),
+        CurvePoint2::new(Real::zero(), start.clone()),
+        CurvePoint2::new(Real::one(), start),
+        CurvePoint2::new(Real::one(), end.clone()),
+        CurvePoint2::new(Real::zero(), end),
     ];
     let straight_pcurves = if let Some(progress) = &straight_image {
         let forward = progress

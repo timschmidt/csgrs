@@ -53764,12 +53764,86 @@ Local evidence branch `rustdoc-test-coverage-20261217` at
 `e394b78f71e8ab587c0f0a995cf4016625ac7f3e` retains `docs/evidence/2026-12-17-test-coverage`
 (56 files, 4,001,211 bytes, digest `b53fcd5a91ecb0ce6606a47db330882b59fc98396f32ce626a677531c36c38b2`).
 
+## HyperBREP sweep reunion (17 December 2026)
+
+On `b6b519641` the cap-cut fixture passed without recombination.
+For P6, P14–P15, P17–P20 and P37, added the missing operation on
+the unit square translated along `x = t²` with `z = t` or
+`z = (t + t²)/2`. Union of the middle slab and the two ends failed
+in both orders. The graph reported `FacePartitionUnsupported` for
+affine progress and `UnsupportedCoefficient` for nonaffine progress.
+The archived `fkprobe` covers both orders and `fkred` fails the new
+tests with the original implementation.
+
+### Review and proof
+
+Reviewed the two new modules throughout,
+`crates/hyperbrep/src/topology/sweep.rs` and
+`crates/hyperbrep/src/boolean_kernel/sweep.rs`. Followed certification
+and transfer through `crates/hyperbrep/src/topology/validation/sweep.rs`,
+`crates/hyperbrep/src/topology/mod.rs`, `crates/hyperbrep/src/topology/query.rs`
+and the solid builder. Checked the affected pair dispatch, component
+normalization and public operation in `crates/hyperbrep/src/boolean_kernel.rs`,
+`crates/hyperbrep/src/boolean_kernel/sets.rs` and
+`crates/hyperbrep/src/ownership/boolean.rs`. Traced cap placement,
+rational connectors, wall controls and correspondence in
+`crates/hyperbrep/src/construction.rs`. These larger file reviews
+cover the affected paths.
+
+The [common chart proof](../../crates/hyperbrep/docs/ARCHITECTURE.md#common-translation-sweeps)
+uses wall bounds as candidates. It compares the actual restricted
+motion up to translation and checks complete oriented polygons,
+including a bijection of holes. Strict transverse speed on the source
+makes the product coordinates injective. A partition gave twelve
+outer segments for a four-sided section. Comparing collinear runs
+settles this case without changing the model. The original wall chart
+remains available after rebuilding a proper subinterval. The new route
+adds no public signature, archive field or persistent certificate.
+The [capability record](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
+keeps moving frames and general wall intersections outside this proof.
+
+### Checks and limits
+
+Reviewed the changed fixtures in `crates/hyperbrep/tests/monotone_sweeps.rs`.
+Independent section formulas, volumes, seam classification, rational
+quadratic control storage and weights, replay, recutting and exact
+differences passed. Both ambient policies retained certified union
+receipts. The fresh-process fixture checks a positive gap, cap contact
+and overlapping intervals. Separate controls reject equal end caps on
+different paths and equal-area displaced bores. Omitting the exact
+coordinate reduction failed the rational-control assertion in
+`fkmutate`. See the [cost record](feature-tradeoffs.md#hyperbrep-sweep-reunion-17-december-2026)
+for archive lengths and the transformed consumer. Reduction can decline
+and the solver counters do not bound total work or memory.
+
+Workspace formatting and all-feature HyperBREP library and test Clippy
+passed with warnings denied. The all-feature debug checks in `fkfinal`
+and `fkunit` passed 97 distinct library tests, 106 integration tests and
+six doctests. With default features disabled, 23 sweep and admission tests
+and five downstream HyperBREP-IO spline exchange tests passed. Full
+workflows remain waived. No release benchmark claim.
+
+Rust 1.100.0 private inventories with all features and with default
+features disabled respectively counted 5,967 and 5,820 named items,
+including 1,634 and 1,605 fields. The only direct JSON gaps in ordinary
+builds were 804 and 781 derived methods, all covered by rendered trait
+links on 343 and 333 pages. Hidden builds additionally exposed 37 and
+35 compiler-owned `Eq::assert_fields_are_eq` methods without prose.
+The test compiler and libtest lists agreed on 427 documented library
+tests and 13 documented sweep tests. The sweep test target documented
+all 27 other named items. See `fkrender`, `fkhidden`, `fkexpanded` and
+`fkfixture`. These inventories cover the named configurations and do
+not establish a complete semantic audit.
+
+Local evidence branch `rustdoc-sweep-reunion-20261217` at
+`15dedc35b976fd5c9dec9957c7b78d1a7437d45f` retains `docs/evidence/2026-12-17-sweep-reunion`
+(81 files, 2,098,302 bytes, digest `618e395978421220f6d168830350e0e269d771d3e219b81b7b928ed4fc48e32d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory. Continue the ownership and kernel benchmark reviews.
-Reproduce the reported refusal to reunite the cap-cut sweep pieces.
 Check collapsed angular fibers at poles and apices against trims
 excluding the canonical seam.
 Review incidence proofs for nearest represented parameters and

@@ -646,6 +646,16 @@ At half height the left wall of the unit square lies at `(3 − √5)/2`.
 Both walls and points `10⁻²⁴` to either side classify after native replay
 and reflection. Exact reduction can still decline on other expressions.
 
+[Common translation sweeps](ARCHITECTURE.md#common-translation-sweeps)
+support regularized interval Booleans when the wall trims have linear
+pcurves and both solids prove the same fixed polygonal section and motion
+in one strictly advancing chart. The
+[reunion tests](../tests/monotone_sweeps.rs) cover the quadratic sweep
+above and its affine-height counterpart, including both operand orders.
+They also exercise a through-hole, positive gaps, touching caps and
+overlapping trims after replay. General intersections between curved
+walls remain outside this reduction.
+
 One full circular arc can bound a disk in either direction. The contour
 and path builders support extrusion, including circular through-holes,
 and revolution at strictly positive radius. One closed meridian supplies

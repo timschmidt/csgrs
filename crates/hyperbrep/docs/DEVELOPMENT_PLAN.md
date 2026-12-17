@@ -2651,8 +2651,10 @@ recognizer or surface-pair case. Measurements are in
     unresolved at half height. The [section retry](ARCHITECTURE.md#clipped-sweep-replay)
     now decides these samples. More general radical expressions can
     still exceed the available sign proofs;
-  - the reunion of a sweep's cap-cut pieces fails with
-    `FallbackFailed { FacePartitionUnsupported }`, for affine progress too;
+  - cap-cut pieces now reunite for
+    [common translation sweeps](ARCHITECTURE.md#common-translation-sweeps).
+    Extending the interval proof to changing axes and different wall
+    parameterizations remains open;
   - the Sturm fallback is a fixed exact computation of degree `2d - 1` that
     `WorkBudget` does not charge.
 - **Straight degree-elevated sweeps.** A straight sweep along an affine path

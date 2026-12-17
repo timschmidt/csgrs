@@ -2043,11 +2043,7 @@ impl CertifiedCurveSweepShell {
     fn reduced_for_classification(&self) -> Result<Self, GeometryError> {
         use crate::reservation::reserved_geometry_buffer;
 
-        let reduce = |value: &Real| {
-            value
-                .compact_quadratic_tower()
-                .unwrap_or_else(|| value.clone())
-        };
+        use super::compact_sweep_coordinate as reduce;
         let reduce_path = |path: &Curve3| -> Result<Curve3, GeometryError> {
             let Curve3ExactData::RationalBezier {
                 mut control_points,

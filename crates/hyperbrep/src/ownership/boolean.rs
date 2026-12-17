@@ -64,6 +64,13 @@ pub fn symmetric_difference(first: &BodySet, second: &BodySet) -> Result<BodySet
 /// alone do not establish profile equality; unequal-profile stepped shells
 /// retain their existing intersection and stitching restrictions.
 ///
+/// Fixed-frame polygon sweeps can combine cap cuts when both solids
+/// prove the same translated section, including holes, on a common
+/// rational Bézier wall chart with strictly positive transverse speed.
+/// New intervals retain that chart for further cuts. Moving frames,
+/// nonlinear parameter changes and general wall intersections still
+/// depend on other routes and can return [`BooleanError::FallbackFailed`].
+///
 /// For intact parallel cylinders in unequal slabs, union can reuse an
 /// operand that contains the other in both disk and height, including
 /// internal tangency. A positive axial or radial gap keeps the two solids

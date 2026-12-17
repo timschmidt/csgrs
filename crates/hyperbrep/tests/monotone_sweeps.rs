@@ -1,4 +1,4 @@
-//! Fixed-frame curve sweeps whose plane progress is monotone but not affine.
+//! Fixed-frame curve sweeps with affine and nonaffine monotone progress.
 //!
 //! Expected sets come from closed forms that do not use the sweep kernel: a
 //! straight prism, or the inverse of the progress polynomial together with the
@@ -645,12 +645,112 @@ fn sweep_and_slab() -> (BodySet, BodySet) {
         quadratic_lateral_path(),
     )
     .unwrap();
-    let slab = builder::cuboid(
+    (swept, cap_slab())
+}
+
+/// Keep the full unit square, including its lateral motion, at each
+/// height between the two transverse cutting planes.
+fn cap_slab() -> BodySet {
+    builder::cuboid(
         point(-Real::from(2), -Real::from(2), q(1, 4)),
         point(Real::from(3), Real::from(3), q(3, 4)),
     )
+    .unwrap()
+}
+
+/// Recombine all three pieces in both orders. Internal cap interiors must
+/// disappear and every lateral section must still follow the authored law.
+fn check_reunion(source: BodySet, slab: BodySet, offset: fn(&Real) -> Real, middle_z: Real) {
+    let middle = boolean::intersection(&source, &slab).unwrap();
+    let ends = boolean::difference(&source, &slab).unwrap();
+    assert_eq!((middle.len(), ends.len()), (1, 2));
+    let clipped = replay(&middle);
+    let middle = BodySet::from_solid(clipped.solids().next().unwrap());
+    for (first, second, policy) in [
+        (&middle, &ends, hypercurve::PredicatePolicy::STRICT),
+        (&ends, &middle, hypercurve::PredicatePolicy::APPROXIMATE_512),
+    ] {
+        let receipt = hypercurve::evaluate_under(policy, || boolean::union(first, second));
+        assert_eq!(receipt.certainty(), hypercurve::CurveCertainty::Certified);
+        let joined = receipt.into_unverified().unwrap();
+        assert_exact(&body(&joined).volume().unwrap(), &Real::one());
+        let model = replay(&joined);
+        let restored = BodySet::from_solid(model.solids().next().unwrap());
+        // The two irrational cuts cancel completely. Preserve the
+        // rational control representation for the next intersection.
+        let connectors = model
+            .curves()
+            .filter_map(|curve| curve.geometry().rational_bezier_geometry())
+            .collect::<Vec<_>>();
+        assert_eq!(connectors.len(), 4);
+        for connector in connectors {
+            let [start, mid, end] = connector.control_points else {
+                panic!("expected a quadratic connector")
+            };
+            for control in [start, mid, end] {
+                for coordinate in [&control.x, &control.y, &control.z] {
+                    assert!(coordinate.exact_rational_ref().is_some());
+                }
+            }
+            assert_exact(&start.z, &Real::zero());
+            assert_exact(&mid.z, &middle_z);
+            assert_exact(&end.z, &Real::one());
+            assert_exact(&mid.x, &start.x);
+            assert_exact(&end.x, &(&start.x + Real::one()));
+            assert_exact(&mid.y, &start.y);
+            assert_exact(&end.y, &start.y);
+            for weight in connector.weights {
+                assert_exact(weight, &Real::one());
+            }
+        }
+        let recut = boolean::intersection(&restored, &slab).unwrap();
+        assert_exact(&body(&recut).volume().unwrap(), &q(1, 2));
+        assert!(
+            boolean::symmetric_difference(&recut, &middle)
+                .unwrap()
+                .is_empty()
+        );
+        for level in [q(1, 8), q(1, 4), q(1, 2), q(3, 4), q(7, 8)] {
+            let left = offset(&level);
+            for x in [-q(1, 8), Real::zero(), q(1, 2), Real::one(), q(9, 8)] {
+                let sample = point(&left + x, q(1, 2), level.clone());
+                let expected = shifted_square_location(&sample, &left);
+                for set in [&joined, &restored] {
+                    assert_eq!(body(set).classify_point(&sample).unwrap(), expected);
+                }
+            }
+        }
+        assert!(
+            boolean::symmetric_difference(&restored, &source)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+/// The affine height law gives rational trim parameters on the curved walls.
+#[test]
+fn affine_sweep_cap_cut_reunion() {
+    let slab = cap_slab();
+    let source = builder::sweep_curve(
+        &polygon(&[(0, 0), (1, 0), (1, 1), (0, 1)]),
+        Vector3::x(),
+        Vector3::y(),
+        bezier(&[
+            (0.into(), 0.into()),
+            (0.into(), q(1, 2)),
+            (1.into(), 1.into()),
+        ]),
+    )
     .unwrap();
-    (swept, slab)
+    check_reunion(source, slab, |z| z * z, q(1, 2));
+}
+
+/// Nonaffine progress locates both cut planes at irrational parameters.
+#[test]
+fn monotone_sweep_cap_cut_reunion() {
+    let (source, slab) = sweep_and_slab();
+    check_reunion(source, slab, quadratic_lateral_offset, q(1, 4));
 }
 
 /// Cut out the slab between heights `1/4` and `3/4`. Require half the volume in the
@@ -755,7 +855,8 @@ fn clipped_sweep_walls_replay_in_a_fresh_process() {
 }
 
 /// Clip the holed section to half its height. At the irrational offset,
-/// replay must preserve both hole walls and exclude the center of the bore.
+/// both reunion orders must preserve the hole walls and exclude the
+/// center of the bore. Replay the middle and one reunited solid.
 #[test]
 fn clipped_sweep_preserves_irrational_hole_walls() {
     let outer = polygon(&[(0, 0), (4, 0), (4, 4), (0, 4)]);
@@ -774,10 +875,34 @@ fn clipped_sweep_preserves_irrational_hole_walls() {
     )
     .unwrap();
     let middle = boolean::intersection(&swept, &slab).unwrap();
+    let ends = boolean::difference(&swept, &middle).unwrap();
+    let joined = boolean::union(&ends, &middle).unwrap();
+    let reverse = boolean::union(&middle, &ends).unwrap();
+    assert_exact(&body(&reverse).volume().unwrap(), &Real::from(12));
+    assert!(
+        boolean::symmetric_difference(&swept, &reverse)
+            .unwrap()
+            .is_empty()
+    );
+    let rejoined = replay(&joined);
+    let restored = rejoined.solids().next().unwrap();
+    assert_exact(&restored.volume().unwrap(), &Real::from(12));
+    assert!(
+        boolean::symmetric_difference(&swept, &joined)
+            .unwrap()
+            .is_empty()
+    );
     let model = replay(&middle);
     let offset = quadratic_lateral_offset(&q(1, 2));
     for solid in [body(&middle), model.solids().next().unwrap()] {
         assert_exact(&solid.volume().unwrap(), &Real::from(6));
+    }
+    for solid in [
+        body(&middle),
+        model.solids().next().unwrap(),
+        restored,
+        body(&reverse),
+    ] {
         for (x, expected) in [
             (Real::zero(), SolidPointLocation::Boundary),
             (q(1, 2), SolidPointLocation::Inside),
@@ -791,4 +916,83 @@ fn clipped_sweep_preserves_irrational_hole_walls() {
             assert_eq!(solid.classify_point(&sample).unwrap(), expected);
         }
     }
+}
+
+/// In a fresh process subtract the clipped solid from the original, then
+/// rejoin each end separately. The overlapping three-quarter sweeps select
+/// exactly the middle. The two removed end caps carry no material volume.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn replayed_sweep_interval_booleans() {
+    model_replay::in_both(
+        "replayed_sweep_interval_booleans",
+        "CSGRS_SWEEP_INTERVAL",
+        || {
+            let (swept, slab) = sweep_and_slab();
+            boolean::intersection(&swept, &slab)
+                .unwrap()
+                .model()
+                .to_json()
+                .unwrap()
+        },
+        |text| {
+            let model = RawModel::from_json(text, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            let middle = BodySet::from_solid(model.solids().next().unwrap());
+            let (swept, _) = sweep_and_slab();
+            let ends = boolean::difference(&swept, &middle).unwrap();
+            assert_eq!(ends.len(), 2);
+            let mut pieces = ends.bodies().map(BodySet::from_solid);
+            let a = pieces.next().unwrap();
+            let b = pieces.next().unwrap();
+            let separate = boolean::union(&a, &b).unwrap();
+            assert_eq!(separate.len(), 2);
+            assert_exact(&volume(&separate), &q(1, 2));
+            for end in [&a, &b] {
+                assert_exact(&volume(end), &q(1, 4));
+                assert!(boolean::intersection(&middle, end).unwrap().is_empty());
+                assert_exact(
+                    &volume(&boolean::difference(end, &middle).unwrap()),
+                    &q(1, 4),
+                );
+            }
+            let left = boolean::union(&a, &middle).unwrap();
+            let right = boolean::union(&middle, &b).unwrap();
+            for part in [&left, &right] {
+                assert_exact(&body(part).volume().unwrap(), &q(3, 4));
+            }
+            let reloaded = replay(&left);
+            let left = BodySet::from_solid(reloaded.solids().next().unwrap());
+            let overlap = boolean::intersection(&left, &right).unwrap();
+            assert_exact(&body(&overlap).volume().unwrap(), &q(1, 2));
+            for (z, expected) in [
+                (q(1, 8), SolidPointLocation::Outside),
+                (q(1, 4), SolidPointLocation::Boundary),
+                (q(1, 2), SolidPointLocation::Inside),
+                (q(3, 4), SolidPointLocation::Boundary),
+                (q(7, 8), SolidPointLocation::Outside),
+            ] {
+                let sample = point(quadratic_lateral_offset(&z) + q(1, 2), q(1, 2), z);
+                assert_eq!(body(&overlap).classify_point(&sample).unwrap(), expected);
+            }
+            for (first, second, end) in [(&left, &right, &a), (&right, &left, &b)] {
+                let remainder = boolean::difference(first, second).unwrap();
+                assert_exact(&body(&remainder).volume().unwrap(), &q(1, 4));
+                assert!(
+                    boolean::symmetric_difference(&remainder, end)
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+            let joined = boolean::union(&left, &right).unwrap();
+            assert_exact(&body(&joined).volume().unwrap(), &Real::one());
+            assert!(
+                boolean::symmetric_difference(&swept, &joined)
+                    .unwrap()
+                    .is_empty()
+            );
+        },
+    );
 }

@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP sweep reunion (17 December 2026)
+
+Keep the [interval operation](rustdoc-audit.md#hyperbrep-sweep-reunion-17-december-2026)
+for two restrictions of the same translation sweep. The parent failed
+to reunite the cut pieces. The specialization compares complete motion
+and material cycles before constructing a result. Pairing many holes
+can take quadratic work. At phase close, review whether those comparisons
+or repeated frame reductions warrant shared proof data.
+
+The unit-square sweep with `z = (t + t²)/2` occupied 41,698 native JSON
+bytes. The first working reconstruction copied canceled radicals into
+the walls. Reuniting the middle with the ends gave 290,988 bytes, or
+1,965,016 with operands swapped. Reducing derived frame and profile
+coordinates first gave 41,717 and 41,707 bytes. These are development
+variants of the new operation. The final no-default-feature consumer
+reproduced the smaller sizes and per-order digests in two processes.
+The orders represent equal sets but can choose different frames.
+
+A separate Linux x86-64 development consumer applied nonuniform scaling,
+reunited both ways and checked native replay and exact differences.
+Its executable occupied 83,044,816 bytes. One process peaked at
+37,948 KiB resident including construction and verification. See
+`fkbefore`, `fkafter`, `fkstorage`, `fkoutside` and `fkmeasure` in the
+linked evidence. No shipped-size, allocation or timing comparison.
+
 ### Hypercurve area and first moments (17 December 2026)
 
 Keep the [measurement repairs](rustdoc-audit.md#hypercurve-area-and-first-moments-17-december-2026)
