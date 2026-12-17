@@ -9,13 +9,15 @@
 //! Scalar sign tests follow the curve policy. A caller that permits a terminal
 //! decision needs its enclosing certainty receipt. Read the report status even
 //! for a decided classification. It can carry a tie, a stationary tangent or an
-//! unresolved construction. Work refusals are also recorded by the enclosing
-//! Hypersolve budget.
+//! unresolved construction. A work or storage refusal instead returns an
+//! uncertain classification before a geometric fallback or order is published.
 
 use hypersolve::RealInterval;
 use std::{cmp::Ordering, sync::Arc};
 
+use crate::UncertaintyReason;
 use crate::classify::compare_reals;
+use crate::policy::decided_after_work;
 use crate::{Classification, CurveContext, RationalBezierAlgebraicTangentImage2};
 use hyperreal::{Real, RealSign};
 use hypersolve::{
@@ -317,7 +319,8 @@ pub(crate) fn compare_algebraic_tangent_filled_left_face_sign_only(
 }
 
 /// Determine the orientation of two endpoint derivatives. A missing scalar yields Unsupported
-/// and a retained scalar with unresolved sign yields RealSign.
+/// and a retained scalar with unresolved sign yields RealSign. Resource failures
+/// propagate separately, including when both tangents share a parameter.
 pub(crate) fn algebraic_endpoint_tangent_cross_sign(
     first: &RationalBezierAlgebraicTangentImage2,
     second: &RationalBezierAlgebraicTangentImage2,
@@ -334,7 +337,7 @@ pub(crate) fn tangent_cross_sign(
     second: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
 ) -> Classification<RealSign> {
-    classified_product_sign(cross_sign(first, second, policy, false))
+    classified_product_sign(decided!(cross_sign(first, second, policy, false)))
 }
 
 /// Distinguish the forward and backward collinear rays using their dot product.
@@ -343,7 +346,7 @@ pub(crate) fn tangent_dot_sign(
     second: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
 ) -> Classification<RealSign> {
-    classified_product_sign(dot_sign(first, second, policy, false))
+    classified_product_sign(decided!(dot_sign(first, second, policy, false)))
 }
 
 /// Translate represented product evidence into a traversal sign or its failure.
@@ -375,7 +378,7 @@ fn compare_algebraic_tangent_turn_from_base_impl(
     reverse_within_half: bool,
 ) -> Classification<BezierAlgebraicTangentOrderEvidence> {
     for tangent in [base, first, second] {
-        match tangent_nonzero(tangent, policy) {
+        match decided!(tangent_nonzero(tangent, policy)) {
             AlgebraicTangentNonzero::Nonzero => {}
             AlgebraicTangentNonzero::Zero(evidence) => {
                 return Classification::Decided(order_evidence(
@@ -410,72 +413,74 @@ fn compare_algebraic_tangent_turn_from_base_impl(
         }
     }
 
-    let (first_half, base_first_cross) = match turn_half(base, first, policy, retain_scalar) {
-        AlgebraicHalfTurn::Half(half, cross) => (half, cross),
-        AlgebraicHalfTurn::ZeroTangent(cross, dot) => {
-            return Classification::Decided(order_evidence(
-                BezierAlgebraicTangentOrderStatus::ZeroTangent,
-                None,
-                Some(cross),
-                None,
-                Some(dot),
-                Some("first tangent has zero direction relative to base".to_owned()),
-            ));
-        }
-        AlgebraicHalfTurn::Undecided(cross, dot) => {
-            return Classification::Decided(order_evidence(
-                BezierAlgebraicTangentOrderStatus::SignUndecided,
-                None,
-                Some(cross),
-                None,
-                dot,
-                Some("could not certify first candidate half-turn".to_owned()),
-            ));
-        }
-        AlgebraicHalfTurn::ArithmeticFailed(cross, dot) => {
-            return Classification::Decided(order_evidence(
-                BezierAlgebraicTangentOrderStatus::ArithmeticFailed,
-                None,
-                Some(cross),
-                None,
-                dot,
-                Some("could not construct first candidate half-turn scalar".to_owned()),
-            ));
-        }
-    };
-    let (second_half, base_second_cross) = match turn_half(base, second, policy, retain_scalar) {
-        AlgebraicHalfTurn::Half(half, cross) => (half, cross),
-        AlgebraicHalfTurn::ZeroTangent(cross, dot) => {
-            return Classification::Decided(order_evidence(
-                BezierAlgebraicTangentOrderStatus::ZeroTangent,
-                None,
-                Some(base_first_cross),
-                Some(cross),
-                Some(dot),
-                Some("second tangent has zero direction relative to base".to_owned()),
-            ));
-        }
-        AlgebraicHalfTurn::Undecided(cross, dot) => {
-            return Classification::Decided(order_evidence(
-                BezierAlgebraicTangentOrderStatus::SignUndecided,
-                None,
-                Some(base_first_cross),
-                Some(cross),
-                dot,
-                Some("could not certify second candidate half-turn".to_owned()),
-            ));
-        }
-        AlgebraicHalfTurn::ArithmeticFailed(cross, dot) => {
-            return Classification::Decided(order_evidence(
-                BezierAlgebraicTangentOrderStatus::ArithmeticFailed,
-                None,
-                Some(base_first_cross),
-                Some(cross),
-                dot,
-                Some("could not construct second candidate half-turn scalar".to_owned()),
-            ));
-        }
-    };
+    let (first_half, base_first_cross) =
+        match decided!(turn_half(base, first, policy, retain_scalar)) {
+            AlgebraicHalfTurn::Half(half, cross) => (half, cross),
+            AlgebraicHalfTurn::ZeroTangent(cross, dot) => {
+                return Classification::Decided(order_evidence(
+                    BezierAlgebraicTangentOrderStatus::ZeroTangent,
+                    None,
+                    Some(cross),
+                    None,
+                    Some(dot),
+                    Some("first tangent has zero direction relative to base".to_owned()),
+                ));
+            }
+            AlgebraicHalfTurn::Undecided(cross, dot) => {
+                return Classification::Decided(order_evidence(
+                    BezierAlgebraicTangentOrderStatus::SignUndecided,
+                    None,
+                    Some(cross),
+                    None,
+                    dot,
+                    Some("could not certify first candidate half-turn".to_owned()),
+                ));
+            }
+            AlgebraicHalfTurn::ArithmeticFailed(cross, dot) => {
+                return Classification::Decided(order_evidence(
+                    BezierAlgebraicTangentOrderStatus::ArithmeticFailed,
+                    None,
+                    Some(cross),
+                    None,
+                    dot,
+                    Some("could not construct first candidate half-turn scalar".to_owned()),
+                ));
+            }
+        };
+    let (second_half, base_second_cross) =
+        match decided!(turn_half(base, second, policy, retain_scalar)) {
+            AlgebraicHalfTurn::Half(half, cross) => (half, cross),
+            AlgebraicHalfTurn::ZeroTangent(cross, dot) => {
+                return Classification::Decided(order_evidence(
+                    BezierAlgebraicTangentOrderStatus::ZeroTangent,
+                    None,
+                    Some(base_first_cross),
+                    Some(cross),
+                    Some(dot),
+                    Some("second tangent has zero direction relative to base".to_owned()),
+                ));
+            }
+            AlgebraicHalfTurn::Undecided(cross, dot) => {
+                return Classification::Decided(order_evidence(
+                    BezierAlgebraicTangentOrderStatus::SignUndecided,
+                    None,
+                    Some(base_first_cross),
+                    Some(cross),
+                    dot,
+                    Some("could not certify second candidate half-turn".to_owned()),
+                ));
+            }
+            AlgebraicHalfTurn::ArithmeticFailed(cross, dot) => {
+                return Classification::Decided(order_evidence(
+                    BezierAlgebraicTangentOrderStatus::ArithmeticFailed,
+                    None,
+                    Some(base_first_cross),
+                    Some(cross),
+                    dot,
+                    Some("could not construct second candidate half-turn scalar".to_owned()),
+                ));
+            }
+        };
 
     if first_half != second_half {
         return Classification::Decided(order_evidence(
@@ -492,7 +497,7 @@ fn compare_algebraic_tangent_turn_from_base_impl(
         ));
     }
 
-    let first_second_cross = cross_sign(first, second, policy, retain_scalar);
+    let first_second_cross = decided!(cross_sign(first, second, policy, retain_scalar));
     match sign_status(&first_second_cross) {
         ScalarSignStatus::Positive => Classification::Decided(order_evidence(
             BezierAlgebraicTangentOrderStatus::Ordered,
@@ -564,7 +569,7 @@ pub(crate) fn compare_algebraic_same_tangent_second_order(
     policy: &CurveContext,
 ) -> Classification<BezierAlgebraicSameTangentOrderEvidence> {
     for tangent in [first_tangent, second_tangent] {
-        match tangent_nonzero(tangent, policy) {
+        match decided!(tangent_nonzero(tangent, policy)) {
             AlgebraicTangentNonzero::Nonzero => {}
             AlgebraicTangentNonzero::Zero(evidence) => {
                 return Classification::Decided(same_tangent_evidence(
@@ -599,8 +604,18 @@ pub(crate) fn compare_algebraic_same_tangent_second_order(
         }
     }
 
-    let first_cross = cross_sign(first_tangent, first_second_derivative, policy, true);
-    let second_cross = cross_sign(second_tangent, second_second_derivative, policy, true);
+    let first_cross = decided!(cross_sign(
+        first_tangent,
+        first_second_derivative,
+        policy,
+        true
+    ));
+    let second_cross = decided!(cross_sign(
+        second_tangent,
+        second_second_derivative,
+        policy,
+        true
+    ));
     match (sign_status(&first_cross), sign_status(&second_cross)) {
         (ScalarSignStatus::ArithmeticFailed, _) | (_, ScalarSignStatus::ArithmeticFailed) => {
             Classification::Decided(same_tangent_evidence(
@@ -692,7 +707,7 @@ pub(crate) fn compare_algebraic_same_tangent_third_order(
     policy: &CurveContext,
 ) -> Classification<BezierAlgebraicSameTangentOrderEvidence> {
     for tangent in [first_tangent, second_tangent] {
-        match tangent_nonzero(tangent, policy) {
+        match decided!(tangent_nonzero(tangent, policy)) {
             AlgebraicTangentNonzero::Nonzero => {}
             AlgebraicTangentNonzero::Zero(evidence) => {
                 return Classification::Decided(same_tangent_evidence(
@@ -727,8 +742,18 @@ pub(crate) fn compare_algebraic_same_tangent_third_order(
         }
     }
 
-    let first_cross = cross_sign(first_tangent, first_third_derivative, policy, true);
-    let second_cross = cross_sign(second_tangent, second_third_derivative, policy, true);
+    let first_cross = decided!(cross_sign(
+        first_tangent,
+        first_third_derivative,
+        policy,
+        true
+    ));
+    let second_cross = decided!(cross_sign(
+        second_tangent,
+        second_third_derivative,
+        policy,
+        true
+    ));
     match (sign_status(&first_cross), sign_status(&second_cross)) {
         (ScalarSignStatus::ArithmeticFailed, _) | (_, ScalarSignStatus::ArithmeticFailed) => {
             Classification::Decided(same_tangent_evidence(
@@ -802,8 +827,8 @@ pub(crate) fn compare_algebraic_equal_curvature_third_order(
     second: [&BezierAlgebraicTangentVector2; 3],
     policy: &CurveContext,
 ) -> Classification<BezierAlgebraicSameTangentOrderEvidence> {
-    let first_speed = norm_squared_sign(first[0], policy);
-    let second_speed = norm_squared_sign(second[0], policy);
+    let first_speed = decided!(norm_squared_sign(first[0], policy));
+    let second_speed = decided!(norm_squared_sign(second[0], policy));
     for speed in [&first_speed, &second_speed] {
         let status = match sign_status(speed) {
             ScalarSignStatus::Positive => continue,
@@ -824,15 +849,19 @@ pub(crate) fn compare_algebraic_equal_curvature_third_order(
             speed.message.clone(),
         ));
     }
-    let first_witness = graph_third_derivative_witness(first, &first_speed, policy);
-    let second_witness = graph_third_derivative_witness(second, &second_speed, policy);
-    let difference = normalized_graph_third_difference(
+    let first_witness = decided!(graph_third_derivative_witness(first, &first_speed, policy));
+    let second_witness = decided!(graph_third_derivative_witness(
+        second,
+        &second_speed,
+        policy
+    ));
+    let difference = decided!(normalized_graph_third_difference(
         &first_witness,
         &second_witness,
         &first_speed,
         &second_speed,
         policy,
-    );
+    ));
     let (status, ordering) = match sign_status(&difference) {
         ScalarSignStatus::Negative => (
             BezierAlgebraicSameTangentOrderStatus::Ordered,
@@ -866,15 +895,15 @@ fn graph_third_derivative_witness(
     [tangent, acceleration, jerk]: [&BezierAlgebraicTangentVector2; 3],
     speed: &BezierAlgebraicScalarSignEvidence,
     policy: &CurveContext,
-) -> BezierAlgebraicScalarSignEvidence {
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
     // If S=v.v, the graph derivative along the common unit tangent is
     // [S*cross(v,j)-3*cross(v,a)*(v.a)]/S^3. The second term removes
     // tangential parameter acceleration; its sign is not a side-of-curve
     // decision when the already-equal curvature is nonzero.
-    let jerk_cross = cross_sign(tangent, jerk, policy, true);
-    let acceleration_cross = cross_sign(tangent, acceleration, policy, true);
-    let acceleration_dot = dot_sign(tangent, acceleration, policy, true);
-    if let Some(evidence) = selected_scalar_calculation(
+    let jerk_cross = decided!(cross_sign(tangent, jerk, policy, true));
+    let acceleration_cross = decided!(cross_sign(tangent, acceleration, policy, true));
+    let acceleration_dot = decided!(dot_sign(tangent, acceleration, policy, true));
+    if let Some(evidence) = decided!(selected_scalar_calculation(
         &[speed, &jerk_cross, &acceleration_cross, &acceleration_dot],
         |field, values| {
             let normal = field.multiply(&values[0], &values[1])?;
@@ -882,8 +911,8 @@ fn graph_third_derivative_witness(
             let correction = field.multiply(&field.constant(Real::from(3)), &along)?;
             field.subtract(&normal, &correction)
         },
-    ) {
-        return evidence;
+    )) {
+        return Classification::Decided(evidence);
     }
     let normal = binary_from_roots(
         speed.represented_scalar(),
@@ -926,16 +955,16 @@ fn normalized_graph_third_difference(
     first_speed: &BezierAlgebraicScalarSignEvidence,
     second_speed: &BezierAlgebraicScalarSignEvidence,
     policy: &CurveContext,
-) -> BezierAlgebraicScalarSignEvidence {
-    if let Some(evidence) = selected_scalar_calculation(
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
+    if let Some(evidence) = decided!(selected_scalar_calculation(
         &[first, second, first_speed, second_speed],
         |field, values| {
             let first_scaled = field.multiply(&values[0], &field.pow(&values[3], 3)?)?;
             let second_scaled = field.multiply(&values[1], &field.pow(&values[2], 3)?)?;
             field.subtract(&first_scaled, &second_scaled)
         },
-    ) {
-        return evidence;
+    )) {
+        return Classification::Decided(evidence);
     }
     let (Some(first), Some(second), Some(first_speed), Some(second_speed)) = (
         first.represented_scalar(),
@@ -1050,23 +1079,24 @@ enum AlgebraicHalfTurn {
 fn tangent_nonzero(
     tangent: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
-) -> AlgebraicTangentNonzero {
+) -> Classification<AlgebraicTangentNonzero> {
+    decided!(decided_after_work(()));
     if tangent.represented_coordinates().is_some_and(|(x, y)| {
         [x, y].into_iter().any(|coordinate| {
             representation_sign(coordinate, policy).is_some_and(|sign| sign != Ordering::Equal)
         })
     }) {
-        return AlgebraicTangentNonzero::Nonzero;
+        return decided_after_work(AlgebraicTangentNonzero::Nonzero);
     }
-    let norm = norm_squared_sign(tangent, policy);
-    match sign_status(&norm) {
+    let norm = decided!(norm_squared_sign(tangent, policy));
+    decided_after_work(match sign_status(&norm) {
         ScalarSignStatus::Positive => AlgebraicTangentNonzero::Nonzero,
         ScalarSignStatus::Zero => AlgebraicTangentNonzero::Zero(norm),
         ScalarSignStatus::Negative | ScalarSignStatus::Undecided => {
             AlgebraicTangentNonzero::Undecided(norm)
         }
         ScalarSignStatus::ArithmeticFailed => AlgebraicTangentNonzero::ArithmeticFailed(norm),
-    }
+    })
 }
 
 /// Use the base-cross-candidate sign to partition the directed circle. Collinear rays use the
@@ -1076,13 +1106,13 @@ fn turn_half(
     candidate: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
     retain_scalar: bool,
-) -> AlgebraicHalfTurn {
-    let cross = cross_sign(base, candidate, policy, retain_scalar);
-    match sign_status(&cross) {
+) -> Classification<AlgebraicHalfTurn> {
+    let cross = decided!(cross_sign(base, candidate, policy, retain_scalar));
+    decided_after_work(match sign_status(&cross) {
         ScalarSignStatus::Positive => AlgebraicHalfTurn::Half(0, cross),
         ScalarSignStatus::Negative => AlgebraicHalfTurn::Half(1, cross),
         ScalarSignStatus::Zero => {
-            let dot = dot_sign(base, candidate, policy, retain_scalar);
+            let dot = decided!(dot_sign(base, candidate, policy, retain_scalar));
             match sign_status(&dot) {
                 ScalarSignStatus::Positive => AlgebraicHalfTurn::Half(0, cross),
                 ScalarSignStatus::Negative => AlgebraicHalfTurn::Half(1, cross),
@@ -1095,7 +1125,7 @@ fn turn_half(
         }
         ScalarSignStatus::Undecided => AlgebraicHalfTurn::Undecided(cross, None),
         ScalarSignStatus::ArithmeticFailed => AlgebraicHalfTurn::ArithmeticFailed(cross, None),
-    }
+    })
 }
 
 /// Sign the planar determinant. Retain its represented difference when requested, use a
@@ -1105,7 +1135,8 @@ fn cross_sign(
     right: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
     retain_scalar: bool,
-) -> BezierAlgebraicScalarSignEvidence {
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
+    decided!(decided_after_work(()));
     let (Some((left_x, left_y)), Some((right_x, right_y))) = (
         left.represented_coordinates(),
         right.represented_coordinates(),
@@ -1128,7 +1159,10 @@ fn cross_sign(
         AlgebraicRootArithmeticOp::Subtract,
         policy,
     );
-    let mut evidence = scalar_sign_evidence(vec![left_x_right_y, left_y_right_x, scalar], policy);
+    let mut evidence = decided!(scalar_sign_evidence(
+        vec![left_x_right_y, left_y_right_x, scalar],
+        policy
+    ));
     if evidence.sign.is_none() {
         evidence.sign = interval_bilinear_sign(left_x, right_y, left_y, right_x, false, policy);
         if evidence.sign.is_some() {
@@ -1136,7 +1170,7 @@ fn cross_sign(
                 Some("cross-product sign from coordinate root enclosures".to_owned());
         }
     }
-    evidence
+    decided_after_work(evidence)
 }
 
 /// Sign the inner product using represented products or their enclosure. A derivative without
@@ -1146,7 +1180,8 @@ fn dot_sign(
     right: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
     retain_scalar: bool,
-) -> BezierAlgebraicScalarSignEvidence {
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
+    decided!(decided_after_work(()));
     let (Some((left_x, left_y)), Some((right_x, right_y))) = (
         left.represented_coordinates(),
         right.represented_coordinates(),
@@ -1169,14 +1204,17 @@ fn dot_sign(
         AlgebraicRootArithmeticOp::Add,
         policy,
     );
-    let mut evidence = scalar_sign_evidence(vec![left_x_right_x, left_y_right_y, scalar], policy);
+    let mut evidence = decided!(scalar_sign_evidence(
+        vec![left_x_right_x, left_y_right_y, scalar],
+        policy
+    ));
     if evidence.sign.is_none() {
         evidence.sign = interval_bilinear_sign(left_x, right_x, left_y, right_y, true, policy);
         if evidence.sign.is_some() {
             evidence.message = Some("dot-product sign from coordinate root enclosures".to_owned());
         }
     }
-    evidence
+    decided_after_work(evidence)
 }
 
 /// Construct dx² + dy² or retain the source dot product. If represented arithmetic fails to
@@ -1184,7 +1222,8 @@ fn dot_sign(
 fn norm_squared_sign(
     vector: &BezierAlgebraicTangentVector2,
     policy: &CurveContext,
-) -> BezierAlgebraicScalarSignEvidence {
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
+    decided!(decided_after_work(()));
     let Some((x, y)) = vector.represented_coordinates() else {
         return source_bilinear_evidence(vector, vector, true, policy);
     };
@@ -1196,14 +1235,17 @@ fn norm_squared_sign(
         AlgebraicRootArithmeticOp::Add,
         policy,
     );
-    let mut evidence = scalar_sign_evidence(vec![dx_squared, dy_squared, scalar], policy);
+    let mut evidence = decided!(scalar_sign_evidence(
+        vec![dx_squared, dy_squared, scalar],
+        policy
+    ));
     if evidence.sign.is_none() {
         evidence.sign = interval_bilinear_sign(x, x, y, y, true, policy);
         if evidence.sign.is_some() {
             evidence.message = Some("squared-norm sign from coordinate root enclosures".to_owned());
         }
     }
-    evidence
+    decided_after_work(evidence)
 }
 
 /// Certifies the sign of a parallel's speed ratio
@@ -1218,7 +1260,7 @@ pub(crate) fn parallel_speed_ratio_sign(
     acceleration: &BezierAlgebraicTangentVector2,
     distance: &Real,
 ) -> Classification<RealSign> {
-    use crate::UncertaintyReason;
+    decided!(decided_after_work(()));
     let Some(image) = velocity.image() else {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
@@ -1252,7 +1294,7 @@ pub(crate) fn parallel_speed_ratio_sign(
         )?;
         Ok::<_, AlgebraicFieldError>(Some(sign(field.sign(&difference)?)))
     })();
-    match result {
+    crate::policy::classification_after_work(match result {
         Ok(Some(sign)) => Classification::Decided(sign),
         // A singular source velocity has no normal: a boundary, not a cusp.
         Ok(None) => Classification::Uncertain(UncertaintyReason::Boundary),
@@ -1260,7 +1302,7 @@ pub(crate) fn parallel_speed_ratio_sign(
             Classification::Uncertain(UncertaintyReason::BudgetExhausted)
         }
         Err(_) => Classification::Uncertain(UncertaintyReason::RealSign),
-    }
+    })
 }
 
 /// Try a common-parameter product, then a linear form against a pair of validated constant
@@ -1302,15 +1344,24 @@ fn source_bilinear_sign(
     Ok(None)
 }
 
-/// Keep the two source vectors with their dot or cross sign. If the source predicate declines,
-/// try evaluating the retained form in one selected field.
+/// Keep the vectors with their dot or cross sign. A geometric decline permits
+/// evaluation in one selected field. Preserve a refused source predicate before
+/// retaining operands or attempting that transport.
 fn source_bilinear_evidence(
     first: &BezierAlgebraicTangentVector2,
     second: &BezierAlgebraicTangentVector2,
     dot: bool,
     policy: &CurveContext,
-) -> BezierAlgebraicScalarSignEvidence {
-    let (sign, message) = match source_bilinear_sign(first, second, dot, policy) {
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
+    let result = source_bilinear_sign(first, second, dot, policy);
+    decided!(decided_after_work(()));
+    let (sign, message) = match result {
+        Ok(Some(Classification::Uncertain(reason)))
+        | Err(crate::CurveError::UncertainFiniteCurveProjection { reason })
+            if reason.is_resource_failure() =>
+        {
+            return Classification::Uncertain(reason);
+        }
         Ok(Some(Classification::Decided(sign))) => (
             Some(match sign {
                 RealSign::Negative => Ordering::Less,
@@ -1343,26 +1394,30 @@ fn source_bilinear_evidence(
         message,
     };
     if evidence.sign.is_none()
-        && let Some(transported) =
-            selected_scalar_calculation(&[&evidence], |_, values| Ok(values[0].clone()))
+        && let Some(transported) = decided!(selected_scalar_calculation(
+            &[&evidence],
+            |_, values| Ok(values[0].clone())
+        ))
         && transported.value.is_some()
     {
-        return transported;
+        return Classification::Decided(transported);
     }
-    evidence
+    decided_after_work(evidence)
 }
 
 /// Evaluate the callback in a shared selected field. Prefer a nonconstant selected operand,
 /// then an unprojected derivative parameter, then a selected constant. With no field return
-/// None. A field error is recorded in the returned evidence.
+/// a decided absence. Record field diagnostics in the evidence, except for
+/// resource refusals which end both construction and sign recovery.
 fn selected_scalar_calculation(
     inputs: &[&BezierAlgebraicScalarSignEvidence],
     calculate: impl FnOnce(
         &mut AlgebraicField,
         &[AlgebraicFieldValue],
     ) -> Result<AlgebraicFieldValue, AlgebraicFieldError>,
-) -> Option<BezierAlgebraicScalarSignEvidence> {
-    let context = inputs
+) -> Classification<Option<BezierAlgebraicScalarSignEvidence>> {
+    decided!(decided_after_work(()));
+    let Some(context) = inputs
         .iter()
         .find_map(|input| {
             input
@@ -1388,7 +1443,10 @@ fn selected_scalar_calculation(
                     .selected_scalar()
                     .map(|value| Ok(AlgebraicField::from_value(value)))
             })
-        })?;
+        })
+    else {
+        return decided_after_work(None);
+    };
     let result = (|| {
         let mut field = context?;
         let values = inputs
@@ -1400,7 +1458,11 @@ fn selected_scalar_calculation(
         let value = field.finish(value)?;
         Ok::<_, AlgebraicFieldError>((value, sign))
     })();
-    Some(match result {
+    decided_after_work(Some(match result {
+        Err(AlgebraicFieldError::BudgetExhausted)
+        | Ok((_, Err(AlgebraicFieldError::BudgetExhausted))) => {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
         Ok((value, sign)) => BezierAlgebraicScalarSignEvidence {
             arithmetic: Vec::new(),
             value: Some(TangentScalar::Selected(value)),
@@ -1417,7 +1479,7 @@ fn selected_scalar_calculation(
                 "selected-field scalar construction failed: {error:?}"
             )),
         },
-    })
+    }))
 }
 
 /// Supply a selected value, embed a represented root, or expand a deferred dot or cross
@@ -1507,13 +1569,13 @@ fn vector_in_field(
 fn interval_scalar_sign_evidence(
     sign: Ordering,
     message: &'static str,
-) -> BezierAlgebraicScalarSignEvidence {
-    BezierAlgebraicScalarSignEvidence {
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
+    decided_after_work(BezierAlgebraicScalarSignEvidence {
         arithmetic: Vec::new(),
         value: None,
         sign: Some(sign),
         message: Some(message.to_owned()),
-    }
+    })
 }
 
 /// Try to sign one coordinate from its locally replayed selection bounds under the active
@@ -1618,8 +1680,8 @@ fn compare_algebraic_same_side_magnitude(
     witness_name: &str,
     policy: &CurveContext,
 ) -> Classification<BezierAlgebraicSameTangentOrderEvidence> {
-    let first_speed = norm_squared_sign(first_tangent, policy);
-    let second_speed = norm_squared_sign(second_tangent, policy);
+    let first_speed = decided!(norm_squared_sign(first_tangent, policy));
+    let second_speed = decided!(norm_squared_sign(second_tangent, policy));
     if !matches!(sign_status(&first_speed), ScalarSignStatus::Positive)
         || !matches!(sign_status(&second_speed), ScalarSignStatus::Positive)
     {
@@ -1636,14 +1698,14 @@ fn compare_algebraic_same_side_magnitude(
     // Reflection reverses the order of two branches on the negative side.
     // The squared magnitudes alone cannot retain that orientation.
     let negative_side = sign_status(&first_cross) == ScalarSignStatus::Negative;
-    let magnitude = same_side_magnitude_difference(
+    let magnitude = decided!(same_side_magnitude_difference(
         &first_cross,
         &second_cross,
         &first_speed,
         &second_speed,
         speed_power,
         policy,
-    );
+    ));
     match sign_status(&magnitude) {
         ScalarSignStatus::Negative => Classification::Decided(same_tangent_evidence(
             BezierAlgebraicSameTangentOrderStatus::Ordered,
@@ -1711,8 +1773,8 @@ fn same_side_magnitude_difference(
     second_speed: &BezierAlgebraicScalarSignEvidence,
     speed_power: usize,
     policy: &CurveContext,
-) -> BezierAlgebraicScalarSignEvidence {
-    if let Some(evidence) = selected_scalar_calculation(
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
+    if let Some(evidence) = decided!(selected_scalar_calculation(
         &[first_cross, second_cross, first_speed, second_speed],
         |field, values| {
             let first_scaled = field.multiply(
@@ -1725,8 +1787,8 @@ fn same_side_magnitude_difference(
             )?;
             field.subtract(&first_scaled, &second_scaled)
         },
-    ) {
-        return evidence;
+    )) {
+        return Classification::Decided(evidence);
     }
     let Some(first_cross_scalar) = first_cross.represented_scalar() else {
         return scalar_sign_evidence(
@@ -1943,47 +2005,55 @@ fn missing_operand_evidence(
 
 /// Keep the construction history and sign its final scalar. A failed last step
 /// carries its diagnostic forward. An unresolved sign retains the constructed scalar.
+/// An earlier exhausted product takes precedence over a later missing operand.
 fn scalar_sign_evidence(
     arithmetic: Vec<AlgebraicRootArithmeticReport>,
     policy: &CurveContext,
-) -> BezierAlgebraicScalarSignEvidence {
+) -> Classification<BezierAlgebraicScalarSignEvidence> {
+    decided!(decided_after_work(()));
+    if arithmetic
+        .iter()
+        .any(|step| step.status == AlgebraicRootArithmeticStatus::BudgetExhausted)
+    {
+        return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+    }
     let Some(last) = arithmetic.last() else {
-        return BezierAlgebraicScalarSignEvidence {
+        return Classification::Decided(BezierAlgebraicScalarSignEvidence {
             arithmetic,
             value: None,
             sign: None,
             message: Some("scalar construction produced no arithmetic evidence".to_owned()),
-        };
+        });
     };
     if !crate::bezier_algebraic_image::algebraic_arithmetic_succeeded(&last.status) {
-        return BezierAlgebraicScalarSignEvidence {
+        return Classification::Decided(BezierAlgebraicScalarSignEvidence {
             message: last.message.clone(),
             arithmetic,
             value: None,
             sign: None,
-        };
+        });
     }
     let scalar = match computed_root(last) {
         Some(scalar) => scalar,
         None => {
-            return BezierAlgebraicScalarSignEvidence {
+            return Classification::Decided(BezierAlgebraicScalarSignEvidence {
                 arithmetic,
                 value: None,
                 sign: None,
                 message: Some("scalar arithmetic omitted represented result".to_owned()),
-            };
+            });
         }
     };
     let sign = represented_sign(&scalar, policy);
     let message = sign.is_none().then(|| {
         "represented scalar isolating interval did not certify sign relative to zero".to_owned()
     });
-    BezierAlgebraicScalarSignEvidence {
+    decided_after_work(BezierAlgebraicScalarSignEvidence {
         arithmetic,
         value: Some(TangentScalar::Represented(scalar)),
         sign,
         message,
-    }
+    })
 }
 
 /// Sign a constructed scalar using its witness or bounds under the curve policy.
@@ -2075,7 +2145,7 @@ mod exact_real_status_tests {
 
     /// Isolate one fixture root from ascending power coefficients on the given parameter
     /// interval.
-    fn selected_parameter(
+    pub(super) fn selected_parameter(
         coefficients: Vec<Real>,
         lower: Real,
         upper: Real,
@@ -2096,7 +2166,7 @@ mod exact_real_status_tests {
 
     /// Construct the Bézier form of (t,t³), optionally rotating by a quarter turn and scaling
     /// both axes.
-    fn cubic_power_curve(rotate: bool, scale: i32) -> crate::CubicBezier2 {
+    pub(super) fn cubic_power_curve(rotate: bool, scale: i32) -> crate::CubicBezier2 {
         let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
         let point = |x: Real, y: Real| {
             if rotate {
@@ -2290,10 +2360,11 @@ mod exact_real_status_tests {
                 .tangent_at_algebraic_parameter(&parameter, &policy)
                 .unwrap(),
         ));
-        let speed = norm_squared_sign(&vector, &policy);
-        let product = selected_scalar_calculation(&[&constant, &speed], |field, values| {
-            field.multiply(&values[0], &values[1])
-        })
+        let speed = crate::test_support::decided(norm_squared_sign(&vector, &policy));
+        let product = crate::test_support::decided(selected_scalar_calculation(
+            &[&constant, &speed],
+            |field, values| field.multiply(&values[0], &values[1]),
+        ))
         .unwrap();
         assert_eq!(product.sign, Some(Ordering::Greater));
         assert!(product.selected_scalar().is_some());
@@ -2321,7 +2392,9 @@ mod exact_real_status_tests {
             invalid,
             AlgebraicRootRepresentation::from_exact_value(&Real::zero()),
         );
-        let cross = source_bilinear_evidence(&source, &vector, false, &policy);
+        let cross = crate::test_support::decided(source_bilinear_evidence(
+            &source, &vector, false, &policy,
+        ));
         assert!(cross.sign.is_none());
     }
 
@@ -2437,8 +2510,8 @@ mod exact_real_status_tests {
                 }
             }
             let restored = negated.negated(&policy).unwrap();
-            let cross = cross_sign(&first, &restored, &policy, true);
-            let dot = dot_sign(&first, &restored, &policy, true);
+            let cross = crate::test_support::decided(cross_sign(&first, &restored, &policy, true));
+            let dot = crate::test_support::decided(dot_sign(&first, &restored, &policy, true));
             assert_eq!(cross.sign, Some(Ordering::Equal));
             assert_eq!(dot.sign, Some(Ordering::Greater));
             assert!(matches!(cross.value, Some(TangentScalar::Bilinear(_))));
@@ -2689,7 +2762,7 @@ mod exact_real_status_tests {
     #[test]
     /// Consume a successful nonrational witness and retain π as the scalar used for the sign.
     fn scalar_sign_accepts_an_exact_real_arithmetic_result() {
-        let evidence = scalar_sign_evidence(
+        let evidence = crate::test_support::decided(scalar_sign_evidence(
             vec![AlgebraicRootArithmeticReport {
                 operation: AlgebraicRootArithmeticOp::Negate,
                 status: AlgebraicRootArithmeticStatus::ComputedExactRealWitness,
@@ -2698,7 +2771,7 @@ mod exact_real_status_tests {
                 message: None,
             }],
             &CurveContext::STRICT,
-        );
+        ));
 
         assert_eq!(evidence.sign, Some(Ordering::Greater));
         let scalar = evidence
@@ -2707,3 +2780,6 @@ mod exact_real_status_tests {
         assert_eq!(scalar.exact_point_witness(), Some(&Real::pi()));
     }
 }
+
+#[cfg(test)]
+mod work_tests;

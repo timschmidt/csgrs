@@ -1325,6 +1325,22 @@ pub(crate) fn optional_predicate<T>(result: Classification<T>) -> Classification
     optional_specialization(result.map(Some))
 }
 
+/// Optional projection evidence may decline when an image has no usable
+/// representation in that chart. Preserve work or storage denial from
+/// either the projection error or the underlying classification.
+pub(crate) fn optional_coordinate_proof<T>(
+    proof: crate::CurveResult<Classification<T>>,
+) -> Classification<Option<T>> {
+    let value = match proof {
+        Ok(value) => value,
+        Err(crate::CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Classification::Uncertain(reason)
+        }
+        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+    };
+    optional_predicate(value)
+}
+
 /// Evaluate one kernel operation whose predicate calls use the supplied context.
 ///
 /// `APPROXIMATE_512` follows the same operation once. Hyperlimit performs its

@@ -7533,6 +7533,8 @@ fn independent_selected_circle_pair_fillets_extend_over_both_full_supports() {
     }
 }
 
+/// Trim two independently selected circles with radius 1/10. The fixture
+/// requires a certified result and exactly one isolated solution.
 fn independent_pair_native_fillet(policy: &CurveContext, reversed: bool) -> CurveRegion2 {
     let region = independent_selected_circle_pair_region(policy, reversed);
     let corner = selected_circle_pair_corner(&region);
@@ -8021,6 +8023,8 @@ fn independent_selected_circle_pair_fillet_retains_pair_native_circle() {
     }
 }
 
+/// Cross the first retained radial arc with a straight edge represented
+/// as a quadratic or its zero-distance analytic parallel.
 fn pair_native_crossing_cutter(
     filleted: &CurveRegion2,
     analytic_bottom: bool,
@@ -8455,6 +8459,8 @@ fn next_selected_radial_boolean_fillet_generation(
     (candidate, radius)
 }
 
+/// Start from the independent pair fillet and clip and fillet twice more.
+/// Return the last region and radius for the next offset.
 fn fourth_selected_radial_boolean_fillet_generation(policy: &CurveContext) -> (CurveRegion2, Real) {
     let source = independent_pair_native_fillet(policy, false);
     let source_radius = pair_radial_corner(&source).1;
@@ -9124,6 +9130,8 @@ fn fourth_selected_radial_approximate_nonadjacent_circle_pairs_decide() {
     assert!(nonadjacent_pairs > 0);
 }
 
+/// Bevel-offset the fourth-generation boundary by one twentieth of its
+/// latest fillet radius. Require a certified, nonempty regularization.
 fn assert_fourth_selected_radial_public_offset_regularizes(policy: CurveContext) {
     let (fourth_generation, fourth_radius) =
         fourth_selected_radial_boolean_fillet_generation(&policy);
@@ -9157,16 +9165,20 @@ fn assert_fourth_selected_radial_public_offset_regularizes(policy: CurveContext)
     assert!(!offset.value.is_empty());
 }
 
+/// Require strict regularization after two further rounds of clipping and filleting.
 #[test]
 fn recursively_nested_selected_radial_public_offset_regularizes_strict() {
     assert_fourth_selected_radial_public_offset_regularizes(CurveContext::STRICT);
 }
 
+/// Permit the terminal policy and verify that this nested offset still finishes certified.
 #[test]
 fn recursively_nested_selected_radial_public_offset_regularizes_approximate_512() {
     assert_fourth_selected_radial_public_offset_regularizes(CurveContext::APPROXIMATE_512);
 }
 
+/// For both traversals and cutter representations, require complete pair evidence
+/// and a certified Boolean batch with material both inside and outside the cutter.
 #[test]
 fn independent_pair_native_fillet_crosses_a_boolean_cutter() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -9197,6 +9209,9 @@ fn independent_pair_native_fillet_crosses_a_boolean_cutter() {
     }
 }
 
+/// Find the selected circle in the clipped boundary and offset by 1/200 of
+/// its radius. The forward trace must use a face or connectivity certificate
+/// and avoid rebuilding tangent order. Both traversals must stay certified.
 fn assert_pair_native_boolean_boundary_offsets_exactly(policy: CurveContext, reversed: bool) {
     let pair_native = independent_pair_native_fillet(&policy, reversed);
     let cutter = pair_native_crossing_cutter(&pair_native, false, &policy);
@@ -9268,26 +9283,34 @@ fn assert_pair_native_boolean_boundary_offsets_exactly(policy: CurveContext, rev
     assert!(!offset.value.is_empty());
 }
 
+/// Check that the forward intersection can be offset using strict proofs.
 #[test]
 fn pair_native_boolean_boundary_offsets_exactly_strict_forward() {
     assert_pair_native_boolean_boundary_offsets_exactly(CurveContext::STRICT, false);
 }
 
+/// Repeat the strict offset with the original pair traversed in reverse.
 #[test]
 fn pair_native_boolean_boundary_offsets_exactly_strict_reversed() {
     assert_pair_native_boolean_boundary_offsets_exactly(CurveContext::STRICT, true);
 }
 
+/// Check that the forward offset consumes no approximate terminal decision.
 #[test]
 fn pair_native_boolean_boundary_offset_remains_certified_under_approximate_policy_forward() {
     assert_pair_native_boolean_boundary_offsets_exactly(CurveContext::APPROXIMATE_512, false);
 }
 
+/// Require the same certified bevel offset after reversing the input pair
+/// under the permissive policy.
 #[test]
 fn pair_native_boolean_boundary_offset_remains_certified_under_approximate_policy_reversed() {
     assert_pair_native_boolean_boundary_offsets_exactly(CurveContext::APPROXIMATE_512, true);
 }
 
+/// Exercise chamfer, offset and fillet on the clipped circle boundary.
+/// Check retained circle evidence and replay the corner results against a
+/// disjoint region in both orientations.
 #[test]
 fn pair_native_boolean_corner_publishes_a_third_generation_fillet() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -9495,6 +9518,8 @@ fn pair_native_boolean_corner_publishes_a_third_generation_fillet() {
     }
 }
 
+/// Fillet the clipped junction of a selected circle and an analytic parallel
+/// at 1/100 of the parent radius. Replay each solution in a strict Boolean batch.
 #[test]
 fn pair_native_boolean_analytic_corner_publishes_a_third_generation_fillet() {
     for reversed in [false, true] {
@@ -9575,6 +9600,9 @@ fn pair_native_boolean_analytic_corner_publishes_a_third_generation_fillet() {
     }
 }
 
+/// Translate the cutter vertices from a shared visit at 1/√2 and connect
+/// them by retained chords. Fillet the clipped circle and chord, then check
+/// the disjoint union and empty intersection of each solution.
 #[test]
 fn pair_native_boolean_algebraic_chord_corner_publishes_a_third_generation_fillet() {
     for reversed in [false, true] {
@@ -9724,6 +9752,9 @@ fn pair_native_boolean_algebraic_chord_corner_publishes_a_third_generation_fille
     }
 }
 
+/// Intersect a selected disk with its half-radius translation. Require a
+/// fillet that consumes a smooth chart seam and strict Boolean replay
+/// of the returned lens edits.
 #[test]
 fn translated_pair_native_circles_fillet_after_boolean_crossing() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

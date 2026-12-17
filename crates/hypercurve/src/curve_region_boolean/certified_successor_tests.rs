@@ -1,3 +1,5 @@
+//! Split contacts and reconstruct outgoing branches under Boolean and unary fill rules.
+
 use super::*;
 use crate::bezier_offset::{
     BezierAlgebraicChordAxisDirection2, BezierAlgebraicCuspSemicircle2,
@@ -7518,6 +7520,7 @@ fn native_region_fast_path_matches_forced_general_arrangement() {
     }
 }
 
+/// Keep the fixture's carrier and sense without introducing self-contact slots.
 fn direction(carrier_index: usize, follows_carrier: bool) -> BooleanArrangementFragmentDirection {
     BooleanArrangementFragmentDirection {
         carrier_index,
@@ -7527,6 +7530,7 @@ fn direction(carrier_index: usize, follows_carrier: bool) -> BooleanArrangementF
     }
 }
 
+/// Use carrier three as the first branch and seven as the second.
 fn contact_direction(carrier_index: usize, follows_carrier: bool) -> CertifiedContactDirection {
     CertifiedContactDirection {
         branch: if carrier_index == 3 {
@@ -7538,6 +7542,7 @@ fn contact_direction(carrier_index: usize, follows_carrier: bool) -> CertifiedCo
     }
 }
 
+/// Realize the ordered crossing by signed coordinate axes and apply reversal.
 fn vector(direction: BooleanArrangementFragmentDirection, crossing_is_positive: bool) -> (i8, i8) {
     let vector = if direction.carrier_index == 3 {
         (1, 0)
@@ -7553,6 +7558,8 @@ fn vector(direction: BooleanArrangementFragmentDirection, crossing_is_positive: 
     }
 }
 
+/// Compute the two half-turns and determinant directly on small integer axes.
+/// Equal rays leave both choices open.
 fn numerical_turn_preference(
     base: (i8, i8),
     first: (i8, i8),
@@ -7583,6 +7590,7 @@ fn numerical_turn_preference(
     }
 }
 
+/// Check both crossing directions for each possible material side.
 #[test]
 fn classified_crossing_side_recovers_oriented_tangent_cross() {
     assert_eq!(
@@ -7619,8 +7627,11 @@ fn classified_crossing_side_recovers_oriented_tangent_cross() {
     );
 }
 
+/// Vary the source sign, both carrier reversals and material sides.
+/// Check both adjacent labels on each operand independently.
 #[test]
 fn transverse_contact_certificates_seed_both_operand_faces() {
+    /// Use a straight split with known vertex IDs and no initial face label.
     fn split(start: usize, end: usize) -> ClassifiedSplitCarrierFragment {
         ClassifiedSplitCarrierFragment {
             split: SplitCarrierFragment {
@@ -7700,6 +7711,8 @@ fn transverse_contact_certificates_seed_both_operand_faces() {
     }
 }
 
+/// Separate visits on disjoint rational line spans by their source bounds
+/// without constructing either coordinate image.
 #[test]
 fn contact_point_bounds_reject_disjoint_lazy_sources() {
     let policy = CurveContext::STRICT;
@@ -7743,6 +7756,8 @@ fn contact_point_bounds_reject_disjoint_lazy_sources() {
     );
 }
 
+/// Equal selected parameters on one injective line prove the same visit
+/// while both rational point projections remain lazy.
 #[test]
 fn identical_injective_source_parameters_compare_without_materialization() {
     let policy = CurveContext::STRICT;
@@ -7770,6 +7785,8 @@ fn identical_injective_source_parameters_compare_without_materialization() {
     );
 }
 
+/// Trace two touching loops in both directions. A changed face label
+/// must withdraw only the affected authored continuation.
 #[test]
 fn nontransverse_point_touch_certifies_authored_loop_successors() {
     let split = |start_x, end_x, start_vertex, end_vertex| SplitCarrierFragment {
@@ -7877,6 +7894,8 @@ fn nontransverse_point_touch_certifies_authored_loop_successors() {
     }
 }
 
+/// Compare every branch choice and reversal against integer cross and dot
+/// products for both crossing signs and both successor conventions.
 #[test]
 fn certified_branch_order_matches_exact_vector_order() {
     for crossing_is_positive in [false, true] {
@@ -8281,4 +8300,158 @@ fn native_circular_parallel_pair_retries_an_exhausted_trim() {
     };
     // The tangent lies strictly before sqrt(1/2), outside the selected arc.
     assert!(result.contacts.is_empty() && result.overlaps.is_empty() && result.blockers.is_empty());
+}
+
+/// The quadratics (2t²−1,0) and (0,2t²−1) meet at the selected origin.
+/// Recover the positive source determinant even when the second split is
+/// traversed backwards. Warm tangent caches must obey the same refusal.
+#[test]
+fn transverse_vertex_preserves_work_refusal() {
+    use crate::test_support::{after_denial, sqrt_half_parameter};
+    let root = sqrt_half_parameter();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let split = |a: Point2, b: Point2, reversed: bool| {
+            let curve = BezierSubcurve2::Quadratic(QuadraticBezier2::new(a.clone(), a, b));
+            let image = crate::BezierAlgebraicEndpointImage2::from_source_curve_first_order(
+                &curve, &root, &policy,
+            );
+            vec![SplitCarrierFragment {
+                fragment: BezierSplitFragment2::RetainedBezier {
+                    reversed,
+                    start: BezierParameter2::Algebraic(root.clone()),
+                    end: BezierParameter2::Exact(Real::one()),
+                    source_curve: curve,
+                    start_image: Some(image),
+                    end_image: None,
+                },
+                start_topology_vertex: (!reversed).then_some(0),
+                end_topology_vertex: reversed.then_some(0),
+            }]
+        };
+        let fragments = [
+            split(pt!(-1, 0), pt!(1, 0), false),
+            split(pt!(0, -1), pt!(0, 1), true),
+        ];
+        for certified_transverse in [false, true] {
+            let mut candidate = TransitionContactCandidate {
+                first_carrier: 0,
+                second_carrier: 1,
+                interior_on_both_carriers: true,
+                certified_transverse,
+                cross_is_positive: None,
+                tangent_dot_is_positive: None,
+                second_side_of_first: None,
+                self_parameters: None,
+            };
+            let check = |candidate: &mut TransitionContactCandidate| {
+                candidate.certify_transverse(0, &fragments, &policy)
+            };
+            after_denial(|| {
+                assert_eq!(
+                    check(&mut candidate),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+                assert_eq!(candidate.cross_is_positive, None);
+            });
+            assert!(decided(check(&mut candidate)));
+            assert_eq!(candidate.cross_is_positive, Some(true));
+            after_denial(|| {
+                assert_eq!(
+                    check(&mut candidate),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            });
+        }
+    }
+}
+
+/// At the origin the incoming east and west rays turn respectively
+/// north and south in filled-left order. A failed replay must leave
+/// the successor table untouched for a later complete walk.
+#[test]
+fn tangent_successors_require_live_work() {
+    let edge = |index, start, end| {
+        BezierArrangementFragment2::new(
+            index,
+            0,
+            BezierSplitFragment2::Materialized {
+                start: BezierParameter2::Exact(Real::zero()),
+                end: BezierParameter2::Exact(Real::one()),
+                curve: BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(
+                    LineSeg2::try_new(start, end).unwrap(),
+                )),
+            },
+        )
+    };
+    let graph = BezierArrangementGraph2::from_certified_fragments(vec![
+        edge(0, pt!(-1, 0), pt!(0, 0)),
+        edge(1, pt!(1, 0), pt!(0, 0)),
+        edge(2, pt!(0, 0), pt!(0, 1)),
+        edge(3, pt!(0, 0), pt!(0, -1)),
+    ]);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let mut successors = [None; 4];
+        let check = |entries: &mut [Option<usize>]| {
+            certify_curve_tangent_successors(entries, &[0, 1], &[2, 3], &graph, &policy)
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                check(&mut successors),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(successors, [None; 4]);
+        });
+        decided(check(&mut successors));
+        assert_eq!(successors, [Some(2), Some(3), None, None]);
+    }
+}
+
+/// A prepared split can be reused for all Boolean operations. A blocked
+/// XOR walk must preserve its failure even though a set identity exists.
+#[test]
+fn prepared_xor_preserves_work_refusal() {
+    let left = square_region(0, 0, 2, 2);
+    let right = square_region(1, 1, 3, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&left, &right, &policy).unwrap();
+        let topology = context.build_boolean_topology().unwrap();
+        let query = || context.build_boolean_region(BooleanOp::Xor, Some(&topology));
+        crate::test_support::after_denial(|| {
+            #[cfg(feature = "dispatch-trace")]
+            let result = {
+                use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+                reset();
+                let result = with_recording(query);
+                let trace = take_trace();
+                assert_eq!(
+                    trace.operation_count("hypercurve", "retained-endpoint-scope"),
+                    0
+                );
+                assert_eq!(
+                    trace.operation_count("hypercurve", "boolean-carrier-preparation"),
+                    0
+                );
+                result
+            };
+            #[cfg(not(feature = "dispatch-trace"))]
+            let result = query();
+            assert!(matches!(result, Err(ExactCurveError::Blocked(blocker))
+                if blocker.operation() == CurveOperation2::Boolean
+                    && blocker.reason() == UncertaintyReason::BudgetExhausted));
+        });
+        let region = query().unwrap();
+        assert!(region.has_regularized_filled_left_topology(&policy));
+        assert_eq!(region.len(), 2);
+        for (sample, location) in [
+            (half_point(1, 1), RegionPointLocation::Inside),
+            (half_point(3, 3), RegionPointLocation::Outside),
+            (half_point(5, 5), RegionPointLocation::Inside),
+            (pt!(1, 1), RegionPointLocation::Boundary),
+        ] {
+            assert_eq!(
+                decided(region.classify_point_raw(&sample, &policy).unwrap()),
+                location
+            );
+        }
+    }
 }

@@ -523,19 +523,30 @@ fn carrier_overlap_split_interval(
     (first != second).then(|| first.min(second)..first.max(second))
 }
 
+/// A vertex with one registered contact. Its two visits may belong to one carrier.
+/// The arrangement can recover a missing orientation from the source tangents.
 #[derive(Clone, Debug)]
 struct TransitionContactCandidate {
+    /// Carrier index for the first visit in the intersection report.
     first_carrier: usize,
+    /// Carrier index for the second visit, possibly equal to the first.
     second_carrier: usize,
     /// Both contact parameters lie strictly inside their individual carrier
     /// domains. Only these contacts can seed per-carrier Boolean locations;
     /// endpoint contacts instead require the actual incident branch order in
     /// the regularization face kernel.
     interior_on_both_carriers: bool,
+    /// Whether incidence already proves a crossing independently of its sign.
     certified_transverse: bool,
+    /// Sign of the nonzero velocity determinant in increasing source parameters.
+    /// Traversal reversals are applied when the certificate is consumed.
     cross_is_positive: Option<bool>,
+    /// Positive for agreeing acute directions and negative for obtuse ones.
+    /// A zero or missing dot product leaves this flag absent.
     tangent_dot_is_positive: Option<bool>,
+    /// Which side of the first support holds the second near a certified tangency.
     second_side_of_first: Option<LineSide>,
+    /// Ordered pair of visits used to disambiguate a single carrier crossing itself.
     self_parameters: Option<[CurveParameter2; 2]>,
 }
 
@@ -551,47 +562,77 @@ struct SplitCarrierFragment {
     end_topology_vertex: Option<usize>,
 }
 
+/// An open piece and its current face label relative to the other operand.
 #[derive(Clone, Debug)]
 struct ClassifiedSplitCarrierFragment {
+    /// Geometry with vertex identities in traversal order.
     split: SplitCarrierFragment,
+    /// None until a seed or propagation labels this piece. Coincident ranges
+    /// carry Boundary and require a separate ownership decision.
     location: Option<RegionPointLocation>,
 }
 
+/// Relate a selected graph edge to the carrier walk before result orientation.
 #[derive(Clone, Copy, Debug)]
 struct BooleanArrangementFragmentDirection {
+    /// Position of the original support in the common carrier table.
     carrier_index: usize,
+    /// True when selection kept the carrier traversal, which may itself be reversed.
     follows_carrier: bool,
+    /// Visit at the oriented start if a transverse self-contact needs one.
     start_contact_branch: Option<TransitionContactBranch>,
+    /// Visit at the oriented end if a transverse self-contact needs one.
     end_contact_branch: Option<TransitionContactBranch>,
 }
 
+/// Identify a visit by its slot in a two-branch contact certificate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TransitionContactBranch {
+    /// Visit associated with the first reported parameter.
     First,
+    /// Visit associated with the second reported parameter.
     Second,
 }
 
+/// A contact ray expressed relative to its carrier traversal.
 #[derive(Clone, Copy, Debug)]
 struct CertifiedContactDirection {
+    /// Which of the two incident visits supplies the tangent.
     branch: TransitionContactBranch,
+    /// Whether to keep the traversal ray when deriving an oriented determinant.
     follows_carrier: bool,
 }
 
+/// Split and labelled operands shared by the four regularized Boolean selections.
 #[derive(Clone, Debug)]
 struct CurveRegionBooleanTopology {
+    /// Fully labelled pieces indexed by carrier and then by traversal position.
     split_fragments: Vec<Vec<ClassifiedSplitCarrierFragment>>,
+    /// Paired parameter ranges used to resolve coincident boundary ownership.
     overlaps: Vec<CarrierOverlap>,
+    /// Interior crossings eligible for propagating the opposite operand's fill.
     transverse_contacts: HashMap<usize, TransitionContactCandidate>,
+    /// Number of successful direct location seeds. Excludes propagated labels,
+    /// overlap assignments, crossing seeds and declined attempts.
     point_classification_count: usize,
 }
 
+/// Shared incidence and split data before selecting faces or Boolean operations.
 #[derive(Clone, Debug)]
 struct CurveRegionSplitTopology {
+    /// Ordered pieces per carrier, retaining the vertices needed for reconnection.
     split_fragments: Vec<Vec<SplitCarrierFragment>>,
+    /// Coincident source ranges and the endpoint correspondences used for splitting.
     overlaps: Vec<CarrierOverlap>,
+    /// Single-contact vertices, including visits without a transverse proof.
     contact_candidates: HashMap<usize, TransitionContactCandidate>,
+    /// Candidates with a crossing certificate, including endpoint visits.
     transverse_contacts: HashMap<usize, TransitionContactCandidate>,
+    /// Crossing flags by topology vertex for the represented contact slots.
+    /// Boolean propagation further requires two interior visits.
     transverse_vertices: Vec<bool>,
+    /// Vertices where an ordinary face label cannot simply continue.
+    /// An admitted interior crossing can supply a toggle instead.
     reclassification_vertices: Vec<bool>,
 }
 
@@ -1893,6 +1934,8 @@ impl CurveRegion2 {
         resolve_certified_operation(policy, |attempt| self.regularized_region_raw(attempt))
     }
 
+    /// Replay the topology policy before reusing an empty or certified region.
+    /// Otherwise resolve the unary arrangement through the regularization cache.
     pub(crate) fn regularized_region_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         self.validate_regularized_topology_replay(CurveOperation2::Arrangement, policy)?;
         if self.is_empty() {
@@ -2565,6 +2608,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Collect pair events, resolve shared vertices and split each carrier in
+    /// its own parameter domain. Keep overlap endpoints and separate visits
+    /// at self-contacts. Failed ordering, projection or crossing proofs that
+    /// exhaust resources block publication of the split table.
     fn build_split_topology(&self) -> ExactCurveResult<CurveRegionSplitTopology> {
         let mut events = vec![Vec::new(); self.data.carriers.len()];
         let mut contact_points = Vec::<ContactVertex>::new();
@@ -3267,11 +3314,24 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .map_err(|cause| self.invalid(carrier_index, cause))
             })
             .collect::<ExactCurveResult<Vec<_>>>()?;
-        let transverse_vertices = certified_transverse_contact_vertices(
-            &split_fragments,
-            &mut transition_candidates,
-            &self.data.policy,
-        );
+        let mut transverse_vertices = Vec::with_capacity(transition_candidates.len());
+        for (vertex, candidate) in transition_candidates.iter_mut().enumerate() {
+            let Some(candidate) = candidate else {
+                transverse_vertices.push(false);
+                continue;
+            };
+            match candidate.certify_transverse(vertex, &split_fragments, &self.data.policy) {
+                Classification::Decided(value) => transverse_vertices.push(value),
+                Classification::Uncertain(reason) => {
+                    return Err(ExactCurveError::blocked_pair(
+                        CurveOperation2::Boolean,
+                        self.data.carriers[candidate.first_carrier].family,
+                        self.data.carriers[candidate.second_carrier].family,
+                        reason,
+                    ));
+                }
+            }
+        }
         let contact_candidates = transition_candidates
             .iter()
             .enumerate()
@@ -3301,6 +3361,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Label open splits against the other operand. Seed overlaps and interior
+    /// crossings first, then propagate around each loop in both directions.
+    /// Try direct witnesses on ordinary pieces before cusp semicircles. A
+    /// geometric blocker permits a different seed. Reject inconsistent labels
+    /// and replay an unresolved piece to report its remaining blocker.
     fn build_boolean_topology(&self) -> ExactCurveResult<CurveRegionBooleanTopology> {
         let CurveRegionSplitTopology {
             split_fragments,
@@ -3418,12 +3483,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         {
                             continue;
                         }
-                        let location = match self
-                            .fragment_location(carrier_index, &classified.split.fragment)
-                        {
-                            Ok(location) => location,
-                            Err(ExactCurveError::Blocked(_)) => continue,
-                            Err(error) => return Err(error),
+                        let Some(location) = crate::error::optional_exact_proof(
+                            self.fragment_location(carrier_index, &classified.split.fragment),
+                        )?
+                        else {
+                            continue;
                         };
                         classified_split_fragments[carrier_index][split_index].location =
                             Some(location);
@@ -3476,6 +3540,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Orient the source determinant by both carrier reversals and derive the
+    /// before and after labels from the two material sides. Skip same-operand
+    /// contacts and unsigned crossings. Contradictory seeds invalidate topology.
     fn seed_transverse_boolean_locations(
         &self,
         fragments: &mut [Vec<ClassifiedSplitCarrierFragment>],
@@ -3516,6 +3583,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Ok(())
     }
 
+    /// Select all four operations on one labelled split table. A geometrically
+    /// blocked XOR can reuse the completed union and intersection. Report
+    /// shared splitting and classification counts only for a complete batch.
     fn build_boolean_regions(&self) -> ExactCurveResult<CurveRegionBooleanResults2> {
         let topology = self.build_boolean_topology()?;
         let union = self.build_boolean_region_from_topology(BooleanOp::Union, &topology)?;
@@ -3523,12 +3593,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
             self.build_boolean_region_from_topology(BooleanOp::Intersection, &topology)?;
         let difference =
             self.build_boolean_region_from_topology(BooleanOp::Difference, &topology)?;
-        let xor = match self.build_boolean_region_from_topology(BooleanOp::Xor, &topology) {
-            Ok(region) => region,
-            Err(ExactCurveError::Blocked(_)) => {
-                self.compose_xor_from_exact_regions(&union, &intersection)?
-            }
-            Err(error) => return Err(error),
+        let xor = match crate::error::optional_exact_proof(
+            self.build_boolean_region_from_topology(BooleanOp::Xor, &topology),
+        )? {
+            Some(region) => region,
+            None => self.compose_xor_from_exact_regions(&union, &intersection)?,
         };
         let regions = [union, intersection, difference, xor];
         let topology_fragment_count = topology.split_fragments.iter().map(Vec::len).sum();
@@ -3542,6 +3611,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Use the supplied topology or classify it once. Only a geometrically
+    /// blocked symmetric difference can request the union-minus-intersection path.
     fn build_boolean_region(
         &self,
         operation: BooleanOp,
@@ -3557,13 +3628,18 @@ impl<'a> CurveRegionBooleanContext<'a> {
         };
         match self.build_boolean_region_from_topology(operation, topology) {
             Ok(region) => Ok(region),
-            Err(ExactCurveError::Blocked(_)) if operation == BooleanOp::Xor => {
+            Err(ExactCurveError::Blocked(blocker))
+                if operation == BooleanOp::Xor && !blocker.reason().is_resource_failure() =>
+            {
                 self.build_xor_from_exact_set_identity()
             }
             Err(error) => Err(error),
         }
     }
 
+    /// Match a transverse self-contact to one of its two selected parameters.
+    /// Ordinary vertices need no slot. An unresolved match or a parameter that
+    /// matches neither visit blocks the branch assignment.
     fn transition_contact_branch(
         &self,
         topology: &CurveRegionSplitTopology,
@@ -3596,10 +3672,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
         Err(self.blocked(carrier_index, UncertaintyReason::Predicate))
     }
 
+    /// Select the unary filled-left boundary with the default line handling.
     fn build_regularized_region(&self) -> ExactCurveResult<CurveRegion2> {
         self.build_regularized_region_preserving_native_lines(false)
     }
 
+    /// Classify unary faces, orient the retained edges and follow filled-left
+    /// successors. If requested, preserve an unsplit, forward quadratic with
+    /// an exact line image over the whole carrier range. Reversal still follows
+    /// face selection. Publish only after traversal and role checks succeed.
     fn build_regularized_region_preserving_native_lines(
         &self,
         preserve_native_lines: bool,
@@ -3746,14 +3827,17 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     .filter(|successor| *successor != NO_REGULARIZED_EDGE)
             })
             .collect::<Vec<_>>();
-        let certified_successors = certified_regularization_successors(
-            &graph,
-            &arrangement_directions,
-            &face_sector_successors,
-            &topology,
-            &self.data.carriers,
-            &self.data.policy,
-        );
+        let certified_successors = ExactCurveError::decided(
+            CurveOperation2::Arrangement,
+            certified_regularization_successors(
+                &graph,
+                &arrangement_directions,
+                &face_sector_successors,
+                &topology,
+                &self.data.carriers,
+                &self.data.policy,
+            ),
+        )?;
         let traversal = match graph.traverse_retained_filled_left_faces_with_certified_successors(
             &certified_successors,
             &self.data.policy,
@@ -3864,6 +3948,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Look up the input region that owns this arrangement support.
     fn region_for_carrier(&self, carrier_index: usize) -> &CurveRegion2 {
         match self.data.carriers[carrier_index].operand {
             CurveRegionBooleanOperand2::First => self.data.first,
@@ -3871,6 +3956,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
         }
     }
 
+    /// Form the union minus the intersection. If the difference has a geometric
+    /// blocker, try combining the two sets of loops and regularizing their seams.
     fn build_xor_from_exact_set_identity(&self) -> ExactCurveResult<CurveRegion2> {
         let union = self.data.first.boolean_region_raw(
             self.data.second,
@@ -3882,14 +3969,20 @@ impl<'a> CurveRegionBooleanContext<'a> {
             BooleanOp::Intersection,
             &self.data.policy,
         )?;
-        if let Ok(xor) =
-            union.boolean_region_raw(&intersection, BooleanOp::Difference, &self.data.policy)
-        {
+        if let Some(xor) = crate::error::optional_exact_proof(union.boolean_region_raw(
+            &intersection,
+            BooleanOp::Difference,
+            &self.data.policy,
+        ))? {
             return Ok(xor);
         }
         self.compose_xor_from_exact_regions(&union, &intersection)
     }
 
+    /// Combine the union loops with opposite material sides for intersection
+    /// loops. Remove shared arrangement references and cancel structurally
+    /// repeated boundaries before unary regularization. Empty cancellation
+    /// is a valid result. Report normalization failures as Boolean failures.
     fn compose_xor_from_exact_regions(
         &self,
         union: &CurveRegion2,
@@ -3971,6 +4064,10 @@ impl<'a> CurveRegionBooleanContext<'a> {
             .map_err(|error| error.with_operation(CurveOperation2::Boolean))
     }
 
+    /// Select, orient and walk the labelled pieces for one operation. An
+    /// ambiguous walk can retry in filled-left order and then with fresh tangent
+    /// ordering. A work or storage refusal terminates the selection. Recover
+    /// material roles and compact certified lines after successful traversal.
     fn build_boolean_region_from_topology(
         &self,
         operation: BooleanOp,
@@ -4030,36 +4127,43 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .iter()
                 .all(|fragment| split_fragment_is_affine_line(fragment.fragment()));
         let graph = BezierArrangementGraph2::from_certified_fragments(arrangement_fragments);
-        let certified_successors = certified_boolean_successors(
-            &graph,
-            &arrangement_directions,
-            topology,
-            &self.data.carriers,
-            &self.data.policy,
-        );
-        let primary = graph
-            .traverse_retained_with_certified_successors(&certified_successors, &self.data.policy);
-        // Coincident or multi-valent retained boundaries can make the
-        // smallest-turn walk ambiguous even when result-side evidence is
-        // complete. Retry with the same certified successor set interpreted
-        // as filled-left face half-edges for every operation.
-        let traversal = match primary {
-            Classification::Decided(traversal) => traversal,
-            Classification::Uncertain(_) => {
-                match graph.traverse_retained_filled_left_faces_with_certified_successors(
-                    &certified_successors,
-                    &self.data.policy,
-                ) {
-                    Classification::Decided(traversal) => traversal,
-                    Classification::Uncertain(_) => {
-                        match graph.traverse_retained_with_tangent_order(&self.data.policy) {
-                            Classification::Decided(traversal) => traversal,
-                            Classification::Uncertain(reason) => {
-                                return Err(self.blocked(0, reason));
-                            }
-                        }
-                    }
-                }
+        let certified_successors = ExactCurveError::decided(
+            CurveOperation2::Boolean,
+            certified_boolean_successors(
+                &graph,
+                &arrangement_directions,
+                topology,
+                &self.data.carriers,
+                &self.data.policy,
+            ),
+        )?;
+        // A geometric ambiguity permits another walk on the same graph.
+        // A resource refusal must reach the caller before a different rule runs.
+        let optional_walk = |walk| {
+            ExactCurveError::decided(
+                CurveOperation2::Boolean,
+                crate::policy::optional_predicate(walk),
+            )
+        };
+        let traversal = if let Some(primary) =
+            optional_walk(graph.traverse_retained_with_certified_successors(
+                &certified_successors,
+                &self.data.policy,
+            ))? {
+            primary
+        } else if let Some(filled_left) = optional_walk(
+            graph.traverse_retained_filled_left_faces_with_certified_successors(
+                &certified_successors,
+                &self.data.policy,
+            ),
+        )? {
+            filled_left
+        } else {
+            match crate::policy::classification_after_work(
+                graph.traverse_retained_with_tangent_order(&self.data.policy),
+            ) {
+                Classification::Decided(traversal) => traversal,
+                Classification::Uncertain(reason) => return Err(self.blocked(0, reason)),
             }
         };
         let mut region = match CurveRegion2::from_certified_arrangement_traversal(
@@ -6409,13 +6513,17 @@ fn exact_split_endpoint_point(
     }
 }
 
+/// Link transverse crossings and unambiguous authored continuations first.
+/// Use strict tangent order at remaining branch vertices. An absent entry
+/// leaves the choice to traversal. Propagate resource refusal separately.
 fn certified_boolean_successors(
     graph: &BezierArrangementGraph2,
     directions: &[BooleanArrangementFragmentDirection],
     topology: &CurveRegionBooleanTopology,
     carriers: &[RegionCarrier],
     policy: &CurveContext,
-) -> Vec<Option<usize>> {
+) -> Classification<Vec<Option<usize>>> {
+    decided!(crate::policy::decided_after_work(()));
     let starts_by_vertex = arrangement_starts_by_vertex(graph, None);
     let mut successors = certified_transverse_successors(
         graph,
@@ -6452,7 +6560,7 @@ fn certified_boolean_successors(
             continue;
         };
         if incoming.iter().any(|&edge| successors[edge].is_none()) {
-            policy.strict_predicate_pass(|| {
+            decided!(policy.strict_predicate_pass(|| {
                 certify_curve_tangent_successors(
                     &mut successors,
                     &incoming,
@@ -6460,10 +6568,10 @@ fn certified_boolean_successors(
                     graph,
                     policy,
                 )
-            });
+            }));
         }
     }
-    successors
+    crate::policy::decided_after_work(successors)
 }
 
 /// Certifies the original-loop successor at a nontransverse contact.
@@ -6523,6 +6631,9 @@ fn certify_nontransverse_authored_continuity(
     }
 }
 
+/// Authorize a point-touch continuation only on one operand loop with
+/// matching traversal senses and the same decided non-boundary location.
+/// Read reversed output in the opposite source order.
 fn authored_boolean_fragments_are_continuous(
     current_index: usize,
     candidate_index: usize,
@@ -6580,6 +6691,8 @@ fn authored_boolean_fragments_are_continuous(
     }
 }
 
+/// Use the source indices and current carrier's split count to test adjacency.
+/// A missing carrier row leaves continuity unproved.
 fn authored_split_fragment_is_successor(
     current: &BezierArrangementFragment2,
     candidate: &BezierArrangementFragment2,
@@ -6607,6 +6720,8 @@ fn authored_split_fragment_is_successor(
     )
 }
 
+/// Check consecutive split indices, then the next authored carrier in the
+/// same operand loop. Only its last carrier may wrap to the first.
 fn authored_split_source_is_successor(
     current_carrier_index: usize,
     current_split_index: usize,
@@ -6649,6 +6764,9 @@ fn authored_split_source_is_successor(
             })
 }
 
+/// Combine face-sector, crossing and authored links at each unary vertex.
+/// Correct source signs for traversal reversals. Try strict filled-left
+/// tangent order on unresolved branches and stop on denied work.
 fn certified_regularization_successors(
     graph: &BezierArrangementGraph2,
     directions: &[BooleanArrangementFragmentDirection],
@@ -6656,7 +6774,8 @@ fn certified_regularization_successors(
     topology: &CurveRegionSplitTopology,
     carriers: &[RegionCarrier],
     policy: &CurveContext,
-) -> Vec<Option<usize>> {
+) -> Classification<Vec<Option<usize>>> {
+    decided!(crate::policy::decided_after_work(()));
     let starts_by_vertex = arrangement_starts_by_vertex(graph, None);
     let transverse_successors = certified_transverse_successors(
         graph,
@@ -6701,7 +6820,7 @@ fn certified_regularization_successors(
             &authored_successors,
         );
         if incoming.iter().any(|&edge| successors[edge].is_none()) && outgoing.len() > 1 {
-            policy.strict_predicate_pass(|| {
+            decided!(policy.strict_predicate_pass(|| {
                 certify_curve_tangent_successors(
                     &mut successors,
                     &incoming,
@@ -6709,66 +6828,68 @@ fn certified_regularization_successors(
                     graph,
                     policy,
                 )
-            });
+            }));
         }
     }
-    successors
+    crate::policy::decided_after_work(successors)
 }
 
 /// Replays retained curve directions only where incidence and face-sector
 /// certificates leave a branch unresolved. The common tangent authority also
 /// serves offset joins, so selected curves need no Cartesian tangent image.
+/// Stage all proposals before assigning unique targets. A declined comparison
+/// leaves the edge open. A refused one stops the vertex without publishing links.
 fn certify_curve_tangent_successors(
     successors: &mut [Option<usize>],
     incoming: &[usize],
     outgoing: &[usize],
     graph: &BezierArrangementGraph2,
     policy: &CurveContext,
-) {
+) -> Classification<()> {
     use crate::bezier_region::CurveTangent2;
-    if incoming.len() != outgoing.len() {
-        return;
+    use crate::policy::{decided_after_work, optional_coordinate_proof, optional_predicate};
+
+    decided!(decided_after_work(()));
+    if incoming.len() != outgoing.len() || outgoing.is_empty() {
+        return Classification::Decided(());
     }
-    let tangent = |edge: usize, at_start| match CurveTangent2::at_boundary_endpoint(
-        graph.fragments()[edge].fragment(),
-        at_start,
-        policy,
-    ) {
-        Ok(Classification::Decided(tangent)) => Some(tangent),
-        Ok(Classification::Uncertain(_)) | Err(_) => None,
+    let tangent = |edge: usize, at_start| {
+        optional_coordinate_proof(CurveTangent2::at_boundary_endpoint(
+            graph.fragments()[edge].fragment(),
+            at_start,
+            policy,
+        ))
     };
-    let Some(outgoing_tangents) = outgoing
-        .iter()
-        .map(|&edge| tangent(edge, true))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return;
-    };
-    let proposed = incoming
-        .iter()
-        .copied()
-        .filter_map(|edge| {
-            if successors[edge].is_some() {
-                return None;
+    let mut outgoing_tangents = Vec::with_capacity(outgoing.len());
+    for &edge in outgoing {
+        let Some(direction) = decided!(tangent(edge, true)) else {
+            return Classification::Decided(());
+        };
+        outgoing_tangents.push(direction);
+    }
+    let mut proposed = Vec::new();
+    'incoming: for &edge in incoming {
+        if successors[edge].is_some() {
+            continue;
+        }
+        let Some(base) = decided!(tangent(edge, false)) else {
+            continue;
+        };
+        let mut best = 0;
+        for candidate in 1..outgoing.len() {
+            let order = base.compare_filled_left_turn(
+                &outgoing_tangents[candidate],
+                &outgoing_tangents[best],
+                policy,
+            );
+            match decided!(optional_predicate(order)) {
+                Some(Ordering::Less) => best = candidate,
+                Some(Ordering::Greater) => {}
+                Some(Ordering::Equal) | None => continue 'incoming,
             }
-            let base = tangent(edge, false)?;
-            let mut best = 0;
-            for candidate in 1..outgoing.len() {
-                match base.compare_filled_left_turn(
-                    &outgoing_tangents[candidate],
-                    &outgoing_tangents[best],
-                    policy,
-                ) {
-                    Classification::Decided(Ordering::Less) => best = candidate,
-                    Classification::Decided(Ordering::Greater) => {}
-                    Classification::Decided(Ordering::Equal) | Classification::Uncertain(_) => {
-                        return None;
-                    }
-                }
-            }
-            Some((edge, outgoing[best]))
-        })
-        .collect::<Vec<_>>();
+        }
+        proposed.push((edge, outgoing[best]));
+    }
     for &(edge, target) in &proposed {
         if proposed
             .iter()
@@ -6788,6 +6909,7 @@ fn certify_curve_tangent_successors(
             );
         }
     }
+    Classification::Decided(())
 }
 
 /// Combines two exact but independently conservative successor sources.
@@ -6861,10 +6983,13 @@ fn certify_regularization_vertex_successors(
     }
 }
 
+/// Verify uniqueness before completing any missing vertex links.
 #[cfg(test)]
 mod regularization_successor_tests {
     use super::certify_regularization_vertex_successors;
 
+    /// After the face sector fixes one target, bijectivity forces the other
+    /// link despite the duplicate transverse claim.
     #[test]
     fn face_sector_claim_forces_the_unmaterialized_complement() {
         let mut successors = vec![None; 4];
@@ -6879,6 +7004,7 @@ mod regularization_successor_tests {
         assert_eq!(successors, vec![Some(2), Some(3), None, None]);
     }
 
+    /// Two edges competing for one successor cannot certify either link.
     #[test]
     fn colliding_contact_claims_remain_unselected() {
         let mut successors = vec![None; 4];
@@ -6985,6 +7111,8 @@ fn certify_nontransverse_regularization_authored_continuity(
     }
 }
 
+/// Index outgoing edge positions by known vertex, preserving graph order.
+/// When a contact map is supplied, index only its keys.
 fn arrangement_starts_by_vertex(
     graph: &BezierArrangementGraph2,
     selected_vertices: Option<&HashMap<usize, TransitionContactCandidate>>,
@@ -7003,6 +7131,9 @@ fn arrangement_starts_by_vertex(
     starts_by_vertex
 }
 
+/// Choose between exactly two outgoing edges at a signed crossing. A self-crossing
+/// can return to the incoming piece through its other visit. Leave the entry
+/// empty when incidence, crossing orientation or turn preference is missing.
 fn certified_transverse_successors(
     graph: &BezierArrangementGraph2,
     directions: &[BooleanArrangementFragmentDirection],
@@ -7053,6 +7184,8 @@ fn certified_transverse_successors(
         .collect()
 }
 
+/// Identify the oriented visit on the requested edge end. A self-contact
+/// requires a recorded branch slot because the carrier index is shared.
 fn certified_contact_direction(
     direction: BooleanArrangementFragmentDirection,
     at_start: bool,
@@ -7077,6 +7210,8 @@ fn certified_contact_direction(
     })
 }
 
+/// Infer the traversal determinant from the second carrier's face change
+/// and the material side of the first. Both incident locations are required.
 fn transverse_carrier_cross_is_positive(
     topology: &CurveRegionBooleanTopology,
     contact: &TransitionContactCandidate,
@@ -7104,6 +7239,9 @@ fn transverse_carrier_cross_is_positive(
     )
 }
 
+/// A second branch entering a left-filled first region has positive cross.
+/// Exits and right-filled regions each reverse the sign. Boundary or equal
+/// labels give no transverse evidence.
 const fn transverse_cross_from_locations(
     before: RegionPointLocation,
     after: RegionPointLocation,
@@ -7117,6 +7255,9 @@ const fn transverse_cross_from_locations(
     Some(enters_first_interior == first_filled_side_is_left)
 }
 
+/// Return true when the first candidate precedes the second. Compare
+/// base-relative halves before applying the filled-left reversal within
+/// one half. A collinear tie in that half leaves the choice open.
 fn certified_turn_preference(
     base: CertifiedContactDirection,
     first: CertifiedContactDirection,
@@ -7136,6 +7277,8 @@ fn certified_turn_preference(
     }
 }
 
+/// Assign the base ray and positive turns to half zero. Opposite rays and
+/// negative turns occupy half one. A shared visit needs only its orientation.
 fn certified_turn_half(
     base: CertifiedContactDirection,
     candidate: CertifiedContactDirection,
@@ -7153,6 +7296,8 @@ fn certified_turn_half(
     )
 }
 
+/// Transport the sign of the ordered pair through operand exchange and
+/// both direction flags. Two rays on the same branch have zero determinant.
 fn certified_direction_cross(
     first: CertifiedContactDirection,
     second: CertifiedContactDirection,
@@ -7177,50 +7322,44 @@ fn certified_direction_cross(
     Some(source_cross * first_orientation * second_orientation)
 }
 
-fn certified_transverse_contact_vertices(
-    split_fragments: &[Vec<SplitCarrierFragment>],
-    candidates: &mut [Option<TransitionContactCandidate>],
-    policy: &CurveContext,
-) -> Vec<bool> {
-    candidates
-        .iter_mut()
-        .enumerate()
-        .map(|(vertex, candidate)| {
-            let Some(candidate) = candidate else {
-                return false;
-            };
-            if candidate.cross_is_positive.is_some() {
-                return true;
+impl TransitionContactCandidate {
+    /// Use a known crossing sign or recover it from the two source velocities.
+    /// Missing images and unresolved geometric signs leave the independent
+    /// transversality certificate available. A zero determinant rules out a
+    /// transverse visit. A resource refusal stops topology construction.
+    fn certify_transverse(
+        &mut self,
+        vertex: usize,
+        split_fragments: &[Vec<SplitCarrierFragment>],
+        policy: &CurveContext,
+    ) -> Classification<bool> {
+        use crate::policy::{decided_after_work, optional_predicate};
+        decided!(decided_after_work(()));
+        if self.cross_is_positive.is_some() {
+            return Classification::Decided(true);
+        }
+        let tangent = |carrier: usize| {
+            algebraic_endpoint_tangent_at_vertex(&split_fragments[carrier], vertex)
+        };
+        let Some(first) = decided!(tangent(self.first_carrier)) else {
+            return Classification::Decided(self.certified_transverse);
+        };
+        let Some(second) = decided!(tangent(self.second_carrier)) else {
+            return Classification::Decided(self.certified_transverse);
+        };
+        let cross = algebraic_endpoint_tangent_cross_sign(first, second, policy);
+        match decided!(optional_predicate(cross)) {
+            Some(RealSign::Zero) => Classification::Decided(false),
+            Some(sign) => {
+                self.cross_is_positive = Some(sign == RealSign::Positive);
+                Classification::Decided(true)
             }
-            let Some(first) = algebraic_endpoint_tangent_at_vertex(
-                &split_fragments[candidate.first_carrier],
-                vertex,
-            ) else {
-                return candidate.certified_transverse;
-            };
-            let Some(second) = algebraic_endpoint_tangent_at_vertex(
-                &split_fragments[candidate.second_carrier],
-                vertex,
-            ) else {
-                return candidate.certified_transverse;
-            };
-            let cross = algebraic_endpoint_tangent_cross_sign(first, second, policy);
-            match cross {
-                Classification::Decided(RealSign::Positive) => {
-                    candidate.cross_is_positive = Some(true);
-                    true
-                }
-                Classification::Decided(RealSign::Negative) => {
-                    candidate.cross_is_positive = Some(false);
-                    true
-                }
-                Classification::Decided(RealSign::Zero) => false,
-                Classification::Uncertain(_) => candidate.certified_transverse,
-            }
-        })
-        .collect()
+            None => Classification::Decided(self.certified_transverse),
+        }
+    }
 }
 
+/// Cross to the opposite open face. Boundary ownership has no opposite label.
 const fn toggled_region_location(location: RegionPointLocation) -> Option<RegionPointLocation> {
     match location {
         RegionPointLocation::Inside => Some(RegionPointLocation::Outside),
@@ -7229,6 +7368,7 @@ const fn toggled_region_location(location: RegionPointLocation) -> Option<Region
     }
 }
 
+/// Convert a known open-face membership into its inside or outside label.
 const fn boolean_location(inside: bool) -> RegionPointLocation {
     if inside {
         RegionPointLocation::Inside
@@ -7237,6 +7377,9 @@ const fn boolean_location(inside: bool) -> RegionPointLocation {
     }
 }
 
+/// Label the pieces immediately before and after an interior crossing.
+/// Leave coincident pieces on the boundary. Missing adjacency or a conflict
+/// returns false and the caller discards the partially labelled table.
 fn seed_transverse_carrier_locations(
     fragments: &mut [Vec<ClassifiedSplitCarrierFragment>],
     carrier_index: usize,
@@ -7275,6 +7418,8 @@ fn seed_transverse_carrier_locations(
     true
 }
 
+/// Transport a face label across a shared vertex. Toggle at an admitted
+/// crossing and stop at other events requiring a fresh classification.
 fn propagated_boolean_location(
     location: RegionPointLocation,
     before: &ClassifiedSplitCarrierFragment,
@@ -7297,6 +7442,8 @@ fn propagated_boolean_location(
     }
 }
 
+/// Step through splits in either traversal direction, skipping empty carrier
+/// rows and wrapping inside the supplied nonempty loop range.
 fn adjacent_boolean_loop_fragment(
     fragments: &[Vec<ClassifiedSplitCarrierFragment>],
     carrier_range: &std::ops::Range<usize>,
@@ -7327,6 +7474,8 @@ fn adjacent_boolean_loop_fragment(
         })
 }
 
+/// Walk both ways from one labelled split until a barrier or an existing
+/// label. Reject a contradiction and leave all prior assignments in place.
 fn propagate_boolean_locations_from_seed(
     fragments: &mut [Vec<ClassifiedSplitCarrierFragment>],
     carrier_range: std::ops::Range<usize>,
@@ -7371,11 +7520,14 @@ fn propagate_boolean_locations_from_seed(
     true
 }
 
+/// Select the source velocity at the requested traversal endpoint. Reversal
+/// exchanges the images but leaves both velocities in the carrier frame.
+/// Try the next incident split only when this one lacks a usable image.
 fn algebraic_endpoint_tangent_at_vertex(
     fragments: &[SplitCarrierFragment],
     vertex: usize,
-) -> Option<&RationalBezierAlgebraicTangentImage2> {
-    fragments.iter().find_map(|split| {
+) -> Classification<Option<&RationalBezierAlgebraicTangentImage2>> {
+    for split in fragments {
         let BezierSplitFragment2::RetainedBezier {
             reversed,
             start_image,
@@ -7383,26 +7535,23 @@ fn algebraic_endpoint_tangent_at_vertex(
             ..
         } = &split.fragment
         else {
-            return None;
+            continue;
         };
-        if split.start_topology_vertex == Some(vertex) {
-            return if *reversed { end_image } else { start_image }
-                .as_ref()
-                .and_then(|image| match image.tangent() {
-                    Ok(Classification::Decided(tangent)) => Some(tangent),
-                    _ => None,
-                });
+        let image = if split.start_topology_vertex == Some(vertex) {
+            if *reversed { end_image } else { start_image }
+        } else if split.end_topology_vertex == Some(vertex) {
+            if *reversed { start_image } else { end_image }
+        } else {
+            continue;
+        };
+        if let Some(image) = image
+            && let Some(tangent) =
+                decided!(crate::policy::optional_coordinate_proof(image.tangent()))
+        {
+            return Classification::Decided(Some(tangent));
         }
-        if split.end_topology_vertex == Some(vertex) {
-            return if *reversed { start_image } else { end_image }
-                .as_ref()
-                .and_then(|image| match image.tangent() {
-                    Ok(Classification::Decided(tangent)) => Some(tangent),
-                    _ => None,
-                });
-        }
-        None
-    })
+    }
+    crate::policy::decided_after_work(None)
 }
 
 #[cfg(test)]

@@ -73,6 +73,7 @@ use selected_dense::*;
 
 use crate::CurvePointData2;
 use crate::classify::product_sign;
+use crate::policy::optional_coordinate_proof;
 use hypersolve::RealInterval;
 use hypersolve::algebraic_fiber::isolate_bivariate_fiber_roots_at_algebraic_parameter_complete;
 use hypersolve::bivariate_arithmetic::{
@@ -11305,22 +11306,6 @@ fn admit_optional_projection(admission: Classification<()>) -> CurveResult<bool>
         }
         Classification::Uncertain(_) => Ok(false),
     }
-}
-
-/// Optional projection evidence may decline when a point has no usable
-/// representation in that chart. Preserve work or storage denial from
-/// either the projection error or the underlying classification.
-fn optional_coordinate_proof<T>(
-    proof: CurveResult<Classification<T>>,
-) -> Classification<Option<T>> {
-    let value = match proof {
-        Ok(value) => value,
-        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-            Classification::Uncertain(reason)
-        }
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
-    crate::policy::optional_predicate(value)
 }
 
 /// Try small boxes, retained field comparisons and exact coordinate
