@@ -2197,8 +2197,12 @@ impl BezierAlgebraicCuspSemicircle2 {
         retained_frame: Option<BezierRepresentedSelectedRadialCircleFrame2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierRepresentedCircleRationalSystem2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let frame = match retained_frame {
-            Some(frame) => frame,
+            Some(frame) => {
+                decided!(self.consume_frame_policy(policy)?, Ok);
+                frame
+            }
             None => decided!(self.represented_circle_frame(policy)?, Ok),
         };
         let Some((sources, center)) = represented_affine_tensor_basis(&frame.center) else {
@@ -2262,7 +2266,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         })() else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        Ok(Classification::Decided(
+        Ok(crate::policy::decided_after_work(
             BezierRepresentedCircleRationalSystem2 {
                 frame,
                 sources,
@@ -2961,6 +2965,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         point: &CurvePoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicCuspSemicircleContactLocation2>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_frame_policy(policy)?, Ok);
         let point = decided!(represented_point_evidence_coordinates(point, policy)?, Ok);
         let difference = |point: &AlgebraicRootRepresentation,
                           center: &AlgebraicRootRepresentation| {
@@ -2969,12 +2975,8 @@ impl BezierAlgebraicCuspSemicircle2 {
                 &Real::zero(),
             )
         };
-        let (Classification::Decided(dx), Classification::Decided(dy)) = (
-            difference(&point[0], &frame.center[0]),
-            difference(&point[1], &frame.center[1]),
-        ) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-        };
+        let dx = decided!(difference(&point[0], &frame.center[0]), Ok);
+        let dy = decided!(difference(&point[1], &frame.center[1]), Ok);
         let [dot, cross] = decided!(
             represented_vector_dot_cross(&frame.unit_radial, &[dx, dy]),
             Ok
@@ -3330,6 +3332,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Isolate the projected circle roots on the finite target range, replay
+    /// incidence and half selection there and keep a requested map for interior
+    /// visits. A vanishing polynomial requires a component solve. A degenerate
+    /// projection gives no isolated-contact or overlap certificate.
     pub(in crate::bezier_offset) fn represented_rational_intersections_internal(
         &self,
         other: &RationalBezier2,
@@ -3377,7 +3383,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     .map(|intersections| (intersections, None)));
             }
             Classification::Decided(BezierAlgebraicFiberProjection2::Degenerate) => {
-                return Ok(Classification::Decided((
+                return Ok(crate::policy::decided_after_work((
                     BezierAlgebraicCuspSemicircleRationalIntersections2::DegenerateProjection,
                     None,
                 )));
@@ -3446,7 +3452,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         } else {
             None
         };
-        Ok(Classification::Decided((
+        Ok(crate::policy::decided_after_work((
             BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
                 contacts,
                 overlaps: Vec::new(),

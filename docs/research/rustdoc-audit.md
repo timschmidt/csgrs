@@ -51058,6 +51058,92 @@ Local evidence branch `rustdoc-pair-radial-20261217` at
 `2eaaf1c7437e8a947b29f5079e2c32690045ce53` retains `docs/evidence/2026-12-17-pair-radial`
 (90 files, 1,405,925 bytes, digest `b8571af3a1812f0e441eaad39f0d9c2ffb2714421ef820380928614da2d106c0`).
 
+## Normal contacts and selected component inverses (17 December 2026)
+
+From `588383d7e7165e6d819ad4521e9e0874ae561743`, reviewed
+`crates/hypercurve/src/bezier_offset/conversion_tests/normal_location.rs`
+in full. The following reviews are partial. P6, P8–P11, P14–P20 and
+P35–P37 apply to normal and circular contacts, finite point inverses and
+replay of generated cuts under both policies. No public signature changed.
+
+In `crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs`,
+the native normal shortcut needs the same source and visit, a squared
+distance equal to the squared radius and positive speed. Geometric
+declines leave the general solver available. Work or storage refusal now
+stops both contact and tangent fallback. In
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`,
+the two affine coordinate differences now propagate their own uncertainty
+in evaluation order. A supplied frame still requires its original policy.
+The horizontal diameter with negative homogeneous weights meets the
+selected half in one interior visit, with an angular map.
+
+Reviewed frame construction, radical expressions, point image, coordinates,
+tangent and inverse dispatch in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`. The map's
+qualification is consumed before a shortcut can return. Checked the
+projection and retained carrier in
+`crates/hypercurve/src/bezier_algebraic_image.rs`. The private coordinate
+query now distinguishes an unavailable representation, a pole and denied
+work. In `crates/hypercurve/src/bezier_offset.rs`, reviewed coordinate
+normalization, rational and displaced point bounds, local charts,
+component and finite inverse assembly. Exact bounds and zero radius
+cannot bypass denied work. In the common-zero solve, projection, branch
+sign and replay must stop on a resource failure before the other equation
+can be tried.
+
+Traced selected images and clipping in
+`crates/hypercurve/src/bezier_offset/cusp_overlap.rs`,
+`crates/hypercurve/src/bezier_offset/selected_fiber.rs`,
+`crates/hypercurve/src/bezier_offset/fiber_sign.rs` and
+`crates/hypercurve/src/bezier_offset/parallel_components.rs`.
+A newly isolated image has a distinct root authority. Admit it before
+strict clipping, incidence and rank checks. Comparing two copies of a cut
+requires access to both selections. Only exact equality removes a visit.
+This fixed a duplicate at the positive fourth root of 1/2 on the
+nonrational parabola offset. The independent nonlinear witness transports
+`v=u²` through `2+3u` and `5v−4`, checks the exact image, then inverts it.
+Strict passes cannot grant themselves permission to consume a new selection.
+
+Reviewed the retry helper in
+`crates/hypercurve/src/bezier_offset/conversion_tests/pair_radial_replay.rs`
+and the affected tests and fixtures in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Keep certified
+construction separate from replay of an explicitly qualified map. Scope
+the receipt of each comparison, shifted exterior evaluation and isolated
+endpoint query so it cannot qualify the next independent fixture. The
+original inverse counts of 82, 12 and 60 remain, with additional qualified
+queries under APPROXIMATE_512. The parent failed 23 of 25 new cases.
+Normal endpoint and axis normalization were passing controls.
+
+Default and all-feature private Rustdoc, JSON and expanded test inventories
+passed. Checked 121 descriptions on 27 rendered pages per configuration,
+the test module and eight helpers, and generated implementations for 17
+structs and two enums. The inventories removed 44 declaration gaps and
+12 existing test gaps with no additions. Hypercurve has 1,367 and 1,368
+remaining declaration gaps respectively, with zero public declarations
+flagged. Documented tests number 1,597/2,610 and 1,662/2,675. Each build
+has 43 remaining handwritten trait member gaps. Derived member and named
+re-export counts remain separate in `gaps.tsv`.
+
+Passed `cargo fmt --all -- --check`, all-feature Hypercurve library
+and test Clippy with warnings denied, and 25 inventory tooling tests.
+The two debug selections each passed 155 tests. Release passed 630
+enabled library cases. Ran the four ignored cases separately, including
+the analytic Boolean and three manual offset drivers. All completed.
+The six release integration selections passed 14 intersection, 13 region,
+42 point incidence, 14 qualified region, two similarity and 23 SVG replay
+cases. This includes re-offset after analytic fillet extension under both
+policies. Downstream release checks passed 30 HyperBREP and three HyperDRC
+cases. The algebraic parameter, rational overlap and editing benches
+completed. The largest peak RSS across twelve isolated release runs was
+17,840 KiB. These observations establish neither a performance comparison
+nor general closure. The owner waived full workflow validation. Repository
+review remains in progress.
+
+Local evidence branch `rustdoc-normal-location-20261217` at
+`7584170ca9064f4698ec6a4c66f297f8a96ad6bd` retains `docs/evidence/2026-12-17-normal-location`
+(98 files, 1,994,628 bytes, digest `d1b8070058f02f311150568ec122eb0ea5621e48c52d0109e5e1a5f1fa138560`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51283,10 +51369,14 @@ retained point incidence and parameter order that feed four-endpoint refinement.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic
-circle-incidence multiplicity and tangent proofs. Trace the two affine
-differences in `represented_rational_contact_location` that currently
-share a predicate failure, and the speed and parameter checks in
-`retained_parallel_normal_contact` that can decline the specialization.
+circle-incidence multiplicity and tangent proofs. In
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`,
+follow `mapped_point_source` through pair overlaps, similarity transports
+and chamfer rotations. A pair overlap recurses into its source. A
+similarity charges the transport and the point before transforming the
+carrier. Check which outer selections the recovered carrier needs when
+queried in a fresh observation. Trace the same dependency through
+coincident tangent and selected analytic point recovery.
 Follow resource refusals through the remaining parallel endpoint and
 conic range fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before

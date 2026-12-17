@@ -593,9 +593,13 @@ impl BezierParameterComponentOverlap2 {
             (ranges[axis].start(), ranges[1 - axis].start()),
             (ranges[axis].end(), ranges[1 - axis].end()),
         ] {
-            if parameter.same_value(&retained.clone().into(), policy)?
-                == Classification::Decided(true)
-            {
+            let compare = || parameter.same_value(&retained.clone().into(), policy);
+            let equal = if let Some(root) = parameter.as_selected_fiber() {
+                selected_fiber::strict_fiber_comparison(Some(root), None, policy, compare)
+            } else {
+                compare()
+            };
+            if decided!(crate::policy::optional_predicate(equal?), Ok) == Some(true) {
                 return Ok(Classification::Decided(Some(lifted.clone().into())));
             }
         }
@@ -627,9 +631,7 @@ impl BezierParameterComponentOverlap2 {
         let parameter = if let Some(parameter) = parameter.as_bezier_parameter() {
             parameter.clone()
         } else if let Some(parameter) = parameter.as_selected_fiber() {
-            return policy.strict_predicate_pass(|| {
-                self.map_selected_fiber_parameter(retained_parameter, parameter, policy)
-            });
+            return self.map_selected_fiber_parameter(retained_parameter, parameter, policy);
         } else if let Some(parameter) = parameter.as_recursive_projective() {
             return policy.strict_predicate_pass(|| {
                 self.map_recursive_projective_parameter(retained_parameter, parameter, policy)
@@ -648,9 +650,9 @@ impl BezierParameterComponentOverlap2 {
     /// component support `S(u, v) = 0` is projected only as far as a local
     /// image relation `H(alpha, v) = 0`.  Every isolated image root is replayed
     /// against `S` at the authored `(u, v)` tuple before the component's
-    /// certified fiber rank selects the branch.  This method is entered under
-    /// [`CurveContext::strict_predicate_pass`], because both isolation and
-    /// rank selection become construction evidence.
+    /// certified fiber rank selects the branch. Admit the input and projected
+    /// roots separately. Endpoint comparisons, isolation, incidence replay
+    /// and rank selection all use strict predicates.
     pub(super) fn map_selected_fiber_parameter(
         &self,
         retained_parameter: CurveResultantParameter,
@@ -670,7 +672,9 @@ impl BezierParameterComponentOverlap2 {
             (retained_range.start(), lifted_range.start()),
             (retained_range.end(), lifted_range.end()),
         ] {
-            match parameter.cmp_bezier_parameter(retained_endpoint, policy)? {
+            match selected_fiber::strict_fiber_comparison(Some(parameter), None, policy, || {
+                parameter.cmp_bezier_parameter(retained_endpoint, policy)
+            })? {
                 Classification::Decided(std::cmp::Ordering::Equal) => {
                     return Ok(Classification::Decided(Some(CurveParameter2::from(
                         lifted_endpoint.clone(),
@@ -682,12 +686,14 @@ impl BezierParameterComponentOverlap2 {
                 }
             }
         }
-        match overlap_parameter_is_in_range(
-            &CurveParameter2::from_selected_fiber(parameter.clone()),
-            retained_range,
-            false,
-            policy,
-        )? {
+        match selected_fiber::strict_fiber_comparison(Some(parameter), None, policy, || {
+            overlap_parameter_is_in_range(
+                &CurveParameter2::from_selected_fiber(parameter.clone()),
+                retained_range,
+                false,
+                policy,
+            )
+        })? {
             Classification::Decided(true) => {}
             Classification::Decided(false) => return Ok(Classification::Decided(None)),
             Classification::Uncertain(reason) => {
@@ -719,55 +725,58 @@ impl BezierParameterComponentOverlap2 {
                 return Ok(Classification::Uncertain(reason));
             }
         };
-        for pair in support_roots.windows(2) {
-            match pair[0].cmp_by_refinement(&pair[1], policy)? {
-                Classification::Decided(std::cmp::Ordering::Less) => {}
-                Classification::Decided(std::cmp::Ordering::Equal) => {
-                    return Err(CurveError::Topology(
-                        "a selected component image isolated one root twice".into(),
-                    ));
+        // All roots of this projection share the first root's authority.
+        selected_fiber::strict_fiber_comparison(support_roots.first(), None, policy, || {
+            for pair in support_roots.windows(2) {
+                match pair[0].cmp_by_refinement(&pair[1], policy)? {
+                    Classification::Decided(std::cmp::Ordering::Less) => {}
+                    Classification::Decided(std::cmp::Ordering::Equal) => {
+                        return Err(CurveError::Topology(
+                            "a selected component image isolated one root twice".into(),
+                        ));
+                    }
+                    Classification::Decided(std::cmp::Ordering::Greater) => {
+                        return Err(CurveError::Topology(
+                            "selected component image roots were not ordered".into(),
+                        ));
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                 }
-                Classification::Decided(std::cmp::Ordering::Greater) => {
-                    return Err(CurveError::Topology(
-                        "selected component image roots were not ordered".into(),
-                    ));
-                }
+            }
+            let rank = decided!(
+                self.resolved_fiber_root_rank(retained_parameter, policy)?,
+                Ok
+            );
+            let Some(mapped) = support_roots.get(rank) else {
+                return Ok(Classification::Decided(None));
+            };
+            match overlap_parameter_is_in_range(
+                &CurveParameter2::from_selected_fiber(mapped.clone()),
+                lifted_range,
+                true,
+                policy,
+            )? {
+                Classification::Decided(true) => {}
+                Classification::Decided(false) => return Ok(Classification::Decided(None)),
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
                 }
             }
-        }
-        let rank = decided!(
-            self.resolved_fiber_root_rank(retained_parameter, policy)?,
-            Ok
-        );
-        let Some(mapped) = support_roots.into_iter().nth(rank) else {
-            return Ok(Classification::Decided(None));
-        };
-        match overlap_parameter_is_in_range(
-            &CurveParameter2::from_selected_fiber(mapped.clone()),
-            lifted_range,
-            true,
-            policy,
-        )? {
-            Classification::Decided(true) => {}
-            Classification::Decided(false) => return Ok(Classification::Decided(None)),
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        }
-        #[cfg(feature = "dispatch-trace")]
-        hyperreal::dispatch_trace::record(
-            "hypercurve",
-            "parameter-component-map",
-            "selected-fiber-local-image",
-        );
-        Ok(Classification::Decided(Some(
-            mapped.represented_value().map_or_else(
-                || CurveParameter2::from_selected_fiber(mapped.clone()),
-                |value| CurveParameter2::from(BezierParameter2::Exact(value.clone())),
-            ),
-        )))
+            #[cfg(feature = "dispatch-trace")]
+            hyperreal::dispatch_trace::record(
+                "hypercurve",
+                "parameter-component-map",
+                "selected-fiber-local-image",
+            );
+            Ok(Classification::Decided(Some(
+                mapped.represented_value().map_or_else(
+                    || CurveParameter2::from_selected_fiber(mapped.clone()),
+                    |value| CurveParameter2::from(BezierParameter2::Exact(value.clone())),
+                ),
+            )))
+        })
     }
 
     /// Maps one recursively retained scalar through the authored component

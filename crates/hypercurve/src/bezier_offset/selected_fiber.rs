@@ -43,15 +43,44 @@ pub(super) fn with_admitted_fibers<T>(
     policy: &CurveContext,
     evaluate: impl FnOnce() -> CurveResult<Classification<T>>,
 ) -> CurveResult<Classification<T>> {
+    with_admitted_fiber_inputs(
+        [
+            range.start().as_selected_fiber(),
+            range.end().as_selected_fiber(),
+            candidate,
+        ],
+        policy,
+        evaluate,
+    )
+}
+
+/// Charge up to two selected inputs before strict comparison or
+/// incidence replay. An ordinary scalar needs no fiber admission. The
+/// comparison cannot authorize a new approximate decision.
+pub(super) fn strict_fiber_comparison<T>(
+    first: Option<&BezierAlgebraicSelectedFiberParameter2>,
+    second: Option<&BezierAlgebraicSelectedFiberParameter2>,
+    policy: &CurveContext,
+    evaluate: impl FnOnce() -> CurveResult<Classification<T>>,
+) -> CurveResult<Classification<T>> {
+    with_admitted_fiber_inputs([first, second, None], policy, || {
+        policy.strict_predicate_pass(evaluate)
+    })
+}
+
+/// Admit precisely the authorities used by one strict comparison. A
+/// projection can use the two range boundaries and one candidate, or
+/// compare a source and its image after clipping. Restore the previous
+/// set on return or unwinding, including nested projections.
+fn with_admitted_fiber_inputs<T>(
+    roots: [Option<&BezierAlgebraicSelectedFiberParameter2>; 3],
+    policy: &CurveContext,
+    evaluate: impl FnOnce() -> CurveResult<Classification<T>>,
+) -> CurveResult<Classification<T>> {
     if !policy.permits_approximate_512() {
         return evaluate();
     }
-    let inputs = [
-        range.start().as_selected_fiber(),
-        range.end().as_selected_fiber(),
-        candidate,
-    ]
-    .map(|input| {
+    let inputs = roots.map(|input| {
         input
             .map(|root| &root.data.authority)
             .filter(|authority| authority.data.policy.selects_approximate_512())

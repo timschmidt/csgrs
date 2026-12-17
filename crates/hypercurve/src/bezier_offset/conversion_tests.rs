@@ -1,3 +1,5 @@
+/// A quadratic with weights 1, −1, 1 has a double weight zero at 1/2.
+/// Retain the boundary refusal even when an alternate point evaluator exists.
 #[test]
 fn contact_fallback_never_replaces_a_certified_pole() {
     use crate::tests::decided;
@@ -5452,6 +5454,9 @@ fn selected_fiber_circle_overlap_does_not_prove_source_parameter_identity() {
     }
 }
 
+/// Opposite quarters have one shared endpoint. Reversing either
+/// traversal preserves that point and changes the relative tangent
+/// direction. Replaying a qualified contact needs the original permission.
 #[test]
 fn selected_fiber_rational_component_publishes_its_isolated_endpoint() {
     let half = r!(1 / 2);
@@ -5533,36 +5538,49 @@ fn selected_fiber_rational_component_publishes_its_isolated_endpoint() {
                     );
                     assert_eq!(contact.tangent_cross_sign(), RealSign::Zero);
                     for replay_policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
-                        for (axis, value) in [(Axis2::X, half.clone()), (Axis2::Y, Real::one())] {
-                            let order = contact.point_coordinate_order_to_real(
-                                axis,
-                                &value,
-                                &replay_policy,
-                            );
-                            if consume_terminal && replay_policy == CurveContext::STRICT {
-                                assert!(matches!(
-                                    order,
-                                    Err(CurveError::IncompatiblePredicatePolicy)
-                                ));
-                            } else {
-                                assert_eq!(
-                                    order.unwrap(),
-                                    Classification::Decided(std::cmp::Ordering::Equal)
-                                );
-                            }
-                        }
-                        if !consume_terminal || replay_policy == CurveContext::APPROXIMATE_512 {
-                            assert_eq!(
-                                contact.tangent_dot_sign(&replay_policy).unwrap(),
-                                Classification::Decided(
-                                    if circle.is_clockwise() == reverse_source {
-                                        RealSign::Negative
+                        let replay =
+                            crate::policy::resolve_certified_value(&replay_policy, |attempt| {
+                                for (axis, value) in
+                                    [(Axis2::X, half.clone()), (Axis2::Y, Real::one())]
+                                {
+                                    let order = contact
+                                        .point_coordinate_order_to_real(axis, &value, attempt);
+                                    if consume_terminal && replay_policy == CurveContext::STRICT {
+                                        assert!(matches!(
+                                            order,
+                                            Err(CurveError::IncompatiblePredicatePolicy)
+                                        ));
                                     } else {
-                                        RealSign::Positive
+                                        assert_eq!(
+                                            order.unwrap(),
+                                            Classification::Decided(std::cmp::Ordering::Equal)
+                                        );
                                     }
-                                )
-                            );
-                        }
+                                }
+                                if !consume_terminal
+                                    || replay_policy == CurveContext::APPROXIMATE_512
+                                {
+                                    assert_eq!(
+                                        contact.tangent_dot_sign(attempt).unwrap(),
+                                        Classification::Decided(
+                                            if circle.is_clockwise() == reverse_source {
+                                                RealSign::Negative
+                                            } else {
+                                                RealSign::Positive
+                                            }
+                                        )
+                                    );
+                                }
+                            });
+                        assert_eq!(
+                            replay.certainty,
+                            if consume_terminal && replay_policy.selects_approximate_512() {
+                                CurveCertainty::Approximate512Consumed
+                            } else {
+                                CurveCertainty::Certified
+                            }
+                        );
+                        assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
                     }
                 }
             }
@@ -16303,6 +16321,8 @@ fn selected_fiber_mapped_cut_inverts_on_analytic_overlap() {
     }
 }
 
+/// Reverse a circular parallel and its rational chart. Each mixed or
+/// analytic overlap maps the visit at 1/3 to the single preimage 2/3.
 #[test]
 fn mapped_point_inversion_maps_every_structural_overlap_carrier_directly() {
     let one_third = r!(1 / 3);
@@ -16387,6 +16407,9 @@ fn mapped_point_inversion_maps_every_structural_overlap_carrier_directly() {
     }
 }
 
+/// A constant source meets the line only at its midpoint. Reversing
+/// source and target gives a whole parameter component, so no finite
+/// inverse list can describe that fiber.
 #[test]
 fn mapped_point_inversion_maps_zero_image_parameter_components_directly() {
     let point = pt!(0, 0);
@@ -44945,6 +44968,9 @@ fn retained_circle_centers_reuse_correlated_exact_scalar_views() {
     }
 }
 
+/// Use the regular parabola source at a cusp of its unit parallel.
+/// Both offsets by 1/64 keep the degree-six contact root and zero cross.
+/// The derivative orientation distinguishes their tangent dot signs.
 #[test]
 fn retained_parallel_normal_contacts_preserve_native_roots_and_sheets() {
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -45039,8 +45065,12 @@ fn retained_parallel_normal_contacts_preserve_native_roots_and_sheets() {
     }
 }
 
+/// Recover opposite diameter endpoints from signed normal differences
+/// at the same source visit. Reject translation, tangent displacement,
+/// wrong radius, a different visit and a stationary source.
 #[test]
 fn retained_normal_contact_requires_its_undisplaced_regular_source() {
+    use crate::test_support::decided_ok;
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
     let source = QuadraticBezier2::new(pt!(0, 0), Point2::new(q(1, 2), Real::zero()), pt!(1, 1))
         .parallel_left(Real::one())
@@ -45077,10 +45107,10 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
             (q(3, 4), BezierAlgebraicCuspSemicircleContactLocation2::End),
         ] {
             let target = source.with_distance(distance);
-            let (retained, delta) = original_circle
-                .retained_parallel_normal_contact(&target, &parameter, &policy)
-                .unwrap()
-                .expect("the two axial normal displacements meet the circle");
+            let (retained, delta) = decided_ok(
+                original_circle.retained_parallel_normal_contact(&target, &parameter, &policy),
+            )
+            .expect("the two axial normal displacements meet the circle");
             assert_eq!(
                 original_circle
                     .retained_parallel_normal_contact_location(&target, &retained, &delta, &policy)
@@ -45093,10 +45123,11 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
             .translated(&Real::one(), &Real::zero(), &policy)
             .unwrap();
         assert!(
-            circle(CurvePoint2::from(shifted))
-                .retained_parallel_normal_contact(&target, &parameter, &policy)
-                .unwrap()
-                .is_none()
+            decided_ok(
+                circle(CurvePoint2::from(shifted))
+                    .retained_parallel_normal_contact(&target, &parameter, &policy)
+            )
+            .is_none()
         );
         let moved = BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
             source.clone(),
@@ -45106,30 +45137,27 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
         )
         .unwrap();
         assert!(
-            circle(CurvePoint2::from(moved))
-                .retained_parallel_normal_contact(&target, &parameter, &policy)
-                .unwrap()
-                .is_none()
+            decided_ok(
+                circle(CurvePoint2::from(moved))
+                    .retained_parallel_normal_contact(&target, &parameter, &policy)
+            )
+            .is_none()
         );
         assert!(
-            original_circle
-                .retained_parallel_normal_contact(
-                    &source.with_distance(q(3, 2)),
-                    &parameter,
-                    &policy
-                )
-                .unwrap()
-                .is_none()
+            decided_ok(original_circle.retained_parallel_normal_contact(
+                &source.with_distance(q(3, 2)),
+                &parameter,
+                &policy
+            ))
+            .is_none()
         );
         assert!(
-            original_circle
-                .retained_parallel_normal_contact(
-                    &target,
-                    &BezierParameter2::Exact(Real::one()),
-                    &policy
-                )
-                .unwrap()
-                .is_none()
+            decided_ok(original_circle.retained_parallel_normal_contact(
+                &target,
+                &BezierParameter2::Exact(Real::one()),
+                &policy
+            ))
+            .is_none()
         );
         let stationary = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(1, 0))
             .parallel_left(Real::zero())
@@ -45137,14 +45165,14 @@ fn retained_normal_contact_requires_its_undisplaced_regular_source() {
         let singular_center =
             BezierAnalyticParallelPoint2::new(stationary.clone(), parameter.clone(), &policy);
         assert!(
-            circle(CurvePoint2::from(singular_center))
-                .retained_parallel_normal_contact(
+            decided_ok(
+                circle(CurvePoint2::from(singular_center)).retained_parallel_normal_contact(
                     &stationary.with_distance(q(1, 4)),
                     &parameter,
                     &policy,
                 )
-                .unwrap()
-                .is_none()
+            )
+            .is_none()
         );
     }
 }
@@ -46410,6 +46438,8 @@ fn finite_circle_tangent_inverse_replays_independent_cuts() {
     assert_eq!(failures, 0, "finite inverses lost independent cuts");
 }
 
+/// Require a certified finite inverse with each expected parameter
+/// exactly once. Compare selected roots by value, including repeated visits.
 fn assert_finite_point_inverse(
     point: &CurvePoint2,
     target: &BezierParallel2,
@@ -46441,6 +46471,9 @@ fn assert_finite_point_inverse(
     }
 }
 
+/// Construct both normal displacements at the parabola parameter √(1/2).
+/// Only the chosen side belongs to the offset after a shift or reversal,
+/// for both a scalar point and a selected image with negative weight.
 #[test]
 fn finite_one_field_point_inverse_preserves_analytic_domain_and_sheet() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -46543,6 +46576,9 @@ fn finite_one_field_point_inverse_preserves_analytic_domain_and_sheet() {
     }
 }
 
+/// Count the two preimages of a fold and its single vertex. Keep the
+/// normal orientation on either finite side of a pole and distinguish a
+/// whole constant fiber from an empty inverse, including circle collapse.
 #[test]
 fn finite_one_field_point_inverse_handles_folds_poles_and_constant_fibers() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -46712,6 +46748,9 @@ fn finite_one_field_point_inverse_handles_folds_poles_and_constant_fibers() {
     }
 }
 
+/// Test closed selected boundaries in both directions on shifted line
+/// charts. A degree-nine endpoint can clip a visit without materializing
+/// every coordinate as a scalar.
 #[test]
 fn finite_one_field_point_inverse_clips_selected_endpoints_and_evaluates_local_sources() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -46775,18 +46814,35 @@ fn finite_one_field_point_inverse_clips_selected_endpoints_and_evaluates_local_s
                 ),
                 policy,
             };
-            let Classification::Decided(Some(point)) = source.exact_point(&policy).unwrap() else {
-                panic!("local exterior source point")
-            };
-            assert_eq!(point, Point2::new(root.clone(), Real::zero()));
-            assert!(matches!(
-                source.represented_coordinates(&policy).unwrap(),
-                Classification::Decided(_)
-            ));
+            // The synthetic map retains the selected policy. Keep its
+            // receipt local to this visit so that the next independent
+            // chart does not inherit the qualification.
+            let replay = crate::policy::resolve_certified_value(&policy, |attempt| {
+                let Classification::Decided(Some(point)) = source.exact_point(attempt).unwrap()
+                else {
+                    panic!("local exterior source point")
+                };
+                assert_eq!(point, Point2::new(root.clone(), Real::zero()));
+                assert!(matches!(
+                    source.represented_coordinates(attempt).unwrap(),
+                    Classification::Decided(_)
+                ));
+            });
+            assert_eq!(
+                replay.certainty,
+                if policy.selects_approximate_512() {
+                    CurveCertainty::Approximate512Consumed
+                } else {
+                    CurveCertainty::Certified
+                }
+            );
+            assert_eq!(policy.retained_object_policy(), CurveContext::STRICT);
         }
     }
 }
 
+/// Select β>0 with β²=√(1/2) over the positive quadratic base root.
+/// The inverse must be able to use the fiber without a scalar witness.
 fn compact_point_inverse_parameter(
     policy: &CurveContext,
 ) -> BezierAlgebraicSelectedFiberParameter2 {
@@ -46816,6 +46872,8 @@ fn compact_point_inverse_parameter(
     parameter.clone()
 }
 
+/// Require certification and a bijection by value with the expected
+/// finite cuts. A missing list cannot discharge an empty expectation.
 fn assert_mapped_finite_point_inverse(
     source: &BezierAlgebraicCuspSemicircleMappedPointSource2,
     target: &BezierParallel2,
@@ -46823,30 +46881,69 @@ fn assert_mapped_finite_point_inverse(
     expected: &[Real],
     policy: &CurveContext,
 ) {
-    let outcome = crate::policy::resolve_certified_operation(policy, |attempt| {
-        source.point_parameter_candidates(target, range, attempt)
-    })
-    .unwrap();
-    assert_eq!(outcome.certainty, CurveCertainty::Certified);
-    let Classification::Decided(Some(parameters)) = outcome.value else {
-        panic!("mapped point inverse: {:?}", outcome.value)
+    // The authored point has a certified selection. Also exercise the
+    // same geometry with a previously qualified map under APPROXIMATE_512.
+    let check = |source: &BezierAlgebraicCuspSemicircleMappedPointSource2, certainty| {
+        let outcome = crate::policy::resolve_certified_operation(policy, |attempt| {
+            source.point_parameter_candidates(target, range, attempt)
+        })
+        .unwrap();
+        assert_eq!(outcome.certainty, certainty);
+        let Classification::Decided(Some(parameters)) = outcome.value else {
+            panic!("mapped point inverse: {:?}", outcome.value)
+        };
+        assert_eq!(parameters.len(), expected.len(), "{parameters:?}");
+        // A comparison may itself replay a qualified root. Observe it
+        // separately so the next independent source starts clean.
+        let prior = policy.retained_object_policy();
+        let replay = crate::policy::resolve_certified_value(policy, |policy| {
+            for value in expected {
+                assert_eq!(
+                    parameters
+                        .iter()
+                        .filter(|parameter| parameter
+                            .same_value(&value.clone().into(), policy)
+                            .unwrap()
+                            == Classification::Decided(true))
+                        .count(),
+                    1,
+                    "missing or duplicate inverse at {value:?}"
+                );
+            }
+        });
+        if certainty == CurveCertainty::Certified {
+            assert_eq!(replay.certainty, CurveCertainty::Certified);
+        }
+        assert_eq!(policy.retained_object_policy(), prior);
     };
-    assert_eq!(parameters.len(), expected.len(), "{parameters:?}");
-    for value in expected {
-        assert_eq!(
-            parameters
-                .iter()
-                .filter(
-                    |parameter| parameter.same_value(&value.clone().into(), policy).unwrap()
-                        == Classification::Decided(true)
-                )
-                .count(),
-            1,
-            "missing or duplicate inverse at {value:?}"
-        );
+    check(source, CurveCertainty::Certified);
+    if policy.selects_approximate_512() {
+        use BezierAlgebraicCuspSemicircleMappedPointSource2::{Parallel, Rational};
+        let qualified = match source {
+            Rational {
+                curve, parameter, ..
+            } => Rational {
+                curve: curve.clone(),
+                parameter: parameter.clone(),
+                policy: *policy,
+            },
+            Parallel {
+                parallel,
+                parameter,
+                ..
+            } => Parallel {
+                parallel: parallel.clone(),
+                parameter: parameter.clone(),
+                policy: *policy,
+            },
+        };
+        check(&qualified, CurveCertainty::Approximate512Consumed);
     }
 }
 
+/// Invert β=2^(−1/4) on both sides of a shifted square using ordinary
+/// and selected visits. Check reversal, closed cuts, the stationary root
+/// and the non-finite inverse of a constant target.
 #[test]
 fn mapped_point_inverse_retains_compact_sources_and_all_finite_preimages() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -46921,12 +47018,12 @@ fn mapped_point_inverse_retains_compact_sources_and_all_finite_preimages() {
                         BezierAlgebraicCuspSemicircleMappedPointSource2::Rational {
                             curve: curve.clone(),
                             parameter: parameter.clone(),
-                            policy,
+                            policy: policy.retained_object_policy(),
                         },
                         BezierAlgebraicCuspSemicircleMappedPointSource2::Parallel {
                             parallel: curve.parallel_left(Real::zero()).unwrap(),
                             parameter,
-                            policy,
+                            policy: policy.retained_object_policy(),
                         },
                     ] {
                         println!(
@@ -46950,7 +47047,7 @@ fn mapped_point_inverse_retains_compact_sources_and_all_finite_preimages() {
         let source = BezierAlgebraicCuspSemicircleMappedPointSource2::Rational {
             curve: line.clone(),
             parameter: parameter.clone(),
-            policy,
+            policy: policy.retained_object_policy(),
         };
         for range in [
             CurveParameterRange2::new_validated(Real::zero().into(), selected.clone()),
@@ -46970,7 +47067,7 @@ fn mapped_point_inverse_retains_compact_sources_and_all_finite_preimages() {
         let source = BezierAlgebraicCuspSemicircleMappedPointSource2::Rational {
             curve: constant.clone(),
             parameter,
-            policy,
+            policy: policy.retained_object_policy(),
         };
         assert_mapped_finite_point_inverse(
             &source,
@@ -46994,6 +47091,9 @@ fn mapped_point_inverse_retains_compact_sources_and_all_finite_preimages() {
     assert_eq!(count, 82);
 }
 
+/// At the positive fourth root of 1/2, the parabola normal is proportional
+/// to (−2β,1). A selected line image on the conjugate sheet has no visit
+/// on the specified left parallel.
 #[test]
 fn mapped_compact_point_inverse_preserves_analytic_normal_sheet() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -47037,7 +47137,7 @@ fn mapped_compact_point_inverse_preserves_analytic_normal_sheet() {
                     parameter: BezierAlgebraicCuspSemicircleMappedPointParameter2::Selected(
                         parameter.clone(),
                     ),
-                    policy,
+                    policy: policy.retained_object_policy(),
                 };
                 println!("analytic policy={policy:?} shift={shift} sign={sign}");
                 let expected = if sign == 1 { vec![&h + &beta] } else { vec![] };
@@ -47049,6 +47149,9 @@ fn mapped_compact_point_inverse_preserves_analytic_normal_sheet() {
     assert_eq!(count, 12);
 }
 
+/// Check the left normal of a rational line on both sides of its pole.
+/// Then invert a nonrational parabola offset through shifted and reversed
+/// overlap charts without discarding the original selected visit.
 #[test]
 fn mapped_point_inverse_uses_local_ph_sheets_and_analytic_components() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -47098,7 +47201,7 @@ fn mapped_point_inverse_uses_local_ph_sheets_and_analytic_components() {
                 let source = BezierAlgebraicCuspSemicircleMappedPointSource2::Parallel {
                     parallel: pole.clone(),
                     parameter,
-                    policy,
+                    policy: policy.retained_object_policy(),
                 };
                 for shift in [0, 2, -2] {
                     let h = Real::from(shift);
@@ -47149,7 +47252,7 @@ fn mapped_point_inverse_uses_local_ph_sheets_and_analytic_components() {
             let source = BezierAlgebraicCuspSemicircleMappedPointSource2::Parallel {
                 parallel: parallel.clone(),
                 parameter,
-                policy,
+                policy: policy.retained_object_policy(),
             };
             assert_eq!(
                 source.exact_point(&policy).unwrap(),
@@ -47350,6 +47453,8 @@ fn finite_circle_component_inverse_charts(
 
 /// Rational unit quarter from right to top whose parameter is the tangent of half
 /// the polar angle.
+/// Parameterize the first quadrant by (1−t²,2t)/(1+t²), with positive
+/// weight throughout the finite real chart.
 fn finite_chart_unit_quarter() -> RationalBezier2 {
     RationalQuadraticBezier2::try_new(
         pt!(1, 0),
@@ -62081,3 +62186,6 @@ mod circle_residual;
 
 /// Selected radial equations and their analytic parallel contact maps.
 mod pair_radial_replay;
+
+/// Reuse of native normals, mapped visits and represented circle contacts.
+mod normal_location;

@@ -992,33 +992,40 @@ impl RationalBezierAlgebraicPointImage2 {
         })
     }
 
-    /// Materializes both exact coordinate representations from whichever
-    /// point authority was retained. Authored rational expressions stay lazy
-    /// until a tensor kernel actually needs Cartesian coordinates.
+    /// Resolve a deferred source or project its retained rational expression.
+    /// Return both Cartesian roots together. A joint image can be valid yet
+    /// lack standalone coordinates. Preserve a pole or refusal as reported
+    /// by the projection instead of treating it as missing representation.
     pub(crate) fn represented_coordinates(
         &self,
         policy: &CurveContext,
-    ) -> Option<[AlgebraicRootRepresentation; 2]> {
-        let resolved = self.resolved(policy)?;
-        if let (Some(x), Some(y)) = (resolved.x(), resolved.y()) {
-            return Some([x.representation()?.clone(), y.representation()?.clone()]);
-        }
-        let expression = resolved.retained_expression()?;
-        let Classification::Decided(image) = rational_point_image_from_power_basis(
-            &expression.parameter,
-            expression.x_numerator.clone(),
-            expression.y_numerator.clone(),
-            expression.denominator.clone(),
-            policy,
-        )
-        .ok()?
-        else {
-            return None;
-        };
-        Some([
-            image.x()?.representation()?.clone(),
-            image.y()?.representation()?.clone(),
-        ])
+    ) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
+        classify_result_with_work(|| {
+            let resolved = decided!(self.resolve_image(policy)?, Ok);
+            let projected;
+            let image = if let Some(expression) = resolved.retained_expression() {
+                projected = decided!(
+                    rational_point_image_from_power_basis(
+                        &expression.parameter,
+                        expression.x_numerator.clone(),
+                        expression.y_numerator.clone(),
+                        expression.denominator.clone(),
+                        policy,
+                    )?,
+                    Ok
+                );
+                &projected
+            } else {
+                resolved
+            };
+            match (
+                image.x().and_then(|x| x.representation()),
+                image.y().and_then(|y| y.representation()),
+            ) {
+                (Some(x), Some(y)) => Ok(Classification::Decided([x.clone(), y.clone()])),
+                _ => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
+            }
+        })
     }
 
     /// Bound a deferred point by the source subcurve on the current parameter isolator.

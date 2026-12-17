@@ -1296,46 +1296,59 @@ pub(super) fn selected_fiber_polynomial_relation_parameters(
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<BezierAlgebraicSelectedFiberParameter2>>>> {
     decided!(decided_after_work(()), Ok);
-    policy.strict_predicate_pass(|| {
-        source.validate_policy(policy)?;
-        let image = match source.retained_polynomial_image_relation(relation, policy)? {
-            Classification::Decided(Some(image)) => image,
-            Classification::Decided(None) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        };
-        if let Some(factor) = image.identically_zero_source_factor {
-            match source.predicate_sign(&factor, policy)? {
-                Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
-                Classification::Decided(RealSign::Zero) => {
-                    return Ok(Classification::Decided(None));
+    // Charge the source and boundaries before specialization. The image
+    // has a new authority of its own, so let the range solver admit it
+    // before its strict endpoint comparisons.
+    let projected = selected_fiber::with_admitted_fibers(range, Some(source), policy, || {
+        policy.strict_predicate_pass(|| {
+            source.validate_policy(policy)?;
+            decided!(source.data.authority.consume_policy(policy), Ok);
+            let image = match source.retained_polynomial_image_relation(relation, policy)? {
+                Classification::Decided(Some(image)) => image,
+                Classification::Decided(None) => {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
                 }
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
                 }
+            };
+            if let Some(factor) = image.identically_zero_source_factor {
+                match source.predicate_sign(&factor, policy)? {
+                    Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
+                    Classification::Decided(RealSign::Zero) => {
+                        return Ok(Classification::Decided(None));
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                }
             }
-        }
-        if image.identically_zero_image_relation {
-            return Ok(Classification::Decided(None));
-        }
-        let Some(image_relation) = image.relation else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
-        };
-        let candidates = match selected_fiber_parameters_in_range(
-            &image_relation,
-            &source.data.authority.data.retained_parameter,
-            range,
-            policy,
-        )? {
-            Classification::Decided(Some(candidates)) => candidates,
-            Classification::Decided(None) => return Ok(Classification::Decided(None)),
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
+            if image.identically_zero_image_relation {
+                return Ok(Classification::Decided(None));
             }
-        };
+            let Some(image_relation) = image.relation else {
+                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+            };
+            Ok(Classification::Decided(Some(image_relation)))
+        })
+    })?;
+    let Some(image_relation) = decided!(projected, Ok) else {
+        return Ok(Classification::Decided(None));
+    };
+    let candidates = match selected_fiber_parameters_in_range(
+        &image_relation,
+        &source.data.authority.data.retained_parameter,
+        range,
+        policy,
+    )? {
+        Classification::Decided(Some(candidates)) => candidates,
+        Classification::Decided(None) => return Ok(Classification::Decided(None)),
+        Classification::Uncertain(reason) => {
+            return Ok(Classification::Uncertain(reason));
+        }
+    };
+    let first = candidates.first().cloned();
+    selected_fiber::strict_fiber_comparison(Some(source), first.as_ref(), policy, || {
         let mut retained = Vec::with_capacity(candidates.len());
         for candidate in candidates {
             let sign =

@@ -23,6 +23,8 @@ pub(crate) use replay::{
 };
 
 impl BezierAlgebraicCuspSemicircle2 {
+    /// Return +1 for counterclockwise traversal and −1 for clockwise.
+    /// Multiplying the left-rotated radius by this sign orients the tangent.
     #[inline]
     pub(super) fn turn_sign(&self) -> Real {
         Real::from(if self.data.clockwise { -1_i8 } else { 1_i8 })
@@ -54,14 +56,17 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
     }
 
+    /// Check whether a selected visit on a parallel supplies the center and normal.
     pub(crate) fn uses_selected_parallel_normal_frame(&self) -> bool {
         self.data.frame.parallel_normal().is_some()
     }
 
+    /// Check whether a retained chord fixes the normal independently of the center.
     pub(crate) fn uses_selected_chord_normal_frame(&self) -> bool {
         self.data.frame.chord_normal().is_some()
     }
 
+    /// Check whether a prior circle contact selects the new radial direction.
     pub(crate) fn uses_selected_radial_frame(&self) -> bool {
         self.data.frame.selected_radial().is_some()
     }
@@ -496,6 +501,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         })))
     }
 
+    /// Use a caller-certified unit normal and signed radius. A zero radius
+    /// declines construction. Keep a single algebraic center in its own
+    /// field and carry other center definitions with a direction chord.
     pub(super) fn from_retained_center_frame(
         center: &CurvePoint2,
         unit_normal: (Real, Real),
@@ -503,10 +511,13 @@ impl BezierAlgebraicCuspSemicircle2 {
         clockwise: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Self>>> {
-        match real_sign(&radial_distance, policy) {
-            Some(RealSign::Zero) => return Ok(Classification::Decided(None)),
-            Some(RealSign::Positive | RealSign::Negative) => {}
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+        decided!(crate::policy::decided_after_work(()), Ok);
+        if decided!(
+            crate::classify::classified_real_sign(&radial_distance, policy),
+            Ok
+        ) == RealSign::Zero
+        {
+            return Ok(Classification::Decided(None));
         }
         let CurvePoint2(CurvePointData2::Algebraic(center)) = center else {
             // The caller owns the unit-normal proof. A native direction chord
@@ -559,21 +570,26 @@ impl BezierAlgebraicCuspSemicircle2 {
         })))
     }
 
+    /// Read the center support offset, using zero when the frame has no parallel.
     #[inline]
     pub(super) fn center_parallel_distance(&self) -> Real {
         self.data.frame.center_parallel_distance()
     }
 
+    /// Add the signed radius to the center offset when a source parallel exists.
     pub(crate) fn start_parallel(&self) -> Option<BezierParallel2> {
         let parallel = self.data.frame.source_parallel()?;
         Some(parallel.with_distance(parallel.distance() + &self.data.radial_distance))
     }
 
+    /// Subtract the signed radius to reach the opposite diameter endpoint
+    /// on the same source. Frames without a parallel return `None`.
     pub(crate) fn end_parallel(&self) -> Option<BezierParallel2> {
         let parallel = self.data.frame.source_parallel()?;
         Some(parallel.with_distance(parallel.distance() - &self.data.radial_distance))
     }
 
+    /// Borrow the center support for a parallel-normal or parallel-backed rational frame.
     pub(super) fn source_parallel(&self) -> Option<&BezierParallel2> {
         self.data.frame.source_parallel()
     }
@@ -2539,6 +2555,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(false)
     }
 
+    /// Bound the forward ray with a segment extending strictly past the
+    /// circle cover. Reject a zero direction and solve on the unit segment
+    /// chart, retaining the requested map for subsequent angular queries.
     pub(super) fn forward_ray_rational_contacts(
         &self,
         origin: &Point2,
@@ -2884,6 +2903,8 @@ impl BezierAlgebraicCuspNormalizedCircleFrame2 {
 }
 
 impl BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
+    /// Embed an expression in the first radical with zero coefficient
+    /// for the signed chord root. Return `None` if construction fails.
     pub(super) fn from_retained(
         retained: SquareRootExpression<TrivariatePolynomial>,
     ) -> Option<Self> {
@@ -2895,10 +2916,12 @@ impl BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
         })
     }
 
+    /// Lift a polynomial independent of both radical choices.
     pub(super) fn from_rational(rational: TrivariatePolynomial) -> Option<Self> {
         Self::from_retained(SquareRootExpression::from_rational(rational)?)
     }
 
+    /// Add corresponding coefficients of the same two nested radicals.
     pub(super) fn add(&self, other: &Self) -> Option<Self> {
         Some(Self {
             retained: self.retained.add(&other.retained)?,
@@ -2906,6 +2929,7 @@ impl BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
         })
     }
 
+    /// Subtract in the common radical basis, preserving the selected branches.
     pub(super) fn subtract(&self, other: &Self) -> Option<Self> {
         Some(Self {
             retained: self.retained.subtract(&other.retained)?,
@@ -2913,6 +2937,7 @@ impl BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
         })
     }
 
+    /// Scale both coefficients without changing the defining radicands.
     pub(super) fn scale(&self, scale: &Real) -> Option<Self> {
         Some(Self {
             retained: self.retained.scale(scale)?,
@@ -2920,6 +2945,7 @@ impl BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
         })
     }
 
+    /// Multiply both coefficients by one polynomial on the existing three axes.
     pub(super) fn multiply_rational(&self, polynomial: &TrivariatePolynomial) -> Option<Self> {
         Some(Self {
             retained: self.retained.multiply_rational(polynomial)?,
@@ -2927,6 +2953,8 @@ impl BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
         })
     }
 
+    /// Combine both parts with identical scalar weights. Failure in either
+    /// part leaves no complete expression.
     pub(super) fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self> {
         let retained = terms
             .iter()
@@ -2944,6 +2972,7 @@ impl BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
 }
 
 impl BezierAlgebraicCuspSemicircleContactLocation2 {
+    /// Map a diameter endpoint to zero or one. Interior points require a chart.
     pub(crate) fn endpoint_parameter(self) -> Option<BezierAlgebraicCuspSemicircleParameter2> {
         match self {
             Self::Start => Some(BezierAlgebraicCuspSemicircleParameter2::Exact(Real::zero())),
@@ -3786,6 +3815,7 @@ impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
 }
 
 impl BezierAlgebraicCuspSemicircleMappedPointParameter2 {
+    /// Borrow either parameter without projecting a selected fiber to one scalar.
     pub(super) fn as_ref(&self) -> BezierAlgebraicCuspSemicircleMappedPointParameterRef2<'_> {
         match self {
             Self::Ordinary(parameter) => {
@@ -3799,6 +3829,7 @@ impl BezierAlgebraicCuspSemicircleMappedPointParameter2 {
 }
 
 impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
+    /// Retain an ordinary contact's carrier, visit and original map policy.
     pub(super) fn from_borrowed(
         source: BezierAlgebraicCuspSemicircleMappedTangentSource2<'_>,
     ) -> Self {
@@ -3828,12 +3859,15 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
         }
     }
 
+    /// Receipt of the selection, independent of the current query policy.
     pub(super) fn policy(&self) -> CurveContext {
         match self {
             Self::Rational { policy, .. } | Self::Parallel { policy, .. } => *policy,
         }
     }
 
+    /// Transport the support while preserving the visit in its original chart.
+    /// A parallel uses the similarity's orientation and distance scale.
     pub(super) fn transform_similarity(self, transform: &Similarity2) -> CurveResult<Self> {
         Ok(match self {
             Self::Rational {
@@ -3865,10 +3899,8 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
         policy: &CurveContext,
     ) -> CurveResult<Option<RationalBezierAlgebraicPointImage2>> {
         let source_policy = self.policy();
-        if !policy.accepts_retained_policy(source_policy) {
-            return Err(CurveError::Topology(
-                "mapped point carrier crossed predicate policies".into(),
-            ));
+        if !admit_optional_projection(consume_circle_map_policy(source_policy, policy)?)? {
+            return Ok(None);
         }
         let parameter = match self {
             Self::Rational {
@@ -3895,12 +3927,11 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
         };
         let curve = match self {
             Self::Rational { curve, .. } => Some(curve.clone()),
-            Self::Parallel { parallel, .. } => match policy
-                .strict_predicate_pass(|| parallel.exact_rational_parallel_component(policy))?
-            {
-                Classification::Decided(curve) => curve,
-                Classification::Uncertain(_) => None,
-            },
+            Self::Parallel { parallel, .. } => require_projection(
+                crate::policy::optional_specialization(policy.strict_predicate_pass(|| {
+                    parallel.exact_rational_parallel_component(policy)
+                })?),
+            )?,
         };
         let Some(curve) = curve else {
             return Ok(None);
@@ -3914,16 +3945,15 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
         ))
     }
 
+    /// Evaluate an ordinary or selected visit only if its scalar value is
+    /// already available or provable in a strict pass. A missing witness
+    /// leaves the selected parameter available for direct inversion.
     pub(super) fn exact_point(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Point2>>> {
         let source_policy = self.policy();
-        if !policy.accepts_retained_policy(source_policy) {
-            return Err(CurveError::Topology(
-                "mapped point carrier crossed predicate policies".into(),
-            ));
-        }
+        decided!(consume_circle_map_policy(source_policy, policy)?, Ok);
         let parameter = match self {
             Self::Rational { parameter, .. } | Self::Parallel { parameter, .. } => {
                 match parameter {
@@ -3931,15 +3961,17 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
                         match parameter {
                             BezierParameter2::Exact(parameter) => parameter.clone(),
                             BezierParameter2::Algebraic(parameter) => {
-                                match policy.strict_predicate_pass(|| {
-                                    parameter.represented_exact_point_with_policy(policy)
-                                })? {
-                                    Classification::Decided(Some(parameter)) => parameter,
-                                    Classification::Decided(None)
-                                    | Classification::Uncertain(_) => {
-                                        return Ok(Classification::Decided(None));
-                                    }
-                                }
+                                let Some(parameter) = decided!(
+                                    crate::policy::optional_specialization(
+                                        policy.strict_predicate_pass(|| {
+                                            parameter.represented_exact_point_with_policy(policy)
+                                        })?
+                                    ),
+                                    Ok
+                                ) else {
+                                    return Ok(Classification::Decided(None));
+                                };
+                                parameter
                             }
                         }
                     }
@@ -3971,11 +4003,7 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
         let source_policy = self.policy();
-        if !policy.accepts_retained_policy(source_policy) {
-            return Err(CurveError::Topology(
-                "mapped point carrier crossed predicate policies".into(),
-            ));
-        }
+        decided!(consume_circle_map_policy(source_policy, policy)?, Ok);
         match self {
             Self::Rational {
                 curve, parameter, ..
@@ -3991,14 +4019,12 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
                                 ]
                             })),
                         BezierParameter2::Algebraic(parameter) => {
-                            Ok(RationalBezierAlgebraicPointImage2::from_parametric_source(
+                            RationalBezierAlgebraicPointImage2::from_parametric_source(
                                 curve.clone(),
                                 parameter.clone(),
                                 policy,
                             )
                             .represented_coordinates(policy)
-                            .map(Classification::Decided)
-                            .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)))
                         }
                     }
                 }
@@ -4036,6 +4062,8 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
         }
     }
 
+    /// Search the finite range on the overlap's other carrier. Represent
+    /// a rational target as a zero offset so stationary visits need no normal.
     pub(super) fn point_parameter_candidates_on_target(
         &self,
         target: &BezierAlgebraicCuspSemicircleMappedOverlapMap2,
@@ -4064,17 +4092,20 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
         range: &CurveParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
-        if !policy.accepts_retained_policy(self.policy()) {
-            return Err(CurveError::Topology(
-                "mapped point carrier crossed predicate policies".into(),
-            ));
-        }
-        if let Classification::Decided(Some(point)) = self.exact_point(policy)? {
-            let inverse =
-                one_field_point_parameter_candidates(&point.into(), target, range, policy)?;
-            if matches!(inverse, Classification::Decided(_)) {
-                return Ok(inverse);
-            }
+        use crate::policy::{optional_predicate, optional_specialization};
+        decided!(consume_circle_map_policy(self.policy(), policy)?, Ok);
+        if let Some(point) = decided!(optional_specialization(self.exact_point(policy)?), Ok)
+            && let Some(inverse) = decided!(
+                optional_predicate(one_field_point_parameter_candidates(
+                    &point.into(),
+                    target,
+                    range,
+                    policy
+                )?),
+                Ok
+            )
+        {
+            return Ok(Classification::Decided(inverse));
         }
         let (parallel, parameter) = match self {
             Self::Rational {
@@ -4095,10 +4126,10 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
                 ..
             } => (parallel, parameter.as_ref()),
         };
-        let distance_sign = match real_sign(parallel.distance(), policy) {
-            Some(sign) => sign,
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
+        let distance_sign = decided!(
+            crate::classify::classified_real_sign(parallel.distance(), policy),
+            Ok
+        );
         if distance_sign == RealSign::Zero {
             let source = parallel.source_power_basis()?;
             return parametric_point_parameter_candidates(
@@ -4117,9 +4148,13 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
             mapped_point_regular_source_range(parallel, parameter, policy)?,
             Ok
         );
-        if let Classification::Decided(Some(component)) =
-            parallel.exact_rational_parallel_component_on_regular_range(&source_range, policy)?
-        {
+        if let Some(component) = decided!(
+            optional_specialization(
+                parallel
+                    .exact_rational_parallel_component_on_regular_range(&source_range, policy)?
+            ),
+            Ok
+        ) {
             let source = component.curve().homogeneous_power_basis()?;
             return parametric_point_parameter_candidates(
                 parameter,
@@ -4193,6 +4228,9 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
             CurveContext,
         )>,
     > {
+        if !admit_optional_projection(consume_circle_map_policy(self.policy(), policy)?)? {
+            return Ok(None);
+        }
         let (parameter, tangent, source_policy) = match self {
             Self::Rational {
                 curve,
@@ -4219,12 +4257,11 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
                 )
             }
         };
-        if !policy.accepts_retained_policy(source_policy) {
-            return Err(CurveError::Topology(
-                "mapped tangent crossed predicate policies".into(),
-            ));
-        }
-        Ok(Some((parameter, tangent, source_policy)))
+        require_projection(crate::policy::decided_after_work(Some((
+            parameter,
+            tangent,
+            source_policy,
+        ))))
     }
 }
 
@@ -8035,6 +8072,7 @@ impl<'a> BezierAlgebraicCuspSemicircleSimilarityCache2<'a> {
 }
 
 impl BezierParallelAlgebraicCuspFrame2 {
+    /// Return the offset of the stored parallel, or zero for a direct center.
     #[inline]
     pub(super) fn center_parallel_distance(&self) -> Real {
         self.data

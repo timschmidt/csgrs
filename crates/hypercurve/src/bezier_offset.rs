@@ -4816,16 +4816,21 @@ fn decided_mapped_point_parameters(
 ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
     let mut candidate = 1_usize;
     while candidate < parameters.len() {
-        let duplicate = policy.strict_predicate_pass(|| -> CurveResult<Classification<bool>> {
-            for retained in &parameters[..candidate] {
-                let same = retained.same_value(&parameters[candidate], policy)?;
-                if decided!(crate::policy::optional_predicate(same), Ok) == Some(true) {
-                    return Ok(Classification::Decided(true));
-                }
+        let mut duplicate = false;
+        let current = &parameters[candidate];
+        for retained in &parameters[..candidate] {
+            let same = selected_fiber::strict_fiber_comparison(
+                retained.as_selected_fiber(),
+                current.as_selected_fiber(),
+                policy,
+                || retained.same_value(current, policy),
+            )?;
+            if decided!(crate::policy::optional_predicate(same), Ok) == Some(true) {
+                duplicate = true;
+                break;
             }
-            Ok(Classification::Decided(false))
-        })?;
-        if decided!(duplicate, Ok) {
+        }
+        if duplicate {
             parameters.remove(candidate);
         } else {
             candidate += 1;
@@ -5042,9 +5047,16 @@ fn mapped_point_parameters_through_component_overlaps(
     let parameter = parameter.to_curve_region_parameter();
     let mut mapped = Vec::with_capacity(overlaps.len());
     for overlap in overlaps {
-        match policy.strict_predicate_pass(|| {
-            overlap.map_curve_parameter(retained_parameter, &parameter, policy)
-        })? {
+        // Selected maps admit each new fiber before their own strict
+        // comparisons. Wrapping projection in a strict pass here would
+        // prevent the newly isolated image from replaying its receipt.
+        let map = || overlap.map_curve_parameter(retained_parameter, &parameter, policy);
+        let image = if parameter.as_selected_fiber().is_some() {
+            map()
+        } else {
+            policy.strict_predicate_pass(map)
+        };
+        match image? {
             Classification::Decided(Some(parameter)) => mapped.push(parameter),
             Classification::Decided(None) => {}
             Classification::Uncertain(reason) => {
@@ -5212,6 +5224,7 @@ fn analytic_parallel_point_bounds_refined(
     refinement_steps: usize,
     policy: &CurveContext,
 ) -> Classification<Aabb2> {
+    decided!(crate::policy::decided_after_work(()));
     let parameter = parameter
         .clone()
         .refined_isolating_interval(refinement_steps, policy);
@@ -5225,6 +5238,9 @@ fn analytic_parallel_point_bounds_refined(
     )
 }
 
+/// Enclose a retained visit on the supplied isolator without further
+/// refinement. Use its one-sided frame when present and include both
+/// tangent displacement and translation.
 fn retained_analytic_parallel_point_bounds_at_bezier_parameter(
     point: &BezierAnalyticParallelPoint2,
     parameter: &BezierParameter2,
@@ -5243,22 +5259,29 @@ fn retained_analytic_parallel_point_bounds_at_bezier_parameter(
     )
 }
 
+/// Refine the selected parameter by at most the requested number of
+/// steps before bounding the rational point on its remaining interval.
 fn rational_bezier_point_bounds_refined(
     curve: &RationalBezier2,
     parameter: &BezierParameter2,
     refinement_steps: usize,
     policy: &CurveContext,
 ) -> Classification<Aabb2> {
+    decided!(crate::policy::decided_after_work(()));
     let parameter = parameter
         .clone()
         .refined_isolating_interval(refinement_steps, policy);
     rational_bezier_point_bounds_over_interval(curve, &real_interval_from_parameter(&parameter))
 }
 
+/// Enclose the two affine coordinates by interval division. A weight
+/// box containing zero prevents a bound even when the selected point
+/// itself is finite.
 fn rational_bezier_point_bounds_over_interval(
     curve: &RationalBezier2,
     parameter: &RealInterval,
 ) -> Classification<Aabb2> {
+    decided!(crate::policy::decided_after_work(()));
     let source = match curve.homogeneous_power_basis() {
         Ok(source) => source,
         Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
@@ -5274,12 +5297,14 @@ fn rational_bezier_point_bounds_over_interval(
     let (Some(x), Some(y)) = (x.divide(&weight), y.divide(&weight)) else {
         return Classification::Uncertain(UncertaintyReason::Ordering);
     };
-    Classification::Decided(Aabb2::new_unchecked(
+    crate::policy::decided_after_work(Aabb2::new_unchecked(
         Point2::new(x.lower, y.lower),
         Point2::new(x.upper, y.upper),
     ))
 }
 
+/// Bound a displaced and translated point using the source differential
+/// when either signed displacement requires a unit frame.
 fn analytic_parallel_point_bounds_over_interval(
     parallel: &BezierParallel2,
     parameter: &RealInterval,
@@ -5297,6 +5322,10 @@ fn analytic_parallel_point_bounds_over_interval(
     )
 }
 
+/// Enclose the source, add signed normal and tangent offsets, then
+/// translate. Use the supplied tangent polynomials in place of the
+/// source derivative for a retained one-sided frame. An unresolved
+/// weight or speed division leaves the bound undecided.
 fn analytic_parallel_point_bounds_over_interval_with_tangent(
     parallel: &BezierParallel2,
     parameter: &RealInterval,
@@ -5305,6 +5334,7 @@ fn analytic_parallel_point_bounds_over_interval_with_tangent(
     translation_x: &Real,
     translation_y: &Real,
 ) -> Classification<Aabb2> {
+    decided!(crate::policy::decided_after_work(()));
     let evaluate = |polynomial: &[Real]| RealInterval::evaluate_power_basis(polynomial, parameter);
     let source = match parallel.source_power_basis() {
         Ok(source) => source,
@@ -5400,7 +5430,7 @@ fn analytic_parallel_point_bounds_over_interval_with_tangent(
         lower: translation_y.clone(),
         upper: translation_y.clone(),
     });
-    Classification::Decided(Aabb2::new_unchecked(
+    crate::policy::decided_after_work(Aabb2::new_unchecked(
         Point2::new(point_x.lower, point_y.lower),
         Point2::new(point_x.upper, point_y.upper),
     ))
@@ -5421,6 +5451,8 @@ fn one_field_common_zero_parameter_candidates(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
+    use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
+    decided!(decided_after_work(()), Ok);
     let mut last_reason = UncertaintyReason::Unsupported;
     let mut identically_zero = 0;
     for (incidence, replay) in [(first, second), (second, first)] {
@@ -5435,13 +5467,16 @@ fn one_field_common_zero_parameter_candidates(
                 BezierParameter2::Exact(_),
             ) => unreachable!("represented parameters use scalar point incidence"),
         };
-        let candidates = match projection {
+        let candidates = match classification_after_work(projection) {
             Classification::Decided(Some(candidates)) => candidates,
             Classification::Decided(None) => {
                 identically_zero += 1;
                 continue;
             }
             Classification::Uncertain(reason) => {
+                if reason.is_resource_failure() {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 last_reason = reason;
                 continue;
             }
@@ -5463,7 +5498,7 @@ fn one_field_common_zero_parameter_candidates(
             };
             if let Some(branch) = positive_branch {
                 let branch_sign = sign(branch)?;
-                match branch_sign {
+                match classification_after_work(branch_sign) {
                     Classification::Decided(RealSign::Positive) => {}
                     Classification::Decided(RealSign::Negative | RealSign::Zero) => continue,
                     Classification::Uncertain(reason) => {
@@ -5476,11 +5511,14 @@ fn one_field_common_zero_parameter_candidates(
                 if let BezierAlgebraicCuspSemicircleMappedPointParameterRef2::Selected(source) =
                     parameter
                     && matches!(
-                        sign(&bivariate_parameter_derivative(
-                            incidence,
-                            CurveResultantParameter::Second
-                        ))?,
-                        Classification::Decided(RealSign::Negative | RealSign::Positive)
+                        decided!(
+                            optional_predicate(sign(&bivariate_parameter_derivative(
+                                incidence,
+                                CurveResultantParameter::Second
+                            ))?),
+                            Ok
+                        ),
+                        Some(RealSign::Negative | RealSign::Positive)
                     )
                 {
                     // Projection already proved this incidence at the selected
@@ -5496,7 +5534,7 @@ fn one_field_common_zero_parameter_candidates(
                 } else {
                     sign(replay)?.map(|sign| sign == RealSign::Zero)
                 };
-            match replay_zero {
+            match classification_after_work(replay_zero) {
                 Classification::Decided(true) => {}
                 Classification::Decided(false) => continue,
                 Classification::Uncertain(reason) => {
@@ -5507,10 +5545,13 @@ fn one_field_common_zero_parameter_candidates(
             retained.push(CurveParameter2::from_selected_fiber(candidate));
         }
         if let Some(reason) = retry_reason {
+            if reason.is_resource_failure() {
+                return Ok(Classification::Uncertain(reason));
+            }
             last_reason = reason;
             continue;
         }
-        return Ok(Classification::Decided(Some(retained)));
+        return Ok(decided_after_work(Some(retained)));
     }
     if identically_zero == 2 {
         if let Some(branch) = positive_branch {
@@ -5550,6 +5591,7 @@ fn one_field_point_parameter_candidates(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     if let CurvePoint2(CurvePointData2::Exact(point)) = point {
         // Keep the scalar GCD path for an already represented point.
         return Ok(target.point_incidence(point, range, policy)?.map(
@@ -5580,6 +5622,7 @@ fn parametric_point_parameter_candidates(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Vec<CurveParameter2>>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let weight_sign = match parameter.polynomial_sign(weight, policy)? {
         Classification::Decided(RealSign::Zero) => {
             return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
@@ -5697,6 +5740,7 @@ fn parametric_point_parameter_candidates(
 /// materializing the selected cusp fields into a high-degree scalar tower.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleFragment2 {
+    /// Shared selected circle, ascending local range and traversal flag.
     data: Arc<BezierAlgebraicCuspSemicircleFragmentData2>,
 }
 
@@ -5705,9 +5749,13 @@ pub(crate) struct BezierAlgebraicCuspSemicircleFragment2 {
 /// than the ascending local parameter range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BezierAlgebraicCuspSemicircleIncidentLocation2 {
+    /// Outside the retained parameter interval, possibly on the same support.
     Exterior,
+    /// First visit in fragment traversal order.
     Start,
+    /// Strictly between the two retained cuts.
     Interior,
+    /// Last visit in fragment traversal order.
     End,
 }
 
@@ -11312,10 +11360,14 @@ fn algebraic_chord_point_coordinate_order_fallback(
     }
 }
 
+/// Copy the two numerators and shared weight from a retained rational
+/// expression or its predicate evaluator. The selected parameter and
+/// original denominator guards remain with the caller.
 fn algebraic_chord_owned_coordinate_polynomials(
     point: &RationalBezierAlgebraicPointImage2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<[Vec<Real>; 3]>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     if let Some((x, y, weight)) = point.retained_coordinate_polynomials() {
         return Ok(Classification::Decided([
             x.to_vec(),
@@ -11332,11 +11384,17 @@ fn algebraic_chord_owned_coordinate_polynomials(
     ]))
 }
 
+/// One point in a single parameter field for incidence with a second
+/// carrier. All polynomials use increasing powers of the same variable.
 #[derive(Debug)]
 struct BezierAlgebraicAxisPointCoordinates2 {
+    /// Selected source root, or zero for a constant scalar point.
     parameter: BezierParameter2,
+    /// Horizontal numerator with the common weight sign applied.
     x: Vec<Real>,
+    /// Vertical numerator scaled by the same factor as the horizontal one.
     y: Vec<Real>,
+    /// Shared denominator proved positive at the selected parameter.
     denominator: Vec<Real>,
 }
 
@@ -11347,6 +11405,7 @@ fn algebraic_axis_point_coordinates(
     point: &CurvePoint2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicAxisPointCoordinates2>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let (parameter, mut x, mut y, mut denominator) = match point {
         CurvePoint2(CurvePointData2::Exact(point)) => (
             BezierParameter2::Exact(Real::zero()),
@@ -11408,58 +11467,51 @@ fn algebraic_axis_point_coordinates(
     ))
 }
 
+/// Project an endpoint onto the chord's ordering axis where an independent
+/// root is available. Other carriers may still separate by joint bounds.
+/// Preserve work and storage refusals through this optional projection.
 fn algebraic_chord_point_coordinate_representation(
     point: &CurvePoint2,
     axis: Axis2,
     policy: &CurveContext,
-) -> Option<hypersolve::AlgebraicRootRepresentation> {
-    match point {
+) -> CurveResult<Classification<Option<AlgebraicRootRepresentation>>> {
+    use crate::policy::{decided_after_work, optional_predicate, optional_specialization};
+    decided!(decided_after_work(()), Ok);
+    let coordinates = match point {
         CurvePoint2(CurvePointData2::Exact(point)) => {
-            Some(AlgebraicRootRepresentation::from_exact_value(match axis {
-                Axis2::X => point.x(),
-                Axis2::Y => point.y(),
-            }))
+            return Ok(decided_after_work(Some(
+                AlgebraicRootRepresentation::from_exact_value(match axis {
+                    Axis2::X => point.x(),
+                    Axis2::Y => point.y(),
+                }),
+            )));
         }
         CurvePoint2(CurvePointData2::Algebraic(point)) => {
-            let coordinates = point.represented_coordinates(policy)?;
-            Some(match axis {
-                Axis2::X => coordinates[0].clone(),
-                Axis2::Y => coordinates[1].clone(),
-            })
+            optional_predicate(point.represented_coordinates(policy)?)
         }
         CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point)) => {
-            let Classification::Decided(Some(coordinates)) =
-                point.represented_coordinates(policy).ok()?
-            else {
-                return None;
-            };
-            Some(match axis {
-                Axis2::X => coordinates[0].clone(),
-                Axis2::Y => coordinates[1].clone(),
-            })
+            optional_specialization(point.represented_coordinates(policy)?)
         }
-        CurvePoint2(CurvePointData2::AlgebraicChordPair(_))
-        | CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
-        | CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
-        | CurvePoint2(CurvePointData2::AnalyticParallel(_))
-        | CurvePoint2(
-            CurvePointData2::Similarity(_)
-            | CurvePointData2::Endpoint(_)
-            | CurvePointData2::Polynomial(_)
-            | CurvePointData2::RationalImage(_),
-        ) => None,
-    }
+        _ => return Ok(Classification::Decided(None)),
+    };
+    Ok(coordinates.map(|pair| {
+        pair.map(|[x, y]| match axis {
+            Axis2::X => x,
+            Axis2::Y => y,
+        })
+    }))
 }
 
+/// Materialize both selected coordinates when a tensor predicate requires
+/// independent roots. Follow transported points to the source, validate the
+/// transform receipt and retain failures from deferred image projection.
 fn represented_point_evidence_coordinates(
     point: &CurvePoint2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     if let CurvePoint2(CurvePointData2::Algebraic(point)) = point {
-        return Ok(point
-            .represented_coordinates(policy)
-            .map(Classification::Decided)
-            .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)));
+        return point.represented_coordinates(policy);
     }
     if let CurvePoint2(CurvePointData2::AlgebraicChordPair(point)) = point {
         return point.represented_coordinates(policy);
@@ -11497,13 +11549,13 @@ fn represented_point_evidence_coordinates(
         );
         return Ok(represented_similarity_point(&source, &point.data.transform));
     }
-    let Some(x) = algebraic_chord_point_coordinate_representation(point, Axis2::X, policy) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
-    let Some(y) = algebraic_chord_point_coordinate_representation(point, Axis2::Y, policy) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-    };
-    Ok(Classification::Decided([x, y]))
+    if let CurvePoint2(CurvePointData2::Exact(point)) = point {
+        return Ok(Classification::Decided([
+            AlgebraicRootRepresentation::from_exact_value(point.x()),
+            AlgebraicRootRepresentation::from_exact_value(point.y()),
+        ]));
+    }
+    Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
 }
 
 /// Reconstructs one exact point from a retained chord and its certified affine
@@ -12827,8 +12879,14 @@ fn algebraic_chord_strict_coordinate_between(
         }
     }
     let (Some(first_representation), Some(second_representation)) = (
-        algebraic_chord_point_coordinate_representation(first, parameter_axis.axis, policy),
-        algebraic_chord_point_coordinate_representation(second, parameter_axis.axis, policy),
+        decided!(
+            algebraic_chord_point_coordinate_representation(first, parameter_axis.axis, policy)?,
+            Ok
+        ),
+        decided!(
+            algebraic_chord_point_coordinate_representation(second, parameter_axis.axis, policy)?,
+            Ok
+        ),
     ) else {
         // Correlated multi-carrier endpoints intentionally have no independent
         // algebraic-root representation.  Their chord already certifies a

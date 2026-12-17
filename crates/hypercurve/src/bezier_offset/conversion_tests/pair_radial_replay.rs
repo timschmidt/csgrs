@@ -29,7 +29,7 @@ fn system(policy: &CurveContext, direct: bool) -> Arc<BezierRecursiveCircleTarge
 
 /// Check a geometric result around a refused operation on the same inputs.
 #[track_caller]
-fn retry<T: std::fmt::Debug + PartialEq>(
+pub(super) fn retry<T: std::fmt::Debug + PartialEq>(
     query: impl Fn() -> CurveResult<Classification<T>>,
     expected: T,
 ) {

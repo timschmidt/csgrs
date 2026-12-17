@@ -1090,10 +1090,16 @@ impl BezierAlgebraicCuspSemicircle2 {
     ) -> CurveResult<Classification<RealSign>> {
         decided!(crate::policy::decided_after_work(()), Ok);
         decided!(self.consume_frame_policy(policy)?, Ok);
-        if let Some((_, distance)) =
-            self.retained_parallel_normal_contact(other, &contact.parallel_parameter, policy)?
-            && let Some(sign) = real_sign(&(-self.turn_sign() * distance * dot_scale), policy)
-        {
+        if let Some((_, distance)) = decided!(
+            self.retained_parallel_normal_contact(other, &contact.parallel_parameter, policy)?,
+            Ok
+        ) && let Some(sign) = decided!(
+            optional_predicate(crate::classify::classified_real_sign(
+                &(-self.turn_sign() * distance * dot_scale),
+                policy
+            )),
+            Ok
+        ) {
             // turn*J(distance*N) is -turn*distance times the unit source
             // tangent. Its cross is zero and its dot has this scalar sign.
             return Ok(Classification::Decided(sign));
@@ -1927,46 +1933,61 @@ impl BezierAlgebraicCuspSemicircle2 {
     /// For C=P(a)+d0*N(a), the point P(a)+d1*N(a) lies on this
     /// circle precisely when (d1-d0)^2=r^2. Reuse that source identity before
     /// adjoining a second copy of a and replaying a zero in their tensor field.
-    /// The source speed must be positive; a custom one-sided frame is a
-    /// different premise and remains with the general contact authority.
+    /// A custom one-sided frame, unmatched source, or unproved positive
+    /// speed leaves the general contact solver in charge. Work and storage
+    /// failures must stop the caller before another incidence proof.
     pub(in crate::bezier_offset) fn retained_parallel_normal_contact(
         &self,
         other: &BezierParallel2,
         parameter: &BezierParameter2,
         policy: &CurveContext,
-    ) -> CurveResult<Option<(CurveParameter2, Real)>> {
+    ) -> CurveResult<Classification<Option<(CurveParameter2, Real)>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let Some(frame) = self.data.frame.chord_normal() else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         if !CurveContext::STRICT.accepts_retained_policy(frame.policy) {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         }
         let CurvePoint2(CurvePointData2::AnalyticParallel(point)) = &frame.center else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         let Some((center_parallel, center_parameter)) = point.native_parallel_evaluation() else {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         };
         if center_parallel.source() != other.source() {
-            return Ok(None);
+            return Ok(Classification::Decided(None));
         }
         policy.bounded_exact_predicate_pass(|| {
             let strict = policy.strict_counterpart();
             let distance = other.distance() - center_parallel.distance();
-            if real_sign(
-                &(&distance * &distance - self.radial_distance() * self.radial_distance()),
-                &strict,
+            if decided!(
+                optional_predicate(crate::classify::classified_real_sign(
+                    &(&distance * &distance - self.radial_distance() * self.radial_distance()),
+                    &strict,
+                )),
+                Ok
             ) != Some(RealSign::Zero)
-                || center_parameter.same_value(&parameter.clone().into(), &strict)?
-                    != Classification::Decided(true)
+                || decided!(
+                    optional_predicate(
+                        center_parameter.same_value(&parameter.clone().into(), &strict)?
+                    ),
+                    Ok
+                ) != Some(true)
             {
-                return Ok(None);
+                return Ok(Classification::Decided(None));
             }
             let speed_squared = parallel_speed_squared_polynomial(other.differential()?);
-            if signed_coefficients_at_parameter(&speed_squared, parameter, &strict)?
-                != Classification::Decided(RealSign::Positive)
+            if decided!(
+                optional_predicate(signed_coefficients_at_parameter(
+                    &speed_squared,
+                    parameter,
+                    &strict
+                )?),
+                Ok
+            ) != Some(RealSign::Positive)
             {
-                return Ok(None);
+                return Ok(Classification::Decided(None));
             }
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -1974,7 +1995,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "algebraic-circle-parallel-kernel",
                 "retained-source-normal",
             );
-            Ok(Some((center_parameter, distance)))
+            Ok(Classification::Decided(Some((center_parameter, distance))))
         })
     }
 
@@ -1988,6 +2009,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         distance: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicCuspSemicircleContactLocation2>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_frame_policy(policy)?, Ok);
         let frame = self
             .data
             .frame
@@ -2305,8 +2328,10 @@ impl BezierAlgebraicCuspSemicircle2 {
                 });
                 continue;
             }
-            let normal_contact =
-                self.retained_parallel_normal_contact(other, &candidate, policy)?;
+            let normal_contact = decided!(
+                self.retained_parallel_normal_contact(other, &candidate, policy)?,
+                Ok
+            );
             if let Some((parameter, _)) = &normal_contact
                 && let Some(native) = parameter.as_bezier_parameter()
             {
@@ -2324,12 +2349,12 @@ impl BezierAlgebraicCuspSemicircle2 {
                 continue;
             }
             let normal_location = if let Some((parameter, distance)) = &normal_contact {
-                match self
-                    .retained_parallel_normal_contact_location(other, parameter, distance, policy)?
-                {
-                    Classification::Decided(location) => Some(location),
-                    Classification::Uncertain(_) => None,
-                }
+                decided!(
+                    optional_predicate(self.retained_parallel_normal_contact_location(
+                        other, parameter, distance, policy
+                    )?),
+                    Ok
+                )
             } else {
                 None
             };
