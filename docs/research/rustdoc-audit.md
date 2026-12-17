@@ -50427,6 +50427,80 @@ Local evidence branch `rustdoc-miter-joins-20261216` at
 `deb5d16255012e7d3ce98062dcf017b1e4f219e9` retains `docs/evidence/2026-12-16-miter-joins`
 (50 files, 1,041,873 bytes, digest `34fc5c94de0332c0218e8439585a4ad104369d66063583e9585167062fa4667c`).
 
+## Chord tangent signs and retained qualification (16 December 2026)
+
+Follow-up to `19c3603fe04a97d4fef85e21ff79c6d85a74596a` for P6, P8–P11, P14,
+P19 and P35–P37. The probe and this parent agree outside the two
+evidence and audit ledgers. Nine chord cases initially failed. Adding
+the region cases exposed five further failures. The first repair
+passed all 14 and 60 controls. Two additional tests exercised actual
+refinement inside a zero-work scope. On the parent, both changed
+budget exhaustion into ordinary predicate uncertainty.
+
+Reviewed the tangent authority, cardinal, shared-endpoint, weighted
+pair, vector and source-parallel routes in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`.
+The two cardinal products have integer signs. They still use the
+retained traversals. Validate both policies before consuming either
+direction in the pair predicate. The optional shared-endpoint route
+first establishes that it applies. Preserve refusals through optional
+proofs and endpoint boxes. The 512-step terminal needs the actual
+weighted interval, including the scale products. In the single-vector
+case the polynomial route precedes intervals, followed by the
+recursive direction proof and only then the permitted terminal.
+
+In `crates/hypercurve/src/bezier_region/offset_joins.rs` followed
+direction factors, parallel scale, circle contacts, cross and
+opposition. Reject denied work even for two represented vectors.
+A failed resource check on a contact factor cannot authorize a
+replacement sign. Traced consumption in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/chord_kernel.rs`,
+`crates/hypercurve/src/curve_fillet.rs` and
+`crates/hypercurve/src/curve_region_boolean.rs`. These are partial
+reviews of the affected paths.
+
+Reviewed `crates/hypercurve/src/bezier_offset/conversion_tests/tangent_replay.rs`
+and `crates/hypercurve/src/bezier_region/tests/tangent_joins.rs` in
+full. The selected first direction is (1,1). Its cross with
+(−√(1/2),3√(1/6)) and projection onto (1,0) are positive. Both must
+succeed after a refused refinement. The region tests compare both
+operand orders with six tangent families. Reused the replay assertions
+from `crates/hypercurve/src/bezier_offset/conversion_tests.rs` through
+`crates/hypercurve/src/test_support.rs`. Checked the independent
+linear forms, selected endpoint fixtures and the curvature and
+one-sided cusp oracle in `crates/hypercurve/src/bezier_region/tests.rs`.
+
+Private Rustdoc passed with warnings denied in both modes. Checked
+rendered contracts, expanded test bodies and helpers, and 36 generated
+methods per mode. Closed the nine remaining declaration gaps in the
+tangent module and two existing test gaps without additions. Hypercurve
+retains 1,743/1,744 declaration gaps, none public. Expanded test coverage
+is 1,352/2,416 default and 1,417/2,481 with all features. The two
+aggregate inventories still omit items and configurations that require
+separate review.
+
+Formatting, all-feature Hypercurve library and test Clippy and 25 tool
+tests passed. Debug passed 232 tests per mode. Release passed 249
+library cases, 14 qualified queries, two policy cases, 34 SVG replays,
+17 region promotion and 19 incidence cases. A separate release run passed
+six circle predicates, eight linear stroke cases, eight selected
+polynomial chord cases, one selected-field incidence case, five analytic
+parallel cases and six PCB circle-contact regressions.
+HyperBREP passed 30 cases and HyperDRC three. Overlap completed 250
+iterations and four editing workloads completed ten each. Nine fresh processes for three
+region tests peaked at 15,796 KiB including the harness. These are
+completion observations without a comparative performance claim.
+The owner waived the full workflow suite.
+
+Continue at the collinear chord and rational overlap routes. Check
+blocking versus ordinary refusal when Boolean boundary coalescing
+tries a tangent sign. Audit recursive support-line fallback and the
+remaining paired side predicates separately.
+
+Local evidence branch `rustdoc-tangent-replay-20261216` at
+`cf806735d939d6e817aab0bb4c742f6851696a6b` retains `docs/evidence/2026-12-16-tangent-replay`
+(45 files, 866,280 bytes, digest `97ed93c5bc961914f01b57c607dac17fd3798d70969e953e397d50b131c79517`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -350,6 +350,9 @@ impl BezierAlgebraicChord2 {
         ))
     }
 
+    /// Select one product of the two traversal directions. The weighted
+    /// predicate first tries exact constructions and only then refines
+    /// endpoint enclosures. Any positive normalization preserves the sign.
     pub(in crate::bezier_offset) fn tangent_relation_sign_by_refinement(
         &self,
         other: &Self,
@@ -451,6 +454,9 @@ impl BezierAlgebraicChord2 {
         })
     }
 
+    /// Compute the determinant or inner product sign of two stored cardinal
+    /// directions. The caller owns policy replay. Either missing certificate
+    /// declines this shortcut without probing the endpoints.
     pub(in crate::bezier_offset) fn certified_axis_tangent_relation_sign(
         &self,
         other: &Self,
@@ -505,6 +511,8 @@ impl BezierAlgebraicChord2 {
             })
     }
 
+    /// Try the rational contact certificate for the chord crossed with this
+    /// tangent, correcting for the traversal of both retained witnesses.
     pub(in crate::bezier_offset) fn retained_rational_tangent_cross_sign_to(
         &self,
         chord: &Self,
@@ -513,6 +521,8 @@ impl BezierAlgebraicChord2 {
         self.retained_rational_tangent_relation_sign_to(chord, true, policy)
     }
 
+    /// Try the rational contact certificate for the dot product with this
+    /// tangent. Reversing exactly one retained witness negates the result.
     pub(in crate::bezier_offset) fn retained_rational_tangent_dot_sign_to(
         &self,
         chord: &Self,
@@ -613,11 +623,26 @@ impl BezierAlgebraicChord2 {
             .map(|sign| Ok(Classification::Decided(sign)))
     }
 
+    /// Admit the two traversals before using a stored or computed relation.
+    /// Validate both before attributing either qualification to the query.
+    fn admit_tangent_pair(
+        &self,
+        other: &Self,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<()>> {
+        self.validate_policy(policy)?;
+        other.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        Ok(other.consume_policy(policy))
+    }
+
     /// Signs `cross_scale * (self x other) + dot_scale * (self dot other)`.
     /// Both products share the same positive normalization factor, so the
     /// unnormalized endpoint differences are authoritative. Independent
     /// selected endpoint fields are refined in place and only an
     /// APPROXIMATE_512 query may terminate an unresolved equality.
+    /// Require a complete weighted interval at 512 steps for that decision.
+    /// Work and storage refusals stop refinement under either policy.
     pub(crate) fn tangent_cross_dot_linear_combination_sign(
         &self,
         other: &Self,
@@ -625,8 +650,7 @@ impl BezierAlgebraicChord2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        self.validate_policy(policy)?;
-        other.validate_policy(policy)?;
+        decided!(self.admit_tangent_pair(other, policy)?, Ok);
         // Boolean clipping and offset trimming replace finite endpoints but
         // retain an exact direction authority. Evaluate every tangent
         // relation on those smallest authored supports before inspecting the
@@ -834,19 +858,14 @@ impl BezierAlgebraicChord2 {
                     refinement_steps,
                     policy,
                 );
-                match (start, end) {
-                    (Classification::Decided(start), Classification::Decided(end)) => {
-                        Some((start, end))
-                    }
-                    _ => None,
-                }
+                start.zip(end)
             };
-            let (Some((first_start, first_end)), Some((second_start, second_end))) =
-                (bounds(self), bounds(other))
+            let pair = bounds(self).zip(bounds(other));
+            let Some(((first_start, first_end), (second_start, second_end))) =
+                decided!(crate::policy::optional_predicate(pair), Ok)
             else {
                 continue;
             };
-            terminal_refined |= refinement_steps == 512;
             let delta = |start: &Aabb2, end: &Aabb2, axis| {
                 real_interval_from_axis(end, axis).subtract(&real_interval_from_axis(start, axis))
             };
@@ -878,6 +897,7 @@ impl BezierAlgebraicChord2 {
             let Some(value) = value else {
                 continue;
             };
+            terminal_refined = refinement_steps == 512;
             if compare_reals(&value.lower, &Real::zero(), strict)
                 == Some(std::cmp::Ordering::Greater)
             {
@@ -894,6 +914,7 @@ impl BezierAlgebraicChord2 {
                 return Ok(Classification::Decided(RealSign::Zero));
             }
         }
+        decided!(crate::policy::decided_after_work(()), Ok);
         if terminal_refined && policy.permits_approximate_512() {
             policy.observe_approximate_512();
             Ok(Classification::Decided(RealSign::Zero))
@@ -902,12 +923,15 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Sign the turn from this chord to the other. Either traversal can
+    /// carry a policy dependency, including on the cardinal shortcut.
     pub(crate) fn tangent_cross_sign(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         if let Some(sign) = self.certified_axis_tangent_relation_sign(other, true) {
+            decided!(self.admit_tangent_pair(other, policy)?, Ok);
             return Ok(Classification::Decided(sign));
         }
         self.tangent_relation_sign_by_refinement(other, true, policy)
@@ -938,6 +962,13 @@ impl BezierAlgebraicChord2 {
                                 .then_some((first_index, second_index))
                         })
                 })?;
+        match self.admit_tangent_pair(other, policy) {
+            Ok(Classification::Decided(())) => {}
+            Ok(Classification::Uncertain(reason)) => {
+                return Some(Ok(Classification::Uncertain(reason)));
+            }
+            Err(error) => return Some(Err(error)),
+        }
         // Split, reversed, coalesced, and parallel-translated descendants can
         // retain one exact tangent authority even when their independently
         // selected endpoint fields make the oriented-area replay expensive.
@@ -995,7 +1026,7 @@ impl BezierAlgebraicChord2 {
                 _ => None,
             };
             if let Some(side) = recursive_contact_side
-                && let Classification::Decided(side) = side?
+                && let Some(side) = decided!(crate::policy::optional_predicate(side?), Ok)
             {
                 let mut sign = match side {
                     crate::classify::LineSide::Left => RealSign::Positive,
@@ -1032,9 +1063,12 @@ impl BezierAlgebraicChord2 {
                     return Ok(Classification::Decided(RealSign::Zero));
                 }
                 Ok(Classification::Decided(diagonal)) => {
-                    if let Classification::Decided(side) =
-                        diagonal.oriented_support_side(shared_point, policy)?
-                    {
+                    if let Some(side) = decided!(
+                        crate::policy::optional_predicate(
+                            diagonal.oriented_support_side(shared_point, policy)?
+                        ),
+                        Ok
+                    ) {
                         let mut sign = match side {
                             crate::classify::LineSide::Left => RealSign::Positive,
                             crate::classify::LineSide::On => RealSign::Zero,
@@ -1051,6 +1085,9 @@ impl BezierAlgebraicChord2 {
                         );
                         return Ok(Classification::Decided(sign));
                     }
+                }
+                Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
                 Ok(Classification::Uncertain(_)) | Err(_) => {}
             }
@@ -1074,12 +1111,15 @@ impl BezierAlgebraicChord2 {
         })())
     }
 
+    /// Sign the projection of this traversal onto the other. A zero means
+    /// perpendicular directions. Both stored directions require admission.
     pub(crate) fn tangent_dot_sign(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         if let Some(sign) = self.certified_axis_tangent_relation_sign(other, false) {
+            decided!(self.admit_tangent_pair(other, policy)?, Ok);
             return Ok(Classification::Decided(sign));
         }
         self.tangent_relation_sign_by_refinement(other, false, policy)
@@ -1088,9 +1128,10 @@ impl BezierAlgebraicChord2 {
     /// Signs one exact linear form of this chord's traversal tangent.
     ///
     /// Ordinary algebraic endpoint images use their retained polynomial
-    /// predicates first, including exact zero. Unresolved forms reuse the
-    /// oriented support's recursive field before interval refinement reaches
-    /// the APPROXIMATE_512 terminal equality policy.
+    /// predicates first, including exact zero. Try interval signs before
+    /// adjoining fields. After a recursive direction check, only a complete
+    /// 512-step interval allows a qualified zero. A work or storage refusal
+    /// blocks the query even when an alternative proof would be available.
     pub(in crate::bezier_offset) fn tangent_linear_form_sign(
         &self,
         coefficient_x: &Real,
@@ -1098,6 +1139,7 @@ impl BezierAlgebraicChord2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
         self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let Some(tangent) = self.certified_unit_tangent() {
             let value = &tangent.0 * coefficient_x + &tangent.1 * coefficient_y;
             return Ok(real_sign(&value, policy).map_or(
@@ -1215,18 +1257,20 @@ impl BezierAlgebraicChord2 {
                 _ => None,
             })
         })?;
-        if let Some(Classification::Decided(sign)) = exact_endpoint_sign {
+        if let Some(sign) = exact_endpoint_sign
+            && let Some(sign) = decided!(crate::policy::optional_predicate(sign), Ok)
+        {
             return Ok(Classification::Decided(sign));
         }
         let mut terminal_refined = false;
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let (Classification::Decided(start), Classification::Decided(end)) = (
-                algebraic_chord_endpoint_bounds_refined(start_point, refinement_steps, policy),
-                algebraic_chord_endpoint_bounds_refined(end_point, refinement_steps, policy),
-            ) else {
+            let bounds =
+                algebraic_chord_endpoint_bounds_refined(start_point, refinement_steps, policy).zip(
+                    algebraic_chord_endpoint_bounds_refined(end_point, refinement_steps, policy),
+                );
+            let Some((start, end)) = decided!(crate::policy::optional_predicate(bounds), Ok) else {
                 continue;
             };
-            terminal_refined |= refinement_steps == 512;
             let delta_x = real_interval_from_axis(&end, Axis2::X)
                 .subtract(&real_interval_from_axis(&start, Axis2::X));
             let delta_y = real_interval_from_axis(&end, Axis2::Y)
@@ -1248,6 +1292,7 @@ impl BezierAlgebraicChord2 {
             let Some(value) = value else {
                 continue;
             };
+            terminal_refined = refinement_steps == 512;
             if compare_reals(&value.lower, &Real::zero(), strict)
                 == Some(std::cmp::Ordering::Greater)
             {
@@ -1269,17 +1314,22 @@ impl BezierAlgebraicChord2 {
         // coefficients, reuse the existing projective direction authority
         // before an approximate terminal. Procedural offsets contribute their
         // original direction, without a cancelled normal.
-        if let Classification::Decided(Some(frame)) = policy.strict_predicate_pass(|| {
+        let frame = policy.strict_predicate_pass(|| {
             support.recursive_projective_endpoints_with_direction(policy)
-        })? {
+        })?;
+        if let Some(frame) = decided!(crate::policy::optional_specialization(frame), Ok) {
             let [start, end] = frame.direction_endpoints;
             let value = (|| {
                 let (x, y, _) = end.difference_numerators(&start)?;
                 x.scale(coefficient_x)?.add(&y.scale(coefficient_y)?)
             })();
             if let Some(value) = value
-                && let Classification::Decided(sign) =
-                    policy.strict_predicate_pass(|| value.sign(policy))?
+                && let Some(sign) = decided!(
+                    crate::policy::optional_predicate(
+                        policy.strict_predicate_pass(|| value.sign(policy))?
+                    ),
+                    Ok
+                )
             {
                 return Ok(Classification::Decided(if reversed {
                     product_sign(sign, RealSign::Negative)
@@ -1288,6 +1338,7 @@ impl BezierAlgebraicChord2 {
                 }));
             }
         }
+        decided!(crate::policy::decided_after_work(()), Ok);
         if terminal_refined && policy.permits_approximate_512() {
             policy.observe_approximate_512();
             Ok(Classification::Decided(RealSign::Zero))
@@ -1296,6 +1347,8 @@ impl BezierAlgebraicChord2 {
         }
     }
 
+    /// Reduce a chord-first cross or dot to a linear form. For the cross,
+    /// rotate the supplied vector clockwise before projecting.
     pub(in crate::bezier_offset) fn tangent_relation_to_vector_sign(
         &self,
         vector: &(Real, Real),
@@ -1372,6 +1425,8 @@ impl BezierAlgebraicChord2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         // A retained oriented unit tangent is already the complete chord-side
         // authority for this predicate. Keep the parallel parameter as the
         // only algebraic axis instead of rebuilding two endpoint fields and a
@@ -1427,7 +1482,7 @@ impl BezierAlgebraicChord2 {
                         policy,
                     )?
                 };
-                if let Classification::Decided(sign) = sign {
+                if let Some(sign) = decided!(crate::policy::optional_predicate(sign), Ok) {
                     return Ok(Classification::Decided(sign));
                 }
             }
@@ -1503,6 +1558,8 @@ impl BezierAlgebraicChord2 {
         Ok(Classification::Decided(source_sign))
     }
 
+    /// Sign the chord crossed with a represented vector. A positive
+    /// result places the vector to the left of the traversal.
     pub(crate) fn tangent_cross_vector_sign(
         &self,
         vector: &(Real, Real),
@@ -1511,6 +1568,8 @@ impl BezierAlgebraicChord2 {
         self.tangent_relation_to_vector_sign(vector, true, policy)
     }
 
+    /// Sign the projection onto a represented vector without normalization.
+    /// A zero vector or a perpendicular traversal yields zero.
     pub(crate) fn tangent_dot_vector_sign(
         &self,
         vector: &(Real, Real),

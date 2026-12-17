@@ -2475,6 +2475,8 @@ pub(super) fn exact_algebraic_chord_parallel_factor(
     candidate: &crate::BezierAlgebraicChord2,
     policy: &CurveContext,
 ) -> Classification<RealSign> {
+    decided!(reference.consume_policy(policy));
+    decided!(candidate.consume_policy(policy));
     if let (Some(first), Some(second)) = (
         reference.certified_unit_tangent(),
         candidate.certified_unit_tangent(),
@@ -2563,6 +2565,7 @@ pub(super) fn exact_algebraic_chord_retained_parallel_relation(
     cross: bool,
     policy: &CurveContext,
 ) -> Classification<RealSign> {
+    decided!(chord.consume_policy(policy));
     #[cfg(feature = "dispatch-trace")]
     hyperreal::dispatch_trace::record(
         "hypercurve",
@@ -2770,6 +2773,9 @@ pub(super) fn exact_selected_circle_retained_parallel_tangent_cross_and_dot(
         policy,
     ) {
         Ok(Classification::Decided(cross)) => cross,
+        Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+            return Classification::Uncertain(reason);
+        }
         Ok(Classification::Uncertain(reason)) => {
             // This is an optional local tangent predicate. Independently
             // represented source carriers can make it inconclusive even when
@@ -3002,6 +3008,12 @@ pub(super) fn curve_tangent_cross_sign(
     second: &CurveTangent2,
     policy: &CurveContext,
 ) -> Classification<RealSign> {
+    decided!(crate::policy::decided_after_work(()));
+    for tangent in [first, second] {
+        if let CurveTangent2::AlgebraicChord(chord) = tangent {
+            decided!(chord.consume_policy(policy));
+        }
+    }
     if first.has_circle_parallel_tangent_contact(second, policy)
         || second.has_circle_parallel_tangent_contact(first, policy)
     {
@@ -3323,6 +3335,9 @@ pub(super) fn curve_tangent_cross_sign(
                 Classification::Decided(factor) => {
                     Classification::Decided(exact_sign_product(*circle_cross_chord, factor))
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    Classification::Uncertain(reason)
+                }
                 Classification::Uncertain(_) => fragment
                     .endpoint_tangent_cross_vector(*at_start, second, policy)
                     .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
@@ -3348,6 +3363,9 @@ pub(super) fn curve_tangent_cross_sign(
                 Classification::Decided(factor) => Classification::Decided(exact_sign_reverse(
                     exact_sign_product(*circle_cross_chord, factor),
                 )),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    Classification::Uncertain(reason)
+                }
                 Classification::Uncertain(_) => fragment
                     .endpoint_tangent_cross_vector(*at_start, first, policy)
                     .map(|cross| cross.map(exact_sign_reverse))
@@ -3374,6 +3392,9 @@ pub(super) fn curve_tangent_cross_sign(
                 Classification::Decided(factor) => {
                     Classification::Decided(exact_sign_product(*circle_cross_chord, factor))
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    Classification::Uncertain(reason)
+                }
                 Classification::Uncertain(_) => fragment
                     .endpoint_tangent_cross_algebraic_chord(*at_start, second, true, policy)
                     .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
@@ -3399,6 +3420,9 @@ pub(super) fn curve_tangent_cross_sign(
                 Classification::Decided(factor) => Classification::Decided(exact_sign_reverse(
                     exact_sign_product(*circle_cross_chord, factor),
                 )),
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    Classification::Uncertain(reason)
+                }
                 Classification::Uncertain(_) => fragment
                     .endpoint_tangent_cross_algebraic_chord(*at_start, first, true, policy)
                     .map(|cross| cross.map(exact_sign_reverse))
@@ -3582,6 +3606,7 @@ pub(super) fn curve_tangents_are_opposite(
     second: &CurveTangent2,
     policy: &CurveContext,
 ) -> Classification<bool> {
+    decided!(crate::policy::decided_after_work(()));
     for (circle, other) in [(first, second), (second, first)] {
         if circle.has_circle_parallel_tangent_contact(other, policy)
             && let Some((x, y)) = circle.circular_represented_direction()
@@ -3606,6 +3631,9 @@ pub(super) fn curve_tangents_are_opposite(
                         RealSign::Negative => Classification::Decided(true),
                         RealSign::Zero => Classification::Uncertain(UncertaintyReason::Boundary),
                     };
+                }
+                Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                    return Classification::Uncertain(reason);
                 }
                 Ok(Classification::Uncertain(_)) | Err(_) => {}
             }

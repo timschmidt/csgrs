@@ -15937,6 +15937,9 @@ fn explicit_signed_loops_classify_after_regularization() {
     );
 }
 
+/// Compare both operand orders under quarter turns, reflection and
+/// reversal. The endpoint curvature fixes the expected traversal,
+/// including the one-sided direction at the initial cusp.
 #[test]
 fn parallel_vector_opposition_preserves_ordered_signs_and_policy() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -16610,3 +16613,6 @@ mod chord_joins;
 
 /// Miter thresholds, retained anchors, reversal and work refusal.
 mod miter_joins;
+
+/// Retained direction replay for offset turn and opposition decisions.
+mod tangent_joins;

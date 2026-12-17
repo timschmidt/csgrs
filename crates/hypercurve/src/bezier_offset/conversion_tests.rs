@@ -485,6 +485,9 @@ fn independent_oblique_offset_coordinates_replay_exact_equalities_and_separation
     }
 }
 
+/// A normal to the chord has slope 1/√3. Its two equivalent linear
+/// forms vanish exactly. Perturbing one coefficient by 2⁻¹⁰²⁴ must
+/// give opposite signs through trimming, offset and reversal.
 #[test]
 fn independent_chord_linear_forms_replay_exact_coefficient_relations() {
     let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
@@ -28023,6 +28026,9 @@ fn chord_normal_dense_sheet_replay_keeps_even_roots_and_zero_components() {
     }
 }
 
+/// Evaluate two power-basis coordinates at the positive root of
+/// t² = 1/denominator. Fixtures require an isolated algebraic root
+/// and keep its selection in the resulting point.
 fn dense_chord_normal_point(
     denominator: i8,
     x: Vec<Real>,
@@ -28049,6 +28055,8 @@ fn dense_chord_normal_point(
     )
 }
 
+/// Join independently selected polynomial images. Require distinct
+/// endpoints and a decided traversal chart under the supplied policy.
 #[allow(clippy::too_many_arguments)]
 fn dense_chord_normal_chord(
     start_denominator: i8,
@@ -61952,33 +61960,7 @@ mod parallel_point;
 /// Direct replay of isolated circle pairs under new proof and work scopes.
 mod pair_contact_replay;
 
-/// Deny work and then force a strict pass between cold and warm queries. The strict
-/// pass must decline the terminal dependency without changing the map.
-#[track_caller]
-fn qualified_replay<T>(query: impl Fn() -> CurveResult<Classification<T>>) -> T {
-    use crate::test_support::{after_denial, decided_ok};
-    use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
-
-    let run = || {
-        let outcome = evaluate_under(PredicatePolicy::APPROXIMATE_512, &query);
-        assert_eq!(outcome.certainty(), CurveCertainty::Approximate512Consumed);
-        decided_ok(outcome.into_unverified())
-    };
-    run();
-    after_denial(|| {
-        assert!(matches!(
-            query(),
-            Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted
-            ))
-        ));
-    });
-    assert!(matches!(
-        CurveContext::APPROXIMATE_512.strict_predicate_pass(&query),
-        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
-    ));
-    run()
-}
+use crate::test_support::qualified_replay;
 
 /// Direct circle–chord map replay across observations and work scopes.
 mod chord_contact_replay;
@@ -61997,3 +61979,6 @@ mod chord_pair_replay;
 
 /// Replay of support construction, transformations and restrictions.
 mod chord_builders;
+
+/// Chord tangent decisions across retained policies and work scopes.
+mod tangent_replay;
