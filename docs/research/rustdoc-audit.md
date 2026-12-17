@@ -55271,6 +55271,56 @@ Local evidence branch `rustdoc-collinear-sites-20261217` at
 `3ba87f9adb00d2fc4a7009081d9267f846e26d7c` retains `docs/evidence/2026-12-17-collinear-sites`
 (51 files, 1,179,769 bytes, digest `cfae6c0766faf3787f18f189e7a0f1ddcfec97692ba77d0df832942f6073075c`).
 
+## Hypertri protected chords (17 December 2026)
+
+Reviewed all of `crates/hypertri/src/cdt_insert.rs` against
+`0f04ad3268a63d0bed3edb23a27d01c276195810`, including split-site ordering, endpoint
+fan traversal, corridor construction, ear selection, site reinsertion, patch
+staging, adjacency updates, both legalization schedules and the embedded tests.
+Traced the callers and hull checks in `crates/hypertri/src/cdt.rs` and
+`crates/hypertri/src/cdt_validate.rs`.
+
+For P6, P8, P19 and P37 a valid segment can traverse both faces of a
+previously protected edge without crossing it. The side walk then goes from
+A to B and back to A. Removing B as a straight-chain site allowed an ear
+to cover it. Later insertion recovered the site while losing its chord.
+The seven-face fixture on the parent had zero owners of the protected
+chord instead of two. A second fixture using the public hull builder
+rejected a valid graph at final validation.
+
+Preserve protected turns of this form during the cavity retry. Recheck
+protected chain edges before committing the retried patch. Keep the direct
+path's existing predicate sequence. Both regressions now pass in both
+target directions and policies. They check shared edge ownership, face
+counts, certification and, for the internal walk, adjacency against a
+fresh construction. The public fixture also reverses the earlier chord.
+An additional integer sweep in the archive found 94 missing-edge refusals
+among 252 strict requests on the parent. The same requests passed under
+both policies after the fix, all 504 with nine faces and two owners of
+both protected edges. This is a finite family of hull fans.
+
+Private and hidden JSON for the library and test configuration show no
+remaining handwritten declaration or implementation member gaps under
+CDT and all features. The change covers 95 declarations, both iterator
+members, test helpers and 13 previously undescribed tests. Expanded library
+registrations cover 89/89 and 150/150. Rendered derived checks cover 86
+methods on 30 pages and 261 on 64. Hidden JSON has 102 and 299 derived
+members without local prose, including 16 and 38 compiler-generated
+`assert_fields_are_eq` methods absent from the visible inventory.
+
+Hypertri passed 112 CDT and 263 all-feature tests, private Rustdoc and
+all-target Clippy with warnings denied. Hypermesh passed four selected
+tests and its all-target check. The external triangulation comparison
+passed seven with the existing duplicate-site disagreement ignored.
+Comparison Clippy, both fuzz builds and Clippy, six fixed executions
+without sanitizer hooks, formatting, 115 review hashes, 14 scope tests,
+five registration checks and staged replay passed. Unrelated workflow
+checks were waived.
+
+Local evidence branch `rustdoc-protected-chords-20261217` at
+`4fc64c20d342642b9a1b025eee09bdf38f862f1f` retains `docs/evidence/2026-12-17-protected-chords`
+(49 files, 1,024,560 bytes, digest `b98ac5ff59bc15c38f4f6587f4fafbfe6675a291a99b0f2bc16748096a4e2df2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

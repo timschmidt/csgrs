@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Constraint recovery now preserves a protected chord when the crossed
+  triangles wrap around its tip. The hull builder could previously reject
+  a valid input because the replacement lost that edge.
+
 - Four distinct collinear sites now retain their input indices with no
   Delaunay faces when no edge is required. A protected segment still
   needs an incident face.
