@@ -51652,6 +51652,79 @@ Local evidence branch `rustdoc-split-order-20261217` at
 `605538f1d8cf21c401502052a22e3dcea384b24d` retains `docs/evidence/2026-12-17-split-order`
 (100 files, 2,268,255 bytes, digest `8057904501aa915a187476e7ccbfa34784a8585a741433b14f12bebb2ad5a4f9`).
 
+## Hypercurve region and offset test fixtures (17 December 2026)
+
+On `7e93c93b8bdcdda3d1f37a02b35b22a51332183d`, the private test-harness
+inventory showed 85 undocumented declarations in two fixture files.
+The library inventory and registered-test expansion alone missed all 85.
+The owning layer is Hypercurve test support, under P12–P20 and P35–P37.
+The changes affect tests and their checker only. No production geometry,
+public signature, policy or dispatch-count assertion changed.
+
+Partial review of `crates/hypercurve/src/bezier_region/tests.rs` covered
+the module, 49 helpers, five tuple fields and seven registered tests.
+Checked single-fragment seam edits, straight and curved extensions,
+retained chart and center dependencies, selected radial cutters, contact
+order and leftward ray winding. Checked all nine alternatives of
+`SelectedCircleFilletNeighbor2`. The generated clone checks its integer
+and Boolean payloads and copies the value in both expansions.
+
+Three tests use a distant square after a chamfer or fillet. Their old
+helper compared loop counts and probes. Renamed it to
+`assert_disjoint_square_replay`. Keep those checks, require certified
+point and role decisions, and match each oriented difference loop and
+role once in both union and XOR. The additional material loop must walk
+all four exact sides of `[4,6] × [4,6]` in order up to cyclic rotation.
+This checks the relationship between results. The probes alone cannot
+establish equality of the original walk and its regularization.
+The recursive fillet fixture now checks the Boolean certainty before
+using the clipped region. The disk and cap crossings check intersection
+certainty and the cap requires counterclockwise traversal before
+assigning material on the left.
+
+Partial review of `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+covered the module, 29 existing helpers, a new factor assertion and
+38 registered tests. Checked overlap maps and isolated visits, independent
+root selections, recursive diameter contacts, polynomial products and
+bounded searches. The positive factor tests now require a nonempty list,
+two stored powers along the chosen factor axis and coefficient equality
+after multiplying every returned pair. The degree-24 test previously
+required only one successful replay. Five pure-power cofactor tests now use
+the same three-axis check as their degree-eight counterpart. A negative
+factor search is no proof of irreducibility.
+
+Reviewed `scripts/test-hypercurve-rustdoc.py` in full. Its
+`--test-helpers` path requires both fixture modules and checks attached
+docs on their authored items. On copies of each compiler inventory,
+the previous checker accepted an undocumented dense polynomial helper.
+The new checker rejected that case, the replay helper, the two module
+gaps and each of the five missing field descriptions separately.
+Both actual builds have 174 documented authored declarations across
+these two files. The derived clone remains in the generated inventory.
+
+The library inventory is unchanged. The separate test-harness inventory
+retains 127 declaration gaps in 18 files (103 functions and 24 modules)
+and 43/48 derived members. The expansions now have 1,863/2,721 documented
+tests with default features and 1,928/2,786 with all features. Within
+these files the counts are 42/166 region tests in each mode and
+277/677 or 282/682 conversion tests. The inventories measure attached
+prose and leave the remaining line-by-line reviews open.
+
+Formatting, all-feature Hypercurve library and test Clippy, 25 Rustdoc
+tooling tests, both private HTML and JSON builds, both private test
+builds and the expanded-test comparisons passed. Rustdoc and Clippy
+denied warnings. Release ran 64 selected Hypercurve tests per mode,
+including all 45 newly documented cases. Supplemental all-feature
+selections of 40 tests and one fourth-generation test overlap the
+main selection for 102 distinct Hypercurve tests in total.
+The 20 Hypersolve trivariate arithmetic tests also
+passed. No performance comparison was made. The owner waived the
+full workflow matrix.
+
+Local evidence branch `rustdoc-curve-fixtures-20261217` at
+`d97a55d5e008f00f1008eba08b69f7be2e79051a` retains `docs/evidence/2026-12-17-curve-fixtures`
+(33 files, 715,871 bytes, digest `1b4b96e8a5dddcb062cc039727c221b46f316217fd553b9d7a26f0f9db8a47e0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51886,10 +51959,13 @@ Check the same dependency when sharing an axis and when a retained
 point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
-Reconcile the test-only declarations in the split-order evidence
+Reconcile the additional declarations in the fixture audit's
 `harness-gaps.tsv` with the library and expanded tests on each revision.
-Start with the 55 entries in `crates/hypercurve/src/bezier_region/tests.rs`
-and the 30 in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+Start with the 29 in `crates/hypercurve/src/curve_fillet.rs` and the 22
+in `crates/hypercurve/src/curve_support_intersection.rs`. The two fixture
+files checked by `scripts/test-hypercurve-rustdoc.py --test-helpers`
+still need review of 124 region and 400 conversion test descriptions
+in the separate libtest inventory.
 Trace allocation of the inputs to Bernstein conversion, its per-row
 rational product lists, the subdivision stack and other users of the
 optional `retained_coordinate_polynomials` view. Check the remaining

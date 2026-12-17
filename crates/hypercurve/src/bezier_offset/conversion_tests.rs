@@ -1,3 +1,8 @@
+//! Test retained offset constructions, selected contact systems and exact
+//! replay across source charts. Fixtures requiring a decided root, map or
+//! factor panic if construction fails. Individual tests distinguish expected
+//! uncertainty and resource refusals from geometric results.
+
 /// A quadratic with weights 1, −1, 1 has a double weight zero at 1/2.
 /// Retain the boundary refusal even when an alternate point evaluator exists.
 #[test]
@@ -37,6 +42,9 @@ fn contact_fallback_never_replaces_a_certified_pole() {
 
 use crate::BezierAlgebraicImageStatus;
 
+/// Ask the bounded bilinear search for all proposals it can recover
+/// without smaller count caps. The returned list contains candidate
+/// factor and quotient pairs for exact multiplication checks.
 fn bivariate_bilinear_factorizations(
     polynomial: &BivariatePolynomial,
 ) -> Vec<(BivariatePolynomial, BivariatePolynomial)> {
@@ -931,6 +939,7 @@ use hypersolve::{
     compare_algebraic_root_representations_with_refinement,
 };
 
+/// Lift a Bézier cut into the region chart without evaluating its root.
 fn region_parameter(parameter: BezierParameter2) -> CurveParameter2 {
     CurveParameter2::from(parameter)
 }
@@ -2315,6 +2324,9 @@ fn nonquadratic_selected_fiber_keeps_its_defining_authority() {
     }
 }
 
+/// Clip both sides of an overlap under the identity or t ↦ 1 − t.
+/// Propagate invalid inputs, keep an empty clip as None and panic if
+/// the fixture's clipping decision is uncertain.
 fn clip_aligned_overlap_for_test(
     first: &BezierParameterRange2,
     second: &BezierParameterRange2,
@@ -5054,6 +5066,9 @@ fn mapped_overlap_retains_distinct_selected_inverse_keys_and_rebuilds_expired_va
     }
 }
 
+/// Pair a selected unit semicircle with its rational quarter from
+/// (1/2, 1) to (−1/2, 0). Select the same center (1/2, 0) on a zero
+/// parallel via t = 1/2 or via the positive root of t + t² = 1/2.
 fn selected_fiber_rational_quarter(
     exact_center: bool,
     policy: &CurveContext,
@@ -5193,6 +5208,9 @@ fn translated_selected_contact_import_omits_the_unused_center() {
     }
 }
 
+/// Replay both directions of the quarter overlap at its ends and an
+/// interior point, reversing each source separately. Check that terminal
+/// consumption precludes strict reuse and certified shared-source identity.
 fn check_selected_fiber_rational_overlap(exact_center: bool) {
     let half = r!(1 / 2);
     let third = r!(1 / 3);
@@ -17248,6 +17266,9 @@ fn selected_fiber_analytic_transverse_cut_inverts_by_point() {
     }
 }
 
+/// Return the abscissa 1/√3 and a unit quarter circle centered there
+/// on the x axis. Attach both its implicit conic and its exact circle
+/// so the intersection tests can exercise retained-center comparisons.
 fn nonrepresented_center_rational_quarter() -> (Real, RationalBezier2) {
     let third = r!(1 / 3);
     let center_x = third.clone().sqrt().unwrap();
@@ -17280,6 +17301,8 @@ fn nonrepresented_center_rational_quarter() -> (Real, RationalBezier2) {
     (center_x, quarter)
 }
 
+/// Supply the radius-two quarter about (center_x, 0) from its rightmost
+/// point to its top. Its left unit offset traces the concentric unit arc.
 fn nonrepresented_center_analytic_quarter_source(center_x: &Real) -> RationalBezier2 {
     RationalBezier2::from(
         RationalQuadraticBezier2::try_new(
@@ -22761,6 +22784,9 @@ fn algebraic_cusp_circle_rational_system_replays_shared_source_endpoint() {
     }
 }
 
+/// Parameterize the unit circle by the half-angle variable
+/// `v = (t − 1/4)²(t − 3/4)` in degree six. The double root visits
+/// (1, 0) in isolation on the lower side before the simple crossing.
 fn rational_circle_with_isolated_visit() -> RationalBezier2 {
     let ratio = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
     // P(v)=((1-v^2)/(1+v^2), 2v/(1+v^2)) is on the unit circle.
@@ -22784,6 +22810,9 @@ fn rational_circle_with_isolated_visit() -> RationalBezier2 {
     .unwrap()
 }
 
+/// Require one isolated visit at the expected target parameter and one
+/// overlap in both operand orders. Intersect all three target pieces
+/// again and check the multiset of certified contact and overlap counts.
 fn assert_mixed_circle_intersections(
     circle: &BezierAlgebraicCuspSemicircle2,
     target: &RationalBezier2,
@@ -22851,6 +22880,8 @@ fn assert_mixed_circle_intersections(
     }
 }
 
+/// Require the tangent visit at t = 1/4 alongside the overlap on the
+/// same circle and replay the pieces under source and operand reversal.
 #[test]
 fn rational_circle_overlap_preserves_an_isolated_parameter_visit() {
     let target = rational_circle_with_isolated_visit();
@@ -22908,6 +22939,9 @@ fn rational_circle_overlap_preserves_an_isolated_parameter_visit() {
     }
 }
 
+/// Rotate and translate the mixed contact and overlap onto a selected
+/// circle. Check the isolated parameter in both traversals and replay
+/// the exact topology with either operand first.
 #[test]
 fn selected_fiber_circle_overlap_preserves_an_isolated_parameter_visit() {
     let half = r!(1 / 2);
@@ -24537,6 +24571,9 @@ fn distinct_mapped_algebraic_cusp_endpoint_fields_classify_directly() {
     }
 }
 
+/// Select three roots a, b, c independently and classify (c, c) against
+/// the directed line from (a, 0) to (0, b). Keep all three predicate
+/// evaluators so the side decision must respect the selected roots.
 fn independent_field_collinear_chord_side(
     root_coefficients: [Vec<Real>; 3],
     policy: &CurveContext,
@@ -24763,6 +24800,9 @@ fn multi_affine_box_sign_matches_generic_bernstein_conversion() {
     }
 }
 
+/// Return the roots a = 1/√2, b = 1/√3 and c = √3 − √2 with the
+/// incidence polynomial ab − ac − bc. The quartic for c also has
+/// conjugates which cannot be substituted for the selected root.
 fn nonaffine_three_field_chord_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     let half = r!(1 / 2);
     let third = r!(1 / 3);
@@ -24785,6 +24825,8 @@ fn nonaffine_three_field_chord_fixture() -> ([BezierParameter2; 3], TrivariatePo
     (parameters, TrivariatePolynomial { coefficients })
 }
 
+/// Select inverse square roots of 2, 3, 5 and 2 independently. The last
+/// entry repeats the first value to exercise shared-field reasoning.
 fn four_selected_square_root_parameters() -> [BezierParameter2; 4] {
     let reciprocal = |denominator: i8| (Real::one() / Real::from(denominator)).unwrap();
     let square_root = |denominator| {
@@ -24798,6 +24840,9 @@ fn four_selected_square_root_parameters() -> [BezierParameter2; 4] {
     ]
 }
 
+/// Seed the dense chord-normal tests with unit squared speeds, zero
+/// radical expressions and no source selections. The zero denominator
+/// is a placeholder for exercising map arithmetic in isolation.
 fn exact_chord_normal_dense_test_map() -> BezierChordNormalDenseMapSystem2 {
     let one = DenseTensorPolynomial::from_axis_polynomial(1, 0, &[Real::one()]).unwrap();
     let zero = DenseTensorPolynomial::zero(vec![1]).unwrap();
@@ -24816,6 +24861,8 @@ fn exact_chord_normal_dense_test_map() -> BezierChordNormalDenseMapSystem2 {
     }
 }
 
+/// Put ascending signed integer coefficients on the sole axis of a
+/// dense tensor polynomial without converting through floating point.
 fn dense_test_polynomial(coefficients: &[i8]) -> DenseTensorPolynomial {
     DenseTensorPolynomial::from_axis_polynomial(
         1,
@@ -29284,6 +29331,9 @@ fn algebraic_image_incidence_retains_a_collapsed_parallel_domain() {
     }
 }
 
+/// Recover the input as a retained left offset of a (3, 4) chord.
+/// The unit normal cancels the start translation (4/5, −3/5).
+/// Require the point to expose no scalar coordinates.
 fn recursive_test_point(point: &Point2, policy: &CurveContext) -> CurvePoint2 {
     let fifth = r!(1 / 5);
     let start = point.translated(Real::from(4) * &fifth, -Real::from(3) * &fifth);
@@ -31119,6 +31169,8 @@ fn rank_independent_quadrivariate_projection_crosses_the_old_dense_boundary_exac
     }
 }
 
+/// Multiply a small dense fixture by constant + linear·x on the chosen
+/// axis (0, 1 or 2). Retain the extra coefficient slot even for zero slope.
 fn trivariate_multiply_axis_linear(
     polynomial: TrivariatePolynomial,
     axis: usize,
@@ -31144,6 +31196,9 @@ fn trivariate_multiply_axis_linear(
     TrivariatePolynomial { coefficients }
 }
 
+/// Convolve two nonempty rectangular coefficient tensors directly.
+/// These small fixtures use the full product shape for coefficient-wise
+/// comparison independent of the factor search.
 fn trivariate_multiply(
     left: &TrivariatePolynomial,
     right: &TrivariatePolynomial,
@@ -31199,6 +31254,33 @@ fn trivariate_multi_affine_product<const N: usize>(factors: [[i8; 8]; N]) -> Tri
         .expect("a test factor product must not be empty")
 }
 
+/// A positive fixture must produce at least one linear factor in the
+/// selected variable. Reconstruct the product from every reported pair
+/// so an empty list or a trivial constant divisor cannot pass.
+#[track_caller]
+fn assert_axis_factorizations(
+    product: &TrivariatePolynomial,
+    axis: usize,
+    factorizations: &[(TrivariatePolynomial, TrivariatePolynomial)],
+) {
+    assert!(!factorizations.is_empty(), "no factors on axis {axis}");
+    for (factor, quotient) in factorizations {
+        let (a, b, c) = factor.dimensions();
+        assert_eq!(
+            [a, b, c][axis],
+            2,
+            "expected a linear factor on axis {axis}"
+        );
+        assert_eq!(
+            trivariate_multiply(factor, quotient).coefficients,
+            product.coefficients,
+            "factor replay on axis {axis}",
+        );
+    }
+}
+
+/// Require a nonempty factorization result for each elimination axis
+/// and multiply every returned pair back to the full coefficient tensor.
 fn assert_rational_multi_affine_factor_on_every_axis(
     product: &TrivariatePolynomial,
     message: &str,
@@ -31211,12 +31293,12 @@ fn assert_rational_multi_affine_factor_on_every_axis(
         )
         .expect("unbudgeted factorization must not exhaust")
         .unwrap_or_else(|| panic!("{message}"));
-        assert!(factorizations.iter().all(|(factor, quotient)| {
-            trivariate_multiply(factor, quotient).coefficients == product.coefficients
-        }));
+        assert_axis_factorizations(product, axis, &factorizations);
     }
 }
 
+/// Recover linear factors on each axis of two dense quadratic products
+/// with mixed signs. Multiply every pair back to the authored tensor.
 #[test]
 fn quadratic_axis_factorization_replays_dense_multi_affine_products() {
     for (left, right) in [
@@ -31235,13 +31317,13 @@ fn quadratic_axis_factorization_replays_dense_multi_affine_products() {
             )
             .expect("unbudgeted factorization must not exhaust")
             .expect("every authored linear-axis product must split exactly");
-            assert!(factorizations.iter().all(|(factor, quotient)| {
-                trivariate_multiply(factor, quotient).coefficients == product.coefficients
-            }));
+            assert_axis_factorizations(&product, axis, &factorizations);
         }
     }
 }
 
+/// Use a squared factor with a distinct or identical third factor to
+/// exercise both repeated-root formulas along each coordinate.
 #[test]
 fn repeated_cubic_axis_factorization_replays_double_and_triple_factors() {
     let repeated = trivariate_multi_affine([1, 2, -1, 3, 2, -2, 4, 1]);
@@ -31255,13 +31337,13 @@ fn repeated_cubic_axis_factorization_replays_double_and_triple_factors() {
             let factorizations = trivariate_repeated_cubic_axis_factorizations(&product, axis)
                 .expect("unbudgeted factorization must not exhaust")
                 .expect("every authored repeated linear-axis factor must split exactly");
-            assert!(factorizations.iter().all(|(factor, quotient)| {
-                trivariate_multiply(factor, quotient).coefficients == product.coefficients
-            }));
+            assert_axis_factorizations(&product, axis, &factorizations);
         }
     }
 }
 
+/// Reject both the simple middle root of three evenly spaced roots
+/// and the false triple-root candidate of x³ + 1.
 #[test]
 fn repeated_cubic_axis_factorization_rejects_a_square_free_cubic() {
     let mut polynomial = TrivariatePolynomial {
@@ -31295,6 +31377,8 @@ fn repeated_cubic_axis_factorization_rejects_a_square_free_cubic() {
     );
 }
 
+/// Recover a divisor on each axis of a product of three distinct
+/// multi-affine factors and verify every reported quotient.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_three_distinct_factors() {
     let product = trivariate_multi_affine_product([
@@ -31308,6 +31392,8 @@ fn rational_multi_affine_axis_factorization_replays_three_distinct_factors() {
     );
 }
 
+/// Recover a divisor on each axis of a product of four distinct
+/// multi-affine factors and verify every reported quotient.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_four_distinct_factors() {
     let product = trivariate_multi_affine_product([
@@ -31322,6 +31408,8 @@ fn rational_multi_affine_axis_factorization_replays_four_distinct_factors() {
     );
 }
 
+/// Recover a divisor on each axis of a product of five distinct
+/// multi-affine factors and verify every reported quotient.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_five_distinct_factors() {
     let product = trivariate_multi_affine_product([
@@ -31337,6 +31425,8 @@ fn rational_multi_affine_axis_factorization_replays_five_distinct_factors() {
     );
 }
 
+/// Recover a divisor on each axis of a product of six distinct
+/// multi-affine factors and verify every reported quotient.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_six_distinct_factors() {
     let product = trivariate_multi_affine_product([
@@ -31353,6 +31443,8 @@ fn rational_multi_affine_axis_factorization_replays_six_distinct_factors() {
     );
 }
 
+/// Recover a divisor on each axis of a product of seven distinct
+/// multi-affine factors and verify every reported quotient.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_seven_distinct_factors() {
     let product = trivariate_multi_affine_product([
@@ -31370,6 +31462,8 @@ fn rational_multi_affine_axis_factorization_replays_seven_distinct_factors() {
     );
 }
 
+/// Recover a divisor on each axis of a product of eight distinct
+/// multi-affine factors and verify every reported quotient.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_eight_distinct_factors() {
     let product = trivariate_multi_affine_product([
@@ -31388,6 +31482,8 @@ fn rational_multi_affine_axis_factorization_replays_eight_distinct_factors() {
     );
 }
 
+/// Exercise the bounded proposal pass on nine distinct factors.
+/// Require exact recomposition on all three axes.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_nine_distinct_factors() {
     let product = trivariate_multi_affine_product([
@@ -31407,6 +31503,8 @@ fn rational_multi_affine_axis_factorization_replays_nine_distinct_factors() {
     );
 }
 
+/// Check all three axis splits with two double factors.
+/// Recomposition must preserve every repeated contribution.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_quartic_multiplicity() {
     let first = [1, 2, -1, 3, 2, -2, 4, 1];
@@ -31418,6 +31516,8 @@ fn rational_multi_affine_axis_factorization_replays_quartic_multiplicity() {
     );
 }
 
+/// Check all three axis splits with two doubles and one simple factor.
+/// Recomposition must preserve every repeated contribution.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_quintic_multiplicity() {
     let first = [1, 2, -1, 3, 2, -2, 4, 1];
@@ -31430,6 +31530,8 @@ fn rational_multi_affine_axis_factorization_replays_quintic_multiplicity() {
     );
 }
 
+/// Check all three axis splits with three double factors.
+/// Recomposition must preserve every repeated contribution.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_sextic_multiplicity() {
     let first = [1, 2, -1, 3, 2, -2, 4, 1];
@@ -31442,6 +31544,8 @@ fn rational_multi_affine_axis_factorization_replays_sextic_multiplicity() {
     );
 }
 
+/// Check all three axis splits with a triple and two double factors.
+/// Recomposition must preserve every repeated contribution.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_septic_multiplicity() {
     let first = [1, 2, -1, 3, 2, -2, 4, 1];
@@ -31455,6 +31559,8 @@ fn rational_multi_affine_axis_factorization_replays_septic_multiplicity() {
     );
 }
 
+/// Check all three axis splits with four double factors.
+/// Recomposition must preserve every repeated contribution.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_octic_multiplicity() {
     let first = [1, 2, -1, 3, 2, -2, 4, 1];
@@ -31470,6 +31576,8 @@ fn rational_multi_affine_axis_factorization_replays_octic_multiplicity() {
     );
 }
 
+/// Check all three axis splits with a triple and three double factors.
+/// Recomposition must preserve every repeated contribution.
 #[test]
 fn rational_multi_affine_axis_factorization_replays_bounded_nonic_multiplicity() {
     let first = [1, 2, -1, 3, 2, -2, 4, 1];
@@ -31485,6 +31593,8 @@ fn rational_multi_affine_axis_factorization_replays_bounded_nonic_multiplicity()
     );
 }
 
+/// At degree 24 in all variables, require an exact split on the first
+/// axis of a repeated product and reconstruct all 25³ coefficients.
 #[test]
 fn rational_multi_affine_axis_factorization_reaches_the_balanced_resource_boundary() {
     let repeated = [1, 1, 1, 0, 1, 0, 0, 1];
@@ -31497,11 +31607,10 @@ fn rational_multi_affine_axis_factorization_reaches_the_balanced_resource_bounda
     )
     .expect("unbudgeted factorization must not exhaust")
     .expect("the degree-24 balanced resource boundary must retain its repeated factor");
-    assert!(factorizations.iter().any(|(factor, quotient)| {
-        trivariate_multiply(factor, quotient).coefficients == product.coefficients
-    }));
+    assert_axis_factorizations(&product, 0, &factorizations);
 }
 
+/// Recover y(1 + x) including its y content and check the full product.
 #[test]
 fn bilinear_factorization_retains_linear_specialization_content() {
     let factor = BivariatePolynomial::new(vec![
@@ -31520,6 +31629,8 @@ fn bilinear_factorization_retains_linear_specialization_content() {
     }));
 }
 
+/// Three identical specialized roots must still recover x − 3 even
+/// though the interpolation data are rank deficient.
 #[test]
 fn bilinear_factorization_recovers_a_constant_specialized_root() {
     let samples = [Real::zero(), Real::one(), Real::from(2_i8)];
@@ -31535,6 +31646,8 @@ fn bilinear_factorization_recovers_a_constant_specialized_root() {
     );
 }
 
+/// Recover a divisor of 1 − x + xy when the x coefficient vanishes
+/// at y = 1. Check exact division and multiplication of the product.
 #[test]
 fn bilinear_factorization_tolerates_one_specialization_degree_drop() {
     let factor = BivariatePolynomial::new(vec![
@@ -31554,6 +31667,8 @@ fn bilinear_factorization_tolerates_one_specialization_degree_drop() {
     }));
 }
 
+/// Hide a dense multi-affine factor in a product with
+/// 1 + x^2 + y^2 + z^2. Require an exact linear split on each axis.
 #[test]
 fn rational_multi_affine_axis_factorization_recovers_one_cubic_factor() {
     let factor = trivariate_multi_affine([1, 2, -1, 3, 2, -2, 4, 1]);
@@ -31568,20 +31683,14 @@ fn rational_multi_affine_axis_factorization_recovers_one_cubic_factor() {
             coefficients: quadratic_coefficients,
         },
     );
-    for axis in 0..3 {
-        let factorizations = trivariate_rational_multi_affine_axis_factorizations(
-            &product,
-            axis,
-            PARALLEL_FACTOR_RESULTANT_CONFIG,
-        )
-        .expect("unbudgeted factorization must not exhaust")
-        .expect("one rational multi-affine factor must be retained");
-        assert!(factorizations.iter().all(|(recovered, quotient)| {
-            trivariate_multiply(recovered, quotient).coefficients == product.coefficients
-        }));
-    }
+    assert_rational_multi_affine_factor_on_every_axis(
+        &product,
+        "one rational multi-affine factor must be retained",
+    );
 }
 
+/// Hide a dense multi-affine factor in a product with
+/// 1 + x^3 + y^3 + z^3. Require an exact linear split on each axis.
 #[test]
 fn rational_multi_affine_axis_factorization_recovers_one_quartic_factor() {
     let factor = trivariate_multi_affine([1, 2, -1, 3, 2, -2, 4, 1]);
@@ -31596,20 +31705,14 @@ fn rational_multi_affine_axis_factorization_recovers_one_quartic_factor() {
             coefficients: cubic_coefficients,
         },
     );
-    for axis in 0..3 {
-        let factorizations = trivariate_rational_multi_affine_axis_factorizations(
-            &product,
-            axis,
-            PARALLEL_FACTOR_RESULTANT_CONFIG,
-        )
-        .expect("unbudgeted factorization must not exhaust")
-        .expect("one rational multi-affine quartic factor must be retained");
-        assert!(factorizations.iter().all(|(recovered, quotient)| {
-            trivariate_multiply(recovered, quotient).coefficients == product.coefficients
-        }));
-    }
+    assert_rational_multi_affine_factor_on_every_axis(
+        &product,
+        "one rational multi-affine quartic factor must be retained",
+    );
 }
 
+/// Hide a dense multi-affine factor in a product with
+/// 1 + x^4 + y^4 + z^4. Require an exact linear split on each axis.
 #[test]
 fn rational_multi_affine_axis_factorization_recovers_one_quintic_factor() {
     let factor = trivariate_multi_affine([1, 2, -1, 3, 2, -2, 4, 1]);
@@ -31624,20 +31727,14 @@ fn rational_multi_affine_axis_factorization_recovers_one_quintic_factor() {
             coefficients: quartic_coefficients,
         },
     );
-    for axis in 0..3 {
-        let factorizations = trivariate_rational_multi_affine_axis_factorizations(
-            &product,
-            axis,
-            PARALLEL_FACTOR_RESULTANT_CONFIG,
-        )
-        .expect("unbudgeted factorization must not exhaust")
-        .expect("one rational multi-affine quintic factor must be retained");
-        assert!(factorizations.iter().all(|(recovered, quotient)| {
-            trivariate_multiply(recovered, quotient).coefficients == product.coefficients
-        }));
-    }
+    assert_rational_multi_affine_factor_on_every_axis(
+        &product,
+        "one rational multi-affine quintic factor must be retained",
+    );
 }
 
+/// Hide a dense multi-affine factor in a product with
+/// 1 + x^5 + y^5 + z^5. Require an exact linear split on each axis.
 #[test]
 fn rational_multi_affine_axis_factorization_recovers_one_sextic_factor() {
     let factor = trivariate_multi_affine([1, 2, -1, 3, 2, -2, 4, 1]);
@@ -31652,20 +31749,14 @@ fn rational_multi_affine_axis_factorization_recovers_one_sextic_factor() {
             coefficients: quintic_coefficients,
         },
     );
-    for axis in 0..3 {
-        let factorizations = trivariate_rational_multi_affine_axis_factorizations(
-            &product,
-            axis,
-            PARALLEL_FACTOR_RESULTANT_CONFIG,
-        )
-        .expect("unbudgeted factorization must not exhaust")
-        .expect("one rational multi-affine sextic factor must be retained");
-        assert!(factorizations.iter().all(|(recovered, quotient)| {
-            trivariate_multiply(recovered, quotient).coefficients == product.coefficients
-        }));
-    }
+    assert_rational_multi_affine_factor_on_every_axis(
+        &product,
+        "one rational multi-affine sextic factor must be retained",
+    );
 }
 
+/// Hide a dense multi-affine factor in a product with
+/// 1 + x^6 + y^6 + z^6. Require an exact linear split on each axis.
 #[test]
 fn rational_multi_affine_axis_factorization_recovers_one_septic_factor() {
     let factor = trivariate_multi_affine([1, 2, -1, 3, 2, -2, 4, 1]);
@@ -31680,20 +31771,14 @@ fn rational_multi_affine_axis_factorization_recovers_one_septic_factor() {
             coefficients: sextic_coefficients,
         },
     );
-    for axis in 0..3 {
-        let factorizations = trivariate_rational_multi_affine_axis_factorizations(
-            &product,
-            axis,
-            PARALLEL_FACTOR_RESULTANT_CONFIG,
-        )
-        .expect("unbudgeted factorization must not exhaust")
-        .expect("one rational multi-affine septic factor must be retained");
-        assert!(factorizations.iter().all(|(recovered, quotient)| {
-            trivariate_multiply(recovered, quotient).coefficients == product.coefficients
-        }));
-    }
+    assert_rational_multi_affine_factor_on_every_axis(
+        &product,
+        "one rational multi-affine septic factor must be retained",
+    );
 }
 
+/// Hide a dense multi-affine factor in a product with
+/// 1 + x^7 + y^7 + z^7. Require an exact linear split on each axis.
 #[test]
 fn rational_multi_affine_axis_factorization_recovers_one_octic_factor() {
     let factor = trivariate_multi_affine([1, 2, -1, 3, 2, -2, 4, 1]);
@@ -31714,6 +31799,8 @@ fn rational_multi_affine_axis_factorization_recovers_one_octic_factor() {
     );
 }
 
+/// For 1 + x^3 + y^3 + z^3 + xyz, require the search to decline on each
+/// axis. A declined search alone does not establish irreducibility.
 #[test]
 fn rational_multi_affine_axis_factorization_rejects_an_unfactored_cubic() {
     let mut coefficients = vec![vec![vec![Real::zero(); 4]; 4]; 4];
@@ -31736,6 +31823,8 @@ fn rational_multi_affine_axis_factorization_rejects_an_unfactored_cubic() {
     }
 }
 
+/// For 1 + x^4 + y^4 + z^4 + xyz, require the search to decline on each
+/// axis. A declined search alone does not establish irreducibility.
 #[test]
 fn rational_multi_affine_axis_factorization_rejects_an_unfactored_quartic() {
     let mut coefficients = vec![vec![vec![Real::zero(); 5]; 5]; 5];
@@ -31758,6 +31847,8 @@ fn rational_multi_affine_axis_factorization_rejects_an_unfactored_quartic() {
     }
 }
 
+/// For 1 + x^5 + y^5 + z^5 + xyz, require the search to decline on each
+/// axis. A declined search alone does not establish irreducibility.
 #[test]
 fn rational_multi_affine_axis_factorization_rejects_an_unfactored_quintic() {
     let mut coefficients = vec![vec![vec![Real::zero(); 6]; 6]; 6];
@@ -31780,6 +31871,8 @@ fn rational_multi_affine_axis_factorization_rejects_an_unfactored_quintic() {
     }
 }
 
+/// For 1 + x^6 + y^6 + z^6 + xyz, require the search to decline on each
+/// axis. A declined search alone does not establish irreducibility.
 #[test]
 fn rational_multi_affine_axis_factorization_rejects_an_unfactored_sextic() {
     let mut coefficients = vec![vec![vec![Real::zero(); 7]; 7]; 7];
@@ -31802,6 +31895,8 @@ fn rational_multi_affine_axis_factorization_rejects_an_unfactored_sextic() {
     }
 }
 
+/// For 1 + x^7 + y^7 + z^7 + xyz, require the search to decline on each
+/// axis. A declined search alone does not establish irreducibility.
 #[test]
 fn rational_multi_affine_axis_factorization_rejects_an_unfactored_septic() {
     let mut coefficients = vec![vec![vec![Real::zero(); 8]; 8]; 8];
@@ -31824,6 +31919,8 @@ fn rational_multi_affine_axis_factorization_rejects_an_unfactored_septic() {
     }
 }
 
+/// For 1 + x^8 + y^8 + z^8 + xyz, require the search to decline on each
+/// axis. A declined search alone does not establish irreducibility.
 #[test]
 fn rational_multi_affine_axis_factorization_rejects_an_unfactored_octic() {
     let mut coefficients = vec![vec![vec![Real::zero(); 9]; 9]; 9];
@@ -31846,6 +31943,8 @@ fn rational_multi_affine_axis_factorization_rejects_an_unfactored_octic() {
     }
 }
 
+/// For 1 + x^9 + y^9 + z^9 + xyz, require the search to decline on each
+/// axis. A declined search alone does not establish irreducibility.
 #[test]
 fn rational_multi_affine_axis_factorization_rejects_an_unfactored_bounded_nonic() {
     let mut coefficients = vec![vec![vec![Real::zero(); 10]; 10]; 10];
@@ -31868,6 +31967,7 @@ fn rational_multi_affine_axis_factorization_rejects_an_unfactored_bounded_nonic(
     }
 }
 
+/// Require the rational square-discriminant path to decline x² + 1.
 #[test]
 fn quadratic_axis_factorization_rejects_a_nonsquare_discriminant() {
     let polynomial = TrivariatePolynomial {
@@ -32189,6 +32289,8 @@ fn exact_real_parameter_relation_accepts_the_exact_arithmetic_status() {
     ));
 }
 
+/// Keep the linear content of the highest slice when recovering the
+/// first-axis factor of a product with 1 + x² + y² + z².
 #[test]
 fn square_free_cubic_lift_retains_top_slice_content() {
     let factor = trivariate_multi_affine([1, 0, 0, 1, 2, 0, 0, 1]);
@@ -32210,9 +32312,7 @@ fn square_free_cubic_lift_retains_top_slice_content() {
     )
     .expect("unbudgeted factorization must not exhaust")
     .expect("linear top-slice content must remain attached to its factor");
-    assert!(factorizations.iter().all(|(recovered, quotient)| {
-        trivariate_multiply(recovered, quotient).coefficients == product.coefficients
-    }));
+    assert_axis_factorizations(&product, 0, &factorizations);
 }
 
 #[test]
@@ -32298,6 +32398,9 @@ fn additive_cubic_three_field_zero_is_exact_in_every_axis_order() {
     }
 }
 
+/// Select the positive cube roots a and b of 1/2 and 1/3. Isolate
+/// c = ab/(a + b) independently by its degree-nine equation so the
+/// joint incidence test must recover the intended root correlation.
 fn nonlinear_rational_three_field_parameters() -> [BezierParameter2; 3] {
     let half = r!(1 / 2);
     let third = r!(1 / 3);
@@ -32321,6 +32424,8 @@ fn nonlinear_rational_three_field_parameters() -> [BezierParameter2; 3] {
     ]
 }
 
+/// Check ab = c(a + b) inside the selected root box and reject the
+/// unrelated third root even though projection considers conjugates.
 #[test]
 fn projected_three_field_candidate_retains_selected_root_correlation() {
     let parameters = nonlinear_rational_three_field_parameters();
@@ -32744,6 +32849,9 @@ pub(crate) fn recursively_line_contact_radial_half(
     circle
 }
 
+/// Intersect complementary recursive halves with y = −1 and join one
+/// mapped interior contact from each half. Both ends must keep their
+/// selected line-contact evidence.
 fn recursive_exact_line_contact_chord(policy: &CurveContext) -> BezierAlgebraicChord2 {
     let support = recursively_pair_radial_half(policy);
     let Classification::Decided(line) = BezierAlgebraicChord2::try_new(
@@ -33366,6 +33474,10 @@ fn recursively_pair_radial_circle_intersects_a_rational_quadratic_without_repres
     }
 }
 
+/// Cross a selected radial diameter with a rational quadratic. Require
+/// local projective parameters, carry the contacts into a region Boolean
+/// and bevel-offset a result retaining an analytic endpoint. With tracing,
+/// check the root, tangent and support-incidence dispatch paths.
 fn assert_recursive_selected_radial_diameter_chord_intersects_a_rational_quadratic(
     policy: CurveContext,
 ) {
@@ -38003,6 +38115,9 @@ fn repeated_cubic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Multiply the incidence ab − ac − bc by two distinct multi-affine
+/// factors positive on the unit cube. The product is cubic on each axis
+/// and vanishes on the selected three-field tuple.
 fn square_free_cubic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     let parameters = nonlinear_rational_three_field_parameters();
     let mut primitive_coefficients = vec![vec![vec![Real::zero(); 2]; 2]; 2];
@@ -38066,6 +38181,8 @@ fn square_free_cubic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Raise the cubic incidence to degree four per axis with a positive
+/// multi-affine factor, leaving its zeros in the unit cube unchanged.
 fn quartic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     let (parameters, cubic) = square_free_cubic_coupled_fixture();
     let positive = trivariate_multi_affine([3, 1, 2, 1, 2, 1, 1, 1]);
@@ -38132,6 +38249,8 @@ fn quintic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Add two distinct positive factors to the quartic product to test
+/// sixth-degree axis projections on the same selected tuple.
 fn sextic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     let (parameters, quartic) = quartic_coupled_fixture();
     let first = trivariate_multi_affine([4, 2, 1, 1, 1, 2, 1, 1]);
@@ -38171,6 +38290,8 @@ fn sextic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Extend the sextic product with another positive multi-affine factor.
+/// The selected incidence survives at degree seven on each axis.
 fn septic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     let (parameters, sextic) = sextic_coupled_fixture();
     let positive = trivariate_multi_affine([6, 1, 1, 2, 1, 2, 1, 1]);
@@ -38206,6 +38327,8 @@ fn septic_coupled_factor_rational_three_field_zero_is_exact() {
     }
 }
 
+/// Form the degree-eight axis fixture by multiplying the septic by a
+/// factor with strictly positive constant and nonnegative coefficients.
 fn octic_coupled_fixture() -> ([BezierParameter2; 3], TrivariatePolynomial) {
     let (parameters, septic) = septic_coupled_fixture();
     let positive = trivariate_multi_affine([7, 1, 2, 1, 2, 1, 1, 2]);
@@ -42655,6 +42778,9 @@ fn exact_rational_parallel_self_intersections_reuse_rational_authority() {
     }
 }
 
+/// Require the two parallel equations and the norm equation to vanish
+/// at (0, 0), then test the original selected branch by direct replay.
+/// A zero of the eliminated equations can still be on the wrong side.
 fn direct_parallel_pair_branch(
     first: &BezierParallel2,
     second: &BezierParallel2,
@@ -55989,6 +56115,9 @@ fn parameter_domains_limit_component_charts() {
     }
 }
 
+/// Use the supplied support for all three equations and set the weight,
+/// distances and auxiliary sign polynomials to one. This synthetic
+/// system isolates positive-component selection from normal construction.
 fn positive_component_selector_system(
     support: &BivariatePolynomial,
 ) -> BezierParallelPairEquationSystem2 {
@@ -61354,6 +61483,9 @@ fn recursive_comparison_quartic_root(policy: &CurveContext) -> BezierRecursivePr
     )
 }
 
+/// Independently isolate a root of 8t⁴ − 8t² + 1 in `[lower, 1]`.
+/// Callers vary the lower bound around the larger positive root to
+/// exercise cache identity. Panic if the bracket fails to isolate it.
 fn independently_selected_quartic_root(lower: Real) -> BezierAlgebraicParameter2 {
     BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(

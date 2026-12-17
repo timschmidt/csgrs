@@ -1,3 +1,8 @@
+//! Exercise regularized regions built from authored and generated supports.
+//! These fixtures require the stated exact decisions and panic on unexpected
+//! blockers. Some install known topology directly to isolate a consumer.
+//! Reversing such a fixture also exchanges its filled side.
+
 use super::*;
 
 mod query_bounds;
@@ -450,6 +455,8 @@ fn concentric_circle_contacts_keep_directions_without_false_incidence() {
     ));
 }
 
+/// Check exact normalization of the sine and cosine square identity, then
+/// return a different zero whose sign still needs the terminal policy.
 fn terminally_unresolved_zero() -> Real {
     let sine = Real::e().sin();
     let cosine = Real::e().cos();
@@ -1530,6 +1537,8 @@ fn even_multiplicity_stationary_source_coalesces_one_offset_span() {
     }
 }
 
+/// Retain the whole closed cubic as one selected rational fragment. Both
+/// ends carry the origin, so editing its seam must trim the same carrier twice.
 fn one_fragment_selected_corner_region(reversed: bool, policy: &CurveContext) -> CurveRegion2 {
     let seam = p(0, 0);
     let source = RationalBezier2::try_new(
@@ -3068,6 +3077,8 @@ fn resource_blocked_selected_boundary_fillets_and_reconstructs_in_place() {
     }
 }
 
+/// Materialize the closed cubic with controls (4, 0) and (0, 4) between
+/// two visits to the origin. Use either traversal to edit its single seam.
 fn one_fragment_materialized_corner_region(reversed: bool, policy: &CurveContext) -> CurveRegion2 {
     let seam = p(0, 0);
     let mut fragment = BezierSplitFragment2::Materialized {
@@ -3095,6 +3106,9 @@ fn one_fragment_materialized_corner_region(reversed: bool, policy: &CurveContext
     .expect("the materialized one-fragment loop has authored topology")
 }
 
+/// Use the rectangle with x in `[1/√2, 2]` and y in `[0, 2]`. Three
+/// chords retain the selected lower-left point or its vertical translation.
+/// The right edge is an ordinary line represented by a quadratic.
 fn retained_straight_extension_region(reversed: bool, policy: &CurveContext) -> CurveRegion2 {
     let parameter = positive_inverse_sqrt_parameter(2, policy);
     let source = RationalBezier2::try_new(vec![p(0, 0), p(1, 0)], vec![Real::one(), Real::one()])
@@ -3163,6 +3177,8 @@ fn retained_straight_extension_region(reversed: bool, policy: &CurveContext) -> 
     .expect("the retained straight loop has authored topology")
 }
 
+/// End the parabola (t − 1, (t − 1)²) at the origin beside a vertical
+/// line. Extending past t = 1 can require a selected setback parameter.
 fn retained_nonlinear_extension_region(reversed: bool, policy: &CurveContext) -> CurveRegion2 {
     let materialized = |curve| BezierSplitFragment2::Materialized {
         start: BezierParameter2::Exact(Real::zero()),
@@ -3210,6 +3226,8 @@ fn retained_nonlinear_extension_region(reversed: bool, policy: &CurveContext) ->
     .expect("the nonlinear extension loop has authored topology")
 }
 
+/// Join the rational parabola x = t/(2 − t), y = x² to a line at (1, 1).
+/// Exterior cuts must stay on the finite branch before the pole at t = 2.
 fn retained_rational_extension_region(reversed: bool, policy: &CurveContext) -> CurveRegion2 {
     let materialized = |curve| BezierSplitFragment2::Materialized {
         start: BezierParameter2::Exact(Real::zero()),
@@ -3263,6 +3281,9 @@ fn retained_rational_extension_region(reversed: bool, policy: &CurveContext) -> 
     .expect("the rational extension loop has authored topology")
 }
 
+/// Meet the line to `line_end` at (1, 1) on (t, t²). Use either a selected
+/// unit-weight rational span or a zero-distance parallel for the parabola,
+/// then close with straight edges and optionally reverse the walk.
 fn retained_analytic_parabola_extension_region(
     selected: bool,
     reversed: bool,
@@ -3339,6 +3360,8 @@ fn retained_analytic_parabola_extension_region(
     .expect("the retained analytic parabola loop has authored topology")
 }
 
+/// Accept either endpoint only on a certified strict coincidence. Missing
+/// evidence, a failed evaluation or uncertainty supplies no match.
 fn retained_fragment_has_exact_endpoint(
     fragment: &BezierSplitFragment2,
     expected: &Point2,
@@ -3356,6 +3379,8 @@ fn retained_fragment_has_exact_endpoint(
     })
 }
 
+/// Detect a selected rational source with at least one algebraic Bézier
+/// parameter. Other retained point representations do not pass this check.
 fn retained_rational_fragment_has_algebraic_endpoint(fragment: &BezierSplitFragment2) -> bool {
     let BezierSplitFragment2::SelectedFiber(fragment) = fragment else {
         return false;
@@ -3371,6 +3396,8 @@ fn retained_rational_fragment_has_algebraic_endpoint(fragment: &BezierSplitFragm
             })
 }
 
+/// Borrow every isolated edit, treating a unique result as a singleton.
+/// Panic on an explicit no-solution outcome and report its reason.
 fn corner_regions(solutions: &CurveCornerSolutions2<CurveRegion2>) -> &[CurveRegion2] {
     match solutions {
         CurveCornerSolutions2::NoSolution(reason) => panic!("no exact corner edit: {reason:?}"),
@@ -3379,6 +3406,8 @@ fn corner_regions(solutions: &CurveCornerSolutions2<CurveRegion2>) -> &[CurveReg
     }
 }
 
+/// Require a nonempty slice of isolated fillet regions, reporting the
+/// construction's no-solution reason if there are none.
 fn fillet_regions(solutions: &CurveCornerSolutions2<CurveRegion2>) -> &[CurveRegion2] {
     assert!(
         !solutions.solutions().is_empty(),
@@ -3388,11 +3417,14 @@ fn fillet_regions(solutions: &CurveCornerSolutions2<CurveRegion2>) -> &[CurveReg
     solutions.solutions()
 }
 
+/// Visit every isolated edit in order and reject a vacuous test run.
 fn for_each_corner_region(solutions: &[CurveRegion2], visit: impl FnMut(&CurveRegion2)) {
     assert!(!solutions.is_empty());
     solutions.iter().for_each(visit);
 }
 
+/// Require one loop per candidate, the specified number of selected trims
+/// and at least the requested number of other pieces after a seam edit.
 fn assert_one_fragment_edit_shape(
     solutions: &[CurveRegion2],
     selected_fragment_count: usize,
@@ -4636,6 +4668,9 @@ fn one_fragment_retained_ph_loop_extends_fillet_on_one_analytic_carrier() {
     }
 }
 
+/// Independently encode the legs of a right triangle at (4, 0) as zero
+/// parallels or materialized quadratics. Choose the carriers before reversal
+/// so the fillet exercises both incident orders.
 fn parallel_pair_fillet_region(
     previous_retained: bool,
     next_retained: bool,
@@ -4762,6 +4797,8 @@ fn sqrt_half_algebraic_parameter(policy: &CurveContext) -> BezierParameter2 {
     BezierParameter2::Algebraic(parameter)
 }
 
+/// Isolate the positive root of 3t² − 1 in `[1/2, 2/3]` and retain the
+/// selector for a center independent of the first circle's quadratic field.
 fn sqrt_third_algebraic_parameter(policy: &CurveContext) -> BezierParameter2 {
     let polynomial = BezierParameterPolynomial::try_new_power_basis_with_policy(
         vec![Real::from(-1_i8), Real::zero(), Real::from(3_i8)],
@@ -4789,19 +4826,34 @@ fn sqrt_third_algebraic_parameter(policy: &CurveContext) -> BezierParameter2 {
 #[derive(Clone, Copy)]
 enum SelectedCircleFilletNeighbor2 {
     /// Minor circular conic with the supplied nonzero homogeneous scale.
-    RationalArc(i8),
+    RationalArc(
+        /// Common scale of the three conic weights.
+        i8,
+    ),
     /// The minor conic elevated exactly to degree five at the given scale.
-    ElevatedRationalArc(i8),
+    ElevatedRationalArc(
+        /// Common weight scale before degree elevation.
+        i8,
+    ),
     /// Complementary major arc using the opposite middle weight sign.
-    MajorRationalArc(i8),
+    MajorRationalArc(
+        /// Scale applied to both end weights and the opposite-signed middle weight.
+        i8,
+    ),
     /// The scaled major conic after exact elevation to degree five.
-    ElevatedMajorRationalArc(i8),
+    ElevatedMajorRationalArc(
+        /// Common scale of the signed weights before degree elevation.
+        i8,
+    ),
     /// Quarter arc on the incoming support, making the join smooth.
     ConcentricRationalArc,
     /// Independently selected circular neighbor with its own center.
     SelectedCircle,
     /// Zero offset of a curved quadratic when true or an affine one when false.
-    AnalyticParallel(bool),
+    AnalyticParallel(
+        /// True selects the curved source and false selects the straight source.
+        bool,
+    ),
     /// Segment represented by an affine quadratic.
     DirectLine,
     /// The same segment with nonuniform quadratic speed.
@@ -5043,6 +5095,9 @@ fn selected_circle_neighbor_region(
     .expect("the mixed exact loop has authored topology")
 }
 
+/// Split the first forward semicircle of a clockwise, single-loop fixture
+/// at an interior parameter. Keep the other pieces and optionally reverse
+/// the complete loop, giving the corner solver a seam on one support.
 fn split_selected_circle_region(
     policy: &CurveContext,
     region: &CurveRegion2,
@@ -5100,6 +5155,8 @@ fn split_selected_circle_region(
     .expect("the split selected-circle fixture has authored topology")
 }
 
+/// Construct the requested neighbor in forward order before splitting
+/// its incident semicircle. Apply reversal only after both trims exist.
 fn split_selected_circle_neighbor_region(
     policy: &CurveContext,
     neighbor: SelectedCircleFilletNeighbor2,
@@ -5279,6 +5336,9 @@ fn selected_circle_direct_line_fillet_cut(
     retained_source.end_parameter().clone()
 }
 
+/// Close the supplied lower unit semicircle from (3/2, 0) to (−1/2, 0)
+/// with two straight quadratics through (1/2, 1). The caller supplies a
+/// support with those endpoints for the certified chain constructor.
 fn selected_circle_direct_line_region_from_support(
     support: crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
     policy: &CurveContext,
@@ -5317,6 +5377,8 @@ fn selected_circle_direct_line_region_from_support(
     .expect("the selected-frame circle/line fixture has authored topology")
 }
 
+/// Use the left normal of a downward chord ending at the selected
+/// center (1/2, 0) as the initial radius of a clockwise unit semicircle.
 fn selected_chord_normal_circle(
     policy: &CurveContext,
 ) -> crate::bezier_offset::BezierAlgebraicCuspSemicircle2 {
@@ -5354,6 +5416,9 @@ fn selected_chord_normal_circle(
     }
 }
 
+/// Intersect unit left parallels of two chords on y = −1 and x = 1.
+/// Keep the origin as a chord-pair center and reuse the horizontal chord
+/// for the initial normal of a clockwise unit semicircle.
 fn correlated_chord_pair_normal_circle(
     policy: &CurveContext,
 ) -> crate::bezier_offset::BezierAlgebraicCuspSemicircle2 {
@@ -5414,6 +5479,9 @@ fn correlated_chord_pair_normal_circle(
     }
 }
 
+/// Check both vertical diameter endpoints of the chord-pair circle before
+/// joining it to a zero parallel and a quadratic return. Exercise collapse
+/// with the same center evidence in either traversal.
 fn correlated_chord_pair_collapse_region(policy: &CurveContext, reversed: bool) -> CurveRegion2 {
     let circle = correlated_chord_pair_normal_circle(policy);
     let start = p(0, 1);
@@ -5477,6 +5545,8 @@ fn correlated_chord_pair_collapse_region(policy: &CurveContext, reversed: bool) 
     .expect("the chord-pair/parallel loop has authored topology")
 }
 
+/// Select t = 1/√2 on the zero parallel of (1/2, 1/2 − t²). Its downward
+/// tangent supplies the normal for a unit semicircle centered at (1/2, 0).
 fn selected_parallel_normal_circle(
     policy: &CurveContext,
 ) -> crate::bezier_offset::BezierAlgebraicCuspSemicircle2 {
@@ -5502,6 +5572,8 @@ fn selected_parallel_normal_circle(
     }
 }
 
+/// Close the distant square `[4,6] × [4,6]` with four affine quadratics
+/// for Boolean replay of edited regions near the origin.
 fn selected_fillet_disjoint_square(policy: &CurveContext) -> CurveRegion2 {
     CurveRegion2::new(vec![
         CurveRegionBoundaryLoop2::new(
@@ -5518,6 +5590,8 @@ fn selected_fillet_disjoint_square(policy: &CurveContext) -> CurveRegion2 {
     .expect("one disjoint exact loop")
 }
 
+/// Find the first join between two retained semicircle fragments in the
+/// first loop, including its seam. Panic if the fixture lost that pairing.
 fn selected_circle_pair_corner(region: &CurveRegion2) -> usize {
     let fragments = region.boundary_loops()[0].fragments();
     (0..fragments.len())
@@ -5536,6 +5610,9 @@ fn selected_circle_pair_corner(region: &CurveRegion2) -> usize {
         .expect("the fixture retains its selected-circle pair corner")
 }
 
+/// Find the first join of a selected circle and a materialized rational
+/// span in either order. The fixture supplies circularity of the span.
+/// Panic if no such join survives in the first loop.
 fn selected_circle_rational_arc_corner(region: &CurveRegion2) -> usize {
     let fragments = region.boundary_loops()[0].fragments();
     (0..fragments.len())
@@ -5559,6 +5636,9 @@ fn selected_circle_rational_arc_corner(region: &CurveRegion2) -> usize {
         .expect("the fixture retains its mixed circular corner")
 }
 
+/// Join a radius-two selected semicircle to a unit circular conic and
+/// close by a straight segment. A unit inward offset can collapse the
+/// conic while leaving a nonzero incident support.
 fn selected_circle_collapsed_arc_offset_region(
     policy: &CurveContext,
     reversed: bool,
@@ -5638,7 +5718,10 @@ fn selected_circle_collapsed_arc_offset_region(
     .unwrap()
 }
 
-fn assert_disjoint_square_replay_preserves_set(
+/// Compare the oriented loops and roles shared by the three nonempty
+/// Boolean results. Only union and XOR add the distant material square.
+/// The probes compare the edited input with its regularization locally.
+fn assert_disjoint_square_replay(
     source: &CurveRegion2,
     result: &crate::CurveRegionBooleanResults2,
     policy: &CurveContext,
@@ -5650,12 +5733,58 @@ fn assert_disjoint_square_replay_preserves_set(
         result.difference().boundary_loops().len() + 1
     );
     assert!(result.intersection().is_empty());
+    let roles = |region: &CurveRegion2| {
+        let outcome = region.loop_roles_with_policy(policy).unwrap();
+        assert_eq!(outcome.certainty, CurveCertainty::Certified);
+        let roles = crate::test_support::decided(outcome.value);
+        assert_eq!(roles.len(), region.boundary_loops().len());
+        roles
+    };
+    let difference = result.difference();
+    let retained_roles = roles(difference);
+    for combined in [result.union(), result.xor()] {
+        let mut remaining: Vec<_> = combined
+            .boundary_loops()
+            .iter()
+            .zip(roles(combined))
+            .collect();
+        for retained in difference
+            .boundary_loops()
+            .iter()
+            .zip(retained_roles.iter().copied())
+        {
+            let index = remaining
+                .iter()
+                .position(|pair| *pair == retained)
+                .expect("each oriented difference loop must survive with its role");
+            remaining.swap_remove(index);
+        }
+        let [(square, CurveRegionLoopRole::Material)] = remaining.as_slice() else {
+            panic!("only one extra material loop may remain");
+        };
+        // A regularized loop can start at any vertex. Require four exact
+        // segments in cyclic order, accepting native lines or retained chords.
+        let corners = [p(4, 4), p(6, 4), p(6, 6), p(4, 6)];
+        let edges: Vec<_> = square
+            .fragments()
+            .iter()
+            .map(|edge| {
+                exact_rational_line_endpoints(edge).expect("the square keeps its straight edges")
+            })
+            .collect();
+        assert_eq!(edges.len(), corners.len());
+        assert!(
+            (0..4).any(|start| edges.iter().enumerate().all(|(i, &edge)| {
+                edge == (&corners[(start + i) % 4], &corners[(start + i + 1) % 4])
+            }))
+        );
+    }
     for point in [p(0, 0), p(-1, 0), p(1, 0), p(0, 1), p(-10, -10)] {
-        let Classification::Decided(expected) = source
+        let expected = source
             .classify_point_with_policy(&point.clone().into(), policy)
-            .unwrap()
-            .value
-        else {
+            .unwrap();
+        assert_eq!(expected.certainty, CurveCertainty::Certified);
+        let Classification::Decided(expected) = expected.value else {
             panic!("the authored region must classify the independent replay probe");
         };
         for region in [result.union(), result.difference(), result.xor()] {
@@ -5666,14 +5795,17 @@ fn assert_disjoint_square_replay_preserves_set(
             assert_eq!(outcome.value, Classification::Decided(expected));
         }
     }
-    assert_eq!(
-        result
-            .union()
+    for (region, expected) in [
+        (result.union(), RegionPointLocation::Inside),
+        (result.xor(), RegionPointLocation::Inside),
+        (result.difference(), RegionPointLocation::Outside),
+    ] {
+        let center = region
             .classify_point_with_policy(&p(5, 5).into(), policy)
-            .unwrap()
-            .value,
-        Classification::Decided(RegionPointLocation::Inside)
-    );
+            .unwrap();
+        assert_eq!(center.certainty, CurveCertainty::Certified);
+        assert_eq!(center.value, Classification::Decided(expected));
+    }
 }
 
 #[test]
@@ -5812,6 +5944,9 @@ fn selected_circle_and_major_retained_rational_arc_fillet_exactly() {
     }
 }
 
+/// Extend the setback onto major and minor circular supports. Check the
+/// exterior contact through scale, elevation and reversal and replay the
+/// forward unit-scale candidates against a disjoint square.
 #[test]
 fn selected_circle_and_retained_rational_arc_chamfer_extend_exactly() {
     let rational_extension = Point2::new(
@@ -5973,11 +6108,7 @@ fn selected_circle_and_retained_rational_arc_chamfer_extend_exactly() {
                                     CurveCertainty::Certified,
                                     "policy={policy:?}, scale={homogeneous_scale}, major={major}, elevated={elevated}, reversed={reversed}, candidate={candidate_index}",
                                 );
-                                assert_disjoint_square_replay_preserves_set(
-                                    chamfered,
-                                    &replay.value,
-                                    &policy,
-                                );
+                                assert_disjoint_square_replay(chamfered, &replay.value, &policy);
                                 assert!(replay.value.intersection().is_empty());
                             }
                             candidate_index += 1;
@@ -6673,6 +6804,8 @@ fn selected_parallel_normal_circle_and_line_fillet_retains_recursive_contact() {
     }
 }
 
+/// Require more fillet centers on complete supports than on finite trims.
+/// Check retained arcs and replay the original forward conic cases.
 #[test]
 fn selected_circle_and_retained_rational_arc_extend_on_full_supports() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6740,11 +6873,7 @@ fn selected_circle_and_retained_rational_arc_extend_on_full_supports() {
                                     "the extended circular fillet re-enters the Boolean kernel",
                                 );
                             assert_eq!(replay.certainty, CurveCertainty::Certified);
-                            assert_disjoint_square_replay_preserves_set(
-                                filleted,
-                                &replay.value,
-                                &policy,
-                            );
+                            assert_disjoint_square_replay(filleted, &replay.value, &policy);
                             assert!(replay.value.intersection().is_empty());
                         }
                     });
@@ -7319,6 +7448,9 @@ fn selected_circle_pair_fillets_extend_over_both_full_supports() {
     }
 }
 
+/// Trim two unit semicircles to their single shared contact and close
+/// by a chord. Their centers retain independent selections at (1/√2, 0)
+/// and (0, 1/√3) even when the whole traversal reverses.
 fn independent_selected_circle_pair_region(policy: &CurveContext, reversed: bool) -> CurveRegion2 {
     let first_parameter = sqrt_half_algebraic_parameter(policy);
     let second_parameter = sqrt_third_algebraic_parameter(policy);
@@ -7649,6 +7781,9 @@ fn pair_radial_corner(region: &CurveRegion2) -> (usize, Real) {
         .expect("the first fillet retains one pair-radial circle")
 }
 
+/// Search all loops for adjacent selected radial halves whose supports
+/// report a transverse contact. Skip undecided pairs and panic if none
+/// qualifies. This search does not identify a particular contact root.
 fn pair_radial_crossing_corner(region: &CurveRegion2, policy: &CurveContext) -> (usize, usize) {
     for (loop_index, boundary) in region.boundary_loops().iter().enumerate() {
         let fragments = boundary.fragments();
@@ -8033,6 +8168,11 @@ fn pair_native_crossing_cutter(
     selected_radial_crossing_cutter(filleted, None, analytic_bottom, false, policy)
 }
 
+/// Find a selected radial span of the requested absolute radius, or the
+/// first such span if no radius is specified. Separate two interior points
+/// by an axis cut using at most 128 refinement steps per attempt. Panic
+/// if separation fails. Optionally bend the crossing edge by moving its
+/// control by radius/1000 or retain the edge as a zero parallel.
 fn selected_radial_crossing_cutter(
     filleted: &CurveRegion2,
     selected_radius: Option<&Real>,
@@ -8251,6 +8391,8 @@ fn selected_radial_crossing_cutter(
     .expect("the crossing cutter has authored topology")
 }
 
+/// Complete a selected radial semicircle with its complementary half.
+/// Use its traversal to assign the material side of the disk.
 fn selected_radial_disk(
     semicircle: crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
     policy: &CurveContext,
@@ -8285,11 +8427,17 @@ fn selected_radial_disk(
     .expect("the selected-radial disk has authored topology")
 }
 
+/// Close a selected radial half with a diameter joining its retained
+/// endpoints. The fixture assigns the material to the left of the walk.
 fn selected_radial_cap(
     semicircle: crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
     policy: &CurveContext,
 ) -> CurveRegion2 {
     assert!(semicircle.uses_selected_radial_frame());
+    assert!(
+        !semicircle.is_clockwise(),
+        "the cap fixture requires material on the left"
+    );
     let arc = crate::BezierAlgebraicCuspSemicircleFragment2::full(semicircle, policy);
     let Classification::Decided(Some(start)) = arc.endpoint_point_evidence(true, policy).unwrap()
     else {
@@ -8321,6 +8469,8 @@ fn selected_radial_cap(
     .expect("the selected-radial cap has authored topology")
 }
 
+/// Close a clockwise cutter down to y = −2. Its upper quadratic runs
+/// from (−1, −1) to (2, −1) and rises to −19/20 at the midpoint.
 fn recursive_selected_radial_nonlinear_cutter(policy: &CurveContext) -> CurveRegion2 {
     let start = pt!(-1, -1);
     let end = pt!(2, -1);
@@ -8360,6 +8510,9 @@ fn recursive_selected_radial_nonlinear_cutter(policy: &CurveContext) -> CurveReg
     .expect("the rational nonlinear cutter has authored topology")
 }
 
+/// Find a join between the requested selected radius and a chord or
+/// materialized piece in either order. The cutter fixtures supply the
+/// line geometry. Panic if the expected adjacency is absent.
 fn selected_radial_linear_corner(region: &CurveRegion2, selected_radius: &Real) -> (usize, usize) {
     let selected_circle = |fragment: &BezierSplitFragment2| {
         matches!(
@@ -8392,6 +8545,9 @@ fn selected_radial_linear_corner(region: &CurveRegion2, selected_radius: &Real) 
         .expect("the clipped region retains the requested selected-radial/line corner")
 }
 
+/// Clip across the selected arc and fillet the new line corner at one
+/// hundredth of the incoming radius. Return the first candidate retaining
+/// that selected radius for another generation. Require certified clipping and filleting.
 fn next_selected_radial_boolean_fillet_generation(
     source: &CurveRegion2,
     source_radius: &Real,
@@ -8405,7 +8561,7 @@ fn next_selected_radial_boolean_fillet_generation(
     let booleans = hyperreal::dispatch_trace::with_recording(boolean_work);
     #[cfg(not(feature = "dispatch-trace"))]
     let booleans = boolean_work();
-    let clipped = booleans
+    let booleans = booleans
         .unwrap_or_else(|error| {
             #[cfg(feature = "dispatch-trace")]
             panic!(
@@ -8414,11 +8570,10 @@ fn next_selected_radial_boolean_fillet_generation(
             );
             #[cfg(not(feature = "dispatch-trace"))]
             panic!("the recursive selected-radial cutter must publish exact topology: {error:?}");
-        })
-        .into_value()
-        .intersection()
-        .clone();
-    let (loop_index, corner) = selected_radial_linear_corner(&clipped, source_radius);
+        });
+    assert_eq!(booleans.certainty, CurveCertainty::Certified);
+    let clipped = booleans.value.intersection();
+    let (loop_index, corner) = selected_radial_linear_corner(clipped, source_radius);
     let radius = (source_radius / Real::from(100_i16)).unwrap();
     let result = clipped
         .fillet_loop_vertex_with_policy(
@@ -8469,6 +8624,9 @@ fn fourth_selected_radial_boolean_fillet_generation(policy: &CurveContext) -> (C
     next_selected_radial_boolean_fillet_generation(&third_generation, &third_radius, policy)
 }
 
+/// Assemble bevel offsets before regularization using each loop's filled
+/// side. Count joins of selected circular and chord tangents, checking
+/// cross-sign antisymmetry and symmetric opposition for collinear pairs.
 fn exact_raw_bevel_offset_loops(
     source: &CurveRegion2,
     distance: &Real,
@@ -8733,6 +8891,8 @@ fn recursively_nested_selected_radial_operations_remain_exact() {
     }
 }
 
+/// Intersect the recursive disk with a quadratic cutter. Check complete
+/// contacts and nonempty clipped and remaining material under both policies.
 #[test]
 fn recursive_selected_radial_crosses_a_nonlinear_quadratic() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8798,6 +8958,7 @@ fn recursive_selected_radial_crosses_a_nonlinear_quadratic() {
             0,
             "the deep selected-radial crossing must not materialize a represented Cartesian frame: {trace:?}",
         );
+        assert_eq!(intersections.certainty, CurveCertainty::Certified);
         assert!(
             intersections.value.is_complete(),
             "the recursive nonlinear crossing must retain complete intersection evidence: policy={policy:?}, blockers={:?}",
@@ -8817,6 +8978,8 @@ fn recursive_selected_radial_crosses_a_nonlinear_quadratic() {
     }
 }
 
+/// Exercise the retained diameter in the recursive projective kernel.
+/// Require certified contacts, intersection and remaining cap material.
 #[test]
 fn recursive_selected_radial_cap_crosses_a_nonlinear_quadratic() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8851,6 +9014,7 @@ fn recursive_selected_radial_cap_crosses_a_nonlinear_quadratic() {
             ) > 0,
             "the recursive cap diameter must use the shared projective rational kernel: {trace:?}",
         );
+        assert_eq!(intersections.certainty, CurveCertainty::Certified);
         assert!(
             intersections.value.is_complete(),
             "the recursive cap crossing must retain complete intersection evidence: policy={policy:?}, blockers={:?}",
@@ -10045,6 +10209,8 @@ fn selected_parallel_ray_vertices_use_spatial_endpoint_ownership() {
     }
 }
 
+/// Exercise both incident orders for a selected circle and an analytic
+/// parallel. Replay the extended straight-source fillets against a square.
 #[test]
 fn selected_circle_and_analytic_parallel_extend_on_full_supports() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -10120,11 +10286,7 @@ fn selected_circle_and_analytic_parallel_extend_on_full_supports() {
                             )
                             .expect("the extended analytic fillet re-enters the Boolean kernel");
                         assert_eq!(replay.certainty, CurveCertainty::Certified);
-                        assert_disjoint_square_replay_preserves_set(
-                            filleted,
-                            &replay.value,
-                            &policy,
-                        );
+                        assert_disjoint_square_replay(filleted, &replay.value, &policy);
                     }
                 });
             }
@@ -10211,6 +10373,8 @@ fn selected_circle_and_direct_bezier_share_the_parallel_fillet_kernel() {
     }
 }
 
+/// For a positive integer d, require a single unit-interval root of
+/// d t² − 1. Keep the isolator's exact or algebraic parameter unchanged.
 fn positive_inverse_sqrt_parameter(denominator: i8, policy: &CurveContext) -> BezierParameter2 {
     let polynomial = match BezierParameterPolynomial::try_new_power_basis_with_policy(
         vec![-Real::one(), Real::zero(), Real::from(denominator)],
@@ -10846,6 +11010,10 @@ fn boundary_side_rays_skip_retained_cusp_contacts_across_loops() {
     }
 }
 
+/// Check winding from a selected query on a leftward ray. Vary traversal,
+/// weight sign and policy for the requested chart representation. Confirm
+/// that the two crossings cancel and compare selected and scalar queries
+/// inside, outside and on the closing chord.
 fn assert_algebraic_ray_spatial_endpoint_ownership(retained: bool) {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
         let alpha = sqrt_half_algebraic_parameter(&policy);
@@ -11015,11 +11183,13 @@ fn assert_algebraic_ray_spatial_endpoint_ownership(retained: bool) {
     }
 }
 
+/// Test spatial crossing ownership on full materialized rational spans.
 #[test]
 fn algebraic_native_ray_vertices_use_spatial_endpoint_ownership() {
     assert_algebraic_ray_spatial_endpoint_ownership(false);
 }
 
+/// Repeat the endpoint and winding checks with explicit retained ranges.
 #[test]
 fn algebraic_retained_ray_vertices_use_spatial_endpoint_ownership() {
     assert_algebraic_ray_spatial_endpoint_ownership(true);
@@ -11164,6 +11334,8 @@ fn algebraic_retained_range_ray_winding_handles_crossing_multiplicity() {
     }
 }
 
+/// Join the ends of two axis trims at 1/√2 and 1/√3 by a chord.
+/// Retain both independent endpoint images in a reversible triangle.
 fn independent_field_algebraic_chord_region(policy: &CurveContext, reversed: bool) -> CurveRegion2 {
     let x_parameter = positive_inverse_sqrt_parameter(2, policy);
     let y_parameter = positive_inverse_sqrt_parameter(3, policy);
@@ -11406,6 +11578,9 @@ fn independent_field_corner_edits_preserve_normalized_sets() {
     }
 }
 
+/// Follow a chord from the origin to (1/2, 1/√2), continue along (t², t)
+/// to (1, 1) and close along the diagonal. Both incident pieces keep the
+/// same selected corner when traversal reverses.
 fn nonlinear_algebraic_endpoint_region(policy: &CurveContext, reversed: bool) -> CurveRegion2 {
     let alpha = positive_inverse_sqrt_parameter(2, policy);
     let BezierParameter2::Algebraic(alpha_root) = &alpha else {
@@ -12219,6 +12394,9 @@ fn independent_field_chord_replays_a_genuine_parallel_endpoint_contact() {
     }
 }
 
+/// End the zero parallel of (t, t²/2) at t = 1/2. Connect to (0, 1/√3)
+/// by a chord with neither a scalar line nor a provenance support line,
+/// then close back to the parallel's start.
 fn nonrepresented_chord_parallel_corner_region(
     policy: &CurveContext,
     reversed: bool,
@@ -12314,6 +12492,9 @@ fn nonrepresented_chord_parallel_corner_region(
     .unwrap()
 }
 
+/// Meet the incoming horizontal line at the origin with a chord to
+/// (1/√2, 1/2). Require the selected endpoint to prevent both scalar
+/// and provenance line shortcuts.
 fn nonrepresented_chord_line_corner_region(policy: &CurveContext, reversed: bool) -> CurveRegion2 {
     let half = r!(1 / 2);
     let selected_parameter = positive_inverse_sqrt_parameter(2, policy);
@@ -12384,6 +12565,9 @@ fn nonrepresented_chord_line_corner_region(policy: &CurveContext, reversed: bool
     .unwrap()
 }
 
+/// Translate a selected diagonal point by unit axis steps to make a
+/// right angle. Keep certified unit directions without scalar support
+/// lines, then close the triangle with an oblique chord.
 fn nonrepresented_cardinal_chord_pair_corner_region(
     policy: &CurveContext,
     reversed: bool,
@@ -12466,6 +12650,9 @@ fn nonrepresented_cardinal_chord_pair_corner_region(
     .unwrap()
 }
 
+/// Form a triangle with independent selections at (0, 1/√3), (1/√2, 0)
+/// and (1, 1/√5). Neither incident oblique chord at the middle vertex
+/// supplies a scalar line or a certified unit tangent.
 fn independent_oblique_chord_pair_corner_region(
     policy: &CurveContext,
     reversed: bool,
@@ -12528,6 +12715,9 @@ fn independent_oblique_chord_pair_corner_region(
     .unwrap()
 }
 
+/// Connect a vertical selected chord to a circular conic at (1/√2, 1/√2).
+/// Choose the major or minor arc by the middle weight sign, optionally
+/// elevate to degree five and preserve the shared corner under reversal.
 fn nonrepresented_chord_rational_arc_corner_region(
     policy: &CurveContext,
     reversed: bool,
@@ -12657,6 +12847,9 @@ fn nonrepresented_chord_rational_arc_corner_region(
     .unwrap()
 }
 
+/// Connect a unit semicircle centered at (1/√2, 0) to a chord with an
+/// independent point selected at t = 1/√3. Retain the chord's zero
+/// parallel endpoints without a scalar support or a known unit tangent.
 fn nonrepresented_chord_selected_circle_corner_region(
     policy: &CurveContext,
     reversed: bool,
@@ -14308,6 +14501,9 @@ fn retained_stationary_endpoint_composition_keeps_source_and_tangent_anchor() {
     }
 }
 
+/// Restrict the unit left parallel of y = x², −1 ≤ x ≤ 1, with exact
+/// endpoint evidence. Return the parallel and its selected fragment so
+/// cusp events can be checked against the supplied chart range.
 fn selected_cusp_parabola_range(
     range: CurveParameterRange2,
     policy: &CurveContext,
@@ -15737,6 +15933,8 @@ fn quadratic_fragment(start: Point2, control: Point2, end: Point2) -> BezierSpli
     }
 }
 
+/// Use the complete unit chart of a materialized rational quadratic
+/// with weights (1, 1/2, 1), retaining its nonuniform parameterization.
 fn rational_quadratic_fragment(
     start: Point2,
     control: Point2,
@@ -15753,6 +15951,8 @@ fn rational_quadratic_fragment(
     }
 }
 
+/// Trace the square `[0,2] × [0,2]` with four collinear rational
+/// quadratics. Construct the loop under strict predicates.
 fn single_rational_quadratic_loop_region() -> CurveRegion2 {
     let fragments = vec![
         rational_quadratic_fragment(p(0, 0), p(1, 0), p(2, 0)),
