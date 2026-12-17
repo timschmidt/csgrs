@@ -14,6 +14,26 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP extrusion generators (17 December 2026)
+
+Keep the [per-visit trims and selected cuts](rustdoc-audit.md#hyperbrep-extrusion-generators-17-december-2026).
+A face query stores one additional profile parameter per generator.
+It avoids recovering parameters from ambiguous anchors and clips
+both charts for each visit. A selected line restriction needs a
+certified planar image. Review repeated chart clipping and the cost
+of overlapping generators at phase close.
+
+On Linux x86-64 the development face chart test binary with identical
+tests occupied 80,555,808 bytes on `ada05ed8d` and 80,525,696 after
+the corrections. Two processes per revision ran the shifted anchors
+case, including fixture construction, validation, replay and both
+operand orders. Parent user time was 66–70 ms with 33,400–33,600 KiB
+peak resident. The new path took 86–88 ms with 33,664–33,824 KiB
+peak resident. The repeated anchor, NURBS and selected endpoint tests
+peaked at 33,592, 34,216 and 34,896 KiB respectively on the new path.
+These small development runs suggest a cost for the shifted case.
+They give no release performance, allocation or stack bound.
+
 ### HyperBREP revolution trims (17 December 2026)
 
 Keep the [axis and fold corrections](rustdoc-audit.md#hyperbrep-revolution-trims-17-december-2026).

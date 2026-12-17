@@ -54055,6 +54055,156 @@ Local evidence branch `rustdoc-revolution-trims-20261217` at
 `67dba94d2b0add534df1371f4d7ad56f23d4ccfa` retains `docs/evidence/2026-12-17-revolution-trims`
 (113 files, 6,409,613 bytes, digest `949b0013dc995ad89d07baff48aabe801e24e9c8b8b24efc786a9bf68c4ffde9`).
 
+## HyperBREP extrusion generators (17 December 2026)
+
+P6, P14, P15, P17–P20 and P35–P37. On `ada05ed8d` the plane
+`x = 0` met an extrusion in two coincident generators. The carrier
+kept both descriptions but the finite trim was `NotAvailable`.
+A separate cut of a single generator at a selected point of a cubic
+edge also gave `NotAvailable`. A control with two different anchors
+along one generator already clipped correctly.
+
+### Where the parameter was lost
+
+Reviewed the surface dispatch, parallel plane section, unbounded line
+variants and trace restrictions in `crates/hyperbrep/src/geometry.rs`.
+For a ruling direction D parallel to the plane, a profile visit u
+gives the whole line `P(u) + vD`. Two values of u can yield the same
+P. Distinct P can also differ by a multiple of D. Either way, the
+displacement interval and trim evidence belong to each visit. The
+geometry solver now supplies the visits in line order to the face
+query, after checking all anchors. Standalone carrier queries keep the
+existing public line type and request no auxiliary vector.
+
+Reviewed carrier dispatch, line and ray clipping, common intervals
+and the retained trace path in `crates/hyperbrep/src/boolean_kernel.rs`.
+The former line path inverted the anchor twice, merged intervals
+across visits and then required a unique parameter line. The new path
+spans the entire v extent of the extrusion face and clips each trace
+in both authored charts. Trimming a line segment normalizes its
+parameter to a unit chart when both endpoints have scalar views.
+The original displacement coefficient can be negative and need
+not be a Euclidean length. The cylinder path still uses the planar
+span and periodic chart lifts. The unchanged ray clip still needs
+represented cuts.
+
+Read `crates/hyperbrep/src/geometry/axial_lines.rs` including the
+cylinder proof, both operand orders, near-meridian cases and endpoint
+witnesses. A spatial line with a certified plane projection can be
+lifted from the exact projected segment when clipping introduces
+a selected parameter. The current line and projected segment share
+the same unit parameter by affinity. Project the current endpoints
+to account for prior subdivision or reversal. Preserve the chart
+identity and original selection through restriction. A missing
+projection certificate cannot authorize this change of representation.
+
+Reviewed the public query in `crates/hyperbrep/src/ownership/boolean.rs`
+and the plane section notes in `crates/hyperbrep/docs/SUPPORT_MATRIX.md`.
+Partial profile overlaps remain unsupported. The generator anchor and
+its profile parameter still need scalar views. An unavailable chart
+or a blocked clip prevents a complete fragment list. These cases do
+not qualify arbitrary self-intersecting solid boundaries.
+
+### Regression coverage
+
+Read the new public fixtures in `crates/hyperbrep/tests/face_charts.rs`.
+The cubic has `x = 3(4t − 1)(4t − 3)`, `y = x(2t − 1)` and
+`z = 3d(4t − 1)`. At t = 1/4 and 3/4 it reaches the same anchor
+for d = 0. For d = 1 the anchors differ by six along z. The wall
+displacement is `2v` for v in `[−1,4]` and the cutter admits heights
+`[1,11]`, giving `[1,8]` for both visits in the first case and `[1,8]`
+and `[4,11]` in the second. The NURBS fixture retains the two shared
+knot visits at 5 and 11, then 6 and 12 on reversal. The tests cover both
+operand orders and models validated from native JSON in the same
+process.
+
+For the curved cutter, the lower edge `(0, 2t³ − 1, 3t)` meets
+the z axis at the unit line parameter solving `16s³ − 1 = 0`.
+The fixture checks that selection independently, both materialized
+pcurves, spatial evaluation, reversal, solver work denial and retry.
+The new test in `crates/hyperbrep/src/geometry/selected_pcurves.rs`
+restricts a reversed subsegment on two different plane frames and
+removes the certificates in a negative control.
+
+### Bilinear section bounds
+
+Followed the plane graph, unit box and clipping paths in
+`crates/hyperbrep/src/geometry.rs`, including the failure classes
+in `crates/hyperbrep/src/error.rs`. Traced common-sign control weights,
+point bounds and solver work through
+`crates/hypercurve/src/rational_bezier_general.rs`,
+`crates/hypercurve/src/bbox.rs` and `crates/hypercurve/src/policy.rs`.
+A bound inside the square suffices to admit the graph. A protruding
+box alone cannot exclude it. If the box proof is inconclusive,
+independent clipping can still settle the question.
+
+On the parent a prior denied refinement made the box helper return
+`Ok(false)` for the constant graph u = 1/2. The enclosing work scope
+still reported exhaustion. The local result incorrectly
+signaled that clipping could proceed. No incorrect public success
+was observed. The helper now limits fallback to errors that allow
+another proof.
+The regression checks both the local error and outer cause for denied
+work and cancellation, then retries the same graph successfully.
+
+In `crates/hypercurve/src/curve_region_trim.rs`, the trim operation
+validates the inputs and splits active spans using boundary evidence.
+`represented_parameter_range` maps the local interval into the top
+level only if both scalar payloads are present. The bilinear consumer
+still returns `UnrepresentableParameter` without them and
+`UnsupportedIntersection` if it retains no interval. For this
+pole-free graph, the solved coordinate is N(t)/D(t) with affine N
+and D. Contacts with a solved-coordinate boundary b satisfy
+N(t) − bD(t) = 0. The free-coordinate edges give t = 0 or 1.
+Hence an isolated cut requires at most an affine solve in the input
+field. This does not by itself guarantee scalar payloads from the
+generic intersection path. No missing scalar was reproduced here.
+
+### Verification
+
+The initial filter reused a stale binary and ran no cases. Rebuilding
+the parent with the new cases reproduced both missing trims. Retaining
+the visit alone exposed `UnsupportedSelectedEvaluation` for the cubic
+cutter. With the planar lift, the library (439 tests), analytic geometry
+(7), axial cuts (4), coplanar (13), extrusion contacts (8), face charts
+(9), plane contacts (14), seam cuts (6), selected planar images (9)
+and selected surface patches (7) passed with all features.
+
+Removed a redundant conversion identified by Clippy and marked the
+test intervals as code after the test Rustdoc build diagnosed a link.
+After the box correction, workspace formatting and HyperBREP Clippy
+with all features, library and tests and warnings denied passed.
+Reran the all-feature library (440), axial cuts (4), face charts (9),
+plane contacts (14) and plane tensor sections (27). All passed, as
+did six doctests, 23 library and four face chart cases without defaults
+and HyperBREP IO axial cuts and region extrusion (four each).
+See the [development costs](feature-tradeoffs.md#hyperbrep-extrusion-generators-17-december-2026).
+Full CI was waived for this session.
+
+Built private Rustdoc with warnings denied, checked public root
+pages and inspected nine rendered pages in each configuration. The ordinary
+inventories and rendered derived methods passed. Including hidden
+items exposed the same undocumented compiler-generated
+`Eq::assert_fields_are_eq` methods.
+
+| HyperBREP configuration | Named items | Rendered derived methods | Local fields | Hidden gaps |
+| --- | ---: | ---: | ---: | ---: |
+| All features | 5,976 | 804 | 1,634 | 37 |
+| No defaults | 5,829 | 781 | 1,605 | 35 |
+
+The first source check looked for the test-only selected pcurve
+module in ordinary library output. Rechecked it under `cfg(test)`.
+All five module and helper items had docs. With tests enabled, the
+hidden library inventory had 6,170 items and only derived methods
+lacked direct JSON text. The face chart module and both helpers
+had docs. Separately, compiler expansion matched 440 documented
+library tests and nine documented face chart tests to their test
+lists. Line review beyond the paths above remains open.
+
+Local evidence branch `rustdoc-extrusion-generators-20261217` at
+`828ca793b8aab34c196dc1bc689e242b21994d26` retains `docs/evidence/2026-12-17-extrusion-generators`
+(102 files, 3,958,646 bytes, digest `425362f71db4bfb7446f8bbcaabc1252202f74d7923bd03f828bf11fa9f8efa3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54064,13 +54214,11 @@ Review incidence proofs for nearest represented parameters.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases. Investigate the generic volume error
 for multiple covers and mixed spherical cap walls in distinct frames.
-Review distinct chart lifts on coincident extrusion generators, including
-repeated profile visits to the same point and visits separated along
-the extrusion direction. Check repeated folds and holes in planar
+Check repeated folds and holes in planar
 revolution charts beyond the rectangular regression cases.
-Trace non-scalar clipping cuts and the
-fallback when `rational_curve_bounds_inside_unit_square` cannot obtain
-a certified box. Check whether any resource failure is lost there.
+Check whether generic clipping of a pole-free bilinear section always
+retains scalar cuts for its affine edge equations, including nonrational
+inputs and whole-edge overlaps.
 The `TransformMetric::arc_frame` scale fallback remains open. Thirty
 small positive squared norms with radical cancellations through
 `2⁻⁴⁰⁹⁶` all admitted the strict sign and square root on `38bd50995`.

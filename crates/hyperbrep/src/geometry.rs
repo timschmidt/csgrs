@@ -2565,9 +2565,12 @@ pub enum SurfaceSurfaceIntersection {
         /// An anchor and direction spanning the common line for all real parameters.
         Box<SurfaceIntersectionLine>,
     ),
-    /// The surfaces meet in multiple unbounded exact lines.
+    /// Multiple unbounded line descriptions. For a plane parallel to
+    /// extrusion rulings there is one entry per isolated profile visit.
+    /// Distinct visits can generate the same spatial line, even with the
+    /// same anchor.
     Lines(
-        /// Independent line descriptions, each with its own spatial anchor and direction.
+        /// Each line has a spatial anchor and direction.
         Vec<SurfaceIntersectionLine>,
     ),
     /// The surfaces meet in one exact lower-bounded ray.
@@ -3278,10 +3281,17 @@ impl SurfaceIntersectionCurve {
 
     /// Restricts a planar or tensor image, including supported affine images,
     /// in its original chart. Selected endpoints keep their defining relations.
+    /// When at least one endpoint lacks a stored scalar, a native line
+    /// with a certified plane projection can retain the cut as a planar
+    /// image of its current unit chart. For two represented bounds on
+    /// a native line use [subcurve](Self::subcurve).
     /// Only unchanged ends retain boundary hits. Out-of-domain bounds,
     /// undecided comparisons and unsupported spatial families return errors.
     pub fn restrict_source(&self, range: ParameterRange) -> GeometryResult<Self> {
         crate::context::strict(|| {
+            if self.curve.kind() == Curve3Kind::Line && range.try_real_endpoints().is_none() {
+                return self.line_in_certified_plane()?.restrict_source(range);
+            }
             let curve = self.curve.restrict_source(range.clone())?;
             let start = range.start().compare(self.curve.domain().start())? == Ordering::Equal;
             let end = range.end().compare(self.curve.domain().end())? == Ordering::Equal;
@@ -5432,6 +5442,12 @@ impl Surface {
 
     /// Intersects this surface with another supported surface.
     ///
+    /// A plane parallel to an extrusion direction lifts each isolated
+    /// profile contact to an unbounded line with the supplied direction.
+    /// The anchor must have represented coordinates. Repeated visits
+    /// remain separate even when they describe one line. An interval
+    /// of profile contacts is outside this line solver.
+    ///
     /// A plane perpendicular to a revolution axis can meet the axis
     /// and one or more latitude circles in the same cut. The axis point
     /// can keep a selected profile root. Each circle needs a represented
@@ -5479,6 +5495,20 @@ impl Surface {
     /// solver work context participates where instrumented, but these limits
     /// do not bound all coefficient growth, heap use, elapsed time or cancellation.
     pub fn intersect_surface(&self, other: &Self) -> GeometryResult<SurfaceSurfaceIntersection> {
+        self.intersect_surface_recording(other, None)
+    }
+
+    /// Solve the carrier pair under strict predicates. For finite face
+    /// clipping, record the exact profile visit of each plane–extrusion
+    /// generator in line order. The public line carrier exposes only
+    /// spatial data. Its anchor need not identify a unique visit.
+    /// Supply an empty vector. Only a successful generator section
+    /// populates it. Other pairs follow the public dispatch unchanged.
+    pub(crate) fn intersect_surface_recording(
+        &self,
+        other: &Self,
+        extrusion_visits: Option<&mut Vec<Parameter>>,
+    ) -> GeometryResult<SurfaceSurfaceIntersection> {
         crate::context::strict(|| match (&self.data.geometry, &other.data.geometry) {
             (SurfaceGeometry::Plane(first), SurfaceGeometry::Plane(second)) => {
                 intersect_planes(first, second)
@@ -5508,10 +5538,11 @@ impl Surface {
                 intersect_plane_torus(plane, torus).map(swapped_curve_intersection)
             }
             (SurfaceGeometry::Plane(plane), SurfaceGeometry::Extrusion(surface)) => {
-                intersect_plane_extrusion(plane, surface)
+                intersect_plane_extrusion(plane, surface, extrusion_visits)
             }
             (SurfaceGeometry::Extrusion(surface), SurfaceGeometry::Plane(plane)) => {
-                intersect_plane_extrusion(plane, surface).map(swapped_curve_intersection)
+                intersect_plane_extrusion(plane, surface, extrusion_visits)
+                    .map(swapped_curve_intersection)
             }
             (SurfaceGeometry::Plane(plane), SurfaceGeometry::Revolution(surface)) => {
                 intersect_plane_revolution(plane, surface)
@@ -7823,14 +7854,17 @@ fn insert_sorted_real_unique(values: &mut Vec<Real>, value: Real) -> GeometryRes
 }
 
 /// Try to certify containment of a rational Bézier from its entire bounding box.
-/// A missing box or protruding bound sends the graph to clipping. Undecided
-/// coordinate comparisons on an available box propagate.
+/// A different representation, an inconclusive box proof or a protruding
+/// bound sends the graph to clipping. Propagate invalid input, resource
+/// failures and undecided comparisons on an available box.
 fn rational_curve_bounds_inside_unit_square(curve: &Curve2) -> GeometryResult<bool> {
     let Some(CurveGeometry2::RationalBezier(curve)) = curve.geometry() else {
         return Ok(false);
     };
-    let Ok(bounds) = curve.certified_bounds() else {
-        return Ok(false);
+    let bounds = match curve.certified_bounds().map_err(GeometryError::from) {
+        Ok(bounds) => bounds,
+        Err(error) if error.allows_alternative_proof() => return Ok(false),
+        Err(error) => return Err(error),
     };
     for point in [bounds.min(), bounds.max()] {
         for coordinate in [point.x(), point.y()] {
@@ -7988,6 +8022,7 @@ fn bernstein_product(first: &[Real], second: &[Real]) -> GeometryResult<Vec<Real
 fn intersect_plane_extrusion(
     plane: &PlaneSurface,
     surface: &ExtrusionSurface,
+    visits: Option<&mut Vec<Parameter>>,
 ) -> GeometryResult<SurfaceSurfaceIntersection> {
     let normal = plane.u.cross(&plane.v);
     let denominator = normal.dot(&surface.direction);
@@ -8006,19 +8041,20 @@ fn intersect_plane_extrusion(
                 Err(GeometryError::UnsupportedIntersection)
             }
             CurveSurfaceIntersection::Points(points) => {
-                let mut lines = points
-                    .into_iter()
-                    .map(|point| {
-                        Ok(SurfaceIntersectionLine {
-                            point: point
-                                .point
-                                .try_coordinates()
-                                .cloned()
-                                .ok_or(GeometryError::UnrepresentablePoint)?,
-                            direction: surface.direction.clone(),
-                        })
-                    })
-                    .collect::<GeometryResult<Vec<_>>>()?;
+                let mut lines = Vec::with_capacity(points.len());
+                for hit in &points {
+                    lines.push(SurfaceIntersectionLine {
+                        point: hit
+                            .point
+                            .try_coordinates()
+                            .cloned()
+                            .ok_or(GeometryError::UnrepresentablePoint)?,
+                        direction: surface.direction.clone(),
+                    });
+                }
+                if let Some(parameters) = visits {
+                    parameters.extend(points.into_iter().map(|hit| hit.parameter));
+                }
                 if lines.len() == 1 {
                     Ok(SurfaceSurfaceIntersection::Line(Box::new(
                         lines.pop().expect("one retained extrusion line"),
@@ -15949,6 +15985,44 @@ mod tests {
                 .unwrap(),
             json
         );
+    }
+
+    /// The complete bilinear graph u = 1/2 lies inside the unit square.
+    /// A denied bound must stop the query before any clipping fallback.
+    #[test]
+    fn bilinear_box_preserves_denied_work() {
+        use hypersolve::work_budget::{
+            CancellationToken, WorkKind, consume, with_cancellable_budget,
+        };
+        let graph = bilinear_plane_parameter_graph(
+            &[[(-1).into(), 1.into()], [(-1).into(), 1.into()]],
+            TensorAxis::V,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(rational_curve_bounds_inside_unit_square(&graph).unwrap());
+        let mut observed = None;
+        let denied = crate::OperationContext::strict(crate::WorkBudget::ZERO).evaluate(|| {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            observed = Some(rational_curve_bounds_inside_unit_square(&graph));
+        });
+        assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+        let error = observed.unwrap().unwrap_err();
+        assert!(error.is_resource_failure());
+        assert!(
+            matches!(error, GeometryError::PlanarCurve(hypercurve::ExactCurveError::Blocked(cause)) if cause.reason()==hypercurve::UncertaintyReason::BudgetExhausted)
+        );
+
+        let token = CancellationToken::new();
+        let mut stopped = None;
+        let cancelled = with_cancellable_budget(crate::WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            stopped = Some(rational_curve_bounds_inside_unit_square(&graph));
+        });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        assert!(stopped.unwrap().unwrap_err().is_resource_failure());
+
+        assert!(rational_curve_bounds_inside_unit_square(&graph).unwrap());
     }
 
     /// Certify a quartic image by nine exact evaluations and test clipping, translation and forged graph rejection.

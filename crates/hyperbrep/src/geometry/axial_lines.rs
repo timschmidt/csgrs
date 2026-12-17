@@ -1,8 +1,78 @@
-//! Complete affine correspondence for axial plane/cylinder intersection lines.
+//! Affine charts for generators cut from cylinders and extrusions by planes.
 
 use super::*;
 
 impl SurfaceIntersectionCurve {
+    /// Span the entire displacement range of the extrusion face.
+    /// The section solver supplies an anchor at profile(u) and the
+    /// authored extrusion direction. Thus the spatial line parameter
+    /// is the signed coefficient v even for a nonunit direction. The
+    /// unit segment maps to (u, lo + t(hi − lo)) on the extrusion.
+    /// Require a plane and propagate degenerate segment errors.
+    pub(crate) fn on_plane_extrusion_line(
+        plane: &Surface,
+        plane_first: bool,
+        line: &SurfaceIntersectionLine,
+        u: &Real,
+        lo: &Real,
+        hi: &Real,
+    ) -> GeometryResult<Self> {
+        let SurfaceGeometry::Plane(plane) = &plane.data.geometry else {
+            return Err(GeometryError::UnsupportedIntersection);
+        };
+        let at = |v: &Real| line.point.clone() + line.direction.clone() * v;
+        let curve = Curve3::line(at(lo), at(hi))?;
+        let wall = SurfaceIntersectionPcurve::tensor_iso(
+            curve.domain().clone(),
+            u.clone(),
+            TensorAxis::U,
+            hi - lo,
+            lo.clone(),
+        );
+        let planar = SurfaceIntersectionPcurve::plane_projection(curve.clone(), plane);
+        Ok(if plane_first {
+            Self::new(curve, planar, wall)
+        } else {
+            Self::new(curve, wall, planar)
+        })
+    }
+
+    /// A native line uses the unit chart, so projecting its endpoints
+    /// into a certified incident plane and lifting that segment preserves
+    /// the entire parameter map. Keep this planar source for selected
+    /// restrictions. Project the current segment even if the original
+    /// projection refers to a longer or oppositely directed source.
+    /// Decline a missing certificate and propagate projection failures.
+    pub(super) fn line_in_certified_plane(&self) -> GeometryResult<Self> {
+        let mut trace = self.clone();
+        let mut lifted = None;
+        for (certified, chart) in self
+            .image_certificates
+            .into_iter()
+            .zip([&mut trace.first_pcurve, &mut trace.second_pcurve])
+        {
+            if !certified {
+                continue;
+            }
+            let SurfaceIntersectionPcurveMapping::PlaneProjection { origin, u, v, .. } =
+                &chart.mapping
+            else {
+                continue;
+            };
+            let projected = project_curve_to_plane_frame(&self.curve, origin, u, v)?
+                .ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
+            if lifted.is_none() {
+                lifted = Some(
+                    Curve3::planar_image(projected.clone(), origin.clone(), u.clone(), v.clone())?
+                        .retaining_parameterization_of(&self.curve),
+                );
+            }
+            *chart = SurfaceIntersectionPcurve::retained_curve(projected)?;
+        }
+        trace.curve = lifted.ok_or(GeometryError::UnsupportedSelectedEvaluation)?;
+        Ok(trace)
+    }
+
     /// Retains a native line segment on a plane and a circular cylinder.
     ///
     /// The plane incidence, axial direction and constant radial distance prove

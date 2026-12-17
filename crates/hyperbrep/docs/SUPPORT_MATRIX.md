@@ -853,7 +853,15 @@ do not extend those surface-result carriers. Paired finite curves retain
 their exact model-space `Curve3` plus an evaluable pcurve on each operand. The intersection
 graph clips line and rational-Bézier extrusion sections and generator lines in
 both trimmed parameter regions, retains Hypercurve's top-level source ranges,
-and materializes the matching exact spatial subcurves. NURBS extrusion
+and materializes the matching exact spatial subcurves. Parallel cuts
+keep a separate displacement chart for every isolated profile visit.
+Two visits can have identical spatial anchors or overlap along one
+ruling. Clipping needs a represented profile parameter and an available
+face region. A selected cut of a native line with a certified plane
+projection can retain the current unit chart as a planar image. The
+[generator tests](../../../docs/research/rustdoc-audit.md#hyperbrep-extrusion-generators-17-december-2026)
+check repeated visits, nonunit displacement, spline knots and selected
+cutter endpoints. NURBS extrusion
 sections are decomposed at their exact knot spans into rational-Bézier pcurve
 graphs; each local trim range maps affinely back to the authoritative NURBS
 parameter interval. `boolean::intersect_faces` exposes this carrier-and-trim

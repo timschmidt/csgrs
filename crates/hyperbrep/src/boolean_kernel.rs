@@ -45,11 +45,11 @@ use crate::topology::{
     CertifiedSphereProfile, CertifiedTorusProfile, CertifiedZPrismProfile,
 };
 use crate::{
-    Aabb, ArenaFacePartition, ArenaModel, ArenaModelBuilder, Curve3, Curve3Kind,
-    CurveParameterLocation, FaceId, GeometryError, Matrix4, Point3, QueryError, Real, ShellId,
-    SolidId, SolidPointLocation, Surface, SurfaceBounds, SurfaceIntersectionCurve,
-    SurfaceIntersectionLine, SurfaceIntersectionOperand, SurfaceIntersectionRay,
-    SurfaceSurfaceIntersection, TopologyEditError,
+    Aabb, ArenaFacePartition, ArenaModel, ArenaModelBuilder, Curve3, Curve3Kind, FaceId,
+    GeometryError, Matrix4, Point3, QueryError, Real, ShellId, SolidId, SolidPointLocation,
+    Surface, SurfaceBounds, SurfaceIntersectionCurve, SurfaceIntersectionLine,
+    SurfaceIntersectionOperand, SurfaceIntersectionRay, SurfaceSurfaceIntersection,
+    TopologyEditError,
 };
 
 /// A regularized Boolean result in the currently supported solid matrix.
@@ -181,7 +181,9 @@ pub enum FacePairTrim {
     /// Spatial fragments with operand-specific chart evidence. A full
     /// non-axial circle on a boundaryless sphere clipped by a plane face
     /// can have only the planar pcurve. Materializing an unavailable chart
-    /// returns [`GeometryError::UnsupportedIntersection`].
+    /// returns [`GeometryError::UnsupportedIntersection`]. Distinct
+    /// extrusion visits can contribute coincident spatial segments with
+    /// different profile coordinates. Preserve each chart when splitting.
     SurfaceCurveFragments(
         /// Clipped traces with their spatial and face parameter correspondences.
         Vec<SurfaceIntersectionCurve>,
@@ -3591,7 +3593,10 @@ fn intersect_face_carriers(
 ) -> Result<Option<ArenaFacePairIntersection>, BooleanError> {
     let first_surface = face_surface(first_model, first_face);
     let second_surface = face_surface(second_model, second_face);
-    let carrier_intersection = match first_surface.intersect_surface(second_surface) {
+    let mut extrusion_visits = Vec::new();
+    let carrier_intersection = match first_surface
+        .intersect_surface_recording(second_surface, Some(&mut extrusion_visits))
+    {
         // Pieces sectioned through an internal atlas carry no face pcurves,
         // so face trimming cannot consume them; such pairs keep the existing
         // unsupported-carrier handling below.
@@ -3609,6 +3614,7 @@ fn intersect_face_carriers(
                 second_model,
                 second_face,
                 &intersection,
+                &extrusion_visits,
             )?;
             Ok(Some(ArenaFacePairIntersection {
                 first_face,
@@ -3681,13 +3687,16 @@ fn plane_separates_finite_face(
 /// points, curves and contained regions by dimension. For two planes try native line
 /// segments first, then paired affine charts for unsupported contours or
 /// unrepresentable parameters. Preserve unsupported trims, unresolved classifications
-/// and geometry errors separately.
+/// and geometry errors separately. For a plane parallel to extrusion
+/// rulings, the solver supplies one profile parameter per generator in
+/// carrier order. The anchor alone can have multiple preimages.
 fn trim_face_pair_intersection(
     first_model: &ArenaModel,
     first_face: FaceId,
     second_model: &ArenaModel,
     second_face: FaceId,
     intersection: &SurfaceSurfaceIntersection,
+    extrusion_visits: &[crate::Parameter],
 ) -> Result<FacePairTrim, GeometryError> {
     if face_is_boundaryless(first_model, first_face)
         && face_is_boundaryless(second_model, second_face)
@@ -3921,6 +3930,7 @@ fn trim_face_pair_intersection(
             second_model,
             second_face,
             lines,
+            extrusion_visits,
         );
     }
     let SurfaceSurfaceIntersection::Line(line) = intersection else {
@@ -3937,6 +3947,7 @@ fn trim_face_pair_intersection(
             second_model,
             second_face,
             std::slice::from_ref(line.as_ref()),
+            extrusion_visits,
         );
     }
     let (span_start, span_end) = match spanning_segment_on_planar_face(
@@ -5492,34 +5503,60 @@ fn retained_ray_pcurve(
     )?))
 }
 
-/// Bound a plane–cylinder generator with the planar trim and clip its two charts
-/// through the periodic trace path. Other lines use common positive intervals and
-/// need one usable parameter line on each surface. Distinguish absent charts and
-/// unresolved trims from no positive overlap.
+/// Bound each generator using a finite face and clip its two charts
+/// through the retained trace path. An extrusion supplies one visit
+/// per line, even if multiple lines have identical anchors. A cylinder
+/// supplies a periodic chart. Unsupported pairs have no available trim.
 fn trim_supported_surface_lines(
     first_model: &ArenaModel,
     first_face: FaceId,
     second_model: &ArenaModel,
     second_face: FaceId,
     lines: &[SurfaceIntersectionLine],
+    extrusion_visits: &[crate::Parameter],
 ) -> Result<FacePairTrim, GeometryError> {
-    let first_surface = face_surface(first_model, first_face);
-    let second_surface = face_surface(second_model, second_face);
-    let planar_bound = match (first_surface.kind(), second_surface.kind()) {
-        (crate::SurfaceKind::Plane, crate::SurfaceKind::Cylinder) => {
-            Some((first_model, first_face))
+    use crate::SurfaceKind::{Cylinder, Extrusion, Plane};
+    let first = face_surface(first_model, first_face);
+    let second = face_surface(second_model, second_face);
+    let (plane_model, plane_face, wall_model, wall_face, plane_first) =
+        match (first.kind(), second.kind()) {
+            (Plane, Cylinder | Extrusion) => {
+                (first_model, first_face, second_model, second_face, true)
+            }
+            (Cylinder | Extrusion, Plane) => {
+                (second_model, second_face, first_model, first_face, false)
+            }
+            _ => return Ok(FacePairTrim::NotAvailable),
+        };
+    let plane = face_surface(plane_model, plane_face);
+    let wall = face_surface(wall_model, wall_face);
+    let bounds = if wall.kind() == Extrusion {
+        if lines.len() != extrusion_visits.len() || face_is_boundaryless(wall_model, wall_face) {
+            return Ok(FacePairTrim::NotAvailable);
         }
-        (crate::SurfaceKind::Cylinder, crate::SurfaceKind::Plane) => {
-            Some((second_model, second_face))
+        let region = planar_face_region(wall_model, wall_face)?;
+        match crate::error::classified_present(region.bounds())? {
+            Classification::Decided(bounds) => Some(bounds),
+            Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
         }
-        _ => None,
+    } else {
+        None
     };
-    if let Some((plane_model, plane_face)) = planar_bound {
-        let mut fragments = Vec::new();
-        for line in lines {
-            // Every contact lies in this finite planar-face span. Retain both
-            // exact charts before clipping so periodic lifts and boundary
-            // endpoint witnesses use the same path as other surface curves.
+    let mut fragments = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let trace = if let Some(bounds) = &bounds {
+            let u = extrusion_visits[index]
+                .try_real()
+                .ok_or(GeometryError::UnrepresentableParameter)?;
+            SurfaceIntersectionCurve::on_plane_extrusion_line(
+                plane,
+                plane_first,
+                line,
+                u,
+                bounds.min_y(),
+                bounds.max_y(),
+            )?
+        } else {
             let (start, end) = match spanning_segment_on_planar_face(
                 plane_model,
                 plane_face,
@@ -5532,64 +5569,24 @@ fn trim_supported_surface_lines(
             };
             let Some(trace) = SurfaceIntersectionCurve::on_plane_cylinder_line(
                 Curve3::line(start, end)?,
-                first_surface,
-                second_surface,
+                first,
+                second,
             )?
             else {
                 return Ok(FacePairTrim::NotAvailable);
             };
-            match trim_retained_surface_curve(
-                first_model,
-                first_face,
-                second_model,
-                second_face,
-                &trace,
-            )? {
-                FacePairTrim::SurfaceCurveFragments(parts) => fragments.extend(parts),
-                FacePairTrim::NoContact | FacePairTrim::NoCurveInterior => {}
-                other => return Ok(other),
-            }
-        }
-        return Ok(if fragments.is_empty() {
-            FacePairTrim::NoCurveInterior
-        } else {
-            FacePairTrim::SurfaceCurveFragments(fragments)
-        });
-    }
-    let mut fragments = Vec::new();
-    for line in lines {
-        let first = match line_face_trim_intervals(first_model, first_face, line)? {
-            Classification::Decided(trim) => trim,
-            Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
+            trace
         };
-        let second = match line_face_trim_intervals(second_model, second_face, line)? {
-            Classification::Decided(trim) => trim,
-            Classification::Uncertain(reason) => return Ok(FacePairTrim::Unresolved(reason)),
-        };
-        let intervals = match common_line_trim_intervals(&first, &second)? {
-            Some(intervals) => intervals,
-            None => return Ok(FacePairTrim::NotAvailable),
-        };
-        for (start, end) in intervals {
-            if exact_order(&start, &end)? != Ordering::Less {
-                continue;
-            }
-            let Some(first_pcurve) = retained_line_pcurve(first_surface, line, &start, &end)?
-            else {
-                return Ok(FacePairTrim::NotAvailable);
-            };
-            let Some(second_pcurve) = retained_line_pcurve(second_surface, line, &start, &end)?
-            else {
-                return Ok(FacePairTrim::NotAvailable);
-            };
-            fragments.push(SurfaceIntersectionCurve::from_certified_exact_pcurves(
-                Curve3::line(
-                    line.point.clone() + line.direction.clone() * &start,
-                    line.point.clone() + line.direction.clone() * &end,
-                )?,
-                first_pcurve,
-                second_pcurve,
-            )?);
+        match trim_retained_surface_curve(
+            first_model,
+            first_face,
+            second_model,
+            second_face,
+            &trace,
+        )? {
+            FacePairTrim::SurfaceCurveFragments(parts) => fragments.extend(parts),
+            FacePairTrim::NoContact | FacePairTrim::NoCurveInterior => {}
+            other => return Ok(other),
         }
     }
     Ok(if fragments.is_empty() {
@@ -5597,27 +5594,6 @@ fn trim_supported_surface_lines(
     } else {
         FacePairTrim::SurfaceCurveFragments(fragments)
     })
-}
-
-/// Create a directed segment in the surface chart for a spatial parameter interval.
-/// Return `None` if the chart does not supply exactly one parameter line. Propagate
-/// degenerate endpoints and mapping failures.
-fn retained_line_pcurve(
-    surface: &Surface,
-    line: &SurfaceIntersectionLine,
-    start: &Real,
-    end: &Real,
-) -> Result<Option<Curve2>, GeometryError> {
-    let Some(parameter_lines) = surface_parameter_lines(surface, line)? else {
-        return Ok(None);
-    };
-    let [parameter_line] = parameter_lines.as_slice() else {
-        return Ok(None);
-    };
-    Ok(Some(Curve2::from(LineSeg2::try_new(
-        point_on_parameter_line(&parameter_line.0, &parameter_line.1, start),
-        point_on_parameter_line(&parameter_line.0, &parameter_line.1, end),
-    )?)))
 }
 
 /// Intersect finite parameter intervals pairwise, retaining positive lengths and
@@ -5654,23 +5630,6 @@ fn common_line_trim_intervals(
         }
     };
     Ok(Some(intervals))
-}
-
-/// Allow an unrestricted line on a boundaryless face. Otherwise derive the parameter
-/// lines and clip them, distinguishing an unsupported chart from an uncertain trim.
-fn line_face_trim_intervals(
-    model: &ArenaModel,
-    face: FaceId,
-    line: &SurfaceIntersectionLine,
-) -> Result<Classification<SupportedLineFaceTrim>, GeometryError> {
-    if face_is_boundaryless(model, face) {
-        return Ok(Classification::Decided(SupportedLineFaceTrim::Unbounded));
-    }
-    let surface = face_surface(model, face);
-    let Some(parameter_lines) = surface_parameter_lines(surface, line)? else {
-        return Ok(Classification::Decided(SupportedLineFaceTrim::Unsupported));
-    };
-    parameter_lines_face_trim_intervals(model, face, parameter_lines)
 }
 
 /// Clip the supporting parameter line of one ray on one operand. The caller imposes
@@ -5750,58 +5709,6 @@ fn parameter_lines_face_trim_intervals(
     Ok(Classification::Decided(SupportedLineFaceTrim::Intervals(
         intervals,
     )))
-}
-
-/// Project a known incident line into a plane chart, or verify the direction of an
-/// extrusion generator and invert its base point on the profile. The latter requires
-/// represented profile parameters and a line origin on the profile. Missing discrete
-/// preimages decline the mapping. Mixed inverse loci and failed decisions are errors.
-fn surface_parameter_lines(
-    surface: &Surface,
-    line: &SurfaceIntersectionLine,
-) -> Result<Option<Vec<(hypercurve::Point2, hypercurve::Point2)>>, GeometryError> {
-    if surface.kind() == crate::SurfaceKind::Plane {
-        let origin = project_to_plane(surface, &line.point)?;
-        let end = project_to_plane(surface, &(line.point.clone() + line.direction.clone()))?;
-        return Ok(Some(vec![(
-            origin.clone(),
-            hypercurve::Point2::new(end.x() - origin.x(), end.y() - origin.y()),
-        )]));
-    }
-    let Some((profile, extrusion_direction)) = surface.extrusion_profile_and_direction() else {
-        return Ok(None);
-    };
-    let direction_squared = extrusion_direction.norm_squared();
-    let factor = (line.direction.dot(extrusion_direction) / &direction_squared)
-        .map_err(GeometryError::Numeric)?;
-    let replay = extrusion_direction.clone() * &factor;
-    for (actual, expected) in line.direction.0.iter().zip(replay.0.iter()) {
-        if exact_order(actual, expected)? != Ordering::Equal {
-            return Ok(None);
-        }
-    }
-    let parameters = match profile.parameters_of(&line.point)? {
-        CurveParameterLocation::None | CurveParameterLocation::EntireDomain => return Ok(None),
-        CurveParameterLocation::Components(_) => {
-            return Err(GeometryError::UnsupportedIntersection);
-        }
-        CurveParameterLocation::Parameters(parameters) => parameters,
-    };
-    Ok(Some(
-        parameters
-            .into_iter()
-            .map(|parameter| {
-                let parameter = parameter
-                    .try_real()
-                    .cloned()
-                    .ok_or(GeometryError::UnrepresentableParameter)?;
-                Ok((
-                    hypercurve::Point2::new(parameter, Real::zero()),
-                    hypercurve::Point2::new(Real::zero(), factor.clone()),
-                ))
-            })
-            .collect::<Result<_, GeometryError>>()?,
-    ))
 }
 
 /// Enclose every possible box contact by the extreme parameters of the box sides

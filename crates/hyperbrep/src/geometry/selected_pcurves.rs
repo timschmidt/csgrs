@@ -525,3 +525,51 @@ fn face_classification_consumes_retained_pcurve_images() {
         );
     }
 }
+
+/// A line from x = 0 to 8 becomes x = 6 − 4t after subdivision and
+/// reversal. A selected upper cut must follow this new unit chart in
+/// both plane frames. A projection without a proof cannot supply a lift.
+#[test]
+fn selected_line_restriction_uses_the_current_certified_plane_charts() {
+    let first = Surface::plane(Point3::origin(), Vector3::x(), Vector3::y()).unwrap();
+    let second = Surface::plane(
+        Point3::new(1.into(), 2.into(), 0.into()),
+        Vector3::y() * Real::from(2),
+        -Vector3::x(),
+    )
+    .unwrap();
+    let line = Curve3::line(Point3::origin(), Point3::new(8.into(), 0.into(), 0.into())).unwrap();
+    let trace = SurfaceIntersectionCurve::on_coincident_planes(line, &first, &second)
+        .unwrap()
+        .subcurve(&q(1, 4), &q(3, 4))
+        .unwrap()
+        .reversed()
+        .unwrap();
+    let root = Parameter::from(selected());
+    let range = ParameterRange::new(Real::zero().into(), root.clone()).unwrap();
+    let cut = trace.restrict_source(range.clone()).unwrap();
+    assert!(cut.curve().shares_parameterization(trace.curve()));
+    let endpoint = cut.curve().point_at(&root).unwrap();
+    assert!(
+        endpoint
+            .coincides_with(&trace.curve().point_at(&root).unwrap())
+            .unwrap()
+    );
+    for (surface, chart) in [(&first, cut.first_pcurve()), (&second, cut.second_pcurve())] {
+        assert!(chart.materialize().is_ok());
+        let uv = chart.point_at(&root).unwrap();
+        assert!(
+            surface
+                .point_at(&uv)
+                .unwrap()
+                .coincides_with(&endpoint)
+                .unwrap()
+        );
+    }
+    let mut unproved = trace;
+    unproved.image_certificates = [false, false];
+    assert!(matches!(
+        unproved.restrict_source(range),
+        Err(GeometryError::UnsupportedSelectedEvaluation)
+    ));
+}

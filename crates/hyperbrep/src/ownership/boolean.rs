@@ -182,6 +182,14 @@ impl<'a> FacePairIntersectionRef<'a> {
 /// support. Inspect [`FacePairIntersectionRef::relation`] and
 /// [`FacePairIntersectionRef::trim`] before using it as contact evidence.
 ///
+/// A plane parallel to an extrusion direction can cut several
+/// generators on the same spatial line. Each isolated profile visit
+/// keeps its own displacement chart through clipping. Overlapping
+/// fragments can therefore describe different parts of the profile.
+/// Generator anchors and profile parameters require scalar views.
+/// A selected endpoint introduced by clipping can retain the line
+/// as a planar image with both operand charts.
+///
 /// For isolated carrier points, spherical caps and bands include their
 /// rim latitudes. At a sphere pole or cone tip, any retained longitude
 /// suffices. The same rule applies where a plane normal to a revolution
