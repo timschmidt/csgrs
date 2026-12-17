@@ -55321,6 +55321,49 @@ Local evidence branch `rustdoc-protected-chords-20261217` at
 `4fc64c20d342642b9a1b025eee09bdf38f862f1f` retains `docs/evidence/2026-12-17-protected-chords`
 (49 files, 1,024,560 bytes, digest `b98ac5ff59bc15c38f4f6587f4fafbfe6675a291a99b0f2bc16748096a4e2df2`).
 
+## Hypermesh predicate decisions (17 December 2026)
+
+Reviewed `crates/hypermesh/src/predicate.rs` against
+`e157f40a83367aadfb95eb5a47aa66b376733c8d` including the tests and the plane
+filter cache. Traced storage identity, rational query construction and
+filter fallback into Hyperreal, with consumers in
+`crates/hypermesh/src/context.rs`, `crates/hypermesh/src/polygon.rs`,
+`crates/hypermesh/src/point_interner.rs` and
+`crates/hypermesh/src/intersection.rs`. Documented retained coefficient
+ownership, negative cache entries, the 8,192-entry limit, matching immutable
+query requirement and the sign of the supplied homogeneous representative.
+
+Three new P6, P8 and P9 tests passed on the parent implementation.
+Coordinate equality returns `PredicateUndecided` when no mismatch settles
+an unresolved comparison. The old prose named `UnknownClassification`.
+A later mismatch can disprove equality, and an approximation already
+consumed stays in the receipt. A strict plane probe can decline before
+the required policy decision. The public raw homogeneous form evaluates
+zero weight including the null tuple independently of point validity.
+The public HTML check verified those plane contracts and the scalar
+ordering diagnostic. No production behavior changed.
+
+Default and all-feature hidden library inventories each close 36
+declarations and one implementation member. Remaining counts are 340
+declarations and 79 named imports elsewhere. All 316 visible derived
+methods on 126 pages have rendered prose. The 339 hidden-inventory
+derived member gaps include 23 hidden equality assertions. Expanded
+registrations cover 175/270 and 178/273 library tests with no gaps in
+this module, and all 15 and 16 predicate policy tests respectively.
+
+The complete default and all-feature Hypermesh test commands passed
+422 and 428 tests respectively. Each skipped nine existing manual
+stress or external-fixture checks. The corpus migration check verified
+41 names in five harnesses.
+Public and private Rustdoc, Clippy across all targets, the no-default
+check, formatting, 115 integration hashes, 14 scope tests, five
+registration checks and staged replay passed. Full workflow checks
+were waived.
+
+Local evidence branch `rustdoc-mesh-decisions-20261217` at
+`42397cb659cb53fc151ae7a4b0f2ec1deb7242ad` retains `docs/evidence/2026-12-17-mesh-decisions`
+(35 files, 2,062,725 bytes, digest `51ab27743fbf5a9ff0556e9dfa81ea2e5566aead09a7705d0c252180da84cf5b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

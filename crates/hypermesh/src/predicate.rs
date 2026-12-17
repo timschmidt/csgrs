@@ -1,4 +1,8 @@
-//! Certified scalar and point-plane predicate dispatch.
+//! Scalar and point-plane decisions with operation-local certainty.
+//!
+//! Rational filters certify separated signs. Inconclusive filters leave
+//! the exact product sum available. General expressions follow the active
+//! Hyperlimit policy, including any authorized terminal approximation.
 
 use std::cmp::Ordering;
 
@@ -12,33 +16,55 @@ use crate::context::{DecisionContext, MeshContext, MeshOutcome};
 use crate::error::{HypermeshError, HypermeshResult};
 use crate::geometry::Plane;
 
+/// Maximum retained plane entries per decision context, including declined filters. This
+/// count does not bound the size of the shared rational payloads.
 const RATIONAL_LINEAR_FORM4_FILTER_CACHE_CAPACITY: usize = 8_192;
+/// Maximum power-of-two table size. Twice the entry limit keeps at least half the slots
+/// empty for linear probing.
 const RATIONAL_LINEAR_FORM4_FILTER_SLOT_CAPACITY: usize =
     RATIONAL_LINEAR_FORM4_FILTER_CACHE_CAPACITY * 2;
+/// Slots allocated on the first insertion, enough for eight entries before growth.
 const INITIAL_RATIONAL_LINEAR_FORM4_FILTER_SLOT_CAPACITY: usize = 16;
+/// Vacancy marker outside the range of valid dense entry indices.
 const EMPTY_RATIONAL_LINEAR_FORM4_FILTER_SLOT: u16 = u16::MAX;
 
+/// A prepared rational plane or a remembered filter refusal, keyed by the four immutable
+/// coefficient allocations.
 struct CachedRationalLinearForm4Filter {
+    /// Mixed storage identities used to choose a starting slot and reject nonmatching
+    /// probes cheaply.
     fingerprint: u64,
+    /// Owning coefficient clones in normal and offset order. Retaining them prevents
+    /// address reuse while their identities serve as keys.
     owners: [Rational; 4],
+    /// Normalized sign filter when conversion succeeded. A cached refusal still allows
+    /// exact product sums.
     filter: Option<RationalLinearForm4Filter>,
 }
 
+/// Operation-local cache of rational plane filters. Collisions require checking every
+/// storage identity. Numerically equal planes with separate allocations may occupy
+/// separate entries.
 pub(crate) struct RationalLinearForm4FilterCache {
     /// Open-addressed slots contain compact indices into `entries`. Keeping
     /// storage owners only in the dense entry array avoids duplicating four
     /// pointers in every hash-table entry.
     slots: Vec<u16>,
+    /// Dense storage of owners and filter outcomes in insertion order since the last
+    /// capacity reset.
     entries: Vec<CachedRationalLinearForm4Filter>,
 }
 
 impl Default for RationalLinearForm4FilterCache {
+    /// Start with no storage allocated for planes or lookup slots.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl RationalLinearForm4FilterCache {
+    /// Make an empty cache suitable for a fresh decision context. Defer slot allocation
+    /// until insertion.
     pub(crate) const fn new() -> Self {
         Self {
             slots: Vec::new(),
@@ -46,6 +72,8 @@ impl RationalLinearForm4FilterCache {
         }
     }
 
+    /// Mix the four ordered storage identities into a probe hash. Matching hashes alone
+    /// cannot establish a cache hit.
     #[inline]
     fn fingerprint(key: [usize; 4]) -> u64 {
         let mut mixed = 4_u64.wrapping_mul(0x517c_c1b7_2722_0a95);
@@ -57,6 +85,8 @@ impl RationalLinearForm4FilterCache {
         mixed ^ (mixed >> 31)
     }
 
+    /// Verify the identities of all four retained coefficient payloads against the lookup
+    /// key.
     #[inline]
     fn entry_matches(entry: &CachedRationalLinearForm4Filter, key: [usize; 4]) -> bool {
         entry
@@ -66,6 +96,8 @@ impl RationalLinearForm4FilterCache {
             .all(|(owner, identity)| owner.storage_identity() == identity)
     }
 
+    /// Probe cyclically from the hash slot to an exact identity match or the first
+    /// vacancy. A hit may designate a cached filter refusal.
     #[inline]
     fn find_index(&self, key: [usize; 4]) -> Option<usize> {
         if self.slots.is_empty() {
@@ -87,12 +119,15 @@ impl RationalLinearForm4FilterCache {
         }
     }
 
+    /// Expose the distinction between a missing key and a retained refusal to cache tests.
     #[inline]
     #[cfg(test)]
     fn find(&self, key: [usize; 4]) -> Option<Option<RationalLinearForm4Filter>> {
         self.find_index(key).map(|index| self.entries[index].filter)
     }
 
+    /// Double the initialized slot table up to its limit and redistribute existing dense
+    /// indices using their stored fingerprints.
     fn grow_slots(&mut self) {
         let new_capacity = (self.slots.len() * 2).min(RATIONAL_LINEAR_FORM4_FILTER_SLOT_CAPACITY);
         debug_assert!(new_capacity > self.slots.len());
@@ -106,6 +141,8 @@ impl RationalLinearForm4FilterCache {
         }
     }
 
+    /// Insert a known miss, growing at half occupancy. At the entry limit discard all
+    /// prior owners and reuse the allocated slots. Return the new dense index.
     #[inline]
     fn insert(&mut self, entry: CachedRationalLinearForm4Filter) -> usize {
         if self.slots.is_empty() {
@@ -134,6 +171,8 @@ impl RationalLinearForm4FilterCache {
     }
 }
 
+/// Reuse or prepare a sign filter for the supplied plane. The coefficient references must
+/// be its own ordered normal and offset. Cache both successful and declined preparation.
 #[inline(always)]
 fn rational_linear_form4_filter(
     decisions: &DecisionContext,
@@ -161,6 +200,8 @@ fn rational_linear_form4_filter(
     filter
 }
 
+/// Flag a multiple-limb or very large stored coefficient as a reason to consider delaying
+/// exact crossing arithmetic.
 fn exact_crossing_is_expensive(coefficients: [&Rational; 4]) -> bool {
     coefficients.into_iter().any(|coefficient| {
         matches!(
@@ -170,6 +211,8 @@ fn exact_crossing_is_expensive(coefficients: [&Rational; 4]) -> bool {
     })
 }
 
+/// Identify all-rational planes with a wide coefficient for lazy intersection scheduling.
+/// A general real coefficient declines this specialization.
 pub(crate) fn rational_plane_exact_crossing_is_expensive(plane: &Plane) -> bool {
     let [Some(a), Some(b), Some(c), Some(d)] = [
         &plane.normal.x,
@@ -192,17 +235,27 @@ pub(crate) fn rational_plane_exact_crossing_is_expensive(plane: &Plane) -> bool 
 /// reaches the identical exact-rational or general `Real` fallback.
 #[derive(Clone, Copy)]
 pub(crate) struct PointPlanePredicate<'plane> {
+    /// Original plane for expression evaluation whenever rational dispatch is unavailable.
     plane: &'plane Plane,
+    /// Borrowed coefficient schedule available only when all four stored scalars expose
+    /// exact rationals.
     exact_rational: Option<ExactRationalPlanePredicate<'plane>>,
 }
 
+/// Rational plane data reused across vertices, including an exact fallback independent of
+/// filter availability.
 #[derive(Clone, Copy)]
 struct ExactRationalPlanePredicate<'plane> {
+    /// Exact x, y and z normal components followed by the signed offset.
     coefficients: [&'plane Rational; 4],
+    /// Optional normalized coefficients for proving separated signs before exact product
+    /// summation.
     filter: Option<RationalLinearForm4Filter>,
 }
 
 impl<'plane> PointPlanePredicate<'plane> {
+    /// Borrow a plane and look up its filter once if every coefficient has an exact
+    /// rational representation.
     #[inline]
     pub(crate) fn new(decisions: &DecisionContext, plane: &'plane Plane) -> Self {
         let coefficients = [
@@ -228,6 +281,9 @@ impl<'plane> PointPlanePredicate<'plane> {
         }
     }
 
+    /// Classify the affine expression under the active policy. Any supplied filter query
+    /// must describe this unchanged point at unit weight. Record a consumed terminal or
+    /// propagate an unresolved required sign.
     #[inline]
     pub(crate) fn classify(
         &self,
@@ -285,11 +341,15 @@ impl<'plane> PointPlanePredicate<'plane> {
             })
     }
 
+    /// Copy the plane filter for use in crossing enclosures when coefficient preparation
+    /// succeeded.
     #[inline]
     pub(crate) fn rational_filter(&self) -> Option<RationalLinearForm4Filter> {
         self.exact_rational.and_then(|exact| exact.filter)
     }
 
+    /// Decide the homogeneous form for a rational plane or return `None` for a general
+    /// plane. Any supplied query must encode these same coordinates and weight.
     #[inline]
     fn classify_exact_rational_coordinates(
         &self,
@@ -351,7 +411,10 @@ impl Classification {
     }
 }
 
-/// Classifies an affine point against a plane.
+/// Decide the sign of `normal · point + offset` without normalizing the
+/// plane or checking that its normal is nonzero. The outcome records any
+/// permitted terminal approximation. An unresolved required sign returns
+/// [`HypermeshError::PredicateUndecided`].
 pub fn classify_point(
     context: &MeshContext,
     point: &Point3,
@@ -362,6 +425,8 @@ pub fn classify_point(
     Ok(decisions.finish(classification))
 }
 
+/// Prepare a one-point query and classify it under the enclosing operation's policy and
+/// certainty receipt.
 pub(crate) fn classify_point_decision(
     decisions: &DecisionContext,
     point: &Point3,
@@ -374,6 +439,7 @@ pub(crate) fn classify_point_decision(
 ///
 /// The query is only a floating filter input. An inconclusive filter reaches
 /// the same exact-rational fallback as [`classify_point_decision`].
+/// The caller must keep the query paired with its unchanged affine point.
 pub(crate) fn classify_point_with_rational_query_decision(
     decisions: &DecisionContext,
     point: &Point3,
@@ -391,6 +457,8 @@ pub(crate) fn classify_point_with_rational_query_decision(
 /// Compact scalar-owned query facts cached for repeated plane predicates.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Point3PredicateQuery {
+    /// Optional normalized snapshot of the affine coordinates at unit weight. It carries
+    /// no source identity and must be rebuilt after a coordinate change.
     rational_filter_query: Option<RationalLinearForm4Query>,
 }
 
@@ -445,6 +513,8 @@ impl Point3PredicateQuery {
     }
 }
 
+/// Prepare a plane schedule and use the source point's retained query when supplied,
+/// falling back to its full coordinates.
 fn classify_point_with_optional_rational_query_decision(
     decisions: &DecisionContext,
     point: &Point3,
@@ -458,6 +528,8 @@ fn classify_point_with_optional_rational_query_decision(
 /// For finite points this agrees with affine sidedness when w is positive.
 /// Negating all four coordinates reverses a nonzero sign. The outcome carries
 /// the certainty of the comparison, and an unresolved sign returns an error.
+/// This raw expression also accepts zero weight and yields zero on the
+/// all-zero tuple. It does not validate a finite point or projective direction.
 pub fn classify_projective_point(
     context: &MeshContext,
     point: &HomogeneousPoint3,
@@ -486,6 +558,8 @@ pub(crate) fn classify_projective_point_decision(
     classify_real(decisions, &homogeneous_point_plane_expression(point, plane))
 }
 
+/// Require rational spatial coordinates in addition to the supplied rational weight.
+/// Decline to expression evaluation if a coordinate or coefficient lacks a rational view.
 fn classify_exact_rational_terms(
     decisions: &DecisionContext,
     plane: &Plane,
@@ -498,6 +572,8 @@ fn classify_exact_rational_terms(
     classify_exact_rational_coordinates(decisions, plane, [x, y, z], homogeneous_weight, None)
 }
 
+/// Try the rational specialization of a newly borrowed plane with the given homogeneous
+/// coordinates and any matching query.
 fn classify_exact_rational_coordinates(
     decisions: &DecisionContext,
     plane: &Plane,
@@ -512,6 +588,9 @@ fn classify_exact_rational_coordinates(
     )
 }
 
+/// Try to certify a nonzero sign from the matching plane filter and point query. On
+/// absence or overlap with zero, order the four exact products against zero as a single
+/// signed sum.
 fn classify_exact_rational_coordinates_with_filter(
     [a, b, c, d]: [&Rational; 4],
     [x, y, z]: [&Rational; 3],
@@ -545,7 +624,10 @@ fn classify_exact_rational_coordinates_with_filter(
     }
 }
 
-/// Returns an ordering resolved by Hyperlimit's active predicate policy.
+/// Compare two scalars and report the certainty of the order. Stored
+/// rationals use exact order. A policy-authorized terminal can yield
+/// qualified equality. An unresolved comparison returns
+/// [`HypermeshError::PredicateUndecided`].
 pub fn compare_real(
     context: &MeshContext,
     left: &Real,
@@ -556,6 +638,8 @@ pub fn compare_real(
     Ok(decisions.finish(ordering))
 }
 
+/// Use total rational order when both values expose it. Otherwise consume Hyperlimit's
+/// policy decision or propagate an undecided ordering.
 pub(crate) fn compare_real_decision(
     decisions: &DecisionContext,
     left: &Real,
@@ -574,11 +658,13 @@ pub(crate) fn compare_real_decision(
     )
 }
 
-/// Decides equality of three exact coordinates.
+/// Decide equality of two triples in coordinate order.
 ///
-/// Exact rationals and identical retained expressions are sound early
-/// certificates. Every remaining coordinate is decided by Hyperlimit's active
-/// policy, and exhausted certainty is preserved as `UnknownClassification`.
+/// Compare rational pairs directly and accept identical retained expressions.
+/// Probe other pairs under the active policy. A later mismatch disproves
+/// equality even after an undecided probe. Without a mismatch, any unresolved
+/// comparison returns [`HypermeshError::PredicateUndecided`]. The receipt
+/// retains all consumed approximations, including those before a mismatch.
 #[inline]
 pub(crate) fn coordinates3_equal(
     decisions: &DecisionContext,
@@ -622,7 +708,8 @@ pub(crate) fn exact_rational_points_contradict(left: &Point3, right: &Point3) ->
         .any(|(left, right)| matches!((left, right), (Some(left), Some(right)) if left != right))
 }
 
-/// Decides exact affine-point equality through the shared coordinate cascade.
+/// Compare affine points through [`coordinates3_equal`], sharing its
+/// decision policy and cumulative certainty.
 #[inline]
 pub(crate) fn points_equal(
     decisions: &DecisionContext,
@@ -636,6 +723,8 @@ pub(crate) fn points_equal(
     )
 }
 
+/// Classify a scalar relative to zero directly for a rational, otherwise consume the
+/// active sign predicate or return its typed refusal.
 pub(crate) fn classify_real(
     decisions: &DecisionContext,
     value: &Real,
@@ -666,14 +755,19 @@ pub(crate) fn classify_real(
         })
 }
 
+/// Check filter ownership, scalar dispatch, signed plane forms and decision receipts.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Keep each supplied scalar representation intact when assembling an affine query
+    /// fixture.
     fn point(x: Real, y: Real, z: Real) -> Point3 {
         Point3::new(x, y, z)
     }
 
+    /// Force two plane keys into one starting slot and retain both negative cache results.
+    /// Verify lookups of another 512 entries across growth.
     #[test]
     fn linear_form_filter_cache_retains_owners_and_probes_collisions() {
         let mut cache = RationalLinearForm4FilterCache::default();
@@ -729,6 +823,8 @@ mod tests {
         );
     }
 
+    /// Insert one plane beyond the entry limit and check that only the latest key survives
+    /// in the retained maximum slot table.
     #[test]
     fn linear_form_filter_cache_clears_at_bounded_capacity() {
         let mut cache = RationalLinearForm4FilterCache::default();
@@ -758,6 +854,8 @@ mod tests {
         );
     }
 
+    /// Distinguish word-sized coefficients from a stored 2^128 coefficient when selecting
+    /// crossing work.
     #[test]
     fn exact_crossing_schedule_uses_scalar_storage_cost_not_geometry_identity() {
         let word_plane =
@@ -775,6 +873,8 @@ mod tests {
         assert!(rational_plane_exact_crossing_is_expensive(&wide_plane));
     }
 
+    /// Check a retained affine query against the x = 2 and y = 4 planes and compare both
+    /// decisions with fresh preparation.
     #[test]
     fn point_query_matches_direct_exact_classification() {
         let point = point(Real::from(2), Real::from(3), Real::from(5));
@@ -816,6 +916,8 @@ mod tests {
         }
     }
 
+    /// Use one cached plane for points on both sides and on the plane, keeping certified
+    /// receipts under both policies.
     #[test]
     fn point_plane_predicate_reuses_one_complete_plane_schedule() {
         let plane =
@@ -859,6 +961,8 @@ mod tests {
         }
     }
 
+    /// Classify cancellation and a positive residual for coefficients scaled by the fourth
+    /// power of one plus 2^-2048. Require certification under both policies.
     #[test]
     fn wide_dyadic_point_plane_sign_uses_complete_exact_path_under_both_policies() {
         let denominator = Rational::new(2)
@@ -909,6 +1013,8 @@ mod tests {
         }
     }
 
+    /// Check the positive sign of π − 3 with fresh and retained point queries when the
+    /// normal lacks a rational view.
     #[test]
     fn symbolic_coefficients_preserve_general_exact_fallback() {
         let point = point(Real::one(), Real::zero(), Real::zero());
@@ -936,6 +1042,8 @@ mod tests {
         );
     }
 
+    /// Check that a weight of three multiplies the offset so the homogeneous form 6 − 2w
+    /// vanishes.
     #[test]
     fn projective_exact_dispatch_respects_homogeneous_weight() {
         let plane =
@@ -953,6 +1061,90 @@ mod tests {
         );
     }
 
+    /// Defer an unresolved coordinate until the remaining coordinates have
+    /// had a chance to disprove equality. A consumed terminal stays recorded
+    /// even if a later rational coordinate decides the result.
+    #[test]
+    fn coordinate_equality_distinguishes_undecided_from_a_later_mismatch() {
+        use crate::context::MeshCertainty::{Approximate512Consumed, Certified};
+        let hidden = crate::test_uncertainty::terminal_zero(Real::zero());
+        let zero = Real::zero();
+        let one = Real::one();
+        let left = [&hidden, &zero, &zero];
+        let strict = DecisionContext::new(&MeshContext::new(hyperlimit::PredicatePolicy::STRICT));
+        assert_eq!(
+            coordinates3_equal(&strict, left, [&zero; 3]),
+            Err(HypermeshError::PredicateUndecided {
+                predicate: "3D coordinate equality"
+            })
+        );
+        assert_eq!(
+            coordinates3_equal(&strict, left, [&zero, &zero, &one]),
+            Ok(false)
+        );
+        assert_eq!(strict.certainty(), Certified);
+        for (z, expected) in [(&zero, true), (&one, false)] {
+            let decisions = crate::test_support::approximate_decisions();
+            assert_eq!(
+                coordinates3_equal(&decisions, left, [&zero, &zero, z]),
+                Ok(expected)
+            );
+            assert_eq!(decisions.certainty(), Approximate512Consumed);
+        }
+    }
+
+    /// A speculative strict classification can decline without qualifying
+    /// the enclosing receipt. A subsequent required decision on the same
+    /// point records the permitted terminal.
+    #[test]
+    fn strict_plane_probe_leaves_the_terminal_to_the_required_decision() {
+        let decisions = crate::test_support::approximate_decisions();
+        let hidden = crate::test_uncertainty::terminal_zero(Real::zero());
+        let point = point(hidden, Real::one(), Real::zero());
+        let plane = Plane::axis_aligned(0, Real::zero());
+        let predicate = PointPlanePredicate::new(&decisions, &plane);
+        assert_eq!(predicate.probe_strict(&decisions, &point, None), None);
+        assert_eq!(
+            decisions.certainty(),
+            crate::context::MeshCertainty::Certified
+        );
+        assert_eq!(
+            predicate.classify(&decisions, &point, None),
+            Ok(Classification::On)
+        );
+        assert_eq!(
+            decisions.certainty(),
+            crate::context::MeshCertainty::Approximate512Consumed
+        );
+    }
+
+    /// A zero weight removes the offset term. The raw form also evaluates
+    /// the null tuple without admitting it as a projective point.
+    #[test]
+    fn raw_projective_form_keeps_zero_weight_semantics() {
+        let plane =
+            Plane::from_coefficients(Real::one(), Real::zero(), Real::zero(), Real::from(-7));
+        for policy in [
+            hyperlimit::PredicatePolicy::STRICT,
+            hyperlimit::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let context = MeshContext::new(policy);
+            for (x, expected) in [
+                (-1, Classification::Negative),
+                (0, Classification::On),
+                (1, Classification::Positive),
+            ] {
+                let point =
+                    HomogeneousPoint3::new(Real::from(x), Real::zero(), Real::zero(), Real::zero());
+                let outcome = classify_projective_point(&context, &point, &plane).unwrap();
+                assert_eq!(outcome.value, expected);
+                assert_eq!(outcome.certainty, crate::context::MeshCertainty::Certified);
+            }
+        }
+    }
+
+    /// Verify strict order and equality on stored integer rationals under the permissive
+    /// policy.
     #[test]
     fn exact_real_comparison_matches_rational_ordering() {
         assert_eq!(
@@ -975,6 +1167,8 @@ mod tests {
         );
     }
 
+    /// Exercise symbolic order, identity, both signs of π and exact zero in the bounded
+    /// campaign configuration.
     #[cfg(feature = "fuzz-bounded-campaign")]
     #[test]
     fn fuzz_campaign_uses_central_symbolic_comparison_and_zero_classification() {
