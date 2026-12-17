@@ -52094,6 +52094,65 @@ Local evidence branch `rustdoc-primitive-events-20261217` at
 `144bc88455f7fb59258f7dacec0ebe48c2995f96` retains `docs/evidence/2026-12-17-primitive-events`
 (45 files, 732,712 bytes, digest `cd47865bccf8a6d34c0cf981b9a64636e9b4cfe4158a4913a81cc9f54a70d6c8`).
 
+## Hypercurve open strings and full-circle trims (17 December 2026)
+
+Reviewed `crates/hypercurve/src/curve_string.rs` from junction validation
+through endpoint selection, construction, trimming and pair enumeration,
+including the iterator, local sweep limits and test helpers. Checked line
+support retention and sweep lineage against `crates/hypercurve/src/segment.rs`.
+Corrected the merge description. The new line spans the outer vertices,
+and the result contains no mapping to the removed junctions.
+
+Two tests failed at `2224accc1cfd43fa01854566969f2a40e5a4d348`.
+
+- Point and cutter trims of a line, a full unit circle and another line
+  both returned two lines. The positive interval on the circle was lost
+  because its endpoints coincided. A zero-width range still contributes
+  nothing. On a positive interval with coincident endpoints, require the
+  supplied vertices to match both stored endpoints and the strict range
+  to be the full unit chart before retaining the original arc. An
+  unproved return is a boundary blocker. In both directions the trimmed
+  lines retain their supports, and a radial segment from `(−2,0)` to
+  `(0,0)` hits the preserved circle at `(−1,0)` with both fractions
+  equal to one half (P17–P19).
+- Ten editing queries missed recorded work denial. The disjoint public
+  intersection already blocked in the fixture. The revised probe also
+  isolated the cached disjoint scan, which missed the denial. The final
+  regressions use those revised bodies unchanged, comparing each line's
+  endpoints and inherited support independently. Check work before edits
+  and before publishing successful results. The cached intersection also
+  polls between first-string rows. Retry retains the expected endpoints,
+  connectivity and empty intersection (P14, P20). These polls do not
+  establish a bound on the sweep's memory or cancellation latency.
+
+An independent public client exercised all orientation sequences for
+one to four complete unit circles between two lines under both policies.
+Each configuration certified 60 double trims and 196 subsequent radial
+contacts with the expected indices and traversal. This covers the
+specified integer constructions only. It does not settle selection
+among repeated visits when a cut itself lies at the seam.
+
+Default and optimized all-feature builds each passed 55 unit tests.
+Integration selections passed 107 and 112 tests respectively, including
+all 48 tests in `crates/hypercurve/tests/hypercurve_curve_string.rs`.
+The optimized unit input matches the final executable source after
+excluding Rustdoc, whitespace and trailing tuple commas.
+
+Each inventory removed 69 declaration gaps, two handwritten iterator
+members and one existing test gap without adding gaps. Four function-local
+items were checked in compiler expansions. The remaining Hypercurve gaps
+include 594 nonpublic declarations, 30 handwritten trait members, 723
+registered tests, 1,636/1,673 derived members and 244/293 named re-exports.
+Test builds add 43/48 derived members. Documented library tests reached
+2,035/2,758 and 2,100/2,823. Both private HTML, JSON and test builds,
+test-only comparisons, formatting, Hypercurve all-feature library and
+test Clippy with warnings denied and 25 documentation-tool tests passed.
+The owner waived full workflows.
+
+Local evidence branch `rustdoc-string-full-turn-20261217` at
+`185cada32e854e4b470be9b1ba8373be0f87ab1d` retains `docs/evidence/2026-12-17-string-full-turn`
+(40 files, 598,467 bytes, digest `cada06f88a01f8d0853223836548c0cfa7c16ffcdc2ad2d1ca891e54342c0f3d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

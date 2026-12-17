@@ -1,4 +1,9 @@
-//! Ordered open curve strings.
+//! Connected lines and circular arcs in traversal order.
+//!
+//! Endpoints remain individually addressable even when a string returns
+//! to its start. A full circle is one segment with a positive sweep extent.
+//! Editing and intersection queries propagate work denial and cancellation
+//! without publishing a partial string or list of contacts.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -64,13 +69,18 @@ pub enum CurveStringLinkKind2 {
 /// Segment-local retained trim point on an open curve string.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveStringTrimPoint2 {
+    /// Zero-based position in the segment sequence to be trimmed.
     segment_index: usize,
+    /// Local affine fraction for a line or directed sweep fraction for an arc. A usable
+    /// cut lies in the closed unit interval.
     param: Real,
 }
 
 /// An ordered sequence of connected native segments.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveString2 {
+    /// Traversal order, including authored backtracking, repeated vertices and whole
+    /// circles. Only unchecked construction can produce an empty vector.
     segments: Vec<Segment2>,
 }
 
@@ -101,7 +111,11 @@ pub(crate) fn validate_segment_junction(first: &Point2, second: &Point2) -> Curv
 }
 
 impl CurveString2 {
-    /// Constructs a curve string from validated connected segments.
+    /// Require a nonempty sequence and a proved junction between each adjacent
+    /// pair. A disconnected or undecidable junction is an error. Reject lines
+    /// known to have zero length, and rely on the segment constructors for
+    /// other validity checks, including circle incidence. The last point
+    /// need not coincide with the first.
     pub fn try_new(segments: Vec<Segment2>) -> CurveResult<Self> {
         if segments.is_empty() {
             return Err(CurveError::EmptyCurveString);
@@ -131,12 +145,16 @@ impl CurveString2 {
         Ok(Self { segments })
     }
 
-    /// Constructs a curve string without checking connectivity.
+    /// Store the sequence verbatim, accepting empty and disconnected inputs.
+    /// Callers must establish the required nonempty, connected domain before
+    /// using operations that assume a valid string.
     pub const fn new_unchecked(segments: Vec<Segment2>) -> Self {
         Self { segments }
     }
 
-    /// Constructs an open curve string from exact bulge vertices.
+    /// Join consecutive vertices using each starting vertex's bulge. Require
+    /// at least two vertices. There is no automatic closing segment, and
+    /// invalid segment geometry or connectivity propagates as an error.
     pub fn from_bulge_vertices(vertices: &[BulgeVertex2]) -> CurveResult<Self> {
         if vertices.len() < 2 {
             return Err(CurveError::InsufficientVertices);
@@ -211,12 +229,16 @@ impl CurveString2 {
         second_endpoint: CurveStringEndpoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        Ok(self
-            .classify_endpoint_pair(other, first_endpoint, second_endpoint, policy)?
-            .1)
+        crate::policy::classify_result_with_work(|| {
+            Ok(self
+                .classify_endpoint_pair(other, first_endpoint, second_endpoint, policy)?
+                .1)
+        })
     }
 
-    /// Links two open curve strings when exactly one endpoint pair is certified.
+    /// Join and orient the strings at their sole matching endpoint pair.
+    /// Return `None` when every pair is disjoint. Multiple matches or an
+    /// unresolved comparison block the choice. Empty inputs are invalid.
     pub fn link_connected_endpoints(
         &self,
         other: &Self,
@@ -239,32 +261,36 @@ impl CurveString2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<CurveString2>>> {
-        let pairs = self.endpoint_link_pairs(other, policy)?;
-        let mut exact_kind = None;
-        let mut unresolved = None;
-        for pair in pairs {
-            match pair.connection {
-                Classification::Decided(true) => {
-                    if exact_kind.replace(pair.kind).is_some() {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+        crate::policy::classify_result_with_work(|| {
+            let pairs = self.endpoint_link_pairs(other, policy)?;
+            let mut exact_kind = None;
+            let mut unresolved = None;
+            for pair in pairs {
+                match pair.connection {
+                    Classification::Decided(true) => {
+                        if exact_kind.replace(pair.kind).is_some() {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                        }
                     }
+                    Classification::Decided(false) => {}
+                    Classification::Uncertain(reason) => unresolved = Some(reason),
                 }
-                Classification::Decided(false) => {}
-                Classification::Uncertain(reason) => unresolved = Some(reason),
             }
-        }
-        if let Some(reason) = unresolved {
-            return Ok(Classification::Uncertain(reason));
-        }
-        match exact_kind {
-            Some(kind) => Ok(Classification::Decided(Some(linked_curve_string(
-                self, other, kind,
-            )?))),
-            None => Ok(Classification::Decided(None)),
-        }
+            if let Some(reason) = unresolved {
+                return Ok(Classification::Uncertain(reason));
+            }
+            match exact_kind {
+                Some(kind) => Ok(Classification::Decided(Some(linked_curve_string(
+                    self, other, kind,
+                )?))),
+                None => Ok(Classification::Decided(None)),
+            }
+        })
     }
 
-    /// Links an ordered sequence of open curve strings by certified endpoints.
+    /// Join each input to the accumulated string by its unique matching
+    /// endpoint pair, allowing reversals. Empty input is invalid. A missing
+    /// or ambiguous link blocks the chain without returning a prefix.
     pub fn link_ordered_connected_endpoints(
         curve_strings: impl IntoIterator<Item = Self>,
     ) -> crate::ExactCurveResult<CurveString2> {
@@ -288,25 +314,29 @@ impl CurveString2 {
         curve_strings: impl IntoIterator<Item = Self>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        let mut iter = curve_strings.into_iter();
-        let Some(mut accumulated) = iter.next() else {
-            return Err(CurveError::EmptyCurveString);
-        };
-        for next in iter {
-            accumulated = match accumulated.link_connected_endpoints_with_policy(&next, policy)? {
-                Classification::Decided(Some(linked)) => linked,
-                Classification::Decided(None) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
+        crate::policy::classify_result_with_work(|| {
+            let mut iter = curve_strings.into_iter();
+            let Some(mut accumulated) = iter.next() else {
+                return Err(CurveError::EmptyCurveString);
             };
-        }
-        Ok(Classification::Decided(accumulated))
+            for next in iter {
+                accumulated =
+                    match accumulated.link_connected_endpoints_with_policy(&next, policy)? {
+                        Classification::Decided(Some(linked)) => linked,
+                        Classification::Decided(None) => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                        }
+                        Classification::Uncertain(reason) => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                    };
+            }
+            Ok(Classification::Decided(accumulated))
+        })
     }
 
-    /// Connects self.end to other.start with an exact line segment.
+    /// Insert a line from this end to the other start in the given order.
+    /// Already connected endpoints block construction of a zero-length line.
     pub fn connect_end_to_start_with_line(
         &self,
         other: &Self,
@@ -336,7 +366,9 @@ impl CurveString2 {
         )
     }
 
-    /// Connects a selected endpoint pair with an exact line segment.
+    /// Orient both strings as specified and bridge the selected endpoints
+    /// with a straight line. Coincident endpoints and unresolved separation
+    /// block the operation.
     pub fn connect_endpoints_with_line(
         &self,
         other: &Self,
@@ -365,19 +397,23 @@ impl CurveString2 {
         kind: CurveStringLinkKind2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        match self.endpoint_pair_for_kind(other, kind, policy)?.connection {
-            Classification::Decided(true) => {
-                Ok(Classification::Uncertain(UncertaintyReason::Boundary))
+        crate::policy::classify_result_with_work(|| {
+            match self.endpoint_pair_for_kind(other, kind, policy)?.connection {
+                Classification::Decided(true) => {
+                    Ok(Classification::Uncertain(UncertaintyReason::Boundary))
+                }
+                Classification::Decided(false) => {
+                    let (curve_string, _) = connected_curve_string(self, other, kind)?;
+                    Ok(Classification::Decided(curve_string))
+                }
+                Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
             }
-            Classification::Decided(false) => {
-                let (curve_string, _) = connected_curve_string(self, other, kind)?;
-                Ok(Classification::Decided(curve_string))
-            }
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-        }
+        })
     }
 
-    /// Connects the uniquely nearest certified-disconnected endpoint pair.
+    /// Require all four endpoint pairs to be disconnected and bridge the
+    /// unique minimum squared distance. A tie at that minimum, an existing
+    /// connection or an undecided comparison blocks the selection.
     pub fn connect_nearest_endpoints_with_line(
         &self,
         other: &Self,
@@ -403,53 +439,53 @@ impl CurveString2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        let mut best: Option<(CurveStringLinkKind2, Real)> = None;
-        let mut best_is_tied = false;
-        for pair in self.endpoint_link_pairs(other, policy)? {
-            match pair.connection {
-                Classification::Decided(true) => {
-                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+        crate::policy::classify_result_with_work(|| {
+            let mut best: Option<(CurveStringLinkKind2, Real)> = None;
+            let mut best_is_tied = false;
+            for pair in self.endpoint_link_pairs(other, policy)? {
+                match pair.connection {
+                    Classification::Decided(true) => {
+                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Classification::Decided(false) => {}
                 }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
-                Classification::Decided(false) => {}
-            }
-            match best.as_ref() {
-                None => best = Some((pair.kind, pair.distance_squared)),
-                Some((_, best_distance)) => {
-                    match compare_reals(&pair.distance_squared, best_distance, policy) {
-                        Some(Ordering::Less) => {
-                            best = Some((pair.kind, pair.distance_squared));
-                            best_is_tied = false;
-                        }
-                        Some(Ordering::Equal) => best_is_tied = true,
-                        Some(Ordering::Greater) => {}
-                        None => {
-                            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+                match best.as_ref() {
+                    None => best = Some((pair.kind, pair.distance_squared)),
+                    Some((_, best_distance)) => {
+                        match compare_reals(&pair.distance_squared, best_distance, policy) {
+                            Some(Ordering::Less) => {
+                                best = Some((pair.kind, pair.distance_squared));
+                                best_is_tied = false;
+                            }
+                            Some(Ordering::Equal) => best_is_tied = true,
+                            Some(Ordering::Greater) => {}
+                            None => {
+                                return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+                            }
                         }
                     }
                 }
             }
-        }
-        if best_is_tied {
-            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-        }
-        let Some((kind, _)) = best else {
-            return Err(CurveError::EmptyCurveString);
-        };
-        let (curve_string, _) = connected_curve_string(self, other, kind)?;
-        Ok(Classification::Decided(curve_string))
+            if best_is_tied {
+                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            }
+            let Some((kind, _)) = best else {
+                return Err(CurveError::EmptyCurveString);
+            };
+            let (curve_string, _) = connected_curve_string(self, other, kind)?;
+            Ok(Classification::Decided(curve_string))
+        })
     }
 
     /// Merges adjacent same-direction line segments when collinearity is certified.
     ///
-    /// This is an explicit editing utility, not constructor normalization:
-    /// source segment runs are retained in the evidence, mixed line/arc topology
-    /// is preserved, and collinear reversals are not collapsed because they are
-    /// real authored backtracking topology. If a line-line pair cannot be
-    /// classified under the active policy, the operation returns an unresolved
-    /// evidence instead of guessing a merge boundary.
+    /// Each merged run becomes a new line between its outer vertices. The
+    /// result carries no mapping to the removed junctions. Arcs and collinear
+    /// reversals interrupt a run. Unresolved collinearity or direction
+    /// blocks the merge.
     pub fn merge_adjacent_collinear_lines(&self) -> crate::ExactCurveResult<CurveString2> {
         self.merge_adjacent_collinear_lines_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -468,30 +504,32 @@ impl CurveString2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        let mut merged_segments = Vec::with_capacity(self.len());
-        let mut current_segment = self
-            .segments
-            .first()
-            .cloned()
-            .ok_or(CurveError::EmptyCurveString)?;
+        crate::policy::classify_result_with_work(|| {
+            let mut merged_segments = Vec::with_capacity(self.len());
+            let mut current_segment = self
+                .segments
+                .first()
+                .cloned()
+                .ok_or(CurveError::EmptyCurveString)?;
 
-        for next_segment in self.segments.iter().skip(1) {
-            match merge_adjacent_line_segments(&current_segment, next_segment, policy)? {
-                Classification::Decided(Some(merged)) => {
-                    current_segment = Segment2::Line(merged);
-                }
-                Classification::Decided(None) => {
-                    merged_segments.push(current_segment);
-                    current_segment = next_segment.clone();
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
+            for next_segment in self.segments.iter().skip(1) {
+                match merge_adjacent_line_segments(&current_segment, next_segment, policy)? {
+                    Classification::Decided(Some(merged)) => {
+                        current_segment = Segment2::Line(merged);
+                    }
+                    Classification::Decided(None) => {
+                        merged_segments.push(current_segment);
+                        current_segment = next_segment.clone();
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                 }
             }
-        }
 
-        merged_segments.push(current_segment);
-        CurveString2::try_new(merged_segments).map(Classification::Decided)
+            merged_segments.push(current_segment);
+            CurveString2::try_new(merged_segments).map(Classification::Decided)
+        })
     }
 
     /// Removes adjacent exact reversed duplicate segment pairs.
@@ -503,27 +541,32 @@ impl CurveString2 {
     /// arrangement pipeline. If every segment cancels, no empty `CurveString2`
     /// is materialized and the evidence carries an explicit boundary blocker.
     pub fn remove_adjacent_reversed_duplicates(&self) -> CurveResult<Classification<CurveString2>> {
-        let mut retained = Vec::with_capacity(self.len());
+        crate::policy::classify_result_with_work(|| {
+            let mut retained = Vec::with_capacity(self.len());
 
-        for segment in self.segments.iter().cloned() {
-            if retained
-                .last()
-                .is_some_and(|previous| previous == &segment.reversed())
-            {
-                retained.pop();
-            } else {
-                retained.push(segment);
+            for segment in self.segments.iter().cloned() {
+                if retained
+                    .last()
+                    .is_some_and(|previous| previous == &segment.reversed())
+                {
+                    retained.pop();
+                } else {
+                    retained.push(segment);
+                }
             }
-        }
 
-        if retained.is_empty() {
-            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-        }
+            if retained.is_empty() {
+                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+            }
 
-        CurveString2::try_new(retained).map(Classification::Decided)
+            CurveString2::try_new(retained).map(Classification::Decided)
+        })
     }
 
-    /// Trims this open curve string between two segment-local parameters.
+    /// Keep the nonempty forward interval between segment-local cuts.
+    /// Missing indices, out-of-domain fractions and reversed or empty
+    /// ranges are invalid. Whole segments keep their original definitions.
+    /// An undecidable ordering blocks subdivision.
     pub fn trim_between_parameters(
         &self,
         start: CurveStringTrimPoint2,
@@ -548,53 +591,60 @@ impl CurveString2 {
         end: CurveStringTrimPoint2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        validate_trim_point(self, &start, policy)?;
-        validate_trim_point(self, &end, policy)?;
-        match compare_trim_points(&start, &end, policy) {
-            Some(Ordering::Less) => {}
-            Some(Ordering::Equal | Ordering::Greater) => return Err(CurveError::InvalidCurveRange),
-            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-        }
-
-        let mut trimmed_segments = Vec::new();
-        #[allow(
-            clippy::needless_range_loop,
-            reason = "Clippy 1.100 extended this lint; the index loop is kept so generated code is unchanged"
-        )]
-        for source_segment_index in start.segment_index..=end.segment_index {
-            let range_start = if source_segment_index == start.segment_index {
-                start.param.clone()
-            } else {
-                Real::zero()
-            };
-            let range_end = if source_segment_index == end.segment_index {
-                end.param.clone()
-            } else {
-                Real::one()
-            };
-            let source_range = ParamRange::new(range_start, range_end);
-            match trim_segment_by_range(
-                &self.segments[source_segment_index],
-                &source_range,
-                policy,
-            )? {
-                SegmentTrimMaterialization::Materialized(segment) => {
-                    trimmed_segments.push(segment);
+        crate::policy::classify_result_with_work(|| {
+            validate_trim_point(self, &start, policy)?;
+            validate_trim_point(self, &end, policy)?;
+            match compare_trim_points(&start, &end, policy) {
+                Some(Ordering::Less) => {}
+                Some(Ordering::Equal | Ordering::Greater) => {
+                    return Err(CurveError::InvalidCurveRange);
                 }
-                SegmentTrimMaterialization::SkippedEmpty => {}
-                SegmentTrimMaterialization::Unresolved(reason) => {
-                    return Ok(Classification::Uncertain(reason));
+                None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+            }
+
+            let mut trimmed_segments = Vec::new();
+            #[allow(
+                clippy::needless_range_loop,
+                reason = "Clippy 1.100 extended this lint; the index loop is kept so generated code is unchanged"
+            )]
+            for source_segment_index in start.segment_index..=end.segment_index {
+                let range_start = if source_segment_index == start.segment_index {
+                    start.param.clone()
+                } else {
+                    Real::zero()
+                };
+                let range_end = if source_segment_index == end.segment_index {
+                    end.param.clone()
+                } else {
+                    Real::one()
+                };
+                let source_range = ParamRange::new(range_start, range_end);
+                match trim_segment_by_range(
+                    &self.segments[source_segment_index],
+                    &source_range,
+                    policy,
+                )? {
+                    SegmentTrimMaterialization::Materialized(segment) => {
+                        trimmed_segments.push(segment);
+                    }
+                    SegmentTrimMaterialization::SkippedEmpty => {}
+                    SegmentTrimMaterialization::Unresolved(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                 }
             }
-        }
 
-        if trimmed_segments.is_empty() {
-            return Err(CurveError::InvalidCurveRange);
-        }
-        CurveString2::try_new(trimmed_segments).map(Classification::Decided)
+            if trimmed_segments.is_empty() {
+                return Err(CurveError::InvalidCurveRange);
+            }
+            CurveString2::try_new(trimmed_segments).map(Classification::Decided)
+        })
     }
 
-    /// Trims this open curve string between two exact points on the path.
+    /// Keep the forward interval between two unambiguous point locations.
+    /// Count an adjacent end and start as a single junction. Missing or
+    /// repeated nonadjacent locations block selection. A whole intervening
+    /// circle retains its traversal even though its endpoints coincide.
     pub fn trim_between_points(
         &self,
         start_point: &Point2,
@@ -620,19 +670,25 @@ impl CurveString2 {
         end_point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        let start = decided!(locate_trim_point(self, start_point, policy)?, Ok);
-        let end = decided!(locate_trim_point(self, end_point, policy)?, Ok);
+        crate::policy::classify_result_with_work(|| {
+            let start = decided!(locate_trim_point(self, start_point, policy)?, Ok);
+            let end = decided!(locate_trim_point(self, end_point, policy)?, Ok);
 
-        match compare_trim_points(&start.trim_point, &end.trim_point, policy) {
-            Some(Ordering::Less) => {}
-            Some(Ordering::Equal | Ordering::Greater) => return Err(CurveError::InvalidCurveRange),
-            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-        }
+            match compare_trim_points(&start.trim_point, &end.trim_point, policy) {
+                Some(Ordering::Less) => {}
+                Some(Ordering::Equal | Ordering::Greater) => {
+                    return Err(CurveError::InvalidCurveRange);
+                }
+                None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+            }
 
-        self.trim_between_located_points(start, end, policy)
+            self.trim_between_located_points(start, end, policy)
+        })
     }
 
-    /// Trims this open curve string between exact point intersections with two cutters.
+    /// Require one isolated point record from each cutter and trim between
+    /// the located points in cutter order. Overlaps, repeated hits and
+    /// uncertain contacts block selection, even at a common vertex.
     pub fn trim_between_curve_intersections(
         &self,
         start_cutter: &Self,
@@ -658,39 +714,44 @@ impl CurveString2 {
         end_cutter: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        let source_boxes = self
-            .segments
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
-        let start_boxes = start_cutter
-            .segments
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
-        let end_boxes = end_cutter
-            .segments
-            .iter()
-            .map(decided_segment_aabb)
-            .collect::<Vec<_>>();
-        let start_events = intersect_curve_strings_with_cached_aabbs(
-            self,
-            start_cutter,
-            &source_boxes,
-            &start_boxes,
-            policy,
-        )?;
-        let end_events = intersect_curve_strings_with_cached_aabbs(
-            self,
-            end_cutter,
-            &source_boxes,
-            &end_boxes,
-            policy,
-        )?;
-        self.trim_between_curve_intersection_events(start_events, end_events, policy)
+        crate::policy::classify_result_with_work(|| {
+            let source_boxes = self
+                .segments
+                .iter()
+                .map(decided_segment_aabb)
+                .collect::<Vec<_>>();
+            let start_boxes = start_cutter
+                .segments
+                .iter()
+                .map(decided_segment_aabb)
+                .collect::<Vec<_>>();
+            let end_boxes = end_cutter
+                .segments
+                .iter()
+                .map(decided_segment_aabb)
+                .collect::<Vec<_>>();
+            let start_events = intersect_curve_strings_with_cached_aabbs(
+                self,
+                start_cutter,
+                &source_boxes,
+                &start_boxes,
+                policy,
+            )?;
+            let end_events = intersect_curve_strings_with_cached_aabbs(
+                self,
+                end_cutter,
+                &source_boxes,
+                &end_boxes,
+                policy,
+            )?;
+            self.trim_between_curve_intersection_events(start_events, end_events, policy)
+        })
     }
 
-    /// Extends one endpoint segment to an exact target point.
+    /// Move one outer vertex along its existing support. A line target
+    /// must lie beyond that end. An arc target must lie on the circle
+    /// outside the old sweep. Reject an empty string and block off-support,
+    /// ambiguous or nonextending choices.
     pub fn extend_endpoint_to_point(
         &self,
         endpoint: CurveStringEndpoint2,
@@ -719,35 +780,40 @@ impl CurveString2 {
         target_point: Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        let source_segment_index = match endpoint {
-            CurveStringEndpoint2::Start => 0,
-            CurveStringEndpoint2::End => self
-                .len()
-                .checked_sub(1)
-                .ok_or(CurveError::EmptyCurveString)?,
-        };
-        let segment = self
-            .segments
-            .get(source_segment_index)
-            .ok_or(CurveError::EmptyCurveString)?;
-        match segment {
-            Segment2::Line(line) => self.extend_line_endpoint_segment_to_point(
-                endpoint,
-                source_segment_index,
-                line,
-                target_point,
-                policy,
-            ),
-            Segment2::Arc(arc) => self.extend_arc_endpoint_segment_to_point(
-                endpoint,
-                source_segment_index,
-                arc,
-                target_point,
-                policy,
-            ),
-        }
+        crate::policy::classify_result_with_work(|| {
+            let source_segment_index = match endpoint {
+                CurveStringEndpoint2::Start => 0,
+                CurveStringEndpoint2::End => self
+                    .len()
+                    .checked_sub(1)
+                    .ok_or(CurveError::EmptyCurveString)?,
+            };
+            let segment = self
+                .segments
+                .get(source_segment_index)
+                .ok_or(CurveError::EmptyCurveString)?;
+            match segment {
+                Segment2::Line(line) => self.extend_line_endpoint_segment_to_point(
+                    endpoint,
+                    source_segment_index,
+                    line,
+                    target_point,
+                    policy,
+                ),
+                Segment2::Arc(arc) => self.extend_arc_endpoint_segment_to_point(
+                    endpoint,
+                    source_segment_index,
+                    arc,
+                    target_point,
+                    policy,
+                ),
+            }
+        })
     }
 
+    /// Require incidence on the supporting line and a parameter strictly beyond the
+    /// selected end. Rebuild the outer line and recheck the junctions. A point in the
+    /// old interval cannot extend the string.
     fn extend_line_endpoint_segment_to_point(
         &self,
         endpoint: CurveStringEndpoint2,
@@ -785,6 +851,9 @@ impl CurveString2 {
         CurveString2::try_new(segments).map(Classification::Decided)
     }
 
+    /// Extend the directed arc to an incident point outside its current sweep. Require
+    /// the new sweep to contain the replaced endpoint and an interior representative
+    /// before validating the result.
     fn extend_arc_endpoint_segment_to_point(
         &self,
         endpoint: CurveStringEndpoint2,
@@ -853,27 +922,35 @@ impl CurveString2 {
         CurveString2::try_new(segments).map(Classification::Decided)
     }
 
+    /// Require exactly one point record per cutter and no blocking relations. Locate
+    /// those coordinates on this string again to detect ambiguous visits and enforce
+    /// traversal order.
     pub(crate) fn trim_between_curve_intersection_events(
         &self,
         start_events: Vec<CurveStringIntersection>,
         end_events: Vec<CurveStringIntersection>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveString2>> {
-        let start_extraction = extract_curve_trim_hits(&start_events);
-        let end_extraction = extract_curve_trim_hits(&end_events);
+        crate::policy::classify_result_with_work(|| {
+            let start_extraction = extract_curve_trim_hits(&start_events);
+            let end_extraction = extract_curve_trim_hits(&end_events);
 
-        let start_point = match single_curve_trim_hit(&start_extraction) {
-            Ok(point) => point,
-            Err(reason) => return Ok(Classification::Uncertain(reason)),
-        };
-        let end_point = match single_curve_trim_hit(&end_extraction) {
-            Ok(point) => point,
-            Err(reason) => return Ok(Classification::Uncertain(reason)),
-        };
+            let start_point = match single_curve_trim_hit(&start_extraction) {
+                Ok(point) => point,
+                Err(reason) => return Ok(Classification::Uncertain(reason)),
+            };
+            let end_point = match single_curve_trim_hit(&end_extraction) {
+                Ok(point) => point,
+                Err(reason) => return Ok(Classification::Uncertain(reason)),
+            };
 
-        self.trim_between_points_with_policy(&start_point, &end_point, policy)
+            self.trim_between_points_with_policy(&start_point, &end_point, policy)
+        })
     }
 
+    /// Assemble a nonempty trim between ordered locations. Use the supplied points at
+    /// the cuts and stored vertices elsewhere. A blocked restriction prevents
+    /// publication of the whole string.
     fn trim_between_located_points(
         &self,
         start: LocatedTrimPoint2,
@@ -930,14 +1007,10 @@ impl CurveString2 {
         CurveString2::try_new(trimmed_segments).map(Classification::Decided)
     }
 
-    /// Collects all nonempty segment-pair intersections against another curve string.
-    ///
-    /// Segment axis-aligned bounding boxes are used as a conservative broad
-    /// phase before exact segment intersection. A decided box non-overlap skips
-    /// the pair; any box uncertainty falls back to exact topology. This keeps
-    /// the exact segment relation authoritative while following the
-    /// candidate-pruning role used by sweep-line intersection methods such as
-    /// sweep-line scheduling.
+    /// Return point, overlap and uncertain segment relations in lexicographic
+    /// source index order. Missing bounds leave the pair eligible. An empty
+    /// list means no contacts survived. Denied work or cancellation blocks
+    /// the operation even for disjoint strings.
     pub fn intersect_curve_string(
         &self,
         other: &Self,
@@ -957,6 +1030,7 @@ impl CurveString2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Vec<CurveStringIntersection>> {
+        crate::policy::check_curve_work()?;
         let self_boxes = self
             .segments
             .iter()
@@ -979,6 +1053,8 @@ impl CurveString2 {
         crate::prepared::curve_string_facts(self)
     }
 
+    /// Borrow the selected outer vertex. An unchecked empty sequence has neither
+    /// endpoint.
     fn endpoint(&self, endpoint: CurveStringEndpoint2) -> CurveResult<&Point2> {
         match endpoint {
             CurveStringEndpoint2::Start => self.start().ok_or(CurveError::EmptyCurveString),
@@ -986,6 +1062,8 @@ impl CurveString2 {
         }
     }
 
+    /// Return the squared endpoint distance and the policy decision on its vanishing.
+    /// Preserve an unresolved sign independently of the distance expression.
     fn classify_endpoint_pair(
         &self,
         other: &Self,
@@ -1003,6 +1081,8 @@ impl CurveString2 {
         Ok((distance_squared, connection))
     }
 
+    /// Evaluate the four oriented endpoint choices in link order so uniqueness and
+    /// distance comparisons consider the same pairs.
     fn endpoint_link_pairs(
         &self,
         other: &Self,
@@ -1028,6 +1108,8 @@ impl CurveString2 {
         ])
     }
 
+    /// Map a link orientation to endpoints on the original operands and attach their
+    /// separation and connection evidence.
     fn endpoint_pair_for_kind(
         &self,
         other: &Self,
@@ -1059,7 +1141,8 @@ impl CurveString2 {
 }
 
 impl CurveStringTrimPoint2 {
-    /// Constructs a segment-local trim point.
+    /// Store a zero-based segment index and fraction without checking a
+    /// particular string. The trim operation checks the index and range.
     pub const fn new(segment_index: usize, param: Real) -> Self {
         Self {
             segment_index,
@@ -1078,29 +1161,58 @@ impl CurveStringTrimPoint2 {
     }
 }
 
+/// Outcome of restricting a single source segment while assembling a string in traversal
+/// order.
 enum SegmentTrimMaterialization {
-    Materialized(Segment2),
+    /// A positive-length piece is ready for connectivity validation.
+    Materialized(
+        /// The retained line or circular arc in the source direction.
+        Segment2,
+    ),
+    /// The selected parameter range has zero width and contributes no segment.
     SkippedEmpty,
-    Unresolved(UncertaintyReason),
+    /// The caller must stop assembling the trim.
+    Unresolved(
+        /// Decision that prevented materialization of this interval.
+        UncertaintyReason,
+    ),
 }
 
+/// One occurrence of a point on a string, retaining both its local chart and the
+/// coordinate used to establish incidence.
 #[derive(Clone, Debug, PartialEq)]
 struct LocatedTrimPoint2 {
+    /// The segment index and local parameter distinguish different visits to the same
+    /// point.
     trim_point: CurveStringTrimPoint2,
+    /// Incident coordinate reused as the new vertex without reevaluation from an angular
+    /// fraction.
     point: Point2,
 }
 
+/// Point contacts and any obstacle to selecting a unique cut from one cutter's records.
 struct CurveTrimHitExtraction {
+    /// Isolated contact coordinates in event order, including repeated records.
     hits: Vec<Point2>,
+    /// The last overlap or uncertain relation encountered. Any such record blocks the
+    /// cut.
     blocker: Option<UncertaintyReason>,
 }
 
+/// One oriented endpoint choice with the evidence needed for direct linking or a nearest
+/// connector.
 struct CurveStringEndpointPair2 {
+    /// Reversal and concatenation choice if this pair is selected.
     kind: CurveStringLinkKind2,
+    /// Squared chord length used to compare candidates without square roots.
     distance_squared: Real,
+    /// Whether the endpoints coincide under the active policy.
     connection: Classification<bool>,
 }
 
+/// Collect individual point contacts without merging repeated coordinates. An overlap,
+/// including a mixed overlap and point, or an unresolved relation blocks unique
+/// selection.
 fn extract_curve_trim_hits(events: &[CurveStringIntersection]) -> CurveTrimHitExtraction {
     let mut hits = Vec::new();
     let mut blocker = None;
@@ -1156,6 +1268,8 @@ fn extract_curve_trim_hits(events: &[CurveStringIntersection]) -> CurveTrimHitEx
     CurveTrimHitExtraction { hits, blocker }
 }
 
+/// Return the sole unblocked hit. Zero or multiple records leave the cutting location
+/// ambiguous.
 fn single_curve_trim_hit(extraction: &CurveTrimHitExtraction) -> Result<Point2, UncertaintyReason> {
     if let Some(blocker) = extraction.blocker {
         return Err(blocker);
@@ -1166,6 +1280,9 @@ fn single_curve_trim_hit(extraction: &CurveTrimHitExtraction) -> Result<Point2, 
     }
 }
 
+/// For adjacent lines sharing a junction, require collinearity and a strictly positive
+/// direction dot product. A merge constructs a new line between the outer vertices.
+/// Preserve unresolved predicates.
 pub(crate) fn merge_adjacent_line_segments(
     current: &Segment2,
     next: &Segment2,
@@ -1194,6 +1311,8 @@ pub(crate) fn merge_adjacent_line_segments(
     }
 }
 
+/// Reject a missing segment or a proved parameter outside the unit interval. An
+/// unresolved comparison leaves ordering and endpoint checks to the trim kernel.
 fn validate_trim_point(
     curve_string: &CurveString2,
     point: &CurveStringTrimPoint2,
@@ -1209,6 +1328,8 @@ fn validate_trim_point(
     }
 }
 
+/// Order locations by segment index, comparing local parameters under the policy only
+/// within one segment.
 fn compare_trim_points(
     start: &CurveStringTrimPoint2,
     end: &CurveStringTrimPoint2,
@@ -1221,6 +1342,9 @@ fn compare_trim_points(
     }
 }
 
+/// Validate local direction and distinguish zero width from a full interval before
+/// restricting the source. Reuse a full segment, including its retained construction
+/// evidence.
 fn trim_segment_by_range(
     source_segment: &Segment2,
     source_range: &ParamRange,
@@ -1255,6 +1379,8 @@ fn trim_segment_by_range(
     }
 }
 
+/// Evaluate the ordered endpoints on the line and retain its supporting line, offset
+/// provenance and forward direction in the fragment.
 fn trim_line_segment_by_range(
     line: &LineSeg2,
     source_range: &ParamRange,
@@ -1266,6 +1392,8 @@ fn trim_line_segment_by_range(
         .map(SegmentTrimMaterialization::Materialized)
 }
 
+/// Evaluate two sweep fractions and restrict the parent arc with the same range. An
+/// unresolved endpoint or fragment blocks the trim.
 fn trim_arc_segment_by_range(
     arc: &CircularArc2,
     source_range: &ParamRange,
@@ -1291,6 +1419,8 @@ fn trim_arc_segment_by_range(
     }
 }
 
+/// Restrict an ordered interval using already located vertices. Skip zero width, reject
+/// reversed bounds and preserve source support when constructing the piece.
 fn trim_segment_by_point_range(
     source_segment: &Segment2,
     source_range: &ParamRange,
@@ -1327,6 +1457,9 @@ fn trim_segment_by_point_range(
     }
 }
 
+/// Check both points against the source arc. For positive width a return to the same
+/// point needs proof of the full traversal before reusing the arc. Distinct endpoints
+/// retain the parent sweep chart.
 fn trim_arc_segment_by_point_range(
     source_arc: &CircularArc2,
     source_range: &ParamRange,
@@ -1349,7 +1482,20 @@ fn trim_arc_segment_by_point_range(
 
     let distance = start_point.distance_squared(end_point);
     match is_zero(&distance, policy) {
-        Some(true) => Ok(SegmentTrimMaterialization::SkippedEmpty),
+        // The parameter interval already has positive width. A full
+        // traversal of a circle returns to its seam without losing length.
+        Some(true)
+            if start_point == source_arc.start()
+                && end_point == source_arc.end()
+                && trim_range_is_full(source_range, &policy.strict_counterpart()) == Some(true) =>
+        {
+            Ok(SegmentTrimMaterialization::Materialized(Segment2::Arc(
+                source_arc.clone(),
+            )))
+        }
+        Some(true) => Ok(SegmentTrimMaterialization::Unresolved(
+            UncertaintyReason::Boundary,
+        )),
         Some(false) => match source_arc.fragment_between_sweep_range(
             start_point.clone(),
             end_point.clone(),
@@ -1367,12 +1513,16 @@ fn trim_arc_segment_by_point_range(
     }
 }
 
+/// Check whether the range starts at zero and ends at one. An undecided bound leaves
+/// full coverage unknown.
 fn trim_range_is_full(range: &ParamRange, policy: &CurveContext) -> Option<bool> {
     let start_is_zero = compare_reals(range.start(), &Real::zero(), policy)? == Ordering::Equal;
     let end_is_one = compare_reals(range.end(), &Real::one(), policy)? == Ordering::Equal;
     Some(start_is_zero && end_is_one)
 }
 
+/// Test each segment for incidence and recover its local parameter. Unresolved incidence
+/// blocks selection, as do missing or ambiguous locations.
 fn locate_trim_point(
     curve_string: &CurveString2,
     point: &Point2,
@@ -1399,6 +1549,8 @@ fn locate_trim_point(
     }
 }
 
+/// Accept one visit or consecutive end-to-start duplicates at a shared junction. Choose
+/// the last occurrence so a cut at a vertex starts the outgoing segment.
 fn canonical_located_trim_point(
     mut located: Vec<LocatedTrimPoint2>,
     policy: &CurveContext,
@@ -1428,6 +1580,8 @@ fn canonical_located_trim_point(
     }
 }
 
+/// Require adjacent source indices and the local parameters one then zero. Unresolved
+/// fractions cannot certify a shared junction.
 fn adjacent_vertex_duplicate(
     left: &LocatedTrimPoint2,
     right: &LocatedTrimPoint2,
@@ -1441,6 +1595,8 @@ fn adjacent_vertex_duplicate(
     left_at_end == Some(Ordering::Equal) && right_at_start == Some(Ordering::Equal)
 }
 
+/// Recover a local chart coordinate for a point already admitted by the segment's
+/// incidence predicate.
 fn segment_point_parameter(
     segment: &Segment2,
     point: &Point2,
@@ -1452,6 +1608,9 @@ fn segment_point_parameter(
     }
 }
 
+/// Invert the line chart along a nonzero component, preferring x. Permit parameters
+/// outside the segment for extension and propagate an unresolved component or division
+/// error.
 fn line_point_parameter(
     line: &LineSeg2,
     point: &Point2,
@@ -1476,6 +1635,8 @@ fn line_point_parameter(
     }
 }
 
+/// Recover the directed fraction of the selected sweep for a point known to lie on the
+/// arc.
 fn arc_sweep_parameter(
     arc: &CircularArc2,
     point: &Point2,
@@ -1531,6 +1692,8 @@ impl CurveStringIntersection {
     }
 }
 
+/// Apply the chosen operand order and reversals, concatenate without a connector and
+/// validate all resulting junctions.
 fn linked_curve_string(
     first: &CurveString2,
     second: &CurveString2,
@@ -1559,6 +1722,9 @@ fn linked_curve_string(
     CurveString2::try_new(segments)
 }
 
+/// Orient the strings for the selected endpoints, insert a straight connector and return
+/// its index with the validated result. Reject missing endpoints or invalid line
+/// geometry.
 fn connected_curve_string(
     first: &CurveString2,
     second: &CurveString2,
@@ -1618,6 +1784,8 @@ fn connected_curve_string(
     CurveString2::try_new(segments).map(|curve_string| (curve_string, connector_segment_index))
 }
 
+/// Reverse both segment order and each individual traversal so adjacent pieces still
+/// meet.
 fn reversed_segments(segments: &[Segment2]) -> Vec<Segment2> {
     segments
         .iter()
@@ -1626,6 +1794,9 @@ fn reversed_segments(segments: &[Segment2]) -> Vec<Segment2> {
         .collect::<Vec<_>>()
 }
 
+/// Reuse per-segment bounds in the original traversal order. Scan scheduled or all
+/// pairs, skip only proved misses and retain source indices, endpoints and undecided
+/// relations. Work denial discards the partial list.
 pub(crate) fn intersect_curve_strings_with_cached_aabbs(
     first: &CurveString2,
     second: &CurveString2,
@@ -1633,80 +1804,114 @@ pub(crate) fn intersect_curve_strings_with_cached_aabbs(
     second_segment_boxes: &[Option<Aabb2>],
     policy: &CurveContext,
 ) -> CurveResult<Vec<CurveStringIntersection>> {
-    let mut intersections = Vec::new();
-    let x_overlap_schedule =
-        curve_string_x_overlap_schedule(first_segment_boxes, second_segment_boxes);
+    crate::policy::curve_result_with_work(|| {
+        let mut intersections = Vec::new();
+        let x_overlap_schedule =
+            curve_string_x_overlap_schedule(first_segment_boxes, second_segment_boxes);
 
-    for (a_segment_index, a_segment) in first.segments.iter().enumerate() {
-        for b_segment_index in x_overlap_schedule.as_ref().map_or_else(
-            || CurveStringXOverlapCandidates::All(0..second.segments.len()),
-            |schedule| schedule.candidates_for(a_segment_index),
-        ) {
-            let b_segment = &second.segments[b_segment_index];
-            if let (Some(Some(a_box)), Some(Some(b_box))) = (
-                first_segment_boxes.get(a_segment_index),
-                second_segment_boxes.get(b_segment_index),
-            ) && aabbs_decided_disjoint(a_box, b_box, policy)
-            {
-                continue;
-            }
+        for (a_segment_index, a_segment) in first.segments.iter().enumerate() {
+            crate::policy::check_curve_work()?;
+            for b_segment_index in x_overlap_schedule.as_ref().map_or_else(
+                || CurveStringXOverlapCandidates::All(0..second.segments.len()),
+                |schedule| schedule.candidates_for(a_segment_index),
+            ) {
+                let b_segment = &second.segments[b_segment_index];
+                if let (Some(Some(a_box)), Some(Some(b_box))) = (
+                    first_segment_boxes.get(a_segment_index),
+                    second_segment_boxes.get(b_segment_index),
+                ) && aabbs_decided_disjoint(a_box, b_box, policy)
+                {
+                    continue;
+                }
 
-            let relation = a_segment.intersect_segment_with_policy(b_segment, policy)?;
-            if !relation.is_none() {
-                intersections.push(CurveStringIntersection {
-                    a_segment_index,
-                    b_segment_index,
-                    a_segment_kind: a_segment.kind(),
-                    b_segment_kind: b_segment.kind(),
-                    a_segment_start_point: a_segment.start().clone(),
-                    a_segment_end_point: a_segment.end().clone(),
-                    b_segment_start_point: b_segment.start().clone(),
-                    b_segment_end_point: b_segment.end().clone(),
-                    relation,
-                });
+                let relation = a_segment.intersect_segment_with_policy(b_segment, policy)?;
+                if !relation.is_none() {
+                    intersections.push(CurveStringIntersection {
+                        a_segment_index,
+                        b_segment_index,
+                        a_segment_kind: a_segment.kind(),
+                        b_segment_kind: b_segment.kind(),
+                        a_segment_start_point: a_segment.start().clone(),
+                        a_segment_end_point: a_segment.end().clone(),
+                        b_segment_start_point: b_segment.start().clone(),
+                        b_segment_end_point: b_segment.end().clone(),
+                        relation,
+                    });
+                }
             }
         }
-    }
 
-    Ok(intersections)
+        Ok(intersections)
+    })
 }
 
+/// Binary precision requested for certified rational enclosures when an x extremum lacks
+/// a borrowed rational representation.
 const CURVE_STRING_X_SWEEP_PRECISION: i32 = -32;
 
+/// Tie order for closed x intervals. Activating both operands before removing either one
+/// preserves point contacts at equal coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum CurveStringXEventKind {
+    /// Activate a first-string segment and record the currently active second segments.
     FirstStart,
+    /// Activate a second-string segment and add it to each active first row.
     SecondStart,
+    /// Remove a first-string segment after all starts at this coordinate.
     FirstEnd,
+    /// Remove a second-string segment after all starts at this coordinate.
     SecondEnd,
 }
 
+/// One conservative interval endpoint used to count and then enumerate possible segment
+/// pairs.
 #[derive(Clone, Debug)]
 struct CurveStringXEvent {
+    /// Rational lower or upper x bound for the source segment.
     coordinate: Rational,
+    /// Operand and activation order at coincident boundaries.
     kind: CurveStringXEventKind,
+    /// Segment position within the operand identified by the event kind.
     segment_index: usize,
 }
 
+/// Sparse candidate rows for one fixed pair of segment sequences. Each row may still
+/// contain disjoint segments.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CurveStringXOverlapSchedule {
+    /// Sorted distinct second indices for each first segment. No y or incidence test has
+    /// been applied.
     candidates: Vec<Vec<usize>>,
 }
 
 impl CurveStringXOverlapSchedule {
+    /// Borrow the candidate row for a valid first segment index. An out-of-bounds index
+    /// panics.
     pub(crate) fn candidates_for(&self, first_index: usize) -> CurveStringXOverlapCandidates<'_> {
         CurveStringXOverlapCandidates::Scheduled(self.candidates[first_index].iter().copied())
     }
 }
 
+/// Iterate the second indices for one first segment in original traversal order, with or
+/// without a sweep schedule.
 pub(crate) enum CurveStringXOverlapCandidates<'a> {
-    All(Range<usize>),
-    Scheduled(Copied<slice::Iter<'a, usize>>),
+    /// Use the full second sequence when no schedule was admitted.
+    All(
+        /// Unvisited portion of the second segment range.
+        Range<usize>,
+    ),
+    /// Use only pairs surviving the conservative x sweep.
+    Scheduled(
+        /// Remaining second indices in one borrowed candidate row.
+        Copied<slice::Iter<'a, usize>>,
+    ),
 }
 
 impl Iterator for CurveStringXOverlapCandidates<'_> {
+    /// Zero-based segment position in the second string.
     type Item = usize;
 
+    /// Advance the underlying range or borrowed row by one candidate.
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::All(indices) => indices.next(),
@@ -1715,11 +1920,17 @@ impl Iterator for CurveStringXOverlapCandidates<'_> {
     }
 }
 
+/// Try a closed-interval sweep for at least 4,096 pairs. Missing bounds or enclosures,
+/// sampled density, or a count above half the Cartesian product or 1,048,576 candidates
+/// selects a flat scan.
 pub(crate) fn curve_string_x_overlap_schedule(
     first_boxes: &[Option<Aabb2>],
     second_boxes: &[Option<Aabb2>],
 ) -> Option<CurveStringXOverlapSchedule> {
+    /// Avoid sorting endpoints below this many Cartesian segment pairs.
     const MINIMUM_FLAT_PAIR_COUNT: usize = 4_096;
+    /// Cap the retained schedule at 1,048,576 pairs even when the input product is much
+    /// larger.
     const MAXIMUM_MATERIALIZED_PAIR_COUNT: usize = 1 << 20;
 
     let flat_pair_count = first_boxes.len().saturating_mul(second_boxes.len());
@@ -1838,6 +2049,8 @@ pub(crate) fn curve_string_x_overlap_schedule(
     Some(CurveStringXOverlapSchedule { candidates })
 }
 
+/// Use rational extrema directly when available. Otherwise enclose each extremum outward
+/// and decline the sweep if either enclosure fails.
 fn conservative_x_interval(bbox: &Aabb2) -> Option<[Rational; 2]> {
     Some([
         bbox.min_x().exact_rational_ref().cloned().or_else(|| {
@@ -1853,9 +2066,14 @@ fn conservative_x_interval(bbox: &Aabb2) -> Option<[Rational; 2]> {
     ])
 }
 
+/// Prefer a flat scan if more than half the sampled exact x intervals overlap across
+/// operands. Missing rational sample data leaves the full sweep eligible.
 fn sampled_exact_rational_x_overlap_is_dense(first: &[&Aabb2], second: &[&Aabb2]) -> bool {
+    /// Maximum sample positions per operand for the density estimate.
     const SAMPLE_COUNT: usize = 8;
 
+    /// Space sample indices across the sequence, including both extremes when at least
+    /// two entries exist.
     fn indices(len: usize) -> Vec<usize> {
         let count = len.min(SAMPLE_COUNT);
         match count {
@@ -1904,6 +2122,143 @@ fn sampled_exact_rational_x_overlap_is_dense(first: &[&Aabb2], second: &[&Aabb2]
 mod line_trim_provenance_tests {
     use super::*;
 
+    /// Build a directed segment from two distinct integer vertices.
+    fn line(a: Point2, b: Point2) -> Segment2 {
+        Segment2::Line(LineSeg2::try_new(a, b).unwrap())
+    }
+
+    /// Retain the complete unit circle between two partial lines. The
+    /// negative x axis must still meet the circle after either trim.
+    #[test]
+    fn open_string_trim_keeps_interior_full_turn() {
+        use crate::test_support::point as p;
+        let cutter = |a, b| CurveString2::try_new(vec![line(a, b)]).unwrap();
+        for clockwise in [false, true] {
+            let arc = Segment2::Arc(
+                CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), clockwise).unwrap(),
+            );
+            let source = CurveString2::try_new(vec![
+                line(p(3, 0), p(1, 0)),
+                arc.clone(),
+                line(p(1, 0), p(1, 4)),
+            ])
+            .unwrap();
+            let expected = [(0, p(2, 0), p(1, 0)), (2, p(1, 0), p(1, 2))];
+            let from_points = source.trim_between_points(&p(2, 0), &p(1, 2)).unwrap();
+            let from_cutters = source
+                .trim_between_curve_intersections(
+                    &cutter(p(2, -1), p(2, 1)),
+                    &cutter(p(0, 2), p(2, 2)),
+                )
+                .unwrap();
+            assert_eq!([from_points.len(), from_cutters.len()], [3, 3]);
+            for trimmed in [from_points, from_cutters] {
+                assert_eq!(trimmed.segments()[1], arc);
+                for (index, start, end) in &expected {
+                    let (Segment2::Line(original), Segment2::Line(piece)) =
+                        (&source.segments()[*index], &trimmed.segments()[*index])
+                    else {
+                        panic!("the adjoining pieces must remain lines");
+                    };
+                    assert_eq!((piece.start(), piece.end()), (start, end));
+                    assert!(piece.has_retained_support() && piece.shares_support_line(original));
+                }
+                let events = trimmed
+                    .intersect_curve_string(&cutter(p(-2, 0), p(0, 0)))
+                    .unwrap();
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].a_segment_index(), 1);
+                let SegmentIntersection::LineArc {
+                    order: crate::LineArcOrder::ArcThenLine,
+                    result: LineArcIntersection::Point(hit),
+                } = events[0].relation()
+                else {
+                    panic!("the negative x radius must intersect only the retained arc");
+                };
+                assert_eq!(hit.point, p(-1, 0));
+                for value in [&hit.line_param, &hit.arc_param] {
+                    assert_eq!(
+                        compare_reals(value, &r!(1 / 2), &CurveContext::STRICT),
+                        Some(Ordering::Equal)
+                    );
+                }
+            }
+        }
+    }
+
+    /// A recorded denial must block even a disjoint scan, an unchanged
+    /// full trim or a single-string join. Verify exact recovery on retry.
+    #[test]
+    fn open_string_edits_after_denial() {
+        use crate::test_support::point as p;
+        use CurveStringEndpoint2::{End, Start};
+        let path = |x, y| CurveString2::try_new(vec![line(p(x, 0), p(y, 0))]).unwrap();
+        let first = path(0, 2);
+        let next = path(2, 4);
+        let far = path(4, 6);
+        let trim = || {
+            first.trim_between_parameters(
+                CurveStringTrimPoint2::new(0, Real::zero()),
+                CurveStringTrimPoint2::new(0, Real::one()),
+            )
+        };
+        let extend = || first.extend_endpoint_to_point(End, p(4, 0));
+        let first_box = [decided_segment_aabb(&first.segments()[0])];
+        let far_box = [decided_segment_aabb(&far.segments()[0])];
+        assert!(first_box[0].is_some() && far_box[0].is_some());
+        let cached = || {
+            intersect_curve_strings_with_cached_aabbs(
+                &first,
+                &far,
+                &first_box,
+                &far_box,
+                &CurveContext::STRICT,
+            )
+        };
+        crate::test_support::after_denial(|| {
+            let blocked = |error: Option<crate::ExactCurveError>| {
+                matches!(error, Some(crate::ExactCurveError::Blocked(b))
+                    if b.reason() == UncertaintyReason::BudgetExhausted)
+            };
+            assert_eq!(
+                [
+                    blocked(first.intersect_curve_string(&far).err()),
+                    matches!(
+                        cached(),
+                        Err(CurveError::UncertainFiniteCurveProjection {
+                            reason: UncertaintyReason::BudgetExhausted
+                        })
+                    ),
+                    blocked(first.endpoint_connection(&next, End, Start).err()),
+                    blocked(first.link_connected_endpoints(&next).err()),
+                    blocked(CurveString2::link_ordered_connected_endpoints([first.clone()]).err()),
+                    blocked(first.connect_end_to_start_with_line(&far).err()),
+                    blocked(first.connect_nearest_endpoints_with_line(&far).err()),
+                    blocked(first.merge_adjacent_collinear_lines().err()),
+                    blocked(trim().err()),
+                    blocked(first.trim_between_points(&p(0, 0), &p(1, 0)).err()),
+                    blocked(extend().err()),
+                    matches!(
+                        first.remove_adjacent_reversed_duplicates(),
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    ),
+                ],
+                [true; 12]
+            );
+        });
+        assert!(first.intersect_curve_string(&far).unwrap().is_empty());
+        assert!(cached().unwrap().is_empty());
+        assert!(first.endpoint_connection(&next, End, Start).unwrap());
+        assert_eq!(trim().unwrap(), first);
+        assert_eq!(extend().unwrap(), path(0, 4));
+        let joined = first.link_connected_endpoints(&next).unwrap().unwrap();
+        assert_eq!(joined.merge_adjacent_collinear_lines().unwrap(), path(0, 4));
+    }
+
+    /// Check support, offset and traversal after line restrictions by parameters and
+    /// points, including reversal and repeated offset.
     #[test]
     fn native_line_trims_keep_support_offset_and_traversal() {
         let policy = CurveContext::STRICT;
