@@ -3,6 +3,8 @@ use crate::geometry::{
 };
 use crate::{PREDICATE_POLICY, PcbRegion, Scalar};
 
+/// Close a weighted quintic Bézier with a chord. Verify that its native integral is
+/// unavailable before attaching the triangular report outline.
 fn unavailable_area() -> Polygon<f64> {
     use hypercurve::{
         Curve2, CurvePath2, CurveRegion2, CurveRegionLoopRole, FillRule, LineSeg2, Point2,
@@ -44,15 +46,21 @@ fn unavailable_area() -> Polygon<f64> {
         vec![],
     )
 }
+
+/// Wrap the unavailable integral as a single layer with no metadata.
 fn unavailable_profile() -> PcbRegion {
     polygons_to_profile(vec![unavailable_area()], None)
 }
+
+/// Require an explicit geometry warning, allowing independent findings in the same batch.
 fn uncertainty(findings: &[crate::Violation]) {
     assert!(
         findings.iter().any(|f| f.check == "geometry-uncertainty"),
         "{findings:?}"
     );
 }
+
+/// Keep a feature with an unavailable integral visible to the minimum-area review.
 #[test]
 fn tiny_feature_cannot_skip_unavailable_area() {
     uncertainty(&crate::checks::tiny_layer_feature_readiness(
@@ -61,6 +69,9 @@ fn tiny_feature_cannot_skip_unavailable_area() {
         &Scalar::one(),
     ));
 }
+
+/// An unavailable integral requires a warning without claiming that the layer parsed to an
+/// empty set.
 #[test]
 fn layer_sanity_cannot_describe_unavailable_area_as_empty() {
     let findings = crate::checks::layer_sanity("F.Cu", &unavailable_profile(), None);
@@ -71,6 +82,9 @@ fn layer_sanity_cannot_describe_unavailable_area_as_empty() {
             .is_some_and(|m| m.contains("parsed to empty"))
     }));
 }
+
+/// Retain both layer labels in input order when the first layer cannot supply the numerator or
+/// denominator for balance.
 #[test]
 fn copper_balance_cannot_drop_a_layer_with_unavailable_area() {
     let findings = crate::checks::copper_balance(
@@ -87,6 +101,9 @@ fn copper_balance_cannot_drop_a_layer_with_unavailable_area() {
     uncertainty(&findings);
     assert_eq!(findings[0].layers, ["F.Cu", "B.Cu"]);
 }
+
+/// Even two copies of the same profile need an area decision. Preserve the sorted pair of
+/// layer labels on failure.
 #[test]
 fn duplicate_layer_check_cannot_drop_unavailable_area() {
     let profile = unavailable_profile();
@@ -97,6 +114,8 @@ fn duplicate_layer_check_cannot_drop_unavailable_area() {
     uncertainty(&findings);
     assert_eq!(findings[0].layers, ["B.Cu", "F.Cu"]);
 }
+
+/// An empty paste layer cannot bypass the required measurement of the underlying copper.
 #[test]
 fn paste_ratio_cannot_skip_a_required_copper_area() {
     uncertainty(&crate::checks::paste_aperture_ratio(
@@ -109,6 +128,9 @@ fn paste_ratio_cannot_skip_a_required_copper_area() {
         &Scalar::zero(),
     ));
 }
+
+/// Fail shape conversion when the native integral is unavailable even at a zero reporting
+/// threshold.
 #[test]
 fn report_filter_cannot_erase_an_unavailable_area() {
     let shapes = crate::geometry::multipolygon_to_shapes_scalar(
@@ -120,6 +142,9 @@ fn report_filter_cannot_erase_an_unavailable_area() {
         "unavailable area must be a typed failure, not empty success"
     );
 }
+
+/// Force a strict comparison against an unresolved representation of one. A unit square must
+/// not silently disappear at the gate.
 #[test]
 fn report_filter_cannot_treat_an_unknown_threshold_as_below_gate() {
     let sine = Scalar::e().sin();
@@ -135,6 +160,8 @@ fn report_filter_cannot_treat_an_unknown_threshold_as_below_gate() {
         "unknown comparison must be a typed failure, not empty success"
     );
 }
+
+/// Once the shared budget has been denied, even the empty collection must fail its area query.
 #[test]
 fn exhausted_empty_area_collection_cannot_publish_zero() {
     let result =
@@ -144,6 +171,9 @@ fn exhausted_empty_area_collection_cannot_publish_zero() {
         });
     assert!(result.result.is_err());
 }
+
+/// Two coincident unit squares cover the same area as one on the opposing layer at a balance
+/// limit of one.
 #[test]
 fn copper_balance_uses_filled_sets_not_authored_duplicate_counts() {
     let polygon = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0);
@@ -157,6 +187,8 @@ fn copper_balance_uses_filled_sets_not_authored_duplicate_counts() {
     let findings = crate::checks::copper_balance(&layers, &Scalar::one(), &Scalar::zero());
     assert!(findings.is_empty(), "{findings:?}");
 }
+
+/// A retained construction error on a rectangle must survive the direct polygon area query.
 #[test]
 fn retained_polygon_failure_already_blocks_measurement() {
     let polygon =
@@ -164,6 +196,8 @@ fn retained_polygon_failure_already_blocks_measurement() {
     assert!(polygon.try_area().is_err());
 }
 
+/// Repeated identical paste openings still cover the copper pad once, within the ten percent
+/// tolerance.
 #[test]
 fn duplicate_paste_profiles_cannot_double_the_coverage_ratio() {
     let pad = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0);
@@ -181,6 +215,8 @@ fn duplicate_paste_profiles_cannot_double_the_coverage_ratio() {
     assert!(findings.is_empty(), "{findings:?}");
 }
 
+/// Coincident mask openings over one pad have a filled area ratio of one within the configured
+/// band.
 #[test]
 fn duplicate_mask_profiles_cannot_double_the_opening_ratio() {
     let pad = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0);
@@ -198,6 +234,8 @@ fn duplicate_mask_profiles_cannot_double_the_opening_ratio() {
     assert!(findings.is_empty(), "{findings:?}");
 }
 
+/// Two records for one full-pad aperture must still trigger the single-opening warning above
+/// eighty percent coverage.
 #[test]
 fn duplicate_apertures_cannot_claim_to_be_a_windowpane() {
     let pad = rect_polygon([0.0, 0.0], [2.0, 2.0], 0.0);
@@ -216,6 +254,7 @@ fn duplicate_apertures_cannot_claim_to_be_a_windowpane() {
     assert_eq!(findings[0].check, "thermal-pad-paste-windowpane-readiness");
 }
 
+/// Duplicating only the left paste record must leave the two neighboring pads equally covered.
 #[test]
 fn duplicate_paste_cannot_create_a_tombstone_imbalance() {
     let left = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0);
@@ -234,6 +273,8 @@ fn duplicate_paste_cannot_create_a_tombstone_imbalance() {
     assert!(findings.is_empty(), "{findings:?}");
 }
 
+/// Gate a unit disk at 3.13 using its native area and retain the requested sample count plus
+/// the closing point in the report.
 #[test]
 fn report_area_gate_uses_native_circle_independently_of_sampling() {
     for samples in [17, 48, 128] {
@@ -248,6 +289,8 @@ fn report_area_gate_uses_native_circle_independently_of_sampling() {
     }
 }
 
+/// Exercise the tiny-feature branch of layer sanity. An unavailable area must make that
+/// executed check uncertain and block completion.
 #[test]
 fn area_failures_become_blocking_readiness_receipts() {
     let mut findings = Vec::new();
@@ -269,6 +312,8 @@ fn area_failures_become_blocking_readiness_receipts() {
     uncertainty(&findings);
 }
 
+/// Require uncertainty from both minimum opening checks and from stencil and aperture ratio
+/// checks on the same weighted boundary.
 #[test]
 fn required_aperture_measurements_do_not_skip_unavailable_integrals() {
     let region = unavailable_profile();
@@ -299,6 +344,8 @@ fn required_aperture_measurements_do_not_skip_unavailable_integrals() {
     }
 }
 
+/// Keep undecidable unit thresholds visible to sanity, feature and balance checks both
+/// directly and under an enclosing preview.
 #[test]
 fn unknown_area_limits_stay_uncertain_inside_preview() {
     let sine = Scalar::e().sin();
@@ -332,6 +379,8 @@ fn unknown_area_limits_stay_uncertain_inside_preview() {
         .evaluate(query);
 }
 
+/// Reject a batch with a later unavailable integral and identify the report filter when an
+/// exact rectangle area exceeds finite binary64 range.
 #[test]
 fn report_filter_cannot_publish_partial_shapes_or_nonfinite_output() {
     let valid = rect_polygon([0.0, 0.0], [1.0, 1.0], 0.0);
@@ -351,6 +400,8 @@ fn report_filter_cannot_publish_partial_shapes_or_nonfinite_output() {
     assert!(error.detail.contains("not finite"));
 }
 
+/// Deny cold and primed area queries, including empty fast paths. After leaving the scope,
+/// recover the unit area and its single report shape.
 #[test]
 fn area_cache_and_report_queries_reject_exhaustion_then_retry() {
     for warm in [false, true] {
@@ -391,6 +442,8 @@ fn area_cache_and_report_queries_reject_exhaustion_then_retry() {
     }
 }
 
+/// Count a duplicated square ring once and add the unit island inside its hole. Distinguish a
+/// valid empty collection from a failed empty source.
 #[test]
 fn area_collection_regularizes_overlap_and_preserves_holes() {
     let exterior = rect_polygon([0.0, 0.0], [4.0, 4.0], 0.0);
@@ -411,6 +464,8 @@ fn area_collection_regularizes_overlap_and_preserves_holes() {
     assert!(crate::checks::combine_regions(vec![failed]).is_err());
 }
 
+/// Share a disk across four workers. Denied scopes reject both queries while neighboring
+/// preview scopes still obtain pi and one report shape.
 #[test]
 fn concurrent_preview_and_denied_area_queries_remain_independent() {
     let polygon = crate::geometry::circle_polygon([0.0, 0.0], 1.0, 17);
@@ -467,6 +522,8 @@ fn concurrent_preview_and_denied_area_queries_remain_independent() {
     });
 }
 
+/// A copper hole splits the covered area of a single paste strip. Keep the warning for one
+/// physical aperture.
 #[test]
 fn one_aperture_split_by_a_copper_hole_remains_one_physical_opening() {
     let outer = rect_polygon([0.0, 0.0], [4.0, 4.0], 0.0);

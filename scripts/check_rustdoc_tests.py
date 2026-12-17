@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check function docs on rustc --test -Zunpretty=expanded output.
 
-Use one libtest expansion per file. Rustdoc JSON under cfg(test) omits
+Use one libtest expansion per file. Optionally supply the same test
+executable's unfiltered --list output to verify module-qualified names.
+Rustdoc JSON under cfg(test) omits
 the harness functions. Check the compiler's descriptor and entry point
 formats before attributing prose to a function. Exit 1 for missing prose
 and 2 for an empty, incomplete or unrecognized inventory.
@@ -44,7 +46,27 @@ def function_documented(tail, name):
     return documented
 
 
-def test_coverage(expanded):
+def check_test_list(rows, listing):
+    """Compare qualified names and multiplicities with a complete test-only libtest listing."""
+    lines = listing.splitlines()
+    summary = lines and re.fullmatch(r"(\d+) tests?, 0 benchmarks", lines[-1])
+    if not summary or len(lines) < 3 or lines[-2] != "":
+        raise ValueError("expected a complete libtest --list report without benchmarks")
+    names = Counter()
+    for line in lines[:-2]:
+        name, _, kind = line.rpartition(": ")
+        if not name or kind != "test":
+            raise ValueError(f"invalid libtest entry: {line!r}")
+        names[name] += 1
+    if sum(names.values()) != int(summary[1]):
+        raise ValueError("libtest --list count disagrees with its entries")
+    expanded = Counter(row[0] for row in rows)
+    if names != expanded:
+        raise ValueError(f"libtest names disagree: missing from expansion {dict(names - expanded)}, "
+                         f"unexpected in expansion {dict(expanded - names)}")
+
+
+def test_coverage(expanded, *, test_list=None):
     """Return qualified names, source locations and presence of nonblank docs."""
     harness = re.search(r"test::test_main_(?:static|env_args)\(&\[(.*?)\]\)\s*}\s*\Z",
                         expanded, re.S)
@@ -64,6 +86,8 @@ def test_coverage(expanded):
         rows.append((name, source[1], int(source[2]), function_documented(block[call.end():], name)))
     if not rows or entries != Counter("&" + row[0].rsplit("::", 1)[-1] for row in rows):
         raise ValueError("test descriptors disagree with the libtest entry point")
+    if test_list is not None:
+        check_test_list(rows, test_list)
     return rows
 
 
@@ -71,9 +95,11 @@ def main():
     """Report missing tests by qualified name and compiler source location."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("expansion", type=Path)
+    parser.add_argument("--test-list", type=Path, help="stdout from the matching test binary --list")
     args = parser.parse_args()
     try:
-        rows = test_coverage(args.expansion.read_text(encoding="utf-8"))
+        listing = args.test_list.read_text(encoding="utf-8") if args.test_list else None
+        rows = test_coverage(args.expansion.read_text(encoding="utf-8"), test_list=listing)
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 2

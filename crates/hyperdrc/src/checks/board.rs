@@ -1396,6 +1396,8 @@ mod tests {
         );
     }
 
+    /// Report the unassigned zone at its anchor while the neighboring ground pad keeps its
+    /// net.
     #[test]
     fn copper_net_intent_reports_unnetted_kicad_copper() {
         let mut unnetted = copper_disc("GND", CopperKind::Zone, [0.0, 0.0], 0.5);
@@ -1412,6 +1414,8 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.0, 0.0]]);
     }
 
+    /// Select back copper from two unassigned zones and require the sole warning to name that
+    /// layer.
     #[test]
     fn copper_net_intent_respects_selected_layers() {
         let mut unnetted_front =
@@ -1428,6 +1432,7 @@ mod tests {
         assert_eq!(violations[0].layers, vec!["B.Cu".to_string()]);
     }
 
+    /// Find one unassigned pad among 2,000 named segments within the two-second fixture limit.
     #[test]
     fn copper_net_intent_handles_large_sparse_feature_sets() {
         let mut copper = (0..2_000)
@@ -2371,6 +2376,8 @@ mod tests {
         );
     }
 
+    /// Flag the ground pad fully embedded in the surrounding ground zone for thermal relief
+    /// review.
     #[test]
     fn thermal_relief_readiness_reports_pad_embedded_in_same_net_zone() {
         let board = board_with_copper(vec![
@@ -2384,6 +2391,8 @@ mod tests {
         assert_eq!(violations[0].check, "thermal-relief-readiness");
     }
 
+    /// Exercise both exclusions together with an overlapping signal zone and a distant ground
+    /// zone.
     #[test]
     fn thermal_relief_readiness_allows_distant_or_different_net_zones() {
         let board = board_with_copper(vec![
@@ -2395,6 +2404,7 @@ mod tests {
         assert!(thermal_relief_readiness(&board, &[], &crate::scalar::scalar("1.0e-9")).is_empty());
     }
 
+    /// Report the ground via inside its zone only when back copper is selected.
     #[test]
     fn thermal_relief_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -2421,6 +2431,7 @@ mod tests {
         );
     }
 
+    /// Require a plane clearance warning for a nonplated bore centered in a ground zone.
     #[test]
     fn plane_clearance_readiness_reports_npth_intersecting_zone() {
         let mut board = board_with_copper(vec![copper_rect(
@@ -2448,6 +2459,7 @@ mod tests {
         assert_eq!(violations[0].check, "plane-clearance-readiness");
     }
 
+    /// Allow a plated ground drill through the plane and a nonplated drill outside it.
     #[test]
     fn plane_clearance_readiness_allows_plated_or_distant_holes() {
         let mut board = board_with_copper(vec![copper_rect(
@@ -2485,6 +2497,7 @@ mod tests {
         );
     }
 
+    /// Only the back layer selection exposes the plane intersecting the nonplated hole.
     #[test]
     fn plane_clearance_readiness_respects_selected_layers() {
         let mut board = board_with_copper(vec![copper_rect(
@@ -2525,6 +2538,8 @@ mod tests {
         );
     }
 
+    /// Screen 2,000 zones against 400 distant holes within two seconds without reporting a
+    /// collision.
     #[test]
     fn plane_clearance_readiness_culls_sparse_zone_and_drill_fields() {
         let mut board = board_with_copper(
@@ -5323,6 +5338,7 @@ mod tests {
         );
     }
 
+    /// Require a thermal via warning when a VBUS plane has only one of the two requested vias.
     #[test]
     fn thermal_via_readiness_reports_power_zone_with_too_few_vias() {
         let board = board_with_copper(vec![
@@ -5336,6 +5352,7 @@ mod tests {
         assert_eq!(violations[0].check, "thermal-via-readiness");
     }
 
+    /// Leave an ordinary signal zone and a VBUS zone with two matching vias clear.
     #[test]
     fn thermal_via_readiness_allows_low_current_or_sufficient_vias() {
         let board = board_with_copper(vec![
@@ -5348,6 +5365,7 @@ mod tests {
         assert!(thermal_via_readiness(&board, &[], 2, &crate::scalar::scalar("0.10")).is_empty());
     }
 
+    /// Apply the two-via minimum to the unstitched 12V zone only on its selected back layer.
     #[test]
     fn thermal_via_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_rect(
@@ -5545,6 +5563,7 @@ mod tests {
         );
     }
 
+    /// Flag the GPIO trace within the 0.30 clearance of a trace named HV_400V.
     #[test]
     fn voltage_clearance_readiness_reports_likely_high_voltage_proximity() {
         let board = board_with_copper(vec![
@@ -5563,6 +5582,8 @@ mod tests {
         assert_eq!(violations[0].check, "voltage-clearance-readiness");
     }
 
+    /// Allow tightly spaced ordinary GPIO traces and a more widely separated mains and ground
+    /// pair.
     #[test]
     fn voltage_clearance_readiness_allows_low_voltage_or_distant_nets() {
         let board = board_with_copper(vec![
@@ -5583,6 +5604,7 @@ mod tests {
         );
     }
 
+    /// Report the tight 48V and ground pair only when the back layer is included.
     #[test]
     fn voltage_clearance_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -5625,6 +5647,7 @@ mod tests {
         );
     }
 
+    /// Flag the RF antenna trace running close to a motor PWM signal.
     #[test]
     fn sensitive_net_spacing_readiness_reports_sensitive_near_noisy_net() {
         let board = board_with_copper(vec![
@@ -5649,6 +5672,8 @@ mod tests {
         assert_eq!(violations[0].check, "sensitive-net-spacing-readiness");
     }
 
+    /// Ignore the close GPIO neighbor of an antenna and the distant switching node beside a
+    /// microphone input.
     #[test]
     fn sensitive_net_spacing_readiness_allows_distant_or_non_noisy_neighbors() {
         let board = board_with_copper(vec![
@@ -5669,6 +5694,7 @@ mod tests {
         );
     }
 
+    /// Require a warning for the nearby ADC and clock traces only on the selected back layer.
     #[test]
     fn sensitive_net_spacing_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -5711,6 +5737,7 @@ mod tests {
         );
     }
 
+    /// An isolated ADC input lacks ground copper within the requested return distance.
     #[test]
     fn sensitive_return_readiness_reports_missing_same_layer_ground_guard() {
         let board = board_with_copper(vec![copper_line(
@@ -5727,6 +5754,8 @@ mod tests {
         assert_eq!(violations[0].check, "sensitive-return-readiness");
     }
 
+    /// Accept the ground trace beside the ADC input and ignore the isolated ordinary GPIO
+    /// signal.
     #[test]
     fn sensitive_return_readiness_allows_nearby_ground_or_low_sensitivity() {
         let board = board_with_copper(vec![
@@ -5738,6 +5767,7 @@ mod tests {
         assert!(sensitive_return_readiness(&board, &[], &crate::scalar::scalar("0.30")).is_empty());
     }
 
+    /// Restrict the missing ground guard warning to the layer carrying the microphone input.
     #[test]
     fn sensitive_return_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
@@ -5768,6 +5798,7 @@ mod tests {
         );
     }
 
+    /// Flag the GPIO trace inside the antenna's 0.60 keepout.
     #[test]
     fn rf_keepout_readiness_reports_antenna_near_non_ground_copper() {
         let board = board_with_copper(vec![
@@ -5786,6 +5817,7 @@ mod tests {
         assert_eq!(violations[0].check, "rf-keepout-readiness");
     }
 
+    /// Allow nearby ground and a GPIO trace beyond the antenna keepout.
     #[test]
     fn rf_keepout_readiness_allows_ground_or_distant_copper() {
         let board = board_with_copper(vec![
@@ -5805,6 +5837,7 @@ mod tests {
         );
     }
 
+    /// Report the Wi-Fi antenna and GPIO conflict only when back copper is selected.
     #[test]
     fn rf_keepout_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![
@@ -5847,6 +5880,7 @@ mod tests {
         );
     }
 
+    /// Require a via fence warning when an antenna trace has no neighboring ground via.
     #[test]
     fn rf_via_fence_readiness_reports_rf_copper_without_nearby_ground_via() {
         let board = board_with_copper(vec![copper_line(
@@ -5863,6 +5897,7 @@ mod tests {
         assert_eq!(violations[0].check, "rf-via-fence-readiness");
     }
 
+    /// Accept a ground via beside the antenna and leave a separate GPIO trace unguarded.
     #[test]
     fn rf_via_fence_readiness_allows_nearby_ground_via_or_non_rf_copper() {
         let board = board_with_copper(vec![
@@ -5874,6 +5909,7 @@ mod tests {
         assert!(rf_via_fence_readiness(&board, &[], &crate::scalar::scalar("0.60")).is_empty());
     }
 
+    /// Apply the missing via fence check to the RF feed only when its back layer is selected.
     #[test]
     fn rf_via_fence_readiness_respects_selected_layers() {
         let board = board_with_copper(vec![copper_line_on_layer(
@@ -6500,6 +6536,8 @@ mod tests {
         );
     }
 
+    /// Require one depanelization warning among a near-edge component pad, card contact and
+    /// unassigned pad.
     #[test]
     fn component_edge_clearance_readiness_reports_close_component_pads() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6522,6 +6560,7 @@ mod tests {
         );
     }
 
+    /// Restrict review to the inset front pad when the back pad would fail the edge limit.
     #[test]
     fn component_edge_clearance_readiness_allows_inset_or_selected_out_pads() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6540,6 +6579,8 @@ mod tests {
         );
     }
 
+    /// Retain a single front warning among 2,000 interior pads and one close to the edge
+    /// within two seconds.
     #[test]
     fn component_edge_clearance_readiness_culls_sparse_rectangular_boards() {
         let mut board = board_with_outline(square(0.0, 0.0, 200.0, 200.0));
@@ -6572,6 +6613,8 @@ mod tests {
         );
     }
 
+    /// A nonplated sidecar hole leaves too little room for a standoff beside the component
+    /// pad.
     #[test]
     fn component_hole_clearance_readiness_reports_pads_near_mechanical_holes() {
         let board = board_with_copper(vec![copper_disc(
@@ -6608,6 +6651,7 @@ mod tests {
         );
     }
 
+    /// Allow a remote mechanical hole and a plated drill through its matching pad.
     #[test]
     fn component_hole_clearance_readiness_allows_distant_or_plated_holes() {
         let mut board = board_with_copper(vec![copper_disc(
@@ -6649,6 +6693,7 @@ mod tests {
         );
     }
 
+    /// Require a rework access warning for the narrow gap between USB power and GPIO pads.
     #[test]
     fn connector_rework_clearance_readiness_reports_tight_neighboring_pads() {
         let board = board_with_copper(vec![
@@ -6673,6 +6718,7 @@ mod tests {
         );
     }
 
+    /// Allow the distant pairs and isolate the minimum connector size with a closer neighbor.
     #[test]
     fn connector_rework_clearance_readiness_allows_distant_or_small_pads() {
         let board = board_with_copper(vec![
@@ -6691,6 +6737,23 @@ mod tests {
             )
             .is_empty()
         );
+
+        // Move the neighbor inside the clearance, holding both pads fixed
+        // while only the connector size threshold changes.
+        let mut close = board;
+        close.copper[1] = copper_rect("GPIO1", CopperKind::Pad, "F.Cu", 0.30, 0.0, 0.80, 1.0);
+        let review = |minimum: &str| {
+            connector_rework_clearance_readiness(
+                &close,
+                &[],
+                &crate::scalar::scalar("0.20"),
+                &crate::scalar::scalar(minimum),
+            )
+        };
+        assert!(review("0.40").is_empty());
+        let hits = review("0.10");
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].check, "connector-rework-clearance-readiness");
     }
 
     /// Flag an exposed USB feature without a same-layer return.
@@ -6849,6 +6912,8 @@ mod tests {
         );
     }
 
+    /// Require an ESD warning for a USB data pad near the board edge with no protective
+    /// neighbor.
     #[test]
     fn esd_protection_readiness_reports_unprotected_edge_connector_net() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6879,6 +6944,7 @@ mod tests {
         );
     }
 
+    /// Allow a nearby clamp or chassis anchor and an inset input beyond the edge review band.
     #[test]
     fn esd_protection_readiness_accepts_nearby_tvs_chassis_or_inset_net() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -6897,8 +6963,20 @@ mod tests {
             )
             .is_empty()
         );
+
+        for net in ["TVS", "CHASSIS"] {
+            board.copper[1].net = Some(net.to_string());
+            let hits = esd_protection_readiness(
+                &board,
+                &[],
+                &crate::scalar::scalar("1.0"),
+                &crate::scalar::scalar("2.0"),
+            );
+            assert!(hits.is_empty(), "{net} {hits:?}");
+        }
     }
 
+    /// Require an EMI warning for the ADC trace inside the switching node keepout.
     #[test]
     fn switch_node_keepout_readiness_reports_nearby_non_ground_copper() {
         let board = board_with_copper(vec![
@@ -6924,6 +7002,7 @@ mod tests {
         );
     }
 
+    /// Exclude nearby ground and same-net copper while allowing a distant ADC trace.
     #[test]
     fn switch_node_keepout_readiness_allows_same_net_ground_and_distant_copper() {
         let board = board_with_copper(vec![
@@ -6944,6 +7023,8 @@ mod tests {
         );
     }
 
+    /// Report VBUS alone when IPC covers ground and the status LED needs no critical-net
+    /// testpoint.
     #[test]
     fn testpoint_coverage_readiness_reports_critical_nets_missing_ipc_records() {
         let board = board_with_copper(vec![
@@ -6972,6 +7053,7 @@ mod tests {
         assert_eq!(violations[0].layers, vec!["VBUS"]);
     }
 
+    /// Match the lower-case IPC name to VBUS and leave the uncovered indicator net clear.
     #[test]
     fn testpoint_coverage_readiness_allows_covered_or_noncritical_nets() {
         let board = board_with_copper(vec![
@@ -6995,6 +7077,7 @@ mod tests {
         assert!(testpoint_coverage_readiness(&board, &ipc_points, &[]).is_empty());
     }
 
+    /// Identify the one missing supply among 2,000 covered critical nets within two seconds.
     #[test]
     fn testpoint_coverage_readiness_handles_sparse_critical_nets() {
         let mut copper = (0..2_000)
@@ -7041,6 +7124,8 @@ mod tests {
         );
     }
 
+    /// Preserve separate probe diameter, spacing and edge warnings alongside missing diameter,
+    /// mask and side metadata.
     #[test]
     fn testpoint_accessibility_readiness_reports_probe_diameter_spacing_and_edge_risks() {
         let board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -7130,6 +7215,8 @@ mod tests {
         );
     }
 
+    /// Accept two well separated, exposed top-side targets with sufficient diameter and edge
+    /// clearance.
     #[test]
     fn testpoint_accessibility_readiness_allows_complete_accessible_points() {
         let board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -7174,6 +7261,8 @@ mod tests {
         );
     }
 
+    /// Distinguish covered and unknown mask states from a surface mount target claiming access
+    /// on both sides.
     #[test]
     fn testpoint_accessibility_readiness_reports_mask_and_side_metadata_risks() {
         let board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -7248,6 +7337,8 @@ mod tests {
         );
     }
 
+    /// Name both sides when a top-access IPC record coincides with a bottom-only pad on the
+    /// same net.
     #[test]
     fn testpoint_accessibility_readiness_reports_ipc_side_disagreeing_with_kicad_pad_side() {
         let board = BoardModel {
@@ -7293,6 +7384,8 @@ mod tests {
         }));
     }
 
+    /// Suppress the side disagreement message when the bottom-access record matches the bottom
+    /// pad.
     #[test]
     fn testpoint_accessibility_readiness_allows_ipc_side_matching_kicad_pad_side() {
         let board = BoardModel {
@@ -7339,6 +7432,8 @@ mod tests {
         );
     }
 
+    /// A lone nonplated hole near the edge must trigger both count and edge clearance
+    /// messages.
     #[test]
     fn tooling_hole_readiness_reports_missing_or_edge_close_tooling_holes() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -7376,6 +7471,7 @@ mod tests {
         );
     }
 
+    /// Count an inset board hole and an inset sidecar hole together as two tooling candidates.
     #[test]
     fn tooling_hole_readiness_accepts_inset_board_and_sidecar_tooling_holes() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -7410,6 +7506,8 @@ mod tests {
         );
     }
 
+    /// Separate two inset candidates from 2,000 undersized drills within the two-second
+    /// fixture limit.
     #[test]
     fn tooling_hole_readiness_filters_sparse_drill_tables() {
         let mut board = board_with_outline(square(0.0, 0.0, 100.0, 100.0));
@@ -7461,6 +7559,8 @@ mod tests {
         );
     }
 
+    /// Retain both the small diameter and out-of-range center spacing messages for an uneven
+    /// row of nonplated holes.
     #[test]
     fn mouse_bite_readiness_reports_bad_diameter_and_spacing() {
         let sidecar_drills = vec![
@@ -7519,6 +7619,7 @@ mod tests {
         );
     }
 
+    /// Accept three nonplated sidecar holes of diameter 0.30 at a nominal 0.70 pitch.
     #[test]
     fn mouse_bite_readiness_accepts_reasonable_small_npth_rows() {
         let sidecar_drills = vec![
@@ -7564,6 +7665,8 @@ mod tests {
         );
     }
 
+    /// Flag the front fiducial near the edge and the lack of fiducials on populated back
+    /// copper.
     #[test]
     fn fiducial_readiness_reports_missing_and_edge_close_fiducials() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -7590,6 +7693,7 @@ mod tests {
         }));
     }
 
+    /// Accept two widely separated unassigned pads inset on the same populated face.
     #[test]
     fn fiducial_readiness_allows_two_inset_side_fiducials() {
         let mut board = board_with_outline(square(0.0, 0.0, 20.0, 20.0));
@@ -7601,6 +7705,7 @@ mod tests {
         assert!(fiducial_readiness(&board, &[], &crate::scalar::scalar("1.0")).is_empty());
     }
 
+    /// Clear 2,000 interior fiducial candidates on a rectangular board within two seconds.
     #[test]
     fn fiducial_readiness_culls_sparse_rectangular_interior_targets() {
         let mut board = board_with_outline(square(0.0, 0.0, 200.0, 200.0));
@@ -7627,6 +7732,8 @@ mod tests {
         );
     }
 
+    /// Report zero local fiducials for the dense pad array even with two remote targets on its
+    /// layer.
     #[test]
     fn local_fiducial_readiness_reports_dense_clusters_without_nearby_fiducials() {
         let mut copper = dense_pad_cluster();
@@ -7650,6 +7757,7 @@ mod tests {
         );
     }
 
+    /// Allow a dense array with two neighboring targets and a sparse row without any targets.
     #[test]
     fn local_fiducial_readiness_accepts_nearby_local_fiducials_or_sparse_pads() {
         let mut copper = dense_pad_cluster();
@@ -7687,6 +7795,7 @@ mod tests {
         );
     }
 
+    /// Flag the four-by-four array of half-pitch pads when no escape via is present.
     #[test]
     fn dense_pad_escape_readiness_reports_fine_pitch_cluster_without_escape_vias() {
         let board = board_with_copper(dense_pad_cluster());
@@ -7702,6 +7811,7 @@ mod tests {
         assert_eq!(violations[0].check, "dense-pad-escape-readiness");
     }
 
+    /// Accept a row at unit pitch and a dense array with a via at its center.
     #[test]
     fn dense_pad_escape_readiness_allows_sparse_or_via_escaped_clusters() {
         let mut sparse = Vec::new();
@@ -7723,17 +7833,7 @@ mod tests {
             .is_empty()
         );
 
-        let mut escaped = Vec::new();
-        for x in 0..4 {
-            for y in 0..4 {
-                escaped.push(copper_disc(
-                    &format!("BGA_{x}_{y}"),
-                    CopperKind::Pad,
-                    [x as f64 * 0.5, y as f64 * 0.5],
-                    0.12,
-                ));
-            }
-        }
+        let mut escaped = dense_pad_cluster();
         escaped.push(copper_disc("ESCAPE", CopperKind::Via, [0.75, 0.75], 0.15));
 
         assert!(
@@ -7747,6 +7847,8 @@ mod tests {
         );
     }
 
+    /// Require one thermal via array warning across equal-sized ground and GPIO pads without
+    /// vias.
     #[test]
     fn thermal_pad_via_readiness_reports_large_power_or_ground_pads_without_vias() {
         let board = board_with_copper(vec![
@@ -7766,6 +7868,7 @@ mod tests {
         );
     }
 
+    /// Accept a central ground via inside a large ground pad.
     #[test]
     fn thermal_pad_via_readiness_accepts_same_net_via_in_large_pad() {
         let board = board_with_copper(vec![
@@ -7776,6 +7879,7 @@ mod tests {
         assert!(thermal_pad_via_readiness(&board, &[], &crate::scalar::scalar("2.0")).is_empty());
     }
 
+    /// A distant matching zone leaves a regulator output pad without local heat spreading.
     #[test]
     fn thermal_copper_area_readiness_reports_power_feature_without_nearby_zone() {
         let board = board_with_copper(vec![
@@ -7795,6 +7899,7 @@ mod tests {
         );
     }
 
+    /// Accept a matching zone near the regulator pad and leave an isolated GPIO pad clear.
     #[test]
     fn thermal_copper_area_readiness_accepts_nearby_same_net_zone_or_low_power_net() {
         let board = board_with_copper(vec![
@@ -7808,6 +7913,8 @@ mod tests {
         );
     }
 
+    /// Require a derating warning where LED power and sensor pads fall within the spacing
+    /// limit.
     #[test]
     fn hot_component_spacing_readiness_reports_hot_feature_near_neighbor() {
         let board = board_with_copper(vec![
@@ -7833,6 +7940,7 @@ mod tests {
         );
     }
 
+    /// Allow a nearby same-net zone with more distant ground copper and a remote sensor pad.
     #[test]
     fn hot_component_spacing_readiness_allows_ground_same_net_or_distant_neighbors() {
         let board = board_with_copper(vec![
@@ -7853,6 +7961,7 @@ mod tests {
         );
     }
 
+    /// A nonplated hole beside the heater pad must trigger a heatsink clearance warning.
     #[test]
     fn thermal_mechanical_keepout_readiness_reports_hot_feature_near_hole() {
         let mut board = board_with_copper(vec![copper_rect(
@@ -7892,6 +8001,7 @@ mod tests {
         );
     }
 
+    /// Allow a nearby plated heater drill and a distant nonplated sidecar hole.
     #[test]
     fn thermal_mechanical_keepout_readiness_accepts_distant_or_plated_holes() {
         let mut board = board_with_copper(vec![copper_rect(
@@ -8116,6 +8226,8 @@ mod tests {
         );
     }
 
+    /// Of two circular drill proxies along the same trace, only the closer one violates
+    /// clearance. No routed slot path enters this check.
     #[test]
     fn drill_to_copper_clearance_flags_hole_trace_and_slot_trace_cases() {
         let trace = copper_line("SIG", CopperKind::Segment, [0.0, 0.0], [2.0, 0.0], 0.1);
@@ -8156,8 +8268,12 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].check, "drill-to-copper-clearance");
+        assert_eq!(violations[0].locations, [[0.5, 0.18]]);
     }
 
+    /// Require the drill crossing a back trace to be reported only when that layer is
+    /// selected.
     #[test]
     fn drill_to_copper_clearance_respects_layer_selection() {
         let trace = copper_line_on_layer(
@@ -8204,6 +8320,8 @@ mod tests {
         assert_eq!(selected.len(), 1);
     }
 
+    /// Move a sidecar hole into the trace keepout. Preserve the board hit and add the second
+    /// location in source order.
     #[test]
     fn drill_to_copper_clearance_includes_sidecar_drills() {
         let board = BoardModel {
@@ -8246,8 +8364,27 @@ mod tests {
         );
 
         assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].locations, [[0.0, 0.0]]);
+
+        let mut close = sidecar_drills;
+        close[0].location[1] = crate::scalar::scalar("0.25");
+        let both = drill_to_copper_clearance(
+            &board,
+            &close,
+            &crate::scalar::scalar("0.15"),
+            &[],
+            &crate::scalar::scalar("1.0e-9"),
+        );
+        assert_eq!(both.len(), 2, "{both:?}");
+        assert!(
+            both.iter()
+                .all(|hit| hit.check == "drill-to-copper-clearance")
+        );
+        assert_eq!(both[0].locations, [[0.0, 0.0]]);
+        assert_eq!(both[1].locations, [[1.2, 0.25]]);
     }
 
+    /// Exempt a plated drill passing through copper assigned to the same ground net.
     #[test]
     fn drill_to_copper_clearance_ignores_same_net_plated_drills() {
         let trace = copper_line("GND", CopperKind::Segment, [0.0, 0.0], [2.0, 0.0], 0.1);
@@ -8278,6 +8415,7 @@ mod tests {
         assert!(violations.is_empty());
     }
 
+    /// A matching ground net cannot exempt a nonplated hole from the trace clearance check.
     #[test]
     fn drill_to_copper_clearance_flags_same_net_npth_drills() {
         let trace = copper_line("GND", CopperKind::Segment, [0.0, 0.0], [2.0, 0.0], 0.1);
@@ -8309,6 +8447,8 @@ mod tests {
         assert_eq!(violations[0].check, "drill-to-copper-clearance");
     }
 
+    /// Separate the slightly larger binary64 spacing from exact tangency and an overlap too
+    /// small to distinguish in the report.
     #[test]
     fn drill_spacing_allows_tangent_drills_at_zero_clearance() {
         let drills = vec![
@@ -8333,8 +8473,26 @@ mod tests {
         ];
 
         assert!(drill_spacing(&drills, &[], &crate::scalar::scalar("0.0")).is_empty());
+
+        let tangent = crate::scalar::scalar("0.4");
+        assert!(
+            crate::scalar::try_compare(&drills[1].location[0], &tangent)
+                .unwrap()
+                .is_gt()
+        );
+        let mut pair = drills;
+        pair[1].location[0] = tangent.clone();
+        assert!(drill_spacing(&pair, &[], &crate::Scalar::zero()).is_empty());
+
+        pair[1].location[0] = tangent - crate::scalar::scalar("1e-20");
+        let overlap = drill_spacing(&pair, &[], &crate::Scalar::zero());
+        assert_eq!(overlap.len(), 1, "{overlap:?}");
+        assert_eq!(overlap[0].check, "drill-spacing");
+        assert_eq!(overlap[0].locations, [[0.0, 0.0], [0.4, 0.0]]);
     }
 
+    /// Require all three unordered pairs when the two outer holes and the intervening drill
+    /// are too close.
     #[test]
     fn drill_spacing_reports_multiple_violating_pairs() {
         let drills = vec![
@@ -8464,6 +8622,7 @@ mod tests {
         assert_eq!(violations.len(), 2);
     }
 
+    /// Report only the pair at nominal pitch 0.55 when the required edge gap is 0.20.
     #[test]
     fn drill_spacing_flags_close_holes_and_allows_compliant_holes() {
         let drills = vec![
@@ -8508,6 +8667,7 @@ mod tests {
         );
     }
 
+    /// Retain both markers when a plated board drill and an Excellon hit violate spacing.
     #[test]
     fn drill_spacing_includes_excellon_sidecar_hits() {
         let board_drills = vec![DrillFeature {
@@ -8539,6 +8699,7 @@ mod tests {
         assert_eq!(violations[0].locations.len(), 2);
     }
 
+    /// Fail the left-edge clearance when the bore leaves about 0.20 against a minimum of 0.25.
     #[test]
     fn board_outline_drill_clearance_reports_hole_near_edge() {
         let outline = region(vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -8566,6 +8727,7 @@ mod tests {
         assert_eq!(violations[0].check, "board-outline-drill-clearance");
     }
 
+    /// Allow a drill a full unit inside the left edge with ample room for its keepout.
     #[test]
     fn board_outline_drill_clearance_allows_inset_hole() {
         let outline = region(vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -8593,10 +8755,10 @@ mod tests {
         );
     }
 
+    /// Check the slightly inset binary64 control and the exact 0.45 tangent keepout at a zero
+    /// area gate.
     #[test]
     fn board_outline_drill_clearance_allows_clearance_boundary_touch() {
-        // When the drill keepout only touches the outline boundary, there is no
-        // positive-area area outside the board profile to report as a violation.
         let outline = region(vec![square(0.0, 0.0, 10.0, 10.0)]);
         let drills = vec![DrillFeature {
             location: [
@@ -8619,8 +8781,28 @@ mod tests {
         );
 
         assert!(violations.is_empty());
+
+        let tangent = crate::scalar::scalar("0.45");
+        assert!(
+            crate::scalar::try_compare(&drills[0].location[0], &tangent)
+                .unwrap()
+                .is_gt()
+        );
+        let mut touching = drills;
+        touching[0].location[0] = tangent;
+        let at_contact = board_outline_drill_clearance(
+            "KiCad drills",
+            "KiCad Edge.Cuts",
+            &outline,
+            &touching,
+            &[],
+            &crate::scalar::scalar("0.25"),
+            &crate::Scalar::zero(),
+        );
+        assert!(at_contact.is_empty(), "{at_contact:?}");
     }
 
+    /// Preserve the offending center when the keepout extends roughly 0.001 past the board.
     #[test]
     fn board_outline_drill_clearance_flags_just_outside_clearance() {
         // A drill shifted slightly inside the clearance envelope should still
@@ -8650,6 +8832,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[0.449, 5.0]]);
     }
 
+    /// Keep both source labels on each of the board and sidecar hits near opposite edges.
     #[test]
     fn board_outline_drill_clearance_includes_all_drill_sources_in_label() {
         let outline = region(vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -8704,14 +8887,13 @@ mod tests {
         );
     }
 
+    /// A cap 0.0001 deep lies inside a rectangle of width 0.0001 and height 0.70. Require a
+    /// hit at zero and none at 0.0001 square units.
     #[test]
     fn board_outline_drill_clearance_min_area_filters_tiny_penetration() {
-        // Tiny floating-point-edge intrusions should be suppressible through
-        // min_area, which prevents reporting extremely small geometry artifacts.
         let outline = region(vec![square(0.0, 0.0, 10.0, 10.0)]);
         let drills = vec![DrillFeature {
-            // Keepout is 0.35 radius; center is only 0.0001 mm outside the
-            // minimum 0.25-mm clearance.
+            // The original control clears the edge even before area filtering.
             location: [
                 crate::geometry::exact_real(0.3501),
                 crate::geometry::exact_real(5.0),
@@ -8732,8 +8914,29 @@ mod tests {
         );
 
         assert!(violations.is_empty());
+
+        let mut penetrating = drills;
+        penetrating[0].location[0] = crate::scalar::scalar("0.3499");
+        let inspect = |limit: &str| {
+            board_outline_drill_clearance(
+                "KiCad drills",
+                "KiCad Edge.Cuts",
+                &outline,
+                &penetrating,
+                &[],
+                &crate::scalar::scalar("0.25"),
+                &crate::scalar::scalar(limit),
+            )
+        };
+        let hits = inspect("0");
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].check, "board-outline-drill-clearance");
+        assert_eq!(hits[0].locations, [[0.3499, 5.0]]);
+        assert!(!hits[0].polygons.is_empty());
+        assert!(inspect("1.0e-4").is_empty());
     }
 
+    /// Identify a right-edge intrusion using only the extra Excellon drill channel.
     #[test]
     fn board_outline_drill_clearance_includes_excellon_sidecar_drills() {
         let outline = region(vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -8761,6 +8964,7 @@ mod tests {
         assert_eq!(violations[0].locations, vec![[9.8, 5.0]]);
     }
 
+    /// A clockwise outline still exposes the same single left-edge intrusion.
     #[test]
     fn board_outline_drill_clearance_is_orientation_invariant() {
         let outline = region(vec![reversed_square(0.0, 0.0, 10.0, 10.0)]);
@@ -8787,6 +8991,7 @@ mod tests {
         assert_eq!(violations.len(), 1);
     }
 
+    /// Return no edge findings with both drill channels empty.
     #[test]
     fn board_outline_drill_clearance_with_empty_drill_sources_is_noop() {
         let outline = region(vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -8804,6 +9009,7 @@ mod tests {
         assert!(violations.is_empty());
     }
 
+    /// Report two edge intrusions among three holes while allowing the centered hole.
     #[test]
     fn board_outline_drill_clearance_flags_each_hole_that_intrudes_clearance_band() {
         let outline = region(vec![square(0.0, 0.0, 10.0, 10.0)]);
@@ -8850,6 +9056,7 @@ mod tests {
         assert_eq!(violations.len(), 2);
     }
 
+    /// Flag a plated drill that crosses the board edge for castellation review.
     #[test]
     fn castellation_intent_reports_plated_hole_crossing_outline() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -8869,6 +9076,7 @@ mod tests {
         assert_eq!(violations[0].check, "castellation-intent");
     }
 
+    /// Ignore an inset plated drill and a nonplated hole cutting across the edge.
     #[test]
     fn castellation_intent_allows_inset_or_non_plated_holes() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -8896,6 +9104,7 @@ mod tests {
         assert!(castellation_intent(&board, &crate::scalar::scalar("1.0e-9")).is_empty());
     }
 
+    /// A plated edge drill of diameter 0.30 falls below the 0.50 castellation minimum.
     #[test]
     fn castellation_hole_readiness_reports_undersized_edge_hole() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -8919,6 +9128,7 @@ mod tests {
         assert_eq!(violations[0].check, "castellation-hole-readiness");
     }
 
+    /// Clear a large edge drill and two smaller holes excluded by inset or lack of plating.
     #[test]
     fn castellation_hole_readiness_allows_large_inset_or_non_plated_holes() {
         let mut board = board_with_outline(square(0.0, 0.0, 10.0, 10.0));
@@ -8962,6 +9172,8 @@ mod tests {
         );
     }
 
+    /// Check three circular proxies for slots. Only the first pair falls below the 0.30
+    /// spacing requirement.
     #[test]
     fn drill_spacing_flags_conservative_slot_keepouts() {
         let rectangular_slots = vec![
@@ -9280,6 +9492,8 @@ mod tests {
         );
     }
 
+    /// Assign the nearby IPC ground net to an unassigned pad and verify coverage on the
+    /// annotated board.
     #[test]
     fn ipc356_points_annotate_nearby_copper() {
         let mut board = BoardModel {
@@ -9320,6 +9534,8 @@ mod tests {
         assert!(ipc356_coverage(&board, &points, &crate::scalar::scalar("0.1")).is_empty());
     }
 
+    /// Recover both the net and exact 0.45 diameter of a nearby plated hole with no size
+    /// recorded.
     #[test]
     fn ipc356_points_recover_missing_drill_net_and_diameter() {
         let mut board = BoardModel {
@@ -9357,6 +9573,7 @@ mod tests {
         assert_eq!(board.drills[0].diameter, crate::scalar::scalar("0.45"));
     }
 
+    /// Preserve the missing net and zero diameter when the only IPC point is remote.
     #[test]
     fn ipc356_points_do_not_copy_far_drill_diameter() {
         let mut board = BoardModel {
@@ -9394,6 +9611,8 @@ mod tests {
         assert_eq!(board.drills[0].diameter, 0.0);
     }
 
+    /// Recover the local copper and drill nets and the missing drill diameter among 4,000
+    /// remote features within two seconds.
     #[test]
     fn ipc356_annotation_culls_sparse_copper_and_drill_fields() {
         let mut board = BoardModel {
@@ -9493,6 +9712,7 @@ mod tests {
         );
     }
 
+    /// Identify the uncovered IPC record by reference and pin on a board without copper.
     #[test]
     fn ipc356_coverage_reports_missing_test_record_copper() {
         let board = BoardModel {
@@ -9522,6 +9742,8 @@ mod tests {
         assert!(violations[0].message.as_deref().unwrap().contains("J1.2"));
     }
 
+    /// Match the nearby ground pad among 2,000 distant pads within the two-second fixture
+    /// limit.
     #[test]
     fn ipc356_coverage_culls_sparse_copper_fields() {
         let board = BoardModel {
@@ -9565,6 +9787,7 @@ mod tests {
         );
     }
 
+    /// Flag a nearby IPC diameter of 0.50 against a board drill of 0.30 at tolerance 0.05.
     #[test]
     fn ipc356_drill_diameter_reports_conflicting_drill_table_data() {
         let board = BoardModel {
@@ -9602,6 +9825,8 @@ mod tests {
         assert_eq!(violations[0].check, "ipc356-drill-diameter");
     }
 
+    /// Accept the nearby record when its diameter differs by only 0.01 within the 0.05
+    /// tolerance.
     #[test]
     fn ipc356_drill_diameter_allows_matching_drills_within_tolerance() {
         let board = BoardModel {
@@ -9636,6 +9861,8 @@ mod tests {
         assert!(ipc356_drill_diameter(&board, &points, &crate::scalar::scalar("0.05")).is_empty());
     }
 
+    /// Find one diameter discrepancy among 2,000 remote drills and a nearby plated hole within
+    /// two seconds.
     #[test]
     fn ipc356_drill_diameter_culls_sparse_drill_fields() {
         let board = BoardModel {
@@ -9753,12 +9980,13 @@ mod tests {
         )
     }
 
-    /// Put a 32-sided disc fixture on front copper at the supplied anchor.
+    /// Place a native disk on front copper with a 32-segment report outline.
     fn copper_disc(net: &str, kind: CopperKind, location: [f64; 2], radius: f64) -> CopperFeature {
         copper_disc_on_layer(net, kind, "F.Cu", location, radius)
     }
 
-    /// Attach the sampled disc to a named net and layer while retaining the exact binary64 center.
+    /// Use the supplied binary64 center and radius for the native disk on the named layer.
+    /// Only its report outline uses 32 segments.
     fn copper_disc_on_layer(
         net: &str,
         kind: CopperKind,
@@ -9783,7 +10011,8 @@ mod tests {
         }
     }
 
-    /// Model an unassigned fiducial pad with a 32-sided disc on the named layer.
+    /// Leave the disk pad unassigned so it can serve as a fiducial candidate.
+    /// The 32 segments describe its report outline.
     fn unnetted_copper_disc_on_layer(
         layer: &str,
         location: [f64; 2],

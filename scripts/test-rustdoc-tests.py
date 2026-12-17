@@ -1,6 +1,8 @@
 """Exercise the expanded test inventory. Run with RUSTUP_TOOLCHAIN=nightly."""
 
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 
 from check_rustdoc_tests import test_coverage
@@ -51,6 +53,13 @@ second"] fn multiline() {}
         if compiler.returncode:
             raise RuntimeError(compiler.stderr)
         cls.expansion = compiler.stdout
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "fixtures"
+            subprocess.run(
+                ["rustc", "--edition=2024", "--test", "-", "-o", binary],
+                input=source, capture_output=True, text=True, check=True,
+            )
+            cls.listing = subprocess.check_output([binary, "--list"], text=True)
 
     def test_only_attached_prose_counts(self):
         """Keep separate module identities and count ignored tests too."""
@@ -78,6 +87,24 @@ second"] fn multiline() {}
                 self.assertEqual(len(test_coverage(expansion)), 9)
                 with self.assertRaises(ValueError):
                     test_coverage(expansion.replace("&sample", "&missing", 1))
+
+    def test_compiled_names(self):
+        """Match the executable even when multiple modules register the same short name."""
+        self.assertEqual(len(test_coverage(self.expansion, test_list=self.listing)), 9)
+        # The static entry point still contains three references to &sample.
+        for alternate in ("authored::sample", "other::sample"):
+            broken = self.expansion.replace("missing::sample", alternate)
+            with self.subTest(alternate=alternate), self.assertRaisesRegex(ValueError, "missing::sample"):
+                test_coverage(broken, test_list=self.listing)
+
+    def test_incomplete_test_list(self):
+        """Reject filtered, truncated, concatenated and miscounted executable listings."""
+        for listing in ("", "blank: test\n\n1 test, 0 benchmarks\n",
+                        self.listing.split("\n\n")[0], self.listing * 2,
+                        self.listing.replace("9 tests", "8 tests"),
+                        self.listing.replace("ignored: test", "ignored: benchmark")):
+            with self.subTest(listing=listing), self.assertRaises(ValueError):
+                test_coverage(self.expansion, test_list=listing)
 
 
 if __name__ == "__main__":

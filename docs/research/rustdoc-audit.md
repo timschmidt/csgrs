@@ -148,18 +148,25 @@ at a time. For example, run the following from the workspace root.
 ```sh
 (
     set -e
-    expansion=$(mktemp)
-    trap 'rm -f "$expansion"' EXIT
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
     cargo +nightly rustc --locked --profile test --lib --all-features -p hyperbrep -- \
-        -Zunpretty=expanded > "$expansion"
-    python3 -B scripts/check_rustdoc_tests.py "$expansion"
+        -Zunpretty=expanded > "$work/expanded.rs"
+    cargo +nightly test --locked --lib --all-features -p hyperbrep -- \
+        --list > "$work/tests.txt"
+    python3 -B scripts/check_rustdoc_tests.py "$work/expanded.rs" --test-list "$work/tests.txt"
 )
 RUSTUP_TOOLCHAIN=nightly python3 -B scripts/test-rustdoc-tests.py
 ```
 
 The checker reads the function attributes after each libtest descriptor
-and compares the registered names and their multiplicities with the harness
-entry point. It reports missing docs by qualified name and compiler source
+and compares short names and multiplicities with the expanded entry point.
+The optional `--test-list` comparison checks fully qualified names against
+the compiled executable. Use the same revision, toolchain, target and
+features for both commands. Supply the complete stdout from one test
+target without benchmarks or filters. This catches substitutions between
+modules that define tests with the same short name.
+The checker reports missing docs by qualified name and compiler source
 location. Exit 1 indicates a documentation gap. Exit 2 indicates an empty,
 incomplete or unrecognized inventory. This check depends on rustc’s unstable
 expanded syntax and covers ordinary libtest functions, including generated
@@ -53698,6 +53705,64 @@ attempted. Full workflows remain waived.
 Local evidence branch `rustdoc-workbook-evidence-20261217` at
 `2bd69e7d5f28cad6e82646c7e1769c27e7024d1a` retains `docs/evidence/2026-12-17-workbook-evidence`
 (60 files, 614,345 bytes, digest `1bb0d6a8b54b48e753498fc5165f053b49eb8527611767253edd435ea7c46fc9`).
+
+## HyperDRC compiled tests and exact board fixtures (17 December 2026)
+
+Base `27d61a7195cab32f72318062f22ee3611a2a16e9`. P6, P8, P9, P19, P26, P30 and P37.
+Reviewed `crates/hyperdrc/src/region/area_regressions.rs` and
+`crates/hyperdrc/src/region/operation_regressions.rs` throughout,
+including their macro output. Read `crates/hyperdrc/src/region/operations.rs`
+and traced the terminal zero and denied refinement witnesses in
+`crates/hyperdrc/src/lib.rs` and the layer sanity dispatch in
+`crates/hyperdrc/src/app.rs`. Read the 100 missing test cases and
+shared board builders in `crates/hyperdrc/src/checks/board.rs`.
+Traced the native disk and its report samples in
+`crates/hyperdrc/src/geometry/primitives.rs`, drill clearance and
+spacing in `crates/hyperdrc/src/checks/drill.rs`, connector selection in
+`crates/hyperdrc/src/checks/assembly/pairs.rs` and protection candidates
+in `crates/hyperdrc/src/checks/safety.rs`. These surrounding reads are
+partial. No production geometry or check implementation changed.
+
+The binary64 centers 0.4 and 0.45 lie strictly above the rational
+tangency values. Retained those controls and tested exact tangency,
+plus drill overlap by 10⁻²⁰ with coincident rounded and tangent report
+coordinates. The 0.3501 input clears a keepout of radius 0.35. The new
+0.3499 case must emit a positive cap at zero threshold and suppress it
+at 0.0001. Moving the sidecar drill into range must preserve the board
+hit and add the second marker. In scratch copies the original tests
+passed despite a strictness reversal, disabled area gate and omitted
+sidecar drills. Each revised case detected its corresponding fault.
+A shared target reused the altered binary in a broader run. Discarded
+that run and rebuilt the unmodified implementation in a clean target.
+
+Reviewed `scripts/check_rustdoc_tests.py` and
+`scripts/test-rustdoc-tests.py` throughout. Of 2,307 short test names,
+34 occur in multiple modules. Substituting a safety test for the board
+test of the same name survived the static entry point comparison. The
+new optional compiled list check rejected it in both configurations.
+Five checker tests passed on Rust 1.88.0, stable and nightly. The updated
+nightly example matched all 426 HyperBREP library registrations.
+
+Default and all-feature HyperDRC library expansions matched the same
+2,380 qualified registrations. All now have prose, up from 2,241.
+All 139 previously missing tests ran, including four generated Booleans.
+Five missing test helper and macro declarations now have attached docs.
+Checked eight rendered helper passages. Ordinary private derived checks
+passed for 719 library methods on 264 defining pages in each library
+build and 726 methods on 268 test pages. With hidden items the test
+checker still reports 62 omissions among 788 methods. Each is a
+compiler-generated `core::cmp::Eq::assert_fields_are_eq` marked hidden
+by Rust with no prose. Recorded the signatures and source links.
+Inventory does not establish semantic review of every registered test.
+
+Workspace formatting, all-feature HyperDRC library and test Clippy,
+658 selected library tests including all 422 base controls, three
+integration tests and five doctests passed. No benchmark claim.
+Full workflows remain waived.
+
+Local evidence branch `rustdoc-test-coverage-20261217` at
+`e394b78f71e8ab587c0f0a995cf4016625ac7f3e` retains `docs/evidence/2026-12-17-test-coverage`
+(56 files, 4,001,211 bytes, digest `b53fcd5a91ecb0ce6606a47db330882b59fc98396f32ce626a677531c36c38b2`).
 
 ## Next work
 
