@@ -688,25 +688,6 @@ impl BezierAlgebraicCuspChordPoint2 {
     }
 }
 
-/// Match both coordinates without letting a disjoint axis hide resource
-/// refusal on the other. Read x before y and preserve projection failures.
-fn exact_point_matches_axes(
-    point: &Point2,
-    mut compare: impl FnMut(Axis2, &Real) -> CurveResult<Classification<Ordering>>,
-) -> Classification<bool> {
-    let mut equal = |axis, value: &Real| match compare(axis, value) {
-        Ok(order) => order.map(|order| order == Ordering::Equal),
-        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
-            Classification::Uncertain(reason)
-        }
-        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
-    parallel_pair_sets::parameter_pair_equality(equal(Axis2::X, point.x()), || {
-        Ok(equal(Axis2::Y, point.y()))
-    })
-    .expect("coordinate errors were converted to classification blockers")
-}
-
 impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// Consume the original selection before using an affine image as a
     /// geometric witness. Translation and radial scaling retain that source.

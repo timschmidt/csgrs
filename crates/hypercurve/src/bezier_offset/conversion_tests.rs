@@ -5958,6 +5958,8 @@ fn mapped_chord_angle_query_observes_requested_policy() {
     );
 }
 
+/// Retain the tangency at (1,0) of the right unit half and x = 1.
+/// Enter the projective solver directly to keep the chord map for replay.
 fn strict_tangent_chord_query_point() -> BezierAlgebraicCuspChordPoint2 {
     let policy = CurveContext::STRICT;
     let circle = dense_chord_normal_unit_semicircle(&policy);
@@ -6000,6 +6002,8 @@ fn strict_tangent_chord_query_point() -> BezierAlgebraicCuspChordPoint2 {
     point.clone()
 }
 
+/// For a strict contact, compare translated radial and rotated images
+/// with the bounds and linear order of their shared source construction.
 fn assert_retained_chord_affine_bounds_oracle(
     source: &BezierAlgebraicCuspChordPoint2,
     policy: &CurveContext,
@@ -6078,6 +6082,8 @@ fn assert_retained_chord_affine_bounds_oracle(
     eprintln!("retained-chord-affine-oracle: {family}");
 }
 
+/// Repeat the query across strict, terminal and forced strict scopes.
+/// Only the terminal pass may decide the unresolved equality.
 fn assert_chord_query_terminal_replay(
     query: impl Fn(&CurveContext) -> CurveResult<Classification<std::cmp::Ordering>>,
 ) {
@@ -6108,6 +6114,8 @@ fn assert_chord_query_terminal_replay(
     }
 }
 
+/// Exercise the exact trigonometric reduction and a separate unresolved
+/// zero in coordinate, linear and chord containment predicates.
 #[test]
 fn retained_chord_coordinate_and_linear_queries_observe_requested_policy() {
     let point = strict_tangent_chord_query_point();
@@ -6171,6 +6179,8 @@ fn retained_chord_coordinate_and_linear_queries_observe_requested_policy() {
     }
 }
 
+/// Use P = (1,0) and C = (0,0) to check both radial coefficients,
+/// translations, equivalent transforms and a terminal-only equality.
 #[test]
 fn retained_chord_derived_queries_match_exact_affine_oracles_and_requested_policy() {
     let source = strict_tangent_chord_query_point();
@@ -6248,6 +6258,8 @@ fn retained_chord_derived_queries_match_exact_affine_oracles_and_requested_polic
     }
 }
 
+/// Check both ends of the recursive chord on y = -1. Their center
+/// field must lift to the contact field for exact image comparisons.
 #[test]
 fn recursive_chord_unrotated_derived_linear_and_equality_queries_are_complete() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -61887,3 +61899,34 @@ mod parallel_point;
 
 /// Direct replay of isolated circle pairs under new proof and work scopes.
 mod pair_contact_replay;
+
+/// Deny work and then force a strict pass between cold and warm queries. The strict
+/// pass must decline the terminal dependency without changing the map.
+#[track_caller]
+fn qualified_replay<T>(query: impl Fn() -> CurveResult<Classification<T>>) -> T {
+    use crate::test_support::{after_denial, decided_ok};
+    use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
+
+    let run = || {
+        let outcome = evaluate_under(PredicatePolicy::APPROXIMATE_512, &query);
+        assert_eq!(outcome.certainty(), CurveCertainty::Approximate512Consumed);
+        decided_ok(outcome.into_unverified())
+    };
+    run();
+    after_denial(|| {
+        assert!(matches!(
+            query(),
+            Ok(Classification::Uncertain(
+                UncertaintyReason::BudgetExhausted
+            ))
+        ));
+    });
+    assert!(matches!(
+        CurveContext::APPROXIMATE_512.strict_predicate_pass(&query),
+        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+    ));
+    run()
+}
+
+/// Direct circle–chord map replay across observations and work scopes.
+mod chord_contact_replay;

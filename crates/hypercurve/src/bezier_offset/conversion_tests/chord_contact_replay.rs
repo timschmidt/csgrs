@@ -1,0 +1,389 @@
+//! A selected circle–chord map must enforce its own replay requirements,
+//! including when a caller bypasses the point wrapper.
+
+use super::*;
+use crate::test_support::{after_denial, decided_ok};
+use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
+use std::cmp::Ordering::{Equal, Greater, Less};
+
+/// Select the upper intersection (0,1) in a separate observation. The
+/// arithmetic of a later query alone cannot reproduce this dependency.
+fn qualified_vertical_contact() -> BezierAlgebraicCuspChordPoint2 {
+    let policy = CurveContext::APPROXIMATE_512;
+    let point = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        cusp_contact::vertical_contact(2, &policy)
+    })
+    .into_unverified();
+    assert_eq!(point.map_contact().0.data.policy, policy);
+    point
+}
+
+/// The upper half travels left at its midpoint and the chord travels
+/// up. The stored tangent cross is negative and their dot vanishes.
+#[test]
+fn chord_tangent_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let (map, contact) = point.map_contact();
+    for (cross, dot, sign) in [
+        (1, 0, RealSign::Negative),
+        (-1, 1, RealSign::Positive),
+        (0, 1, RealSign::Zero),
+    ] {
+        assert_eq!(
+            qualified_replay(|| map.retained_tangent_cross_dot_linear_combination_sign(
+                contact,
+                &Real::from(cross),
+                &Real::from(dot),
+                &CurveContext::APPROXIMATE_512,
+            )),
+            sign
+        );
+    }
+}
+
+/// The vertical chord cuts the half at its midpoint, independently
+/// of the length of the chord or the chart of the supporting line.
+#[test]
+fn chord_angle_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let (map, contact) = point.map_contact();
+    for (t, expected) in [
+        (Real::zero(), Greater),
+        (r!(1 / 2), Equal),
+        (Real::one(), Less),
+    ] {
+        assert_eq!(
+            qualified_replay(|| map.contact_order_to_real(
+                contact,
+                &t,
+                &CurveContext::APPROXIMATE_512
+            )),
+            expected
+        );
+    }
+}
+
+/// Affine signs with zero center weights still depend on the selected
+/// branch. Check 2x+3y=3 and a constant over that contact.
+#[test]
+fn chord_affine_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let (map, contact) = point.map_contact();
+    for (x, y, offset, expected) in [(0, 0, -1, Less), (2, 3, -3, Equal), (2, 3, -2, Greater)] {
+        assert_eq!(
+            qualified_replay(|| map.affine_order(
+                contact,
+                [&Real::from(x), &Real::from(y)],
+                [&Real::zero(), &Real::zero()],
+                &Real::from(offset),
+                &CurveContext::APPROXIMATE_512
+            )),
+            expected
+        );
+    }
+}
+
+/// Importing both the selected point and its center into the recursive
+/// field requires the branch proof even when the field is already cached.
+#[test]
+fn chord_frame_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let (map, contact) = point.map_contact();
+    assert!(
+        qualified_replay(|| map.recursive_contact_frame(contact, &CurveContext::APPROXIMATE_512))
+            .is_some()
+    );
+}
+
+/// A denied sibling blocks reuse of the retained cross sign. An exact
+/// construction under terminal permission can still supply a strict sign.
+#[test]
+fn chord_cross_refusal_and_retry() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let point = cusp_contact::vertical_contact(2, &policy);
+    let (map, contact) = point.map_contact();
+    assert_eq!(map.data.policy, CurveContext::STRICT);
+    let query = || {
+        map.retained_tangent_cross_dot_linear_combination_sign(
+            contact,
+            &Real::one(),
+            &Real::zero(),
+            &policy,
+        )
+    };
+    after_denial(|| {
+        assert_eq!(
+            query().unwrap(),
+            Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+        )
+    });
+    let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.strict_predicate_pass(query)
+    });
+    assert_eq!(result.certainty(), CurveCertainty::Certified);
+    assert_eq!(decided_ok(result.into_unverified()), RealSign::Negative);
+}
+
+/// The point (0,2) is the radial double of the retained contact. Both
+/// local and ordinary enclosures have to include that image.
+#[test]
+fn scaled_bounds_replay_branch_policy() {
+    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    let policy = CurveContext::APPROXIMATE_512;
+    for depth in [0, 8] {
+        for local in [false, true] {
+            let bounds = qualified_replay(|| {
+                Ok(if local {
+                    q.conservative_local_bounds_refined(depth, &policy)
+                } else {
+                    q.conservative_bounds_refined(depth, &policy)
+                })
+            });
+            assert!(bounds.contains_point(&pt!(0, 2)).unwrap());
+        }
+    }
+}
+
+/// Reuse the contact at twice the radius on its original ray. Its squared
+/// residual against the unit circle is three, strictly positive.
+#[test]
+fn scaled_incidence_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let q = point.radial_scaled(Real::from(2));
+    let circle = &point.map_contact().0.data.semicircle;
+    assert_eq!(
+        qualified_replay(
+            || q.concentric_circle_incidence_sign(circle, &CurveContext::APPROXIMATE_512)
+        ),
+        Some(RealSign::Positive)
+    );
+}
+
+/// Relative to the upper cut on the positive y axis, (0,2) lies
+/// farther along the chord. Reversing the axis reverses the order.
+#[test]
+fn scaled_axis_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let q = point.radial_scaled(Real::from(2));
+    let (map, contact) = point.map_contact();
+    for (direction, branch, sign) in [
+        (
+            BezierAlgebraicChordAxisDirection2::PositiveY,
+            contact.branch,
+            RealSign::Negative,
+        ),
+        (
+            BezierAlgebraicChordAxisDirection2::NegativeY,
+            -contact.branch,
+            RealSign::Positive,
+        ),
+    ] {
+        assert_eq!(
+            qualified_replay(|| q.concentric_axis_contact_minus_point_sign(
+                &map.data.semicircle,
+                direction,
+                branch,
+                &CurveContext::APPROXIMATE_512
+            )),
+            Some(sign)
+        );
+    }
+}
+
+/// Identical transforms and distinct descriptions of the same point
+/// both reuse the retained contact. A further unit shift separates them.
+#[test]
+fn same_transform_replays_branch_policy() {
+    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    for (scale, y, equal) in [(2, 0, true), (1, 1, true), (1, 2, false)] {
+        assert_eq!(
+            qualified_replay(|| Ok(q.same_source_transform(
+                &Real::from(scale),
+                &Real::zero(),
+                &Real::zero(),
+                &Real::from(y),
+                &CurveContext::APPROXIMATE_512
+            ))),
+            equal
+        );
+    }
+}
+
+/// Structural identity is a shortcut for equality after admitting both
+/// inputs. Comparing an independently constructed exact copy also needs
+/// the qualified input in either operand position.
+#[test]
+fn same_image_replays_branch_policy() {
+    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    let p = cusp_contact::vertical_contact(2, &CurveContext::STRICT).radial_scaled(Real::from(2));
+    for (first, second) in [(&q, &q), (&p, &q), (&q, &p)] {
+        assert!(qualified_replay(|| Ok(
+            first.same_point(second, &CurveContext::APPROXIMATE_512)
+        )));
+    }
+}
+
+/// Reuse the scaled point as a new chord endpoint. Its incidence must
+/// retain the original selection even when storage identity proves it.
+#[test]
+fn shared_endpoint_replays_branch_policy() {
+    let policy = CurveContext::APPROXIMATE_512;
+    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    let chord = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+            q.clone().into(),
+            pt!(0, 3).into(),
+            BezierAlgebraicChordAxisDirection2::PositiveY,
+            &policy,
+        )
+    })
+    .into_unverified();
+    assert_eq!(
+        qualified_replay(|| q.oriented_side_to_chord(&chord, &policy)),
+        crate::classify::LineSide::On
+    );
+}
+
+/// Order along a ray can cancel the center and source coordinate work.
+/// Both scale factors still refer to the same qualified selection.
+#[test]
+fn radial_difference_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let p = point.radial_scaled(Real::one());
+    let q = point.radial_scaled(Real::from(2));
+    let policy = CurveContext::APPROXIMATE_512;
+    for (first, second, expected) in [
+        (&p, &q, RealSign::Positive),
+        (&q, &p, RealSign::Negative),
+        (&q, &q, RealSign::Zero),
+    ] {
+        let query = || first.common_untranslated_radial_difference_sign(second, &policy);
+        check_optional_contact(query, expected);
+    }
+}
+
+/// Zero scale maps every source cut to the shared center. Both the
+/// complementary angle and common-radius shortcuts rely on that frame.
+#[test]
+fn collapsed_radius_replays_branch_policy() {
+    let q = qualified_vertical_contact().radial_scaled(Real::zero());
+    let policy = CurveContext::APPROXIMATE_512;
+    for axis in [Axis2::X, Axis2::Y] {
+        check_optional_contact(
+            || q.common_radial_source_axis_order(&q, axis, &policy),
+            Equal,
+        );
+        check_optional_contact(
+            || q.complementary_mapped_axis_order(&q, axis, &policy),
+            Equal,
+        );
+    }
+}
+
+/// Optional evidence may decline during a forced strict pass. A denied
+/// scope must retain its reason on the fallible projection channel.
+fn check_optional_contact<T: std::fmt::Debug + PartialEq>(
+    query: impl Fn() -> CurveResult<Option<T>>,
+    expected: T,
+) {
+    for _ in 0..2 {
+        let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, &query);
+        assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+        assert_eq!(result.into_unverified().unwrap().as_ref(), Some(&expected));
+        after_denial(|| {
+            assert!(matches!(
+                query(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ))
+        });
+        assert!(
+            CurveContext::APPROXIMATE_512
+                .strict_predicate_pass(&query)
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+/// Bounds are optional at a particular depth. Exhausted work must not
+/// turn into an ordinary failure to separate the value at every depth.
+#[test]
+fn refined_order_preserves_denial() {
+    let q = cusp_contact::vertical_contact(2, &CurveContext::STRICT).radial_scaled(Real::from(2));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let query =
+            || q.refined_linear_order_to_real(&Real::zero(), &Real::one(), &Real::one(), &policy);
+        after_denial(|| {
+            assert_eq!(
+                query(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(query(), Classification::Decided(Greater));
+    }
+}
+
+/// Comparing the derived point against exact coordinates consumes the
+/// branch even when a single axis proves separation.
+#[test]
+fn derived_exact_equality_replays_branch_policy() {
+    let q = qualified_vertical_contact().radial_scaled(Real::from(2));
+    for (point, equal) in [(pt!(0, 2), true), (pt!(1, 2), false), (pt!(0, 3), false)] {
+        let other = CurvePoint2::from(point);
+        assert_eq!(
+            qualified_replay(|| Ok(q.same_point_evidence(&other, &CurveContext::APPROXIMATE_512))),
+            equal
+        );
+    }
+}
+
+/// An explicitly incompatible request is a policy error. A strict
+/// subpass of an approximate request was tested separately above.
+#[test]
+fn incompatible_derived_query_keeps_policy_error() {
+    let p = qualified_vertical_contact();
+    let q = p.radial_scaled(Real::from(2));
+    let strict = &CurveContext::STRICT;
+    let (map, contact) = p.map_contact();
+    for answer in [
+        map.contact_order_to_real(contact, &r!(1 / 2), strict),
+        q.linear_order_to_real(&Real::one(), &Real::zero(), &Real::zero(), strict),
+        q.axis_coordinate_order_to_real(Axis2::Y, &Real::from(2), strict),
+    ] {
+        assert!(
+            matches!(answer, Err(CurveError::IncompatiblePredicatePolicy)),
+            "{answer:?}"
+        );
+    }
+    assert_eq!(
+        q.same_point(&q, strict),
+        Classification::Uncertain(UncertaintyReason::Unsupported)
+    );
+}
+
+/// Either coordinate may encounter a representation limit while its
+/// sibling loses a required resource. Preserve the resource blocker.
+#[test]
+fn compact_projection_preserves_resource_failure() {
+    for reason in [
+        UncertaintyReason::BudgetExhausted,
+        UncertaintyReason::StorageUnavailable,
+    ] {
+        for (x, y) in [
+            (reason, UncertaintyReason::Unsupported),
+            (UncertaintyReason::Predicate, reason),
+        ] {
+            assert_eq!(
+                compact_contact_coordinates(
+                    Classification::Uncertain(x),
+                    Classification::Uncertain(y)
+                ),
+                Classification::Uncertain(reason)
+            );
+        }
+    }
+}

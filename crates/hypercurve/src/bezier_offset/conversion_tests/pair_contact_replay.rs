@@ -57,31 +57,6 @@ fn qualified_contact() -> (
     pair
 }
 
-/// Deny work and then force a strict pass between cold and warm queries. The strict
-/// pass must decline the terminal dependency without changing the map.
-#[track_caller]
-fn qualified_replay<T>(query: impl Fn() -> CurveResult<Classification<T>>) -> T {
-    let run = || {
-        let outcome = evaluate_under(PredicatePolicy::APPROXIMATE_512, &query);
-        assert_eq!(outcome.certainty(), CurveCertainty::Approximate512Consumed);
-        decided_ok(outcome.into_unverified())
-    };
-    run();
-    after_denial(|| {
-        assert!(matches!(
-            query(),
-            Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted
-            ))
-        ));
-    });
-    assert!(matches!(
-        CurveContext::APPROXIMATE_512.strict_predicate_pass(&query),
-        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
-    ));
-    run()
-}
-
 /// The dot sign is positive even when all numerical work is exact.
 /// Selecting the branch still depends on the qualified solve.
 #[test]

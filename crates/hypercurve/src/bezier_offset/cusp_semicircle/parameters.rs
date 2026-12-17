@@ -32,6 +32,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
+    /// Borrow the two-source radical system for a cardinal chord. Other
+    /// solvers can describe the same line without carrying this proof.
     pub(in crate::bezier_offset) fn axis_system(
         &self,
     ) -> Option<&BezierAlgebraicCuspSemicircleAxisChordParameterMapSystem2> {
@@ -48,12 +50,16 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
+    /// Read traversal along the certified coordinate axis. Only an axis
+    /// map supplies this direction without another predicate.
     pub(in crate::bezier_offset) fn axis_direction(
         &self,
     ) -> Option<BezierAlgebraicChordAxisDirection2> {
         self.axis_system().map(|system| system.direction)
     }
 
+    /// Borrow the three-parameter oblique construction before projection.
+    /// A contact stored as independent coordinate roots takes a different path.
     pub(in crate::bezier_offset) fn oblique_system(
         &self,
     ) -> Option<&BezierAlgebraicCuspSemicircleObliqueChordParameterMapSystem2> {
@@ -70,6 +76,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
+    /// Borrow the independent center and branch witnesses of a
+    /// represented oblique solve when that representation was retained.
     pub(in crate::bezier_offset) fn represented_oblique_system(
         &self,
     ) -> Option<&BezierRepresentedCircleChordParameterMapSystem2> {
@@ -81,6 +89,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
+    /// Find the stored point and angular cut by signed branch. A wrong
+    /// map or missing branch is a topology error, even for tangency.
     pub(in crate::bezier_offset) fn represented_oblique_contact(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -139,25 +149,13 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             ],
             translation_y,
         );
-        Ok(match (x, y) {
-            (Classification::Decided(x), Classification::Decided(y)) => {
-                Classification::Decided([x, y].map(|coordinate| {
-                    hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
-                        .unwrap_or(coordinate)
-                }))
-            }
-            (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-            | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                Classification::Uncertain(UncertaintyReason::Unsupported)
-            }
-            _ => Classification::Uncertain(UncertaintyReason::Predicate),
-        })
+        Ok(compact_contact_coordinates(x, y))
     }
 
     /// Materializes two homogeneous expressions from the compact three-root
     /// oblique contact map. The map's contact discriminant is adjoined once,
     /// and both coordinates reuse that selected radical and denominator.
-    pub(in crate::bezier_offset) fn oblique_represented_expression_coordinates(
+    fn oblique_represented_expression_coordinates(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         expressions: [&SquareRootExpression<TrivariatePolynomial>; 2],
@@ -232,21 +230,11 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             }
         };
         let [x, y] = expressions.map(coordinate);
-        Ok(match (x, y) {
-            (Classification::Decided(x), Classification::Decided(y)) => {
-                Classification::Decided([x, y].map(|coordinate| {
-                    hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
-                        .unwrap_or(coordinate)
-                }))
-            }
-            (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-            | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                Classification::Uncertain(UncertaintyReason::Unsupported)
-            }
-            _ => Classification::Uncertain(UncertaintyReason::Predicate),
-        })
+        Ok(compact_contact_coordinates(x, y))
     }
 
+    /// Project both oblique contact numerators over their common denominator.
+    /// The selected root of the discriminant is shared by both coordinates.
     pub(in crate::bezier_offset) fn oblique_represented_contact_coordinates(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -259,6 +247,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         self.oblique_represented_expression_coordinates(contact, [&system.point_x, &system.point_y])
     }
 
+    /// Form both numerators for `C + a(P-C) + b J(P-C) + T` before projecting
+    /// the selected oblique root. Tensor construction failures currently surface
+    /// as topology errors. Projection may instead return an uncertain result.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::bezier_offset) fn oblique_represented_derived_coordinates(
         &self,
@@ -332,7 +323,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         self.oblique_represented_expression_coordinates(contact, [&x, &y])
     }
 
-    pub(in crate::bezier_offset) fn represented_oblique_tangent_cross_dot_linear_combination_sign(
+    /// Combine the stored cross and dot values before deciding their sign
+    /// under the query policy. A missing represented branch is a topology error.
+    fn represented_oblique_tangent_cross_dot_linear_combination_sign(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         cross_scale: &Real,
@@ -428,21 +421,11 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         let (Some(x), Some(y)) = (coordinate(&system.point_x), coordinate(&system.point_y)) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        Ok(match (x, y) {
-            (Classification::Decided(x), Classification::Decided(y)) => {
-                Classification::Decided([x, y].map(|coordinate| {
-                    hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
-                        .unwrap_or(coordinate)
-                }))
-            }
-            (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-            | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                Classification::Uncertain(UncertaintyReason::Unsupported)
-            }
-            _ => Classification::Uncertain(UncertaintyReason::Predicate),
-        })
+        Ok(compact_contact_coordinates(x, y))
     }
 
+    /// Borrow the offset support with its speed root and dependent contact
+    /// root. Only maps retaining the original offset solve can supply it.
     pub(in crate::bezier_offset) fn retained_offset_system(
         &self,
     ) -> Option<&BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2> {
@@ -461,6 +444,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
+    /// Return the quadratic line solve whose projective points live over
+    /// the center field or one additional discriminant extension.
     pub(in crate::bezier_offset) fn recursive_quadratic_line_system(
         &self,
     ) -> Option<&BezierRecursiveQuadraticLineParameterMapSystem2> {
@@ -479,6 +464,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
+    /// Return the construction that selects the circle center from a prior
+    /// circle pair and then selects a chord contact in that same system.
     pub(in crate::bezier_offset) fn selected_radial_system(
         &self,
     ) -> Option<&BezierSelectedRadialCircleChordParameterMapSystem2> {
@@ -497,7 +484,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
-    pub(in crate::bezier_offset) fn retain_recursive_import_field(
+    /// Publish the first import of this map's coefficient field. Concurrent
+    /// builders all receive the installed field so later values share a base.
+    /// The signed branch is applied when constructing each contact.
+    fn retain_recursive_import_field(
         &self,
         field: RecursiveQuadraticField,
     ) -> RecursiveQuadraticField {
@@ -512,7 +502,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// Imports the compact cardinal circle/chord map without eliminating its
     /// two selected source parameters. The contact radical is one positive
     /// base generator; its retained branch is only a coefficient sign.
-    pub(in crate::bezier_offset) fn axis_recursive_contact_frame(
+    fn axis_recursive_contact_frame(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticChordContactFrame2>>> {
@@ -580,7 +570,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
 
     /// Imports the compact three-parameter oblique map into the same
     /// recursive authority used by cardinal and later composed contacts.
-    pub(in crate::bezier_offset) fn oblique_recursive_contact_frame(
+    fn oblique_recursive_contact_frame(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticChordContactFrame2>>> {
@@ -650,7 +640,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// Imports a procedural offset chord as the exact tower already encoded
     /// by its historical map: a positive source-speed base generator followed
     /// by one positive line/circle contact generator.
-    pub(in crate::bezier_offset) fn retained_offset_recursive_contact_frame(
+    fn retained_offset_recursive_contact_frame(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticChordContactFrame2>>> {
@@ -770,12 +760,12 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// coordinate as an independent algebraic number.  The pair-contact
     /// radical becomes the base field's first positive root and the later
     /// line-contact radical becomes one recursive extension.
-    pub(in crate::bezier_offset) fn selected_radial_recursive_contact_frame(
+    fn selected_radial_recursive_contact_frame(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticChordContactFrame2>>> {
-        self.validate_policy(policy)?;
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let Some(system) = self.selected_radial_system() else {
             return Ok(Classification::Decided(None));
         };
@@ -892,7 +882,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
 
     /// Reuses the dense chord-normal map's cached contact field and exposes
     /// its point and supporting center through the common projective frame.
-    pub(in crate::bezier_offset) fn chord_normal_recursive_contact_frame(
+    fn chord_normal_recursive_contact_frame(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticChordContactFrame2>>> {
@@ -939,7 +929,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// recursive projective frame. Coordinate roots remain separate dense
     /// axes, but every candidate is evaluated at their authored isolated
     /// tuple; no primitive element or rounded Cartesian point is constructed.
-    pub(in crate::bezier_offset) fn represented_oblique_recursive_contact_frame(
+    fn represented_oblique_recursive_contact_frame(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticChordContactFrame2>>> {
@@ -1003,7 +993,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticChordContactFrame2>>> {
-        self.validate_policy(policy)?;
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         match &self.data.system {
             BezierAlgebraicCuspSemicircleChordParameterMapSystem2::RecursiveQuadraticLine(
                 system,
@@ -1042,6 +1032,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
+    /// Borrow the dense projective solve that retains the two normal-speed
+    /// roots and the geometry evaluated at the target chord parameter.
     pub(in crate::bezier_offset) fn chord_normal_projective_system(
         &self,
     ) -> Option<&BezierChordNormalDenseChordParameterMapSystem2> {
@@ -1053,10 +1045,14 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
+    /// Whether this map can interpret a chord-normal tensor at a retained
+    /// target cut. A recursive solve may have bypassed this representation.
     pub(in crate::bezier_offset) fn has_chord_normal_projective_system(&self) -> bool {
         self.chord_normal_projective_system().is_some()
     }
 
+    /// Borrow the selected target parameter for the last tensor axis.
+    /// A different system or missing cut is a topology error.
     pub(in crate::bezier_offset) fn chord_normal_projective_parameter<'a>(
         &self,
         contact: &'a BezierAlgebraicCuspSemicircleChordContact2,
@@ -1073,7 +1069,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         })
     }
 
-    pub(in crate::bezier_offset) fn chord_normal_dense_expression_sign(
+    /// Sign the two-radical expression at this contact's projective cut.
+    /// The caller supplies an expression in this map's source order.
+    fn chord_normal_dense_expression_sign(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -1091,7 +1089,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         )
     }
 
-    pub(in crate::bezier_offset) fn chord_normal_dense_derived_coordinate_expression(
+    /// Reduce one numerator of `aP + (1-a)C + T` against the retained
+    /// source relations. Missing dense geometry or failed tensor arithmetic
+    /// leaves this expression unavailable.
+    fn chord_normal_dense_derived_coordinate_expression(
         &self,
         axis: Axis2,
         radial_scale: &Real,
@@ -1112,6 +1113,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             .reduced(&system.projective.source_representations)
     }
 
+    /// Try the selected chord parameter first. Only an unsupported projection
+    /// permits the rational tensor fallback, which requires every radical
+    /// coefficient of both coordinates to vanish identically.
     pub(in crate::bezier_offset) fn chord_normal_dense_represented_coordinates(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -1146,10 +1150,13 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             &system.geometry.point_y.second,
             &system.geometry.point_y.product,
         ] {
-            if polynomial_coefficients_are_identically_zero(
-                radical.coefficients(),
-                &CurveContext::STRICT,
-            ) != Classification::Decided(true)
+            if decided!(
+                crate::policy::optional_predicate(polynomial_coefficients_are_identically_zero(
+                    radical.coefficients(),
+                    &CurveContext::STRICT,
+                )),
+                Ok
+            ) != Some(true)
             {
                 return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
             }
@@ -1169,24 +1176,18 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         ) else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
-        Ok(match (x, y) {
-            (Classification::Decided(x), Classification::Decided(y)) => {
-                Classification::Decided([x, y])
-            }
-            (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-            | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                Classification::Uncertain(UncertaintyReason::Unsupported)
-            }
-            _ => Classification::Uncertain(UncertaintyReason::Predicate),
-        })
+        Ok(x.zip(y).map(|(x, y)| [x, y]))
     }
 
+    /// Evaluate the retained pair sheet and the requested chord branch
+    /// together. A map without the pair-radial system cannot supply this sign.
     pub(in crate::bezier_offset) fn selected_radial_nested_sign(
         &self,
         expression: &BezierSelectedRadialCircleChordNestedExpression2,
         branch: i8,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let system = self.selected_radial_system().ok_or_else(|| {
             CurveError::Topology(
                 "a non-radial cusp/chord map used the pair-radial predicate kernel".into(),
@@ -1195,7 +1196,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         selected_radial_chord_nested_expression_sign(system, expression, branch, policy)
     }
 
-    pub(in crate::bezier_offset) fn selected_radial_derived_coordinate_expression(
+    /// Form one translated radial coordinate over the common denominator,
+    /// keeping the pair root inside the chord extension. Return no numerator
+    /// if the map or required tensor operations are unavailable.
+    fn selected_radial_derived_coordinate_expression(
         &self,
         axis: Axis2,
         radial_scale: &Real,
@@ -1218,7 +1222,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         ])
     }
 
-    pub(in crate::bezier_offset) fn trivariate_radical_sign(
+    /// Sign a compact oblique expression using its two chord selections,
+    /// cusp selection and signed contact radical.
+    fn trivariate_radical_sign(
         &self,
         expression: &SquareRootExpression<TrivariatePolynomial>,
         branch: i8,
@@ -1232,6 +1238,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         )
     }
 
+    /// Evaluate the rational and radical coefficients at the same triple
+    /// of selected roots. The branch chooses the discriminant sheet.
     pub(in crate::bezier_offset) fn trivariate_radical_components_sign(
         &self,
         rational: &TrivariatePolynomial,
@@ -1239,6 +1247,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         branch: i8,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let system = self.oblique_system().ok_or_else(|| {
             CurveError::Topology("an axis cusp/chord map used the oblique radical kernel".into())
         })?;
@@ -1254,7 +1263,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         )
     }
 
-    pub(in crate::bezier_offset) fn retained_offset_nested_sign(
+    /// Sign a chord expression over the retained positive source speed and
+    /// selected contact radical. A different map is a topology error.
+    fn retained_offset_nested_sign(
         &self,
         expression: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
         branch: i8,
@@ -1268,6 +1279,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         retained_offset_chord_nested_expression_sign(system, expression, branch, policy)
     }
 
+    /// Sign a weighted sum of the circle–chord tangent cross and dot.
+    /// Admit the contact before using its stored cross sign or a recursive
+    /// dot witness. The general formula depends on the retained solver.
     pub(in crate::bezier_offset) fn retained_tangent_cross_dot_linear_combination_sign(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -1275,7 +1289,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        self.validate_policy(policy)?;
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         // Every contact constructor already certifies and retains the exact
         // circle-tangent/chord-tangent cross sign.  When the dot coefficient
         // vanishes (notably at both selected-half endpoints), that sign is
@@ -1418,7 +1432,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         )
     }
 
-    pub(in crate::bezier_offset) fn retained_offset_contact_order_to_real(
+    /// Compare the selected offset contact with a unit cut by signing its
+    /// diameter projection in the speed and contact extension. A positive
+    /// projection difference puts the contact earlier in the chart.
+    fn retained_offset_contact_order_to_real(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         parameter: &Real,
@@ -1481,6 +1498,8 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         )
     }
 
+    /// Check whether the caller accepts the construction policy. Queries
+    /// that use the selected branch must also consume its certainty receipt.
     pub(in crate::bezier_offset) fn validate_policy(
         &self,
         policy: &CurveContext,
@@ -1488,12 +1507,15 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         policy.validate_retained_policy(self.data.policy)
     }
 
+    /// Evaluate the axis expression over the correlated cusp and chord
+    /// support roots with the selected sign of the contact radical.
     pub(in crate::bezier_offset) fn radical_sign(
         &self,
         expression: &BezierAlgebraicCuspTwoTermExpression2,
         branch: i8,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let system = self.axis_system().ok_or_else(|| {
             CurveError::Topology("an oblique cusp/chord map used the axis radical kernel".into())
         })?;
@@ -1507,12 +1529,17 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         )
     }
 
+    /// Compare the circle cut with a real parameter in the closed unit chart.
+    /// Admit the retained selection before using endpoints or a stored angle.
+    /// For a diameter projection, `(1-2t)/((1-t)²+t²)` decreases with `t`,
+    /// so a larger projection means an earlier cut.
     pub(in crate::bezier_offset) fn contact_order_to_real(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         if self.represented_oblique_system().is_some() {
             match in_closed_unit_interval(parameter, policy) {
                 Some(true) => {}
@@ -1643,7 +1670,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         })
     }
 
-    pub(in crate::bezier_offset) fn selected_radial_contact_order_to_real(
+    /// Order a pair-radial contact against a unit cut with the nested
+    /// diameter predicate. Keep both branch choices through the comparison.
+    fn selected_radial_contact_order_to_real(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         parameter: &Real,
@@ -1703,7 +1732,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         )
     }
 
-    pub(in crate::bezier_offset) fn oblique_contact_order_to_real(
+    /// Order a three-root oblique contact against a unit cut. Scale both
+    /// terms of the diameter projection by the positive chart denominator.
+    fn oblique_contact_order_to_real(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         parameter: &Real,
@@ -1802,7 +1833,7 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         offset: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        self.validate_policy(policy)?;
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let [px, py] = point_factors;
         let [cx, cy] = center_factors;
         let one = Real::one();
@@ -1952,6 +1983,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }))
     }
 
+    /// Construct one numerator of `aP + (1-a)C + T` on the cardinal map.
+    /// Only the point contributes to the radical. The caller must have
+    /// selected the axis representation.
     pub(in crate::bezier_offset) fn derived_coordinate_expression(
         &self,
         axis: Axis2,
@@ -1978,7 +2012,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         }
     }
 
-    pub(in crate::bezier_offset) fn oblique_derived_coordinate_expression(
+    /// Build the translated radial numerator in the three original variables.
+    /// An unavailable oblique map or tensor operation yields no expression.
+    fn oblique_derived_coordinate_expression(
         &self,
         axis: Axis2,
         radial_scale: &Real,
@@ -2001,7 +2037,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         })
     }
 
-    pub(in crate::bezier_offset) fn retained_offset_derived_coordinate_expression(
+    /// Translate and scale an offset contact about its center without
+    /// eliminating either radical. Return no expression if the retained
+    /// system or the required polynomial combination is unavailable.
+    fn retained_offset_derived_coordinate_expression(
         &self,
         axis: Axis2,
         radial_scale: &Real,
@@ -2024,6 +2063,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         ])
     }
 
+    /// Apply both radial and quarter-turn coefficients and a translation
+    /// inside the contact field. An absent frame declines this representation.
+    /// A failed transform after import reports an unsupported operation.
     pub(in crate::bezier_offset) fn recursive_derived_projective_point(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -2056,7 +2098,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         )
     }
 
-    pub(in crate::bezier_offset) fn chord_normal_dense_expressions_bounds_refined(
+    /// Refine the selected sources and the final target cut, then enclose
+    /// both positive speed roots over their common denominator. Failure to
+    /// bound a ratio leaves ordering undecided.
+    fn chord_normal_dense_expressions_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         point_x: &TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -2102,6 +2147,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         ))
     }
 
+    /// Enclose an admitted branch at the requested isolation depth. Reuse
+    /// coordinate isolators or projective bounds where available, otherwise
+    /// evaluate both numerators over the same source intervals.
     pub(in crate::bezier_offset) fn contact_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -2161,6 +2209,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         self.expressions_bounds_refined(contact, &system.point_x, &system.point_y, refinement_steps)
     }
 
+    /// Enclose an admitted `C + a(P-C) + T` in its native field. The caller
+    /// handles quarter-turn terms separately. Missing branch data or a failed
+    /// coordinate construction can leave the bounds unavailable.
     pub(in crate::bezier_offset) fn derived_contact_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -2296,7 +2347,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         self.expressions_bounds_refined(contact, &point_x, &point_y, refinement_steps)
     }
 
-    pub(in crate::bezier_offset) fn retained_offset_expressions_bounds_refined(
+    /// Enclose the positive speed first and the selected contact root second.
+    /// The zero branch drops the second radical. Division needs a denominator
+    /// interval separated from zero.
+    fn retained_offset_expressions_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         point_x: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
@@ -2373,7 +2427,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         ))
     }
 
-    pub(in crate::bezier_offset) fn selected_radial_expressions_bounds_refined(
+    /// Enclose both cusp selections and both chord sources. Apply the stored
+    /// pair sign before bounding the chord radical, then apply its own sign.
+    /// This path requires a compact pair with two source parameters.
+    fn selected_radial_expressions_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         point_x: &BezierSelectedRadialCircleChordNestedExpression2,
@@ -2461,7 +2518,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         ))
     }
 
-    pub(in crate::bezier_offset) fn expressions_bounds_refined(
+    /// Bound both axis-map ratios over refined cusp and support intervals.
+    /// Reverse the radical interval for the negative sheet and drop it for
+    /// tangency. An unresolved ratio leaves ordering uncertain.
+    fn expressions_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         point_x: &BezierAlgebraicCuspTwoTermExpression2,
@@ -2519,7 +2579,10 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
         ))
     }
 
-    pub(in crate::bezier_offset) fn oblique_expressions_bounds_refined(
+    /// Enclose the trivariate expressions over the same three refined cuts.
+    /// Use the signed discriminant interval and divide both coordinates by
+    /// the common denominator interval when it excludes zero.
+    fn oblique_expressions_bounds_refined(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
         point_x: &SquareRootExpression<TrivariatePolynomial>,

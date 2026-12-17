@@ -4993,6 +4993,8 @@ impl BezierAlgebraicChordParallelPoint2 {
 }
 
 impl BezierAlgebraicCuspChordDerivedPoint2 {
+    /// Keep the mapped cut and optional point as the source of `C + a(P-C)`.
+    /// A zero scale collapses the radial displacement to the center.
     pub(in crate::bezier_offset) fn from_mapped_source(
         parameter: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
         point: Option<CurvePoint2>,
@@ -5001,6 +5003,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         Self::from_mapped_source_with_rotation(parameter, point, radial_scale, Real::zero())
     }
 
+    /// Retain `C + a(P-C) + b J(P-C)` with zero initial translation. The
+    /// mapped parameter still selects the branch when a point is supplied.
     pub(in crate::bezier_offset) fn from_mapped_source_with_rotation(
         parameter: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
         point: Option<CurvePoint2>,
@@ -5018,6 +5022,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         }
     }
 
+    /// Attach an already constructed source point to the radial and
+    /// quarter-turn coefficients for later exact projection.
     pub(in crate::bezier_offset) fn rotated_from_mapped_source(
         parameter: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
         point: CurvePoint2,
@@ -5032,6 +5038,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         )
     }
 
+    /// Accumulate a world-space displacement without changing the local
+    /// radial basis, point evidence or selected chart.
     pub(in crate::bezier_offset) fn translated(
         &self,
         translation_x: &Real,
@@ -5079,6 +5087,23 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         }
     }
 
+    /// Admit the two source selections for an optional radial proof. A
+    /// forced strict pass can decline a qualified proof. Resource denial
+    /// travels on the error channel because this query has no uncertainty arm.
+    fn admit_radial_pair(&self, other: &Self, policy: &CurveContext) -> CurveResult<bool> {
+        self.data.source.validate_policy(policy)?;
+        other.data.source.validate_policy(policy)?;
+        for point in [self, other] {
+            if let Classification::Uncertain(reason) = point.consume_policy(policy) {
+                if reason.is_resource_failure() {
+                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                }
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Orders equal concentric radial images through their retained source
     /// points. For `Q=C+a(P-C)+T`, two images with the same `C`, `a`, and `T`
     /// satisfy `Q2-Q1=a(P2-P1)`, so the selected center field cancels before
@@ -5089,8 +5114,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         axis: Axis2,
         policy: &CurveContext,
     ) -> CurveResult<Option<std::cmp::Ordering>> {
-        self.data.source.validate_policy(policy)?;
-        other.data.source.validate_policy(policy)?;
+        if !self.admit_radial_pair(other, policy)? {
+            return Ok(None);
+        }
         if self.data.perpendicular_scale.zero_status() != ZeroKnowledge::Zero
             || other.data.perpendicular_scale.zero_status() != ZeroKnowledge::Zero
             || self.data.radial_scale != other.data.radial_scale
@@ -5163,8 +5189,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         {
             return Ok(None);
         }
-        self.data.source.validate_policy(policy)?;
-        other.data.source.validate_policy(policy)?;
+        if !self.admit_radial_pair(other, policy)? {
+            return Ok(None);
+        }
         Ok(real_sign(
             &(&other.data.radial_scale - &self.data.radial_scale),
             &CurveContext::STRICT,
@@ -5276,11 +5303,15 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         Ok(Some(orient_to_scale(side)))
     }
 
+    /// Try to lift the point and its center into one quadratic tower.
+    /// A pure translation may omit the center. Missing field support can
+    /// decline this projection, while a blocked selection stays uncertain.
     pub(in crate::bezier_offset) fn recursive_projective_point(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticProjectivePoint2>>> {
         self.data.source.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let Some((map, contact)) = self.data.source.chord_map_contact() {
             return map.recursive_derived_projective_point(
                 contact,
@@ -5480,6 +5511,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         first.axis_order(&second, axis, policy)
     }
 
+    /// Compare one coordinate with a chord contact after both projective
+    /// imports. Either missing import permits another comparison. Preserve
+    /// an explicit refusal from either import.
     pub(in crate::bezier_offset) fn recursive_projective_axis_order_to_chord(
         &self,
         other: &BezierAlgebraicCuspChordPoint2,
@@ -5651,6 +5685,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         )))
     }
 
+    /// Test whether the two images share the same construction record.
+    /// Separate records may still represent equal points.
     pub(crate) fn shares_storage(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
@@ -5664,6 +5700,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<[AlgebraicRootRepresentation; 2]>>> {
         self.data.source.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let Some((map, contact)) = self.data.source.chord_map_contact()
             && map.represented_oblique_system().is_some()
         {
@@ -5756,21 +5793,11 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             ],
             &self.data.translation_y,
         );
-        Ok(match (x, y) {
-            (Classification::Decided(x), Classification::Decided(y)) => {
-                Classification::Decided(Some([x, y].map(|coordinate| {
-                    hypersolve::compact_algebraic_root_low_degree_witness(&coordinate)
-                        .unwrap_or(coordinate)
-                })))
-            }
-            (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-            | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                Classification::Uncertain(UncertaintyReason::Unsupported)
-            }
-            _ => Classification::Uncertain(UncertaintyReason::Predicate),
-        })
+        Ok(compact_contact_coordinates(x, y).map(Some))
     }
 
+    /// Bound the two affine components from the source and center boxes
+    /// at the requested depth using the ordinary source enclosure path.
     pub(in crate::bezier_offset) fn affine_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -5779,15 +5806,16 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         self.affine_bounds_refined_impl(refinement_steps, policy, false)
     }
 
+    /// Enclose `C + a(P-C) + b J(P-C) + T` by interval arithmetic. The
+    /// local flag limits source and center enclosure work. Failure to bound
+    /// a product leaves the order uncertain.
     pub(in crate::bezier_offset) fn affine_bounds_refined_impl(
         &self,
         refinement_steps: usize,
         policy: &CurveContext,
         local_only: bool,
     ) -> Classification<Aabb2> {
-        if self.data.source.validate_policy(policy).is_err() {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
+        decided!(self.consume_policy(policy));
         let point = decided!(self.data.source.conservative_bounds_refined_impl(
             refinement_steps,
             policy,
@@ -5848,6 +5876,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         ))
     }
 
+    /// Compare `x_factor*x + y_factor*y` with a scalar by refining affine
+    /// bounds. The bounded exact pass stops at depth eight. Only a valid
+    /// terminal enclosure can support a qualified tie at depth 512.
     pub(in crate::bezier_offset) fn refined_linear_order_to_real(
         &self,
         x_factor: &Real,
@@ -5860,12 +5891,11 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             if policy.has_bounded_exact_predicate_budget() && refinement_steps > 8 {
                 break;
             }
-            let Classification::Decided(bounds) =
+            let Some(bounds) = decided!(crate::policy::optional_predicate(
                 self.affine_bounds_refined(refinement_steps, policy)
-            else {
+            )) else {
                 continue;
             };
-            terminal_refined |= refinement_steps == 512;
             let x = real_interval_from_axis(&bounds, Axis2::X);
             let y = real_interval_from_axis(&bounds, Axis2::Y);
             let x_factor = RealInterval {
@@ -5882,6 +5912,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             else {
                 continue;
             };
+            terminal_refined |= refinement_steps == 512;
             if compare_reals(&linear.upper, value, &CurveContext::STRICT)
                 == Some(std::cmp::Ordering::Less)
             {
@@ -5900,6 +5931,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 return Classification::Decided(std::cmp::Ordering::Equal);
             }
         }
+        decided!(crate::policy::decided_after_work(()));
         if terminal_refined && policy.permits_approximate_512() {
             policy.observe_approximate_512();
             Classification::Decided(std::cmp::Ordering::Equal)
@@ -5908,6 +5940,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         }
     }
 
+    /// Enclose this image, allowing ordinary point and center refinement.
+    /// The depth controls isolator refinement and cannot bound total work.
     pub(crate) fn conservative_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -5916,6 +5950,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         self.conservative_bounds_refined_impl(refinement_steps, policy, false)
     }
 
+    /// Request a local enclosure. Identity and affine fallbacks restrict
+    /// source refinement, while a direct radial map evaluates its own cuts.
     pub(in crate::bezier_offset) fn conservative_local_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -5924,12 +5960,16 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         self.conservative_bounds_refined_impl(refinement_steps, policy, true)
     }
 
+    /// Admit the selection before returning source bounds for the identity.
+    /// Use the chord expressions directly for an unrotated radius and
+    /// interval arithmetic on the full affine expression otherwise.
     pub(in crate::bezier_offset) fn conservative_bounds_refined_impl(
         &self,
         refinement_steps: usize,
         policy: &CurveContext,
         local_only: bool,
     ) -> Classification<Aabb2> {
+        decided!(self.consume_policy(policy));
         if self.data.radial_scale == Real::one()
             && self.data.perpendicular_scale.zero_status() == ZeroKnowledge::Zero
             && self.data.translation_x.zero_status() == ZeroKnowledge::Zero
@@ -5944,20 +5984,20 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         if self.data.perpendicular_scale.zero_status() == ZeroKnowledge::Zero
             && let Some((map, contact)) = self.data.source.chord_map_contact()
         {
-            if map.validate_policy(policy).is_err() {
-                return Classification::Uncertain(UncertaintyReason::Unsupported);
-            }
-            return map.derived_contact_bounds_refined(
+            return crate::policy::classification_after_work(map.derived_contact_bounds_refined(
                 contact,
                 &self.data.radial_scale,
                 &self.data.translation_x,
                 &self.data.translation_y,
                 refinement_steps,
-            );
+            ));
         }
         self.affine_bounds_refined_impl(refinement_steps, policy, local_only)
     }
 
+    /// Compare one coordinate against a scalar. Use a represented pair
+    /// projection or an unrotated chord form when available. Other images
+    /// try strict linear order before costlier coordinate reconstruction.
     pub(in crate::bezier_offset) fn axis_coordinate_order_to_real(
         &self,
         axis: Axis2,
@@ -5990,6 +6030,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             };
             return Ok(represented_order_to_real(coordinate, value, policy));
         }
+        self.data.source.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let (x_factor, y_factor) = match axis {
             Axis2::X => (Real::one(), Real::zero()),
             Axis2::Y => (Real::zero(), Real::one()),
@@ -6087,8 +6129,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Option<(Real, Real)>> {
-        self.data.source.validate_policy(policy)?;
-        other.data.source.validate_policy(policy)?;
+        if !self.admit_radial_pair(other, policy)? {
+            return Ok(None);
+        }
         if self.data.perpendicular_scale.zero_status() != ZeroKnowledge::Zero
             || other.data.perpendicular_scale.zero_status() != ZeroKnowledge::Zero
             || self.data.radial_scale != other.data.radial_scale
@@ -6146,6 +6189,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         Ok(Some(((delta_x / &length)?, (delta_y / length)?)))
     }
 
+    /// Look for equal tangent-axis coordinates of complementary cuts in the
+    /// same cardinal frame. Strict parallel evidence excludes the general
+    /// zero-scale shortcut and uses only the parallel correspondence.
     pub(in crate::bezier_offset) fn complementary_mapped_axis_order_with_authority(
         &self,
         other: &Self,
@@ -6161,6 +6207,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             || self.data.translation_y != other.data.translation_y
             || self.data.source.semicircle() != other.data.source.semicircle()
         {
+            return Ok(None);
+        }
+        if !self.admit_radial_pair(other, policy)? {
             return Ok(None);
         }
         if self.data.radial_scale.zero_status() == ZeroKnowledge::Zero && !strict_parallel_only {
@@ -6207,6 +6256,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         })
     }
 
+    /// Move the linear form through the radial and quarter-turn transform
+    /// and sign it in the source chord map. Without that map, refine bounds.
     pub(in crate::bezier_offset) fn linear_order_to_real(
         &self,
         x_factor: &Real,
@@ -6214,6 +6265,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         value: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        self.data.source.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let Some((map, contact)) = self.data.source.chord_map_contact() {
             let px = &self.data.radial_scale * x_factor + &self.data.perpendicular_scale * y_factor;
             let py = &self.data.radial_scale * y_factor - &self.data.perpendicular_scale * x_factor;
@@ -6226,11 +6279,17 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         Ok(self.refined_linear_order_to_real(x_factor, y_factor, value, policy))
     }
 
+    /// Recognize shared endpoints before signing the directed line determinant.
+    /// Without an exact support line this specialization can decline.
     pub(in crate::bezier_offset) fn oriented_side_to_chord(
         &self,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<crate::classify::LineSide>> {
+        self.data.source.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        chord.validate_policy(policy)?;
+        decided!(policy.consume_retained_policy(chord.policy()), Ok);
         let evidence = CurvePoint2::from(self.clone());
         if [chord.start(), chord.end()]
             .into_iter()
@@ -6257,6 +6316,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             }))
     }
 
+    /// Compare two transforms at one selected point. Distinct coefficients
+    /// can still yield equal images. A differing component proves separation,
+    /// while an explicit resource refusal stops the comparison.
     pub(in crate::bezier_offset) fn same_source_transform(
         &self,
         other_radial_scale: &Real,
@@ -6265,9 +6327,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         other_translation_y: &Real,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        if self.data.source.validate_policy(policy).is_err() {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
+        decided!(self.consume_policy(policy));
         if self.data.radial_scale == *other_radial_scale
             && self.data.perpendicular_scale == *other_perpendicular_scale
             && self.data.translation_x == *other_translation_x
@@ -6304,6 +6364,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 )) => {
                     return Classification::Decided(false);
                 }
+                Ok(Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                    return Classification::Uncertain(reason);
+                }
                 Ok(Classification::Uncertain(reason)) => {
                     uncertainty.get_or_insert(reason);
                 }
@@ -6317,6 +6380,9 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
             .unwrap_or(Classification::Decided(true))
     }
 
+    /// Build the cardinal contact's displacement from its center in the
+    /// axis map, including radial scaling and translation. Other source
+    /// representations cannot supply this bivariate expression.
     pub(in crate::bezier_offset) fn center_relative_coordinate_expression(
         &self,
         axis: Axis2,
@@ -6344,6 +6410,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         Some(coordinate)
     }
 
+    /// Return `(a²+b²)r² - R²` when the image has no translation and both
+    /// circle frames agree. The sign then needs no contact coordinates.
     pub(in crate::bezier_offset) fn unshifted_concentric_circle_incidence_residual(
         &self,
         semicircle: &BezierAlgebraicCuspSemicircle2,
@@ -6421,6 +6489,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<RealSign>>> {
         self.data.source.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if let Some(sign) = self.equal_radius_pair_other_circle_incidence_sign(semicircle)? {
             return Ok(Classification::Decided(Some(sign)));
         }
@@ -6634,6 +6703,8 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         branch: i8,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<RealSign>>> {
+        self.data.source.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         if self.data.perpendicular_scale.zero_status() != ZeroKnowledge::Zero {
             return Ok(Classification::Decided(None));
         }
@@ -6704,7 +6775,12 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         })))
     }
 
+    /// Admit both selections before sharing an identity proof or comparing
+    /// transforms. Disjoint bounds prove inequality. Overlap through depth
+    /// 512 only permits a qualified tie under the terminal policy.
     pub(crate) fn same_point(&self, other: &Self, policy: &CurveContext) -> Classification<bool> {
+        decided!(self.consume_policy(policy));
+        decided!(other.consume_policy(policy));
         if self == other {
             return Classification::Decided(true);
         }
@@ -6754,20 +6830,25 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 &other.data.translation_y,
                 policy,
             );
-            if matches!(same_source, Classification::Decided(_)) {
-                return same_source;
+            match crate::policy::optional_predicate(same_source) {
+                Classification::Decided(Some(equal)) => return Classification::Decided(equal),
+                Classification::Decided(None) => {}
+                Classification::Uncertain(reason) => return Classification::Uncertain(reason),
             }
         }
         let mut terminal_refined = false;
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let (Classification::Decided(first), Classification::Decided(second)) = (
-                self.conservative_bounds_refined(refinement_steps, policy),
-                other.conservative_bounds_refined(refinement_steps, policy),
-            ) else {
+            let bounds = self
+                .conservative_bounds_refined(refinement_steps, policy)
+                .zip(other.conservative_bounds_refined(refinement_steps, policy));
+            let Some((first, second)) = decided!(crate::policy::optional_predicate(bounds)) else {
                 continue;
             };
             terminal_refined |= refinement_steps == 512;
-            if first.overlaps_with_policy(&second, policy) == Classification::Decided(false) {
+            if decided!(crate::policy::optional_predicate(
+                first.overlaps_with_policy(&second, policy)
+            )) == Some(false)
+            {
                 return Classification::Decided(false);
             }
         }
@@ -7090,19 +7171,23 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         )))
     }
 
+    /// Compare with another point carrier using source identity, native
+    /// projection or retained bounds. Preserve uncertainty when a required
+    /// comparison cannot finish.
     pub(crate) fn same_point_evidence(
         &self,
         other: &CurvePoint2,
         policy: &CurveContext,
     ) -> Classification<bool> {
+        decided!(self.consume_policy(policy));
         if self.data.radial_scale == Real::one()
             && self.data.perpendicular_scale == Real::zero()
             && self.data.translation_x == Real::zero()
             && self.data.translation_y == Real::zero()
         {
             let original = self.data.source.same_original_point(other, policy);
-            if matches!(original, Classification::Decided(_)) {
-                return original;
+            if let Some(equal) = decided!(crate::policy::optional_predicate(original)) {
+                return Classification::Decided(equal);
             }
         }
         match other {
@@ -7124,45 +7209,19 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 )
             }
             CurvePoint2(CurvePointData2::Exact(point)) => {
-                let x = self.axis_coordinate_order_to_real(Axis2::X, point.x(), policy);
-                let y = self.axis_coordinate_order_to_real(Axis2::Y, point.y(), policy);
-                match (x, y) {
-                    (
-                        Ok(Classification::Decided(std::cmp::Ordering::Equal)),
-                        Ok(Classification::Decided(std::cmp::Ordering::Equal)),
-                    ) => Classification::Decided(true),
-                    (
-                        Ok(Classification::Decided(
-                            std::cmp::Ordering::Less | std::cmp::Ordering::Greater,
-                        )),
-                        _,
-                    )
-                    | (
-                        _,
-                        Ok(Classification::Decided(
-                            std::cmp::Ordering::Less | std::cmp::Ordering::Greater,
-                        )),
-                    ) => Classification::Decided(false),
-                    (Ok(Classification::Uncertain(reason)), _)
-                    | (_, Ok(Classification::Uncertain(reason))) => {
-                        Classification::Uncertain(reason)
-                    }
-                    _ => Classification::Uncertain(UncertaintyReason::Unsupported),
-                }
+                exact_point_matches_axes(point, |axis, value| {
+                    self.axis_coordinate_order_to_real(axis, value, policy)
+                })
             }
             CurvePoint2(CurvePointData2::AnalyticParallel(other)) => {
                 let support = self.exact_supporting_circle(policy);
                 if let Ok(Some((center, radius_squared))) = support {
                     let residual =
                         other.circle_residual_sign_to_exact(&center, &radius_squared, policy);
-                    match residual {
-                        Ok(Classification::Decided(RealSign::Positive | RealSign::Negative)) => {
-                            return Classification::Decided(false);
-                        }
-                        Ok(
-                            Classification::Decided(RealSign::Zero) | Classification::Uncertain(_),
-                        )
-                        | Err(_) => {}
+                    if let Some(RealSign::Positive | RealSign::Negative) =
+                        decided!(optional_coordinate_proof(residual))
+                    {
+                        return Classification::Decided(false);
                     }
                 }
                 retained_point_evidence_equality_by_refinement(

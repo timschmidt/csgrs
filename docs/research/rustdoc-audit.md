@@ -49791,6 +49791,97 @@ Local evidence branch `rustdoc-pair-contacts-20261216` at
 `d3110838408258b0b33828e273ffca91c8963117` retains `docs/evidence/2026-12-16-pair-contacts`
 (58 files, 1,028,326 bytes, digest `582061c6c78b8fef94c7c6b428f1b5c4ce22a5084d576575046c9197b78af9d4`).
 
+## Hypercurve circle–chord maps and derived points (16 December 2026)
+
+Reviewed P8–P11, P14, P19 and P35–P37 against
+`2d47c093604a7eea6334e771246ca1ceb23e81ba`. The input is a chord
+contact selected on a circular half, including the finite segment and
+support-line conventions. Its consumers include radial images, shared
+endpoint predicates, bounds, recursive projection and comparison. The
+proof obligation applies to the stored selection even when the new
+predicate needs no arithmetic. Public signatures are unchanged.
+
+- In `crates/hypercurve/src/bezier_offset.rs` reviewed the nested pair and
+  speed expressions, retained contact systems, clipping fields, point
+  records and structural equality. Corrected the axis-only descriptions.
+  Checked coefficient, discriminant and endpoint roles against the
+  producers in `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`.
+  The four-root pair-radial solve chooses the circle center first and
+  then the signed chord root. The procedural offset solve uses the
+  positive speed root before the contact discriminant.
+- In `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`
+  reviewed chord dispatch through oblique interval evaluation. Documented
+  the seven representations, branch lookup, angular chart, coordinate
+  projection and denominator conditions. Restricted 24 local helpers
+  to their module. The owning map now admits the branch before using a
+  tangent sign, angular cut, affine form or cached recursive field.
+  In `crates/hypercurve/src/bezier_offset/cusp_semicircle/points.rs` and
+  `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs` traced
+  projection and equality through their source records. Both consumers
+  share the check for exact coordinates. Work and storage failures take
+  precedence over an unavailable projection on the other axis.
+- In the derived point implementation reviewed source construction,
+  radial order, recursive import, affine and local bounds, incidence,
+  same-source transforms and equality. Consume the proof before
+  collapsing a radius, cancelling a common center or using a shared
+  endpoint. Preserve denied refinement and require a projected interval
+  before authorizing a terminal linear tie. A forced strict pass can
+  decline a qualified proof. An incompatible request on a fallible
+  coordinate query retains its policy error.
+- In `crates/hypercurve/src/bezier_offset/conversion_tests.rs` reviewed
+  the retained tangency fixture, affine bounds oracle, terminal replay
+  and recursive line comparisons. Shared the certainty and refusal
+  assertions with `crates/hypercurve/src/bezier_offset/conversion_tests/pair_contact_replay.rs`.
+  Added 17 tests in
+  `crates/hypercurve/src/bezier_offset/conversion_tests/chord_contact_replay.rs`.
+  The unit upper half and upward vertical diameter meet at (0,1) with
+  negative tangent cross, zero dot and chart cut 1/2. Doubling the
+  radius gives (0,2), with squared distance residual three against
+  the original circle.
+
+A clean copy of the parent with just the test edits failed all 16
+applicable cases. Thirteen returned Certified, a denied tangent query
+returned a negative sign, refinement returned Predicate instead of
+BudgetExhausted and an incompatible angular query returned equality.
+During repair a derived query returned Unsupported for an incompatible
+policy. Restored the explicit error and kept the witness. The remaining
+test exercises the new coordinate helper with a resource refusal in
+either position.
+
+Both private library Rustdoc builds passed with warnings denied. Checked
+rendered prose and matched 28 generated methods and three handwritten
+equalities to both expansions. The generated methods lack individual
+docstrings. Both inventories closed 150 declaration gaps, three handwritten
+trait methods and three existing test gaps without new missing identities.
+Default and all features respectively have 2,051 and 2,052 remaining
+declaration gaps, none public in these inventories. The offset root
+accounts for 438. Expanded tests have prose on 1,203/2,290 and
+1,268/2,355 cases. Trait members, re-exports, other configurations and
+complete source review remain separate obligations.
+
+Workspace formatting, all-feature Hypercurve library and test Clippy
+with warnings denied and 25 inventory tooling tests passed. Default
+and all-feature debug runs each passed 59 tests. Release passed 88
+focused library tests including the recursive diameter Boolean and
+re-offset chain under both policies. Integration passed 65 intersection,
+57 SVG replay, 15 point-incidence and 14 polynomial chart tests.
+HyperBREP passed 30 parameter and extrusion cases. HyperDRC passed
+three board and outline cases. Nine fresh release processes completed
+the contact frame, same-image and refinement retry fixtures. The overlap
+bench completed 250 iterations and four corner edits completed ten
+each. No general completion or comparative cost claim follows.
+The owner waived full workflow checks for this session.
+
+Continue with derived one-field promotion and selected normal/parallel
+comparisons. Trace tangent combinations with a nonzero dot coefficient
+on compact oblique and selected-radial chord maps, including which
+consumers can request the retained-offset fallback. Check direct mapped
+point reconstruction and resource reporting for tensor size limits.
+
+Local evidence branch `rustdoc-chord-contacts-20261216` at
+`5005dbb9c0c5b6876485fa3c98c87f2d8f8d350c` retains `docs/evidence/2026-12-16-chord-contacts`
+(61 files, 1,120,357 bytes, digest `2265bb2f2604aee3038d219f7ffcd8740b544a26bd9a32186846e3e6cdc41bd8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

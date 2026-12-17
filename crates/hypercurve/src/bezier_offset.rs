@@ -3835,11 +3835,14 @@ impl BezierChordNormalDenseMapSystem2 {
 /// primitive element or additional selected root is needed.
 #[derive(Clone, Debug)]
 struct BezierSelectedRadialCircleChordNestedExpression2 {
+    /// Branch-independent coefficient in the pair extension.
     retained: SquareRootExpression<DenseTensorPolynomial>,
+    /// Coefficient multiplied by the signed square root of the chord discriminant.
     candidate: SquareRootExpression<DenseTensorPolynomial>,
 }
 
 impl BezierSelectedRadialCircleChordNestedExpression2 {
+    /// Embed a pair-field coefficient with a zero outer radical term on four axes.
     fn from_retained(retained: SquareRootExpression<DenseTensorPolynomial>) -> Option<Self> {
         Some(Self {
             retained,
@@ -3850,10 +3853,12 @@ impl BezierSelectedRadialCircleChordNestedExpression2 {
         })
     }
 
+    /// Embed a tensor independent of both radical choices when storage permits.
     fn from_rational(rational: DenseTensorPolynomial) -> Option<Self> {
         Self::from_retained(SquareRootExpression::from_rational(rational)?)
     }
 
+    /// Subtract corresponding terms in one tower. Incompatible tensor operations return no value.
     fn subtract(&self, other: &Self) -> Option<Self> {
         Some(Self {
             retained: self.retained.subtract(&other.retained)?,
@@ -3861,6 +3866,7 @@ impl BezierSelectedRadialCircleChordNestedExpression2 {
         })
     }
 
+    /// Scale both terms without changing the selected roots. Either tensor operation may fail.
     fn scale(&self, scale: &Real) -> Option<Self> {
         Some(Self {
             retained: self.retained.scale(scale)?,
@@ -3868,6 +3874,7 @@ impl BezierSelectedRadialCircleChordNestedExpression2 {
         })
     }
 
+    /// Multiply each coefficient by the same polynomial over the source axes.
     fn multiply_rational(&self, polynomial: &DenseTensorPolynomial) -> Option<Self> {
         Some(Self {
             retained: self.retained.multiply_rational(polynomial)?,
@@ -3875,6 +3882,7 @@ impl BezierSelectedRadialCircleChordNestedExpression2 {
         })
     }
 
+    /// Combine both coefficients in input order, declining if either sum is unavailable.
     fn linear_combination(terms: &[(&Self, &Real)]) -> Option<Self> {
         let retained_terms = terms
             .iter()
@@ -3895,26 +3903,44 @@ impl BezierSelectedRadialCircleChordNestedExpression2 {
 /// genuinely algebraic chord support.
 #[derive(Debug)]
 struct BezierSelectedRadialCircleChordSystem2 {
+    /// Support equations needed again for accepted contacts.
     retained: BezierSelectedRadialCircleChordParameterMapSystem2,
+    /// Negative excludes the complementary half. Zero requires a diameter endpoint test.
     selected_half_plane: BezierSelectedRadialCircleChordNestedExpression2,
+    /// Negative places the branch before the finite chord start.
     point_minus_start: BezierSelectedRadialCircleChordNestedExpression2,
+    /// Positive places the branch beyond the finite chord end.
     point_minus_end: BezierSelectedRadialCircleChordNestedExpression2,
 }
 
+/// Circle centered at a selected pair contact and cut by a chord in two further fields.
 #[derive(Debug)]
 struct BezierSelectedRadialCircleChordParameterMapSystem2 {
+    /// Original two-circle solve supplying the center and source selections.
     pair_map: BezierAlgebraicCuspSemicirclePairParameterMap2,
+    /// Signed choice of the center in that solve, independent of the chord cut.
     pair_branch: i8,
+    /// Radicand of the selected center over the four source axes.
     pair_discriminant: DenseTensorPolynomial,
+    /// Line incidence radicand evaluated after selecting the pair root.
     chord_discriminant: SquareRootExpression<DenseTensorPolynomial>,
+    /// Projection onto the initial radial, with both branch choices retained.
     diameter: BezierSelectedRadialCircleChordNestedExpression2,
+    /// Radius-squared term scaled for the unit-chart diameter comparison.
     radius_squared_denominator: DenseTensorPolynomial,
+    /// Shared homogeneous denominator for the point and center numerators.
     common_denominator: DenseTensorPolynomial,
+    /// Horizontal center numerator used to recover a radial vector.
     center_x: SquareRootExpression<DenseTensorPolynomial>,
+    /// Vertical center numerator in the same field as the abscissa.
     center_y: SquareRootExpression<DenseTensorPolynomial>,
+    /// Horizontal contact numerator including the selected radical term.
     point_x: BezierSelectedRadialCircleChordNestedExpression2,
+    /// Vertical contact numerator using the same branch as the abscissa.
     point_y: BezierSelectedRadialCircleChordNestedExpression2,
+    /// Selected parameter of the source chord start.
     first_parameter: BezierParameter2,
+    /// Selected parameter of the source chord end.
     second_parameter: BezierParameter2,
 }
 
@@ -3925,24 +3951,40 @@ struct BezierSelectedRadialCircleChordParameterMapSystem2 {
 /// root and at most two finite contacts.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleObliqueChordSystem2 {
+    /// Support equations needed again for accepted contacts.
     retained: BezierAlgebraicCuspSemicircleObliqueChordParameterMapSystem2,
+    /// Negative excludes the complementary half. Zero requires a diameter endpoint test.
     selected_half_plane: SquareRootExpression<TrivariatePolynomial>,
+    /// Negative places the branch before the finite chord start.
     point_minus_start: SquareRootExpression<TrivariatePolynomial>,
+    /// Positive places the branch beyond the finite chord end.
     point_minus_end: SquareRootExpression<TrivariatePolynomial>,
 }
 
+/// A single discriminant over the two endpoint selections and the cusp parameter.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleObliqueChordParameterMapSystem2 {
+    /// Scaled line incidence discriminant. Zero selects a single tangent contact.
     discriminant: TrivariatePolynomial,
+    /// Signed diameter projection distinguishing the two angular endpoints.
     diameter_side: SquareRootExpression<TrivariatePolynomial>,
+    /// Radius-squared term scaled for the unit-chart diameter comparison.
     radius_squared_denominator: TrivariatePolynomial,
+    /// Shared homogeneous denominator for the point and center numerators.
     common_denominator: TrivariatePolynomial,
+    /// Horizontal center numerator used to recover a radial vector.
     center_x: TrivariatePolynomial,
+    /// Vertical center numerator in the same field as the abscissa.
     center_y: TrivariatePolynomial,
+    /// Horizontal contact numerator including the selected radical term.
     point_x: SquareRootExpression<TrivariatePolynomial>,
+    /// Vertical contact numerator using the same branch as the abscissa.
     point_y: SquareRootExpression<TrivariatePolynomial>,
+    /// Selected parameter of the source chord start.
     first_parameter: BezierParameter2,
+    /// Selected parameter of the source chord end.
     second_parameter: BezierParameter2,
+    /// Selected root locating the center of the half-circle.
     cusp_parameter: BezierParameter2,
 }
 
@@ -3953,37 +3995,58 @@ struct BezierAlgebraicCuspSemicircleObliqueChordParameterMapSystem2 {
 /// and the outer branch is the ordinary pair of circle/line contacts.
 #[derive(Clone, Debug)]
 struct BezierAlgebraicCuspRetainedOffsetChordNestedExpression2 {
+    /// Branch-independent coefficient in the speed extension.
     retained: SquareRootExpression<TrivariatePolynomial>,
+    /// Coefficient multiplied by the signed square root of the chord discriminant.
     candidate: SquareRootExpression<TrivariatePolynomial>,
 }
 
+/// Clipping expressions for the procedural offset chord before branch selection.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleRetainedOffsetChordSystem2 {
+    /// Support equations needed again for accepted contacts.
     retained: BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2,
+    /// Negative excludes the complementary half. Zero requires a diameter endpoint test.
     selected_half_plane: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    /// Negative places the branch before the finite chord start.
     point_minus_start: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    /// Positive places the branch beyond the finite chord end.
     point_minus_end: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
 }
 
+/// Offset line and selected half-circle with speed and contact radicals kept separate.
 #[derive(Debug)]
 struct BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2 {
+    /// Squared source direction length whose positive root normalizes the offset.
     speed_squared: TrivariatePolynomial,
+    /// Radicand for the chord cut over the positive speed extension.
     contact_discriminant: SquareRootExpression<TrivariatePolynomial>,
+    /// Signed diameter projection distinguishing the two angular endpoints.
     diameter_side: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    /// Oriented tangent inner product in the speed field, common to both cuts.
     tangent_dot: SquareRootExpression<TrivariatePolynomial>,
+    /// Radius-squared term scaled for the unit-chart diameter comparison.
     radius_squared_denominator: TrivariatePolynomial,
+    /// Shared homogeneous denominator for the point and center numerators.
     common_denominator: TrivariatePolynomial,
+    /// Horizontal center numerator used to recover a radial vector.
     center_x: TrivariatePolynomial,
+    /// Vertical center numerator in the same field as the abscissa.
     center_y: TrivariatePolynomial,
+    /// Horizontal contact numerator including the selected radical term.
     point_x: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    /// Vertical contact numerator using the same branch as the abscissa.
     point_y: BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
+    /// Selected parameter of the source chord start.
     first_parameter: BezierParameter2,
+    /// Selected parameter of the source chord end.
     second_parameter: BezierParameter2,
+    /// Selected root locating the center of the half-circle.
     cusp_parameter: BezierParameter2,
 }
 
-/// One finite contact between a selected algebraic semicircle and a
-/// certified axis-aligned retained chord.
+/// One selected visit on a semicircle and an algebraic chord support.
+/// The owning map records whether the line was clipped to the finite chord.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierAlgebraicCuspSemicircleChordContact2 {
     /// `-1` and `+1` select the two transverse support contacts; zero is the
@@ -3992,16 +4055,24 @@ pub(crate) struct BezierAlgebraicCuspSemicircleChordContact2 {
     /// Exact affine parameter on a retained algebraic chord handled by the
     /// common chord-normal projective kernel.
     projective_parameter: Option<BezierParameter2>,
+    /// Start, end or interior of the selected half in its oriented chart.
     pub(crate) cusp_location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Finite segment location. An unclipped support can use Interior outside the segment.
     pub(crate) chord_location: BezierAlgebraicCuspSemicircleContactLocation2,
+    /// Sign of the directed circle tangent crossed with the directed chord tangent.
     pub(crate) tangent_cross_sign: RealSign,
 }
 
+/// Completed branch selection for the requested semicircle and chord domain.
 #[derive(Clone, Debug)]
 pub(crate) enum BezierAlgebraicCuspSemicircleChordIntersections2 {
+    /// No support root survived both domain restrictions.
     NoContacts,
+    /// Accepted branches and their common recovery data.
     Contacts {
+        /// Selected visits, including one visit for an admitted tangent.
         contacts: Vec<BezierAlgebraicCuspSemicircleChordContact2>,
+        /// Support, domain and policy evidence shared by the visits.
         parameter_map: BezierAlgebraicCuspSemicircleChordParameterMap2,
     },
 }
@@ -4012,17 +4083,22 @@ pub(crate) enum BezierAlgebraicCuspSemicircleChordIntersections2 {
 /// evidence.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspSemicircleRetainedChordContact2 {
+    /// Cut in the oriented half-circle chart, possibly a canonical endpoint.
     pub(crate) cusp_parameter: BezierAlgebraicCuspSemicircleParameter2,
+    /// Cut in the directed chord chart for the same point.
     pub(crate) chord_parameter: BezierAlgebraicChordParameter2,
+    /// Shared Cartesian evidence for further exact operations.
     pub(crate) point: CurvePoint2,
+    /// Sign of the circle tangent crossed with the chord tangent at this visit.
     pub(crate) tangent_cross_sign: RealSign,
 }
 
-/// Exact affine point retained by a selected algebraic-circle/axis-chord
-/// contact.  The one-word carrier shares the same map/contact allocation as
-/// the corresponding mapped semicircle parameter.
+/// Affine point selected by a semicircle and a chord. Interior cuts share
+/// their map and branch with the angular parameter. An endpoint parameter
+/// can reduce to a scalar while the point keeps the original selection.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspChordPoint2 {
+    /// Chord variant with the retained map and selected contact.
     data: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
 }
 
@@ -4035,25 +4111,38 @@ pub(crate) struct BezierAlgebraicCuspChordPoint2 {
 /// No primitive element or approximate construction coordinate is introduced.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicCuspChordDerivedPoint2 {
+    /// Shared source, radial coefficients and final translation.
     data: Arc<BezierAlgebraicCuspChordDerivedPointData2>,
 }
 
+/// Image `C + a(P-C) + b J(P-C) + T` with J a counterclockwise quarter turn.
 #[derive(Debug)]
 struct BezierAlgebraicCuspChordDerivedPointData2 {
+    /// Selected point P and the support supplying C.
     source: BezierAlgebraicCuspDerivedPointSource2,
+    /// Coefficient a of the original directed radius.
     radial_scale: Real,
     /// Coefficient of the counterclockwise perpendicular source radius.
     /// Existing concentric offsets keep this zero; retained cusp chamfers use
     /// it to rotate a mapped endpoint without constructing a compositum.
     perpendicular_scale: Real,
+    /// Horizontal component of T applied after the radial transform.
     translation_x: Real,
+    /// Vertical component of T applied after the radial transform.
     translation_y: Real,
 }
 
+/// Evidence retained for both the source point and its supporting center.
 #[derive(Clone, Debug)]
 enum BezierAlgebraicCuspDerivedPointSource2 {
-    Chord(BezierAlgebraicCuspChordPoint2),
+    /// Direct contact retaining the shared line and circle solve.
+    Chord(
+        /// Selected contact from which the center and radius are recovered.
+        BezierAlgebraicCuspChordPoint2,
+    ),
+    /// Angular selection with optional independent point evidence.
     Mapped {
+        /// Mapped cut identifying the original visit and its supporting circle.
         parameter: Arc<BezierAlgebraicCuspSemicircleMappedParameterData2>,
         /// A one-field point image when the mapped carrier can publish one.
         /// General analytic parallels retain `None` and evaluate their exact
@@ -4063,6 +4152,7 @@ enum BezierAlgebraicCuspDerivedPointSource2 {
 }
 
 impl PartialEq for BezierAlgebraicCuspDerivedPointSource2 {
+    /// Compare chord records or shared mapped selections and their optional point evidence.
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Chord(first), Self::Chord(second)) => first == second,
@@ -6714,6 +6804,7 @@ fn refine_algebraic_cusp_semicircle_parameter_bracket(
 }
 
 impl PartialEq for BezierAlgebraicCuspChordPoint2 {
+    /// Recognize shared records or the same contact on one map. Independent solves can coincide.
     fn eq(&self, other: &Self) -> bool {
         if self.shares_storage(other) {
             return true;
@@ -6725,6 +6816,7 @@ impl PartialEq for BezierAlgebraicCuspChordPoint2 {
 }
 
 impl PartialEq for BezierAlgebraicCuspChordDerivedPoint2 {
+    /// Compare source identity and coefficients. Different transforms can agree at the selected point.
     fn eq(&self, other: &Self) -> bool {
         self.shares_storage(other)
             || (self.data.source == other.data.source
@@ -10585,6 +10677,38 @@ fn algebraic_chord_point_coordinate_order_from_bounds(
         }
         _ => Classification::Uncertain(UncertaintyReason::Ordering),
     }
+}
+
+/// Match both coordinates without letting a disjoint axis hide resource
+/// refusal on the other. Read x before y and preserve projection failures.
+fn exact_point_matches_axes(
+    point: &Point2,
+    mut compare: impl FnMut(Axis2, &Real) -> CurveResult<Classification<std::cmp::Ordering>>,
+) -> Classification<bool> {
+    let mut equal = |axis, value: &Real| match compare(axis, value) {
+        Ok(order) => order.map(|order| order == std::cmp::Ordering::Equal),
+        Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+            Classification::Uncertain(reason)
+        }
+        Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
+    };
+    parallel_pair_sets::parameter_pair_equality(equal(Axis2::X, point.x()), || {
+        Ok(equal(Axis2::Y, point.y()))
+    })
+    .expect("coordinate errors were converted to classification blockers")
+}
+
+/// Keep both selected coordinate witnesses. Compact each when a lower
+/// degree witness exists, preserving any refusal from either projection.
+fn compact_contact_coordinates(
+    x: Classification<AlgebraicRootRepresentation>,
+    y: Classification<AlgebraicRootRepresentation>,
+) -> Classification<[AlgebraicRootRepresentation; 2]> {
+    x.zip(y).map(|(x, y)| {
+        [x, y].map(|coordinate| {
+            hypersolve::compact_algebraic_root_low_degree_witness(&coordinate).unwrap_or(coordinate)
+        })
+    })
 }
 
 /// Optional projection evidence may decline when a point has no usable
