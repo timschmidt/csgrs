@@ -14,6 +14,38 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit cycle search (17 December 2026)
+
+Retain [the shared count search](rustdoc-audit.md#hypercircuit-cycle-search-17-december-2026).
+The exact ceiling for large rational requests removes a scan that
+could span the full native count range. Symbolic requests can still
+require one comparison per count. The bit-width cutoff chooses an
+algorithm. Review that crossover and the cost of polling for longer
+successful paths at phase close. Neither the cycle cap nor checked
+buffer reservations bound whole-board work or memory.
+
+Compared Linux x86-64 development builds against `50c870c8f`. The
+two-layer materialization and coupled tuning replay preserved certified
+results, four digests and full dispatch counts. Both routes grew from
+six to ten, retained zero skew and satisfied the same request after
+application and native JSON reload. The separate capacity fixture
+required 4,096 cycles on a six-unit route. Both builds proved
+`NoEligibleSpan` without publishing a route. This measures rejection.
+
+| Workload | Dispatch events before / after | Requests before / after | Requested bytes before / after | Elapsed ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Pair, STRICT | 129,352 / 129,352 | 36,084 / 36,072 | 4,569,385 / 4,541,049 | 111.16–129.38 / 110.40–122.95 |
+| Pair, APPROXIMATE_512 | 141,818 / 141,818 | 37,592 / 37,580 | 4,695,601 / 4,667,265 | 118.44–131.15 / 120.11–132.29 |
+| Capacity rejection | 65,803 / 358 | 57,068 / 189 | 3,909,313 / 41,121 | 33.53–37.52 / 0.47–1.22 |
+
+Ranges cover one warm replay per process in three alternating pairs
+for the completed workload and eight for rejection. Traces ran
+separately. Requests include reallocations. Bytes are cumulative.
+The paired probe's linked text grew from 43,886,736 to 43,916,892
+bytes and the development library archive grew from 148,136,956
+to 148,338,532 bytes. No claim about peak memory, shipped size or
+general latency follows from these development samples.
+
 ### Hypercircuit tuning and placement anchors (17 December 2026)
 
 Retain [the stricter checks](rustdoc-audit.md#hypercircuit-tuning-and-placement-anchors-17-december-2026).

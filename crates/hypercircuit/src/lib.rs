@@ -528,6 +528,7 @@ pub use route_constraints::{
     PhaseTuningObstacle, PhaseTuningRealizedZoneEvidence, PhaseTuningRealizedZoneStatus,
     PhaseTuningReport, PhaseTuningStatus, PhaseTuningSynthesisIssue, PhaseTuningSynthesisPolicy,
     PhaseTuningSynthesisReport, PhaseTuningSynthesisStatus, PhaseTuningZoneCollisionMode,
+    TuningComparison, TuningSearchError,
 };
 /// Translate retained terminals and constraints into a routing problem and review returned
 /// geometry and omissions.

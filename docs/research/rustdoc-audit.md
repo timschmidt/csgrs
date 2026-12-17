@@ -54649,6 +54649,96 @@ Local evidence branch `rustdoc-circuit-tuning-20261217` at
 `c75f99b91e3f88e9a27c30e9392e1d66f7f92aee` retains `docs/evidence/2026-12-17-circuit-tuning`
 (94 files, 3,840,159 bytes, digest `c7072d76f84f047fc3ca262d747517454c9999685ae943e962c77b48c6a70326`).
 
+## Hypercircuit cycle search (17 December 2026)
+
+On `50c870c8f` the 37 layout library and 70 authoring tests passed.
+Six isolated probes failed. A cancelled count, point generator and
+already-satisfied request could return success. Doubling before
+widening clipped the high bit. Standalone and synthesized searches
+lost the strict comparison receipt on the second cycle. The arithmetic
+probe isolates the old expression. It does not enumerate a native
+maximum of cycles on the parent.
+
+### Exact search and refusal
+
+Reviewed `crates/hypercircuit/src/route_constraints/search.rs` and
+the affected length, group and synthesis paths in
+`crates/hypercircuit/src/route_constraints.rs`. Traced the strict order
+adapter, admission of dimensions and net bindings, exact rational
+ceilings and ambient solver denial. Reviewed the re-exports in
+`crates/hypercircuit/src/lib.rs`, the affected fixtures in
+`crates/hypercircuit/tests/autoroute.rs` and the
+[migration](../MIGRATIONS.md#hypercircuit-tuning-search-2026-12-17).
+The routing layer owns these decisions (P6, P8–P11, P19, P25–P27,
+P30, P35–P37).
+
+For current length L below target T minus tolerance e and positive
+amplitude a, the first possible integer count is
+`ceil((T - e - L) / (2a))`. Larger counts only increase the length.
+For large rational requests verify this count against the cap and
+original closed interval. For short requests and symbolic data use
+the ascending search. A missing earlier comparison prevents a claim
+of minimality. A span may be skipped in favor of a certified alternative.
+The forward run uses twice the selected count times pitch.
+
+Preserve the comparison, stage and need, the solver denial or the
+failed reservation count. A member failure remains attached to its
+attempt. A failed phase publishes no group replacement. Poll during
+search, generation and containment, and check for denial before
+publication. A count costs no synthetic solver refinement. Checked
+point and segment reservations cannot bound whole-board clones,
+candidate products, nested geometric work or host memory. Symbolic
+search may still visit every count. Existing containment and line
+constructor diagnostics do not expose every underlying predicate.
+
+### Verification
+
+Seven permanent regressions cover an independent integer oracle in
+quarter units, full-width arithmetic and buffer rejection, cancellation
+and refinement denial with retry, strict cycle and span comparisons,
+a missing skew extremum and a successful later span. The full-width
+fixture distinguishes an out-of-range target, insufficient capacity
+and unrepresentable storage before retrying, applying and replaying
+a coupled group.
+
+The final affected all-feature run passed 589 tests and one doctest.
+The layout run passed 330 tests and the no-feature run passed 40.
+The two routing examples ran with layout and all features. Formatting
+and targeted Clippy with warnings denied passed. The owner waived full CI.
+
+The [development comparisons](feature-tradeoffs.md#hypercircuit-cycle-search-17-december-2026)
+include completed tuning and a separate 4,096-cycle capacity rejection.
+An intermediate in-place addition addressed a lint but changed 130
+dispatches per policy on the completed workload. Restoring consuming
+addition restored both full traces. Allocation counts fell and linked
+development text grew. Release size and peak memory remain unmeasured.
+
+Private HTML and JSON and public all-feature docs built with warnings
+denied. The first item count excludes derived members. The last column
+counts derived methods checked on defining pages.
+
+| Features | Sources | Documented non-derived items | Local fields | Root re-exports | Derived methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 24 | 3,626 | 1,561 | 314 | 1,125 |
+| Layout | 48 | 7,810 | 3,467 | 598 | 2,052 |
+| All | 64 | 10,699 | 4,687 | 787 | 3,109 |
+
+The hidden run found 361 undocumented compiler-generated
+`Eq::assert_fields_are_eq` methods among 3,470 derived methods,
+including those for both new enums. Normal derived checks passed.
+Checked 1, 14 and 14 rendered entries respectively. Matched documented
+expanded tests to 40 and 107 library registrations and 75 and 79
+routing registrations for layout and all features. Each routing
+harness also had 16 documented supporting items.
+`scripts/test-hypercircuit-rustdoc.py` rejected two missing root
+exports, two missing private helper comments and an absent source.
+The scope suite passed 14 tests and 115 integration hashes matched.
+These inventories do not establish complete semantic review.
+
+Local evidence branch `rustdoc-circuit-cycles-20261217` at
+`22778c60ecdf726cdb58881dbf118304de8f6aba` retains `docs/evidence/2026-12-17-circuit-cycles`
+(79 files, 3,610,426 bytes, digest `dd6f67149f279d916ed9c5a8e6e459408061c0f5e977cc9f88aa6cc911009f22`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54680,11 +54770,9 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with the cycle search and generation limits in
-`crates/hypercircuit/src/route_constraints.rs`. Check the use of
-saturating arithmetic before widening twice the cycle count, cancellation
-inside search and preservation of ordering failures during realization.
-Trace source attribution for inline symbols after
+Continue Hypercircuit with cumulative candidate storage, cancellation
+inside clearance checks and diagnostic detail for polygon containment
+and generated line constructors. Trace source attribution for inline symbols after
 their placements are removed and for generated wires after rewiring.
 Check consumers beyond placement, routing and materialization
 that still collapse invalid or unresolved layouts into one error.

@@ -5,6 +5,30 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit tuning search (2026-12-17)
+
+Add a `Search` arm to exhaustive matches on `LengthTuningIssue`,
+`PhaseTuningIssue` and `PhaseTuningSynthesisIssue`. For a rejected
+phase member, inspect its length report in `members`. Synthesis
+includes the net when the failure belongs to one member.
+
+- `TuningSearchError::Undecided` identifies the comparison, required
+  refinement and decision stage. This covers length, span and skew
+  comparisons previously reported as generic ordering or skew failures.
+  The old variants remain available. A line constructor can still return
+  `LengthTuningIssue::IndeterminateOrdering`.
+- `WorkDenied` carries the solver receipt. Retry in a fresh scope
+  with sufficient resources and a live cancellation token.
+- `Storage` identifies the cycle count whose point or segment buffer
+  could not be represented or reserved. Check the requested dimensions
+  and available memory before retrying.
+
+The search chooses the smallest count in the closed tolerance interval.
+Each cycle adds twice the amplitude and consumes twice the pitch. Both
+products now use the full count even above half the native integer range.
+An unreachable length and a span too short for the selected count remain
+separate outcomes. The cycle limit alone cannot bound total search cost.
+
 ## Hypercircuit placement anchors (2026-12-17)
 
 After editing a footprint or binding, resolve any

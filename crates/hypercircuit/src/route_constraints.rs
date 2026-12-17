@@ -6,6 +6,11 @@
 //! routing regions. Proposals still require checks for terminal escape,
 //! sizing, clearance and release readiness.
 
+mod search;
+/// Strict length and capacity comparisons and failures during route generation.
+pub use search::{TuningComparison, TuningSearchError};
+use search::{compare, matching_cycle_count, poll, twice};
+
 use crate::predicate::RealPredicateExt as _;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -48,6 +53,11 @@ pub enum LengthTuningStatus {
 /// Audited reason an exact tuning request was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LengthTuningIssue {
+    /// Search requires more evidence, work or storage.
+    Search(
+        /// Strict comparison or resource refusal that prevented completion.
+        TuningSearchError,
+    ),
     /// Admission stopped before this dimension could be certified.
     Dimension(
         /// Source, required predicate and original refusal.
@@ -61,7 +71,7 @@ pub enum LengthTuningIssue {
         /// Request key missing from the retained design rules.
         LengthTuningPatternId,
     ),
-    /// A selected-net span is curved, diagonal or lacks proof of axis alignment.
+    /// A selected-net span is curved or proved diagonal.
     UnsupportedNetGeometry,
     /// Existing route length is already above the accepted target interval.
     TargetBelowCurrent,
@@ -71,7 +81,7 @@ pub enum LengthTuningIssue {
     NoEligibleSpan,
     /// Exact region containment could not be decided.
     IndeterminateRegion,
-    /// Exact length or capacity ordering could not be decided.
+    /// The generated line constructor could not certify an edge.
     IndeterminateOrdering,
     /// A generated edge touched a region excluding its layer or direction.
     RouteConstraintViolation {
@@ -89,6 +99,13 @@ pub enum LengthTuningIssue {
     },
     /// Every geometrically eligible serpentine leaves the authored tuning region.
     OutsideRegion,
+}
+
+impl From<TuningSearchError> for LengthTuningIssue {
+    /// Keep the complete search failure on a rejected length report.
+    fn from(error: TuningSearchError) -> Self {
+        Self::Search(error)
+    }
 }
 
 /// Exact evidence and optional replacement route for one tuning request.
@@ -215,6 +232,11 @@ pub enum PhaseTuningObstacle {
 /// Audited reason an atomic phase-tuning request was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhaseTuningIssue {
+    /// Search requires more evidence, work or storage.
+    Search(
+        /// Strict comparison or resource refusal that prevented completion.
+        TuningSearchError,
+    ),
     /// Admission stopped before this dimension could be certified.
     Dimension(
         /// Source, required predicate and original refusal.
@@ -258,7 +280,7 @@ pub enum PhaseTuningIssue {
     },
     /// Final member centerline lengths exceed the retained group skew.
     SkewExceeded,
-    /// The final member centerline skew could not be ordered against its limit.
+    /// Legacy skew refusal. New comparisons return [`Self::Search`].
     IndeterminateSkew,
     /// A differential-pair group no longer has one constant translated route shape.
     DifferentialCouplingLost,
@@ -387,6 +409,13 @@ pub enum PhaseTuningSynthesisStatus {
 /// Audited reason automatic tuning-intent synthesis was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhaseTuningSynthesisIssue {
+    /// A required comparison or resource was unavailable.
+    Search {
+        /// Affected net for per-member work, absent for group-wide checks.
+        net: Option<NetId>,
+        /// Exact reason for stopping the search.
+        error: TuningSearchError,
+    },
     /// Admission stopped before this dimension could be certified.
     Dimension(
         /// Source, required predicate and original refusal.
@@ -431,7 +460,7 @@ pub enum PhaseTuningSynthesisIssue {
         /// Net whose candidate envelope could not be certified inside the board.
         NetId,
     ),
-    /// Exact retained-length or capacity ordering could not be decided.
+    /// Legacy order refusal. New comparisons return [`Self::Search`].
     IndeterminateOrdering(
         /// Member requiring an unresolved length or span comparison.
         NetId,
@@ -496,6 +525,10 @@ impl PcbLayout {
     /// geometry work and candidate storage. Policy comparisons and a first
     /// layout dimension refusal retain their source. A refused dimension
     /// during candidate validation stops the search with no published group.
+    /// Each member uses the same first matching count as standalone tuning.
+    /// A certified alternative may bypass an undecided span. Without one the
+    /// search retains the first unresolved proposal when assemblies run out.
+    /// Denied work and failed geometry reservations stop the search outright.
     pub fn synthesize_phase_tuning(
         &self,
         circuit: &Circuit,
@@ -547,10 +580,19 @@ impl PcbLayout {
             if !self.routes.iter().any(|route| &route.net == net) {
                 return rejected(PhaseTuningSynthesisIssue::UnknownNet(net.clone()));
             }
-            let Some(length) = net_orthogonal_length_for_net(self, net) else {
-                return rejected(PhaseTuningSynthesisIssue::UnsupportedNetGeometry(
-                    net.clone(),
-                ));
+            let length = match net_orthogonal_length_for_net(self, net) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return rejected(PhaseTuningSynthesisIssue::UnsupportedNetGeometry(
+                        net.clone(),
+                    ));
+                }
+                Err(error) => {
+                    return rejected(PhaseTuningSynthesisIssue::Search {
+                        net: Some(net.clone()),
+                        error,
+                    });
+                }
             };
             lengths.push((net.clone(), length));
         }
@@ -559,13 +601,14 @@ impl PcbLayout {
             None => {
                 let mut maximum = lengths[0].1.clone();
                 for (net, length) in lengths.iter().skip(1) {
-                    match length.predicate_cmp(&maximum) {
-                        Some(Ordering::Greater) => maximum.clone_from(length),
-                        Some(_) => {}
-                        None => {
-                            return rejected(PhaseTuningSynthesisIssue::IndeterminateOrdering(
-                                net.clone(),
-                            ));
+                    match compare(length, &maximum, TuningComparison::MaximumLength) {
+                        Ok(Ordering::Greater) => maximum.clone_from(length),
+                        Ok(_) => {}
+                        Err(error) => {
+                            return rejected(PhaseTuningSynthesisIssue::Search {
+                                net: Some(net.clone()),
+                                error,
+                            });
                         }
                     }
                 }
@@ -573,8 +616,12 @@ impl PcbLayout {
             }
         };
         for (net, length) in &lengths {
-            match length.predicate_gt(&(target.clone() + policy.tolerance.clone())) {
-                Some(true) => {
+            match compare(
+                length,
+                &(target.clone() + policy.tolerance.clone()),
+                TuningComparison::UpperBound,
+            ) {
+                Ok(Ordering::Greater) => {
                     return rejected_synthesis(
                         policy.group.clone(),
                         Some(target),
@@ -583,15 +630,23 @@ impl PcbLayout {
                         PhaseTuningSynthesisIssue::TargetBelowCurrent(net.clone()),
                     );
                 }
-                Some(false) => {}
-                None => {
-                    return rejected(PhaseTuningSynthesisIssue::IndeterminateOrdering(
-                        net.clone(),
-                    ));
+                Ok(_) => {}
+                Err(error) => {
+                    return rejected_synthesis(
+                        policy.group.clone(),
+                        Some(target),
+                        0,
+                        0,
+                        PhaseTuningSynthesisIssue::Search {
+                            net: Some(net.clone()),
+                            error,
+                        },
+                    );
                 }
             }
         }
 
+        let mut unresolved = None;
         let mut candidate_sets = Vec::with_capacity(policy.nets.len());
         for (net, length) in &lengths {
             let id =
@@ -611,13 +666,14 @@ impl PcbLayout {
                     PhaseTuningSynthesisIssue::DuplicateIdentity,
                 );
             }
-            let candidates =
+            let (candidates, skipped) =
                 match tuning_synthesis_candidates(self, net, id, length, &target, &policy) {
                     Ok(candidates) => candidates,
                     Err(issue) => {
                         return rejected_synthesis(policy.group.clone(), Some(target), 0, 0, issue);
                     }
                 };
+            unresolved = unresolved.or(skipped);
             candidate_sets.push(candidates);
         }
         let available = candidate_sets.iter().fold(1_usize, |product, candidates| {
@@ -636,6 +692,15 @@ impl PcbLayout {
         let mut indices = vec![0_usize; candidate_sets.len()];
         let mut considered = 0_usize;
         loop {
+            if let Err(error) = poll() {
+                return rejected_synthesis(
+                    policy.group,
+                    Some(target),
+                    available,
+                    considered,
+                    PhaseTuningSynthesisIssue::Search { net: None, error },
+                );
+            }
             if considered == policy.maximum_candidate_assemblies {
                 return rejected_synthesis(
                     policy.group,
@@ -662,6 +727,15 @@ impl PcbLayout {
                 .push(group.clone());
             let realization = candidate_layout.realize_phase_tuning(circuit, &group.id);
             if realization.status != PhaseTuningStatus::Rejected {
+                if let Err(error) = poll() {
+                    return rejected_synthesis(
+                        policy.group,
+                        Some(target),
+                        available,
+                        considered,
+                        PhaseTuningSynthesisIssue::Search { net: None, error },
+                    );
+                }
                 return PhaseTuningSynthesisReport {
                     group_id: group.id.clone(),
                     status: if realization.status == PhaseTuningStatus::Applied {
@@ -686,7 +760,40 @@ impl PcbLayout {
                 Some(PhaseTuningIssue::Dimension(error)) => {
                     Some(PhaseTuningSynthesisIssue::Dimension(error.clone()))
                 }
+                Some(PhaseTuningIssue::Search(error)) => Some(PhaseTuningSynthesisIssue::Search {
+                    net: None,
+                    error: *error,
+                }),
+                Some(PhaseTuningIssue::MemberRejected(_)) => {
+                    realization
+                        .members
+                        .last()
+                        .and_then(|member| match member.issues.first() {
+                            Some(LengthTuningIssue::Search(error)) => {
+                                Some(PhaseTuningSynthesisIssue::Search {
+                                    net: patterns
+                                        .iter()
+                                        .find(|p| p.id == member.pattern)
+                                        .map(|p| p.net.clone()),
+                                    error: *error,
+                                })
+                            }
+                            _ => None,
+                        })
+                }
                 _ => None,
+            };
+            let failure = match failure {
+                Some(
+                    issue @ PhaseTuningSynthesisIssue::Search {
+                        error: TuningSearchError::Undecided { .. },
+                        ..
+                    },
+                ) => {
+                    unresolved.get_or_insert(issue);
+                    None
+                }
+                other => other,
             };
             if let Some(issue) = failure {
                 return rejected_synthesis(
@@ -698,6 +805,15 @@ impl PcbLayout {
                 );
             }
 
+            if let Err(error) = poll() {
+                return rejected_synthesis(
+                    policy.group,
+                    Some(target),
+                    available,
+                    considered,
+                    PhaseTuningSynthesisIssue::Search { net: None, error },
+                );
+            }
             let mut cursor = indices.len();
             while cursor > 0 {
                 cursor -= 1;
@@ -713,7 +829,7 @@ impl PcbLayout {
                     Some(target),
                     available,
                     considered,
-                    PhaseTuningSynthesisIssue::NoCertifiedAssembly,
+                    unresolved.unwrap_or(PhaseTuningSynthesisIssue::NoCertifiedAssembly),
                 );
             }
         }
@@ -729,6 +845,13 @@ impl PcbLayout {
     /// excursion needs a containment check. The replacement must have a
     /// unique route key. This operation lacks circuit pin bindings and
     /// leaves escape, width and clearance checks to the caller.
+    ///
+    /// Select the least positive count within tolerance before testing spans.
+    /// Short or symbolic requests can inspect every count. Large rational
+    /// requests solve the lower endpoint exactly and verify the upper one.
+    /// [`LengthTuningIssue::Search`] preserves undecided comparisons, denied
+    /// work and point or segment buffer failures. Polling permits cancellation
+    /// during construction. The cycle cap does not bound total memory or work.
     pub fn realize_length_tuning(&self, pattern: &LengthTuningPatternId) -> LengthTuningReport {
         let mut matches = self
             .rules
@@ -787,151 +910,156 @@ impl PcbLayout {
     fn realize_admitted_pattern(&self, pattern_value: &LengthTuningPattern) -> LengthTuningReport {
         let pattern = &pattern_value.id;
         let target = Some(pattern_value.target_length.clone());
-        let Some(original_length) = net_orthogonal_length(self, pattern_value) else {
-            return rejected(
-                pattern.clone(),
-                None,
-                target,
-                LengthTuningIssue::UnsupportedNetGeometry,
-            );
-        };
-        let deviation = real_abs(&(original_length.clone() - pattern_value.target_length.clone()));
-        match deviation.predicate_le(&pattern_value.tolerance) {
-            None => {
-                return rejected(
-                    pattern.clone(),
-                    Some(original_length),
-                    target,
-                    LengthTuningIssue::IndeterminateOrdering,
-                );
-            }
-            Some(true) => {
-                return LengthTuningReport {
-                    pattern: pattern.clone(),
-                    status: LengthTuningStatus::AlreadySatisfied,
-                    original_length: Some(original_length.clone()),
-                    realized_length: Some(original_length),
-                    target_length: target,
-                    cycles: 0,
-                    route: None,
-                    segment_index: None,
-                    issues: Vec::new(),
-                    tuned_route: None,
-                };
-            }
-            Some(false) => {}
-        }
-        match original_length
-            .predicate_gt(&(pattern_value.target_length.clone() + pattern_value.tolerance.clone()))
-        {
-            None => {
-                return rejected(
-                    pattern.clone(),
-                    Some(original_length),
-                    target,
-                    LengthTuningIssue::IndeterminateOrdering,
-                );
-            }
-            Some(true) => {
-                return rejected(
-                    pattern.clone(),
-                    Some(original_length),
-                    target,
-                    LengthTuningIssue::TargetBelowCurrent,
-                );
-            }
-            Some(false) => {}
-        }
-        let cycles = match matching_cycle_count(&original_length, pattern_value) {
-            Ok(Some(cycles)) => cycles,
+        let original = match net_orthogonal_length_for_net(self, &pattern_value.net) {
+            Ok(Some(length)) => length,
             Ok(None) => {
                 return rejected(
                     pattern.clone(),
-                    Some(original_length),
+                    None,
                     target,
-                    LengthTuningIssue::UnreachableTarget,
+                    LengthTuningIssue::UnsupportedNetGeometry,
                 );
             }
-            Err(()) => {
-                return rejected(
-                    pattern.clone(),
-                    Some(original_length),
-                    target,
-                    LengthTuningIssue::IndeterminateOrdering,
-                );
-            }
+            Err(error) => return rejected(pattern.clone(), None, target, error.into()),
         };
+        let result = self.search_pattern(pattern_value, &original);
+        match poll().map_err(LengthTuningIssue::from).and(result) {
+            Ok(report) => report,
+            Err(issue) => rejected(pattern.clone(), Some(original), target, issue),
+        }
+    }
 
+    /// Search the admitted net in retained order. An unresolved span does
+    /// not exclude a later certified replacement, but cannot prove absence.
+    fn search_pattern(
+        &self,
+        pattern: &LengthTuningPattern,
+        original: &Real,
+    ) -> Result<LengthTuningReport, LengthTuningIssue> {
+        let deviation = real_abs(&(original.clone() - pattern.target_length.clone()));
+        if !compare(
+            &deviation,
+            &pattern.tolerance,
+            TuningComparison::CurrentDeviation,
+        )?
+        .is_gt()
+        {
+            return Ok(LengthTuningReport {
+                pattern: pattern.id.clone(),
+                status: LengthTuningStatus::AlreadySatisfied,
+                original_length: Some(original.clone()),
+                realized_length: Some(original.clone()),
+                target_length: Some(pattern.target_length.clone()),
+                cycles: 0,
+                route: None,
+                segment_index: None,
+                issues: Vec::new(),
+                tuned_route: None,
+            });
+        }
+        if compare(
+            original,
+            &(pattern.target_length.clone() + pattern.tolerance.clone()),
+            TuningComparison::UpperBound,
+        )?
+        .is_gt()
+        {
+            return Err(LengthTuningIssue::TargetBelowCurrent);
+        }
+        let cycles = matching_cycle_count(
+            original,
+            &pattern.target_length,
+            &pattern.tolerance,
+            &pattern.amplitude,
+            pattern.maximum_cycles,
+        )?
+        .ok_or(LengthTuningIssue::UnreachableTarget)?;
         let mut undecided = None;
         let mut blocked = None;
         let mut had_capacity = false;
-        let selected_routes = self
-            .routes
-            .iter()
-            .filter(|route| {
-                route.net == pattern_value.net
-                    && pattern_value
-                        .route
-                        .as_ref()
-                        .is_none_or(|selected| &route.id == selected)
-            })
-            .collect::<Vec<_>>();
-        for source in selected_routes {
+        for source in self.routes.iter().filter(|route| {
+            route.net == pattern.net
+                && pattern
+                    .route
+                    .as_ref()
+                    .is_none_or(|selected| &route.id == selected)
+        }) {
             for (segment_index, segment) in source.segments.iter().enumerate() {
+                poll()?;
                 let PcbRouteSegment::Line(line) = segment else {
                     continue;
                 };
-                let Some(span) = orthogonal_line_length(line.start(), line.end()) else {
+                let Some(span) = orthogonal_line_length(line.start(), line.end())? else {
                     continue;
                 };
-                let required_forward =
-                    pattern_value.pitch.clone() * Real::from(cycles.saturating_mul(2) as u128);
-                match span.predicate_lt(&required_forward) {
-                    Some(true) => continue,
-                    Some(false) => {}
-                    None => {
-                        undecided.get_or_insert(LengthTuningIssue::IndeterminateOrdering);
+                let required_forward = pattern.pitch.clone() * twice(cycles);
+                match compare(
+                    &span,
+                    &required_forward,
+                    TuningComparison::SpanCapacity(cycles),
+                ) {
+                    Ok(Ordering::Less) => continue,
+                    Ok(_) => {}
+                    Err(error @ TuningSearchError::Undecided { .. }) => {
+                        undecided.get_or_insert(error.into());
                         continue;
                     }
+                    Err(error) => return Err(error.into()),
                 }
                 had_capacity = true;
-                let Some(points) = tuning_points(line.start(), line.end(), cycles, pattern_value)
-                else {
-                    undecided.get_or_insert(LengthTuningIssue::IndeterminateOrdering);
-                    continue;
+                let points = match tuning_points(line.start(), line.end(), cycles, pattern) {
+                    Ok(Some(points)) => points,
+                    Ok(None) => continue,
+                    Err(error @ TuningSearchError::Undecided { .. }) => {
+                        undecided.get_or_insert(error.into());
+                        continue;
+                    }
+                    Err(error) => return Err(error.into()),
                 };
-                match polyline_inside_region(&points, &pattern_value.region) {
+                let inside = polyline_inside_region(&points, &pattern.region);
+                poll()?;
+                match inside {
                     Some(true) => {
-                        let replacements = match tuning_segments(self, source, &points) {
+                        let replacements = match tuning_segments(self, source, &points, cycles) {
                             Ok(segments) => segments,
                             Err(issue @ LengthTuningIssue::RouteConstraintViolation { .. }) => {
                                 blocked.get_or_insert(issue);
                                 continue;
                             }
+                            Err(
+                                issue @ LengthTuningIssue::Search(
+                                    TuningSearchError::Storage { .. }
+                                    | TuningSearchError::WorkDenied(_),
+                                ),
+                            ) => return Err(issue),
                             Err(issue) => {
                                 undecided.get_or_insert(issue);
                                 continue;
                             }
                         };
+                        poll()?;
                         let mut tuned = source.clone();
                         tuned
                             .segments
+                            .try_reserve_exact(replacements.len().saturating_sub(1))
+                            .map_err(|_| TuningSearchError::Storage { cycles })?;
+                        tuned
+                            .segments
                             .splice(segment_index..=segment_index, replacements);
-                        let added = pattern_value.amplitude.clone()
-                            * Real::from(cycles.saturating_mul(2) as u128);
-                        let realized = original_length.clone() + added;
-                        return LengthTuningReport {
-                            pattern: pattern.clone(),
+                        let added = pattern.amplitude.clone() * twice(cycles);
+                        let realized = original.clone() + added;
+                        return Ok(LengthTuningReport {
+                            pattern: pattern.id.clone(),
                             status: LengthTuningStatus::Applied,
-                            original_length: Some(original_length),
+                            original_length: Some(original.clone()),
                             realized_length: Some(realized),
-                            target_length: target,
+                            target_length: Some(pattern.target_length.clone()),
                             cycles,
                             route: Some(source.id.clone()),
                             segment_index: Some(segment_index),
                             issues: Vec::new(),
                             tuned_route: Some(tuned),
-                        };
+                        });
                     }
                     Some(false) => {}
                     None => {
@@ -940,16 +1068,11 @@ impl PcbLayout {
                 }
             }
         }
-        rejected(
-            pattern.clone(),
-            Some(original_length),
-            target,
-            undecided.or(blocked).unwrap_or(if had_capacity {
-                LengthTuningIssue::OutsideRegion
-            } else {
-                LengthTuningIssue::NoEligibleSpan
-            }),
-        )
+        Err(undecided.or(blocked).unwrap_or(if had_capacity {
+            LengthTuningIssue::OutsideRegion
+        } else {
+            LengthTuningIssue::NoEligibleSpan
+        }))
     }
 
     /// Realizes and certifies every member of one phase group atomically.
@@ -962,6 +1085,8 @@ impl PcbLayout {
     /// violates clearance to foreign retained copper or copper keepouts.
     /// Use the group report for application. Individual attempts in
     /// `members` describe intermediate boards and are diagnostic only.
+    /// Inspect a rejected member for its cycle search receipt. Group length
+    /// and skew comparisons report [`PhaseTuningIssue::Search`] directly.
     pub fn realize_phase_tuning(
         &self,
         circuit: &Circuit,
@@ -1037,13 +1162,9 @@ impl PcbLayout {
                 );
             }
         }
-        let Some(original_lengths) = phase_lengths(self, &patterns) else {
-            return rejected_phase(
-                group.clone(),
-                Vec::new(),
-                Vec::new(),
-                PhaseTuningIssue::InvalidContract,
-            );
+        let original_lengths = match phase_lengths(self, &patterns) {
+            Ok(value) => value,
+            Err(issue) => return rejected_phase(group.clone(), Vec::new(), Vec::new(), issue),
         };
 
         let mut working = self.clone();
@@ -1084,13 +1205,9 @@ impl PcbLayout {
         ) {
             return rejected_phase(group.clone(), members, original_lengths, issue);
         }
-        let Some(realized_lengths) = phase_lengths(&working, &patterns) else {
-            return rejected_phase(
-                group.clone(),
-                members,
-                original_lengths,
-                PhaseTuningIssue::InvalidContract,
-            );
+        let realized_lengths = match phase_lengths(&working, &patterns) {
+            Ok(value) => value,
+            Err(issue) => return rejected_phase(group.clone(), members, original_lengths, issue),
         };
         if let Some(pair_id) = &group_value.differential_pair {
             let Some(pair) = self
@@ -1126,17 +1243,16 @@ impl PcbLayout {
                 }
             }
         }
-        let Some(realized_skew) = length_skew(&realized_lengths) else {
-            return rejected_phase(
-                group.clone(),
-                members,
-                original_lengths,
-                PhaseTuningIssue::InvalidContract,
-            );
+        let realized_skew = match length_skew(&realized_lengths) {
+            Ok(value) => value,
+            Err(issue) => return rejected_phase(group.clone(), members, original_lengths, issue),
         };
-        match realized_skew.predicate_le(&group_value.maximum_skew) {
-            Some(true) => {}
-            Some(false) => {
+        match compare(
+            &realized_skew,
+            &group_value.maximum_skew,
+            TuningComparison::FinalSkew,
+        ) {
+            Ok(Ordering::Greater) => {
                 return rejected_phase(
                     group.clone(),
                     members,
@@ -1144,12 +1260,13 @@ impl PcbLayout {
                     PhaseTuningIssue::SkewExceeded,
                 );
             }
-            None => {
+            Ok(_) => {}
+            Err(error) => {
                 return rejected_phase(
                     group.clone(),
                     members,
                     original_lengths,
-                    PhaseTuningIssue::IndeterminateSkew,
+                    PhaseTuningIssue::Search(error),
                 );
             }
         }
@@ -1159,6 +1276,14 @@ impl PcbLayout {
             .filter(|route| tuned_ids.contains(&route.id))
             .cloned()
             .collect::<Vec<_>>();
+        if let Err(error) = poll() {
+            return rejected_phase(
+                group.clone(),
+                members,
+                original_lengths,
+                PhaseTuningIssue::Search(error),
+            );
+        }
         let status = if tuned_routes.is_empty() {
             PhaseTuningStatus::AlreadySatisfied
         } else {
@@ -1250,6 +1375,9 @@ impl PcbLayout {
             return reject_realized_phase(report, issue);
         }
         report.realized_zone_evidence = evidence;
+        if let Err(error) = poll() {
+            return reject_realized_phase(report, PhaseTuningIssue::Search(error));
+        }
         report
     }
 }
@@ -1264,7 +1392,7 @@ fn reject_realized_phase(
     report.status = PhaseTuningStatus::Rejected;
     report.realized_lengths.clear();
     report.realized_skew = None;
-    report.issues = vec![issue];
+    report.issues = vec![phase_failure(issue)];
     report.tuned_routes.clear();
     report
 }
@@ -1441,6 +1569,7 @@ fn rejected_phase(
     original_lengths: Vec<(crate::NetId, Real)>,
     issue: PhaseTuningIssue,
 ) -> PhaseTuningReport {
+    let issue = phase_failure(issue);
     PhaseTuningReport {
         group,
         status: PhaseTuningStatus::Rejected,
@@ -1455,39 +1584,58 @@ fn rejected_phase(
     }
 }
 
-/// Collect whole-net orthogonal lengths in pattern order. One unsupported
-/// member prevents a group total from being reported.
+/// Prefer the first solver denial when a geometric check has only a
+/// generic refusal. Preserve richer admission, member and grid receipts.
+fn phase_failure(issue: PhaseTuningIssue) -> PhaseTuningIssue {
+    match issue {
+        PhaseTuningIssue::IndeterminateClearance { .. }
+        | PhaseTuningIssue::IndeterminateDifferentialCoupling
+        | PhaseTuningIssue::RealizedZoneMaterialization(_) => match poll() {
+            Err(error) => PhaseTuningIssue::Search(error),
+            Ok(()) => issue,
+        },
+        _ => issue,
+    }
+}
+
+/// Collect whole-net orthogonal lengths in pattern order. A curved or
+/// diagonal member fails the contract. An unresolved axis retains its receipt.
 fn phase_lengths(
     layout: &PcbLayout,
     patterns: &[&LengthTuningPattern],
-) -> Option<Vec<(crate::NetId, Real)>> {
+) -> Result<Vec<(NetId, Real)>, PhaseTuningIssue> {
     patterns
         .iter()
-        .map(|pattern| Some((pattern.net.clone(), net_orthogonal_length(layout, pattern)?)))
+        .map(|pattern| {
+            let length = net_orthogonal_length_for_net(layout, &pattern.net)
+                .map_err(PhaseTuningIssue::Search)?
+                .ok_or(PhaseTuningIssue::InvalidContract)?;
+            Ok((pattern.net.clone(), length))
+        })
         .collect()
 }
 
-/// Subtract the least member length from the greatest. An empty group or
-/// undecided extremum has no certified skew.
-fn length_skew(lengths: &[(crate::NetId, Real)]) -> Option<Real> {
+/// Subtract the least member length from the greatest. Preserve which
+/// bound could not be updated when the order was undecided.
+fn length_skew(lengths: &[(NetId, Real)]) -> Result<Real, PhaseTuningIssue> {
     let mut values = lengths.iter().map(|(_, length)| length);
-    let first = values.next()?.clone();
-    let (minimum, maximum) =
-        values.try_fold((first.clone(), first), |(minimum, maximum), value| {
-            Some((
-                if value.predicate_cmp(&minimum)? == Ordering::Less {
-                    value.clone()
-                } else {
-                    minimum
-                },
-                if value.predicate_cmp(&maximum)? == Ordering::Greater {
-                    value.clone()
-                } else {
-                    maximum
-                },
-            ))
-        })?;
-    Some(maximum - minimum)
+    let first = values.next().ok_or(PhaseTuningIssue::InvalidContract)?;
+    let (mut minimum, mut maximum) = (first, first);
+    for value in values {
+        if compare(value, minimum, TuningComparison::MinimumLength)
+            .map_err(PhaseTuningIssue::Search)?
+            .is_lt()
+        {
+            minimum = value;
+        }
+        if compare(value, maximum, TuningComparison::MaximumLength)
+            .map_err(PhaseTuningIssue::Search)?
+            .is_gt()
+        {
+            maximum = value;
+        }
+    }
+    Ok(maximum.clone() - minimum.clone())
 }
 
 /// Check that the two explicitly selected routes are nonempty, same-layer
@@ -1574,6 +1722,9 @@ fn phase_tuning_collision(
         .iter()
         .filter(|route| tuned_ids.contains(&route.id))
     {
+        if let Err(error) = poll() {
+            return Some(PhaseTuningIssue::Search(error));
+        }
         for other in &layout.routes {
             if other.id == tuned.id || other.net == tuned.net || other.layer != tuned.layer {
                 continue;
@@ -1898,7 +2049,8 @@ fn rejected_synthesis(
 /// For a satisfied member bound its first segment. Otherwise enumerate both
 /// sides of every sufficiently long orthogonal span for the first matching
 /// cycle count. Test board containment with half the route width before
-/// retaining a candidate region. Atomic checks take place later.
+/// retaining a candidate region. Return the first unresolved alternative
+/// alongside nonempty candidates for use if all atomic checks fail.
 fn tuning_synthesis_candidates(
     layout: &PcbLayout,
     net: &NetId,
@@ -1906,27 +2058,32 @@ fn tuning_synthesis_candidates(
     original_length: &Real,
     target_length: &Real,
     policy: &PhaseTuningSynthesisPolicy,
-) -> Result<Vec<LengthTuningPattern>, PhaseTuningSynthesisIssue> {
-    match real_abs(&(original_length.clone() - target_length.clone()))
-        .predicate_le(&policy.tolerance)
+) -> Result<(Vec<LengthTuningPattern>, Option<PhaseTuningSynthesisIssue>), PhaseTuningSynthesisIssue>
+{
+    let failure = |error| PhaseTuningSynthesisIssue::Search {
+        net: Some(net.clone()),
+        error,
+    };
+    if !compare(
+        &real_abs(&(original_length.clone() - target_length.clone())),
+        &policy.tolerance,
+        TuningComparison::CurrentDeviation,
+    )
+    .map_err(failure)?
+    .is_gt()
     {
-        None => {
-            return Err(PhaseTuningSynthesisIssue::IndeterminateOrdering(
-                net.clone(),
-            ));
-        }
-        Some(true) => {
-            let route = layout
-                .routes
-                .iter()
-                .find(|route| &route.net == net)
-                .ok_or_else(|| PhaseTuningSynthesisIssue::UnknownNet(net.clone()))?;
-            let points = route
-                .segments
-                .first()
-                .map(|segment| vec![segment.start().clone(), segment.end().clone()])
-                .ok_or_else(|| PhaseTuningSynthesisIssue::UnknownNet(net.clone()))?;
-            return Ok(vec![LengthTuningPattern {
+        let route = layout
+            .routes
+            .iter()
+            .find(|route| &route.net == net)
+            .ok_or_else(|| PhaseTuningSynthesisIssue::UnknownNet(net.clone()))?;
+        let points = route
+            .segments
+            .first()
+            .map(|segment| vec![segment.start().clone(), segment.end().clone()])
+            .ok_or_else(|| PhaseTuningSynthesisIssue::UnknownNet(net.clone()))?;
+        return Ok((
+            vec![LengthTuningPattern {
                 id,
                 net: net.clone(),
                 route: Some(route.id.clone()),
@@ -1934,6 +2091,7 @@ fn tuning_synthesis_candidates(
                     &points,
                     &(policy.amplitude.clone() + policy.region_margin.clone()),
                 )
+                .map_err(failure)?
                 .ok_or_else(|| PhaseTuningSynthesisIssue::NoEligibleSpan(net.clone()))?,
                 target_length: target_length.clone(),
                 tolerance: policy.tolerance.clone(),
@@ -1941,38 +2099,26 @@ fn tuning_synthesis_candidates(
                 pitch: policy.pitch.clone(),
                 maximum_cycles: policy.maximum_cycles,
                 side: LengthTuningSide::Left,
-            }]);
-        }
-        Some(false) => {}
+            }],
+            None,
+        ));
     }
-    let mut cycles = None;
-    for candidate in 1..=policy.maximum_cycles {
-        let added = policy.amplitude.clone() * Real::from(candidate.saturating_mul(2) as u128);
-        match real_abs(&(original_length.clone() + added - target_length.clone()))
-            .predicate_le(&policy.tolerance)
-        {
-            Some(true) => {
-                cycles = Some(candidate);
-                break;
-            }
-            Some(false) => {}
-            None => {
-                return Err(PhaseTuningSynthesisIssue::IndeterminateOrdering(
-                    net.clone(),
-                ));
-            }
-        }
-    }
-    let Some(cycles) = cycles else {
-        return Err(PhaseTuningSynthesisIssue::UnreachableTarget(net.clone()));
-    };
-    let required_forward = policy.pitch.clone() * Real::from(cycles.saturating_mul(2) as u128);
+    let cycles = matching_cycle_count(
+        original_length,
+        target_length,
+        &policy.tolerance,
+        &policy.amplitude,
+        policy.maximum_cycles,
+    )
+    .map_err(failure)?
+    .ok_or_else(|| PhaseTuningSynthesisIssue::UnreachableTarget(net.clone()))?;
+    let required_forward = policy.pitch.clone() * twice(cycles);
     let mut candidates = Vec::new();
     let boundary = layout
         .outline
         .boundary_geometry(PredicatePolicy::STRICT)
         .map_err(|_| PhaseTuningSynthesisIssue::IndeterminateBoardBoundary(net.clone()))?;
-    let mut indeterminate_boundary = false;
+    let mut unresolved = None;
     for route in layout.routes.iter().filter(|route| &route.net == net) {
         let route_radius = (route.width.clone() / Real::from(2))
             .map_err(|_| PhaseTuningSynthesisIssue::NoEligibleSpan(net.clone()))?;
@@ -1980,17 +2126,22 @@ fn tuning_synthesis_candidates(
             let PcbRouteSegment::Line(line) = segment else {
                 continue;
             };
-            let Some(span) = orthogonal_line_length(line.start(), line.end()) else {
+            let Some(span) = orthogonal_line_length(line.start(), line.end()).map_err(failure)?
+            else {
                 continue;
             };
-            match span.predicate_lt(&required_forward) {
-                Some(true) => continue,
-                Some(false) => {}
-                None => {
-                    return Err(PhaseTuningSynthesisIssue::IndeterminateOrdering(
-                        net.clone(),
-                    ));
+            match compare(
+                &span,
+                &required_forward,
+                TuningComparison::SpanCapacity(cycles),
+            ) {
+                Ok(Ordering::Less) => continue,
+                Ok(_) => {}
+                Err(error @ TuningSearchError::Undecided { .. }) => {
+                    unresolved.get_or_insert_with(|| failure(error));
+                    continue;
                 }
+                Err(error) => return Err(failure(error)),
             }
             for side in [LengthTuningSide::Left, LengthTuningSide::Right] {
                 let draft = LengthTuningPattern {
@@ -2005,10 +2156,17 @@ fn tuning_synthesis_candidates(
                     maximum_cycles: policy.maximum_cycles,
                     side,
                 };
-                let Some(points) = tuning_points(line.start(), line.end(), cycles, &draft) else {
-                    continue;
+                let points = match tuning_points(line.start(), line.end(), cycles, &draft) {
+                    Ok(Some(points)) => points,
+                    Ok(None) => continue,
+                    Err(error @ TuningSearchError::Undecided { .. }) => {
+                        unresolved.get_or_insert_with(|| failure(error));
+                        continue;
+                    }
+                    Err(error) => return Err(failure(error)),
                 };
                 let inside_board = points.windows(2).try_fold(true, |inside, pair| {
+                    poll().ok()?;
                     if !inside {
                         return Some(false);
                     }
@@ -2025,51 +2183,59 @@ fn tuning_synthesis_candidates(
                         Classification::Uncertain(_) => None,
                     }
                 });
+                poll().map_err(failure)?;
                 match inside_board {
                     Some(true) => {}
                     Some(false) => continue,
                     None => {
-                        indeterminate_boundary = true;
+                        unresolved.get_or_insert_with(|| {
+                            PhaseTuningSynthesisIssue::IndeterminateBoardBoundary(net.clone())
+                        });
                         continue;
                     }
                 }
-                let Some(region) = synthesis_region(&points, &policy.region_margin) else {
-                    continue;
-                };
-                candidates.push(LengthTuningPattern { region, ..draft });
+                match synthesis_region(&points, &policy.region_margin) {
+                    Ok(Some(region)) => candidates.push(LengthTuningPattern { region, ..draft }),
+                    Ok(None) => {}
+                    Err(error @ TuningSearchError::Undecided { .. }) => {
+                        unresolved.get_or_insert_with(|| failure(error));
+                    }
+                    Err(error) => return Err(failure(error)),
+                }
             }
         }
     }
     if candidates.is_empty() {
-        Err(if indeterminate_boundary {
-            PhaseTuningSynthesisIssue::IndeterminateBoardBoundary(net.clone())
-        } else {
-            PhaseTuningSynthesisIssue::NoEligibleSpan(net.clone())
-        })
+        Err(unresolved.unwrap_or_else(|| PhaseTuningSynthesisIssue::NoEligibleSpan(net.clone())))
     } else {
-        Ok(candidates)
+        Ok((candidates, unresolved))
     }
 }
 
 /// Enclose every proposed vertex in an axis-aligned rectangle padded by
-/// `margin`. Missing points, undecided limits or a collapsed axis return `None`.
-fn synthesis_region(points: &[Point2], margin: &Real) -> Option<Vec<Point2>> {
-    let first = points.first()?;
+/// `margin`. Empty input or a collapsed axis yields `Ok(None)`. Preserve undecided extrema.
+fn synthesis_region(
+    points: &[Point2],
+    margin: &Real,
+) -> Result<Option<Vec<Point2>>, TuningSearchError> {
+    let Some(first) = points.first() else {
+        return Ok(None);
+    };
     let mut min_x = first.x.clone();
     let mut max_x = first.x.clone();
     let mut min_y = first.y.clone();
     let mut max_y = first.y.clone();
     for point in &points[1..] {
-        if point.x.predicate_cmp(&min_x)? == Ordering::Less {
+        if compare(&point.x, &min_x, TuningComparison::RegionBounds)? == Ordering::Less {
             min_x = point.x.clone();
         }
-        if point.x.predicate_cmp(&max_x)? == Ordering::Greater {
+        if compare(&point.x, &max_x, TuningComparison::RegionBounds)? == Ordering::Greater {
             max_x = point.x.clone();
         }
-        if point.y.predicate_cmp(&min_y)? == Ordering::Less {
+        if compare(&point.y, &min_y, TuningComparison::RegionBounds)? == Ordering::Less {
             min_y = point.y.clone();
         }
-        if point.y.predicate_cmp(&max_y)? == Ordering::Greater {
+        if compare(&point.y, &max_y, TuningComparison::RegionBounds)? == Ordering::Greater {
             max_y = point.y.clone();
         }
     }
@@ -2077,15 +2243,17 @@ fn synthesis_region(points: &[Point2], margin: &Real) -> Option<Vec<Point2>> {
     max_x += margin.clone();
     min_y -= margin.clone();
     max_y += margin.clone();
-    if min_x.predicate_eq(&max_x)? || min_y.predicate_eq(&max_y)? {
-        return None;
+    if compare(&min_x, &max_x, TuningComparison::RegionBounds)?.is_eq()
+        || compare(&min_y, &max_y, TuningComparison::RegionBounds)?.is_eq()
+    {
+        return Ok(None);
     }
-    Some(vec![
+    Ok(Some(vec![
         Point2::new(min_x.clone(), min_y.clone()),
         Point2::new(max_x.clone(), min_y),
         Point2::new(max_x, max_y.clone()),
         Point2::new(min_x, max_y),
-    ])
+    ]))
 }
 
 /// Construct each nonzero orthogonal leg only after checking every relevant
@@ -2095,17 +2263,24 @@ fn tuning_segments(
     layout: &PcbLayout,
     source: &PcbRoute,
     points: &[Point2],
+    cycles: usize,
 ) -> Result<Vec<PcbRouteSegment>, LengthTuningIssue> {
+    poll()?;
     let mut segments = Vec::new();
+    segments
+        .try_reserve_exact(points.len() - 1)
+        .map_err(|_| TuningSearchError::Storage { cycles })?;
     for pair in points.windows(2) {
+        poll()?;
         let start = &pair[0];
         let end = &pair[1];
-        let direction = match (start.x.predicate_eq(&end.x), start.y.predicate_eq(&end.y)) {
-            (Some(true), Some(true)) => continue,
-            (Some(true), Some(false)) => crate::RouteDirection::Vertical,
-            (Some(false), Some(true)) => crate::RouteDirection::Horizontal,
-            (Some(false), Some(false)) => return Err(LengthTuningIssue::UnsupportedNetGeometry),
-            _ => return Err(LengthTuningIssue::IndeterminateOrdering),
+        let x = compare(&start.x, &end.x, TuningComparison::AxisAlignment);
+        let y = compare(&start.y, &end.y, TuningComparison::AxisAlignment);
+        let direction = match (x?.is_eq(), y?.is_eq()) {
+            (true, true) => continue,
+            (true, false) => crate::RouteDirection::Vertical,
+            (false, true) => crate::RouteDirection::Horizontal,
+            (false, false) => return Err(LengthTuningIssue::UnsupportedNetGeometry),
         };
         for region in &layout.rules.route_constraint_regions {
             if !constraint_selects_net(&region.nets, &source.net)
@@ -2130,6 +2305,7 @@ fn tuning_segments(
                 }
             }
         }
+        poll()?;
         let line = LinePathSegment::new(start.clone(), end.clone(), crate::PREDICATE_POLICY)
             .map_err(|_| LengthTuningIssue::IndeterminateOrdering)?;
         segments.push(PcbRouteSegment::Line(line));
@@ -2159,58 +2335,42 @@ fn rejected(
     }
 }
 
-/// Return the first positive cycle count meeting the absolute tolerance,
-/// `Ok(None)` when the bound is exhausted, or an error on refused ordering.
-fn matching_cycle_count(
-    original_length: &Real,
-    pattern: &LengthTuningPattern,
-) -> Result<Option<usize>, ()> {
-    for cycles in 1..=pattern.maximum_cycles {
-        let added = pattern.amplitude.clone() * Real::from(cycles.saturating_mul(2) as u128);
-        match real_abs(&(original_length.clone() + added - pattern.target_length.clone()))
-            .predicate_le(&pattern.tolerance)
-        {
-            Some(true) => return Ok(Some(cycles)),
-            Some(false) => {}
-            None => return Err(()),
+/// Sum axis lengths over all matching centerlines, excluding via depth.
+/// No matching routes sum to zero. A curve or proved diagonal returns
+/// `Ok(None)`. Preserve a missing alignment proof separately.
+fn net_orthogonal_length_for_net(
+    layout: &PcbLayout,
+    net: &NetId,
+) -> Result<Option<Real>, TuningSearchError> {
+    poll()?;
+    let mut total = Real::zero();
+    for route in layout.routes.iter().filter(|route| &route.net == net) {
+        for segment in &route.segments {
+            let PcbRouteSegment::Line(line) = segment else {
+                return Ok(None);
+            };
+            let Some(length) = orthogonal_line_length(line.start(), line.end())? else {
+                return Ok(None);
+            };
+            // Preserve the consuming addition used by the original fold.
+            // AddAssign selects a different rational dispatch path.
+            total = std::ops::Add::add(total, length);
         }
     }
-    Ok(None)
+    Ok(Some(total))
 }
 
-/// Measure every route of the pattern net. Its optional route selector
-/// restricts where to insert cycles, independent of this total.
-fn net_orthogonal_length(layout: &PcbLayout, pattern: &LengthTuningPattern) -> Option<Real> {
-    net_orthogonal_length_for_net(layout, &pattern.net)
-}
-
-/// Sum axis lengths over all matching centerlines, excluding via depth.
-/// No matching routes sum to zero. A curve or unproved axis returns `None`.
-fn net_orthogonal_length_for_net(layout: &PcbLayout, net: &NetId) -> Option<Real> {
-    layout
-        .routes
-        .iter()
-        .filter(|route| &route.net == net)
-        .try_fold(Real::zero(), |total, route| {
-            route
-                .segments
-                .iter()
-                .try_fold(total, |route_total, segment| {
-                    let PcbRouteSegment::Line(line) = segment else {
-                        return None;
-                    };
-                    Some(route_total + orthogonal_line_length(line.start(), line.end())?)
-                })
-        })
-}
-
-/// Use the absolute change on the varying axis when either coordinate is
-/// proved equal. Otherwise return `None`, including for undecided alignment.
-fn orthogonal_line_length(start: &Point2, end: &Point2) -> Option<Real> {
-    match (start.x.predicate_cmp(&end.x), start.y.predicate_cmp(&end.y)) {
-        (Some(Ordering::Equal), _) => Some(real_abs(&(end.y.clone() - start.y.clone()))),
-        (_, Some(Ordering::Equal)) => Some(real_abs(&(end.x.clone() - start.x.clone()))),
-        _ => None,
+/// Either equality proves alignment even if the other coordinate comparison
+/// was undecided. Check X then Y and preserve the first required refusal.
+fn orthogonal_line_length(start: &Point2, end: &Point2) -> Result<Option<Real>, TuningSearchError> {
+    let x = compare(&start.x, &end.x, TuningComparison::AxisAlignment);
+    let y = compare(&start.y, &end.y, TuningComparison::AxisAlignment);
+    poll()?;
+    match (x, y) {
+        (Ok(Ordering::Equal), _) => Ok(Some(real_abs(&(end.y.clone() - start.y.clone())))),
+        (_, Ok(Ordering::Equal)) => Ok(Some(real_abs(&(end.x.clone() - start.x.clone())))),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+        _ => Ok(None),
     }
 }
 
@@ -2222,20 +2382,33 @@ fn tuning_points(
     end: &Point2,
     cycles: usize,
     pattern: &LengthTuningPattern,
-) -> Option<Vec<Point2>> {
-    let (forward_x, forward_y) = if start.y.predicate_cmp(&end.y) == Some(Ordering::Equal) {
-        (
-            direction_sign(&(end.x.clone() - start.x.clone()))?,
-            Real::zero(),
-        )
-    } else if start.x.predicate_cmp(&end.x) == Some(Ordering::Equal) {
-        (
-            Real::zero(),
-            direction_sign(&(end.y.clone() - start.y.clone()))?,
-        )
+) -> Result<Option<Vec<Point2>>, TuningSearchError> {
+    let horizontal = compare(&start.y, &end.y, TuningComparison::AxisAlignment);
+    let (forward_x, forward_y) = if horizontal == Ok(Ordering::Equal) {
+        let Some(sign) = direction_sign(&(end.x.clone() - start.x.clone()))? else {
+            return Ok(None);
+        };
+        (sign, Real::zero())
+    } else if compare(&start.x, &end.x, TuningComparison::AxisAlignment)?.is_eq() {
+        let Some(sign) = direction_sign(&(end.y.clone() - start.y.clone()))? else {
+            return Ok(None);
+        };
+        (Real::zero(), sign)
     } else {
-        return None;
+        horizontal?;
+        return Ok(None);
     };
+    let storage = TuningSearchError::Storage { cycles };
+    let edges = cycles.checked_mul(4).ok_or(storage)?;
+    // Even a path ending exactly on the source endpoint needs all four
+    // nonzero legs per cycle. Reject impossible segment storage up front.
+    if edges > isize::MAX as usize / size_of::<PcbRouteSegment>() {
+        return Err(storage);
+    }
+    let mut points = Vec::new();
+    points
+        .try_reserve_exact(edges.checked_add(2).ok_or(storage)?)
+        .map_err(|_| storage)?;
     let side = match pattern.side {
         LengthTuningSide::Left => Real::one(),
         LengthTuningSide::Right => -Real::one(),
@@ -2243,8 +2416,9 @@ fn tuning_points(
     let perpendicular_x = -forward_y.clone() * side.clone();
     let perpendicular_y = forward_x.clone() * side;
     let mut cursor = start.clone();
-    let mut points = vec![cursor.clone()];
+    points.push(cursor.clone());
     for _ in 0..cycles {
+        poll()?;
         cursor = Point2::new(
             cursor.x.clone() + forward_x.clone() * pattern.pitch.clone(),
             cursor.y.clone() + forward_y.clone() * pattern.pitch.clone(),
@@ -2266,20 +2440,23 @@ fn tuning_points(
         );
         points.push(cursor.clone());
     }
-    if cursor.x.predicate_ne(&end.x)? || cursor.y.predicate_ne(&end.y)? {
+    if !compare(&cursor.x, &end.x, TuningComparison::Endpoint)?.is_eq()
+        || !compare(&cursor.y, &end.y, TuningComparison::Endpoint)?.is_eq()
+    {
         points.push(end.clone());
     }
-    Some(points)
+    Ok(Some(points))
 }
 
-/// Return an exact unit step along a proved nonzero displacement.
-/// Zero and unresolved signs give no direction.
-fn direction_sign(value: &Real) -> Option<Real> {
-    match value.predicate_cmp(&Real::zero())? {
-        Ordering::Less => Some(-Real::one()),
-        Ordering::Greater => Some(Real::one()),
-        Ordering::Equal => None,
-    }
+/// Return an exact unit step or no direction for a proved zero displacement.
+fn direction_sign(value: &Real) -> Result<Option<Real>, TuningSearchError> {
+    Ok(
+        match compare(value, &Real::zero(), TuningComparison::Direction)? {
+            Ordering::Less => Some(-Real::one()),
+            Ordering::Greater => Some(Real::one()),
+            Ordering::Equal => None,
+        },
+    )
 }
 
 /// Check the entire centerline in the closed tuning polygon. Once proper
@@ -2294,14 +2471,17 @@ fn polyline_inside_region(points: &[Point2], region: &[Point2]) -> Option<bool> 
             .map(|location| location != RingPointLocation::Outside)
     };
     for point in points {
+        poll().ok()?;
         if !inside(point)? {
             return Some(false);
         }
     }
     let mut cuts = Vec::new();
     for segment in points.windows(2) {
+        poll().ok()?;
         cuts.clear();
         for (index, vertex) in region.iter().enumerate() {
+            poll().ok()?;
             match classify_segment_intersection(
                 &segment[0],
                 &segment[1],
@@ -2321,6 +2501,7 @@ fn polyline_inside_region(points: &[Point2], region: &[Point2]) -> Option<bool> 
             // An edge can touch at its far endpoint. Its successor processes
             // that vertex. Only strict interior contacts add a cut.
             for i in 1..cuts.len() {
+                poll().ok()?;
                 match classify_point_segment(cuts[i - 1], cuts[i], vertex, crate::PREDICATE_POLICY)
                     .value()?
                 {
@@ -2334,6 +2515,7 @@ fn polyline_inside_region(points: &[Point2], region: &[Point2]) -> Option<bool> 
             }
         }
         for ends in cuts.windows(2) {
+            poll().ok()?;
             let midpoint = Point2::new(
                 ((&ends[0].x + &ends[1].x) / Real::from(2)).ok()?,
                 ((&ends[0].y + &ends[1].y) / Real::from(2)).ok()?,
@@ -2349,4 +2531,117 @@ fn polyline_inside_region(points: &[Point2], region: &[Point2]) -> Option<bool> 
 /// Retain the exact magnitude of a signed coordinate change or deviation.
 fn real_abs(value: &Real) -> Real {
     value.abs()
+}
+
+/// Exercise search after admission, so validation cannot mask a missed poll.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, consume, with_budget, with_cancellable_budget,
+    };
+
+    /// Compare both algorithms with enumeration in quarter units. Include
+    /// fractional lower bounds, overshoots, multiple fits and truncated ranges.
+    #[test]
+    fn cycle_count_matches_integer_windows() {
+        let quarter = |n: i32| (Real::from(n) / Real::from(4)).unwrap();
+        for limit in [2_i32, 128] {
+            for amplitude in [1, 3, 8] {
+                for tolerance in [0, 1, 7] {
+                    for gap in [1, 4, 9, 16, 29, 256, 257] {
+                        let target = 24 + tolerance + gap;
+                        let expected = (1..=limit)
+                            .find(|&k| (24 + 2 * k * amplitude - target).abs() <= tolerance);
+                        assert_eq!(
+                            matching_cycle_count(
+                                &6.into(),
+                                &quarter(target),
+                                &quarter(tolerance),
+                                &quarter(amplitude),
+                                limit as usize
+                            ),
+                            Ok(expected.map(|k| k as usize))
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Failed refinement and cancellation must survive as the original
+    /// receipt even when no route work would be needed to accept the request.
+    #[test]
+    fn cycle_search_denial_prevents_success_and_allows_retry() {
+        let layout = PcbLayout::new(
+            crate::BoardId::new("b").unwrap(),
+            crate::BoardOutline::rectangle(10.into(), 10.into()).unwrap(),
+            crate::PcbStackup::single_layer(1.into(), None),
+        );
+        let pattern = LengthTuningPattern {
+            id: LengthTuningPatternId::new("p").unwrap(),
+            net: NetId::new("n").unwrap(),
+            route: None,
+            region: vec![
+                Point2::new(0.into(), 0.into()),
+                Point2::new(8.into(), 0.into()),
+                Point2::new(0.into(), 8.into()),
+            ],
+            target_length: 10.into(),
+            tolerance: 10.into(),
+            amplitude: Real::one(),
+            pitch: Real::one(),
+            maximum_cycles: 2,
+            side: LengthTuningSide::Left,
+        };
+        let count = || matching_cycle_count(&6.into(), &10.into(), &Real::zero(), &Real::one(), 2);
+        let points = || {
+            tuning_points(
+                &Point2::new(0.into(), 0.into()),
+                &Point2::new(6.into(), 0.into()),
+                2,
+                &pattern,
+            )
+        };
+        let assert_denied = |receipt| {
+            let error = TuningSearchError::WorkDenied(receipt);
+            assert_eq!(count(), Err(error));
+            assert_eq!(points().unwrap_err(), error);
+            let report = layout.realize_admitted_pattern(&pattern);
+            assert_eq!(report.status, LengthTuningStatus::Rejected);
+            assert_eq!(report.issues, [LengthTuningIssue::Search(error)]);
+            assert!(report.tuned_route.is_none());
+            assert_eq!(
+                std::error::Error::source(&error).unwrap().downcast_ref(),
+                Some(&receipt)
+            );
+        };
+        let token = CancellationToken::new();
+        let cancelled = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+            token.cancel();
+            let receipt = hypersolve::work_budget::exhaustion().unwrap();
+            assert_denied(receipt);
+        });
+        assert_eq!(cancelled.result.unwrap_err().kind(), WorkKind::Cancellation);
+        let exhausted = with_budget(WorkBudget::ZERO, || {
+            assert_denied(consume(WorkKind::RootRefinement, 1).unwrap_err());
+        });
+        assert_eq!(
+            exhausted.result.unwrap_err().kind(),
+            WorkKind::RootRefinement
+        );
+        assert_eq!(count(), Ok(Some(2)));
+        assert_eq!(points().unwrap().unwrap().len(), 10);
+        assert_eq!(
+            layout.realize_admitted_pattern(&pattern).status,
+            LengthTuningStatus::AlreadySatisfied
+        );
+    }
+
+    /// The forward run and extra length use the same exact doubled count.
+    #[test]
+    fn cycle_doubling_preserves_the_high_bit() {
+        let n = Real::from(usize::MAX as u128);
+        assert_eq!(twice(usize::MAX), n.clone() + n);
+    }
 }

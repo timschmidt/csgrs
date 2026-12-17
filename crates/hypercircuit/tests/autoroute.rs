@@ -4541,3 +4541,231 @@ fn rear_layer_unmapped_obstacle_retains_missing_layer_error() {
         })
     );
 }
+
+/// Require the same failure and net at each public tuning entry point.
+/// The other member may never publish an independent replacement.
+fn assert_cycle_refusal(
+    circuit: &Circuit,
+    layout: &PcbLayout,
+    group: &PhaseTuningGroupId,
+    error: hypercircuit::TuningSearchError,
+) {
+    let pattern = &layout.rules.length_tuning_patterns[0];
+    let standalone = layout.realize_length_tuning(&pattern.id);
+    assert_eq!(standalone.status, LengthTuningStatus::Rejected);
+    assert_eq!(
+        standalone.issues,
+        [hypercircuit::LengthTuningIssue::Search(error)]
+    );
+    assert!(standalone.apply_to(layout).is_none());
+    let phase = layout.realize_phase_tuning(circuit, group);
+    assert_eq!(phase.status, PhaseTuningStatus::Rejected);
+    assert_eq!(
+        phase.issues,
+        [PhaseTuningIssue::MemberRejected(pattern.id.clone())]
+    );
+    assert_eq!(phase.members, [standalone]);
+    assert!(phase.apply_to(layout).is_none());
+    let mut policy = PhaseTuningSynthesisPolicy::new(
+        PhaseTuningGroupId::new("auto").unwrap(),
+        layout.routes.iter().map(|r| r.net.clone()),
+        pattern.amplitude.clone(),
+        pattern.pitch.clone(),
+        pattern.maximum_cycles,
+    );
+    policy.target_length = Some(pattern.target_length.clone());
+    policy.tolerance = pattern.tolerance.clone();
+    let auto = layout.synthesize_phase_tuning(circuit, policy);
+    assert_eq!(auto.status, PhaseTuningSynthesisStatus::Rejected);
+    assert_eq!(
+        auto.issues,
+        [PhaseTuningSynthesisIssue::Search {
+            net: Some(pattern.net.clone()),
+            error
+        }]
+    );
+    assert_eq!(auto.candidate_assemblies_considered, 0);
+    assert!(auto.patterns.is_empty() && auto.group.is_none() && auto.realization.is_none());
+}
+
+/// A symbolic equality at the second count or the exact span limit
+/// requires the original strict comparison evidence, including the step.
+#[test]
+fn cycle_search_reports_undecided_deviation_and_capacity() {
+    use hypercircuit::{TuningComparison, TuningSearchError};
+    let (circuit, mut layout) = differential_fixture();
+    let group = install_differential_phase_tuning(&mut layout);
+    let unknown = |a: &Real, b: &Real, comparison| {
+        let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+            compare_reals(a, b, hyperlimit::PredicatePolicy::STRICT)
+        else {
+            panic!("fixture must require more evidence")
+        };
+        TuningSearchError::Undecided {
+            comparison,
+            needed,
+            stage,
+        }
+    };
+    let target = Real::from(10) + symbolic::symbolic_zero();
+    layout.rules.length_tuning_patterns[0].target_length = target.clone();
+    assert_cycle_refusal(
+        &circuit,
+        &layout,
+        &group,
+        unknown(
+            &(Real::from(10) - target).abs(),
+            &Real::zero(),
+            TuningComparison::CycleDeviation(2),
+        ),
+    );
+    let pattern = &mut layout.rules.length_tuning_patterns[0];
+    pattern.target_length = Real::from(12);
+    pattern.maximum_cycles = 3;
+    pattern.pitch = Real::one() + symbolic::symbolic_zero();
+    let required = pattern.pitch.clone() * Real::from(6);
+    assert_cycle_refusal(
+        &circuit,
+        &layout,
+        &group,
+        unknown(&6.into(), &required, TuningComparison::SpanCapacity(3)),
+    );
+}
+
+/// Distinguish an out-of-range count, insufficient run and impossible
+/// storage without visiting or allocating a native maximum of excursions.
+#[test]
+fn cycle_search_full_width_limits_and_retry() {
+    let (circuit, mut layout) = differential_fixture();
+    let group = install_differential_phase_tuning(&mut layout);
+    let n = Real::from(usize::MAX as u128);
+    let target = Real::from(6) + n.clone() + n.clone();
+    let pattern = &mut layout.rules.length_tuning_patterns[0];
+    let id = pattern.id.clone();
+    pattern.maximum_cycles = usize::MAX;
+    pattern.target_length = target.clone() + Real::from(2);
+    assert_eq!(
+        layout.realize_length_tuning(&id).issues,
+        [hypercircuit::LengthTuningIssue::UnreachableTarget]
+    );
+    layout.rules.length_tuning_patterns[0].target_length = target;
+    assert_eq!(
+        layout.realize_length_tuning(&id).issues,
+        [hypercircuit::LengthTuningIssue::NoEligibleSpan]
+    );
+    layout.rules.length_tuning_patterns[0].pitch = (Real::one() / n).unwrap();
+    assert_cycle_refusal(
+        &circuit,
+        &layout,
+        &group,
+        hypercircuit::TuningSearchError::Storage { cycles: usize::MAX },
+    );
+    let pattern = &mut layout.rules.length_tuning_patterns[0];
+    pattern.pitch = Real::one();
+    pattern.target_length = 10.into();
+    let report = layout.realize_phase_tuning(&circuit, &group);
+    assert_eq!(report.status, PhaseTuningStatus::Applied);
+    for member in &report.members {
+        assert_eq!(member.cycles, 2);
+        assert_eq!(member.realized_length, Some(10.into()));
+    }
+    let tuned = report.apply_to(&layout).unwrap();
+    assert_eq!(
+        tuned.realize_phase_tuning(&circuit, &group).status,
+        PhaseTuningStatus::AlreadySatisfied
+    );
+}
+
+/// Individually acceptable lengths can still lack a certified order for
+/// computing group skew. Withhold the group and retain the failed extremum.
+#[test]
+fn cycle_search_keeps_group_extremum_receipt() {
+    let (circuit, mut layout) = differential_fixture();
+    let group = install_differential_phase_tuning(&mut layout);
+    layout.rules.phase_tuning_groups[0].differential_pair = None;
+    for pattern in &mut layout.rules.length_tuning_patterns {
+        pattern.target_length = 6.into();
+        pattern.tolerance = Real::one();
+    }
+    let end = Real::from(8) + symbolic::symbolic_zero();
+    layout.routes[1].segments[0] = PcbRouteSegment::Line(
+        LinePathSegment::new(
+            p(2, 6),
+            Point2::new(end.clone(), 6.into()),
+            hyperlimit::PredicatePolicy::STRICT,
+        )
+        .unwrap(),
+    );
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } = compare_reals(
+        &(end - Real::from(2)),
+        &6.into(),
+        hyperlimit::PredicatePolicy::STRICT,
+    ) else {
+        panic!("fixture must require more evidence")
+    };
+    let report = layout.realize_phase_tuning(&circuit, &group);
+    assert_eq!(report.status, PhaseTuningStatus::Rejected);
+    assert_eq!(
+        report.issues,
+        [PhaseTuningIssue::Search(
+            hypercircuit::TuningSearchError::Undecided {
+                comparison: hypercircuit::TuningComparison::MinimumLength,
+                needed,
+                stage
+            }
+        )]
+    );
+    assert_eq!(report.members.len(), 2);
+    assert!(
+        report
+            .members
+            .iter()
+            .all(|member| member.status == LengthTuningStatus::AlreadySatisfied)
+    );
+    assert!(report.realized_skew.is_none() && report.apply_to(&layout).is_none());
+}
+
+/// An undecided capacity on the first route leaves the second eligible.
+/// Verify the replacement identity and preserve the skipped source.
+#[test]
+fn cycle_search_can_certify_a_later_span() {
+    let (_, mut layout) = differential_fixture();
+    install_differential_phase_tuning(&mut layout);
+    let pattern = &mut layout.rules.length_tuning_patterns[0];
+    let id = pattern.id.clone();
+    pattern.route = None;
+    pattern.target_length = 14.into();
+    pattern.tolerance = (Real::one() / Real::from(4)).unwrap();
+    let selected = layout.routes[0].id.clone();
+    let mut first = layout.routes[0].clone();
+    first.id = RouteId::new("first").unwrap();
+    let x = Real::from(6) + symbolic::symbolic_zero();
+    assert!(matches!(
+        compare_reals(
+            &(x.clone() - Real::from(2)),
+            &4.into(),
+            hyperlimit::PredicatePolicy::STRICT
+        ),
+        hyperlimit::PredicateOutcome::Unknown { .. }
+    ));
+    first.segments[0] = PcbRouteSegment::Line(
+        LinePathSegment::new(
+            p(2, 3),
+            Point2::new(x, 3.into()),
+            hyperlimit::PredicatePolicy::STRICT,
+        )
+        .unwrap(),
+    );
+    layout.routes.insert(0, first.clone());
+    let report = layout.realize_length_tuning(&id);
+    assert_eq!(report.status, LengthTuningStatus::Applied);
+    assert_eq!(report.route, Some(selected));
+    assert_eq!(report.cycles, 2);
+    let tuned = report.apply_to(&layout).unwrap();
+    assert_eq!(tuned.routes[0], first);
+    assert_eq!(tuned.routes[1].segments.len(), 9);
+    assert_eq!(
+        tuned.realize_length_tuning(&id).status,
+        LengthTuningStatus::AlreadySatisfied
+    );
+}

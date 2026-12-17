@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Handle `Search` on length tuning, phase tuning and synthesis failures.
+  Cycle counts retain their full range. Large rational requests can skip
+  directly to the first possible count. See the
+  [migration notes](../../docs/MIGRATIONS.md#hypercircuit-tuning-search-2026-12-17).
 - Pin and pad distance rules reject incomplete and ambiguous anchors
   after edits. See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-placement-anchors-2026-12-17).
 - Pair and tuning checks preserve missing proofs and work refusals.
