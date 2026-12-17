@@ -1,11 +1,10 @@
 //! Constrained topology and Delaunay triangulation.
 //!
-//! The implementation handles exact incremental Delaunay point sets, planarizes
-//! crossing constraints with exact Steiner points, recovers protected edges by
-//! flipping or exact cavity retriangulation, and re-legalizes unprotected
-//! edges. Topology-only consumers can omit empty-circle quality work and use a
-//! deterministic lexicographic triangulation. The production paths own their
-//! topology implementation and have no external triangulation dependency.
+//! Point-set builders retain caller indices. Constraint planarization can append
+//! intersection sites before recovering protected edges and restoring local
+//! Delaunay legality. Topology-only consumers can choose deterministic endpoint
+//! order without empty-circle tests. Each operation reports its weakest consumed
+//! predicate decision, including any authorized approximation.
 
 use crate::cdt_constraints;
 /// Caller-supplied line memberships for constrained triangulation of the indexed point slice.
@@ -18,16 +17,14 @@ use crate::types::{Constraint, ExactPoint, Point2, Real, Triangle};
 use crate::types::{Sign, TriangleLocation};
 
 mod topology;
+/// Reuse the point splitter when constraint recovery reinserts sites inside a cavity.
 pub(crate) use topology::insert_point as insert_topology_point;
 
-// Sorting a handful of integer edge handles costs more than the exhaustive
-// exact test, so retain the simple path until a nontrivial mesh exists.
+/// Minimum active face count for attempting an adjacency walk before scanning all faces.
 const LOCATED_CAVITY_THRESHOLD: usize = 4;
 
-// Below this size, rebuilding the compact sparse edge table costs less than
-// proving and patching reciprocal local topology. Once the triangulation is
-// nontrivial, retain the first checked adjacency and update only the one- or
-// two-triangle point split.
+/// Start retaining adjacency across topology splits at this many faces. The polygon path
+/// also uses this threshold when preparing legalization.
 const RETAINED_ADJACENCY_THRESHOLD: usize = 16;
 
 /// Triangulation result for an unconstrained 2D point set.
@@ -136,17 +133,19 @@ impl ConstrainedTriangulation {
         &self.constraints
     }
 
-    /// Protected constraint subsegments present as triangulation edges.
+    /// Stored protected subsegments. Use [`Self::validate`] to check their incidence.
     ///
-    /// These edges index into [`Self::points`]. They are equal to
-    /// [`Self::constraints`] for simple non-intersecting inputs, but differ when
-    /// constraints are split at existing vertices or exact intersection
-    /// vertices.
+    /// These edges index into [`Self::points`]. [`constrained_delaunay`]
+    /// splits caller segments at existing sites and intersections, orders
+    /// each chain by increasing x (y on vertical lines) and keeps one copy
+    /// of each undirected edge. Even an unsplit segment can change direction.
+    /// [`constrained_delaunay_convex_hull`] uses the planarized pairs as
+    /// supplied. Read [`Self::constraints`] for the original directions.
     pub fn constraint_edges(&self) -> &[Constraint] {
         &self.constraint_edges
     }
 
-    /// Output triangles as input point indices.
+    /// Faces indexed into [`Self::points`], including any appended intersection sites.
     pub fn triangles(&self) -> &[Triangle] {
         &self.triangles
     }
@@ -208,9 +207,12 @@ impl ConstrainedTriangulation {
 
 /// Triangulate an exact point set with Delaunay edge selection.
 ///
-/// The local edge choices use the empty-circumcircle rule from Delaunay
-/// triangulation; the in-circle predicate is evaluated exactly through the
-/// crate-local evaluator.
+/// Distinct collinear sites retain their indices and give no faces. For
+/// more than four sites, insert in caller order and enlarge the temporary
+/// enclosing triangle until hull coverage succeeds. There is no fixed retry
+/// bound. Coincident sites and undecided required predicates return errors.
+/// Check the outcome's certainty before using the result as certified
+/// topology under a policy that permits approximation.
 pub fn delaunay(
     context: &TriangulationContext,
     points: &[ExactPoint],
@@ -220,6 +222,8 @@ pub fn delaunay(
     Ok(evaluator.finish(triangulation))
 }
 
+/// Reject coincident sites before building a caller-order mesh with the same operation
+/// receipt.
 fn delaunay_inner(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -228,6 +232,7 @@ fn delaunay_inner(
     delaunay_from_validated(evaluator, points)
 }
 
+/// Copy an already checked site slice once so the result owns its original index table.
 fn delaunay_from_validated(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -235,6 +240,8 @@ fn delaunay_from_validated(
     delaunay_from_validated_owned(evaluator, points.to_vec())
 }
 
+/// Move distinct sites into the result after triangulating their indices. Propagate
+/// construction failures without rerunning the public validator.
 fn delaunay_from_validated_owned(
     evaluator: &PredicateEvaluator,
     points: Vec<ExactPoint>,
@@ -259,7 +266,9 @@ fn delaunay_from_validated_owned(
 /// For cocircular point sets, Delaunay triangulations are not unique, so this
 /// function can choose different valid diagonals than [`delaunay`]. Callers
 /// that require the historical insertion-order tie topology should use
-/// [`delaunay`].
+/// [`delaunay`]. The same collinear, duplicate, retry and certainty rules
+/// apply. If a coordinate comparison for the schedule is undecided,
+/// construction stops before insertion.
 pub fn delaunay_spatial(
     context: &TriangulationContext,
     points: &[ExactPoint],
@@ -269,6 +278,8 @@ pub fn delaunay_spatial(
     Ok(evaluator.finish(triangulation))
 }
 
+/// Check uniqueness before spatial reordering. These decisions contribute to the same
+/// receipt as insertion.
 fn delaunay_spatial_inner(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -277,6 +288,7 @@ fn delaunay_spatial_inner(
     delaunay_spatial_from_validated(evaluator, points)
 }
 
+/// Copy distinct sites in caller order. Spatial scheduling permutes indices only.
 fn delaunay_spatial_from_validated(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -284,6 +296,8 @@ fn delaunay_spatial_from_validated(
     delaunay_spatial_from_validated_owned(evaluator, points.to_vec())
 }
 
+/// Pair spatially scheduled faces with the unchanged owned site buffer. A failed schedule
+/// or hull construction returns no mesh.
 fn delaunay_spatial_from_validated_owned(
     evaluator: &PredicateEvaluator,
     points: Vec<ExactPoint>,
@@ -294,10 +308,11 @@ fn delaunay_spatial_from_validated_owned(
 
 /// Triangulate exact points with constraints.
 ///
-/// The constrained path appends exact intersection vertices for proper
-/// constraint crossings, normalizes constraints into internal PSLG
-/// subsegments, and recovers those subsegments with exact edge flips or exact
-/// cavity retriangulation.
+/// Proper constraint crossings can append intersection vertices. The
+/// resulting planar subsegments are recovered by flips or cavity
+/// retriangulation when absent from the initial mesh. Empty constraints
+/// select [`delaunay`]. Collinear sites alone cannot realize a protected
+/// segment as a triangle edge.
 ///
 /// Closed polygon-with-hole inputs are routed through the boundary-preserving
 /// polygon path when `earcut` is enabled. Free sites inside the material join
@@ -363,9 +378,11 @@ pub(crate) fn constrained_delaunay_convex_hull_inner(
 /// Triangulate a planar straight-line graph over its complete convex hull
 /// without imposing a Delaunay quality policy.
 ///
-/// Every input point is inserted with exact orientation predicates, then every
-/// protected PSLG edge is recovered through the same exact flip/cavity path as
-/// [`constrained_delaunay_convex_hull`]. The result covers both sides of closed
+/// Build the hull using orientation predicates, then recover every
+/// protected PSLG edge through the same flip and cavity machinery as
+/// [`constrained_delaunay_convex_hull`]. Three or more collinear sites
+/// with no off-line site are rejected even when no constraint is supplied.
+/// The result covers both sides of closed
 /// interior cycles. Unlike the Delaunay entry point, unprotected diagonals are
 /// not legalized with empty-circle predicates. This is the appropriate path
 /// for topology-only consumers such as surface arrangements.
@@ -419,6 +436,9 @@ pub fn constrained_triangulation_convex_hull_with_collinear_facts(
     )
 }
 
+/// Check an already planar graph with the supplied evaluator, including any bound line
+/// facts. Insert sites, recover protected edges, canonicalize the other diagonals and
+/// validate hull coverage before publishing the receipt.
 fn constrained_triangulation_convex_hull_with_evaluator(
     evaluator: PredicateEvaluator,
     points: &[ExactPoint],
@@ -448,6 +468,8 @@ fn constrained_triangulation_convex_hull_with_evaluator(
     Ok(evaluator.finish(triangles))
 }
 
+/// Share the caller's predicate history while permitting closed cycles to select a
+/// polygonal domain.
 pub(crate) fn constrained_delaunay_inner(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -456,6 +478,9 @@ pub(crate) fn constrained_delaunay_inner(
     constrained_delaunay_inner_with_polygon_dispatch(evaluator, points, constraints, true)
 }
 
+/// Validate site and edge indices before splitting crossings and vertices on constraints.
+/// Recheck the resulting subsegments for conflicts. Empty constraints bypass
+/// planarization.
 fn constrained_delaunay_inner_with_polygon_dispatch(
     evaluator: &PredicateEvaluator,
     points: &[ExactPoint],
@@ -489,6 +514,10 @@ fn constrained_delaunay_inner_with_polygon_dispatch(
     )
 }
 
+/// Keep caller segments separate from the planarized edges. With polygon dispatch and
+/// Earcut, a recognized ring system selects material. Otherwise recover edges over the
+/// entire hull, reusing a legal unconstrained mesh when possible. With no protected edges
+/// the point set alone determines the result.
 fn constrained_delaunay_planar_inner(
     evaluator: &PredicateEvaluator,
     points: Vec<ExactPoint>,
@@ -639,6 +668,8 @@ fn triangulate_constraint_polygon(
     Ok(triangles)
 }
 
+/// Return no faces below three distinct sites. Use direct orientation and diagonal cases
+/// through four sites, then switch to incremental insertion.
 fn delaunay_triangles(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Vec<Triangle>> {
     match points.len() {
         0..=2 => Ok(Vec::new()),
@@ -649,6 +680,8 @@ fn delaunay_triangles(evaluator: &PredicateEvaluator, points: &[Point2]) -> Resu
     }
 }
 
+/// Share the direct cases through four sites. Larger inputs require a complete spatial
+/// permutation before insertion can begin.
 fn delaunay_triangles_spatial(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -662,6 +695,8 @@ fn delaunay_triangles_spatial(
     }
 }
 
+/// Order a noncollinear triple counterclockwise. A zero turn yields no triangle and a
+/// missing decision remains an error.
 fn triangle_if_not_degenerate(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -676,6 +711,8 @@ fn triangle_if_not_degenerate(
     Ok((sign != Sign::Zero).then_some(oriented_triangle(sign, triangle)))
 }
 
+/// Resolve containment and lower-dimensional cases first. Otherwise try each separating
+/// diagonal in fixed order, accepting the first legal one including an empty-circle tie.
 fn delaunay_quad(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Vec<Triangle>> {
     if let Some(triangles) = triangulate_interior_point(evaluator, points)? {
         return Ok(triangles);
@@ -711,10 +748,14 @@ fn delaunay_quad(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Ve
     })
 }
 
+/// Try each site against the other three. Return a fan for an interior site, two faces for
+/// an edge site or an empty mesh when all four triples are degenerate. On `None` the
+/// caller still needs to choose a diagonal.
 fn triangulate_interior_point(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
 ) -> Result<Option<Vec<Triangle>>> {
+    let mut all_degenerate = true;
     for interior in 0..4 {
         let outer = (0..4)
             .filter(|&index| index != interior)
@@ -742,14 +783,17 @@ fn triangulate_interior_point(
                 )
                 .map(Some);
             }
-            TriangleLocation::Degenerate
-            | TriangleLocation::Outside
-            | TriangleLocation::OnVertex => {}
+            TriangleLocation::Degenerate => {}
+            TriangleLocation::Outside | TriangleLocation::OnVertex => all_degenerate = false,
         }
     }
-    Ok(None)
+    // Every three-site subset has now served as the outer triangle.
+    // A zero turn for all four leaves no two-dimensional simplex.
+    Ok(all_degenerate.then(Vec::new))
 }
 
+/// Split the first side containing the known edge site and orient both pieces. Refuse
+/// inconsistent incidence or a degenerate replacement.
 fn triangulate_point_on_triangle_edge(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -773,6 +817,8 @@ fn triangulate_point_on_triangle_edge(
     })
 }
 
+/// For opposite sites c and d on either side of ab, require each to lie outside or on the
+/// other's circumcircle. Check both orientations under the active policy.
 fn diagonal_is_delaunay(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -788,6 +834,8 @@ fn diagonal_is_delaunay(
     Ok(!d_in_abc && !c_in_abd)
 }
 
+/// Interpret the in-circle determinant using the supplied winding. An on-circle point does
+/// not count as strictly inside.
 fn incircle_inside(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -807,6 +855,8 @@ fn incircle_inside(
     ))
 }
 
+/// Select a positive-winding face for cavity removal on either an interior or a cocircular
+/// insertion. Reuse its known orientation.
 fn incircle_inside_or_on_positive(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -827,6 +877,8 @@ fn incircle_inside_or_on_positive(
     Ok(matches!(sign, Sign::Positive | Sign::Zero))
 }
 
+/// Visit distinct sites in their input order, preserving that tie schedule on each hull
+/// retry.
 fn incremental_delaunay(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -834,6 +886,9 @@ fn incremental_delaunay(
     incremental_delaunay_in_order(evaluator, points, &(0..points.len()).collect::<Vec<_>>())
 }
 
+/// Retry the same permutation with doubled seed scale until the finite faces cover the
+/// convex hull. Propagate predicate and construction errors. There is no fixed attempt or
+/// total-work limit.
 fn incremental_delaunay_in_order(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -851,6 +906,10 @@ fn incremental_delaunay_in_order(
     }
 }
 
+/// Append three temporary sites, remove the circumcircle cavity of each insertion and
+/// reconnect its boundary. Fall back to a full scan if location fails or the search marks
+/// no faces. Drop triangles touching a temporary site before returning the candidate for
+/// hull validation.
 fn incremental_delaunay_attempt(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -951,11 +1010,16 @@ fn incremental_delaunay_attempt(
     Ok(triangles)
 }
 
+/// Group caller indices by the capped trailing-zero count of a deterministic hash.
+/// Traverse the highest levels first and partition each round spatially. Coordinate
+/// comparisons can fail before any site is inserted.
 fn brio_insertion_order(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Vec<usize>> {
     // A minimum first-round population avoids spending exact spatial-sort
     // comparisons on many tiny buckets. Above that floor, splitmix-assigned
     // levels produce the geometrically growing rounds of a biased randomized
     // insertion order without adding an RNG or making results process-seeded.
+    /// Stop adding levels when another halving would leave fewer than this many sites in
+    /// the nominal first round.
     const MIN_FIRST_ROUND: usize = 16;
     let mut highest_level = 0_usize;
     while (points.len() >> (highest_level + 1)) >= MIN_FIRST_ROUND {
@@ -976,6 +1040,8 @@ fn brio_insertion_order(evaluator: &PredicateEvaluator, points: &[Point2]) -> Re
     Ok(order)
 }
 
+/// Mix an integer modulo 2⁶⁴ to assign repeatable insertion levels and initial adjacency
+/// slots.
 fn splitmix64(mut value: u64) -> u64 {
     value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -983,6 +1049,8 @@ fn splitmix64(mut value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// Place the median by the chosen coordinate, then alternate axes in the two disjoint
+/// partitions. Only the index buffer changes.
 fn spatial_median_order(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1001,6 +1069,9 @@ fn spatial_median_order(
     spatial_median_order(evaluator, points, &mut upper[1..], !split_y)
 }
 
+/// Partition around the requested zero-based rank by repeated pivot selection. Propagate
+/// the first failed comparison even if the scratch permutation has changed. An unbalanced
+/// sequence can take quadratic work.
 fn select_spatial_nth(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1043,6 +1114,8 @@ fn select_spatial_nth(
     Ok(())
 }
 
+/// Order by the selected coordinate, then the other coordinate, then original site index.
+/// Only a tie reaches the next key.
 fn spatial_point_cmp(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1069,6 +1142,8 @@ fn spatial_point_cmp(
         .then(left.cmp(&right)))
 }
 
+/// Mark every positive face whose closed circumdisk contains the new site, leaving earlier
+/// marks intact.
 fn mark_bad_triangles_exhaustive(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1084,6 +1159,9 @@ fn mark_bad_triangles_exhaustive(
     Ok(())
 }
 
+/// Match unordered edge keys and return one neighbor per directed side, leaving boundary
+/// slots empty. The sparse table assumes at most 2T + 1 distinct edges for T faces. Reject
+/// capacity or owner overflow, a third owner or a full probe cycle.
 pub(crate) fn triangle_neighbors(triangles: &[Triangle]) -> Result<Vec<[Option<usize>; 3]>> {
     let mut neighbors = vec![[None; 3]; triangles.len()];
     if triangles.is_empty() {
@@ -1157,15 +1235,23 @@ pub(crate) fn triangle_neighbors(triangles: &[Triangle]) -> Result<Vec<[Option<u
     Ok(neighbors)
 }
 
+/// Open-addressed record for the first occurrence of an undirected mesh edge.
 #[derive(Clone, Copy)]
 struct NeighborEdgeSlot {
+    /// Smaller endpoint index, meaningful only in an occupied slot.
     from: usize,
+    /// Larger endpoint index of the canonical edge key.
     to: usize,
+    /// Three times the first face index plus its local side, or a vacant or paired
+    /// sentinel.
     owner: usize,
 }
 
 impl NeighborEdgeSlot {
+    /// Both incident faces have been linked. Another occurrence violates manifold
+    /// adjacency.
     const PAIRED: usize = usize::MAX - 1;
+    /// Vacant slot identified by its owner, independent of the endpoint values.
     const EMPTY: Self = Self {
         from: 0,
         to: 0,
@@ -1173,11 +1259,16 @@ impl NeighborEdgeSlot {
     };
 }
 
+/// Mix the ordered endpoint indices into a starting bucket. Probing still compares both
+/// indices to resolve collisions.
 fn neighbor_edge_hash(from: usize, to: usize) -> usize {
     splitmix64((from as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (to as u64).rotate_left(32))
         as usize
 }
 
+/// Walk from a clamped seed across the first negatively oriented side of each positive
+/// face. Return a containing face including its boundary, or `None` on an empty mesh, hull
+/// exit or revisit. Unavailable turns propagate.
 fn locate_triangle(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1221,23 +1312,30 @@ fn locate_triangle(
     Ok(None)
 }
 
+/// Directed triangle side kept until the opposite cavity traversal cancels it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Edge {
+    /// First vertex in the contributing triangle's cyclic order.
     from: usize,
+    /// Next vertex along the same triangle boundary.
     to: usize,
 }
 
 impl Edge {
+    /// Preserve traversal direction when copying an indexed side into the cavity.
     const fn new(from: usize, to: usize) -> Self {
         Self { from, to }
     }
 
+    /// Identify the same vertex pair under either traversal without comparing coordinates.
     const fn same_undirected(self, other: Self) -> bool {
         (self.from == other.from && self.to == other.to)
             || (self.from == other.to && self.to == other.from)
     }
 }
 
+/// Cancel the first matching side in either direction, preserving the order of survivors.
+/// Otherwise append a new boundary candidate.
 fn add_cavity_edge(edges: &mut Vec<Edge>, edge: Edge) {
     if let Some(position) = edges
         .iter()
@@ -1249,6 +1347,9 @@ fn add_cavity_edge(edges: &mut Vec<Edge>, edge: Edge) {
     }
 }
 
+/// Center a temporary triangle on the site bounds. For a positive seed scale, use the
+/// longer span times that scale plus one as the base offset. Construction needs ordered
+/// extrema and exact division by two.
 fn super_triangle(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1287,15 +1388,22 @@ fn super_triangle(
     ])
 }
 
+/// Coordinate extrema used to position and size one enclosing triangle.
 #[derive(Clone, Debug)]
 struct Bounds {
+    /// Least horizontal coordinate under the operation policy.
     min_x: Real,
+    /// Greatest horizontal coordinate under the operation policy.
     max_x: Real,
+    /// Least vertical coordinate under the operation policy.
     min_y: Real,
+    /// Greatest vertical coordinate under the operation policy.
     max_y: Real,
 }
 
 impl Bounds {
+    /// Scan a nonempty slice in caller order. Ties keep the earlier coordinate. Abort on
+    /// an empty slice or an undecided comparison.
     fn from_points(evaluator: &PredicateEvaluator, points: &[Point2]) -> Result<Self> {
         let Some(first) = points.first() else {
             return Err(Error::InvalidInput {
@@ -1329,6 +1437,8 @@ impl Bounds {
     }
 }
 
+/// Decide the turn and return positive winding. Reject a zero turn as a degenerate
+/// triangle.
 fn make_oriented(
     evaluator: &PredicateEvaluator,
     points: &[Point2],
@@ -1348,6 +1458,8 @@ fn make_oriented(
     Ok(oriented_triangle(sign, triangle))
 }
 
+/// Reverse the last two vertices for a negative turn. Callers decide separately whether to
+/// admit a zero turn.
 fn oriented_triangle(sign: Sign, mut triangle: Triangle) -> Triangle {
     if sign == Sign::Negative {
         triangle.swap(1, 2);
@@ -1355,6 +1467,7 @@ fn oriented_triangle(sign: Sign, mut triangle: Triangle) -> Triangle {
     triangle
 }
 
+/// Require strictly opposite nonzero turns. A point on the line cannot certify separation.
 fn opposite_sides(first: Sign, second: Sign) -> bool {
     matches!(
         (first, second),
@@ -1473,6 +1586,8 @@ pub(super) fn crossing_or_overlap(
     Ok(None)
 }
 
+/// Check index incidence to skip segment pairs meeting at a common endpoint after
+/// duplicate detection.
 fn constraints_share_endpoint(first: Constraint, second: Constraint) -> bool {
     first.from == second.from
         || first.from == second.to
@@ -1480,6 +1595,9 @@ fn constraints_share_endpoint(first: Constraint, second: Constraint) -> bool {
         || first.to == second.to
 }
 
+/// Use spatial scheduling from 32 sites. The inner result carries a finished constrained
+/// mesh when every protected edge exists, or the reusable Delaunay base for recovery. The
+/// outer error propagates construction failures.
 fn constrained_edges_already_delaunay(
     evaluator: &PredicateEvaluator,
     points: Vec<ExactPoint>,
@@ -1491,6 +1609,14 @@ fn constrained_edges_already_delaunay(
     } else {
         delaunay_from_validated_owned(evaluator, points)?
     };
+
+    // Preserve the four-site rejection for protected segments. An empty
+    // point-set triangulation cannot realize a segment as a triangle edge.
+    if triangulation.points.len() == 4 && triangulation.triangles.is_empty() {
+        return Err(Error::InvalidInput {
+            reason: "four-point set is degenerate",
+        });
+    }
 
     // Exact fast path: if every requested constrained segment already exists
     // in the unconstrained Delaunay triangulation, no topology mutation or
@@ -1513,12 +1639,16 @@ fn constrained_edges_already_delaunay(
     Ok(Err(triangulation))
 }
 
+/// Search the faces for both constraint endpoints on a common edge, regardless of
+/// traversal.
 fn triangulation_has_edge(triangles: &[Triangle], constraint: Constraint) -> bool {
     triangles
         .iter()
         .any(|triangle| triangle_contains_edge(*triangle, constraint.from, constraint.to))
 }
 
+/// For distinct endpoint indices, test whether the triangle contains their undirected
+/// edge.
 fn triangle_contains_edge(triangle: Triangle, first: usize, second: usize) -> bool {
     triangle.contains(&first) && triangle.contains(&second)
 }
@@ -1590,25 +1720,32 @@ pub(crate) fn approximate_point_within_constraint_bounds(
     })
 }
 
+/// Small configurations, insertion schedules, constrained domains and validation failures
+/// for planar triangulation.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Exercise the permissive policy by default in the local topology fixtures.
     const APPROX: TriangulationContext =
         TriangulationContext::new(hyperlimit::PredicatePolicy::APPROXIMATE_512);
 
+    /// Start a fresh predicate history for each direct test of the spatial schedule.
     fn evaluator() -> PredicateEvaluator {
         PredicateEvaluator::new(&APPROX)
     }
 
+    /// Extract the point-set mesh for fixtures concerned only with topology.
     fn approx_delaunay(points: &[ExactPoint]) -> Result<DelaunayTriangulation> {
         delaunay(&APPROX, points).map(TriangulationOutcome::into_value)
     }
 
+    /// Extract the spatially scheduled mesh while retaining original site indices.
     fn approx_delaunay_spatial(points: &[ExactPoint]) -> Result<DelaunayTriangulation> {
         delaunay_spatial(&APPROX, points).map(TriangulationOutcome::into_value)
     }
 
+    /// Recover caller segments under the permissive policy for topology checks.
     fn approx_constrained_delaunay(
         points: &[ExactPoint],
         constraints: &[Constraint],
@@ -1616,10 +1753,13 @@ mod tests {
         constrained_delaunay(&APPROX, points, constraints).map(TriangulationOutcome::into_value)
     }
 
+    /// Lift an integer coordinate pair exactly for deterministic predicates.
     fn p(x: i32, y: i32) -> ExactPoint {
         Point2::new(Real::from(x), Real::from(y))
     }
 
+    /// Match the first edge of two oppositely traversed faces and leave the four hull
+    /// sides unmatched.
     #[test]
     fn sparse_triangle_adjacency_matches_shared_half_edges() {
         assert_eq!(
@@ -1628,6 +1768,8 @@ mod tests {
         );
     }
 
+    /// Reject a third incident triangle even when it reverses one traversal of the shared
+    /// edge.
     #[test]
     fn sparse_triangle_adjacency_rejects_non_manifold_edges() {
         assert_eq!(
@@ -1638,6 +1780,7 @@ mod tests {
         );
     }
 
+    /// Preserve the input order of a positively oriented three-site face.
     #[test]
     fn delaunay_returns_single_exact_triangle() {
         let points = vec![p(0, 0), p(2, 0), p(0, 2)];
@@ -1647,6 +1790,8 @@ mod tests {
         assert_eq!(triangulation.triangles(), &[[0, 1, 2]]);
     }
 
+    /// Reject coincident sites even when the two expressions for π + e have distinct
+    /// structure.
     #[test]
     fn delaunay_rejects_numeric_duplicates_with_distinct_representations() {
         let left = Real::pi() + Real::e();
@@ -1666,6 +1811,7 @@ mod tests {
         ));
     }
 
+    /// Keep the three diagonal sites without creating a zero-area face.
     #[test]
     fn delaunay_rejects_collinear_triangle() {
         let points = vec![p(0, 0), p(1, 1), p(2, 2)];
@@ -1675,6 +1821,8 @@ mod tests {
         assert!(triangulation.triangles().is_empty());
     }
 
+    /// Five collinear sites require no protected edges. Check both construction certainty
+    /// and subsequent validation.
     #[test]
     fn empty_constraint_set_accepts_collinear_points() {
         let points = vec![p(0, 0), p(1, 1), p(2, 2), p(3, 3), p(4, 4)];
@@ -1692,6 +1840,7 @@ mod tests {
         }
     }
 
+    /// Reject a repeated rational site before entering the four-site dispatch.
     #[test]
     fn delaunay_rejects_duplicate_points() {
         let points = vec![p(0, 0), p(1, 0), p(1, 0), p(0, 1)];
@@ -1706,6 +1855,8 @@ mod tests {
         );
     }
 
+    /// On this nine-site fixture both schedules produce the same unoriented faces and
+    /// preserve the caller's point table.
     #[test]
     fn spatial_delaunay_preserves_indices_and_unique_topology() {
         let points = vec![
@@ -1737,6 +1888,8 @@ mod tests {
         assert_eq!(canonical(&ordinary), canonical(&spatial));
     }
 
+    /// Require successive spatial schedules to give the same permutation of all 80
+    /// indices.
     #[test]
     fn brio_order_is_deterministic_permutation() {
         let points = (0..80)
@@ -1751,6 +1904,8 @@ mod tests {
         assert_eq!(sorted, (0..points.len()).collect::<Vec<_>>());
     }
 
+    /// A cocircular unit square yields two triangles with distinct vertices. Either
+    /// diagonal is legal.
     #[test]
     fn delaunay_triangulates_convex_quad_with_one_diagonal() {
         let points = vec![p(0, 0), p(1, 0), p(1, 1), p(0, 1)];
@@ -1768,6 +1923,8 @@ mod tests {
         );
     }
 
+    /// Validate both faces for each of the 24 index permutations of a nonsymmetric convex
+    /// quadrilateral.
     #[test]
     fn delaunay_triangulates_every_asymmetric_quad_permutation() {
         let base = [p(0, 0), p(5, 0), p(4, 3), p(0, 2)];
@@ -1799,6 +1956,7 @@ mod tests {
         assert_eq!(permutations, 24);
     }
 
+    /// Each of the four square sides contributes one triangle incident to the center.
     #[test]
     fn delaunay_triangulates_square_with_center_point() {
         let points = vec![p(0, 0), p(4, 0), p(4, 4), p(0, 4), p(2, 2)];
@@ -1814,6 +1972,8 @@ mod tests {
         );
     }
 
+    /// Expect five triangles on a five-vertex hull with one interior site. Check every
+    /// index against the input.
     #[test]
     fn delaunay_triangulates_larger_non_cocircular_set() {
         let points = vec![p(0, 0), p(3, 0), p(5, 2), p(4, 5), p(1, 4), p(2, 2)];
@@ -1830,6 +1990,8 @@ mod tests {
         );
     }
 
+    /// Audit hull coverage and require every one of the 400 perturbed grid sites in the
+    /// resulting faces.
     #[test]
     fn located_cavity_triangulates_and_validates_large_exact_set() {
         let points = (0..400_i32)
@@ -1854,6 +2016,8 @@ mod tests {
         }
     }
 
+    /// Keep hull edge 0–2 in a shallow configuration that needs a larger enclosing
+    /// triangle. Validate both ordinary and protected results under both policies.
     #[test]
     fn nearly_collinear_hull_expands_super_triangle_until_complete() {
         let points = vec![
@@ -1888,6 +2052,8 @@ mod tests {
         }
     }
 
+    /// Recover the edge from site 1 to site 2 across a nonconvex strip and audit both
+    /// incidence and local legality.
     #[test]
     fn general_constraint_recovers_across_nonconvex_flip_strip() {
         let points = vec![
@@ -1920,6 +2086,7 @@ mod tests {
         }
     }
 
+    /// Reject three locally legal faces that leave the shallow hull incomplete.
     #[test]
     fn validation_rejects_locally_legal_incomplete_convex_hull() {
         let points = vec![
@@ -1940,6 +2107,8 @@ mod tests {
         );
     }
 
+    /// With Earcut enabled, retain the four boundary segments and produce two square
+    /// faces.
     #[cfg(feature = "earcut")]
     #[test]
     fn constrained_closed_ring_uses_exact_polygon_path() {
@@ -1957,6 +2126,8 @@ mod tests {
         assert_eq!(triangulation.triangles().len(), 2);
     }
 
+    /// Without Earcut, recover all four square sides over the hull and validate the
+    /// unprotected diagonal.
     #[cfg(not(feature = "earcut"))]
     #[test]
     fn constrained_closed_ring_falls_back_to_general_cdt_without_earcut() {
@@ -1982,6 +2153,8 @@ mod tests {
         );
     }
 
+    /// Recognize the unordered outer and inner boundaries. Require eight valid index
+    /// triples around the hole.
     #[cfg(feature = "earcut")]
     #[test]
     fn constrained_closed_rings_with_hole_use_exact_polygon_path() {
@@ -2019,6 +2192,8 @@ mod tests {
         );
     }
 
+    /// Preserve the inner square as a protected interface. Its two interior faces bring
+    /// the total to ten.
     #[test]
     fn convex_hull_pslg_keeps_both_sides_of_an_interior_ring() {
         let points = vec![
@@ -2067,6 +2242,8 @@ mod tests {
         }
     }
 
+    /// Retain all ten sites and nine protected edges, including a collinear hull split and
+    /// a free center, without imposing empty-circle legality.
     #[test]
     fn topology_only_convex_hull_pslg_preserves_every_point_and_constraint() {
         let points = vec![
@@ -2117,6 +2294,8 @@ mod tests {
         }
     }
 
+    /// Reject a crossing, an unsplit on-edge site and two directions of the same segment
+    /// with their distinct input diagnostics.
     #[test]
     fn convex_hull_pslg_rejects_constraints_that_still_require_planarization() {
         let crossing_points = vec![p(0, 0), p(2, 0), p(2, 2), p(0, 2)];
@@ -2146,6 +2325,8 @@ mod tests {
         );
     }
 
+    /// Separated square rings cannot select an exterior and a hole. Validate the recovered
+    /// mesh and all eight edges.
     #[test]
     fn separated_closed_rings_use_general_cdt_recovery() {
         let points = vec![
@@ -2183,6 +2364,8 @@ mod tests {
         );
     }
 
+    /// Keep the original constraint table and verify both requested edges already
+    /// available on this four-site mesh.
     #[test]
     fn constrained_edges_already_present_in_delaunay_are_accepted() {
         let points = vec![p(0, 0), p(3, 0), p(0, 2), p(1, 1)];
@@ -2198,6 +2381,8 @@ mod tests {
         );
     }
 
+    /// Select the requested cocircular square diagonal and exclude its crossing
+    /// alternative.
     #[test]
     fn constrained_non_delaunay_diagonal_is_recovered_by_edge_flips() {
         let points = vec![p(0, 0), p(2, 0), p(2, 2), p(0, 2)];
@@ -2217,6 +2402,8 @@ mod tests {
         ));
     }
 
+    /// Split a segment at the third site and retain the original constraint separately
+    /// from both protected pieces.
     #[test]
     fn constrained_segment_through_existing_vertex_is_split_and_recovered() {
         let points = vec![p(0, 0), p(2, 0), p(1, 0), p(0, 2)];
@@ -2240,6 +2427,8 @@ mod tests {
         ));
     }
 
+    /// Partition nested intervals into three consecutive protected segments, counting the
+    /// common middle piece once.
     #[test]
     fn overlapping_collinear_constraints_are_split_to_shared_subsegments() {
         let points = vec![p(0, 0), p(1, 0), p(2, 0), p(3, 0), p(0, 2)];
@@ -2265,6 +2454,8 @@ mod tests {
         }
     }
 
+    /// Intersect the square diagonals at the exact center and verify all four incident
+    /// protected edges in caller segment order.
     #[test]
     fn properly_crossing_constraints_insert_exact_intersection_vertex() {
         let points = vec![p(0, 0), p(2, 2), p(0, 2), p(2, 0)];
@@ -2294,6 +2485,7 @@ mod tests {
         }
     }
 
+    /// Reject a record whose claimed protected diagonal is missing from both faces.
     #[test]
     fn validation_rejects_missing_constraint_edge() {
         let points = vec![p(0, 0), p(2, 0), p(2, 2), p(0, 2)];
@@ -2314,6 +2506,7 @@ mod tests {
         );
     }
 
+    /// Reject a convex quadrilateral split across the locally illegal free diagonal.
     #[test]
     fn validation_rejects_illegal_unconstrained_interior_edge() {
         let points = vec![p(0, 0), p(4, 0), p(3, 2), p(0, 3)];
@@ -2329,6 +2522,8 @@ mod tests {
         );
     }
 
+    /// Check topology and free-edge legality separately when the square's diagonal is
+    /// protected.
     #[test]
     fn validation_allows_constrained_interior_edge_to_be_non_delaunay() {
         let points = vec![p(0, 0), p(2, 0), p(2, 2), p(0, 2)];
@@ -2342,6 +2537,8 @@ mod tests {
             .unwrap();
     }
 
+    /// Even after splitting the overlap, four collinear sites cannot realize a protected
+    /// edge in a triangle.
     #[test]
     fn rejects_all_collinear_overlapping_constraints_without_area() {
         let points = vec![p(0, 0), p(3, 0), p(1, 0), p(4, 0)];
@@ -2357,6 +2554,7 @@ mod tests {
         );
     }
 
+    /// Reject endpoint index three for a three-site input before recovery.
     #[test]
     fn rejects_constraint_index_out_of_bounds() {
         let points = vec![p(0, 0), p(1, 0), p(0, 1)];

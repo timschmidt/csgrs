@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypertri collinear point sets (2026-12-17)
+
+For four distinct collinear sites, handle a successful empty triangle
+list from `cdt::delaunay`, `cdt::delaunay_spatial` and the Delaunay
+constraint builders with no requested edges. The finite binary64
+adapters follow the same rule. The point table stays in input order.
+Check the returned certainty before interpreting collinearity as
+certified. Duplicate sites and requests to realize protected segments
+on a line still fail. The orientation-only hull builder retains its
+separate input requirements.
+
 ## Hyperpath cell walks with unresolved area (2026-12-17)
 
 Include `unresolved_walks` in literal construction and exhaustive patterns

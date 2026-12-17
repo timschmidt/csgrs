@@ -2,6 +2,10 @@
 
 ## [0.5.0] - Unreleased
 
+- Four distinct collinear sites now retain their input indices with no
+  Delaunay faces when no edge is required. A protected segment still
+  needs an incident face.
+
 - Triangle containment can exclude a point using one opposing edge when
   the winding is known. An unrelated undecided edge or approximate
   collinearity fact no longer blocks or qualifies that exclusion.

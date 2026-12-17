@@ -161,14 +161,17 @@ fn cocircular_core_complex_contains_hypertri_tie_broken_triangulation() {
 }
 
 #[test]
-/// Horizontal and sloping collinear sites have no independent triples.
+/// Horizontal, vertical and sloping collinear sites have no independent
+/// triples in either complex and no faces in the planar triangulation.
 fn collinear_inputs_have_no_two_dimensional_cells() {
     for points in [
         vec![[0, 0], [1, 0], [2, 0]],
+        vec![[5, 9], [5, 6], [5, 7], [5, 11]],
         vec![[-3, -5], [-1, -1], [1, 3], [3, 7], [5, 11]],
     ] {
         assert!(canonical_core(&points).is_empty());
         assert!(canonical_hyper_complex(&points).is_empty());
+        assert!(canonical_hyper_triangulation(&points).is_empty());
     }
 }
 

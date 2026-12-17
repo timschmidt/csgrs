@@ -108,6 +108,33 @@ fn delaunay_reports_terminal_policy_consumption() {
     );
 }
 
+/// Three sites lie on y = x and the fourth needs a terminal equality.
+/// A four-site empty result must retain that decision in each schedule.
+#[cfg(feature = "cdt")]
+#[test]
+fn collinear_quad_keeps_terminal_certainty() {
+    let (left, right) = terminal_equality();
+    let points = [
+        Point2::new(Real::zero(), Real::zero()),
+        Point2::new(Real::one(), Real::one()),
+        Point2::new(Real::from(2), Real::from(2)),
+        Point2::new(left, right),
+    ];
+    for build in [hypertri::cdt::delaunay, hypertri::cdt::delaunay_spatial] {
+        assert!(matches!(
+            build(&STRICT, &points),
+            Err(Error::PredicateUndecided { .. })
+        ));
+        let outcome = build(&APPROX, &points).unwrap();
+        assert_eq!(outcome.value.points(), points);
+        assert!(outcome.value.triangles().is_empty());
+        assert_eq!(
+            outcome.certainty,
+            TriangulationCertainty::Approximate512Consumed
+        );
+    }
+}
+
 #[cfg(feature = "cdt")]
 #[test]
 /// Check the qualification of a successful topology-only PSLG construction.

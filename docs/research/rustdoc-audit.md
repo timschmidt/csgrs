@@ -55228,6 +55228,49 @@ Local evidence branch `rustdoc-unresolved-walks-20261217` at
 `af834847731b324406090672b02838fd1d7015da` retains `docs/evidence/2026-12-17-unresolved-walks`
 (43 files, 1,549,487 bytes, digest `e380be614afb520472b3a54aa585e11d0db68a7ecff3c6aa0df8df1d6ed985ec`).
 
+## Hypertri collinear sites (17 December 2026)
+
+Reviewed `crates/hypertri/src/cdt.rs` through the embedded tests against
+`b82ef50aeedf6890b0b346ecd0b2e04b0b426733`. Traced the builders through
+site validation, orientation, diagonal selection, insertion schedules, constraint
+recovery, legalization, certification and finite binary64 adapters. Corrected
+the order contract on protected pairs. Planarization can reverse even an
+unsplit edge. The preplanarized hull path preserves the supplied direction in
+the new sloping and vertical controls on the parent.
+
+For P6, P8, P19 and P37, the parent rejected four distinct collinear sites
+between successful three and five site cases. Reuse all four degenerate
+outer-triangle decisions to retain the ordered point table and return no
+faces, including on an empty constraint list. Preserve the predicate receipt.
+An actual protected segment still requires incident triangles. The parent
+probes for sizes two through seven record both constrained refusals.
+`crates/hypertri/tests/adversarial.rs` checks horizontal, vertical and oblique
+cases under both policies and schedules, protection, edge order and finite
+binary64. `crates/hypertri/tests/predicate_policy.rs` checks a qualified
+terminal decision. `crates/comparisons/tests/triangulation.rs` adds the
+vertical dyadic case to the external checks.
+
+Hidden all-feature library JSON lost all 59 declaration gaps in this file.
+The remaining 95 declarations and two implementation members are in
+`crates/hypertri/src/cdt_insert.rs`. Expanded library registrations cover
+74/87 with CDT and 135/148 with all features. All 13 gaps are there as well.
+The two edited integration targets cover 11/11 and 4/4, then 42/42 and 8/8.
+The rendered checks matched 86 derived methods on 30 pages and 261 on 64.
+The separate all-feature hidden inventory retains 299 derived member gaps.
+
+Hypertri passed 9 default, 110 CDT and 261 all-feature tests, private docs
+and all-target Clippy with warnings denied. Hypermesh passed four selected
+tests and an all-target check. The external comparison passed seven cases
+with the existing duplicate-site discrepancy ignored. Its Clippy and format
+checks passed. Both fuzz binaries built, passed Clippy and executed three
+fixed inputs each without sanitizer hooks. Workspace formatting, 115 review
+hashes, 14 scope tests, five registration checks and staged patch replay
+passed. Full workflow checks were waived for this session.
+
+Local evidence branch `rustdoc-collinear-sites-20261217` at
+`3ba87f9adb00d2fc4a7009081d9267f846e26d7c` retains `docs/evidence/2026-12-17-collinear-sites`
+(51 files, 1,179,769 bytes, digest `cfae6c0766faf3787f18f189e7a0f1ddcfec97692ba77d0df832942f6073075c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

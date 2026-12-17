@@ -1367,3 +1367,106 @@ fn closed_constraint_domain_preserves_dense_site_indices() {
         );
     }
 }
+
+/// Four distinct collinear sites, like three and five, have no
+/// positive-area simplex. All indices must survive in the point table.
+#[test]
+#[cfg(feature = "cdt")]
+fn collinear_delaunay_preserves_every_site_without_faces() {
+    use hypertri::{TriangulationCertainty::Certified, cdt};
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let context = TriangulationContext::new(policy);
+        for (dx, dy) in [(0, 1), (1, 0), (-2, 3)] {
+            let sites = [2, -1, 0, 4, 3].map(|k| p(5 + dx * k, 7 + dy * k));
+            for count in [3, 4, 5] {
+                let points = &sites[..count];
+                for build in [cdt::delaunay, cdt::delaunay_spatial] {
+                    let result = build(&context, points).unwrap();
+                    assert_eq!(result.certainty, Certified);
+                    assert_eq!(result.value.points(), points);
+                    assert!(result.value.triangles().is_empty());
+                    assert_eq!(
+                        result.value.validate(&context).unwrap().certainty,
+                        Certified
+                    );
+                }
+                for build in [
+                    cdt::constrained_delaunay,
+                    cdt::constrained_delaunay_convex_hull,
+                ] {
+                    let result = build(&context, points, &[]).unwrap();
+                    assert_eq!(result.certainty, Certified);
+                    assert_eq!(result.value.points(), points);
+                    assert!(result.value.constraint_edges().is_empty());
+                    assert!(result.value.triangles().is_empty());
+                    assert_eq!(
+                        result
+                            .value
+                            .validate_unconstrained_edges_are_delaunay(&context)
+                            .unwrap()
+                            .certainty,
+                        Certified
+                    );
+                    assert_eq!(
+                        build(&context, points, &[Constraint::new(1, 2)]).unwrap_err(),
+                        hypertri::Error::InvalidInput {
+                            reason: if count == 4 {
+                                "four-point set is degenerate"
+                            } else {
+                                "constraint endpoint is absent from triangulation topology"
+                            }
+                        }
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A vertical dyadic line in unsorted input order survives the finite
+/// binary64 adapters without reindexing or inventing a diagonal.
+#[cfg(all(feature = "cdt", feature = "f64-interop"))]
+#[test]
+fn binary64_collinear_quad_preserves_input_order() {
+    use hypertri::{TriangulationCertainty::Certified, f64};
+    let sites = [[0.5, 1.5], [0.5, -1.0], [0.5, 0.5], [0.5, 0.0]];
+    let exact = [3, -2, 1, 0].map(|y| q(1, 2, y, 2));
+    for context in [TriangulationContext::new(PredicatePolicy::STRICT), APPROX] {
+        for build in [f64::delaunay, f64::delaunay_spatial] {
+            let outcome = build(&context, &sites).unwrap();
+            assert_eq!(outcome.certainty, Certified);
+            assert_eq!(outcome.value.points(), exact);
+            assert!(outcome.value.triangles().is_empty());
+        }
+        let outcome = f64::constrained_delaunay(&context, &sites, &[]).unwrap();
+        assert_eq!(outcome.certainty, Certified);
+        assert_eq!(outcome.value.points(), exact);
+        assert!(outcome.value.triangles().is_empty());
+    }
+}
+
+/// Planarization orders both sloping and vertical sides by increasing
+/// coordinate. The preplanarized hull entry preserves the input pairs.
+#[cfg(feature = "cdt")]
+#[test]
+fn protected_edge_order_is_separate_from_caller_direction() {
+    use hypertri::{TriangulationCertainty::Certified, cdt};
+    let points = [p(3, 1), p(0, 0), p(0, 4)];
+    let authored = [Constraint::new(0, 1), Constraint::new(2, 1)];
+    let ordered = [Constraint::new(1, 0), Constraint::new(1, 2)];
+    for context in [TriangulationContext::new(PredicatePolicy::STRICT), APPROX] {
+        let split = cdt::constrained_delaunay(&context, &points, &authored).unwrap();
+        let hull = cdt::constrained_delaunay_convex_hull(&context, &points, &authored).unwrap();
+        for (outcome, expected) in [(split, ordered), (hull, authored)] {
+            assert_eq!(outcome.certainty, Certified);
+            let mesh = outcome.value;
+            assert_eq!(mesh.points(), points);
+            assert_eq!(mesh.constraints(), authored);
+            assert_eq!(mesh.constraint_edges(), expected);
+            assert_eq!(mesh.validate(&context).unwrap().certainty, Certified);
+            let (_, original, protected, _) = mesh.into_parts_with_constraint_edges();
+            assert_eq!(original, authored);
+            assert_eq!(protected, expected);
+        }
+    }
+}
