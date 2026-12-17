@@ -53839,15 +53839,105 @@ Local evidence branch `rustdoc-sweep-reunion-20261217` at
 `15dedc35b976fd5c9dec9957c7b78d1a7437d45f` retains `docs/evidence/2026-12-17-sweep-reunion`
 (81 files, 2,098,302 bytes, digest `618e395978421220f6d168830350e0e269d771d3e219b81b7b928ed4fc48e32d`).
 
+## HyperBREP polar trims (17 December 2026)
+
+At `f19e71b2e` the existing closed cone and face chart suites passed.
+Two added tests reproduced separate errors under strict predicates.
+A second sphere tangent at the retained north pole of a hemisphere
+gave `DisconnectedCurveString`. A spherical rectangle returned a
+supposed interior witness on its starting meridian. These violate P6,
+P17 and P18 when consuming valid trimmed faces.
+
+Reviewed point filtering and interior selection in
+`crates/hyperbrep/src/boolean_kernel.rs` and the bound query in
+`crates/hyperbrep/src/ownership/boolean.rs`. Traced the chart domains,
+strict angular inverse, forward replay, wire and image validation,
+cap orientation and band admission. Shared the complete latitude
+wire check between `crates/hyperbrep/src/topology/edit/surface.rs`
+and `crates/hyperbrep/src/topology/query.rs`. Admission proves that a
+constant-latitude wire on a sphere spans one signed turn. A band has
+ordered limits. A cap keeps the upper pole when increasing longitude
+agrees with forward orientation. A closed polygon takes the ordinary
+interior membership path even when its first edge is a parallel.
+
+On spherical caps and bands all longitudes at a retained latitude
+qualify. For a closed chart polygon, the inverse of a sphere pole or
+cone apex covers an entire horizontal line. That line meets the
+bounded closed trim exactly when it meets the outer wire. A horizontal
+ray from an interior point reaches that wire and admitted holes cannot
+remove its boundary. Use a segment across the outer bounds and exact
+curve intersections, including tangencies and overlaps. A bound alone
+can reject but cannot certify contact. Strict replay, blocked predicates
+and arithmetic failures remain explicit. There is no change to the
+carrier solver, chart admission, native schema or curve clipping.
+
+### Regression evidence
+
+- `crates/hyperbrep/tests/face_charts.rs` checks 96 ordered contacts or
+  exclusions against radius-five hemispheres and a band, live and after
+  validated native JSON reconstruction. Tangent equal spheres centered
+  at zero and twice the test point meet exactly at that point. Its
+  height decides the expected result, including both band rims. Four
+  further checks on a reversed difference cap distinguish its two poles.
+- `crates/hyperbrep/src/topology/validation/sphere.rs` and
+  `crates/hyperbrep/src/boolean_kernel/seam_tests.rs` check strict
+  interior bounds in all four wire rotations, the equatorial vertex,
+  both excluded poles and four frustum trims excluding the common apex.
+  A separate chart fixture exercises an off-seam quadratic tangency and
+  a line overlap. It does not demonstrate admission of a collapsed
+  spatial edge or a solid cone reaching its tip.
+- See the [resource observations](feature-tradeoffs.md#hyperbrep-polar-trims-17-december-2026).
+  A nontrivial collapsed fiber can require the complete outer boundary.
+  No new cache, work limit, cancellation guarantee or speed claim.
+
+### Adjacent incidence review
+
+In `crates/hyperbrep/src/geometry.rs` the plane solver creates an
+extrusion generator only when the plane contains the sweep direction.
+Its line origin is the represented profile contact from the plane
+intersection. The swapped operand path keeps that origin. Both
+`line_face_trim_intervals` and `retained_line_pcurve` consume this
+same line, so the inverse at zero sweep distance does not need to
+recover an arbitrary point shifted along the generator. The library
+test `extrusion_surfaces_intersect_planes_in_exact_native_curves_and_lines`
+checks the origin and direction. This argument does not address
+different profile points lying on one spatial generator.
+
+### Verification
+
+From clean extracts with the final code patch, `cargo fmt --all -- --check`
+and locked all-feature HyperBREP Clippy on the library and tests with
+warnings denied passed. All 469 locked all-feature tests passed across the library
+and the `analytic_similarity`, `closed_cones`, `coplanar`, `face_charts`,
+`seam_cuts` and `sectors` suites. The five focused tests also passed
+without default features. All 13 downstream HyperBREP IO tests passed across
+axial cuts, cone exchange and sector export. Full CI was waived for this session.
+
+Private HTML and JSON builds with warnings denied covered both feature
+sets. The all-feature build inventoried 5,969 named items including
+804 rendered derived methods and checked 1,634 fields. Without default
+features those counts were 5,822, 781 and 1,605. A direct source scan
+initially reported 12 members in the bound Boolean module. The rendered
+pages resolve all six clone and six format methods through the trait.
+Including hidden items separately leaves 37 and 35 compiler-generated
+`Eq::assert_fields_are_eq` methods without rendered prose. Checked the
+new public and private paragraphs in both builds and the public root
+pages. All six doctests passed. Compiler expansion matched the executed
+test lists with documentation on all 429 library and four face chart
+tests. The separate harness inventory checked the module documentation.
+Rustdoc JSON omits the test functions.
+These checks do not establish complete repository review.
+
+Local evidence branch `rustdoc-polar-trims-20261217` at
+`44b3aadfec58ff1665f99ea5547f7b347e596f3b` retains `docs/evidence/2026-12-17-polar-trims`
+(50 files, 1,852,112 bytes, digest `84142109190bda518f4db59e27c7ac82168618d47a77948195e930110cbe66f5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
 Check private and generated bindings separately from the named item
 inventory. Continue the ownership and kernel benchmark reviews.
-Check collapsed angular fibers at poles and apices against trims
-excluding the canonical seam.
-Review incidence proofs for nearest represented parameters and
-extrusion generator inversion away from the profile plane.
+Review incidence proofs for nearest represented parameters.
 Finish the line-by-line pass over embedded construction tests and
 check the cost of Sturm fallback as frame degree increases. Investigate the generic volume error
 for multiple covers and mixed spherical cap walls in distinct frames.

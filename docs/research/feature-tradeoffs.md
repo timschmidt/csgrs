@@ -14,6 +14,23 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP polar trims (17 December 2026)
+
+Keep the [closed point test](rustdoc-audit.md#hyperbrep-polar-trims-17-december-2026).
+A latitude circuit needs a pass over its pcurves for cap recognition.
+The two-wire case uses the band admission proof. A collapsed longitude
+on a closed chart loop can require one planar intersection per outer
+edge. Review repeated queries on highly subdivided rims at phase close.
+
+The parent rejected a tangent hemisphere query and used boundary
+points as interior witnesses on a spherical rectangle. There is no
+matched cost comparison for these failed operations. The Linux x86-64
+development test image was 79,800,056 bytes. Two processes running the
+96 cap and band queries with construction and replay peaked at 35,336
+and 35,388 KiB resident. The four reversed-cap queries including
+construction peaked at 24,208 and 24,456 KiB. These measurements include
+the harness. They establish no allocation, stack or release size bound.
+
 ### HyperBREP sweep reunion (17 December 2026)
 
 Keep the [interval operation](rustdoc-audit.md#hyperbrep-sweep-reunion-17-december-2026)

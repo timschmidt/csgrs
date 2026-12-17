@@ -1130,6 +1130,7 @@ fn spherical_rectangle_is_not_a_cap() {
         );
         builder.shell(vec![face]).unwrap();
         let model = builder.finish().unwrap();
+        crate::boolean_kernel::seam_tests::assert_spherical_rectangle(&model, face);
         assert_eq!(
             model.face_area(face).unwrap(),
             (Real::pi() / Real::from(4)).unwrap()

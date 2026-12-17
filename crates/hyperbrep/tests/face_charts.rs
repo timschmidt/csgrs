@@ -98,3 +98,96 @@ fn mirrored_latitude_partition_survives_replay() {
         }
     }
 }
+
+/// Tangent balls pick one known point on the radius-five sphere. The two
+/// hemispheres share the equator, and the middle band includes both rims.
+/// A cut must still select the same closed set after native reconstruction.
+#[test]
+fn tangent_points_respect_spherical_caps_and_bands() {
+    let sphere = builder::sphere(5.into()).unwrap();
+    for (lower, upper) in [(0, 6), (-6, 0), (-4, 4)] {
+        let slab = builder::cuboid(
+            Point3::new((-6).into(), (-6).into(), lower.into()),
+            Point3::new(6.into(), 6.into(), upper.into()),
+        )
+        .unwrap();
+        let cut = boolean::intersection(&sphere, &slab).unwrap();
+        let json = cut.model().to_json().unwrap();
+        let cold = RawModel::from_json(&json, &ArchiveLimits::default())
+            .unwrap()
+            .validate()
+            .unwrap();
+        for model in [cut.model(), &cold] {
+            let mut faces = model
+                .faces()
+                .filter(|f| f.surface().kind() == hyperbrep::SurfaceKind::Sphere);
+            let face = faces.next().unwrap();
+            assert!(faces.next().is_none());
+            for (x, y, z) in [
+                (0, 0, 5),
+                (0, 0, -5),
+                (5, 0, 0),
+                (3, 0, 4),
+                (-3, 0, -4),
+                (-4, 0, 3),
+                (3, 4, 0),
+                (0, -4, 3),
+            ] {
+                let other = sphere
+                    .transformed(&Matrix4::affine_translation([
+                        Real::from(2 * x),
+                        Real::from(2 * y),
+                        Real::from(2 * z),
+                    ]))
+                    .unwrap();
+                let ball = other.model().faces().next().unwrap();
+                for (a, b) in [(face, ball), (ball, face)] {
+                    let pair = boolean::intersect_faces(a, b).unwrap().unwrap();
+                    let trim = pair.details().trim();
+                    if (lower..=upper).contains(&z) {
+                        let FacePairTrim::PointContact(point) = trim else {
+                            panic!(
+                                "expected contact at ({x}, {y}, {z}) in [{lower}, {upper}], got {trim:?}"
+                            );
+                        };
+                        assert_eq!(point, &Point3::new(x.into(), y.into(), z.into()));
+                    } else {
+                        assert!(matches!(trim, FacePairTrim::NoContact), "{trim:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The subtracted sphere is centered at z = 6 and enters the first
+/// sphere below z = 3. Its reversed face keeps the south pole at z = 1.
+#[test]
+fn reversed_cap_keeps_the_pole_inside_the_minuend() {
+    let sphere = builder::sphere(5.into()).unwrap();
+    let shifted = |z: i32| {
+        sphere
+            .transformed(&Matrix4::affine_translation([0.into(), 0.into(), z.into()]))
+            .unwrap()
+    };
+    let cut = boolean::difference(&sphere, &shifted(6)).unwrap();
+    let cap = cut
+        .model()
+        .faces()
+        .find(|f| f.orientation() == hyperbrep::Orientation::Reversed)
+        .unwrap();
+    for z in [-4, 16] {
+        let other = shifted(z);
+        let ball = other.model().faces().next().unwrap();
+        for (a, b) in [(cap, ball), (ball, cap)] {
+            let pair = boolean::intersect_faces(a, b).unwrap().unwrap();
+            match pair.details().trim() {
+                FacePairTrim::PointContact(point) if z == -4 => {
+                    assert_eq!(point, &Point3::new(0.into(), 0.into(), 1.into()));
+                }
+                FacePairTrim::NoContact if z == 16 => {}
+                trim => panic!("unexpected trim for center at z = {z}: {trim:?}"),
+            }
+        }
+    }
+}

@@ -353,39 +353,6 @@ impl ArenaModel {
         ))
     }
 
-    /// Check that all stored pcurves are line segments at one constant chart
-    /// latitude. This recognition uses the already validated spherical wire.
-    pub(in crate::topology) fn is_spherical_latitude_wire(
-        &self,
-        wire: WireId,
-    ) -> Result<bool, TopologyEditError> {
-        let wire = self.wire(wire).expect("validated spherical wire");
-        let mut latitude = None;
-        for edge_use_id in &wire.edge_uses {
-            let edge_use = self
-                .edge_use(*edge_use_id)
-                .expect("validated spherical edge use");
-            let Some(line) = self
-                .pcurve(edge_use.pcurve)
-                .expect("validated spherical pcurve")
-                .line_segment()
-            else {
-                return Ok(false);
-            };
-            if !real_values_equal(line.start().y(), line.end().y())? {
-                return Ok(false);
-            }
-            if let Some(expected) = &latitude {
-                if !real_values_equal(line.start().y(), expected)? {
-                    return Ok(false);
-                }
-            } else {
-                latitude = Some(line.start().y().clone());
-            }
-        }
-        Ok(latitude.is_some())
-    }
-
     /// Cut an unperforated latitude cap at a second latitude strictly inside
     /// its material side. The output has a smaller cap and a band bounded
     /// by the two latitude wires.

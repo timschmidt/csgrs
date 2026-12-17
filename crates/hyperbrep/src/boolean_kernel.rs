@@ -18,7 +18,7 @@ use periodic::periodic_face_trace_lifts;
 use revolution::coaxial_revolution_boolean;
 
 #[cfg(test)]
-mod seam_tests;
+pub(crate) mod seam_tests;
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -1907,47 +1907,10 @@ fn face_interior_parameter_witnesses(
         );
         return Ok(vec![(surface.evaluate_real(&parameter)?, parameter)]);
     };
-    if surface.kind() == crate::SurfaceKind::Sphere {
-        let wire = model.wire(outer).expect("validated spherical trim wire");
-        let first_use = model
-            .edge_use(wire.edge_uses()[0])
-            .expect("validated spherical edge use");
-        let line = model
-            .pcurve(first_use.pcurve())
-            .expect("validated spherical pcurve")
-            .line_segment()
-            .ok_or(GeometryError::UnsupportedPcurveContour)?;
-        let latitude = if let [upper_wire] = face_record.inner() {
-            let upper_use = model
-                .edge_use(
-                    model
-                        .wire(*upper_wire)
-                        .expect("validated spherical band wire")
-                        .edge_uses()[0],
-                )
-                .expect("validated spherical band use");
-            let upper = model
-                .pcurve(upper_use.pcurve())
-                .expect("validated spherical band pcurve")
-                .line_segment()
-                .ok_or(GeometryError::UnsupportedPcurveContour)?
-                .start()
-                .y()
-                .clone();
-            ((line.start().y() + upper) / Real::from(2)).map_err(GeometryError::Numeric)?
-        } else {
-            let increasing = exact_order(line.start().x(), line.end().x())? == Ordering::Less;
-            let upper = match face_record.orientation() {
-                crate::Orientation::Forward => increasing,
-                crate::Orientation::Reversed => !increasing,
-            };
-            let pole = if upper {
-                (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?
-            } else {
-                -(Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?
-            };
-            ((line.start().y() + pole) / Real::from(2)).map_err(GeometryError::Numeric)?
-        };
+    if surface.kind() == crate::SurfaceKind::Sphere
+        && let Some((lower, upper)) = model.spherical_latitude_range(face)?
+    {
+        let latitude = ((lower + upper) / Real::from(2)).map_err(GeometryError::Numeric)?;
         let quarter = (Real::pi() / Real::from(2)).map_err(GeometryError::Numeric)?;
         return (0..4)
             .map(|index| {
@@ -6257,9 +6220,10 @@ fn trim_point_contact(
 }
 
 /// Test trim membership assuming carrier incidence. A boundaryless face accepts the
-/// point directly. Otherwise replay supported chart candidates and classify their
-/// lifts. Return `None` for unavailable inverse families and propagate evaluation
-/// errors.
+/// point directly. Replay supported inverses before testing a full latitude
+/// interval, the whole collapsed longitude fiber at a pole or apex, or the
+/// discrete lifts of a regular chart point. Unavailable inverses return
+/// `None`. Evaluation and strict predicate failures propagate.
 fn point_in_supported_face_trim(
     model: &ArenaModel,
     face: FaceId,
@@ -6272,7 +6236,67 @@ fn point_in_supported_face_trim(
     let Some(parameters) = surface_parameters_of_point(surface, point)? else {
         return Ok(None);
     };
+    if let Some(parameter) = parameters.first() {
+        // Sphere and cone inverses have a common second coordinate for
+        // every replayed longitude, even when the whole fiber collapses.
+        let v = parameter.y();
+        let collapsed = match surface.kind() {
+            crate::SurfaceKind::Sphere => {
+                if let Some((lower, upper)) = model.spherical_latitude_range(face)? {
+                    return Ok(Some(Classification::Decided(
+                        exact_order(v, &lower)? != Ordering::Less
+                            && exact_order(v, &upper)? != Ordering::Greater,
+                    )));
+                }
+                let pole = (Real::pi() / Real::from(2))?;
+                exact_order(&v.clone().abs(), &pole)? == Ordering::Equal
+            }
+            crate::SurfaceKind::Cone => exact_order(v, &Real::zero())? == Ordering::Equal,
+            _ => false,
+        };
+        if collapsed {
+            let outer = model
+                .face(face)
+                .expect("validated face")
+                .outer()
+                .expect("trimmed face");
+            let path = model.build_model_wire_curve_path(outer)?;
+            return Ok(Some(horizontal_fiber_meets_trim(&path, v)?));
+        }
+    }
     Ok(Some(parameters_in_face_trim(model, face, parameters)?))
+}
+
+/// A horizontal fiber meets a bounded closed trim exactly when it meets
+/// the outer boundary. Every interior point can travel horizontally to an
+/// outer crossing, and holes cannot remove that boundary. Span the full
+/// chart width, retaining isolated contacts and overlaps at any longitude.
+/// A blocked intersection cannot establish separation.
+fn horizontal_fiber_meets_trim(
+    outer: &CurvePath2,
+    v: &Real,
+) -> Result<Classification<bool>, GeometryError> {
+    let bounds = hypersolve::decided!(crate::error::classified(outer.bounds())?, Ok);
+    if exact_order(v, bounds.min_y())? == Ordering::Less
+        || exact_order(v, bounds.max_y())? == Ordering::Greater
+    {
+        return Ok(Classification::Decided(false));
+    }
+    let fiber = Curve2::from(LineSeg2::try_new(
+        hypercurve::Point2::new(bounds.min_x().clone(), v.clone()),
+        hypercurve::Point2::new(bounds.max_x().clone(), v.clone()),
+    )?);
+    for curve in outer.curves() {
+        let report =
+            hypersolve::decided!(crate::error::classified(curve.intersect_curve(&fiber))?, Ok);
+        if let Some(error) = GeometryError::from_intersection_blockers(&report) {
+            return Err(error);
+        }
+        if !report.is_disjoint() {
+            return Ok(Classification::Decided(true));
+        }
+    }
+    Ok(Classification::Decided(false))
 }
 
 /// Check whether any supplied parameter lies inside or on the boundary. For periodic

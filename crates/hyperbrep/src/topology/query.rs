@@ -1330,6 +1330,91 @@ impl ArenaModel {
             .collect()
     }
 
+    /// Check that all stored pcurves are line segments at one constant chart
+    /// latitude. Admission of the spherical wire already checked full-turn
+    /// traversal in that case. Propagate strict equality failures.
+    pub(in crate::topology) fn is_spherical_latitude_wire(
+        &self,
+        wire: WireId,
+    ) -> Result<bool, BuildError> {
+        let wire = self.wire(wire).expect("validated spherical wire");
+        let mut latitude = None;
+        for edge_use_id in &wire.edge_uses {
+            let edge_use = self
+                .edge_use(*edge_use_id)
+                .expect("validated spherical edge use");
+            let Some(line) = self
+                .pcurve(edge_use.pcurve)
+                .expect("validated spherical pcurve")
+                .line_segment()
+            else {
+                return Ok(false);
+            };
+            if !real_values_equal(line.start().y(), line.end().y())? {
+                return Ok(false);
+            }
+            if let Some(expected) = &latitude {
+                if !real_values_equal(line.start().y(), expected)? {
+                    return Ok(false);
+                }
+            } else {
+                latitude = Some(line.start().y().clone());
+            }
+        }
+        Ok(latitude.is_some())
+    }
+
+    /// Recover the closed latitude interval of a trimmed spherical cap or
+    /// band. Admission proves a full turn for each constant-latitude wire.
+    /// A single wire may instead be a closed chart polygon, which has no
+    /// such interval. Propagate failures deciding constancy or direction.
+    pub(crate) fn spherical_latitude_range(
+        &self,
+        face: FaceId,
+    ) -> Result<Option<(Real, Real)>, GeometryError> {
+        let face = self.face(face).expect("validated spherical face");
+        let Some(outer) = face.outer() else {
+            return Ok(None);
+        };
+        let first_line = |wire| {
+            let wire = self.wire(wire).expect("validated spherical wire");
+            let edge_use = self
+                .edge_use(wire.edge_uses[0])
+                .expect("validated spherical use");
+            self.pcurve(edge_use.pcurve)
+                .expect("validated spherical pcurve")
+                .line_segment()
+                .ok_or(GeometryError::UnsupportedPcurveContour)
+        };
+        if let [upper] = face.inner() {
+            return Ok(Some((
+                first_line(outer)?.start().y().clone(),
+                first_line(*upper)?.start().y().clone(),
+            )));
+        }
+        if !self
+            .is_spherical_latitude_wire(outer)
+            .map_err(build_error_geometry)?
+        {
+            return Ok(None);
+        }
+        let line = first_line(outer)?;
+        let increasing = decided_model_order(compare_reals(
+            line.start().x(),
+            line.end().x(),
+            crate::STRICT_PREDICATES,
+        ))? == std::cmp::Ordering::Less;
+        let latitude = line.start().y().clone();
+        let pole = (Real::pi() / Real::from(2))?;
+        Ok(Some(
+            if increasing == (face.orientation == Orientation::Forward) {
+                (latitude, pole)
+            } else {
+                (-pole, latitude)
+            },
+        ))
+    }
+
     /// Cache the first successful contour list for this immutable face.
     /// A failed reconstruction leaves the slot available for retry.
     pub(crate) fn face_contours(&self, face: FaceId) -> Result<&[Contour2], GeometryError> {

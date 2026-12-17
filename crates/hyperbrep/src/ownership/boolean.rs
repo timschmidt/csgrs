@@ -181,7 +181,12 @@ impl<'a> FacePairIntersectionRef<'a> {
 /// carriers whose finite trims miss, or a carrier pair outside the solver's
 /// support. Inspect [`FacePairIntersectionRef::relation`] and
 /// [`FacePairIntersectionRef::trim`] before using it as contact evidence.
-/// Strict predicate and geometry failures propagate as [`BooleanError`].
+///
+/// For isolated carrier points, spherical caps and bands include their
+/// rim latitudes. At a sphere pole or cone tip, any retained longitude
+/// suffices. This point test does not recover isolated contacts omitted
+/// by curve clipping. Strict predicate and geometry failures propagate
+/// as [`BooleanError`].
 pub fn intersect_faces(
     first: FaceRef<'_>,
     second: FaceRef<'_>,

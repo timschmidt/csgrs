@@ -618,3 +618,71 @@ fn plane_bound_separation_keeps_touching_and_undecided_queries_unrejected() {
     ));
     assert!(!plane_separates_finite_face(&plane, &model, face).unwrap());
 }
+
+/// Every witness on the unit-sphere rectangle must be strictly between
+/// the two meridians and the two parallels, whichever edge starts the wire.
+/// Its rim contains the equatorial X point and excludes both poles.
+pub(crate) fn assert_spherical_rectangle(model: &ArenaModel, face: FaceId) {
+    let witnesses = face_interior_parameter_witnesses(model, face).unwrap();
+    assert!(!witnesses.is_empty());
+    for (_, uv) in witnesses {
+        for (value, divisor) in [(&uv.x, 2), (&uv.y, 6)] {
+            assert_eq!(
+                exact_order(value, &Real::zero()).unwrap(),
+                Ordering::Greater
+            );
+            let upper = (Real::pi() / Real::from(divisor)).unwrap();
+            assert_eq!(exact_order(value, &upper).unwrap(), Ordering::Less);
+        }
+    }
+    for (point, retained) in [
+        (p(1, 0, 0), true),
+        (p(0, 0, 1), false),
+        (p(0, 0, -1), false),
+    ] {
+        assert_eq!(
+            point_in_supported_face_trim(model, face, &point).unwrap(),
+            Some(Classification::Decided(retained)),
+        );
+    }
+}
+
+/// Test the chart predicate independently of spatial edge admission.
+/// The lower arc has v = (2t − 1)², so the zero fiber has one interior
+/// tangency at u = 2. The upper fiber overlaps an entire straight edge.
+/// No longitude in this loop represents the canonical seam.
+#[test]
+fn collapsed_fiber_keeps_off_seam_tangency_and_overlap() {
+    let [a, b, c] =
+        [1, 2, 3].map(|u| hypercurve::Point2::from_values(u, if u == 2 { -1 } else { 1 }));
+    let outer = CurvePath2::try_new(vec![
+        Curve2::from(LineSeg2::try_new(c.clone(), a.clone()).unwrap()),
+        Curve2::from(hypercurve::QuadraticBezier2::new(a, b, c)),
+    ])
+    .unwrap();
+    for (v, retained) in [(-1, false), (0, true), (1, true), (2, false)] {
+        assert_eq!(
+            horizontal_fiber_meets_trim(&outer, &Real::from(v)).unwrap(),
+            Classification::Decided(retained)
+        );
+    }
+}
+
+/// The frustum cuts the cone at z = 0 and z = 2. Each of the four
+/// sectors must exclude the common apex at z = 4, including the two
+/// whose angular intervals do not touch the seam.
+#[test]
+fn frustum_sectors_exclude_the_apex() {
+    let (model, _) = crate::construction::cone_frustum(4.into(), 2.into(), 2.into()).unwrap();
+    let mut count = 0;
+    for (id, _) in model.faces() {
+        if face_surface(&model, id).kind() == crate::SurfaceKind::Cone {
+            assert_eq!(
+                point_in_supported_face_trim(&model, id, &p(0, 0, 4)).unwrap(),
+                Some(Classification::Decided(false)),
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 4);
+}
