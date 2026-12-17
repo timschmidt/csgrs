@@ -1,3 +1,6 @@
+/// Check exact arithmetic, symbolic certificates, bounded decisions and numeric views of
+/// real expressions. Approximation checks cover specific values and precisions without
+/// proving identities.
 #[cfg(test)]
 #[allow(clippy::module_inception)]
 mod tests {
@@ -15,6 +18,8 @@ mod tests {
     };
     use num::Signed;
 
+    /// Compare a certified four-term filter sign with exact rational products. Return false
+    /// on a declined sign and panic on an out-of-range fixture or disagreement.
     fn rational_linear_form4_filter_matches_exact_sum(
         coefficients: [Rational; 4],
         point: [Rational; 4],
@@ -50,11 +55,14 @@ mod tests {
         true
     }
 
+    /// Check equality of independently constructed additive identities.
     #[test]
     fn zero() {
         assert_eq!(Real::zero(), Real::zero());
     }
 
+    /// Require the unit constructor and two exact conversion paths to agree and expose
+    /// positive, nonzero facts.
     #[test]
     fn one_constructor_matches_integer_conversion() {
         let one = Real::one();
@@ -64,8 +72,12 @@ mod tests {
         assert_eq!(one.structural_facts().sign, Some(RealSign::Positive));
     }
 
+    /// Compare decided signs with exact sums across 4,096 seeded rational dot products and
+    /// require more than 4,000 certified signs.
     #[test]
     fn rational_linear_form4_filter_never_disagrees_with_exact_sum() {
+        /// Advance the deterministic fixture state and form a fraction with numerator in
+        /// −1000 through 1000 and denominator in 1 through 97.
         fn next_rational(state: &mut u64) -> Rational {
             *state ^= *state << 13;
             *state ^= *state >> 7;
@@ -91,8 +103,11 @@ mod tests {
         assert!(certified > 4000);
     }
 
+    /// Scale the two input vectors independently near the binary64 normal boundary and
+    /// require over 1,500 of 1,536 signs to be certified correctly.
     #[test]
     fn rational_linear_form4_filter_never_disagrees_at_low_normal_scales() {
+        /// Generate a signed multiple of 1/64 with magnitude from 1 through 127/64.
         fn next_rational(state: &mut u64) -> Rational {
             *state ^= *state << 13;
             *state ^= *state >> 7;
@@ -128,8 +143,11 @@ mod tests {
         assert!(certified > 1_500);
     }
 
+    /// Mix signed unit lanes with powers down to 2⁻¹⁰²² and require over 2,000 correct
+    /// decisions across 2,048 queries.
     #[test]
     fn rational_linear_form4_filter_never_disagrees_across_wide_exponent_spans() {
+        /// Choose a deterministic sign for a unit lane before exponent scaling.
         fn next_small_rational(state: &mut u64) -> Rational {
             *state ^= *state << 13;
             *state ^= *state >> 7;
@@ -167,8 +185,11 @@ mod tests {
         assert!(certified > 2_000);
     }
 
+    /// Check positive decisions across 500- and 501-bit spans, refusal at the underflow
+    /// floor and rejection when normalization would erase a nonzero lane.
     #[test]
     fn rational_linear_form4_filter_normalizes_representable_spans_and_bounds_underflow() {
+        /// Embed a finite fixture exactly, failing the test if conversion declines.
         fn rational(value: f64) -> Rational {
             Rational::try_from(value).unwrap()
         }
@@ -257,6 +278,7 @@ mod tests {
         );
     }
 
+    /// Compare an unsigned decimal string with the same integer embedded as a rational.
     #[test]
     fn parse() {
         let counting: Real = "123456789".parse().unwrap();
@@ -264,6 +286,8 @@ mod tests {
         assert_eq!(counting, answer);
     }
 
+    /// Check a decimal integer beyond machine-word range against an independently squared
+    /// integer.
     #[test]
     fn parse_large() {
         let input: Real = "378089444731722233953867379643788100".parse().unwrap();
@@ -272,6 +296,8 @@ mod tests {
         assert_eq!(input, answer);
     }
 
+    /// Verify that a common decimal factor in the numerator and denominator cancels on
+    /// input.
     #[test]
     fn parse_fraction() {
         let input: Real = "98760/123450".parse().unwrap();
@@ -279,6 +305,8 @@ mod tests {
         assert_eq!(input, answer);
     }
 
+    /// Require a negative exponent with leading zeros to produce the same rational as the
+    /// expanded decimal and explicit fraction.
     #[test]
     fn parse_scientific_notation_exactly() {
         let input: Real = "-7.78437e-005".parse().unwrap();
@@ -290,6 +318,8 @@ mod tests {
         );
     }
 
+    /// Check lazy acceptance of very large signed decimal exponents and a positive sign
+    /// even when materializing the rational exhausts its limit.
     #[test]
     fn parse_extreme_scientific_notation_as_a_lazy_exact_real() {
         assert_eq!("1e2000000".parse::<Rational>(), Err(Problem::Exhausted));
@@ -328,6 +358,8 @@ mod tests {
         }
     }
 
+    /// Check radical products and quotients by exact cancellation and require repeated
+    /// inversion of √293 to share the rational factor.
     #[test]
     fn root_divide() {
         let twenty: Real = 20.into();
@@ -354,6 +386,8 @@ mod tests {
         assert!(std::ptr::eq(&*first.rational, &*second.rational));
     }
 
+    /// Distinguish the undefined quotient 0/0 from the exact zero 0/1 before simplifying
+    /// the numerator.
     #[test]
     fn division_checks_the_denominator_before_identity_rewrites() {
         let zero = Real::zero();
@@ -361,6 +395,8 @@ mod tests {
         assert_eq!(&zero / &Real::one(), Ok(Real::zero()));
     }
 
+    /// Check the homogeneous ordinate, weight, inverse and projected coordinate of a
+    /// quadratic at one third against numerical references.
     #[test]
     fn homogeneous_quadratic_interpolation_division_preserves_nonzero_numerator() {
         let third = Real::new(Rational::fraction(1, 3).unwrap());
@@ -387,6 +423,7 @@ mod tests {
         assert_close(coordinate, 0.4890416764108682, 1e-12);
     }
 
+    /// Recover zero by integer subtraction and invert 13/2 to the exact fraction 2/13.
     #[test]
     fn rational() {
         let two: Real = 2.into();
@@ -404,6 +441,7 @@ mod tests {
     }
 
     // Perfect-square roots must remain exact.
+    /// Require the positive square root of four to cancel two exactly.
     #[test]
     fn perfect_square() {
         let four: Real = 4.into();
@@ -412,6 +450,8 @@ mod tests {
         assert_eq!(calc, Real::zero());
     }
 
+    /// Check that e times its reciprocal and the principal square root of that product both
+    /// equal one.
     #[test]
     fn one_over_e() {
         let one: Real = 1.into();
@@ -423,6 +463,7 @@ mod tests {
         assert_eq!(one, again);
     }
 
+    /// Extract the common factor ten from √30 times √10.
     #[test]
     fn unlike_sqrts() {
         let thirty: Real = 30.into();
@@ -434,6 +475,8 @@ mod tests {
         assert_eq!(answer, or);
     }
 
+    /// Certify zero by subtraction and annihilation of π terms and distinguish twice π from
+    /// the rational two.
     #[test]
     fn zero_pi() {
         let pi = Real::pi();
@@ -448,6 +491,8 @@ mod tests {
         assert_ne!(two_pi, Rational::new(2));
     }
 
+    /// Read zero knowledge for rationals, named constants and the gap between π and 22/7
+    /// without a refinement request.
     #[test]
     fn zero_status_uses_structural_facts_without_refinement() {
         assert_eq!(Real::zero().zero_status(), ZeroKnowledge::Zero);
@@ -462,6 +507,8 @@ mod tests {
         assert_eq!(near_pi.zero_status(), ZeroKnowledge::NonZero);
     }
 
+    /// Keep positive π and e gaps in the offset class where supported and check that π −
+    /// 22/7 takes the opaque class.
     #[test]
     fn const_offsets_certify_simple_pi_and_e_gaps() {
         use crate::real::Class::{ConstOffset, Irrational};
@@ -492,12 +539,14 @@ mod tests {
         assert!(matches!(close_rational.class, Irrational));
     }
 
+    /// Expect the real logarithm at zero to report NotANumber.
     #[test]
     fn ln_zero() {
         let zero = Real::zero();
         assert_eq!(zero.ln(), Err(Problem::NotANumber));
     }
 
+    /// Compare the principal root of 40,000 directly with the rational 200.
     #[test]
     fn sqrt_exact() {
         let big: Real = 40_000.into();
@@ -506,6 +555,7 @@ mod tests {
         assert_eq!(answer, small);
     }
 
+    /// Require √18 to equal three times the retained root of two.
     #[test]
     fn sqrt_scaled_squarefree_reuses_symbolic_residual() {
         let answer = Real::from(18_i32).sqrt().unwrap();
@@ -513,6 +563,7 @@ mod tests {
         assert_eq!(answer, expected);
     }
 
+    /// Compare √(1/2) and √2/2 and require definite zero knowledge for their difference.
     #[test]
     fn sqrt_rational_denominator_uses_the_canonical_quadratic_surd() {
         let sqrt_half = Real::new(Rational::fraction(1, 2).unwrap()).sqrt().unwrap();
@@ -524,6 +575,8 @@ mod tests {
         );
     }
 
+    /// Recover positive roots of four quadratic surds and certify their squares. Two other
+    /// inputs must remain opaque.
     #[test]
     fn sqrt_recovers_quadratic_surds_with_perfect_square_norms() {
         let root_two = Real::from(2_i32).sqrt().unwrap();
@@ -565,6 +618,8 @@ mod tests {
         }
     }
 
+    /// Certify the sum and absolute difference of two square roots against single radicals
+    /// for 128 seeded positive rational pairs.
     #[test]
     fn sqrt_sum_and_difference_identity_is_certified_for_rational_pairs() {
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
@@ -614,6 +669,8 @@ mod tests {
         }
     }
 
+    /// Check that multiplying two and three times √3 eliminates the shared radical and
+    /// yields 18.
     #[test]
     fn square_sqrt() {
         let two: Real = 2.into();
@@ -629,6 +686,7 @@ mod tests {
         assert_eq!(answer, eighteen);
     }
 
+    /// Check the binary64 view of π plus one against a rounded reference.
     #[test]
     fn adding_one_works() {
         let pi = Real::pi();
@@ -638,6 +696,7 @@ mod tests {
         assert_eq!(float, 4.141592653589793);
     }
 
+    /// Require exact sine zeros at zero, π and 2π.
     #[test]
     fn sin_easy() {
         let pi = Real::pi();
@@ -649,6 +708,7 @@ mod tests {
         assert_eq!(two_pi.clone().sin(), zero);
     }
 
+    /// Check the alternating unit cosine values over a full turn in steps of π.
     #[test]
     fn cos_easy() {
         let pi = Real::pi();
@@ -662,10 +722,14 @@ mod tests {
         assert_eq!(two_pi.clone().cos(), one);
     }
 
+    /// Build an exact multiple of π for the angle fixtures, panicking on a zero
+    /// denominator.
     fn pi_fraction(n: i64, d: u64) -> Real {
         Real::new(Rational::fraction(n, d).unwrap()) * Real::pi()
     }
 
+    /// Check exact sine values at signed rational multiples of π, including the quadratic
+    /// radicals at π/4 and π/3.
     #[test]
     fn sin_pi_rational_multiples() {
         let zero = Real::zero();
@@ -690,6 +754,8 @@ mod tests {
         assert_eq!(pi_fraction(2, 1).sin(), zero);
     }
 
+    /// Use fifths of π to test supplementary angles, sign reversal and full-period
+    /// reduction.
     #[test]
     fn sin_pi_rational_multiples_fold_to_same_curve() {
         assert_eq!(pi_fraction(1, 5).sin(), pi_fraction(4, 5).sin());
@@ -698,6 +764,8 @@ mod tests {
         assert_eq!(pi_fraction(11, 5).sin(), pi_fraction(1, 5).sin());
     }
 
+    /// Distinguish translated sines at π/5 and π/7 under comparison, subtraction and
+    /// division while allowing exact cancellation of a clone.
     #[test]
     fn distinct_opaque_irrationals_do_not_share_an_algebraic_basis() {
         let left = pi_fraction(1, 5).sin() + Real::one();
@@ -713,6 +781,8 @@ mod tests {
         assert_eq!((&left / &clone).unwrap(), Real::one());
     }
 
+    /// Refine the sign of 1/2 + 3 sin(5π/4)/4 to negative and compare the binary64 view
+    /// with the radical formula.
     #[test]
     fn opposite_sign_sum_does_not_certify_sign_from_inexact_msd() {
         let five_pi_over_four =
@@ -733,6 +803,8 @@ mod tests {
         );
     }
 
+    /// Check exact cosine values through negative angles, quadrant boundaries and familiar
+    /// fractions of π.
     #[test]
     fn cos_pi_rational_multiples_shift_through_sin() {
         let zero = Real::zero();
@@ -760,6 +832,8 @@ mod tests {
         assert_eq!(pi_fraction(2, 1).cos(), one);
     }
 
+    /// Compare direct and π-scaled cosine with shifted sine for sevenths and elevenths of
+    /// π, then check the binary64 view.
     #[test]
     fn non_tabulated_cos_pi_reuses_direct_sin_pi_certificates() {
         for (numerator, denominator) in [
@@ -787,6 +861,8 @@ mod tests {
         }
     }
 
+    /// Check exact rational and radical values of π-scaled trig functions and require
+    /// tangent to reject the half-integer pole.
     #[test]
     fn public_pi_scaled_trig_uses_exact_rational_turns() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
@@ -827,6 +903,8 @@ mod tests {
         );
     }
 
+    /// Check exact cotangents of rational angles and inverse trig images, including
+    /// reflected angles and rejection at integer multiples of π.
     #[test]
     fn cotangent_preserves_exact_turns_poles_and_inverse_trig_images() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
@@ -879,6 +957,9 @@ mod tests {
         );
     }
 
+    /// Check the removable limits of sinc, π-scaled sinc and cosc at explicit and opaque
+    /// zeros through 1,024 fractional bits. Require signal propagation and refusal on
+    /// pre-abort.
     #[test]
     fn small_angle_helpers_remove_zero_singularities() {
         assert_eq!(Real::zero().sinc().unwrap(), Real::one());
@@ -971,6 +1052,8 @@ mod tests {
         assert_eq!(pre_aborted.sinc(), Err(Problem::UnknownZero));
     }
 
+    /// Compare rounded trig views after even and odd multiples of π with the appropriately
+    /// signed residual at 10⁻²⁰.
     #[test]
     fn trig_integer_pi_offsets_reduce_to_residual() {
         use crate::real::Class::ConstOffset;
@@ -996,6 +1079,7 @@ mod tests {
         assert!(closest_f64(odd.cos(), expected_odd_cos));
     }
 
+    /// Compare the binary64 view of tan(√2) with a reference within 10⁻¹².
     #[test]
     fn tan_irrational_argument() {
         let sqrt_two = Real::new(Rational::new(2)).sqrt().unwrap();
@@ -1004,6 +1088,8 @@ mod tests {
         assert!((actual - 6.3341191670421955).abs() < 1e-12, "{actual}");
     }
 
+    /// Distinguish rational extraction from dyadicity on 9/18, a tenth, √2 and an
+    /// exponential of an exact logarithm.
     #[test]
     fn exact_rational_is_owned_and_public() {
         let value = Real::new(Rational::fraction(9, 18).unwrap());
@@ -1025,6 +1111,9 @@ mod tests {
         assert!(exp_ln_8.is_exact_dyadic_rational());
     }
 
+    /// Check sign, magnitude and domain metadata for a negative fraction and named
+    /// constants. Leave the structural comparison of 3e/8 with one open even though acosh
+    /// succeeds.
     #[test]
     fn real_structural_facts_for_rational_and_constants() {
         let negative = Real::new(Rational::fraction(-7, 8).unwrap()).structural_facts();
@@ -1080,6 +1169,8 @@ mod tests {
         assert!(scaled_e.acosh().is_ok());
     }
 
+    /// Inspect identities, storage, primitive ranges and domains for a half and two, then
+    /// check that π√2 retains both positive radical and π evidence.
     #[test]
     fn real_detailed_facts_report_cheap_rational_and_symbolic_structure() {
         let half = Real::new(Rational::fraction(1, 2).unwrap()).detailed_facts();
@@ -1148,6 +1239,8 @@ mod tests {
         assert_eq!(symbolic.base.sign, Some(RealSign::Positive));
     }
 
+    /// Check constant degree and dependency masks for πe, ln(2), a rational power of two
+    /// and the sine of π/5.
     #[test]
     fn symbolic_facts_report_dependency_families_and_degree() {
         let pi_exp = Real::pi() * Real::e();
@@ -1194,6 +1287,8 @@ mod tests {
         assert!(trig_facts.has_trig_factor);
     }
 
+    /// Compare structural domain decisions for zero, a half, −2 and π across reciprocal,
+    /// root, logarithmic and inverse-function queries.
     #[test]
     fn real_domain_accessors_expose_structural_certificates_without_refinement() {
         let zero = Real::zero();
@@ -1225,6 +1320,8 @@ mod tests {
         assert_eq!(pi.acosh_domain(), DomainStatus::Valid);
     }
 
+    /// Distinguish zero and signed units while leaving a half and π in the combined
+    /// other-or-unknown category.
     #[test]
     fn zero_one_or_minus_one_reports_signed_unit_identity() {
         assert_eq!(
@@ -1249,6 +1346,8 @@ mod tests {
         );
     }
 
+    /// Check nonzero and positive facts for a scaled πe product and exact doubling of
+    /// products involving π, roots and logarithms.
     #[test]
     fn pi_exp_products_remain_symbolically_combinable() {
         let left = Real::pi() * Real::new(Rational::fraction(7, 8).unwrap());
@@ -1280,6 +1379,8 @@ mod tests {
         );
     }
 
+    /// Cancel powers and inverses of π and e, then check that adjoining √2 preserves an
+    /// exact product class and reversible factors.
     #[test]
     fn symbolic_constant_multiplication_and_division_reduce() {
         use crate::real::Class::ConstProductSqrt;
@@ -1330,6 +1431,8 @@ mod tests {
         );
     }
 
+    /// Compare owned and borrowed products with the empty identity, a sequential 513-term
+    /// Wallis product and a mixed symbolic fold. Include a zero factor.
     #[test]
     fn iterator_products_balance_exact_prefixes_and_preserve_mixed_order() {
         let empty: Vec<Real> = Vec::new();
@@ -1377,6 +1480,8 @@ mod tests {
         );
     }
 
+    /// Require ln(2e) to retain affine logarithmic structure and agree numerically with
+    /// ln(2) + 1.
     #[test]
     fn ln_scaled_exp_reduces_to_log_scale_plus_exponent() {
         use crate::real::Class::LnAffine;
@@ -1388,6 +1493,8 @@ mod tests {
         assert!(closest_f64(actual, expected.into()));
     }
 
+    /// Confirm positivity of π minus 2⁻⁶⁴ and π minus three at their respective coarse
+    /// precision floors.
     #[test]
     fn real_refine_sign_until_handles_refined_and_unresolved_cases() {
         let tiny = Real::new(
@@ -1401,6 +1508,8 @@ mod tests {
         assert_eq!(certified.refine_sign_until(0), Some(RealSign::Positive));
     }
 
+    /// Keep the root of 2⁵⁰⁰¹ + 3 opaque and positive beyond the square extraction limit
+    /// and recover the original integer by squaring.
     #[test]
     fn oversized_rational_sqrt_retains_exact_computable_without_recursive_reconstruction() {
         let radicand = Rational::from_bigint(
@@ -1418,6 +1527,8 @@ mod tests {
         assert_eq!(root.fold_ref().square().exact_rational(), Some(radicand));
     }
 
+    /// Require a point enclosure for 7/3 and ordered rational bounds inside known integer
+    /// brackets for π and −3π.
     #[test]
     fn certified_rational_interval_is_exact_for_rationals_and_bounds_symbolic_values() {
         let exact = Rational::fraction(7, 3).unwrap();
@@ -1438,6 +1549,8 @@ mod tests {
         assert!(upper < Rational::new(-9));
     }
 
+    /// Distinguish a cold miss from reuse at coarser precision and reverse the cached
+    /// endpoints under a negative scale.
     #[test]
     fn cached_rational_interval_reuses_certificates_without_refinement() {
         let rational = Rational::fraction(-7, 3).unwrap();
@@ -1468,6 +1581,8 @@ mod tests {
         );
     }
 
+    /// Suppress a warm interval while cancellation is set and recover the same endpoints
+    /// when the signal clears.
     #[test]
     fn cached_rational_interval_rejects_an_aborted_warm_value() {
         use std::sync::{
@@ -1484,6 +1599,8 @@ mod tests {
         assert_eq!(value.cached_rational_interval(-32), Some(expected));
     }
 
+    /// Enclose rational intervals for signed fractions and scaled constants on five dyadic
+    /// grids, including directed quarter-grid bounds for ±1/3.
     #[test]
     fn certified_dyadic_interval_encloses_rational_points_and_scaled_computables() {
         let third = Rational::fraction(1, 3).unwrap();
@@ -1525,6 +1642,8 @@ mod tests {
         );
     }
 
+    /// Distinguish structural signs from a refinement proof of π − 103993/33102 and a fresh
+    /// unresolved query at precision zero.
     #[test]
     fn certified_sign_until_reports_proof_source_without_lossy_approximation() {
         let exact = Real::from(-7);
@@ -1563,6 +1682,8 @@ mod tests {
         assert_eq!(unresolved.refine_sign_until(0), None);
     }
 
+    /// Require a positive rational lower bound, sign and order for −2 atan(√2 − 2) − π/8
+    /// despite the missing structural sign.
     #[test]
     fn certified_sign_refines_mixed_pi_atan_terms() {
         let negative_argument = Real::from(2).sqrt().unwrap() - Real::from(2);
@@ -1582,6 +1703,8 @@ mod tests {
         );
     }
 
+    /// Compare immediate signs before and after bounded refinement of a small π gap,
+    /// including negation of the resulting evidence.
     #[test]
     fn immediate_sign_never_walks_or_refines_an_opaque_expression() {
         assert_eq!(Real::from(-7).immediate_sign(), Some(RealSign::Negative));
@@ -1598,6 +1721,8 @@ mod tests {
         assert_eq!((-value).immediate_sign(), Some(RealSign::Negative));
     }
 
+    /// Certify a positive angular gap between the reflected root of a rotated hypocycloid
+    /// flank and the next root at a sixteenth turn.
     #[test]
     fn cycloidal_root_angles_compare_in_geometric_order() {
         let generating_radius = Real::new(Rational::fraction(3, 4).unwrap());
@@ -1639,6 +1764,8 @@ mod tests {
         );
     }
 
+    /// Check both the certificate and Boolean view for structural equality of twos and
+    /// rational inequality of two and three.
     #[test]
     fn certified_eq_until_reports_structural_and_exact_rational_results() {
         let two = Real::from(2);
@@ -1665,6 +1792,7 @@ mod tests {
         );
     }
 
+    /// Certify that ln(1024) and ten times ln(2) denote the same value.
     #[test]
     fn certified_eq_until_proves_semantic_equality_through_difference() {
         let left = Real::new(Rational::new(1024)).ln().unwrap();
@@ -1673,6 +1801,8 @@ mod tests {
         assert_eq!(left.certified_eq_until(&right, -64).as_bool(), Some(true));
     }
 
+    /// Separate π structurally from the rational 103993/33102 even at precision zero, where
+    /// ordering can still be unknown.
     #[test]
     fn certified_eq_until_structurally_separates_nearby_rational_and_irrational_values() {
         let near_pi = Real::new(Rational::fraction(103_993, 33_102).unwrap());
@@ -1687,6 +1817,8 @@ mod tests {
         }
     }
 
+    /// Check structural equality, exact rational ordering and the transition from unknown
+    /// to a refined comparison near π.
     #[test]
     fn certified_cmp_until_reports_structural_exact_and_refined_ordering() {
         use core::cmp::Ordering;
@@ -1721,6 +1853,7 @@ mod tests {
         );
     }
 
+    /// Use sign and magnitude facts to order −π, π and 2⁴⁰π at precision zero.
     #[test]
     fn certified_cmp_until_uses_operand_sign_and_magnitude_facts() {
         let pi = Real::pi();
@@ -1743,6 +1876,8 @@ mod tests {
         );
     }
 
+    /// Keep the leading-bit position of √(225/8) conservative and still certify that the
+    /// radius exceeds four.
     #[test]
     fn scaled_irrational_magnitude_does_not_claim_an_exact_product_binade() {
         let radius = Real::new(Rational::fraction(225, 8).unwrap())
@@ -1760,6 +1895,8 @@ mod tests {
         );
     }
 
+    /// Certify a positive quadratic discriminant for weight √2 and require its principal
+    /// square root to be exactly two.
     #[test]
     fn quadratic_surd_weight_discriminant_retains_its_positive_sign() {
         let weight = Real::from(2_i8).sqrt().unwrap();
@@ -1777,6 +1914,7 @@ mod tests {
         assert_eq!(discriminant.sqrt().unwrap(), Real::from(2_i8));
     }
 
+    /// Check partial ordering on integers and on π versus a nearby rational.
     #[test]
     fn partial_ord_uses_certified_real_comparison() {
         use core::cmp::Ordering;
@@ -1790,6 +1928,8 @@ mod tests {
         assert_eq!(Real::pi().partial_cmp(&near_pi), Some(Ordering::Greater));
     }
 
+    /// Require the general power operation to return exactly 32 for four raised to five
+    /// halves.
     #[test]
     fn powi() {
         let base: Real = 4.into();
@@ -1799,6 +1939,8 @@ mod tests {
         assert_eq!(answer, correct);
     }
 
+    /// Compare signed machine and arbitrary-precision exponents on rational and symbolic
+    /// bases, including undefined powers of zero and the minimum signed exponent.
     #[test]
     fn powi_i64_matches_arbitrary_precision_exponents() {
         let values = [
@@ -1821,6 +1963,8 @@ mod tests {
         assert_eq!(Real::from(-1).powi_i64(i64::MIN), Ok(Real::one()));
     }
 
+    /// Require both integer exponent paths for 10²⁰⁰⁰⁰ to retain computable payloads and a
+    /// structural equality certificate.
     #[test]
     fn large_rational_powers_use_the_exact_lazy_fallback() {
         let exponent = 20_000_i64;
@@ -1838,6 +1982,8 @@ mod tests {
         );
     }
 
+    /// Check three lazy power routes near ±1 against 512-bit MPFR within one scaled unit at
+    /// 128 and 256 bits after eager rational exhaustion.
     #[test]
     fn large_signed_rational_powers_match_mpfr() {
         use rug::{Float, Rational as MpfrRational, float::Round, ops::Pow};
@@ -1885,6 +2031,8 @@ mod tests {
         }
     }
 
+    /// Compare a negative power of a small π gap with its inverse numerically and reject
+    /// the same exponent on exact zero.
     #[test]
     fn powi_negative_unknown_sign_matches_inverse() {
         let near_pi = Real::pi() - Real::new(Rational::fraction(103_993, 33_102).unwrap());
@@ -1900,6 +2048,7 @@ mod tests {
         assert!(zero.powi(num::BigInt::from(-1)).is_err());
     }
 
+    /// Require π to the power −1 to equal its symbolic inverse and cancel π exactly.
     #[test]
     fn powi_negative_one_reuses_symbolic_inverse() {
         let pow = Real::pi().powi(num::BigInt::from(-1)).unwrap();
@@ -1909,6 +2058,8 @@ mod tests {
         assert_eq!(pow * Real::pi(), Real::new(Rational::one()));
     }
 
+    /// Inspect the factorization of √3045512 into a rational multiplier of 1234 and a
+    /// retained √2.
     #[test]
     fn sqrt_3045512() {
         use crate::real::Class::Sqrt;
@@ -1921,6 +2072,8 @@ mod tests {
         assert_eq!(sqrt.class, Sqrt(two));
     }
 
+    /// Check perfect and signed roots, reject invalid degrees and negative even radicands,
+    /// and certify reconstruction of fractional powers through degree nine.
     #[test]
     fn nth_roots_and_rational_powers_preserve_exact_cases() {
         assert_eq!(Real::from(27_i32).cbrt().unwrap(), Real::from(3_i32));
@@ -2001,6 +2154,9 @@ mod tests {
         );
     }
 
+    /// Require the converted binary64 value to lie strictly between the reference’s
+    /// adjacent bit patterns. Fixtures use finite nonzero references with ordered neighbors
+    /// and reverse the comparison for negative values.
     fn closest_f64(r: Real, f: f64) -> bool {
         let left = f64::from_bits(f.to_bits() - 1);
         let right = f64::from_bits(f.to_bits() + 1);
@@ -2012,6 +2168,7 @@ mod tests {
         }
     }
 
+    /// Compare rounded views of π raised to π and of that result raised to π again.
     #[test]
     fn pow_pi() {
         let pi = Real::pi();
@@ -2021,6 +2178,8 @@ mod tests {
         assert!(closest_f64(sqsq, 80662.6659385546));
     }
 
+    /// Check that raising −1.3 to the fifth power retains the negative sign and expected
+    /// binary64 result.
     #[test]
     fn pow_fract() {
         let frac: Real = "-1.3".parse().unwrap();
@@ -2029,6 +2188,7 @@ mod tests {
         assert!(closest_f64(answer, -3.71293));
     }
 
+    /// Compare the rounded square of sin(10) with a tabulated reference.
     #[test]
     fn pow_of_sine() {
         let sin_10 = Real::new(Rational::new(10)).sin();
@@ -2040,6 +2200,8 @@ mod tests {
         ));
     }
 
+    /// Check the sign flag and folded sine argument on signed fractions spanning more than
+    /// one multiple of π.
     #[test]
     fn curves() {
         let eighty = Rational::fraction(80, 100).unwrap();
@@ -2057,6 +2219,8 @@ mod tests {
         assert_eq!(curve(minus_otf), (false, tf));
     }
 
+    /// Compare lower- and upper-case scientific formatting of π at explicit precisions
+    /// through 32 decimal places and at the default precision.
     #[test]
     fn exp_pi() {
         let pi = Real::pi();
@@ -2068,6 +2232,7 @@ mod tests {
         assert_eq!(format!("{pi:e}"), "3.1415926535897932384626433832795e0");
     }
 
+    /// Require ln(1/25) divided by ln(1/5) to return the rational two.
     #[test]
     fn ln_division() {
         let fifth = Rational::fraction(2, 10).unwrap();
@@ -2078,6 +2243,8 @@ mod tests {
         assert_eq!(answer.unwrap(), Rational::new(2));
     }
 
+    /// Require exact logarithms of scaled square and cube roots and recover signed rational
+    /// powers by exponentiating scaled logarithms over selected positive bases.
     #[test]
     fn retained_roots_and_rational_powers_have_exact_log_exp_round_trips() {
         let half = Rational::fraction(1, 2).unwrap();
@@ -2177,12 +2344,14 @@ mod tests {
         }
     }
 
+    /// Compare the rounded natural logarithm of 1,000,001 with a binary64 reference.
     #[test]
     fn ln_large_positive_does_not_panic() {
         let ln = Real::from(1_000_001_i32).ln().unwrap();
         assert!(closest_f64(ln, 13.815511557963774));
     }
 
+    /// Check ln(100 + √2) to absolute error below 10⁻⁶.
     #[test]
     fn ln_large_computable_positive_does_not_panic() {
         let value = Real::from(100_i32) + Real::from(2_i32).sqrt().unwrap();
@@ -2191,6 +2360,7 @@ mod tests {
         assert!((actual - 4.619213444287964).abs() < 1e-6);
     }
 
+    /// Recover exact decimal exponents for one, ten and powers from 10¹⁶ through 10¹⁸.
     #[test]
     fn integer_logs() {
         for (n, log) in [
@@ -2206,6 +2376,8 @@ mod tests {
         }
     }
 
+    /// Check exact positive and negative integer powers and half powers through the
+    /// specialized base-two and base-ten operations.
     #[test]
     fn base_two_and_ten_exponentials_preserve_exact_rational_powers() {
         assert_eq!(Real::from(10_i32).exp2().unwrap(), Real::from(1024_i32));
@@ -2223,6 +2395,8 @@ mod tests {
         assert_eq!(half.exp10().unwrap(), Real::from(10_i32).sqrt().unwrap());
     }
 
+    /// Recover 288 positive rational inputs by applying the matching exponential after each
+    /// base-two and base-ten logarithm.
     #[test]
     fn base_two_and_ten_logarithm_round_trips_are_exact() {
         for denominator in 1_u64..=12 {
@@ -2234,6 +2408,8 @@ mod tests {
         }
     }
 
+    /// Recover signed rational exponents including ±6411/4096 from original and cloned
+    /// powers and reject an identity with mismatched bases.
     #[test]
     fn rational_base_power_logarithm_round_trips_are_exact() {
         for denominator in 1_u64..=16 {
@@ -2267,6 +2443,8 @@ mod tests {
         assert_ne!(power.log2().unwrap(), one_seventh);
     }
 
+    /// Use retained logarithms as exponents to reconstruct integers and signed fractional
+    /// powers with matching bases.
     #[test]
     fn generic_power_uses_exact_retained_base_logarithm_certificates() {
         let log2_three = Real::from(3_i32).log2().unwrap();
@@ -2301,6 +2479,7 @@ mod tests {
         }
     }
 
+    /// Compare the specialized exponentials of √2 with binary64 power references.
     #[test]
     fn base_two_and_ten_exponentials_match_binary64_for_irrational_exponents() {
         let exponent = Real::from(2_i32).sqrt().unwrap();
@@ -2312,6 +2491,8 @@ mod tests {
         assert_close(exponent.exp10().unwrap(), 10_f64.powf(2_f64.sqrt()), 1e-12);
     }
 
+    /// Recover exact principal angles from a half, a unit slope and the sine and tangent of
+    /// π/5.
     #[test]
     fn inverse_trig_exact_values() {
         assert_eq!(
@@ -2334,6 +2515,8 @@ mod tests {
         assert_eq!(tangent.atan().unwrap(), pi_fraction(1, 5));
     }
 
+    /// Fold signed multiples of π/7 outside the principal intervals before checking inverse
+    /// sine, cosine and tangent.
     #[test]
     fn inverse_trig_exact_principal_branches() {
         assert_eq!(pi_fraction(6, 7).sin().asin().unwrap(), pi_fraction(1, 7));
@@ -2349,6 +2532,7 @@ mod tests {
         );
     }
 
+    /// Check rounded inverse sine and cosine of 3/10 and inverse tangent of two.
     #[test]
     fn inverse_trig_general_values() {
         assert!(closest_f64(
@@ -2369,6 +2553,8 @@ mod tests {
         ));
     }
 
+    /// Recover exact trig images of inverse functions on rational and radical inputs,
+    /// including opposite orientations of a π/2 shift.
     #[test]
     fn inverse_trig_compositions_retain_exact_structural_images() {
         let three_fifths = Real::new(Rational::fraction(3, 5).unwrap());
@@ -2448,6 +2634,8 @@ mod tests {
         assert_eq!(sixth_turn.sin(), half);
     }
 
+    /// Require binary64 views of cycloidal coordinates and 32 tip-arc samples built from
+    /// scaled acos and atan2 phases, guarding against recursive quadrant selection.
     #[test]
     fn scaled_acos_trig_composition_remains_bounded() {
         let phase = Real::new(Rational::fraction(-14, 31).unwrap())
@@ -2514,6 +2702,8 @@ mod tests {
         }
     }
 
+    /// Check asin and acos at both endpoints and reject ±11/10 and √2 outside the closed
+    /// unit interval.
     #[test]
     fn inverse_trig_domain_boundaries() {
         assert_eq!(
@@ -2537,6 +2727,8 @@ mod tests {
         }
     }
 
+    /// Combine exact inverse hyperbolic zeros with rounded references for small, radical
+    /// and other nonzero inputs.
     #[test]
     fn inverse_hyperbolic_values() {
         assert_eq!(Real::zero().asinh().unwrap(), Real::zero());
@@ -2575,6 +2767,8 @@ mod tests {
         ));
     }
 
+    /// Separate atanh endpoint infinities from out-of-domain errors, reject acosh below one
+    /// and check signed identities involving ln(3) and asinh(1).
     #[test]
     fn inverse_hyperbolic_domain_boundaries() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
@@ -2632,6 +2826,8 @@ mod tests {
         assert_eq!(sqrt_endpoint.atanh(), Err(Problem::Infinity));
     }
 
+    /// Require asinh of one million to succeed and match the positive reference within
+    /// 10⁻¹².
     #[test]
     fn asinh_large_positive_does_not_panic() {
         let y = Real::from(1_000_000_i32).asinh();
@@ -2640,6 +2836,8 @@ mod tests {
         assert!((actual - 14.508657738524219).abs() < 1e-12);
     }
 
+    /// Check asinh against signed million-scale references for an integer input and a
+    /// converted binary64 input.
     #[test]
     fn asinh_large_negative_and_float_do_not_panic() {
         let negative = Real::from(-1_000_000_i32).asinh().unwrap();
@@ -2651,16 +2849,20 @@ mod tests {
         assert!((actual - 14.508657738524219).abs() < 1e-12);
     }
 
+    /// Require hyperbolic sine to preserve exact zero.
     #[test]
     fn sinh_of_zero_is_exact_zero() {
         assert_eq!(Real::zero().sinh().unwrap(), Real::zero());
     }
 
+    /// Require hyperbolic cosine at zero to give exactly one.
     #[test]
     fn cosh_of_zero_is_exact_one() {
         assert_eq!(Real::zero().cosh().unwrap(), Real::one());
     }
 
+    /// Compare sinh at one and two with binary64 references using separate absolute
+    /// tolerances.
     #[test]
     fn sinh_rational_matches_f64() {
         let one = Real::one();
@@ -2671,6 +2873,8 @@ mod tests {
         assert!((two - 2.0_f64.sinh()).abs() < 1e-13);
     }
 
+    /// Compare cosh at one and two with binary64 references using separate absolute
+    /// tolerances.
     #[test]
     fn cosh_rational_matches_f64() {
         let one = Real::one();
@@ -2681,6 +2885,7 @@ mod tests {
         assert!((two - 2.0_f64.cosh()).abs() < 1e-13);
     }
 
+    /// Check odd symmetry of sinh numerically at ±3/4.
     #[test]
     fn sinh_is_odd_symmetry() {
         let x = Real::new(Rational::fraction(3, 4).unwrap());
@@ -2691,6 +2896,7 @@ mod tests {
         assert!((lhs_f64 + rhs_f64).abs() < 1e-14);
     }
 
+    /// Check even symmetry of cosh numerically at ±3/4.
     #[test]
     fn cosh_is_even_symmetry() {
         let x = Real::new(Rational::fraction(3, 4).unwrap());
@@ -2699,6 +2905,7 @@ mod tests {
         assert!((lhs - rhs).abs() < 1e-14);
     }
 
+    /// Require sinh at ln(2) and twice ln(3) to reduce to 3/4 and 40/9.
     #[test]
     fn sinh_of_integer_ln_is_exact_rational() {
         // sinh(ln(2)) = (2 - 1/2)/2 = 3/4
@@ -2712,6 +2919,7 @@ mod tests {
         assert_eq!(value, Real::new(Rational::fraction(40, 9).unwrap()));
     }
 
+    /// Require cosh at ln(2) and twice ln(3) to reduce to 5/4 and 41/9.
     #[test]
     fn cosh_of_integer_ln_is_exact_rational() {
         // cosh(ln(2)) = (2 + 1/2)/2 = 5/4
@@ -2725,6 +2933,8 @@ mod tests {
         assert_eq!(value, Real::new(Rational::fraction(41, 9).unwrap()));
     }
 
+    /// Check the rounded difference of squared hyperbolic cosine and sine at 7/5 against
+    /// one.
     #[test]
     fn cosh_squared_minus_sinh_squared_is_one() {
         let x = Real::new(Rational::fraction(7, 5).unwrap());
@@ -2735,6 +2945,7 @@ mod tests {
         assert!((actual - 1.0).abs() < 1e-12);
     }
 
+    /// Compare sinh of the irrational argument √2 with a binary64 reference.
     #[test]
     fn sinh_of_irrational_argument_matches_f64() {
         // sinh(sqrt(2)) — generic identity path with irrational argument.
@@ -2744,6 +2955,7 @@ mod tests {
         assert!((value - expected).abs() < 1e-12);
     }
 
+    /// Compare cosh of the irrational argument √2 with a binary64 reference.
     #[test]
     fn cosh_of_irrational_argument_matches_f64() {
         let sqrt_two = Real::from(2_i32).sqrt().unwrap();
@@ -2752,11 +2964,14 @@ mod tests {
         assert!((value - expected).abs() < 1e-12);
     }
 
+    /// Require hyperbolic tangent to preserve exact zero.
     #[test]
     fn tanh_of_zero_is_exact_zero() {
         assert_eq!(Real::zero().tanh().unwrap(), Real::zero());
     }
 
+    /// Compare tanh at one and two with binary64 references using separate absolute
+    /// tolerances.
     #[test]
     fn tanh_rational_matches_f64() {
         let value: f64 = Real::one().tanh().unwrap().into();
@@ -2766,6 +2981,8 @@ mod tests {
         assert!((value - 2.0_f64.tanh()).abs() < 1e-13);
     }
 
+    /// Check all three hyperbolic functions at ±10⁻¹² and ±20 with an error allowance
+    /// scaled by the reference magnitude above one.
     #[test]
     fn forward_hyperbolics_stay_stable_for_tiny_and_large_rationals() {
         for value in [
@@ -2788,6 +3005,7 @@ mod tests {
         }
     }
 
+    /// Check odd symmetry of tanh numerically at ±3/4.
     #[test]
     fn tanh_is_odd_symmetry() {
         let x = Real::new(Rational::fraction(3, 4).unwrap());
@@ -2796,6 +3014,7 @@ mod tests {
         assert!((lhs + rhs).abs() < 1e-14);
     }
 
+    /// Require tanh at ln(2) and twice ln(3) to reduce to 3/5 and 40/41.
     #[test]
     fn tanh_of_integer_ln_is_exact_rational() {
         // tanh(ln(2)) = (4 - 1)/(4 + 1) = 3/5
@@ -2809,6 +3028,7 @@ mod tests {
         assert_eq!(value, Real::new(Rational::fraction(40, 41).unwrap()));
     }
 
+    /// Compare rounded tanh at 7/5 with the quotient of sinh and cosh.
     #[test]
     fn tanh_matches_sinh_over_cosh() {
         let x = Real::new(Rational::fraction(7, 5).unwrap());
@@ -2819,6 +3039,7 @@ mod tests {
         assert!((direct - via_identity).abs() < 1e-13);
     }
 
+    /// Compare tanh of √2 with the corresponding binary64 evaluation.
     #[test]
     fn tanh_of_irrational_argument_matches_f64() {
         let sqrt_two = Real::from(2_i32).sqrt().unwrap();
@@ -2827,6 +3048,7 @@ mod tests {
         assert!((value - expected).abs() < 1e-12);
     }
 
+    /// Recover each exact integer exponent from powers of two through 2²⁰.
     #[test]
     fn log2_of_powers_of_two_is_exact_integer() {
         for k in 0_i64..=20 {
@@ -2836,17 +3058,20 @@ mod tests {
         }
     }
 
+    /// Require the base-two logarithm of the multiplicative identity to vanish exactly.
     #[test]
     fn log2_of_one_is_zero() {
         assert_eq!(Real::one().log2().unwrap(), Real::zero());
     }
 
+    /// Require log₂(1/2) to give exactly −1.
     #[test]
     fn log2_of_one_half_is_negative_one() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
         assert_eq!(half.log2().unwrap(), Rational::new(-1));
     }
 
+    /// Recover negative exponents from the first twelve reciprocal powers of two.
     #[test]
     fn log2_of_inverse_power_of_two_is_negative_integer() {
         for k in 1_i64..=12 {
@@ -2856,6 +3081,7 @@ mod tests {
         }
     }
 
+    /// Compare base-two logarithms of seven odd integers with binary64 references.
     #[test]
     fn log2_of_rational_matches_f64() {
         for &n in &[3_i64, 5, 7, 9, 11, 13, 17] {
@@ -2868,6 +3094,8 @@ mod tests {
         }
     }
 
+    /// Check base-two logarithms on three positive fractions with dyadic and mixed
+    /// denominators.
     #[test]
     fn log2_of_fractional_non_power_rational_matches_f64() {
         for (numerator, denominator) in [(3_i64, 8_u64), (5, 12), (17, 1024)] {
@@ -2882,17 +3110,21 @@ mod tests {
         }
     }
 
+    /// Require a negative integer argument to produce NotANumber for the real base-two
+    /// logarithm.
     #[test]
     fn log2_of_negative_errors() {
         let negative = Real::new(Rational::new(-3));
         assert_eq!(negative.log2(), Err(Problem::NotANumber));
     }
 
+    /// Require the base-two logarithm to reject zero with NotANumber.
     #[test]
     fn log2_of_zero_errors() {
         assert_eq!(Real::zero().log2(), Err(Problem::NotANumber));
     }
 
+    /// Bound the rounded difference between log₂(7) and its natural-logarithm quotient.
     #[test]
     fn log2_matches_ln_div_ln2() {
         let x = Real::new(Rational::new(7));
@@ -2902,6 +3134,7 @@ mod tests {
         assert!(difference.abs() < 1e-14);
     }
 
+    /// Check that the rounded base-two logarithm of √2 is within 10⁻¹² of a half.
     #[test]
     fn log2_of_sqrt_two_is_half() {
         let sqrt_two = Real::from(2_i32).sqrt().unwrap();
@@ -2909,6 +3142,7 @@ mod tests {
         assert!((value - 0.5).abs() < 1e-12);
     }
 
+    /// Compare the logarithm of 2 + √3 in base two with a binary64 calculation.
     #[test]
     fn log2_of_irrational_argument_matches_f64() {
         let value = Real::from(2_i32) + Real::from(3_i32).sqrt().unwrap();
@@ -2917,6 +3151,7 @@ mod tests {
         assert!((actual - expected).abs() < 1e-12);
     }
 
+    /// Check exact agreement of ln(5)/ln(2) with log₂(5).
     #[test]
     fn log2_ln_quotient_folds_to_log2_class() {
         let numerator = Real::new(Rational::new(5)).ln().unwrap();
@@ -2926,6 +3161,7 @@ mod tests {
         assert_eq!(quotient, expected);
     }
 
+    /// Cancel matched logarithmic powers in ln(9)/ln(4) and recover −5 for ln(32)/ln(1/2).
     #[test]
     fn log2_ln_quotient_preserves_exact_scaled_logs() {
         let numerator = Real::new(Rational::new(9)).ln().unwrap();
@@ -2939,6 +3175,8 @@ mod tests {
         assert_eq!((numerator / denominator).unwrap(), Rational::new(-5));
     }
 
+    /// Warm the binary64 view of ln(5) before division and check that the resulting view
+    /// represents log₂(5).
     #[test]
     fn log2_ln_quotient_ignores_warmed_numerator_cache() {
         let numerator = Real::new(Rational::new(5)).ln().unwrap();
@@ -3023,6 +3261,8 @@ mod tests {
         }
     }
 
+    /// Convert the result to binary64 and require that absolute error is at most the
+    /// tolerance times the larger of one and the reference magnitude.
     fn assert_close(value: Real, expected: f64, tolerance: f64) {
         let actual: f64 = value.into();
         let scale = expected.abs().max(1.0);
@@ -3039,6 +3279,9 @@ mod tests {
         Real::new(Rational::from_bigint_fraction(n, d).unwrap())
     }
 
+    /// Check exact identities and small residuals for shifted logarithms and roots,
+    /// exponential differences, logistic functions and log-domain sums. Require errors at
+    /// excluded boundaries.
     #[test]
     fn stable_substrate_functions() {
         assert!(Real::zero().ln_1p().unwrap().definitely_zero());
@@ -3143,6 +3386,8 @@ mod tests {
         assert_eq!(Real::from(2_i32).sqrt1m1(), Err(Problem::SqrtNegative));
     }
 
+    /// Check exact central probabilities, inverse values and zero-width mass for the
+    /// standard normal and a shifted, scaled distribution.
     #[test]
     fn normal_exact_cases() {
         assert!(Real::zero().erf().definitely_zero());
@@ -3195,6 +3440,9 @@ mod tests {
         );
     }
 
+    /// Compare error functions, normal tails, quantiles, moments, derivatives and related
+    /// distributions with references. Check selected Hermite, moment, gamma and beta values
+    /// exactly and truncated moments by formatting.
     #[test]
     fn normal_known_values() {
         assert_close(Real::one().erf(), 0.8427007929497149, 1e-15);
@@ -3508,8 +3756,11 @@ mod tests {
         );
     }
 
+    /// Compare gamma on integers and signed half-integers and beta on a positive integer
+    /// grid with sequential products of factors up to 10,000.
     #[test]
     fn balanced_gamma_and_beta_products_match_sequential_closed_forms() {
+        /// Multiply successive unsigned factors directly, returning one for zero and one.
         fn sequential_factorial(n: u64) -> num::BigUint {
             let mut result = num::BigUint::from(1_u8);
             for factor in 2..=n {
@@ -3518,6 +3769,8 @@ mod tests {
             result
         }
 
+        /// Apply the requested sign to a factorial quotient and panic if a fixture supplies
+        /// a zero denominator.
         fn exact_ratio(numerator: num::BigUint, denominator: num::BigUint, negative: bool) -> Real {
             Real::new(
                 Rational::from_bigint_fraction(
@@ -3535,6 +3788,8 @@ mod tests {
             )
         }
 
+        /// Evaluate Γ(t/2) by factorial formulas for positive even and signed odd integers
+        /// t, including √π and alternating signs for negative half-integers.
         fn reference_gamma(twice: i64) -> Real {
             if twice > 0 && twice % 2 == 0 {
                 return exact_ratio(
@@ -3597,6 +3852,8 @@ mod tests {
         }
     }
 
+    /// Check normal quantile round trips, reflection symmetry and complementary tails
+    /// numerically at three signed inputs.
     #[test]
     fn normal_round_trips_and_symmetry() {
         for x in [
@@ -3616,6 +3873,9 @@ mod tests {
         }
     }
 
+    /// Check NotANumber for invalid probability and scale domains and unsupported
+    /// special-function arguments. Distinguish Exhausted on selected large inputs and
+    /// extreme tail probabilities.
     #[test]
     fn normal_domain_errors() {
         assert_eq!(Real::zero().qnorm().unwrap_err(), Problem::NotANumber);
@@ -3837,14 +4097,18 @@ mod tests {
         }
     }
 
+    /// Supply the exact perturbation 10⁻¹² for small-angle and near-boundary cases.
     fn adversarial_tiny() -> Real {
         Real::new(Rational::fraction(1, 1_000_000_000_000).unwrap())
     }
 
+    /// Approach the unit endpoint from below by the exact rational gap 10⁻⁶.
     fn adversarial_near_one() -> Real {
         Real::new(Rational::fraction(999_999, 1_000_000).unwrap())
     }
 
+    /// Compare rounded trig values at several scales, after shifting by 2¹²⁸π and just
+    /// below π/2, where only sine and cosine are checked.
     #[test]
     fn adversarial_trig_tiny_huge_and_near_pole_cases() {
         use num::bigint::{BigInt, BigUint};
@@ -3887,6 +4151,8 @@ mod tests {
         assert_close(near_half_pi.cos(), near_half_pi_f64.cos(), 1e-10);
     }
 
+    /// Check inverse trig views near zero and both unit endpoints, atan at one million and
+    /// rejection just above one for asin and acos.
     #[test]
     fn adversarial_inverse_trig_endpoint_and_symmetry_cases() {
         let tiny = adversarial_tiny();
@@ -3920,6 +4186,8 @@ mod tests {
         assert_eq!(just_outside.acos(), Err(Problem::NotANumber));
     }
 
+    /// Compare inverse hyperbolic views near zero, near the unit boundary and at large
+    /// magnitude. Separate invalid arguments from the atanh pole.
     #[test]
     fn adversarial_inverse_hyperbolic_endpoint_cases() {
         let tiny = adversarial_tiny();
@@ -3954,6 +4222,7 @@ mod tests {
         assert_eq!(one_plus_tiny.atanh(), Err(Problem::NotANumber));
     }
 
+    /// Compare a four-lane rational dot product with an explicit sum of signed products.
     #[test]
     fn dot_products_match_generic_real_arithmetic() {
         let left = [
@@ -3982,6 +4251,8 @@ mod tests {
         );
     }
 
+    /// Check that borrowing keeps the original unreduced 6/4 allocation while owned
+    /// extraction yields a separate reduced 3/2.
     #[test]
     fn borrowed_exact_rational_preserves_lazy_storage_until_numeric_observation() {
         let lazy =
@@ -4000,6 +4271,8 @@ mod tests {
         assert_eq!(owned.denominator(), &2_u8.into());
     }
 
+    /// Require repeated three- and four-lane self-products to reuse rational storage and
+    /// check the three-lane values against the first evaluation.
     #[test]
     fn dense_self_dot_reuses_exact_result_after_observation() {
         let values = [
@@ -4033,6 +4306,8 @@ mod tests {
         assert!(std::ptr::eq(&**second, &**third));
     }
 
+    /// Compare an alternating sum of three rational triple products with the expanded
+    /// expression.
     #[test]
     fn exact_rational_signed_product_sum_matches_generic_arithmetic() {
         let terms = [
@@ -4069,6 +4344,7 @@ mod tests {
         );
     }
 
+    /// Require the rational-only aggregate to decline when one factor is π.
     #[test]
     fn exact_rational_signed_product_sum_rejects_symbolic_terms() {
         let one = Real::one();
@@ -4082,6 +4358,8 @@ mod tests {
         );
     }
 
+    /// Check the quotient and both affine coordinates from dyadic inputs and reject a zero
+    /// parameter denominator.
     #[test]
     fn exact_dyadic_parameterized_point_matches_expanded_arithmetic() {
         let q =
@@ -4116,6 +4394,8 @@ mod tests {
         );
     }
 
+    /// Compare three-coordinate interpolation with expanded affine evaluation on a fixed
+    /// case and 256 seeds and check division by zero.
     #[test]
     fn exact_dyadic_interpolated_point3_matches_expanded_arithmetic() {
         let q =
@@ -4178,6 +4458,8 @@ mod tests {
         );
     }
 
+    /// Vary origin, displacement and parameter signs and denominator scales to compare wide
+    /// affine numerators with exact coordinate arithmetic.
     #[test]
     fn exact_dyadic_parameterized_point_reduces_wide_affine_numerators_exactly() {
         let dyadic = |sign: i8, odd: u64, shift: usize| {
@@ -4234,6 +4516,9 @@ mod tests {
         }
     }
 
+    /// Compare rational line crossings with an expanded determinant quotient over 512
+    /// seeded inputs, including over 500 nondyadic cases. Decline coincident lines and a
+    /// symbolic coordinate.
     #[test]
     fn fused_exact_rational_line_intersection_matches_expanded_exact_arithmetic() {
         let mut state = 0x510e_527f_ade6_82d1_u64;
@@ -4336,6 +4621,9 @@ mod tests {
         );
     }
 
+    /// Require over 400 compact crossings out of 512 inputs. Compare both parameters and
+    /// the point with expanded arithmetic across retained, materialized and binary64 paths
+    /// and order successive parameter pairs.
     #[test]
     fn fused_dyadic_line_intersection_matches_expanded_exact_arithmetic() {
         let mut state = 0x6a09_e667_f3bc_c909_u64;
@@ -4509,6 +4797,8 @@ mod tests {
         }
     }
 
+    /// Require compact and wide dyadic intersection paths and the retained line constructor
+    /// to decline an endpoint at 2¹⁹².
     #[test]
     fn fused_dyadic_line_intersection_defers_wide_inputs() {
         let wide = Real::new(
@@ -4550,6 +4840,8 @@ mod tests {
         assert!(ExactDyadicLine2::from_reals([&wide, &zero], [&one, &one]).is_none());
     }
 
+    /// Recover midpoint crossings beyond compact determinant range, compare retained wide
+    /// and compact parameters, and reject infinite and oversized binary64 endpoints.
     #[test]
     fn fused_wide_dyadic_line_intersection_retains_large_determinants() {
         let extent = (1_u128 << 100) + 3;
@@ -4668,6 +4960,8 @@ mod tests {
         );
     }
 
+    /// Require over 240 wide crossings from 256 seeded cases. Check both parameter values,
+    /// point coordinates and successive retained comparisons against expanded arithmetic.
     #[test]
     fn fused_wide_dyadic_line_intersection_matches_expanded_exact_arithmetic() {
         let mut state = 0xbb67_ae85_84ca_a73b_u64;
@@ -4792,6 +5086,8 @@ mod tests {
         }
     }
 
+    /// Count zero coordinate canonicalizations when constructing a dyadic crossing and
+    /// exactly two when observing the rational point (2, 1).
     #[cfg(feature = "dispatch-trace")]
     #[test]
     fn fused_dyadic_line_intersection_canonicalizes_coordinates_only_on_observation() {
@@ -4837,6 +5133,8 @@ mod tests {
         );
     }
 
+    /// Compare specialized and general division across independent binary shifts, signed
+    /// small numerators and nonzero divisors, including wide fallback cases.
     #[test]
     fn exact_dyadic_quotient_matches_general_division_across_scales() {
         for numerator in -12_i64..=12 {
@@ -4902,6 +5200,8 @@ mod tests {
         }
     }
 
+    /// Check rational and dyadic 3×3 inversion against explicit integer entries and require
+    /// a repeated row to cause division by zero on the general path.
     #[test]
     fn exact_rational_matrix3_inverse_uses_shared_exact_aggregate() {
         let q =
@@ -4946,6 +5246,8 @@ mod tests {
         );
     }
 
+    /// Check exact 4×4 inverse entries, an upper triangular dyadic case and
+    /// division-by-zero errors from both paths for a singular matrix.
     #[test]
     fn exact_rational_matrix4_inverse_uses_shared_exact_aggregate() {
         let q =
@@ -5088,6 +5390,8 @@ mod tests {
         );
     }
 
+    /// Compare the full results of dyadic and general inversion across 128 seeded 4×4
+    /// matrices, including any errors.
     #[test]
     fn row_scaled_dyadic_matrix4_inverse_matches_general_exact_kernel() {
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
@@ -5115,6 +5419,7 @@ mod tests {
         }
     }
 
+    /// Normalize (3/2, 2, 0) to (3/5, 4/5, 0) exactly and reject the zero vector.
     #[test]
     fn exact_rational_normalize_cancels_common_denominator() {
         let values = [
@@ -5138,6 +5443,9 @@ mod tests {
         );
     }
 
+    /// Check sign counts, storage classes and arithmetic schedules for dyadics, shared
+    /// thirds, integers, signed units and symbolic mixtures. Distinguish an unknown sign
+    /// pattern from empty input.
     #[test]
     fn exact_set_facts_report_dyadic_and_shared_denominator_routes() {
         let dyadic = [
@@ -5271,6 +5579,8 @@ mod tests {
         );
     }
 
+    /// Observe reuse evidence change on a second rational access, persist across cloning
+    /// and remain unavailable for π.
     #[test]
     fn exact_rational_reuse_evidence_distinguishes_isolated_and_shared_storage() {
         let value = Real::new(Rational::fraction(1_000_003, 1_000_033).unwrap());
@@ -5283,6 +5593,8 @@ mod tests {
         assert_eq!(Real::pi().exact_rational_reuse_evidence(), None);
     }
 
+    /// Compare rounded mixed triple products involving π, e and a zero lane with a signed
+    /// expansion.
     #[test]
     fn signed_product_sum_preserves_mixed_symbolic_products() {
         let pi = Real::pi();
@@ -5301,6 +5613,8 @@ mod tests {
         assert!((actual.to_f64_lossy().unwrap() - expected.to_f64_lossy().unwrap()).abs() < 1e-12);
     }
 
+    /// Cancel a shared opaque sine in a determinant to obtain three and check immediate
+    /// signs after scaling and subtraction.
     #[test]
     fn exact_normal_form_cancels_shared_opaque_affine_atoms() {
         let atom = (Real::from(2_i32).sqrt().unwrap() + Real::one()).sin();
@@ -5329,6 +5643,8 @@ mod tests {
         assert_eq!(zero.immediate_sign(), Some(RealSign::Zero));
     }
 
+    /// Compare rounded two-, three- and four-lane dot products with explicit mixed symbolic
+    /// sums containing zero factors.
     #[test]
     fn dot_products_handle_mixed_symbolic_structural_terms() {
         let left = [
@@ -5366,6 +5682,8 @@ mod tests {
         assert!((actual.to_f64_lossy().unwrap() - expected.to_f64_lossy().unwrap()).abs() < 1e-12);
     }
 
+    /// Check both orders of an active three-lane product of π, e and √2 with rational
+    /// weights against a rounded explicit sum.
     #[test]
     fn active_dot3_retains_symbolic_by_rational_linear_combination() {
         let symbolic = [Real::pi(), Real::e(), Real::from(2_i32).sqrt().unwrap()];
@@ -5393,6 +5711,7 @@ mod tests {
         }
     }
 
+    /// Require a two-lane rational dot product to equal the pairwise expansion exactly.
     #[test]
     fn dot2_refs_matches_pairwise_rational_arithmetic() {
         let left = [
@@ -5407,21 +5726,25 @@ mod tests {
         assert_eq!(Real::dot2_refs(left, right), expected);
     }
 
+    /// Record the library convention that the angle at the origin is zero.
     #[test]
     fn atan2_origin_returns_zero() {
         assert_eq!(Real::zero().atan2(Real::zero()), Real::zero());
     }
 
+    /// Require zero angle along the positive horizontal axis.
     #[test]
     fn atan2_positive_x_axis_is_zero() {
         assert_eq!(Real::zero().atan2(Real::from(3_i32)), Real::zero());
     }
 
+    /// Select positive π on the negative horizontal axis.
     #[test]
     fn atan2_negative_x_axis_is_pi() {
         assert_eq!(Real::zero().atan2(Real::from(-5_i32)), Real::pi());
     }
 
+    /// Require π/2 on the upward vertical ray.
     #[test]
     fn atan2_positive_y_axis_is_half_pi() {
         assert_eq!(
@@ -5430,6 +5753,7 @@ mod tests {
         );
     }
 
+    /// Require −π/2 on the downward vertical ray.
     #[test]
     fn atan2_negative_y_axis_is_minus_half_pi() {
         assert_eq!(
@@ -5438,6 +5762,7 @@ mod tests {
         );
     }
 
+    /// Check the exact first-quadrant diagonal angle π/4.
     #[test]
     fn atan2_quadrant_one_uses_atan_special_form() {
         // atan2(1, 1) = pi/4 exactly via Real::atan's exact special form.
@@ -5447,6 +5772,7 @@ mod tests {
         );
     }
 
+    /// Check that the upper-left diagonal selects 3π/4.
     #[test]
     fn atan2_quadrant_two_uses_atan_plus_pi() {
         assert_eq!(
@@ -5455,6 +5781,7 @@ mod tests {
         );
     }
 
+    /// Check that the lower-left diagonal selects −3π/4.
     #[test]
     fn atan2_quadrant_three_uses_atan_minus_pi() {
         assert_eq!(
@@ -5463,6 +5790,7 @@ mod tests {
         );
     }
 
+    /// Check that the lower-right diagonal selects −π/4.
     #[test]
     fn atan2_quadrant_four_uses_negative_atan() {
         assert_eq!(
@@ -5471,6 +5799,8 @@ mod tests {
         );
     }
 
+    /// Check exact sine and cosine after integer π shifts of signed atan(2/3). For twice
+    /// atan(1/3), require the residual enclosures to contain zero.
     #[test]
     fn integer_pi_shifted_atan_trig_replays_exactly() {
         let root_thirteen = Real::from(13_i32).sqrt().unwrap();
@@ -5519,6 +5849,8 @@ mod tests {
         }
     }
 
+    /// Subtract two successive π/2 shifts and recover the exact sine and cosine of
+    /// −atan(3/4).
     #[test]
     fn nested_half_pi_reduction_preserves_rational_atan_trig() {
         let argument = Real::new(Rational::fraction(3, 4).unwrap());
@@ -5533,6 +5865,7 @@ mod tests {
         assert_eq!(reduced.cos(), Real::new(Rational::fraction(4, 5).unwrap()));
     }
 
+    /// Require atan2 with ordinate √3 and abscissa one to recover π/3.
     #[test]
     fn atan2_sqrt_three_anchor_matches_pi_third() {
         // atan2(sqrt(3), 1) = pi/3 exactly via Real::atan's sqrt(3) anchor.
@@ -5543,6 +5876,9 @@ mod tests {
         );
     }
 
+    /// Certify signed half-angle radicals for six Pythagorean slopes, the unit-circle
+    /// identity and preservation of squared length. Recheck the radicals after JSON replay
+    /// with serde.
     #[test]
     fn pythagorean_half_atan_trig_replays_as_exact_algebraic_values() {
         // Half-angle endpoints of rationally rotated circular BREP cuts.
@@ -5607,6 +5943,8 @@ mod tests {
         }
     }
 
+    /// Certify signs on shifted and non-Pythagorean half angles and check zero containment
+    /// for squared values and triple-angle residuals.
     #[test]
     fn half_atan_keeps_other_branches_and_fields() {
         let half = Real::new(Rational::fraction(1, 2).unwrap());
@@ -5664,6 +6002,8 @@ mod tests {
         }
     }
 
+    /// Certify signed π/2 sums of arctangents at reciprocal slopes and recover normalized
+    /// sine and cosine coordinates.
     #[test]
     fn rational_atan_reciprocals_retain_exact_half_turn_and_trig() {
         // Circular BREP partitions can retain these angles independently.
@@ -5702,6 +6042,8 @@ mod tests {
         }
     }
 
+    /// Recover exact trig values of atan(√15) after division and multiplication by π and
+    /// compare complementary arctangent forms.
     #[test]
     fn trig_retains_atan_after_pi_reciprocal_cancellation() {
         let root_fifteen = Real::from(15).sqrt().unwrap();
@@ -5740,12 +6082,51 @@ mod tests {
         );
     }
 
+    /// Compare both angle paths with 320-bit MPFR in all four quadrants.
+    /// The 960 signed pairs include 2/3, 4/5 and slopes on either side
+    /// of that reduction boundary. Allow one unit on the 128-bit grid.
+    #[test]
+    fn atan2_middle_rational_slopes_match_mpfr() {
+        use crate::Computable;
+        use rug::{Float, float::Round};
+
+        crate::mpfr_test::cleanup_on_thread_exit();
+        for denominator in 3_i32..=32 {
+            for numerator in denominator / 2 + 1..denominator {
+                for x in [denominator, -denominator] {
+                    for y in [numerator, -numerator] {
+                        let mut reference = Float::with_val(320, y).atan2(&Float::with_val(320, x));
+                        reference <<= 128;
+                        let expected = reference
+                            .to_integer_round(Round::Nearest)
+                            .unwrap()
+                            .0
+                            .to_string()
+                            .parse::<num::BigInt>()
+                            .unwrap();
+                        let angle = Real::from(y).atan2(Real::from(x));
+                        let direct = Computable::rational(Rational::from(y))
+                            .atan2(Computable::rational(Rational::from(x)));
+                        for (path, actual) in [
+                            ("Real", angle.fold_ref().approx(-128)),
+                            ("Computable", direct.approx(-128)),
+                        ] {
+                            let error = (actual - &expected).abs();
+                            assert!(
+                                error <= num::BigInt::from(1),
+                                "{path} atan2({y}, {x}) differs by {error} grid units"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Check rounded quadrant selection against binary64 atan2 for signed slopes of
+    /// magnitude one half and three.
     #[test]
     fn atan2_generic_quadrants_match_f64() {
-        // Coords chosen so |y/x| lands in working atan kernel paths
-        // (unit fraction or integer >= 2). atan_rational has a pre-existing
-        // bug for rationals in (1/2, 1) with numerator > 1, intentionally
-        // avoided here so the quadrant logic is what's tested.
         let cases: [(i32, i32); 8] = [
             (1, 2),
             (-1, 2),
@@ -5768,6 +6149,8 @@ mod tests {
         }
     }
 
+    /// Cancel a shared π term to retain the positive ordinate 2⁻²⁵⁰⁰ and require a nonzero
+    /// angle and matching lossy views for the two constructions.
     #[test]
     fn atan2_shared_cancellation_resolves_positive_y_below_refinement_floor() {
         let tiny = Real::new(
@@ -5786,10 +6169,10 @@ mod tests {
         assert_eq!(got.to_f64_lossy(), expected.to_f64_lossy());
     }
 
+    /// Compare the rounded second-quadrant angle before and after scaling both coordinates
+    /// by eleven.
     #[test]
     fn atan2_is_consistent_under_uniform_positive_scaling() {
-        // atan2(ky, kx) = atan2(y, x) for k > 0. Pick coords whose |y/x|
-        // ratio (1/3 here) lands in the working atan kernel range.
         let y = Real::from(1_i32);
         let x = Real::from(-3_i32);
         let scale = Real::from(11_i32);
@@ -5798,6 +6181,8 @@ mod tests {
         assert!((unscaled - scaled).abs() < 1e-12);
     }
 
+    /// Check the chosen zero at the origin and the principal angles of the two horizontal
+    /// rays.
     #[test]
     fn rational_atan2_axes_and_origin() {
         assert_eq!(Real::zero().atan2(Real::zero()), Real::zero());
@@ -5805,6 +6190,8 @@ mod tests {
         assert_eq!(Real::zero().atan2(Real::from(-2)), Real::pi());
     }
 
+    /// Compare two products of π and e in opposite orders with their expanded sum
+    /// numerically and exactly.
     #[test]
     fn dot2_refs_handles_symbolic_lanes() {
         let left = [Real::pi(), Real::e()];
@@ -5818,6 +6205,8 @@ mod tests {
         );
     }
 
+    /// Check the rounded contribution of three times e when the other lane multiplies π by
+    /// zero.
     #[test]
     fn dot2_refs_zero_lane_shortcut() {
         let left = [Real::zero(), Real::from(3_i32)];
@@ -5827,6 +6216,8 @@ mod tests {
         assert!((actual.to_f64_lossy().unwrap() - expected.to_f64_lossy().unwrap()).abs() < 1e-12)
     }
 
+    /// Compare scaled integer samples of the computable axis branches with zero, π and π/2
+    /// at binary precision −30.
     #[test]
     fn computable_atan2_axes() {
         use crate::Computable;
@@ -5842,6 +6233,8 @@ mod tests {
         assert_eq!(plus_y.approx(-30), half_pi.approx(-30));
     }
 
+    /// Rescale 60-bit computable samples for a signed half slope in all four quadrants and
+    /// compare with binary64 atan2.
     #[test]
     fn computable_atan2_quadrants_match_f64() {
         use crate::Computable;
@@ -5861,6 +6254,8 @@ mod tests {
         }
     }
 
+    /// Recover a positive ordinate by cancelling π and compare its nonzero angle sample at
+    /// precision −2600 with direct evaluation at 2⁻²⁵⁰⁰.
     #[test]
     fn computable_atan2_shared_cancellation_resolves_positive_y() {
         use crate::Computable;
@@ -5884,6 +6279,8 @@ mod tests {
         assert_eq!(got, expected);
     }
 
+    /// Preserve a tiny negative ordinate after cancelling π and compare samples on the
+    /// lower side of the negative horizontal axis.
     #[test]
     fn computable_atan2_shared_cancellation_resolves_negative_y() {
         use crate::Computable;
@@ -5979,6 +6376,8 @@ mod tests {
         );
     }
 
+    /// Require structural irrationality evidence for selected named classes and withhold it
+    /// from unproved products, opaque values and rationals.
     #[test]
     fn retained_classes_conservatively_certify_irrationality() {
         use crate::Computable;
@@ -6031,6 +6430,8 @@ mod tests {
         );
     }
 
+    /// Separate π structurally in both operand orders from a 4,096-bit dyadic approximation
+    /// at precision zero.
     #[test]
     fn certified_equality_separates_irrational_from_nearby_rational() {
         let pi = Real::pi();
@@ -6056,6 +6457,7 @@ mod tests {
         );
     }
 
+    /// Return exact zero when both dot-product lanes annihilate symbolic constants.
     #[test]
     fn dot2_refs_all_zero_returns_zero() {
         let left = [Real::zero(), Real::zero()];
@@ -6066,6 +6468,8 @@ mod tests {
         );
     }
 
+    /// Compare rounded active and ordinary two-lane sums with both symbolic products
+    /// present.
     #[test]
     fn active_dot2_refs_matches_dot2_refs_when_all_lanes_active() {
         let left = [
@@ -6081,6 +6485,8 @@ mod tests {
         assert!((actual.to_f64_lossy().unwrap() - expected.to_f64_lossy().unwrap()).abs() < 1e-12);
     }
 
+    /// Recover one from the sum of squared sines at complementary arguments starting at
+    /// π/1800000.
     #[test]
     fn signed_product_sum_certifies_complementary_sin_pi_squares() {
         let angle = Rational::fraction(1, 1_800_000).unwrap();
@@ -6093,6 +6499,8 @@ mod tests {
         );
     }
 
+    /// Require an exact zero after subtracting the unit product from complementary sine
+    /// squares.
     #[test]
     fn signed_product_sum_certifies_orthonormal_trig_zero_polynomial() {
         let angle = Rational::fraction(1, 1_800_000).unwrap();
@@ -6109,6 +6517,8 @@ mod tests {
         );
     }
 
+    /// Certify both strict signs of the difference between one and a sine just below its
+    /// maximum.
     #[test]
     fn rational_offsets_retain_strict_sin_pi_endpoint_signs() {
         let angle = Rational::fraction(899_999, 1_800_000).unwrap();

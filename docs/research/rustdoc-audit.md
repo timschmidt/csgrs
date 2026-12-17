@@ -54988,6 +54988,52 @@ Local evidence branch `rustdoc-replay-proofs-20261217` at
 `45743e93d278a554659b8bee6d13dcaf0d88a459` retains `docs/evidence/2026-12-17-replay-proofs`
 (179 files, 3,938,890 bytes, digest `162d7348e584975e6d7798d8c16d4e6cbc239592222fbae93be208c4804b4c59`).
 
+## Hyperreal real-number tests (17 December 2026)
+
+Reviewed `crates/hyperreal/src/real/tests.rs` through the last sine-offset
+fixture. On `e51b87465` the all-feature expansion and unfiltered test
+list agreed on 1,140 registrations. The 203 missing test descriptions
+and seven further missing declarations all belonged to this file.
+Documented those items and seven function-local helpers. Checked all
+224 functions and modules in the revised file, including the new test.
+The entries distinguish exact arithmetic, certificate provenance, sign
+and domain refusals, cancellation, cache reuse, explicit operation counts
+and numerical checks. Enclosing zero in a residual interval does not
+prove an identity. Agreement of rounded views does not certify the
+underlying exact value.
+
+An old quadrant-test comment excluded non-unit fractions strictly
+between 1/2 and 1 on the grounds of an arctangent defect. Reviewed
+`Real::try_atan2`, computable quadrant selection and the rational
+reducer in `crates/hyperreal/src/computable/approximation/inverse_trig.rs`.
+The current reducer uses the 2/3 anchor through 4/5 and a π/4 anchor
+above it in that interval. The claimed error did not reproduce.
+The new `atan2_middle_rational_slopes_match_mpfr` regression exercises
+both paths at all signed integer pairs with absolute denominator 3
+through 32 and absolute slope in that open interval. For each of the
+960 pairs, each 128-bit sample was within one scaled integer of the
+rounded 320-bit MPFR reference. This finite check exercises P1 and P2
+at the explicit approximation boundary. No production arithmetic changed. The old
+executable lines and test registrations were preserved.
+
+The locked Linux runs passed 1,138 all-feature and 1,033 no-default
+Hyperreal library tests with three existing large-allocation ignores
+in each configuration. After separating temporary compiler output
+paths, the two expanded inventories matched their respective libtest
+lists with 1,141/1,141 and 1,036/1,036 documented registrations, including
+209 and 208 in this module. The private test JSON inventories had no
+remaining undocumented handwritten declarations. Reexports refer to
+documented targets. Compiler-derived methods remain a separate review.
+Rendered the module and seven helper pages and checked their text.
+Workspace formatting, library and test Clippy and private library docs
+passed with warnings denied where applicable. All 14 scope tests,
+five expansion checker tests and 115 integration hashes passed.
+No full CI run or claim of repository-wide completion.
+
+Local evidence branch `rustdoc-real-test-docs-20261217` at
+`81d3a11abb1bebbb5841be6e6efe7ceb86c21599` retains `docs/evidence/2026-12-17-real-test-docs`
+(42 files, 2,272,383 bytes, digest `1dbf6df51b291a14e443126ac42e874e0655dcab3fd422fea73a0eb08237b834`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54999,8 +55045,6 @@ check the cost of Sturm fallback as frame degree increases. Investigate the gene
 for multiple covers and mixed spherical cap walls in distinct frames.
 Check repeated folds and holes in planar
 revolution charts beyond the rectangular regression cases.
-Review the 203 remaining Hyperreal test registrations and seven
-supporting declarations in `crates/hyperreal/src/real/tests.rs`.
 The `TransformMetric::arc_frame` scale fallback remains open. Thirty
 small positive squared norms with radical cancellations through
 `2⁻⁴⁰⁹⁶` all admitted the strict sign and square root on `38bd50995`.
