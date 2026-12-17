@@ -53211,6 +53211,61 @@ Local evidence branch `rustdoc-manifest-review-20261217` at
 `dc16596ee34f66ddc3d5155575e8f01e1bd0c9db` retains `docs/evidence/2026-12-17-manifest-review`
 (51 files, 437,590 bytes, digest `127a9106587eafd28eb66797690ef1935bc226e90baa76d22f06779e6f2d7508`).
 
+## HyperDRC structured production tables (17 December 2026)
+
+Base `6f76209411c358ce2c701311e1b5d6c6c5f21291`. P6, P19, P26, P30 and P37.
+Reviewed all of `crates/hyperdrc/src/app/json_table.rs`. In
+`crates/hyperdrc/src/app.rs` reviewed the layer and package records,
+sidecar selection, table loaders, related parser diagnostics and
+affected workbook fixtures. Traced the CLI, metadata and discovery
+inputs, production readiness consumers and rational parser and
+formatter. Those reads remain partial. The structured input boundary
+owns numeric spelling, row alignment and source selection.
+
+Seven new tests failed on the base, with eight passing controls.
+Three more failed both on the base and after a first repair that
+emitted a mixed fraction for 1.5. A draft misplaced Rustdoc on
+function parameters and failed compilation. Moved it to the function.
+The final code passes the ten unchanged witnesses and two additional
+JSON selection and depth tests. Extended the formula diagnostic test
+to require a warning when the workbook reader supplies binary numbers.
+
+JSON numbers retain their original tokens. Reject duplicate decoded
+keys, collisions within flattened rows and mixed row shapes. Preserve
+quoted cells and hash-prefixed rows. The 127-container limit bounds
+nesting only. The file, tree and padded rows can all consume memory.
+The CLI grouped 1 with 10e-1 and kept 1.00000000000000001 separate.
+A negative billion exponent produced a row 2 exhaustion diagnostic
+without a collision with zero. A duplicate escaped key failed before
+report publication.
+
+A finite workbook float has a reduced denominator dividing 2^1074.
+Emit its terminating decimal with up to 1074 fractional digits.
+This preserves the reader value. Earlier rounding and display precision
+cannot be recovered. The diagnostic counts floating cells across the
+workbook. Use text to preserve decimal input. Align repeated columns
+by occurrence and share sheet selection between diagnostics and checks.
+Each explicit request requires a populated sheet in every workbook
+for its role. Automatic loading retains best-effort text fallback.
+See `docs/MIGRATIONS.md` for affected reports.
+
+HyperDRC library declaration gaps fell from 344 to 274, all in
+`app.rs`. The application test harness still lacks 275 declaration
+descriptions. Expanded registrations with prose rose from 2,051 of
+2,214 to 2,075 of 2,226, including 59 of 71 in the application.
+The new module had no missing items. Default and docs.rs private
+builds each checked 11 rendered fragments and 715 derived methods
+on 260 pages. These counts measure presence separately from review.
+
+Workspace formatting, all-feature HyperDRC library and test Clippy,
+162 selected debug library tests, 16 integration tests, five doctests
+and 163 selected all-feature release tests passed. Release included
+the Gerber package smoke fixture. Full workflows remain waived.
+
+Local evidence branch `rustdoc-structured-tables-20261217` at
+`ae149c155b4aa7b1df6883701dc8df323f83f333` retains `docs/evidence/2026-12-17-structured-tables`
+(49 files, 802,638 bytes, digest `036854dbbe7af4cc1a3e98184be09e77fac51c45c6f06b00b5e68d74c68cc5a8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

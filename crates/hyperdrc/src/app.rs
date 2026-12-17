@@ -5,6 +5,9 @@
 
 mod coverage;
 mod ipc;
+mod json_table;
+
+use json_table::load_json_table_text;
 
 use coverage::{FileCheck, GerberSelection};
 use std::path::PathBuf;
@@ -31,44 +34,87 @@ use crate::{
     kicad, sarif, svg_overlay, waiver,
 };
 
+/// Serialize the large geometry fixtures so they do not compete for the same timing
+/// window.
 #[cfg(test)]
 pub(crate) static COMPLEX_PROJECT_GEOMETRY_TEST_LOCK: std::sync::Mutex<()> =
     std::sync::Mutex::new(());
 
+/// One geometry import and its separate Gerber metadata projection. A successful
+/// region can coexist with parser warnings and incomplete file evidence.
 #[derive(Clone, Debug)]
 struct Layer {
+    /// Filesystem path used to open this input, including any extraction directory.
     path: PathBuf,
+    /// Reported origin, adapter, transformations and unit context for this import.
     source: SourceRecord,
+    /// Declared units and coordinate digits used in cross-file comparisons.
     gerber_image_setup: GerberImageSetup,
+    /// First supplied file attributes, including declarations with syntax warnings.
     gerber_metadata: GerberLayerMetadata,
+    /// Tool definitions recognized in the artwork stream.
     gerber_aperture_definitions: Vec<GerberApertureDefinition>,
+    /// Macro declarations available to interpret custom aperture usage.
     gerber_aperture_macros: Vec<GerberApertureMacro>,
+    /// Recognized selections, strokes and flashes tied to known tools.
     gerber_aperture_uses: Vec<GerberApertureUse>,
+    /// Parsed draw, move and flash commands with source coordinate evidence.
     gerber_coordinate_operations: Vec<GerberCoordinateOperation>,
+    /// Combination of retained operation grids, unknown when no operations
+    /// contributed.
     gerber_coordinate_grid: SourceGridFacts,
+    /// Changes between dark and clear plotting used in the parser summary.
     gerber_polarity_changes: Vec<GerberPolarityChange>,
+    /// Parsed mirroring, rotation and scale directives in source order.
     gerber_image_transforms: Vec<GerberImageTransform>,
+    /// Entry and exit commands for filled Gerber regions.
     gerber_region_events: Vec<GerberRegionEvent>,
+    /// Recognized repeat blocks retained for package diagnostics.
     gerber_step_repeat_events: Vec<GerberStepRepeatEvent>,
+    /// Changes between linear and circular interpolation.
     gerber_interpolation_events: Vec<GerberInterpolationEvent>,
+    /// Arc quadrant modes declared by the source.
     gerber_quadrant_events: Vec<GerberQuadrantEvent>,
+    /// Object attributes associating artwork with nets, components or pins.
     gerber_object_metadata: Vec<GerberObjectMetadata>,
+    /// Attribute reset commands, separate from the declarations they affect.
     gerber_attribute_deletes: Vec<GerberAttributeDelete>,
+    /// Nonfatal syntax or consistency problems for line-level diagnostics.
     gerber_metadata_issues: Vec<GerberMetadataIssue>,
+    /// Imported planar geometry consumed by the selected artwork checks.
     region: PcbRegion,
 }
 
+/// Resolved sidecars grouped by role. Each entry keeps its openable path and its
+/// report provenance. A missing role has an empty list.
 #[derive(Clone, Debug, Default)]
 struct PackageInputs {
+    /// Drill sources inspected for holes, tool use and parser issues.
     excellon_files: Vec<io::DiscoveredFile>,
+    /// Electrical test netlists compared with board and drill evidence.
     ipc356_files: Vec<io::DiscoveredFile>,
+    /// Parts tables used for procurement and placement comparisons.
     bom_files: Vec<io::DiscoveredFile>,
+    /// Worksheet selection shared by BOM diagnostics and readiness checks.
+    bom_sheet_names: Vec<String>,
+    /// Pick-and-place tables supplying positions, sides and rotations.
     centroid_files: Vec<io::DiscoveredFile>,
+    /// Worksheet selection shared by centroid diagnostics and readiness checks.
+    centroid_sheet_names: Vec<String>,
+    /// Tabular net and pin exports, separate from IPC-D-356 test points.
     netlist_files: Vec<io::DiscoveredFile>,
+    /// Worksheet selection shared by netlist diagnostics and readiness checks.
+    netlist_sheet_names: Vec<String>,
+    /// Fabrication drawings reviewed for naming and file-level evidence.
     fab_drawing_files: Vec<io::DiscoveredFile>,
+    /// Assembly drawings used in production handoff checks.
     assembly_drawing_files: Vec<io::DiscoveredFile>,
+    /// Release notes scanned for manufacturing instructions.
     readme_files: Vec<io::DiscoveredFile>,
+    /// Routing and panel drawings tracked independently of fabrication drawings.
     rout_drawing_files: Vec<io::DiscoveredFile>,
+    /// Additional discovered exchange, review and inspection files used by parser
+    /// diagnostics.
     manufacturing_handoff_files: Vec<io::DiscoveredFile>,
 }
 
@@ -97,6 +143,11 @@ pub struct RunOutcome {
 /// Prints progress to standard error and the selected
 /// report to standard output. Active findings are returned in [`RunOutcome`].
 /// This entry point leaves signal handling and process exit to the caller.
+///
+/// For production tables, JSON numeric tokens reach the exact parser in
+/// their original spelling. Workbook floating cells denote the binary values
+/// returned by the reader. Text cells can carry exact decimal input. An
+/// explicit worksheet selection applies to both table checks and diagnostics.
 ///
 /// Input, conversion, validation and output errors can terminate the run.
 /// Artifact writes are sequential and earlier files can survive a later
@@ -2886,15 +2937,15 @@ fn run_checks(
                 Check::ProductionArtifactReadiness => {
                     let bom_files = load_text_artifacts_with_sheets(
                         &package_input_paths(&package_inputs.bom_files),
-                        &cli.bom_sheet_names,
+                        &package_inputs.bom_sheet_names,
                     )?;
                     let centroid_files = load_text_artifacts_with_sheets(
                         &package_input_paths(&package_inputs.centroid_files),
-                        &cli.centroid_sheet_names,
+                        &package_inputs.centroid_sheet_names,
                     )?;
                     let netlist_files = load_text_artifacts_with_sheets(
                         &package_input_paths(&package_inputs.netlist_files),
-                        &cli.netlist_sheet_names,
+                        &package_inputs.netlist_sheet_names,
                     )?;
                     let readme_files =
                         load_text_artifacts(&package_input_paths(&package_inputs.readme_files))?;
@@ -3001,8 +3052,15 @@ fn waiver_governance_selected(checks: &[Check]) -> bool {
     checks.contains(&Check::WaiverGovernance)
 }
 
+/// Resolve each role independently. Explicit paths precede discoveries, so the
+/// first equal path supplies provenance even if another adapter also found it.
 fn package_inputs(cli: &Cli, discovered: io::PackageSidecars) -> PackageInputs {
-    let mut inputs = PackageInputs::default();
+    let mut inputs = PackageInputs {
+        bom_sheet_names: cli.bom_sheet_names.clone(),
+        centroid_sheet_names: cli.centroid_sheet_names.clone(),
+        netlist_sheet_names: cli.netlist_sheet_names.clone(),
+        ..PackageInputs::default()
+    };
     extend_package_inputs(
         &mut inputs.excellon_files,
         explicit_package_inputs(
@@ -3098,6 +3156,8 @@ fn package_inputs(cli: &Cli, discovered: io::PackageSidecars) -> PackageInputs {
     inputs
 }
 
+/// Append each discovered group, then sort by path within each role. Deduplication
+/// happens when resolving the package.
 fn extend_package_sidecars(target: &mut io::PackageSidecars, source: io::PackageSidecars) {
     target.excellon_files.extend(source.excellon_files);
     target.ipc356_files.extend(source.ipc356_files);
@@ -3116,6 +3176,8 @@ fn extend_package_sidecars(target: &mut io::PackageSidecars, source: io::Package
     target.sort();
 }
 
+/// Create direct source records without opening the files or supplying a parent
+/// origin.
 fn explicit_package_inputs(
     paths: &[PathBuf],
     adapter: io::IoAdapter,
@@ -3136,6 +3198,8 @@ fn explicit_package_inputs(
         .collect()
 }
 
+/// Append only the first occurrence of each path. Path equality does not check
+/// filesystem identity or canonicalize symlinks.
 fn extend_package_inputs(target: &mut Vec<io::DiscoveredFile>, inputs: Vec<io::DiscoveredFile>) {
     for input in inputs {
         if !target.iter().any(|existing| existing.path == input.path) {
@@ -3144,10 +3208,14 @@ fn extend_package_inputs(target: &mut Vec<io::DiscoveredFile>, inputs: Vec<io::D
     }
 }
 
+/// Copy openable paths in resolved order for loaders that do not consume source
+/// records.
 fn package_input_paths(inputs: &[io::DiscoveredFile]) -> Vec<PathBuf> {
     inputs.iter().map(|input| input.path.clone()).collect()
 }
 
+/// List display paths by role for filename checks, retaining repeated paths across
+/// roles.
 fn package_input_paths_flat(inputs: &PackageInputs) -> impl Iterator<Item = String> + '_ {
     inputs
         .excellon_files
@@ -3164,6 +3232,8 @@ fn package_input_paths_flat(inputs: &PackageInputs) -> impl Iterator<Item = Stri
         .map(|input| input.path.display().to_string())
 }
 
+/// Clone report records in the same role order as the flattened path list,
+/// preserving adapter and origin.
 fn package_sources(inputs: &PackageInputs) -> impl Iterator<Item = SourceRecord> + '_ {
     inputs
         .excellon_files
@@ -3180,10 +3250,14 @@ fn package_sources(inputs: &PackageInputs) -> impl Iterator<Item = SourceRecord>
         .map(|input| input.source.clone())
 }
 
+/// Load sidecar text with the default workbook selection. Fail the collection on a
+/// read error or a rejected JSON table.
 fn load_text_artifacts(files: &[PathBuf]) -> Result<Vec<checks::TextArtifact>> {
     load_text_artifacts_with_sheets(files, &[])
 }
 
+/// Apply the same workbook selection to each path. Keep report names with the
+/// converted text and return no partial list on error.
 fn load_text_artifacts_with_sheets(
     files: &[PathBuf],
     spreadsheet_sheet_names: &[String],
@@ -3200,10 +3274,10 @@ fn load_text_artifacts_with_sheets(
         .collect()
 }
 
-fn load_text_artifact(path: &std::path::Path) -> Result<String> {
-    load_text_artifact_with_sheets(path, &[])
-}
-
+/// Read the whole sidecar. Reject malformed or ambiguous JSON tables with path
+/// context. For a workbook, propagate explicit selection errors. If automatic
+/// extraction fails, retain a best-effort text view. Plain bytes outside UTF-8 use
+/// replacement characters.
 fn load_text_artifact_with_sheets(
     path: &std::path::Path,
     spreadsheet_sheet_names: &[String],
@@ -3217,10 +3291,9 @@ fn load_text_artifact_with_sheets(
             Err(_) => {}
         }
     }
-    if is_json_path(path)
-        && let Ok(text) = load_json_table_text(&bytes)
-    {
-        return Ok(text);
+    if is_json_path(path) {
+        return load_json_table_text(&bytes)
+            .with_context(|| format!("failed to read JSON table {}", path.display()));
     }
     Ok(match String::from_utf8(bytes) {
         Ok(text) => text,
@@ -3228,6 +3301,8 @@ fn load_text_artifact_with_sheets(
     })
 }
 
+/// Recognize common Excel and OpenDocument workbook extensions without inspecting
+/// content.
 fn is_spreadsheet_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -3237,184 +3312,17 @@ fn is_spreadsheet_path(path: &std::path::Path) -> bool {
         })
 }
 
+/// Select the JSON table reader by final extension, ignoring ASCII case.
 fn is_json_path(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
 }
 
-fn load_json_table_text(bytes: &[u8]) -> Result<String> {
-    let value: serde_json::Value = serde_json::from_slice(bytes)?;
-    json_value_to_table_text(&value).ok_or_else(|| anyhow!("JSON sidecar is not table-shaped"))
-}
-
-fn json_value_to_table_text(value: &serde_json::Value) -> Option<String> {
-    match value {
-        serde_json::Value::Array(rows) => json_array_to_table_text(rows),
-        serde_json::Value::Object(object) => {
-            if let Some(rows) = find_json_table_array(object) {
-                return json_array_to_table_text(rows);
-            }
-            let rows = [object];
-            json_object_rows_to_table_text(&rows)
-        }
-        _ => None,
-    }
-}
-
-fn find_json_table_array(
-    object: &serde_json::Map<String, serde_json::Value>,
-) -> Option<&[serde_json::Value]> {
-    for key in [
-        "bom",
-        "bill_of_materials",
-        "components",
-        "parts",
-        "centroid",
-        "placements",
-        "positions",
-        "netlist",
-        "nets",
-        "records",
-        "rows",
-        "items",
-        "data",
-        "results",
-    ] {
-        if let Some(value) = object.get(key) {
-            match value {
-                serde_json::Value::Array(rows) if json_array_is_table_like(rows) => {
-                    return Some(rows);
-                }
-                serde_json::Value::Object(child) => {
-                    if let Some(rows) = find_json_table_array(child) {
-                        return Some(rows);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    for value in object.values() {
-        if let serde_json::Value::Object(child) = value
-            && let Some(rows) = find_json_table_array(child)
-        {
-            return Some(rows);
-        }
-    }
-    None
-}
-
-fn json_array_is_table_like(rows: &[serde_json::Value]) -> bool {
-    rows.is_empty()
-        || rows.iter().all(serde_json::Value::is_object)
-        || rows.iter().all(serde_json::Value::is_array)
-}
-
-fn json_array_to_table_text(rows: &[serde_json::Value]) -> Option<String> {
-    if rows.is_empty() {
-        return Some(String::new());
-    }
-    if rows.iter().all(serde_json::Value::is_object) {
-        let objects = rows
-            .iter()
-            .filter_map(serde_json::Value::as_object)
-            .collect::<Vec<_>>();
-        return json_object_rows_to_table_text(&objects);
-    }
-    if rows.iter().all(serde_json::Value::is_array) {
-        let mut text = String::new();
-        for row in rows.iter().filter_map(serde_json::Value::as_array) {
-            let cells = row.iter().map(json_cell_text).collect::<Vec<_>>();
-            text.push_str(&cells.join("\t"));
-            text.push('\n');
-        }
-        return Some(text);
-    }
-    None
-}
-
-fn json_object_rows_to_table_text(
-    rows: &[&serde_json::Map<String, serde_json::Value>],
-) -> Option<String> {
-    let mut headers = Vec::<String>::new();
-    let flattened_rows = rows
-        .iter()
-        .map(|row| flatten_json_object(row))
-        .collect::<Vec<_>>();
-    for row in &flattened_rows {
-        for (key, _) in row {
-            if !headers.iter().any(|header| header == key) {
-                headers.push(key.clone());
-            }
-        }
-    }
-    if headers.is_empty() {
-        return None;
-    }
-    let mut text = String::new();
-    text.push_str(&headers.join("\t"));
-    text.push('\n');
-    for row in &flattened_rows {
-        let cells = headers
-            .iter()
-            .map(|header| {
-                row.iter()
-                    .find_map(|(key, value)| (key == header).then_some(value.clone()))
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>();
-        if cells.iter().any(|cell| !cell.is_empty()) {
-            text.push_str(&cells.join("\t"));
-            text.push('\n');
-        }
-    }
-    Some(text)
-}
-
-fn flatten_json_object(
-    object: &serde_json::Map<String, serde_json::Value>,
-) -> Vec<(String, String)> {
-    let mut cells = Vec::new();
-    for (key, value) in object {
-        flatten_json_value(key, value, &mut cells);
-    }
-    cells
-}
-
-fn flatten_json_value(key: &str, value: &serde_json::Value, cells: &mut Vec<(String, String)>) {
-    match value {
-        serde_json::Value::Object(object) => {
-            if object.is_empty() {
-                cells.push((key.to_string(), String::new()));
-            } else {
-                for (child_key, child_value) in object {
-                    flatten_json_value(&format!("{key}.{child_key}"), child_value, cells);
-                }
-            }
-        }
-        _ => cells.push((key.to_string(), json_cell_text(value))),
-    }
-}
-
-fn json_cell_text(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::Null => String::new(),
-        serde_json::Value::String(value) => sanitize_spreadsheet_cell(value),
-        serde_json::Value::Number(value) => value.to_string(),
-        serde_json::Value::Bool(value) => value.to_string(),
-        serde_json::Value::Array(values) => sanitize_spreadsheet_cell(
-            &values
-                .iter()
-                .map(json_cell_text)
-                .filter(|value| !value.is_empty())
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        serde_json::Value::Object(_) => sanitize_spreadsheet_cell(&value.to_string()),
-    }
-}
-
+/// Read cached cell values in workbook order. By default append sheets matching the
+/// first nonempty header. With explicit names, require every requested sheet to
+/// yield rows and align columns across sheets. Formula comments record expressions
+/// without evaluation.
 fn load_spreadsheet_text_with_sheets(
     path: &std::path::Path,
     sheet_names: &[String],
@@ -3431,22 +3339,28 @@ fn load_spreadsheet_text_with_sheets(
         .collect::<Vec<_>>();
     let formula_comments = workbook_formula_comments(&mut workbook, &requested_sheet_names);
     if !requested_sheet_names.is_empty() {
-        let requested_rows = workbook
-            .worksheets()
-            .into_iter()
-            .filter_map(|(sheet_name, range)| {
-                requested_sheet_names
-                    .iter()
-                    .any(|requested| requested == &sheet_name.to_ascii_lowercase())
-                    .then(|| workbook_sheet_rows(&range))
-            })
-            .filter(|rows| !rows.is_empty())
-            .collect::<Vec<_>>();
-        if requested_rows.is_empty() {
+        let mut missing = requested_sheet_names
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut requested_rows = Vec::new();
+        for name in workbook.sheet_names() {
+            let key = name.to_ascii_lowercase();
+            if !missing.contains(&key) {
+                continue;
+            }
+            let range = workbook
+                .worksheet_range(&name)
+                .with_context(|| format!("failed to read sheet {name:?} in {}", path.display()))?;
+            let rows = workbook_sheet_rows(&range);
+            if !rows.is_empty() {
+                requested_rows.push(rows);
+                missing.remove(&key);
+            }
+        }
+        if !missing.is_empty() {
             return Err(anyhow!(
-                "none of the requested workbook sheets were found with table rows in {}: {}",
+                "requested workbook sheets missing or empty in {}: {missing:?}",
                 path.display(),
-                sheet_names.join(", ")
             ));
         }
         return Ok(format_table_text_with_comments(
@@ -3456,14 +3370,7 @@ fn load_spreadsheet_text_with_sheets(
     }
     let mut selected_rows: Option<Vec<Vec<String>>> = None;
     let mut selected_header: Option<Vec<String>> = None;
-    for (sheet_name, range) in workbook.worksheets() {
-        if !requested_sheet_names.is_empty()
-            && !requested_sheet_names
-                .iter()
-                .any(|requested| requested == &sheet_name.to_ascii_lowercase())
-        {
-            continue;
-        }
+    for (_, range) in workbook.worksheets() {
         let rows = workbook_sheet_rows(&range);
         if rows.is_empty() {
             continue;
@@ -3485,6 +3392,9 @@ fn load_spreadsheet_text_with_sheets(
     ))
 }
 
+/// Record readable formulas and original cell addresses for all sheets in scope,
+/// even when default header matching later excludes a table. Skip unreadable
+/// formula ranges.
 fn workbook_formula_comments(
     workbook: &mut calamine::Sheets<std::io::BufReader<std::fs::File>>,
     requested_sheet_names: &[String],
@@ -3521,6 +3431,8 @@ fn workbook_formula_comments(
     comments
 }
 
+/// Keep workbook column positions within the reader’s range and skip rows with no
+/// populated cells. Later row numbers describe the generated table.
 fn workbook_sheet_rows(range: &calamine::Range<calamine::Data>) -> Vec<Vec<String>> {
     range
         .rows()
@@ -3529,46 +3441,45 @@ fn workbook_sheet_rows(range: &calamine::Range<calamine::Data>) -> Vec<Vec<Strin
         .collect()
 }
 
+/// Align by normalized header and occurrence within each sheet. Preserve duplicate
+/// and unnamed columns, pad missing cells and keep the first spelling of each
+/// header.
 fn merge_workbook_tables_by_header(tables: Vec<Vec<Vec<String>>>) -> Vec<Vec<String>> {
     let mut headers = Vec::<String>::new();
-    let mut header_signatures = Vec::<String>::new();
+    let mut header_signatures = std::collections::BTreeMap::new();
     let mut rows = Vec::<Vec<String>>::new();
 
     for table in tables {
         let Some((header, data_rows)) = table.split_first() else {
             continue;
         };
-        let table_header = workbook_header_signature(header);
-        for (column_index, signature) in table_header.iter().enumerate() {
-            if signature.is_empty()
-                || header_signatures
-                    .iter()
-                    .any(|existing| existing == signature)
-            {
-                continue;
-            }
-            header_signatures.push(signature.clone());
-            headers.push(header.get(column_index).cloned().unwrap_or_default());
-            for row in &mut rows {
-                row.push(String::new());
-            }
+        // Match the nth copy of a column to the nth copy on previous sheets.
+        // A second X must not overwrite the first placement coordinate.
+        let mut occurrences = std::collections::BTreeMap::new();
+        let mut targets = Vec::with_capacity(header.len());
+        for (name, signature) in header.iter().zip(workbook_header_signature(header)) {
+            let occurrence = occurrences.entry(signature.clone()).or_insert(0usize);
+            let key = (signature, *occurrence);
+            *occurrence += 1;
+            let target = *header_signatures.entry(key).or_insert_with(|| {
+                headers.push(name.clone());
+                headers.len() - 1
+            });
+            targets.push(target);
         }
 
         for data_row in data_rows {
             let mut merged_row = vec![String::new(); headers.len()];
-            for (column_index, signature) in table_header.iter().enumerate() {
-                if let Some(target_column) = header_signatures
-                    .iter()
-                    .position(|existing| existing == signature)
-                {
-                    merged_row[target_column] =
-                        data_row.get(column_index).cloned().unwrap_or_default();
-                }
+            for (&target, value) in targets.iter().zip(data_row) {
+                merged_row[target].clone_from(value);
             }
             if merged_row.iter().any(|cell| !cell.trim().is_empty()) {
                 rows.push(merged_row);
             }
         }
+    }
+    for row in &mut rows {
+        row.resize(headers.len(), String::new());
     }
 
     if headers.is_empty() {
@@ -3578,40 +3489,64 @@ fn merge_workbook_tables_by_header(tables: Vec<Vec<Vec<String>>>) -> Vec<Vec<Str
     }
 }
 
+/// Write one tab-separated line per prepared row after any formula comments. Escape
+/// double quotes and shield hash-prefixed fields from comment filtering. Callers
+/// replace embedded line breaks and tabs.
 fn format_table_text_with_comments(rows: Vec<Vec<String>>, comments: &[String]) -> String {
-    let text = rows
-        .into_iter()
-        .map(|row| row.join("\t"))
-        .collect::<Vec<_>>()
-        .join("\n");
     let mut output = String::new();
     for comment in comments {
         output.push_str(comment);
         output.push('\n');
     }
-    if !text.is_empty() {
-        output.push_str(&text);
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            if i > 0 {
+                output.push('\t');
+            }
+            if cell.contains('"')
+                || cell.starts_with('#')
+                || (row.len() == 1 && cell.contains([',', ';', ' ']))
+            {
+                output.push('"');
+                output.push_str(&cell.replace('"', "\"\""));
+                output.push('"');
+            } else {
+                output.push_str(cell);
+            }
+        }
         output.push('\n');
     }
     output
 }
 
+/// Write each finite binary64 cell as its exact terminating decimal. A binary64
+/// denominator divides 2^1074, so 1074 fractional digits suffice. Preserve
+/// nonfinite spellings for numeric rejection. Text cells retain their own decimal
+/// spellings.
 fn spreadsheet_cell_text(cell: &calamine::Data) -> String {
     match cell {
         calamine::Data::Empty => String::new(),
+        calamine::Data::Float(value) => match hyperreal::Rational::try_from(*value) {
+            Ok(exact) => format!("{exact:#.1074}"),
+            Err(_) => value.to_string(),
+        },
         calamine::Data::String(value) => sanitize_spreadsheet_cell(value),
         _ => sanitize_spreadsheet_cell(&cell.to_string()),
     }
 }
 
+/// Replace row and column separators with spaces and trim padding before table
+/// encoding.
 fn sanitize_spreadsheet_cell(value: &str) -> String {
     value.replace(['\t', '\r', '\n'], " ").trim().to_string()
 }
 
+/// Convert a zero-based workbook row and column to an A1 formula address.
 fn spreadsheet_cell_ref(row: usize, column: usize) -> String {
     format!("{}{}", spreadsheet_column_name(column), row + 1)
 }
 
+/// Convert a zero-based column to spreadsheet letters, continuing with AA after Z.
 fn spreadsheet_column_name(mut column: usize) -> String {
     let mut name = String::new();
     loop {
@@ -3626,12 +3561,15 @@ fn spreadsheet_column_name(mut column: usize) -> String {
     name
 }
 
+/// Keep column order and repeats when testing default sheet compatibility.
 fn workbook_header_signature(row: &[String]) -> Vec<String> {
     row.iter()
         .map(|cell| workbook_header_signature_cell(cell))
         .collect()
 }
 
+/// Fold ASCII case and punctuation and group familiar parts, placement and net
+/// aliases. Other names keep their ASCII alphanumeric key.
 fn workbook_header_signature_cell(cell: &str) -> String {
     let normalized = cell
         .chars()
@@ -3657,6 +3595,8 @@ fn workbook_header_signature_cell(cell: &str) -> String {
     .to_string()
 }
 
+/// Collect display paths and byte lengths for drawing checks. A missing metadata
+/// record fails the batch with the affected path.
 fn load_file_artifacts(files: &[PathBuf]) -> Result<Vec<checks::FileArtifact>> {
     files
         .iter()
@@ -4430,6 +4370,8 @@ fn gerber_coordinate_format_label(format: GerberCoordinateFormat) -> String {
     format!("{}:{}", format.integer_digits, format.decimal_digits)
 }
 
+/// Collect drill features in file order through the production loader for
+/// application tests.
 #[cfg(test)]
 fn load_excellon_drills(files: &[PathBuf]) -> Result<Vec<kicad::DrillFeature>> {
     Ok(load_excellon_reports(files)?
@@ -4438,6 +4380,8 @@ fn load_excellon_drills(files: &[PathBuf]) -> Result<Vec<kicad::DrillFeature>> {
         .collect::<Vec<_>>())
 }
 
+/// Load one report per file in order. Preserve nonfatal issues and fail the batch
+/// on a reader error.
 fn load_excellon_reports(files: &[PathBuf]) -> Result<Vec<excellon::ExcellonReport>> {
     let mut reports = Vec::new();
     for path in files {
@@ -4452,6 +4396,9 @@ fn load_ipc356_points(files: &[PathBuf]) -> Result<Vec<ipc356::Ipc356Point>> {
     Ok(ipc::load(files, &[], Vec::new())?.1.file)
 }
 
+/// Summarize retained Gerber evidence for tracing, then gather line-level parser
+/// issues and conversion, handoff, drawing and table diagnostics in source order
+/// within each group.
 fn parser_diagnostics(
     layers: &[Layer],
     excellon_reports: &[excellon::ExcellonReport],
@@ -6897,18 +6844,23 @@ fn ipc2581_xml_summary(text: &str) -> Result<Ipc2581XmlSummary, quick_xml::Error
     Ok(summary)
 }
 
+/// Apply the same role-specific sheet selection as the production checks, visiting
+/// parts, placement and netlist tables in that order.
 fn text_package_parser_diagnostics(package_inputs: &PackageInputs) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     diagnostics.extend(text_artifact_kind_diagnostics(
         &package_inputs.bom_files,
+        &package_inputs.bom_sheet_names,
         checks::TextArtifactParserKind::Bom,
     ));
     diagnostics.extend(text_artifact_kind_diagnostics(
         &package_inputs.centroid_files,
+        &package_inputs.centroid_sheet_names,
         checks::TextArtifactParserKind::Centroid,
     ));
     diagnostics.extend(text_artifact_kind_diagnostics(
         &package_inputs.netlist_files,
+        &package_inputs.netlist_sheet_names,
         checks::TextArtifactParserKind::Netlist,
     ));
     diagnostics
@@ -7482,13 +7434,16 @@ fn dxf_drawing_summary(text: &str) -> DxfDrawingSummary {
     summary
 }
 
+/// Inspect the selected table projection and available workbook metadata per file.
+/// Preserve other files’ diagnostics when one read fails.
 fn text_artifact_kind_diagnostics(
     files: &[io::DiscoveredFile],
+    sheet_names: &[String],
     kind: checks::TextArtifactParserKind,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for file in files {
-        match load_text_artifact(&file.path) {
+        match load_text_artifact_with_sheets(&file.path, sheet_names) {
             Ok(text) => {
                 diagnostics.extend(checks::text_artifact_parser_diagnostics(
                     &checks::TextArtifact {
@@ -7516,6 +7471,8 @@ fn text_artifact_kind_diagnostics(
     diagnostics
 }
 
+/// Inspect workbook structure and cached cell types without evaluating formulas.
+/// Warn about unsupported semantics and unreadable workbook metadata.
 fn spreadsheet_parser_diagnostics(
     path: &std::path::Path,
     kind: checks::TextArtifactParserKind,
@@ -7746,6 +7703,7 @@ fn spreadsheet_parser_diagnostics(
 
     let mut error_cell_count = 0usize;
     let mut datetime_cell_count = 0usize;
+    let mut float_cell_count = 0usize;
     let mut populated_sheet_count = 0usize;
     let mut empty_sheet_count = 0usize;
     for (_sheet_name, range) in workbook.worksheets() {
@@ -7760,6 +7718,7 @@ fn spreadsheet_parser_diagnostics(
         for cell in range.rows().flat_map(|row| row.iter()) {
             match cell {
                 calamine::Data::Error(_) => error_cell_count += 1,
+                calamine::Data::Float(_) => float_cell_count += 1,
                 calamine::Data::DateTime(_)
                 | calamine::Data::DateTimeIso(_)
                 | calamine::Data::DurationIso(_) => datetime_cell_count += 1,
@@ -7808,6 +7767,18 @@ fn spreadsheet_parser_diagnostics(
             ),
             message: format!(
                 "{} spreadsheet contains {error_cell_count} cell error value(s); review exported sidecar data before release",
+                text_artifact_kind_label(kind)
+            ),
+        });
+    }
+    if float_cell_count > 0 {
+        diagnostics.push(Diagnostic {
+            source: source.clone(),
+            line: None,
+            severity: Severity::Warning,
+            code: format!("{}::spreadsheet-binary-numbers", text_artifact_kind_code_prefix(kind)),
+            message: format!(
+                "{} spreadsheet reader returned {float_cell_count} floating-point cell(s). Numeric checks use the finite binary values. Original decimal spellings and display precision may differ.",
                 text_artifact_kind_label(kind)
             ),
         });
@@ -10665,6 +10636,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Keep BOM header and row width problems distinct from a placement coordinate
+    /// error in another file.
     #[test]
     fn parser_diagnostics_collect_text_sidecar_table_issues() {
         let process_id = std::process::id();
@@ -10839,6 +10812,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(png_path);
     }
 
+    /// Even with a usable cached result, a formula needs an explicit review
+    /// warning.
     #[test]
     fn parser_diagnostics_collect_spreadsheet_formula_warnings() {
         let path = std::env::temp_dir().join(format!(
@@ -10861,9 +10836,15 @@ pub(crate) mod tests {
             diagnostic.code == "artifact-table::bom::spreadsheet-formulas"
                 && diagnostic.message.contains("formula cell")
         }));
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "artifact-table::bom::spreadsheet-binary-numbers"
+                && diagnostic.message.contains("binary values")
+        }));
         let _ = std::fs::remove_file(path);
     }
 
+    /// Retain the formula, sheet name and cell address above the cached value used
+    /// for table checks.
     #[test]
     fn text_artifact_loader_preserves_workbook_formula_comments() {
         let path = std::env::temp_dir().join(format!(
@@ -10885,6 +10866,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Exercise workbook structure, formatting and media evidence omitted from
+    /// flattened table values.
     #[test]
     fn parser_diagnostics_collect_workbook_semantics_warnings() {
         let path = std::env::temp_dir().join(format!(
@@ -11098,6 +11081,288 @@ pub(crate) mod tests {
         );
     }
 
+    /// Nested wrappers have a bounded search even when none exposes a
+    /// row array. Enforce the same depth on containers in cell positions.
+    #[test]
+    fn sidecar_json_depth_bounds_both_wrappers_and_cells() {
+        for (open, close) in [(r#"{"data":"#, "}"), ("[", "]")] {
+            let accepted = format!("{}1{}", open.repeat(127), close.repeat(127));
+            let rejected = format!("{open}{accepted}{close}");
+            assert!(
+                super::load_json_table_text(accepted.as_bytes())
+                    .unwrap()
+                    .contains('1')
+            );
+            assert!(
+                super::load_json_table_text(rejected.as_bytes())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("nesting limit")
+            );
+        }
+    }
+
+    /// Keep the first named table and preserve literal tabs in keys as
+    /// spaces. A malformed placement table cannot fall through to a later one.
+    #[test]
+    fn sidecar_json_table_choice_retains_column_boundaries() {
+        let table = br#"{"rows":[{"other":4}],"placements":[{"position\tX":3,"Ref":"R1"},{"Y":1,"Ref":"R2"}]}"#;
+        assert_eq!(
+            super::load_json_table_text(table).unwrap(),
+            "Ref\tposition X\tY\nR1\t3\t\nR2\t\t1\n"
+        );
+        assert!(
+            super::load_json_table_text(br#"{"placements":[{"X":1},null],"rows":[{"X":2}]}"#)
+                .is_err()
+        );
+    }
+
+    /// Diagnostics and readiness must inspect the same requested sheet.
+    /// The default sheet has a different schema and no placement rows.
+    #[test]
+    fn sidecar_selection_parser_uses_the_requested_sheet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("centroid.xlsx");
+        write_two_sheet_xlsx(
+            &path,
+            &[&["Ref", "Qty", "MPN"], &["R2", "1", "RC0603"]],
+            &[
+                &["Ref", "X", "Y", "Rotation", "Side"],
+                &["R1", "bad", "2", "0", "Bot"],
+            ],
+        );
+        let mut cli = Cli::parse_from(["hyperdrc", "--centroid-sheet", "bottom"]);
+        cli.centroid_files = vec![path.clone()];
+        let package = package_inputs(&cli, Default::default());
+        let diagnostics = parser_diagnostics(&[], &[], &[], &[], &package);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == "artifact-table::centroid::invalid-number"
+                    && d.line == Some(2)
+                    && d.source == path.display().to_string()),
+            "{diagnostics:?}"
+        );
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.code.ends_with("::missing-column"))
+        );
+    }
+
+    /// One valid sheet cannot hide a misspelled explicit request.
+    #[test]
+    fn sidecar_selection_refuses_partial_sheet_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bom.xlsx");
+        write_two_sheet_xlsx(
+            &path,
+            &[&["Ref", "Qty"], &["R1", "1"]],
+            &[&["Ref", "Qty"], &["R2", "1"]],
+        );
+        let err = load_text_artifacts_with_sheets(&[path], &["Top".into(), "Missing".into()])
+            .unwrap_err();
+        let reason = format!("{err:#}").to_ascii_lowercase();
+        assert!(
+            reason.contains("missing") && reason.contains("bom.xlsx"),
+            "{reason}"
+        );
+    }
+
+    /// Mixed fractions are display strings, not valid input literals.
+    /// Require exact decimal round trips up to the smallest subnormal.
+    #[test]
+    fn sidecar_selection_binary_cells_are_parseable_above_one_and_below_normal() {
+        for (value, expected) in [(1.5, "1.5"), (-2.25, "-2.25")] {
+            assert_eq!(
+                super::spreadsheet_cell_text(&calamine::Data::Float(value)),
+                expected
+            );
+        }
+        for value in [1.1, -1.1, f64::from_bits(1), f64::MAX] {
+            let text = super::spreadsheet_cell_text(&calamine::Data::Float(value));
+            assert_eq!(
+                text.parse::<hyperreal::Rational>().unwrap(),
+                hyperreal::Rational::try_from(value).unwrap()
+            );
+        }
+    }
+
+    /// Exercise both matrix and nested object encodings through the file
+    /// loader and the exact placement check. Only the two spellings of one
+    /// coincide, even though all three convert to the same binary64 value.
+    #[test]
+    fn sidecar_precision_decimal_neighbors_do_not_collide() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("centroid.json");
+        for text in [
+            r#"[["Ref","X","Y","Rotation","Side"],["R1",1,2,0,"Top"],["R2",1.00000000000000001,2,0,"Top"],["R3",10e-1,2,0,"Top"]]"#,
+            r#"{"release":{"data":{"placements":[
+              {"Ref":"R1","X":1,"Y":2,"Rotation":0,"Side":"Top"},
+              {"Ref":"R2","X":1.00000000000000001,"Y":2,"Rotation":0,"Side":"Top"},
+              {"Ref":"R3","X":10e-1,"Y":2,"Rotation":0,"Side":"Top"}]}}}"#,
+        ] {
+            fs::write(&path, text).unwrap();
+            let files = load_text_artifacts(std::slice::from_ref(&path)).unwrap();
+            let findings =
+                crate::checks::production_artifact_readiness(&[], &files, &[], &[], &[], &[], &[]);
+            let collisions = findings
+                .iter()
+                .filter_map(|v| v.message.as_deref())
+                .filter(|s| s.contains("places multiple references"))
+                .collect::<Vec<_>>();
+            assert_eq!(collisions.len(), 1, "{findings:?}");
+            assert!(collisions[0].ends_with("R1, R3"), "{collisions:?}");
+            assert!(files[0].text.contains("1.00000000000000001"));
+            assert!(files[0].text.contains("10e-1"));
+        }
+    }
+
+    /// A large exponent must reach the exact parser. Its refusal cannot
+    /// become a zero coordinate or a failure to recognize the whole table.
+    #[test]
+    fn sidecar_precision_unavailable_coordinate_stays_in_its_row() {
+        for exponent in ["1e1000000000", "1e-1000000000"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("centroid.JSON");
+            fs::write(&path, format!(r#"[["Ref","X","Y","Rotation","Side"],["R1",{exponent},2,0,"Top"],["R2",0,2,0,"Top"]]"#)).unwrap();
+            let files = load_text_artifacts(&[path]).unwrap();
+            let diagnostics = crate::checks::text_artifact_parser_diagnostics(
+                &files[0],
+                crate::checks::TextArtifactParserKind::Centroid,
+            );
+            assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+            assert_eq!(
+                diagnostics[0].code,
+                "artifact-table::centroid::number-unavailable"
+            );
+            assert_eq!(diagnostics[0].line, Some(2));
+            let findings =
+                crate::checks::production_artifact_readiness(&[], &files, &[], &[], &[], &[], &[]);
+            assert!(findings.iter().any(|v| {
+                v.message
+                    .as_deref()
+                    .is_some_and(|s| s.contains("unavailable exact x") && s.contains(exponent))
+            }));
+            assert!(!findings.iter().any(|v| {
+                v.message
+                    .as_deref()
+                    .is_some_and(|s| s.contains("places multiple references"))
+            }));
+        }
+    }
+
+    /// Keep integers beyond u64, trailing decimal zeros and exponent
+    /// spelling in flattened fields and list-valued cells.
+    #[test]
+    fn sidecar_precision_keeps_nested_number_tokens() {
+        let text = super::load_json_table_text(br#"{"parts":[{"part":{"id":18446744073709551617},"values":[1.2300,1E+02,null,false]}]}"#).unwrap();
+        assert_eq!(
+            text,
+            "part.id\tvalues\n18446744073709551617\t1.2300 1E+02 false\n"
+        );
+    }
+
+    /// A quote inside a designator must not absorb the remaining columns.
+    /// Hash-prefixed rows remain visible to numeric diagnostics.
+    #[test]
+    fn sidecar_precision_quoted_fields_and_comments_reach_diagnostics() {
+        let text = super::load_json_table_text(br##"[["Ref","X","Y","Rotation","Side"],["R\"1","bad",0,0,"Top"],["#2",1,"bad",0,"Bot"]]"##).unwrap();
+        let artifact = crate::checks::TextArtifact {
+            path: "centroid.json".into(),
+            text,
+        };
+        let diagnostics = crate::checks::text_artifact_parser_diagnostics(
+            &artifact,
+            crate::checks::TextArtifactParserKind::Centroid,
+        );
+        assert_eq!(
+            diagnostics
+                .iter()
+                .map(|d| (d.code.as_str(), d.line))
+                .collect::<Vec<_>>(),
+            [
+                ("artifact-table::centroid::invalid-number", Some(2)),
+                ("artifact-table::centroid::invalid-number", Some(3))
+            ]
+        );
+    }
+
+    /// Reject duplicate decoded keys, ambiguous dotted paths and malformed
+    /// tables at the file boundary instead of picking one coordinate.
+    #[test]
+    fn sidecar_precision_ambiguous_keys_cannot_select_a_coordinate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("centroid.json");
+        for text in [
+            r#"[{"X":1,"\u0058":2}]"#,
+            r#"[{"position":{"X":1},"position.X":2}]"#,
+            r#"[{"Ref":"R1"},42]"#,
+            r#"[{"X":3}] extra"#,
+        ] {
+            fs::write(&path, text).unwrap();
+            let err = load_text_artifacts(std::slice::from_ref(&path)).unwrap_err();
+            assert!(format!("{err:#}").contains("centroid.json"));
+        }
+    }
+
+    /// A floating workbook value denotes the binary number supplied by
+    /// the reader. Text remains an independent decimal source.
+    #[test]
+    fn sidecar_precision_workbook_float_retains_its_dyadic_value() {
+        let binary = super::spreadsheet_cell_text(&calamine::Data::Float(0.1));
+        assert_eq!(
+            binary.parse::<hyperreal::Rational>().unwrap(),
+            hyperreal::Rational::fraction(3602879701896397_i64, 36028797018963968_u64).unwrap()
+        );
+        assert_eq!(
+            super::spreadsheet_cell_text(&calamine::Data::String("0.1".into())),
+            "0.1"
+        );
+        assert_eq!(
+            super::spreadsheet_cell_text(&calamine::Data::Float(2.0)),
+            "2"
+        );
+    }
+
+    /// A selected sheet with two equivalent column names must keep both
+    /// cells and expose a duplicate header to the table diagnostics.
+    #[test]
+    fn sidecar_precision_sheet_merge_keeps_duplicate_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("centroid.xlsx");
+        write_two_sheet_xlsx(
+            &path,
+            &[
+                &["Ref", "X", "X", "Y", "Rotation", "Side"],
+                &["R1", "1", "2", "3", "0", "Top"],
+            ],
+            &[
+                &["Ref", "X", "Y", "Rotation", "Side"],
+                &["R2", "4", "5", "0", "Bot"],
+            ],
+        );
+        let files =
+            load_text_artifacts_with_sheets(&[path], &["Top".into(), "Bottom".into()]).unwrap();
+        assert!(
+            files[0].text.contains("R1\t1\t2\t3\t0\tTop"),
+            "{}",
+            files[0].text
+        );
+        assert!(files[0].text.contains("R2\t4\t\t5\t0\tBot"));
+        let diagnostics = crate::checks::text_artifact_parser_diagnostics(
+            &files[0],
+            crate::checks::TextArtifactParserKind::Centroid,
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code == "artifact-table::centroid::duplicate-header")
+        );
+    }
+
+    /// Without a sheet request, preserve readable fragments from a workbook the
+    /// reader cannot open.
     #[test]
     fn text_artifact_loader_keeps_binary_spreadsheets_non_fatal() {
         let path =
@@ -11111,6 +11376,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Load the header and representative part cells from a single worksheet.
     #[test]
     fn text_artifact_loader_extracts_xlsx_tables() {
         let path =
@@ -11135,6 +11401,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Default selection combines compatible rows under a single header.
     #[test]
     fn text_artifact_loader_merges_workbook_sheets_with_matching_headers() {
         let path = std::env::temp_dir().join(format!(
@@ -11161,6 +11428,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// An explicit back sheet excludes front data and keeps its own column names.
     #[test]
     fn text_artifact_loader_extracts_selected_workbook_sheet() {
         let path = std::env::temp_dir().join(format!(
@@ -11184,6 +11452,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Align designator aliases and pad missing part and variant fields in both
+    /// directions.
     #[test]
     fn text_artifact_loader_merges_selected_workbook_sheets_with_different_headers() {
         let path = std::env::temp_dir().join(format!(
@@ -11213,6 +11483,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Project a named component array into a table with numeric quantities and
+    /// part identifiers.
     #[test]
     fn text_artifact_loader_extracts_json_tables() {
         let path =
@@ -11234,6 +11506,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Search through release metadata and flatten nested manufacturer names and
+    /// part numbers.
     #[test]
     fn text_artifact_loader_extracts_nested_json_tables_and_flattened_fields() {
         let path = std::env::temp_dir().join(format!(
@@ -11266,6 +11540,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// Check that explicit package inputs reach the report with their expected file
+    /// roles.
     #[test]
     fn input_manifest_records_readiness_artifacts() {
         let cli = Cli::parse_from([
@@ -11303,6 +11579,8 @@ pub(crate) mod tests {
         assert_eq!(manifest.len(), 7);
     }
 
+    /// Create a single worksheet of inline strings in a temporary workbook for
+    /// loader tests.
     fn write_minimal_xlsx(path: &std::path::Path, rows: &[&[&str]]) {
         use std::io::Write as _;
 
@@ -11355,7 +11633,7 @@ pub(crate) mod tests {
             for (column_index, cell) in row.iter().enumerate() {
                 sheet.push_str(&format!(
                     r#"<c r="{}{}" t="inlineStr"><is><t>{}</t></is></c>"#,
-                    xlsx_column_name(column_index),
+                    super::spreadsheet_column_name(column_index),
                     row_index + 1,
                     xml_escape(cell)
                 ));
@@ -11367,6 +11645,8 @@ pub(crate) mod tests {
         zip.finish().unwrap();
     }
 
+    /// Build a Top and Bottom workbook in that order with independently supplied
+    /// rows.
     fn write_two_sheet_xlsx(path: &std::path::Path, sheet1: &[&[&str]], sheet2: &[&[&str]]) {
         use std::io::Write as _;
 
@@ -11421,6 +11701,8 @@ pub(crate) mod tests {
         zip.finish().unwrap();
     }
 
+    /// Encode test rows as one-based inline string cells, retaining empty cells and
+    /// XML punctuation.
     fn xlsx_sheet_xml(rows: &[&[&str]]) -> String {
         let mut sheet = String::from(
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -11431,7 +11713,7 @@ pub(crate) mod tests {
             for (column_index, cell) in row.iter().enumerate() {
                 sheet.push_str(&format!(
                     r#"<c r="{}{}" t="inlineStr"><is><t>{}</t></is></c>"#,
-                    xlsx_column_name(column_index),
+                    super::spreadsheet_column_name(column_index),
                     row_index + 1,
                     xml_escape(cell)
                 ));
@@ -11442,6 +11724,7 @@ pub(crate) mod tests {
         sheet
     }
 
+    /// Store a quantity formula and its cached value of two in cell B2.
     fn write_formula_xlsx(path: &std::path::Path) {
         use std::io::Write as _;
 
@@ -11506,6 +11789,8 @@ pub(crate) mod tests {
         zip.finish().unwrap();
     }
 
+    /// Build a workbook with formatting, hidden content, formulas and auxiliary
+    /// parts to test evidence omitted from a plain table.
     fn write_workbook_semantics_xlsx(path: &std::path::Path) {
         use std::io::Write as _;
 
@@ -11680,20 +11965,7 @@ pub(crate) mod tests {
         zip.finish().unwrap();
     }
 
-    fn xlsx_column_name(mut index: usize) -> String {
-        let mut name = String::new();
-        loop {
-            let remainder = index % 26;
-            name.insert(0, (b'A' + remainder as u8) as char);
-            index /= 26;
-            if index == 0 {
-                break;
-            }
-            index -= 1;
-        }
-        name
-    }
-
+    /// Escape XML markup and double quotes in inline workbook fixture text.
     fn xml_escape(value: &str) -> String {
         value
             .replace('&', "&amp;")

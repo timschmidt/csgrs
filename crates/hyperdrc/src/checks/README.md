@@ -1147,6 +1147,27 @@ JLCPCB placement aliases. A header without rows still establishes a
 table for comparison when the reference column is recognized. Missing
 files are a manifest concern.
 
+The file runner converts structured inputs to one physical line per row.
+Diagnostics count lines in this table, including any formula comments.
+
+- JSON tables accept an object, an array of objects or a matrix with a
+  header row. Named arrays such as `components` and `placements` can sit
+  inside wrappers. Nested object fields become dotted headers. Supply
+  distinct keys and avoid collisions such as a literal `position.X` beside
+  the field `X` of `position`. Numbers retain their original decimal and
+  exponent spellings. The reader admits up to 127 nested containers.
+- Workbook formulas use cached results. Numeric checks on floating cells
+  are exact relative to the binary64 values returned by the workbook
+  reader. For example, binary64 `0.1` is
+  `3602879701896397/36028797018963968`. Use a text cell containing `0.1`
+  or `1/10` for an exact tenth. The file reader cannot recover prior
+  rounding or the original display precision.
+- By default, the first populated sheet sets the column order and later
+  compatible sheets add rows. Explicit worksheet flags select populated
+  tabs by name, ignoring ASCII case. Selected sheets can have different
+  headers. Columns align by normalized name and occurrence. Resolve
+  duplicate headers before relying on the selected coordinate column.
+
 - BOM checks cover quantity, fitted status, variant, part number, value,
   footprint, maker, supplier, lifecycle, approved alternate, optional cost
   and conflicting procurement data. A placeholder such as `TBD` gives no

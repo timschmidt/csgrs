@@ -788,7 +788,7 @@ pub struct Cli {
     #[arg(long = "bom")]
     pub bom_files: Vec<PathBuf>,
 
-    /// Workbook sheet name to extract from BOM spreadsheets. Repeat to merge same-header sheets.
+    /// Require a populated sheet in each BOM workbook. Repeat to merge by column name.
     #[arg(long = "bom-sheet")]
     pub bom_sheet_names: Vec<String>,
 
@@ -796,7 +796,7 @@ pub struct Cli {
     #[arg(long = "centroid")]
     pub centroid_files: Vec<PathBuf>,
 
-    /// Workbook sheet name to extract from centroid spreadsheets. Repeat to merge same-header sheets.
+    /// Require a populated sheet in each centroid workbook. Repeat to merge by column name.
     #[arg(long = "centroid-sheet")]
     pub centroid_sheet_names: Vec<String>,
 
@@ -804,7 +804,7 @@ pub struct Cli {
     #[arg(long = "netlist")]
     pub netlist_files: Vec<PathBuf>,
 
-    /// Workbook sheet name to extract from netlist spreadsheets. Repeat to merge same-header sheets.
+    /// Require a populated sheet in each netlist workbook. Repeat to merge by column name.
     #[arg(long = "netlist-sheet")]
     pub netlist_sheet_names: Vec<String>,
 

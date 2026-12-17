@@ -42,6 +42,8 @@ The source tree follows a few explicit boundaries:
   waivers, collects parser diagnostics, emits summaries, writes SVG overlays,
   and returns a `RunOutcome`. Its `run_cli` wrapper is the only layer that turns
   active findings into a non-zero process exit.
+- [`app/json_table.rs`](app/json_table.rs) selects a JSON sidecar table and
+  keeps number tokens intact until the field-specific checks parse them.
 
 ## User-Facing Configuration
 
@@ -117,12 +119,14 @@ The source tree follows a few explicit boundaries:
   BOM, centroid, netlist, README, fabrication drawing, assembly drawing, and
   rout drawing files are also consumed by `production-artifact-readiness` for
   assembly-sidecar structure, reference parity, grouped BOM references, DNP/DNI
-  handling, drawing role, and release-note/order-preflight checks. Binary
-  spreadsheet-like text sidecars are loaded lossily for now so the check can
-  report missing structure instead of aborting the run. XLS/XLSX/XLSM/XLSB/ODS
-  sidecars merge matching-header sheets, and `--bom-sheet`, `--centroid-sheet`,
-  and `--netlist-sheet` select named workbook tabs when needed; selected tabs
-  with different headers are merged by normalized header union.
+  handling, drawing role, and release-note/order-preflight checks.
+  XLS/XLSX/XLSM/XLSB/ODS sidecars merge matching headers by default.
+  If the reader cannot open a workbook in that mode, the loader retains
+  a best-effort text view and workbook diagnostics report the failure.
+  With `--bom-sheet`, `--centroid-sheet` or `--netlist-sheet`, each requested
+  tab must supply rows in each workbook for that role. Selected sheets
+  merge by normalized name and column occurrence. See the
+  [numeric input boundaries](checks/README.md#tables-and-reference-matching).
 - Drawing sidecars also feed parser diagnostics: SVG files are summarized by
   element type, DXF files are summarized by section/entity content, and binary
   DWG/ACIS/SAT files are retained with an explicit not-yet-imported diagnostic.

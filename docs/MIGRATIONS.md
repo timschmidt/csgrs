@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC structured production tables (2026-12-17)
+
+Regenerate production artifact reports and review waivers for placement
+collisions, quantity and rotation disagreements, invalid numbers and
+spreadsheet warnings. Check names and public signatures are unchanged.
+
+- Supply valid tables for `.json` sidecars. Mixed row shapes, duplicate
+  decoded keys and collisions between flattened headers within a row
+  now fail table loading. JSON decimal and exponent tokens pass directly
+  to field parsers, so nearby placements can remain distinct.
+- Check the new `spreadsheet-binary-numbers` diagnostic. A workbook
+  floating cell contributes the exact value returned by the reader.
+  Use text for a required decimal spelling such as `0.1`.
+- Each explicitly named sheet must exist and have rows in each workbook
+  for that role. Omit the sheet flags to use automatic header matching.
+  Parser diagnostics now use the same sheet selection as readiness.
+  Duplicate columns and hash-prefixed rows can expose additional issues
+  that previous exports hid.
+
 ## HyperDRC package names and Gerber metadata (2026-12-17)
 
 Regenerate file manifest and production artifact reports and review
