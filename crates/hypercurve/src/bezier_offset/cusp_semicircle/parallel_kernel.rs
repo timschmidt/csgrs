@@ -1088,6 +1088,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_frame_policy(policy)?, Ok);
         if let Some((_, distance)) =
             self.retained_parallel_normal_contact(other, &contact.parallel_parameter, policy)?
             && let Some(sign) = real_sign(&(-self.turn_sign() * distance * dot_scale), policy)
@@ -1171,11 +1173,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             policy,
         )?;
         Ok(
-            match other.apply_parallel_derivative_scale_to_tangent_sign(
-                sign,
-                &contact.parallel_parameter,
-                policy,
-            )? {
+            match decided!(
+                other.apply_parallel_derivative_scale_to_tangent_sign(
+                    sign,
+                    &contact.parallel_parameter,
+                    None,
+                    policy,
+                )?,
+                Ok
+            ) {
                 Some(sign) => Classification::Decided(sign),
                 None => Classification::Uncertain(UncertaintyReason::Predicate),
             },
@@ -1195,19 +1201,20 @@ impl BezierAlgebraicCuspSemicircle2 {
         contact: &BezierAlgebraicCuspSemicircleParallelContact2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<(RealSign, crate::classify::LineSide)>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let Some(frame) = self.data.frame.parallel_normal() else {
             return Ok(Classification::Decided(None));
         };
-        if !policy.accepts_retained_policy(frame.policy) {
-            return Err(CurveError::Topology(
-                "a selected-normal endpoint tangent crossed predicate policies".into(),
-            ));
-        }
+        decided!(self.consume_frame_policy(policy)?, Ok);
         let shares_tangent_parameter = other.source() == frame.center_support.source()
-            && frame
-                .center_parameter
-                .same_value(&contact.parallel_parameter.clone().into(), policy)?
-                == Classification::Decided(true);
+            && decided!(
+                optional_predicate(
+                    frame
+                        .center_parameter
+                        .same_value(&contact.parallel_parameter.clone().into(), policy)?
+                ),
+                Ok
+            ) == Some(true);
         if !shares_tangent_parameter {
             return Ok(Classification::Decided(None));
         }
@@ -1812,15 +1819,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             )?,
             Ok
         );
-        let tangent_cross_sign = if source_cross == RealSign::Zero {
-            Some(RealSign::Zero)
-        } else {
+        let tangent_cross_sign = decided!(
             other.apply_parallel_derivative_scale_to_tangent_sign(
                 Classification::Decided(source_cross),
                 &candidate,
+                None,
                 policy,
-            )?
-        };
+            )?,
+            Ok
+        );
         Ok(Classification::Decided(Some(
             BezierAlgebraicCuspSemicircleParallelContact2 {
                 parallel_parameter: candidate,
@@ -2281,15 +2288,15 @@ impl BezierAlgebraicCuspSemicircle2 {
                     fast.pair_expression_sign(&fast.tangent_cross_source, &candidate, policy,)?,
                     Ok
                 );
-                let tangent_cross_sign = if source_cross == RealSign::Zero {
-                    Some(RealSign::Zero)
-                } else {
+                let tangent_cross_sign = decided!(
                     other.apply_parallel_derivative_scale_to_tangent_sign(
                         Classification::Decided(source_cross),
                         &candidate,
+                        None,
                         policy,
-                    )?
-                };
+                    )?,
+                    Ok
+                );
                 contacts.push(BezierAlgebraicCuspSemicircleParallelContact2 {
                     parallel_parameter: candidate,
                     tangent_cross_sign,
@@ -2417,15 +2424,15 @@ impl BezierAlgebraicCuspSemicircle2 {
                         }
                     }
                 };
-                if source_cross == RealSign::Zero {
-                    Some(RealSign::Zero)
-                } else {
+                decided!(
                     other.apply_parallel_derivative_scale_to_tangent_sign(
                         Classification::Decided(source_cross),
                         &candidate,
+                        None,
                         policy,
-                    )?
-                }
+                    )?,
+                    Ok
+                )
             };
             contacts.push(BezierAlgebraicCuspSemicircleParallelContact2 {
                 parallel_parameter: candidate,
@@ -2668,15 +2675,15 @@ impl BezierAlgebraicCuspSemicircle2 {
                 )?,
                 Ok
             );
-            let tangent_cross_sign = if source_cross == RealSign::Zero {
-                Some(RealSign::Zero)
-            } else {
+            let tangent_cross_sign = decided!(
                 other.apply_parallel_derivative_scale_to_tangent_sign(
                     Classification::Decided(source_cross),
                     &candidate,
+                    None,
                     policy,
-                )?
-            };
+                )?,
+                Ok
+            );
             contacts.push(BezierAlgebraicCuspSemicircleParallelContact2 {
                 parallel_parameter: candidate,
                 tangent_cross_sign,
@@ -3795,15 +3802,15 @@ impl BezierAlgebraicCuspSemicircle2 {
                 )?,
                 Ok
             );
-            let tangent_cross_sign = if source_cross == RealSign::Zero {
-                Some(RealSign::Zero)
-            } else {
+            let tangent_cross_sign = decided!(
                 other.apply_parallel_derivative_scale_to_tangent_sign(
                     Classification::Decided(source_cross),
                     &candidate,
+                    None,
                     policy,
-                )?
-            };
+                )?,
+                Ok
+            );
             contacts.push(BezierAlgebraicCuspSemicircleParallelContact2 {
                 parallel_parameter: candidate,
                 tangent_cross_sign,
@@ -4297,8 +4304,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         other: &BezierParallel2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParallelParameterMap2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_frame_policy(policy)?, Ok);
         let publish = |system| {
-            Classification::Decided(BezierAlgebraicCuspSemicircleParallelParameterMap2 {
+            crate::policy::decided_after_work(BezierAlgebraicCuspSemicircleParallelParameterMap2 {
                 data: Arc::new(BezierAlgebraicCuspSemicircleParallelParameterMapData2 {
                     semicircle: self.clone(),
                     parallel: other.clone(),
@@ -4317,7 +4326,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                         },
                     ));
                 }
-                Classification::Uncertain(reason) if !self.uses_selected_chord_normal_frame() => {
+                Classification::Uncertain(reason)
+                    if reason.is_resource_failure() || !self.uses_selected_chord_normal_frame() =>
+                {
                     return Ok(Classification::Uncertain(reason));
                 }
                 Classification::Uncertain(_) => {}
@@ -4366,7 +4377,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             reduce_algebraic_cusp_bivariate(system.speed_squared, self.cusp_parameter(), policy,)?,
             Ok
         );
-        Ok(Classification::Decided(
+        Ok(crate::policy::decided_after_work(
             self.parallel_parameter_map_from_reduced(
                 other,
                 incidence,

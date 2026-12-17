@@ -50958,6 +50958,106 @@ Local evidence branch `rustdoc-circle-incidence-20261217` at
 `362b40d59e3c08f23a0b8e0001e063df325b4b91` retains `docs/evidence/2026-12-17-circle-incidence`
 (87 files, 1,550,620 bytes, digest `9ea3f2b0029632443f528228cf42f31977f481e963cf778d4db14133f1914d73`).
 
+## Pair-selected circle contacts and conic inversion (17 December 2026)
+
+From `d2aeeaf139dd8bb2cdcbd5668cfd24fa5110d703`, reviewed
+`crates/hypercurve/src/bezier_offset/conversion_tests/pair_radial_replay.rs`
+in full. The remaining reviews here are partial. P6, P8–P11, P14–P20 and
+P35–P37 apply to selected circle contacts with rational targets and analytic
+parallels, including later queries on cached systems in either policy.
+
+In `crates/hypercurve/src/bezier_offset.rs`, traced pair and represented
+frames through the rational incidence, component, conic inverse and parallel
+systems. The two projections eliminate different radicals. Candidate replay
+must preserve the center selection, weight, positive speed when a normal is
+needed, and half-plane. The cross and dot terms need the same positive
+scale before addition. Reviewed angular endpoint order and bracket refinement.
+In `crates/hypercurve/src/bezier_offset/recursive_field.rs`, traced direct,
+interval and chart proofs of tangent and diameter signs. A resource refusal
+now stops fallback.
+
+The unit quarter `(1−t²,2t)/(1+t²)` meets the diameter through `(3/5,4/5)`
+at `t=1/2`. Trying the opposite endpoint first used to pass `−2` (or `3`
+after reversal) to the bounded importer, raising `InvalidBezierParameter`.
+Reviewed the comparison and import boundary in
+`crates/hypercurve/src/bezier_offset/represented.rs`,
+`crates/hypercurve/src/bezier_parameter.rs` and
+`crates/hypersolve/src/represented_root.rs`. Strict comparisons now test the
+unclipped inverse against zero and one before import. The exterior candidate
+leaves the antipodal cut available. Its selected half-plane vanishes and
+the signed diameter is negative. The closed prefix ending at the midpoint
+also owns the cut. The original exterior charts, projective base point and
+independent field tests remain in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Documented
+seven existing tests and the chart helper there.
+
+Reviewed contact maps in `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`,
+equation construction and component scheduling in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`
+and map publication, contact assembly and endpoint topology in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs`.
+Angular order, tangent queries, bracket and equation reuse now consume
+inherited qualification. Work refusal applies to warm lookups and new
+results. Traced the shared scale helper in
+`crates/hypercurve/src/bezier_offset/parallel.rs` and callers in
+`crates/hypercurve/src/bezier_offset/parallel/rational_kernel.rs`.
+One private helper accepts an optional scale override and returns a
+classified optional sign. A known zero product avoids a derivative query.
+A missing tangent permits geometric fallback. Storage or work refusal
+propagates to the caller.
+
+The new tests include the diagonal `Q(t)=(t,t−1)` on the unit circle at
+zero and one. For start radial `(−a,−a)` with `a²=1/2` and
+`a>0`, the first visit has diameter projection `a`. Its counterclockwise
+tangent `(1,0)` has positive cross and dot with `(1,1)`. On the isolated
+parent, 16 of 18 witnesses failed, including five lost qualifications,
+nine resource failures and two invalid inverse imports. Regularity and
+half selection already respected refusal. The same assertions now pass
+including retries. The verifier checks fixture identity across the old
+private helper signature.
+
+Private Rustdoc HTML and JSON passed with warnings denied in both
+configurations. Checked 104 description occurrences per build across
+17 pages, including both paths to `BezierParallel2`. Compared expanded
+implementations with field order, labels and derived methods on 13
+structures. With Cargo's test dependencies and `--cfg test`, Rustdoc
+exposed two broken interval links on the square in
+`crates/hypercurve/src/bezier_region/tests/chord_winding.rs`.
+Corrected both and reviewed `scripts/test-hypercurve-rustdoc.py` in full.
+Its new `--test-helpers` mode rejected the original JSON. It checks both
+the square and shifted quarter charts. Both private test builds now pass
+with warnings denied and include the new module and all seven helpers.
+A plain Cargo Rustdoc invocation with the test profile lacked the
+`proptest` dependency. The archived `dphelpers.sh` reuses Cargo's test
+compiler arguments to reproduce this check.
+Expanded documented tests rose to 1,560/2,585 default and 1,625/2,650
+all features. Relative to the preceding inventory, 108 declaration gaps
+closed including one removed private wrapper, and seven existing test
+gaps closed. No new gaps appeared. Hypercurve retains 1,411/1,412
+declaration gaps (zero public), 43 handwritten trait member gaps and
+1,025 test gaps in either mode. Of the declarations, 99 remain in the
+offset root. Generated members and named re-exports remain separate.
+
+Validation passed 211 selected debug tests per mode, 343 all-feature
+release unit tests and 116 integration tests across intersection,
+region promotion, selected-fiber incidence, qualified queries, similarity
+and SVG replay. Both trim-or-extend policies exercised fillet, Boolean
+reuse and a further offset. Downstream checks passed 30 HyperBREP and
+three HyperDRC tests. After correcting the last test-only Markdown,
+repeated 24 winding and contact tests per mode, private builds, expanded
+and generated inventories, workspace formatting, all-feature Hypercurve
+library and test Clippy with warnings denied, and 25 tooling tests.
+The final inventory matched byte for byte. The rational overlap bench
+completed 250 iterations and four circle editing workloads completed
+ten iterations each. The largest peak RSS across twelve isolated release
+runs was 18,048 KiB. These are completion observations. No performance
+comparison, universal closure or workspace-wide coverage claim follows.
+The owner waived full workflow validation.
+
+Local evidence branch `rustdoc-pair-radial-20261217` at
+`2eaaf1c7437e8a947b29f5079e2c32690045ce53` retains `docs/evidence/2026-12-17-pair-radial`
+(90 files, 1,405,925 bytes, digest `b8571af3a1812f0e441eaad39f0d9c2ffb2714421ef820380928614da2d106c0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51183,8 +51283,12 @@ retained point incidence and parameter order that feed four-endpoint refinement.
 Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic
-circle-incidence multiplicity and tangent proofs. Check direct-pair tangent and diameter signs and represented-center candidate scheduling in
-the recursive circle/parallel consumer. Check resource
+circle-incidence multiplicity and tangent proofs. Trace the two affine
+differences in `represented_rational_contact_location` that currently
+share a predicate failure, and the speed and parameter checks in
+`retained_parallel_normal_contact` that can decline the specialization.
+Follow resource refusals through the remaining parallel endpoint and
+conic range fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
 promotion. Audit raw approximate construction entry points for an enclosing
 observation and explicit replay of inherited qualification. Trace fallback from recursive circle-pair support and shared tangent proofs when center or discriminant signs decline. The region transform creates a fresh selected-circle cache beside its lazy similarity and uses the same affine coefficients throughout its loop walk. Check policy replay in the shared chord-image lookup when frame dependencies and the outer region request different policies. Trace storage-size and reservation failures in selected-fiber minors through their public error mapping. Continue with mixed selected-fiber and recursive parameter order. Check refusal

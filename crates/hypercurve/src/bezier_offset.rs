@@ -2600,18 +2600,28 @@ struct BezierAlgebraicCuspSemicircleAxisChordParameterMapSystem2 {
 /// rational, analytic-parallel, and later chord targets.
 #[derive(Debug)]
 struct BezierSelectedRadialCircleFrameSystem2 {
+    /// Joint root selection and original supports behind the generated center.
     pair_map: BezierAlgebraicCuspSemicirclePairParameterMap2,
     /// Similarity-free systems may reuse the pair map's canonical recursive
     /// base. A transformed frame has different coefficient polynomials and
     /// therefore must retain a distinct base allocation.
     canonical_pair_field: bool,
+    /// Sign of the pair radical in world coordinates, negated by a reflection.
     branch: i8,
+    /// Polynomial under the pair radical, zero for a tangency.
     discriminant: TrivariatePolynomial,
+    /// Positive common divisor from the two center weights and squared separation.
     denominator: TrivariatePolynomial,
+    /// Abscissa numerator of the selected intersection used as the new center.
     center_x: SquareRootExpression<TrivariatePolynomial>,
+    /// Ordinate numerator on the same sheet as the abscissa.
     center_y: SquareRootExpression<TrivariatePolynomial>,
+    /// Horizontal displacement numerator from the anchoring support center to the
+    /// intersection.
     radial_x: SquareRootExpression<TrivariatePolynomial>,
+    /// Vertical displacement numerator from the same support.
     radial_y: SquareRootExpression<TrivariatePolynomial>,
+    /// Signed divisor taking the support displacement to a unit start direction.
     normal_denominator: Real,
 }
 
@@ -2705,14 +2715,25 @@ struct BezierSelectedRadialCircleFrameSource2<'a> {
 /// one-radical `incidence` expression.
 #[derive(Debug)]
 struct BezierSelectedRadialCircleRationalSystem2 {
+    /// Supplies the first two selected parameters in the original support order.
     pair_map: BezierAlgebraicCuspSemicirclePairParameterMap2,
+    /// World-space sheet used when replaying the circle-pair radical.
     branch: i8,
+    /// Radicand shared by the center and radial direction after transport.
     discriminant: TrivariatePolynomial,
+    /// Squared distance minus radius squared after clearing the common weight.
     incidence: SquareRootExpression<TrivariatePolynomial>,
+    /// Norm over the pair radical. Its roots can also belong to the opposite sheet.
     incidence_projection: TrivariatePolynomial,
+    /// Turn-adjusted radial cross product, positive in the selected interior.
     selected_half_plane: SquareRootExpression<TrivariatePolynomial>,
+    /// Projection onto the start radial, positive at the start and negative at the
+    /// end.
     diameter: SquareRootExpression<TrivariatePolynomial>,
+    /// Squared radius times the positive factor used for the diameter projection.
     radius_squared_denominator: TrivariatePolynomial,
+    /// Oriented circle tangent crossed with the rational target tangent, up to
+    /// positive scale.
     tangent_cross: SquareRootExpression<TrivariatePolynomial>,
     /// Signed angular velocity `cross(Q-C,Q')`. Its exact zeros partition a
     /// coincident rational-circle component into monotone parameter cells.
@@ -2725,19 +2746,34 @@ struct BezierSelectedRadialCircleRationalSystem2 {
 /// owning recursive system handles components and every higher carrier.
 #[derive(Debug)]
 struct BezierDirectPairRadialParallelFastPath2 {
+    /// Root pair defining the circle center and anchoring the first two tensor axes.
     pair_map: BezierAlgebraicCuspSemicirclePairParameterMap2,
+    /// Sheet of the transformed pair contact, including any reversal by reflection.
     branch: i8,
+    /// First radicand, shared by the selected center and radial.
     pair_discriminant: TrivariatePolynomial,
+    /// Second radicand, the squared homogeneous source tangent on the target axis.
     candidate_speed_squared: TrivariatePolynomial,
+    /// Circle residual on the selected pair sheet and positive source-speed sheet.
     incidence: TwoSquareRootExpression<TrivariatePolynomial>,
+    /// Eliminate the target speed root first while retaining the pair radical.
     incidence_candidate_norm: SquareRootExpression<TrivariatePolynomial>,
+    /// Eliminate both radicals for scheduling. Every candidate needs signed replay.
     incidence_projection: TrivariatePolynomial,
+    /// Turn-adjusted cross product with the start radial after clearing both weights.
     selected_half_plane: TwoSquareRootExpression<TrivariatePolynomial>,
+    /// Scaled dot product of the start radial with the displacement to the parallel.
     diameter: TwoSquareRootExpression<TrivariatePolynomial>,
+    /// Squared radius at the same positive scale as the diameter on regular visits.
     radius_squared_denominator: TwoSquareRootExpression<TrivariatePolynomial>,
+    /// Cross with the source tangent. The normal displacement cancels from this sign.
     tangent_cross_source: SquareRootExpression<TrivariatePolynomial>,
+    /// Dot with the source tangent including the positive speed factor needed for
+    /// addition.
     tangent_dot_source: TwoSquareRootExpression<TrivariatePolynomial>,
+    /// Univariate source weight for rejecting poles before classifying a candidate.
     target_weight: Vec<Real>,
+    /// Univariate squared tangent numerator for excluding undefined unit normals.
     target_speed_squared: Vec<Real>,
 }
 
@@ -2747,9 +2783,13 @@ struct BezierDirectPairRadialParallelFastPath2 {
 /// angular predicates after an incidence root has survived exact replay.
 #[derive(Debug)]
 struct BezierRepresentedCircleRationalSystem2 {
+    /// Full selection retained for angular tests once incidence has been established.
     frame: BezierRepresentedSelectedRadialCircleFrame2,
+    /// Independent center roots before the final rational-curve parameter axis.
     sources: Vec<AlgebraicRootRepresentation>,
+    /// Squared radial residual multiplied by the square of the target weight.
     incidence: DenseTensorPolynomial,
+    /// Negative turn times the radial–tangent dot product in a positive weight chart.
     tangent_cross: DenseTensorPolynomial,
 }
 
@@ -2759,11 +2799,19 @@ struct BezierRepresentedCircleRationalSystem2 {
 /// incidence has proved identically zero.
 #[derive(Debug)]
 struct BezierRepresentedCircleRationalComponentSystem2 {
+    /// Selected roots spanning both center and unit radial coordinates.
     sources: Vec<AlgebraicRootRepresentation>,
+    /// Signed radial cross product that selects the closed half when nonnegative.
     selected_half_plane: DenseTensorPolynomial,
+    /// Start radial dotted with the displacement, scaled by the positive target
+    /// weight.
     diameter: DenseTensorPolynomial,
+    /// Squared radius times the target weight for normalized angular comparisons.
     radius_squared_denominator: DenseTensorPolynomial,
+    /// Radial cross tangent numerator whose zeros split the angular sweep.
     angular_tangent: DenseTensorPolynomial,
+    /// Proved diameter cuts on a short quadratic arc. An empty list proves no cut.
+    /// None leaves the tensor projection responsible for finding them.
     quadratic_selected_parameters: Option<Vec<BezierParameter2>>,
 }
 
@@ -2772,14 +2820,23 @@ struct BezierRepresentedCircleRationalComponentSystem2 {
 /// two antipodal boundary points.
 #[derive(Debug)]
 struct BezierRepresentedQuadraticConicInverse2 {
+    /// Isolated center coordinates used to build both diameter endpoints.
     center: [AlgebraicRootRepresentation; 2],
+    /// Reference direction before applying the signed radius and antipodal choice.
     unit_radial: [AlgebraicRootRepresentation; 2],
+    /// Multiplier from that reference to the parameter-zero displacement.
     signed_radius: Real,
+    /// Dual linear form for twice the last homogeneous control coordinate.
     numerator: [Real; 3],
+    /// Middle dual coordinate plus twice the last. Evaluate only for an interior
+    /// inverse.
     denominator: [Real; 3],
 }
 
 impl BezierRepresentedCircleRationalComponentSystem2 {
+    /// Isolate candidate zeros in the finite range. A box proof or direct sign at the
+    /// selected tuple must exclude roots belonging only to algebraic conjugates.
+    /// Preserve non-discrete projections.
     fn parameters(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -2832,6 +2889,8 @@ impl BezierRepresentedCircleRationalComponentSystem2 {
         ))
     }
 
+    /// Append the target visit as the final selected axis before signing a component
+    /// equation at this frame.
     fn sign(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -2929,6 +2988,7 @@ fn represented_biaffine_ratio(
     numerator: &[Real; 3],
     denominator: &[Real; 3],
 ) -> Classification<AlgebraicRootRepresentation> {
+    decided!(crate::policy::decided_after_work(()));
     if !x.is_valid() || !y.is_valid() {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
@@ -3020,6 +3080,7 @@ fn represented_biaffine_ratio(
     };
     let mut last_reason = UncertaintyReason::Predicate;
     for refinement_steps in [0_usize, 4, 8, 16, 32, 64, 128, 256, 512] {
+        decided!(crate::policy::decided_after_work(()));
         let x = refined_represented_root(x, refinement_steps);
         let y = refined_represented_root(y, refinement_steps);
         let (Some(numerator), Some(denominator)) = (
@@ -3034,6 +3095,9 @@ fn represented_biaffine_ratio(
         match represented_univariate_coordinate(&coefficients, &interval.lower, &interval.upper, &x)
         {
             Classification::Decided(parameter) => return Classification::Decided(parameter),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Classification::Uncertain(reason);
+            }
             Classification::Uncertain(reason) => last_reason = reason,
         }
     }
@@ -3045,58 +3109,59 @@ impl BezierRepresentedQuadraticConicInverse2 {
     /// rational quadratic. Each intermediate construction combines at most
     /// two already isolated algebraic values, avoiding one high-rank tensor
     /// eliminant while retaining exact singleton-root evidence throughout.
+    /// An exterior inverse belongs to the supporting conic only. Try the
+    /// other end of the diameter unless a resource refusal stopped the solve.
     fn interior_parameter(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParameter2>> {
+        use crate::policy::classify_result_with_work;
         let strict = policy.strict_counterpart();
+        let candidate =
+            |endpoint_sign: Real| -> CurveResult<Classification<Option<BezierParameter2>>> {
+                let radial_scale = &self.signed_radius * &endpoint_sign;
+                let coordinate = |axis: usize| {
+                    represented_affine_coordinate(
+                        &[
+                            (&self.center[axis], &Real::one()),
+                            (&self.unit_radial[axis], &radial_scale),
+                        ],
+                        &Real::zero(),
+                    )
+                };
+                let x = decided!(coordinate(0), Ok);
+                let y = decided!(coordinate(1), Ok);
+                let parameter = decided!(
+                    represented_biaffine_ratio(&x, &y, &self.numerator, &self.denominator),
+                    Ok
+                );
+                // The opposite diameter endpoint may invert outside the
+                // authored arc. Only a proved interior root may be clipped
+                // to the unit interval by the bounded parameter importer.
+                let after_zero = decided!(
+                    represented_order_to_real(&parameter, &Real::zero(), &strict),
+                    Ok
+                );
+                let before_one = decided!(
+                    represented_order_to_real(&parameter, &Real::one(), &strict),
+                    Ok
+                );
+                if !after_zero.is_gt() || !before_one.is_lt() {
+                    return Ok(Classification::Decided(None));
+                }
+                Ok(represented_strict_interior_bezier_parameter(&parameter)?.map(Some))
+            };
         let mut last_reason = UncertaintyReason::Predicate;
         for endpoint_sign in [Real::one(), Real::from(-1_i8)] {
-            let radial_scale = &self.signed_radius * &endpoint_sign;
-            let coordinate = |axis: usize| {
-                represented_affine_coordinate(
-                    &[
-                        (&self.center[axis], &Real::one()),
-                        (&self.unit_radial[axis], &radial_scale),
-                    ],
-                    &Real::zero(),
-                )
-            };
-            let (x, y) = match (coordinate(0), coordinate(1)) {
-                (Classification::Decided(x), Classification::Decided(y)) => (x, y),
-                (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
-                    last_reason = reason;
-                    continue;
+            match classify_result_with_work(|| candidate(endpoint_sign))? {
+                Classification::Decided(Some(parameter)) => {
+                    return Ok(Classification::Decided(parameter));
                 }
-            };
-            let parameter =
-                match represented_biaffine_ratio(&x, &y, &self.numerator, &self.denominator) {
-                    Classification::Decided(parameter) => parameter,
-                    Classification::Uncertain(reason) => {
-                        last_reason = reason;
-                        continue;
-                    }
-                };
-            let parameter = match represented_strict_interior_bezier_parameter(&parameter)? {
-                Classification::Decided(parameter) => parameter,
-                Classification::Uncertain(reason) => {
-                    last_reason = reason;
-                    continue;
+                Classification::Decided(None) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
                 }
-            };
-            let zero = BezierParameter2::Exact(Real::zero());
-            let one = BezierParameter2::Exact(Real::one());
-            let after_zero = parameter.cmp_by_refinement_with_policy(&zero, &strict)?;
-            let before_one = parameter.cmp_by_refinement_with_policy(&one, &strict)?;
-            match (after_zero, before_one) {
-                (
-                    Classification::Decided(std::cmp::Ordering::Greater),
-                    Classification::Decided(std::cmp::Ordering::Less),
-                ) => return Ok(Classification::Decided(parameter)),
-                (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
-                    last_reason = reason
-                }
-                _ => {}
+                Classification::Uncertain(reason) => last_reason = reason,
             }
         }
         Ok(Classification::Uncertain(last_reason))
@@ -3110,7 +3175,9 @@ impl BezierRepresentedQuadraticConicInverse2 {
 /// replayed on the authored positive sheet.
 #[derive(Clone, Debug)]
 struct BezierRepresentedCircleParallelExpression2 {
+    /// Term independent of the positive source speed root.
     rational: DenseTensorPolynomial,
+    /// Coefficient multiplied by that root when restoring the selected normal.
     radical: DenseTensorPolynomial,
 }
 
@@ -3124,15 +3191,28 @@ struct BezierRepresentedCircleParallelExpression2 {
 /// normal came from unrelated endpoint fields.
 #[derive(Debug)]
 struct BezierRepresentedCircleParallelSystem2 {
+    /// Selected roots spanning the represented center and unit direction.
     sources: Vec<AlgebraicRootRepresentation>,
+    /// Squared incidence equation for finding candidates on either speed sheet.
     projection: DenseTensorPolynomial,
+    /// Original circle residual for rejecting the conjugate normal after projection.
     circle: BezierRepresentedCircleParallelExpression2,
+    /// Turn-adjusted cross product with the start radial on the positive speed sheet.
     selected_half_plane: BezierRepresentedCircleParallelExpression2,
+    /// Projection onto the start radial at the same scale as the squared radius.
     diameter: BezierRepresentedCircleParallelExpression2,
+    /// Squared radius multiplied by W²√S for a target with weight W and squared speed
+    /// numerator S.
     radius_squared_denominator: BezierRepresentedCircleParallelExpression2,
+    /// Circle tangent crossed with the source tangent before derivative orientation
+    /// is applied.
     tangent_cross_source: DenseTensorPolynomial,
+    /// Circle tangent dotted with the source tangent at the positive speed scale.
     tangent_dot_source: BezierRepresentedCircleParallelExpression2,
+    /// Squared homogeneous tangent length defining the unit normal's positive
+    /// radical.
     speed_squared: DenseTensorPolynomial,
+    /// Source denominator, required to be nonzero even at a projected root.
     weight: DenseTensorPolynomial,
 }
 
@@ -3143,18 +3223,34 @@ struct BezierRepresentedCircleParallelSystem2 {
 /// while recursive frames may use the smaller center-only projection merely
 /// as a root schedule and replay every candidate in their retained tower.
 struct BezierRepresentedCenterParallelSystem2 {
+    /// Independent root selections before the target axis, shared by all frame
+    /// coordinates.
     sources: Vec<AlgebraicRootRepresentation>,
+    /// Center components followed, when requested, by the unit radial components.
     coordinates: Vec<DenseTensorPolynomial>,
+    /// Norm of the residual over the speed radical. Roots alone do not prove
+    /// incidence.
     projection: DenseTensorPolynomial,
+    /// Residual before eliminating the positive source speed, with the source weight
+    /// cleared.
     circle: BezierRepresentedCircleParallelExpression2,
+    /// Source abscissa numerator minus the center abscissa times the source weight.
     radial_x: DenseTensorPolynomial,
+    /// Source ordinate numerator relative to the same center and weight.
     radial_y: DenseTensorPolynomial,
+    /// Negated vertical tangent numerator times the signed left offset.
     normal_x: DenseTensorPolynomial,
+    /// Horizontal tangent numerator times the signed left offset.
     normal_y: DenseTensorPolynomial,
+    /// Horizontal homogeneous tangent numerator before normalization.
     tangent_x: DenseTensorPolynomial,
+    /// Vertical homogeneous tangent numerator in the same parameter direction.
     tangent_y: DenseTensorPolynomial,
+    /// Sum of squared tangent numerators used to normalize the signed displacement.
     speed_squared: DenseTensorPolynomial,
+    /// Target weight W, equal to one for an unweighted polynomial span.
     weight: DenseTensorPolynomial,
+    /// W² clears source denominators without changing signs on a finite chart.
     weight_squared: DenseTensorPolynomial,
 }
 
@@ -6950,6 +7046,9 @@ fn algebraic_cusp_semicircle_endpoint_parameter(
     }
 }
 
+/// Order a known diameter endpoint against a scalar or an interior
+/// visit against either endpoint. Other interior comparisons need the
+/// native map. A failed endpoint comparison remains uncertain.
 fn algebraic_cusp_semicircle_endpoint_contact_order(
     location: BezierAlgebraicCuspSemicircleContactLocation2,
     parameter: &Real,
@@ -6975,6 +7074,9 @@ fn algebraic_cusp_semicircle_endpoint_contact_order(
     )
 }
 
+/// Bisect the previous bracket, initially `[0,1]`, at most the requested number of
+/// additional times. Keep exact equality at the first matching midpoint and propagate
+/// undecided comparisons.
 fn refine_algebraic_cusp_semicircle_parameter_bracket(
     bracket: Option<&BezierAlgebraicCuspSemicircleParameterBracket2>,
     refinement_steps: usize,
@@ -7053,6 +7155,8 @@ fn algebraic_constant_point_image(
     )
 }
 
+/// Borrow ordered scalar bounds. An exact parameter supplies both ends of a singleton
+/// bracket.
 fn cusp_semicircle_parameter_bracket_bounds(
     bracket: &BezierAlgebraicCuspSemicircleParameterBracket2,
 ) -> (&Real, &Real) {
@@ -8170,10 +8274,14 @@ fn selected_axis_parameters_in_domain(
 }
 
 impl BezierDirectPairRadialParallelFastPath2 {
+    /// Recover the two native source parameters in tensor order. A deeper dependency
+    /// requires the recursive system.
     fn compact_source_parameters(&self) -> Option<[BezierParameter2; 2]> {
         self.pair_map.compact_source_parameters()
     }
 
+    /// Sign the part independent of the target speed root on the original pair
+    /// branch. Missing source axes leave this specialization unsupported.
     fn pair_expression_sign(
         &self,
         expression: &SquareRootExpression<TrivariatePolynomial>,
@@ -8194,6 +8302,8 @@ impl BezierDirectPairRadialParallelFastPath2 {
         )
     }
 
+    /// Restore both the oriented pair radical and the positive target speed at a
+    /// selected target visit.
     fn expression_sign(
         &self,
         expression: &TwoSquareRootExpression<TrivariatePolynomial>,
@@ -8215,6 +8325,8 @@ impl BezierDirectPairRadialParallelFastPath2 {
         )
     }
 
+    /// Isolate the twice-projected roots on the requested axis domain. Replay the
+    /// original two-root equation to reject conjugates.
     fn expression_parameters(
         &self,
         domain: SelectedThirdAxisDomain2<'_>,
@@ -8247,6 +8359,8 @@ impl BezierDirectPairRadialParallelFastPath2 {
         )
     }
 
+    /// Combine finite and permitted exterior visits. The closed finite range owns any
+    /// shared boundary roots.
     fn parameters_with_incident_domain(
         &self,
         domain: CurveParameterDomain2<'_>,
@@ -8257,6 +8371,8 @@ impl BezierDirectPairRadialParallelFastPath2 {
         })
     }
 
+    /// Check nonzero weight and positive source speed before normalizing the
+    /// parallel. A negative squared speed contradicts the construction.
     fn target_is_regular(
         &self,
         target_parameter: &BezierParameter2,
@@ -8289,6 +8405,8 @@ impl BezierDirectPairRadialParallelFastPath2 {
         )
     }
 
+    /// Assume regular incidence. Exclude the open opposite half and distinguish the
+    /// two boundary points by the sign of the diameter projection.
     fn contact_location(
         &self,
         target_parameter: &BezierParameter2,
@@ -8322,6 +8440,9 @@ impl BezierDirectPairRadialParallelFastPath2 {
         })
     }
 
+    /// Bring the cross term to the dot term’s positive speed scale before signing
+    /// their linear combination. An unrepresentable combination leaves the recursive
+    /// proof available.
     fn tangent_cross_dot_source_sign(
         &self,
         target_parameter: &BezierParameter2,
@@ -8348,6 +8469,8 @@ impl BezierDirectPairRadialParallelFastPath2 {
         self.expression_sign(&expression, target_parameter, policy)
     }
 
+    /// Compare the radial projection with a homogeneous multiple of the squared
+    /// radius using the same two radical sheets as the contact.
     fn diameter_parameter_sign(
         &self,
         target_parameter: &BezierParameter2,
@@ -8367,6 +8490,8 @@ impl BezierDirectPairRadialParallelFastPath2 {
 }
 
 impl BezierRepresentedCircleParallelSystem2 {
+    /// Extend the selected center and radial roots with the target visit in the last
+    /// tensor slot.
     fn sources_with_target(
         &self,
         target_parameter: &BezierParameter2,
@@ -8376,6 +8501,8 @@ impl BezierRepresentedCircleParallelSystem2 {
         sources
     }
 
+    /// Evaluate a polynomial independent of the speed radical at the complete
+    /// selected tuple.
     fn polynomial_sign(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -8389,6 +8516,8 @@ impl BezierRepresentedCircleParallelSystem2 {
         )
     }
 
+    /// Sign the original expression with the positive source speed. Squared candidate
+    /// equations cannot select the intended normal.
     fn expression_sign(
         &self,
         expression: &BezierRepresentedCircleParallelExpression2,
@@ -8404,6 +8533,8 @@ impl BezierRepresentedCircleParallelSystem2 {
         )
     }
 
+    /// Project the supplied equation onto the target axis, including any allowed
+    /// incident ray. Projected roots still need branch checks.
     fn parameters_with_incident_domain(
         &self,
         polynomial: &DenseTensorPolynomial,
@@ -8418,6 +8549,8 @@ impl BezierRepresentedCircleParallelSystem2 {
         )
     }
 
+    /// Exclude poles and stationary sources. A negative squared tangent length is an
+    /// inconsistent represented frame.
     fn target_is_regular(
         &self,
         target_parameter: &BezierParameter2,
@@ -8446,6 +8579,8 @@ impl BezierRepresentedCircleParallelSystem2 {
         )
     }
 
+    /// Classify a regular incident point by the oriented half-plane. A zero diameter
+    /// coordinate on its boundary contradicts a nonzero radius.
     fn contact_location(
         &self,
         target_parameter: &BezierParameter2,
@@ -8479,6 +8614,8 @@ impl BezierRepresentedCircleParallelSystem2 {
         })
     }
 
+    /// Scale the cross term by the same positive speed as the dot term and combine
+    /// before deciding a sign. Tensor capacity can limit this proof.
     fn tangent_cross_dot_source_sign(
         &self,
         target_parameter: &BezierParameter2,
@@ -8500,6 +8637,8 @@ impl BezierRepresentedCircleParallelSystem2 {
         self.expression_sign(&expression, target_parameter, policy)
     }
 
+    /// Sign the denominator times the diameter projection minus the radial
+    /// coefficient times the squared radius on the positive speed sheet.
     fn diameter_parameter_sign(
         &self,
         target_parameter: &BezierParameter2,

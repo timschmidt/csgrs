@@ -13213,6 +13213,9 @@ fn selected_circle_domains_reject_consumed_poles_and_undefined_normals() {
     assert_eq!(rejected, 80);
 }
 
+/// Rotate a non-polynomial offset into tangency with the pair-selected
+/// half. Require opposite tangent directions and retain the interior
+/// angular cut between 1/2 and 3/4 in a shared map.
 #[test]
 fn pair_radial_circle_intersects_a_general_analytic_parallel_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -13312,6 +13315,8 @@ fn pair_radial_circle_intersects_a_general_analytic_parallel_exactly() {
     }
 }
 
+/// Shift the tangency to t=2. Together the two halves must gain an
+/// exterior contact when the increasing ray beyond t=1 is admitted.
 #[test]
 fn pair_radial_circle_extends_over_the_regular_analytic_incident_ray() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -13411,6 +13416,9 @@ fn pair_radial_circle_extends_over_the_regular_analytic_incident_ray() {
     }
 }
 
+/// The left unit parallel of a counterclockwise radius-two quarter
+/// lies on the unit circle. Extending the parameter domain preserves
+/// the coincident component.
 #[test]
 fn pair_radial_incident_circle_retains_its_component() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -25871,6 +25879,9 @@ fn analytic_axis_predicates_replay_local_polynomial_roots() {
     }
 }
 
+/// Use the same (3,4) tangent before and after an algebraic change of parameter.
+/// Preserve exact cancellations and 2⁻⁶⁰⁰ perturbations with either replay strategy
+/// and leave global projection uninitialized.
 #[test]
 fn recursive_circle_queries_preserve_tangent_scale_and_local_roots() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -47189,6 +47200,10 @@ fn mapped_point_inverse_uses_local_ph_sheets_and_analytic_components() {
     assert_eq!(count, 60);
 }
 
+/// Shift a quarter arc to `[2,3]` and `[−2,−1]` with a projective base
+/// point at 1/2 outside both active charts. Reverse the range or source
+/// and require an independent angular cut to round-trip through a
+/// certified overlap on each chart.
 fn finite_circle_component_inverse_charts(
     circle: &BezierAlgebraicCuspSemicircle2,
     quarter: &RationalBezier2,
@@ -47348,6 +47363,8 @@ fn finite_chart_unit_quarter() -> RationalBezier2 {
     .into()
 }
 
+/// Invert quarter-arc cuts on exterior charts of both a one-field
+/// circle and a circle with a selected fiber.
 #[test]
 fn finite_circle_components_replay_one_field_and_selected_inverses() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -47361,6 +47378,8 @@ fn finite_circle_components_replay_one_field_and_selected_inverses() {
     }
 }
 
+/// Exercise the same quarter-arc inverse after retaining a chord normal with common
+/// or independent selected inputs.
 #[test]
 fn finite_circle_components_replay_chord_normal_and_represented_inverses() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -47373,6 +47392,8 @@ fn finite_circle_components_replay_chord_normal_and_represented_inverses() {
     }
 }
 
+/// Retain the quarter-arc parameter across a pair-selected frame and a second circle
+/// selection with a translated, half-scale target.
 #[test]
 fn finite_circle_components_replay_pair_radial_and_recursive_inverses() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -62057,3 +62078,6 @@ mod winding_replay;
 
 /// Replay of the supporting-circle predicate across retained point families.
 mod circle_residual;
+
+/// Selected radial equations and their analytic parallel contact maps.
+mod pair_radial_replay;

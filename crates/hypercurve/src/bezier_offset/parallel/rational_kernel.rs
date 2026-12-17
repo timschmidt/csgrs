@@ -323,6 +323,9 @@ impl BezierParallel2 {
                 Classification::Decided(Some(intersections)) => {
                     return Ok(Classification::Decided(Some(intersections)));
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Decided(None) | Classification::Uncertain(_) => {}
             }
         }
@@ -554,19 +557,21 @@ impl BezierParallel2 {
                     }
                 };
             let derivative_scale_sign = match retained_parallel_range {
-                Some(range) => match self.parallel_derivative_scale_sign_on_regular_range(
-                    &parallel_parameter.clone().into(),
-                    range,
-                    policy,
-                )? {
-                    Classification::Decided(sign) => Some(sign),
-                    Classification::Uncertain(_) => None,
-                },
+                Some(range) => decided!(
+                    crate::policy::optional_predicate(
+                        self.parallel_derivative_scale_sign_on_regular_range(
+                            &parallel_parameter.clone().into(),
+                            range,
+                            policy,
+                        )?
+                    ),
+                    Ok
+                ),
                 None => None,
             };
             let tangent_cross_sign = match replay {
-                Some(replay) => self
-                    .apply_parallel_derivative_scale_to_tangent_sign_with_override(
+                Some(replay) => decided!(
+                    self.apply_parallel_derivative_scale_to_tangent_sign(
                         signed_bivariate_for_replay_or_parameter_box(
                             &tangent_cross,
                             &parallel_parameter,
@@ -579,6 +584,8 @@ impl BezierParallel2 {
                         derivative_scale_sign,
                         policy,
                     )?,
+                    Ok
+                ),
                 None => None,
             };
             let circle_tangent_cross_sign = radial_crossing_sign.map(|sign| {
@@ -602,8 +609,8 @@ impl BezierParallel2 {
                 (None, None) => None,
             };
             let tangent_dot_sign = match replay {
-                Some(replay) => self
-                    .apply_parallel_derivative_scale_to_tangent_sign_with_override(
+                Some(replay) => decided!(
+                    self.apply_parallel_derivative_scale_to_tangent_sign(
                         signed_bivariate_for_replay_or_parameter_box(
                             &tangent_dot,
                             &parallel_parameter,
@@ -616,6 +623,8 @@ impl BezierParallel2 {
                         derivative_scale_sign,
                         policy,
                     )?,
+                    Ok
+                ),
                 None => None,
             };
             contacts.push(BezierParallelIntersectionContact2 {
@@ -999,18 +1008,20 @@ impl BezierParallel2 {
                     }
                 };
                 let derivative_scale_sign = match retained_parallel_range {
-                    Some(range) => match self.parallel_derivative_scale_sign_on_regular_range(
-                        &parallel_parameter.clone().into(),
-                        range,
-                        policy,
-                    )? {
-                        Classification::Decided(sign) => Some(sign),
-                        Classification::Uncertain(_) => None,
-                    },
+                    Some(range) => decided!(
+                        crate::policy::optional_predicate(
+                            self.parallel_derivative_scale_sign_on_regular_range(
+                                &parallel_parameter.clone().into(),
+                                range,
+                                policy,
+                            )?
+                        ),
+                        Ok
+                    ),
                     None => None,
                 };
-                let tangent_cross_sign = self
-                    .apply_parallel_derivative_scale_to_tangent_sign_with_override(
+                let tangent_cross_sign = decided!(
+                    self.apply_parallel_derivative_scale_to_tangent_sign(
                         signed_bivariate_for_replay_or_parameter_box(
                             &tangent_cross,
                             parallel_parameter,
@@ -1022,9 +1033,11 @@ impl BezierParallel2 {
                         parallel_parameter,
                         derivative_scale_sign,
                         policy,
-                    )?;
-                let tangent_dot_sign = self
-                    .apply_parallel_derivative_scale_to_tangent_sign_with_override(
+                    )?,
+                    Ok
+                );
+                let tangent_dot_sign = decided!(
+                    self.apply_parallel_derivative_scale_to_tangent_sign(
                         signed_bivariate_for_replay_or_parameter_box(
                             &tangent_dot,
                             parallel_parameter,
@@ -1036,7 +1049,9 @@ impl BezierParallel2 {
                         parallel_parameter,
                         derivative_scale_sign,
                         policy,
-                    )?;
+                    )?,
+                    Ok
+                );
                 let tangent_cross_sign = tangent_cross_sign.or_else(|| {
                     tangent_field.is_none().then(|| {
                         self.certified_transverse_contact_sign(
@@ -1095,18 +1110,20 @@ impl BezierParallel2 {
                 }
             };
             let derivative_scale_sign = match retained_parallel_range {
-                Some(range) => match self.parallel_derivative_scale_sign_on_regular_range(
-                    &pair.parallel_parameter.clone().into(),
-                    range,
-                    policy,
-                )? {
-                    Classification::Decided(sign) => Some(sign),
-                    Classification::Uncertain(_) => None,
-                },
+                Some(range) => decided!(
+                    crate::policy::optional_predicate(
+                        self.parallel_derivative_scale_sign_on_regular_range(
+                            &pair.parallel_parameter.clone().into(),
+                            range,
+                            policy,
+                        )?
+                    ),
+                    Ok
+                ),
                 None => None,
             };
-            let tangent_cross_sign = self
-                .apply_parallel_derivative_scale_to_tangent_sign_with_override(
+            let tangent_cross_sign = decided!(
+                self.apply_parallel_derivative_scale_to_tangent_sign(
                     signed_bivariate_at_parameter_pair(
                         &tangent_cross,
                         &pair.parallel_parameter,
@@ -1116,9 +1133,11 @@ impl BezierParallel2 {
                     &pair.parallel_parameter,
                     derivative_scale_sign,
                     policy,
-                )?;
-            let tangent_dot_sign = self
-                .apply_parallel_derivative_scale_to_tangent_sign_with_override(
+                )?,
+                Ok
+            );
+            let tangent_dot_sign = decided!(
+                self.apply_parallel_derivative_scale_to_tangent_sign(
                     signed_bivariate_at_parameter_pair(
                         &tangent_dot,
                         &pair.parallel_parameter,
@@ -1128,7 +1147,9 @@ impl BezierParallel2 {
                     &pair.parallel_parameter,
                     derivative_scale_sign,
                     policy,
-                )?;
+                )?,
+                Ok
+            );
             let tangent_cross_sign = tangent_cross_sign.or_else(|| {
                 tangent_field.is_none().then(|| {
                     self.certified_transverse_contact_sign(

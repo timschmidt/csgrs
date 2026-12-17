@@ -4898,6 +4898,8 @@ impl BezierAlgebraicCuspSemicirclePairOverlap2 {
 }
 
 impl BezierAlgebraicCuspSemicircleParallelContact2 {
+    /// Prefer the existing cut for a clipped overlap. Otherwise only a
+    /// diameter endpoint has a known angular parameter without a map.
     pub(crate) fn retained_cusp_parameter(
         &self,
     ) -> Option<BezierAlgebraicCuspSemicircleParameter2> {
@@ -4911,6 +4913,9 @@ impl BezierAlgebraicCuspSemicircleParallelContact2 {
 }
 
 impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
+    /// Admit the map before comparing the circle tangent to the source
+    /// tangent. Recursive and represented frames can combine cross and
+    /// dot directly. The one-field path needs the original circle system.
     pub(super) fn tangent_cross_dot_source_sign(
         &self,
         contact: &BezierAlgebraicCuspSemicircleParallelContact2,
@@ -4918,11 +4923,7 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "a pair-radial parallel tangent map crossed predicate policies".into(),
-            ));
-        }
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         match &self.data.system {
             BezierAlgebraicCuspSemicircleParallelParameterMapSystem2::Represented { system } => {
                 system.tangent_cross_dot_source_sign(
@@ -4998,6 +4999,9 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
         }
     }
 
+    /// Recognize identical charts and, for one-field equations, reversal
+    /// by substituting 1−t in the target axis. A miss leaves the relation
+    /// unknown. Consumers still need to admit both construction policies.
     pub(super) fn parameterization_orientation(
         &self,
         other: &Self,
@@ -5035,13 +5039,16 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
             .then_some(CurveOverlapOrientation2::Reversed)
     }
 
-    /// Orders one analytic-parallel contact against a represented semicircle parameter.
+    /// Admit the contact even for scalar endpoints. Compare an interior
+    /// cut with u in `[0,1]` by the decreasing normalized diameter coordinate
+    /// (1−2u)/((1−u)²+u²), or use the retained overlap parameter.
     pub(super) fn contact_order_to_real(
         &self,
         contact: &BezierAlgebraicCuspSemicircleParallelContact2,
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         if let BezierAlgebraicCuspSemicircleParallelCorrelation2::Retained(retained) =
             &contact.correlation
         {
@@ -5140,13 +5147,16 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
         })
     }
 
-    /// Refines one analytic-parallel contact to an exact witness or rational bracket.
+    /// Resume a compatible angular bracket after consuming the map.
+    /// Refuse exhausted work before cache lookup and before retaining
+    /// a new exact midpoint or enclosing interval.
     pub(super) fn contact_parameter_bracket(
         &self,
         contact: &BezierAlgebraicCuspSemicircleParallelContact2,
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParameterBracket2>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let cached = self.data.parameter_cache.cached_parameter_bracket(
             &contact.parallel_parameter,
             contact.location,
@@ -5163,6 +5173,7 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
             refinement_steps.saturating_sub(completed_steps),
             |parameter| self.contact_order_to_real(contact, parameter, policy),
         )?;
+        let bracket = crate::policy::classification_after_work(bracket);
         drop(cached);
         if let Classification::Decided(bracket) = &bracket {
             self.data.parameter_cache.retain_parameter_bracket(
@@ -5176,6 +5187,8 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
         Ok(bracket)
     }
 
+    /// Keep a known endpoint or clipped cut. An interior isolated visit
+    /// retains this map and its selected source parameter for later queries.
     pub(crate) fn contact_parameter(
         &self,
         contact: &BezierAlgebraicCuspSemicircleParallelContact2,
@@ -5211,6 +5224,8 @@ impl BezierAlgebraicCuspSemicircleParallelParameterMap2 {
 }
 
 impl BezierAlgebraicCuspSemicircleParallelParameterMapData2 {
+    /// Borrow the one-field incidence, diameter and speed data only if
+    /// both axes are available without a represented or recursive frame.
     pub(super) fn one_field_system(
         &self,
     ) -> Option<(

@@ -6215,46 +6215,31 @@ impl BezierParallel2 {
         }
     }
 
+    /// Transport a source cross or dot sign to the oriented parallel.
+    /// A known zero product needs no derivative test. Otherwise prefer
+    /// the supplied one-sided scale, falling back to the contact scale.
+    /// A vanishing scale or undecided geometric sign leaves the tangent
+    /// unavailable. A work or storage refusal blocks the whole contact.
     pub(super) fn apply_parallel_derivative_scale_to_tangent_sign(
-        &self,
-        source_sign: Classification<RealSign>,
-        parameter: &BezierParameter2,
-        policy: &CurveContext,
-    ) -> CurveResult<Option<RealSign>> {
-        self.apply_parallel_derivative_scale_to_tangent_sign_with_override(
-            source_sign,
-            parameter,
-            None,
-            policy,
-        )
-    }
-
-    pub(super) fn apply_parallel_derivative_scale_to_tangent_sign_with_override(
         &self,
         source_sign: Classification<RealSign>,
         parameter: &BezierParameter2,
         scale_sign: Option<RealSign>,
         policy: &CurveContext,
-    ) -> CurveResult<Option<RealSign>> {
-        let source = match source_sign {
-            Classification::Decided(RealSign::Zero) => return Ok(Some(RealSign::Zero)),
-            Classification::Decided(source @ (RealSign::Positive | RealSign::Negative)) => source,
-            Classification::Uncertain(_) => return Ok(None),
+    ) -> CurveResult<Classification<Option<RealSign>>> {
+        let source = match decided!(crate::policy::optional_predicate(source_sign), Ok) {
+            Some(RealSign::Zero) => return Ok(Classification::Decided(Some(RealSign::Zero))),
+            Some(sign) => sign,
+            None => return Ok(Classification::Decided(None)),
         };
-        if let Some(scale @ (RealSign::Positive | RealSign::Negative)) = scale_sign {
-            return Ok(Some(product_sign(source, scale)));
-        }
-        if scale_sign == Some(RealSign::Zero) {
-            return Ok(None);
-        }
-        Ok(
-            match self.parallel_derivative_scale_sign(&parameter.clone().into(), policy)? {
-                Classification::Decided(scale @ (RealSign::Positive | RealSign::Negative)) => {
-                    Some(product_sign(source, scale))
-                }
-                Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => None,
-            },
-        )
+        let scale = match scale_sign {
+            Some(sign) => Classification::Decided(sign),
+            None => self.parallel_derivative_scale_sign(&parameter.clone().into(), policy)?,
+        };
+        Ok(crate::policy::optional_predicate(scale).map(|sign| {
+            sign.filter(|&s| s != RealSign::Zero)
+                .map(|s| product_sign(source, s))
+        }))
     }
 
     pub(super) fn certified_transverse_contact_sign(

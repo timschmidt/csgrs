@@ -593,7 +593,8 @@ impl BezierRecursiveCircleTargetSystem2 {
     }
 
     /// Sign the scaled tangent relation using the direct pair when applicable, then interval
-    /// evidence and finally replay in the region parameter’s chart.
+    /// evidence and finally replay in the region parameter’s chart. A resource
+    /// refusal stops the search even when a later interval could separate zero.
     pub(super) fn tangent_cross_dot_source_sign(
         &self,
         target_parameter: &CurveParameter2,
@@ -601,14 +602,18 @@ impl BezierRecursiveCircleTargetSystem2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(parameter) = target_parameter.as_bezier_parameter()
             && let Some(fast_path) = self.direct_pair_fast_path.as_ref()
-            && let Classification::Decided(sign) = fast_path.tangent_cross_dot_source_sign(
-                parameter,
-                cross_scale,
-                dot_scale,
-                policy,
-            )?
+            && let Some(sign) = decided!(
+                crate::policy::optional_predicate(fast_path.tangent_cross_dot_source_sign(
+                    parameter,
+                    cross_scale,
+                    dot_scale,
+                    policy,
+                )?),
+                Ok
+            )
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -623,7 +628,12 @@ impl BezierRecursiveCircleTargetSystem2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         if let Some(parameter) = target_parameter.as_bezier_parameter()
-            && let Some(sign) = self.expression_interval_sign(&expression, parameter)
+            && let Some(sign) = decided!(
+                crate::policy::decided_after_work(
+                    self.expression_interval_sign(&expression, parameter)
+                ),
+                Ok
+            )
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -640,10 +650,12 @@ impl BezierRecursiveCircleTargetSystem2 {
             "recursive-tangent",
         );
         self.expression_sign_at_region_parameter(&expression, target_parameter, policy)
+            .map(crate::policy::classification_after_work)
     }
 
     /// Compare the target’s diameter coordinate with the supplied homogeneous radial value,
     /// trying direct-pair and interval proofs before recursive sign evaluation.
+    /// Only an ordinary decline allows the next proof.
     pub(super) fn diameter_parameter_sign(
         &self,
         target_parameter: &CurveParameter2,
@@ -651,14 +663,18 @@ impl BezierRecursiveCircleTargetSystem2 {
         radial_coefficient: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(parameter) = target_parameter.as_bezier_parameter()
             && let Some(fast_path) = self.direct_pair_fast_path.as_ref()
-            && let Classification::Decided(sign) = fast_path.diameter_parameter_sign(
-                parameter,
-                denominator,
-                radial_coefficient,
-                policy,
-            )?
+            && let Some(sign) = decided!(
+                crate::policy::optional_predicate(fast_path.diameter_parameter_sign(
+                    parameter,
+                    denominator,
+                    radial_coefficient,
+                    policy,
+                )?),
+                Ok
+            )
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -673,7 +689,12 @@ impl BezierRecursiveCircleTargetSystem2 {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
         if let Some(parameter) = target_parameter.as_bezier_parameter()
-            && let Some(sign) = self.expression_interval_sign(&expression, parameter)
+            && let Some(sign) = decided!(
+                crate::policy::decided_after_work(
+                    self.expression_interval_sign(&expression, parameter)
+                ),
+                Ok
+            )
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -690,6 +711,7 @@ impl BezierRecursiveCircleTargetSystem2 {
             "recursive-diameter",
         );
         self.expression_sign_at_region_parameter(&expression, target_parameter, policy)
+            .map(crate::policy::classification_after_work)
     }
 }
 

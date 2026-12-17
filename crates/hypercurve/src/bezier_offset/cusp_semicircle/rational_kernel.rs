@@ -2187,6 +2187,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Normalize the weight sign on the finite range and build incidence and tangent
+    /// tests on the center roots alone. Keep the full represented frame for angular
+    /// selection. A pole or missing tensor basis prevents construction.
     pub(in crate::bezier_offset) fn represented_rational_system(
         &self,
         other: &RationalBezier2,
@@ -2269,6 +2272,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Partition a coincident rational span using its oriented half-plane and angular
+    /// derivative. For a common-sign quadratic inside the unit chart, solve the
+    /// diameter cut strictly by inversion. Other charts retain their full tensor
+    /// equations.
     pub(in crate::bezier_offset) fn represented_rational_component_system(
         &self,
         other: &RationalBezier2,
@@ -2276,6 +2283,8 @@ impl BezierAlgebraicCuspSemicircle2 {
         frame: &BezierRepresentedSelectedRadialCircleFrame2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierRepresentedCircleRationalComponentSystem2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_frame_policy(policy)?, Ok);
         let represented = [
             frame.center[0].clone(),
             frame.center[1].clone(),
@@ -2374,11 +2383,13 @@ impl BezierAlgebraicCuspSemicircle2 {
         };
         if let Some(quadratic_conic_inverse) = quadratic_conic_inverse.as_ref()
             && range.scalar_endpoints().is_some()
-            && matches!(
-                CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
-                    .contains_finite_range(range, policy),
-                Ok(Classification::Decided(true))
-            )
+            && decided!(
+                crate::policy::optional_predicate(
+                    CurveParameterDomain2::new(&CurveParameterRange2::unit(), None)
+                        .contains_finite_range(range, policy)?
+                ),
+                Ok
+            ) == Some(true)
         {
             // A selected boundary parameter is construction evidence.  Keep
             // its endpoint signs and projective inverse exact even when the
@@ -2390,15 +2401,19 @@ impl BezierAlgebraicCuspSemicircle2 {
                 Ok
             ));
         }
-        Ok(Classification::Decided(system))
+        Ok(crate::policy::decided_after_work(system))
     }
 
-    /// Caches formal target equations, never a target-domain regularity proof.
+    /// Cache formal target equations for this target allocation and
+    /// predicate mode. Recheck work and frame evidence on a hit. The
+    /// caller still has to prove regularity at each admitted parameter.
     pub(in crate::bezier_offset) fn recursive_circle_parallel_system(
         &self,
         other: &BezierParallel2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Arc<BezierRecursiveCircleTargetSystem2>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(self.consume_frame_policy(policy)?, Ok);
         let cached = self
             .data
             .parallel_system_cache
@@ -2417,7 +2432,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         if let Some(cached) = cached {
             return Ok(Classification::Decided(cached));
         }
-        let built = self.recursive_circle_target_system(other, false, true, policy)?;
+        let built = crate::policy::classification_after_work(
+            self.recursive_circle_target_system(other, false, true, policy)?,
+        );
         if let Classification::Decided(system) = &built {
             *self
                 .data
@@ -2434,6 +2451,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(built)
     }
 
+    /// Require a finite rational target on the supplied range. Embed it at zero
+    /// distance with unit procedural speed so stationary target parameters do not
+    /// require a unit normal.
     pub(in crate::bezier_offset) fn recursive_selected_radial_rational_system(
         &self,
         other: &RationalBezier2,
@@ -2454,6 +2474,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         self.recursive_circle_target_system(&target, true, false, policy)
     }
 
+    /// Express the target relative to the selected circle field. Rational input uses
+    /// unit speed. A parallel keeps its normal sheet and may also use a direct pair
+    /// projection. Build the global projection only when requested and stop if the
+    /// specialization refuses resources.
     pub(in crate::bezier_offset) fn recursive_circle_target_system(
         &self,
         other: &BezierParallel2,
@@ -2694,10 +2718,12 @@ impl BezierAlgebraicCuspSemicircle2 {
         let direct_pair_fast_path = if unit_target_speed || !self.uses_selected_radial_frame() {
             None
         } else {
-            match self.direct_pair_radial_parallel_fast_path(other, policy)? {
-                Classification::Decided(fast_path) => Some(fast_path),
-                Classification::Uncertain(_) => None,
-            }
+            decided!(
+                crate::policy::optional_predicate(
+                    self.direct_pair_radial_parallel_fast_path(other, policy)?
+                ),
+                Ok
+            )
         };
         Ok(Classification::Decided(Arc::new(
             BezierRecursiveCircleTargetSystem2 {
@@ -2719,16 +2745,24 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
+    /// Join represented center roots and any supplied radial coordinates on the same
+    /// basis. Schedule contacts by squaring the source-speed radical once. Replay
+    /// must still check weight, speed and the original signed equation.
     pub(in crate::bezier_offset) fn represented_center_parallel_system(
         &self,
         other: &BezierParallel2,
         represented: &[AlgebraicRootRepresentation],
     ) -> CurveResult<Classification<BezierRepresentedCenterParallelSystem2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if represented.len() < 2 {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            return Ok(crate::policy::classification_after_work(
+                Classification::Uncertain(UncertaintyReason::Unsupported),
+            ));
         }
         let Some((sources, coordinates)) = represented_affine_tensor_basis(represented) else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            return Ok(crate::policy::classification_after_work(
+                Classification::Uncertain(UncertaintyReason::Unsupported),
+            ));
         };
         let center_x = coordinates[0].clone();
         let center_y = coordinates[1].clone();
@@ -2790,11 +2824,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                 weight_squared,
             })
         })() else {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+            return Ok(crate::policy::classification_after_work(
+                Classification::Uncertain(UncertaintyReason::Unsupported),
+            ));
         };
-        Ok(Classification::Decided(system))
+        Ok(crate::policy::decided_after_work(system))
     }
 
+    /// Attach the selected unit radial and tangent predicates to the represented
+    /// center equations. The sign scale is positive on regular finite visits even
+    /// with negative homogeneous weights.
     pub(in crate::bezier_offset) fn represented_parallel_system(
         &self,
         other: &BezierParallel2,
@@ -2913,6 +2952,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(Classification::Decided(Arc::new(system)))
     }
 
+    /// Given incidence on the supporting circle, compare the represented displacement
+    /// with the signed start radial. Exclude the opposite half and distinguish the
+    /// diameter endpoints by their dot sign.
     pub(in crate::bezier_offset) fn represented_rational_contact_location(
         &self,
         frame: &BezierRepresentedSelectedRadialCircleFrame2,

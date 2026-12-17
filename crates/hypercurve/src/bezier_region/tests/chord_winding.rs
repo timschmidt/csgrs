@@ -11,7 +11,7 @@ fn origin(y: i32) -> RationalBezierAlgebraicPointImage2 {
     decided_ok(line.point_at_algebraic_parameter(&sqrt_half_parameter(), &CurveContext::STRICT))
 }
 
-/// Return the counterclockwise square [1,3] × [0,2], with a retained
+/// Return the counterclockwise square `[1,3]` × `[0,2]`, with a retained
 /// bottom chord and three native edges.
 fn square(qualified: bool) -> CurveRegion2 {
     let policy = if qualified {
