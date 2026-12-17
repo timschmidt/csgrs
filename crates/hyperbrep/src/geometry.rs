@@ -5462,6 +5462,11 @@ impl Surface {
     /// On a positive-weight bilinear patch, a plane can meet one isolated
     /// corner and a separate rational branch. [Mixed components](SurfaceSurfaceIntersection::Components)
     /// retain both unless the branch itself visits that spatial point.
+    /// For a pole-free rational graph the two affine boundary equations
+    /// determine its exact interval in the patch. The resulting quadratic
+    /// parameter curve and quartic spatial curve share a unit parameter
+    /// increasing along the free coordinate. Whole boundary rulings are
+    /// separate cases and can meet a second transverse ruling.
     /// A clamped 2×2 degree-one NURBS keeps its native knot coordinates.
     /// If the whole patch lies in the plane, containment names the patch operand.
     ///
@@ -7243,15 +7248,17 @@ fn intersect_plane_rational_bilinear(
     }
 
     for parameter_axis in [TensorAxis::V, TensorAxis::U] {
-        let Some(pcurve) = bilinear_plane_parameter_graph(&values, parameter_axis)? else {
+        let Some((graph, sign)) = bilinear_plane_parameter_graph(&values, parameter_axis)? else {
             continue;
         };
-        if rational_curve_bounds_inside_unit_square(&pcurve)? {
-            return Ok(SurfaceSurfaceIntersection::Curve(Box::new(
-                rational_bilinear_section(plane, surface, pcurve)?,
-            )));
-        }
-        return clip_rational_bilinear_parameter_graph(plane, surface, &pcurve);
+        let pcurve = if rational_curve_bounds_inside_unit_square(&graph)? {
+            graph
+        } else {
+            clip_rational_bilinear_parameter_graph(&values, &orders, parameter_axis, sign)?
+        };
+        return Ok(SurfaceSurfaceIntersection::Curve(Box::new(
+            rational_bilinear_section(plane, surface, pcurve)?,
+        )));
     }
     let result = intersect_plane_bilinear_pole_branches(plane, surface, &values)?;
     // With mixed signs, a zero corner is isolated in UV exactly when its
@@ -7407,64 +7414,65 @@ fn rational_bilinear_section(
     ))
 }
 
-/// Clip a pole-free graph to the unit patch before composing its spatial
-/// image. Merge consecutive fragments sharing an exact endpoint. A missing
-/// scalar cut or no retained interval blocks this construction.
+/// Restrict a pole-free graph with mixed corner signs to the closed square.
+/// Write F(t,s) = A(t) + D(t)s, with t free and D of fixed strict sign.
+/// The two affine inequalities requiring F(t,0) and F(t,1) to bracket zero
+/// cut out one interval. Mixed signs give an interior zero, hence positive
+/// length. A whole edge would force a one-sided hull or a zero of D.
+///
+/// At each excluded end the two residuals have the same strict sign.
+/// Moving inwards, the first edge to reach zero is s = 0 if that sign
+/// matches D, otherwise s = 1. Use that exact zero in the new controls
+/// to avoid expanding a subdivision of the unrestricted rational curve.
+/// An undecided cut or failure to certify the restricted graph propagates.
 fn clip_rational_bilinear_parameter_graph(
-    plane: &PlaneSurface,
-    surface: &RationalBezierSurface,
-    pcurve: &Curve2,
-) -> GeometryResult<SurfaceSurfaceIntersection> {
-    let region = tensor_parameter_region(
-        TensorAxis::V,
-        &Real::zero(),
-        &Real::one(),
-        &Real::zero(),
-        &Real::one(),
-    )?;
-    let trimmed = pcurve.trim_inside_region_with_parameters(&region)?;
-    let mut intervals: Vec<(Real, Real)> = Vec::with_capacity(trimmed.len());
-    for fragment in trimmed {
-        let Some((start, end)) = fragment.represented_parameter_range() else {
-            return Err(GeometryError::UnrepresentableParameter);
-        };
-        if let Some((_, previous_end)) = intervals.last_mut()
-            && decided_order(compare_reals(
-                previous_end,
-                &start,
-                crate::STRICT_PREDICATES,
-            ))? == Ordering::Equal
-        {
-            *previous_end = end;
-        } else {
-            intervals.push((start, end));
+    values: &[[Real; 2]; 2],
+    orders: &[Ordering],
+    axis: TensorAxis,
+    denominator_sign: Ordering,
+) -> GeometryResult<Curve2> {
+    let corner = |t: usize, s: usize| {
+        let (u, v) = axis.exchange_if_v(t, s);
+        (&values[v][u], orders[2 * v + u])
+    };
+    let endpoint = |t| -> GeometryResult<(Real, Real, Real)> {
+        let (offset, sign) = corner(t, 0);
+        let (opposite, opposite_sign) = corner(t, 1);
+        if sign == Ordering::Equal || sign != opposite_sign {
+            let parameter = if t == 0 { Real::zero() } else { Real::one() };
+            return Ok((parameter, offset.clone(), opposite - offset));
         }
-    }
-    let mut sections = intervals
-        .into_iter()
-        .map(|(start, end)| {
-            rational_bilinear_section(
-                plane,
-                surface,
-                pcurve.clone().subcurve(start.into(), end.into())?,
-            )
-        })
-        .collect::<GeometryResult<Vec<_>>>()?;
-    match sections.len() {
-        0 => Err(GeometryError::UnsupportedIntersection),
-        1 => Ok(SurfaceSurfaceIntersection::Curve(Box::new(
-            sections.pop().expect("one retained bilinear fragment"),
-        ))),
-        _ => Ok(SurfaceSurfaceIntersection::Curves(sections)),
-    }
+        let edge = usize::from(sign != denominator_sign);
+        let cut = linear_root_in_unit_interval(corner(0, edge).0, corner(1, edge).0)?
+            .ok_or(GeometryError::UnsupportedIntersection)?;
+        let other = linear_value(corner(0, 1 - edge).0, corner(1, 1 - edge).0, &cut);
+        if edge == 0 {
+            Ok((cut, Real::zero(), other))
+        } else {
+            Ok((cut, other.clone(), -other))
+        }
+    };
+    let (start, start_offset, start_denominator) = endpoint(0)?;
+    let (end, end_offset, end_denominator) = endpoint(1)?;
+    let (graph, _) = bilinear_parameter_graph_from_endpoints(
+        start_offset,
+        end_offset,
+        start_denominator,
+        end_denominator,
+        &start,
+        &end,
+        axis,
+    )?
+    .ok_or(GeometryError::UnsupportedIntersection)?;
+    Ok(graph)
 }
 
-/// Try one full unit-interval graph using the indicated free coordinate.
+/// Try one full unit-interval graph and return its original denominator sign.
 /// A denominator without a common strict endpoint sign needs another chart.
 fn bilinear_plane_parameter_graph(
     values: &[[Real; 2]; 2],
     parameter_axis: TensorAxis,
-) -> GeometryResult<Option<Curve2>> {
+) -> GeometryResult<Option<(Curve2, Ordering)>> {
     let coefficients = bilinear_graph_coefficients(values, parameter_axis);
     bilinear_parameter_graph_from_endpoints(
         coefficients.first_offset,
@@ -7513,9 +7521,13 @@ fn bilinear_graph_coefficients(
 }
 
 /// Build the quadratic homogeneous graph over a pole-free parameter interval.
-/// The free coordinate times the denominator supplies the mixed middle
-/// control. Normalize the common sign so every weight is positive. A zero
-/// or sign change declines this chart. Arithmetic failures propagate.
+/// Form (tD, −A, D) directly for the equation A(t) + sD(t) = 0.
+/// The middle numerator of tD averages the two cross products of endpoint
+/// values. This avoids dividing the middle control by its weight only to
+/// multiply it back during substitution into the patch. Normalize the
+/// common sign so every weight is positive. A zero
+/// or sign change declines this chart. Return the original denominator
+/// sign alongside the normalized curve. Arithmetic failures propagate.
 fn bilinear_parameter_graph_from_endpoints(
     first_offset: Real,
     second_offset: Real,
@@ -7524,7 +7536,7 @@ fn bilinear_parameter_graph_from_endpoints(
     first_parameter: &Real,
     second_parameter: &Real,
     parameter_axis: TensorAxis,
-) -> GeometryResult<Option<Curve2>> {
+) -> GeometryResult<Option<(Curve2, Ordering)>> {
     let first_order = decided_order(compare_reals(
         &first_denominator,
         &Real::zero(),
@@ -7540,38 +7552,32 @@ fn bilinear_parameter_graph_from_endpoints(
         (Ordering::Less, Ordering::Less) => -Real::one(),
         _ => return Ok(None),
     };
-    let denominator_sum = &first_denominator + &second_denominator;
-    let middle_denominator = (&denominator_sum / Real::from(2)).map_err(GeometryError::Numeric)?;
-    let numerators = [-first_offset, -second_offset];
-    let solved_controls = [
-        (&numerators[0] / &first_denominator).map_err(GeometryError::Numeric)?,
-        ((&numerators[0] + &numerators[1]) / &denominator_sum).map_err(GeometryError::Numeric)?,
-        (&numerators[1] / &second_denominator).map_err(GeometryError::Numeric)?,
-    ];
-    let middle_parameter = ((first_parameter * &second_denominator
-        + second_parameter * &first_denominator)
-        / &denominator_sum)
-        .map_err(GeometryError::Numeric)?;
-    let controls = match parameter_axis {
-        TensorAxis::V => vec![
-            CurvePoint2::new(solved_controls[0].clone(), first_parameter.clone()),
-            CurvePoint2::new(solved_controls[1].clone(), middle_parameter),
-            CurvePoint2::new(solved_controls[2].clone(), second_parameter.clone()),
-        ],
-        TensorAxis::U => vec![
-            CurvePoint2::new(first_parameter.clone(), solved_controls[0].clone()),
-            CurvePoint2::new(middle_parameter, solved_controls[1].clone()),
-            CurvePoint2::new(second_parameter.clone(), solved_controls[2].clone()),
-        ],
+    let control = |free: Real, solved: Real, weight: Real| {
+        let (u, v) = parameter_axis.exchange_if_v(free, solved);
+        hypercurve::HomogeneousControl2::new(&sign * u, &sign * v, &sign * weight)
     };
-    let weights = vec![
-        &sign * first_denominator,
-        &sign * middle_denominator,
-        sign * second_denominator,
-    ];
-    Ok(Some(Curve2::from(RationalBezier2::try_new(
-        controls, weights,
-    )?)))
+    let middle = control(
+        ((first_parameter * &second_denominator + second_parameter * &first_denominator)
+            / Real::from(2))
+        .map_err(GeometryError::Numeric)?,
+        ((-&first_offset - &second_offset) / Real::from(2)).map_err(GeometryError::Numeric)?,
+        ((&first_denominator + &second_denominator) / Real::from(2))
+            .map_err(GeometryError::Numeric)?,
+    );
+    let graph = RationalBezier2::from_homogeneous_controls(vec![
+        control(
+            first_parameter * &first_denominator,
+            -first_offset,
+            first_denominator,
+        ),
+        middle,
+        control(
+            second_parameter * &second_denominator,
+            -second_offset,
+            second_denominator,
+        ),
+    ])?;
+    Ok(Some((Curve2::from(graph), first_order)))
 }
 
 /// Split at the exact roots for a pole and for the solved coordinate reaching
@@ -7671,7 +7677,7 @@ fn intersect_plane_bilinear_pole_branches(
 
             let start_denominator = linear_value(first_denominator, second_denominator, start);
             let end_denominator = linear_value(first_denominator, second_denominator, end);
-            let Some(pcurve) = bilinear_parameter_graph_from_endpoints(
+            let Some((pcurve, _)) = bilinear_parameter_graph_from_endpoints(
                 linear_value(first_offset, second_offset, start),
                 linear_value(first_offset, second_offset, end),
                 start_denominator,
@@ -15994,7 +16000,7 @@ mod tests {
         use hypersolve::work_budget::{
             CancellationToken, WorkKind, consume, with_cancellable_budget,
         };
-        let graph = bilinear_plane_parameter_graph(
+        let (graph, _) = bilinear_plane_parameter_graph(
             &[[(-1).into(), 1.into()], [(-1).into(), 1.into()]],
             TensorAxis::V,
         )

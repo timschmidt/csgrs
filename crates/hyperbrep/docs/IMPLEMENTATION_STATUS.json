@@ -6324,6 +6324,29 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-sweep-reunion-17-december-2026",
       "limits": "Requires certified sweep solids, matching material cycles, linear wall trims and positive transverse speed across the source. General wall intersections and parameter changes need other routes. No total resource bound."
+    },
+    {
+      "id": "bilinear-graph-cuts",
+      "source_base_revision": "064a2a499",
+      "properties": [
+        "P6",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Clip pole-free graphs using affine edge residuals and form the quadratic chart directly in homogeneous coordinates. Retain both spatial images through replay for the square-root fixture.",
+      "source": "../src/geometry.rs",
+      "regressions": [
+        "bilinear_radical_cuts",
+        "bilinear_radical_edge"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-bilinear-graph-cuts-17-december-2026",
+      "limits": "Positive-weight bilinear patches with decidable scalar predicates. The archive size is input dependent. Whole-image comparison can remain undecided after replay of higher roots."
     }
   ],
   "work_packages": [

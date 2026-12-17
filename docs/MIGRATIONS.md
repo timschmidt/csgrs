@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperBREP bilinear section archives (2026-12-17)
+
+New plane sections of bilinear patches can encode the same exact
+coordinates with smaller arithmetic expressions. Recompute byte
+snapshots for regenerated sections after checking the parameter maps
+and both surface images. The archive format and admission limits are
+unchanged. Existing archives retain their original expressions. To
+obtain the compact construction, repeat the cut on the source patch.
+
 ## Hypercircuit schematic source history (2026-12-17)
 
 `Design::add` now records an inline symbol definition before its

@@ -999,10 +999,24 @@ graph to a positive-weight rational quadratic. Exact Bernstein products of its
 homogeneous `U`, `V`, and `W` controls substitute that pcurve into the four
 bilinear corner basis functions. The resulting spatial homogeneous numerator
 is `Σ wᵢⱼPᵢⱼCᵢⱼ`, its denominator is `Σ wᵢⱼCᵢⱼ`, and both form one
-five-control rational quartic. Mixed graphs are clipped in the unit parameter
-rectangle before spatial composition, so a pole in the off-domain rational
-surface extension cannot invalidate a represented in-domain fragment.
-If the denominator changes sign in the retained interval, HyperBREP inserts
+five-control rational quartic. Clipping precedes spatial composition so
+an off-patch pole of the surface extension cannot invalidate the section.
+
+Write the residual as `A(t) + sD(t)` with free coordinate `t`. For a
+strictly positive `D`, the graph stays in the square precisely where
+`A ≤ 0 ≤ A+D`. Reverse the inequalities for negative `D`. Two affine
+inequalities cut one closed interval out of the unit domain. Mixed
+corner signs give an interior zero, so the interval has positive length.
+At an excluded endpoint the two edge residuals have the same sign.
+Moving inwards, solve the edge at `s=0` if that sign matches `D`, and
+the edge at `s=1` otherwise. Each cut supplies one exact zero and the
+value on the opposite edge determines the remaining coefficient.
+The restricted graph has homogeneous coordinates `(tD,−A,D)` in
+free-coordinate order. The mixed control of `tD` averages the two
+cross products of endpoint values. This construction avoids carrying
+the expansion of an off-patch subdivision into the native archive.
+
+When neither graph has a strict denominator sign, HyperBREP inserts
 the exact roots of the denominator, numerator, and numerator-plus-denominator.
 Those roots are respectively graph poles and contacts with the solved
 coordinate's zero and one boundaries. Each resulting open interval has

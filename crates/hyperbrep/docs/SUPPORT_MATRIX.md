@@ -787,6 +787,15 @@ include an isolated corner alongside a rational section on either patch
 family. The mixed result retains the curve's native chart. Opposite
 corners with the same spatial image contribute one isolated point.
 
+For a [pole-free bilinear section](../../../docs/research/rustdoc-audit.md#hyperbrep-bilinear-graph-cuts-17-december-2026)
+with mixed corner signs, the two affine edge equations determine the
+closed interval in the free coordinate. The quadratic chart and quartic
+spatial curve use the same unit parameter. A whole edge instead belongs
+to the one-sided or factored cases. An irrational crossing can coexist
+with that edge. Exact construction still requires decided scalar signs
+and division. Archive admission and whole-image proof after replay are
+separate checks.
+
 Clipping a translated profile checks both ruling boundaries for
 isolated points, including repeated roots and contacts at spline knots.
 For `S(u,v) = (u,v,u + v − 2v²)` on the unit square the plane `z = 0`

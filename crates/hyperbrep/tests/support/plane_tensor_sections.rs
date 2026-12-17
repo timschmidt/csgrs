@@ -2177,3 +2177,147 @@ pub fn translated_linear_profile_grid() {
         }
     }
 }
+
+/// Build (u,v,F(u,v)) on the unit square from the four corner heights,
+/// in increasing u within each row and increasing v between rows.
+fn bilinear_height_patch([a, b, c, d]: [Real; 4]) -> Surface {
+    Surface::rational_bezier(
+        vec![
+            vec![
+                Point3::new(0.into(), 0.into(), a),
+                Point3::new(1.into(), 0.into(), b),
+            ],
+            vec![
+                Point3::new(0.into(), 1.into(), c),
+                Point3::new(1.into(), 1.into(), d),
+            ],
+        ],
+        vec![vec![1.into(); 2]; 2],
+    )
+    .unwrap()
+}
+
+/// Check the predicted patch coordinates and the three spatial images
+/// at a common parameter on a horizontal section of a height graph.
+fn check_height_section(
+    section: &SurfaceIntersectionCurve,
+    plane: &Surface,
+    patch: &Surface,
+    t: Real,
+    u: Real,
+    v: Real,
+) {
+    let t = t.into();
+    let expected = Point3::new(u.clone(), v.clone(), Real::zero()).into();
+    let uv = section.second_pcurve().point_at(&t).unwrap();
+    assert!(
+        uv.coincides_with(&hypercurve::Point2::new(u, v).into())
+            .unwrap()
+    );
+    for point in [
+        section.curve().point_at(&t).unwrap(),
+        patch.point_at(&uv).unwrap(),
+        plane
+            .point_at(&section.first_pcurve().point_at(&t).unwrap())
+            .unwrap(),
+    ] {
+        assert!(point.coincides_with(&expected).unwrap());
+    }
+}
+
+/// With a = √2 the two edge residuals are (2+a)v−a and 5v−1.
+/// Their difference stays positive, so precisely 1/5 ≤ v ≤ a/(a+2)
+/// survives. The graph runs from u = 1 to u = 0. Nine parameters
+/// suffice to compare the quartic image against the rational formula
+/// after clearing the positive denominators.
+fn bilinear_radical_archive() -> String {
+    let a = Real::from(2).sqrt().unwrap();
+    let patch = bilinear_height_patch([-&a, (-1).into(), 2.into(), 4.into()]);
+    let plane = plane();
+    let SurfaceSurfaceIntersection::Curve(section) = plane.intersect_surface(&patch).unwrap()
+    else {
+        panic!("expected one clipped section");
+    };
+    assert_eq!(section.curve().kind(), Curve3Kind::RationalBezier);
+    let start = q(1, 5);
+    let end = &a - Real::one();
+    for k in 0..=8 {
+        let t = q(k, 8);
+        let v = &start + (&end - &start) * &t;
+        let numerator = &a - (&a + Real::from(2)) * &v;
+        let u = (&numerator / (&numerator + Real::from(5) * &v - Real::one())).unwrap();
+        check_height_section(&section, &plane, &patch, t, u, v);
+    }
+    model_and_replay(&[*section], &patch, "bilinear-radical")
+        .to_json()
+        .unwrap()
+}
+
+/// Replay the unit parameter maps without producer caches. At v = 1/3
+/// the plane equation reduces to 2√2 u = 2√2 − 2, giving one contact.
+pub fn bilinear_radical_cuts() {
+    super::model_replay::in_child(
+        "bilinear_radical_cuts",
+        "HYPERBREP_BILINEAR_RADICAL_INPUT",
+        bilinear_radical_archive,
+        |text| {
+            let model = RawModel::from_json(text, &ArchiveLimits::default())
+                .unwrap()
+                .validate()
+                .unwrap();
+            assert_eq!(model.to_json().unwrap(), text);
+            assert_eq!(model.curves().count(), 1);
+            assert_eq!(model.pcurves().count(), 2);
+            revalidate_recorded_images(
+                &model,
+                &[(1.into(), 0.into()), (1.into(), 0.into())],
+                "cold-bilinear",
+            );
+            let cutting = Surface::plane(
+                Point3::new(0.into(), q(1, 3), 0.into()),
+                Vector3::x(),
+                Vector3::z(),
+            )
+            .unwrap();
+            let curve = model.curves().next().unwrap();
+            let CurveSurfaceIntersection::Points(hits) =
+                cutting.intersect_curve(curve.geometry()).unwrap()
+            else {
+                panic!("expected one transverse contact after replay");
+            };
+            assert_eq!(hits.len(), 1);
+            let x = Real::one() - q(1, 2).sqrt().unwrap();
+            assert!(
+                hits[0]
+                    .point
+                    .coincides_with(&Point3::new(x, q(1, 3), Real::zero()).into())
+                    .unwrap()
+            );
+        },
+    );
+}
+
+/// The height u(±√2(1−v)+v) vanishes along the whole edge u = 0.
+/// The minus sign adds exactly one transverse ruling at v = 2−√2.
+/// Both traces are affine in the free coordinate, so their endpoints
+/// determine the entire parameterized images.
+pub fn bilinear_radical_edge() {
+    let a = Real::from(2).sqrt().unwrap();
+    let plane = plane();
+    for crossing in [false, true] {
+        let height = if crossing { -&a } else { a.clone() };
+        let patch = bilinear_height_patch([Real::zero(), height, Real::zero(), Real::one()]);
+        let sections = branches(plane.intersect_surface(&patch).unwrap());
+        assert_eq!(sections.len(), if crossing { 2 } else { 1 });
+        for (index, section) in sections.iter().enumerate() {
+            for t in [Real::zero(), Real::one()] {
+                let (u, v) = if crossing && index == 0 {
+                    (t.clone(), Real::from(2) - &a)
+                } else {
+                    (Real::zero(), t.clone())
+                };
+                check_height_section(section, &plane, &patch, t, u, v);
+            }
+        }
+    }
+}

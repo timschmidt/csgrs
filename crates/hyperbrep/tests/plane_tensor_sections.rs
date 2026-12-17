@@ -169,3 +169,15 @@ fn translated_knot_contact() {
 fn translated_linear_profile_grid() {
     support::translated_linear_profile_grid();
 }
+
+/// Replay both images of a clipped graph under the default limits and recut it in a fresh process.
+#[test]
+fn bilinear_radical_cuts() {
+    support::bilinear_radical_cuts();
+}
+
+/// Distinguish an entire boundary ruling from a second ruling through its interior.
+#[test]
+fn bilinear_radical_edge() {
+    support::bilinear_radical_edge();
+}

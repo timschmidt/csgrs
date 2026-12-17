@@ -54825,6 +54825,94 @@ Local evidence branch `rustdoc-circuit-sources-20261217` at
 `9351a739a163f0daaef07d45da45060320107dc2` retains `docs/evidence/2026-12-17-circuit-sources`
 (86 files, 4,220,804 bytes, digest `6ab98e15021569712152c34c2029103ccdb8f9a93e4e45747700da71f0135bc3`).
 
+## HyperBREP bilinear graph cuts (17 December 2026)
+
+On `064a2a499` reviewed the plane dispatcher, signed hull and corner
+cases, both free axes, the graph and pole constructions, homogeneous
+substitution and native chart transport in
+`crates/hyperbrep/src/geometry.rs`. Followed whole-image checks in
+`crates/hyperbrep/src/topology/validation/image.rs` and
+`crates/hyperbrep/src/topology/validation/tensor.rs`, default limits
+in `crates/hyperbrep/src/persistence/limits.rs` and homogeneous projection
+in `crates/hypercurve/src/rational_bezier_general.rs`. Reviewed the new
+registrations and their oracles in
+`crates/hyperbrep/tests/plane_tensor_sections.rs` and
+`crates/hyperbrep/tests/support/plane_tensor_sections.rs` including
+the child receiver protocol in `crates/hyperbrep/tests/support/model_replay.rs`.
+These are scoped reviews within the ongoing audit.
+
+For P6, P17–P20, P30 and P35–P37 the input is a plane and a positive-weight
+bilinear patch. On the parent, each of five coefficient choices (√2,
+∛2, the fifth and seventh roots of two, and π−2) was tested on four
+control nets alongside a rational control case. All 25 attempts
+yielded a single trace. The suspected missing scalar cut did not
+reproduce. Fifteen attempts failed default archive admission on bytes
+or tokens. For heights `(−√2,−1)` and `(2,4)` the original trace passed nine
+exact image comparisons and wrote 19,545,014 bytes for one edge with
+both charts. Reload required more than the default 16 MiB.
+
+For a pole-free graph the affine edge residuals bracket zero on one
+interval. Mixed signs force positive length. A whole edge requires
+a one-sided hull or a denominator zero. The revised graph uses the
+original edge values and known cut zeros, then forms its homogeneous
+quadratic directly. The full-box proof still propagates refused work.
+The existing pole and factor cases retain their boundary partition.
+See the [architecture](../../crates/hyperbrep/docs/ARCHITECTURE.md),
+[support matrix](../../crates/hyperbrep/docs/SUPPORT_MATRIX.md),
+[capability record](../../crates/hyperbrep/docs/IMPLEMENTATION_STATUS.json)
+and [archive transition](../MIGRATIONS.md).
+
+`bilinear_radical_cuts` checks the independent interval
+`1/5 ≤ v ≤ √2−1`, the graph, both lifts and the spatial quartic.
+Nine distinct exact evaluations suffice for the cleared degree-eight
+identity. The 305,028-byte archive and its 399,030-byte affine image
+pass default admission, deterministic reserialization and whole-edge
+image validation. A fresh receiver revalidates the original two maps
+and cuts the edge at `v=1/3`, obtaining exactly `(1−√(1/2),1/3,0)`.
+The first scratch oracle used twice that x value. Substitution into the
+plane equation identified the error. `bilinear_radical_edge` checks
+the full boundary alone and with the transverse ruling at `v=2−√2`.
+
+A separate [development comparison](feature-tradeoffs.md#hyperbrep-bilinear-graph-cuts-17-december-2026)
+tested six rational nets, including either free axis, sign reversal
+and reversal of the free coordinate. Under both policies all runs
+were certified and all twelve JSON hashes agreed. These measurements
+exclude failed replays. In the 25 exploratory attempts, all native
+inputs now pass archive admission. Thirteen complete the full replay and transform
+sequence, up from ten. Twelve cases with cube, fifth or seventh roots
+or π−2 remain undecided in the reloaded plane image proof. The
+cube-root failure involves both endpoint and interior control
+comparisons. Reconstructing shared subexpressions after scalar
+admission helped in a scratch build but left an affine replay undecided.
+No scalar changes or increases in archive limits are included.
+
+The locked Linux x86-64 run on Rust 1.100.0 covered the HyperBREP
+all-feature library tests and 15 integration test targets, including
+plane and tensor sections, solids, splits, chart and image validation.
+All 608 passed, plus ten selected tests without default features
+and six doctests. Rechecked all 29 plane tensor tests after adding the fresh
+receiver, plus five matching cases without default features.
+The eight HyperBREP I/O axial cut and region extrusion tests passed.
+Workspace formatting and all-feature HyperBREP library and test
+Clippy passed with warnings denied.
+
+Public docs and private HTML and JSON built with warnings denied.
+The ordinary all-feature and no-default private inventories counted
+5,976 and 5,829 items and 1,634 and 1,605 fields respectively.
+All 804 and 781 ordinary derived methods had rendered documentation.
+Hidden output still reports 37 and 35 undocumented generated
+`Eq::assert_fields_are_eq` methods. Verified the two Surface paths,
+following the explicit reexport in hidden builds, and four private
+helpers. All 440 library registrations had documentation. A temporary
+cost fixture shared the first integration test executable path.
+The final expansion and libtest list agree on 29 documented tests and
+the test harness has 59 documented local items. The 14 scope tests
+passed and all 115 integration hashes matched. No full CI run.
+
+Local evidence branch `rustdoc-bilinear-cuts-20261217` at
+`41275768c7027b99a984861879bd7684996cafb7` retains `docs/evidence/2026-12-17-bilinear-cuts`
+(95 files, 2,356,862 bytes, digest `24fa0cba3a747c3c6fb445c1633294000640efeb247a3d5d01ed2c43f68601d7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54836,9 +54924,11 @@ check the cost of Sturm fallback as frame degree increases. Investigate the gene
 for multiple covers and mixed spherical cap walls in distinct frames.
 Check repeated folds and holes in planar
 revolution charts beyond the rectangular regression cases.
-Check whether generic clipping of a pole-free bilinear section always
-retains scalar cuts for its affine edge equations, including nonrational
-inputs and whole-edge overlaps.
+For bilinear graph replay, recover comparison proofs on separately
+decoded expressions without weakening scalar domain checks. Reproduce
+the twelve unresolved cases from the bilinear cuts record, including
+the affine replay of heights −2, −1, ∛2 and 2. Bound the cost of
+recognizing repeated expressions and preserve the serialized recipes.
 The `TransformMetric::arc_frame` scale fallback remains open. Thirty
 small positive squared norms with radical cancellations through
 `2⁻⁴⁰⁹⁶` all admitted the strict sign and square root on `38bd50995`.

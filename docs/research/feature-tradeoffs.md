@@ -14,6 +14,28 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### HyperBREP bilinear graph cuts (17 December 2026)
+
+Retain [direct affine clipping](rustdoc-audit.md#hyperbrep-bilinear-graph-cuts-17-december-2026).
+The irrational section that needed 19,545,014 bytes on `064a2a499`
+now needs 305,028 bytes and replays within the default limits. Forming
+the quadratic controls in homogeneous coordinates also avoids a
+division followed by multiplication on the middle control. No
+persistent cache or archive format change was needed.
+
+On Linux x86-64, two fresh development test processes per revision
+each ran six rational sections, including both image checks, archive
+round trips and affine transport. Each process ran strict and then
+approximate policy, with one initial batch and five warm batches per
+policy. All results were certified and all twelve archive hashes
+matched. Median warm time per batch went from 114.49 to 93.56 ms
+under `STRICT` and from 114.06 to 93.40 ms under `APPROXIMATE_512`.
+Peak process RSS was 31,008–31,316 KiB before and 25,732–25,776 KiB
+after. The matched test executable shrank by 14,304 bytes. These are
+focused development measurements during other builds. Shipped size,
+allocation totals and release performance remain unmeasured. Review
+larger coefficient fields and replay of transformed curves at phase close.
+
 ### Hypercircuit schematic source history (17 December 2026)
 
 Retain [the provenance changes](rustdoc-audit.md#hypercircuit-schematic-source-history-17-december-2026).
