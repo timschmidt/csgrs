@@ -51385,6 +51385,89 @@ Local evidence branch `rustdoc-tangent-order-20261217` at
 `8da6ccae366787eb2ef557a8ad9f09e16a2e5b96` retains `docs/evidence/2026-12-17-tangent-order`
 (76 files, 1,794,718 bytes, digest `519e30d8f183e87b24cf0be4b2b9097fd2522831ee32bfa437680ebf8ca4d3a8`).
 
+## Arrangement work refusal and split parameters (17 December 2026)
+
+Reviewed against `d169d88c6` under P6, P8–P11, P14, P17–P20,
+P35–P37 and admission §§3 and 7. Public signatures are unchanged.
+
+- In `crates/hypercurve/src/bezier_arrangement.rs`, traced the three
+  traversal entry points through adjacency, endpoint projection,
+  orientation changes, native turns and selected derivative replay.
+  Reviewed the candidate and fallback comparisons in
+  `crates/hypercurve/src/bezier_arrangement/successor.rs` and the
+  higher rational departure in
+  `crates/hypercurve/src/bezier_arrangement/contact_order.rs`.
+  Traced stored and projected negation through
+  `crates/hypercurve/src/bezier_tangent_order.rs` and the affected
+  fixtures in `crates/hypercurve/src/bezier_tangent_order/work_tests.rs`.
+  Reviewed `crates/hypercurve/src/bezier_arrangement/work_tests.rs`
+  throughout.
+- Reviewed filled-left half-turns in
+  `crates/hypercurve/src/bezier_region/offset_spans.rs`, represented
+  and retained determinant dispatch in
+  `crates/hypercurve/src/bezier_region/offset_joins.rs` and the new
+  controls in `crates/hypercurve/src/bezier_region/tests/tangent_joins.rs`.
+  Reused the selected chord fixture in
+  `crates/hypercurve/src/bezier_offset/conversion_tests.rs` through
+  the test-only import in `crates/hypercurve/src/bezier_offset.rs`.
+- In `crates/hypercurve/src/bezier_split.rs`, reviewed parameter
+  representations, comparison, range clipping, orientation, native
+  restrictions, homogeneous subdivision, cut insertion, ordering and
+  line and conic test expectations. Checked selected scalar definitions
+  in `crates/hypercurve/src/selected_scalar.rs` and recursive contact
+  transport in `crates/hypercurve/src/bezier_offset/recursive_field.rs`.
+  A parameter can retain exact scalar evidence without a direct Bézier
+  view. A selected fragment keeps its source cuts when traversal swaps
+  its endpoint roles. Except for the new test file, these are partial
+  source reviews.
+
+The six first regressions failed on the parent. They cover labelled
+cycles, certified branches, a refusal during candidate comparison,
+native turns, stored reversed derivatives and selected negation.
+A fresh zero allowance still admits a labelled cycle. With dispatch
+tracing, the denied call and retry together enter topology connectivity
+once and request no endpoint images. Reversing (3t,t³) at the positive
+root of 2t² = 1 gives velocity in direction (−2,−1), upward acceleration
+and downward jerk. Projection checks inject both storage and work
+refusals through each result channel and preserve ordinary fallbacks.
+
+The first offset probe could certify the parabola tangent without
+refinement. It remains a free-evidence control. A fresh chord over
+u³ = α, α⁶⁵ = 1/2 required refinement and confirmed the original
+comparator lost the second refusal after a strict decline. Both
+candidate orders now preserve exhaustion. Retry restores the original
+geometric decline. The two half-turn predicates retain their order.
+
+Clarified that `CurveParameter2::compare` returns the order or a
+typed error. The enclosing policy call records terminal consumption.
+Both private Rustdoc builds passed with warnings denied. Checked
+20 rendered pages, five test helpers and five test modules per mode.
+Compared 27 generated methods with the 11 split types and their
+fields or variants. The inventory closed 91 declaration gaps, three
+handwritten trait members and five existing tests in the split module.
+All nine new cases are documented. Hypercurve has 1,145 default and
+1,146 all-feature declaration gaps, none public. Documented tests
+are 1,719/2,686 and 1,784/2,751 respectively. Both modes still lack
+39 handwritten member descriptions. The inventory separately tracks
+1,636/1,673 derived members and 244/293 named re-exports.
+
+Formatting, all-feature Hypercurve Clippy for library and tests with
+warnings denied, and 25 Rustdoc tooling tests passed. Both debug modes
+passed 108 selected tests each. Release passed 331 selected units,
+140 tests from 14 integration targets and 44 operation-chain checks.
+Downstream release tests passed 30 Hyperbrep and three Hyperdrc cases.
+The final comparison wording received fresh formatting, private HTML,
+JSON and inventory checks. No executable lines changed in that edit.
+Two tangent benchmarks completed 200 iterations each. Both capsule
+Boolean workloads completed three iterations under each policy.
+Twelve fresh optimized test processes peaked at 13,892 KiB RSS,
+including the harness. These observations establish no relative
+performance change. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-arrangement-work-20261217` at
+`52e4ad832745b156f8b1551fdda887d4090249ba` retains `docs/evidence/2026-12-17-arrangement-work`
+(51 files, 953,409 bytes, digest `062937437882c5545aee51d6494a2c2bf189880d955fa23ad4a69e3dd7411ae1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51619,17 +51702,18 @@ Check the same dependency when sharing an axis and when a retained
 point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
-Trace projection errors and failed negation in `retained_algebraic_derivative`
-in `crates/hypercurve/src/bezier_arrangement.rs` and higher rational
-departures in `crates/hypercurve/src/bezier_arrangement/contact_order.rs`.
-Check native turns, cached successors and lazy derivative replay at
-the traversal boundary. In `crates/hypercurve/src/bezier_region/offset_spans.rs`
-check both candidate half-turns when one sign declines and the other
-reports a resource failure. Check length overflow and allocation in
+Check length overflow and allocation in
 `same_retained_rational_point` and its quotient arithmetic in
 `crates/hypercurve/src/bezier_algebraic_image.rs`. Follow the optional
 `resolved()` result for algebraic branches in
 `crates/hypercurve/src/curve_point.rs` when storage is refused.
+In `crates/hypercurve/src/bezier_split.rs`, check the second axis
+after a resource refusal in `rational_curve_has_injective_axis`.
+Trace uncertain membership through `validate_parameter` and duplicate
+comparisons in `push_boundary` before sorting. Check the homogeneous
+middle-control fallback and the zero-distance parallel domain checks.
+In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth
+in endpoint, adjacency and traversal index collections.
 Follow resource refusals through the remaining parallel endpoint and
 conic range fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before

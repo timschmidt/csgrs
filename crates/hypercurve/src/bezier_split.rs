@@ -42,29 +42,45 @@ use hypersolve::represented_root::scalar_in_open_interval;
 
 /// Exact local parameter on any supported curve carrier.
 ///
-/// Ordinary Bezier and analytic-parallel carriers expose their canonical
-/// [`BezierParameter2`]. Algebraic chords and cusp joins keep compact local
-/// point/order evidence instead of forcing unrelated selected roots into one
-/// primitive-element tower.
+/// A direct [`BezierParameter2`] holds a real or an isolated root. Other
+/// scalar cuts retain a query, a selected fiber or a recursive field.
+/// Chords and cusp joins can instead order points in a geometric chart.
+/// [`Self::as_bezier_parameter`] borrows only the direct representation.
+/// Use [`Self::compare`] to order compatible cuts by value.
 #[derive(Clone, Debug)]
 pub struct CurveParameter2 {
+    /// Parameter definition used for comparison, evaluation and chart changes.
     data: CurveParameterData2,
 }
 
+/// How a split boundary is selected on its carrier. Only scalar charts
+/// support direct polynomial queries in the parameter.
 #[derive(Clone, Debug)]
 enum CurveParameterData2 {
-    Scalar(SelectedScalar2),
-    AlgebraicChord(BezierAlgebraicChordParameter2),
+    /// An ordinary parameter or a value retained over a selected field.
+    Scalar(
+        /// Scalar value or retained query with its original selection.
+        SelectedScalar2,
+    ),
+    /// A cut ordered along a particular directed line segment.
+    AlgebraicChord(
+        /// Directed support and the selected point identifying the cut.
+        BezierAlgebraicChordParameter2,
+    ),
     /// A cut on an algebraic cusp semicircle. `complement` marks a transient
     /// corner-extension cut on the other oriented half of the same supporting
     /// circle; rebuilt fragments retain their own ordinary carrier domain.
     AlgebraicCusp {
+        /// Local coordinate or mapped selection on the chosen half-circle.
         parameter: BezierAlgebraicCuspSemicircleParameter2,
+        /// Select the opposite semicircle for a temporary extension.
         complement: bool,
     },
 }
 
 impl PartialEq for CurveParameter2 {
+    /// Compare like representations. Cusp cuts must share exact evidence
+    /// and the same half-circle. Use [`Self::compare`] for numeric order.
     fn eq(&self, other: &Self) -> bool {
         match (&self.data, &other.data) {
             (CurveParameterData2::Scalar(first), CurveParameterData2::Scalar(second)) => {
@@ -90,18 +106,21 @@ impl PartialEq for CurveParameter2 {
 }
 
 impl From<Real> for CurveParameter2 {
+    /// Keep the exact real as a direct Bézier parameter without checking a carrier domain.
     fn from(value: Real) -> Self {
         Self::from(BezierParameter2::Exact(value))
     }
 }
 
 impl From<BezierParameter2> for CurveParameter2 {
+    /// Keep the original scalar or selected root, including its isolator.
     fn from(parameter: BezierParameter2) -> Self {
         Self::from_selected_scalar(SelectedScalar2::Bezier(parameter))
     }
 }
 
 impl CurveParameter2 {
+    /// Use a scalar definition directly without constructing a new univariate root.
     const fn from_selected_scalar(scalar: SelectedScalar2) -> Self {
         Self {
             data: CurveParameterData2::Scalar(scalar),
@@ -121,6 +140,7 @@ impl CurveParameter2 {
         }
     }
 
+    /// Enter the authored semicircle chart at the supplied cut.
     pub(crate) fn from_algebraic_cusp(parameter: BezierAlgebraicCuspSemicircleParameter2) -> Self {
         Self {
             data: CurveParameterData2::AlgebraicCusp {
@@ -130,6 +150,8 @@ impl CurveParameter2 {
         }
     }
 
+    /// Mark an extension cut in the complementary half-circle chart.
+    /// The caller supplies the coordinate in that chart.
     pub(crate) fn from_algebraic_cusp_complement(
         parameter: BezierAlgebraicCuspSemicircleParameter2,
     ) -> Self {
@@ -141,12 +163,14 @@ impl CurveParameter2 {
         }
     }
 
+    /// Share the guarded rational query and its selected point across parameter clones.
     pub(crate) fn from_polynomial_query(
         parameter: crate::selected_query_scalar::SelectedQueryScalar2,
     ) -> Self {
         Self::from_selected_scalar(SelectedScalar2::Polynomial(std::sync::Arc::new(parameter)))
     }
 
+    /// Borrow a stored point query without evaluating or projecting it.
     pub(crate) fn as_polynomial_query(
         &self,
     ) -> Option<&crate::selected_query_scalar::SelectedQueryScalar2> {
@@ -156,10 +180,13 @@ impl CurveParameter2 {
         }
     }
 
+    /// Keep a root over its selected coefficient field with the original base selection.
     pub(crate) fn from_selected_fiber(parameter: BezierAlgebraicSelectedFiberParameter2) -> Self {
         Self::from_selected_scalar(SelectedScalar2::SelectedFiber(parameter))
     }
 
+    /// Attach the caller’s affine identity to a selected fiber. Other
+    /// parameter kinds pass through unchanged.
     pub(crate) fn with_selected_fiber_affine_form(
         self,
         form: crate::CurvePointAffineForm2,
@@ -172,12 +199,15 @@ impl CurveParameter2 {
         }
     }
 
+    /// Retain a parameter defined over a recursive field in its original chart.
     pub(crate) fn from_recursive_projective(
         parameter: BezierRecursiveProjectiveParameter2,
     ) -> Self {
         Self::from_selected_scalar(SelectedScalar2::RecursiveProjective(parameter))
     }
 
+    /// Compose a recursive line contact’s stored similarity with the map
+    /// to the supplied image line. Other identities and charts pass through.
     pub(crate) fn transported_recursive_line_identity(
         self,
         line: LineSeg2,
@@ -193,6 +223,9 @@ impl CurveParameter2 {
         }
     }
 
+    /// For a recursive parameter, replace the contact identity with the
+    /// certified chord location and tangent determinant sign. Preserve the
+    /// selected value and leave other parameter kinds unchanged.
     pub(crate) fn with_chord_rational_tangent_identity(
         self,
         chord: BezierAlgebraicChord2,
@@ -213,14 +246,16 @@ impl CurveParameter2 {
         }
     }
 
+    /// Keep the selected point together with the oriented chord used to order cuts.
     pub(crate) fn from_algebraic_chord(parameter: BezierAlgebraicChordParameter2) -> Self {
         Self {
             data: CurveParameterData2::AlgebraicChord(parameter),
         }
     }
 
-    /// Returns the ordinary Bezier/source parameter, when this is not a local
-    /// algebraic-chord or cusp cut.
+    /// Borrow a directly stored real or isolated Bézier root. Returns
+    /// `None` for retained scalar queries, selected fibers, recursive
+    /// parameters and geometric chord or cusp cuts. No projection is attempted.
     pub const fn as_bezier_parameter(&self) -> Option<&BezierParameter2> {
         match &self.data {
             CurveParameterData2::Scalar(SelectedScalar2::Bezier(parameter)) => Some(parameter),
@@ -283,7 +318,8 @@ impl CurveParameter2 {
         matches!(self.data, CurveParameterData2::AlgebraicChord(_))
     }
 
-    /// Returns true for either compact retained scalar authority.
+    /// Recognize polynomial queries, selected fibers and recursive parameters
+    /// whose retained definitions take precedence at equal range boundaries.
     pub(crate) const fn is_retained_scalar(&self) -> bool {
         matches!(
             self.data,
@@ -295,6 +331,7 @@ impl CurveParameter2 {
         )
     }
 
+    /// Borrow the fiber selection only when the original coefficient field is retained in this form.
     pub(crate) const fn as_selected_fiber(
         &self,
     ) -> Option<&BezierAlgebraicSelectedFiberParameter2> {
@@ -306,6 +343,7 @@ impl CurveParameter2 {
         }
     }
 
+    /// Borrow a recursive parameter without projecting it to a separate polynomial.
     pub(crate) const fn as_recursive_projective(
         &self,
     ) -> Option<&BezierRecursiveProjectiveParameter2> {
@@ -317,6 +355,8 @@ impl CurveParameter2 {
         }
     }
 
+    /// Borrow either semicircle’s cut. Check the complement flag separately
+    /// when matching the owning chart.
     pub(crate) fn as_algebraic_cusp(&self) -> Option<&BezierAlgebraicCuspSemicircleParameter2> {
         match &self.data {
             CurveParameterData2::AlgebraicCusp { parameter, .. } => Some(parameter),
@@ -337,6 +377,7 @@ impl CurveParameter2 {
         ))
     }
 
+    /// Borrow a point-ordered cut only for an algebraic chord chart.
     pub(crate) fn as_algebraic_chord(&self) -> Option<&BezierAlgebraicChordParameter2> {
         match &self.data {
             CurveParameterData2::AlgebraicChord(parameter) => Some(parameter),
@@ -344,6 +385,10 @@ impl CurveParameter2 {
         }
     }
 
+    /// Compare through the scalar or geometric definitions under the given policy.
+    /// An exact real can be read in either semicircle’s local chart. Comparing
+    /// the two semicircles directly, or mixing unrelated chart kinds, is a
+    /// topology error. An unresolved order passes through as uncertainty.
     pub(crate) fn cmp_by_refinement(
         &self,
         other: &Self,
@@ -387,13 +432,13 @@ impl CurveParameter2 {
         }
     }
 
-    /// Compares parameters in the same support chart while retaining their
-    /// selected-root or geometric authority and reporting predicate certainty.
+    /// Order compatible cuts using their selected roots or geometric charts.
+    /// The result carries the order or a typed error. Under a provisional
+    /// policy the enclosing [`crate::evaluate_under`] or [`crate::provisional`]
+    /// call records whether the comparison consumed a terminal decision.
     ///
-    /// A directly represented scalar is interpreted in the retained circle's
-    /// local chart. Parameters from distinct geometric charts require their
-    /// supporting curves and return an error when no local comparison authority
-    /// applies.
+    /// A direct real uses the circle cut’s local chart. Incompatible charts
+    /// require the supporting curves and produce an error here.
     pub fn compare(&self, other: &Self) -> crate::ExactCurveResult<Ordering> {
         self.compare_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -440,6 +485,8 @@ impl CurveParameter2 {
         })
     }
 
+    /// Test equality by comparing the selected values in compatible charts.
+    /// Propagate comparison errors and unresolved order.
     pub(crate) fn same_value(
         &self,
         other: &Self,
@@ -818,6 +865,8 @@ impl CurveParameterRange2 {
         Self::new_validated(Real::zero().into(), Real::one().into())
     }
 
+    /// Store endpoints whose order and distinctness the caller has established.
+    /// Preserve traversal order, including descending ranges.
     pub(crate) fn new_validated(start: CurveParameter2, end: CurveParameter2) -> Self {
         Self { start, end }
     }
@@ -900,6 +949,7 @@ impl CurveParameterRange2 {
         Some((self.start.scalar()?, self.end.scalar()?))
     }
 
+    /// Lift both source cuts in their existing order without refining either root.
     pub(crate) fn from_bezier_range(range: BezierParameterRange2) -> Self {
         Self::new_validated(
             CurveParameter2::from(range.start().clone()),
@@ -908,15 +958,27 @@ impl CurveParameterRange2 {
     }
 }
 
+/// Positive overlap after forward mapping and clipping. Keep the initial
+/// cuts and their images so inverse clipping can reuse unchanged selections.
 struct ForwardCorrespondingParameterClip2 {
+    /// Lower first-chart cut after intersecting the first fragment and overlap.
     first_start: CurveParameter2,
+    /// Upper first-chart cut before clipping against the second fragment.
     first_end: CurveParameter2,
+    /// Forward image of the lower cut, possibly the larger image.
     mapped_start: CurveParameter2,
+    /// Forward image of the upper cut before second-chart clipping.
     mapped_end: CurveParameter2,
+    /// Clipped second-chart endpoint corresponding to the beginning of the first interval.
     second_start: CurveParameter2,
+    /// Clipped second-chart endpoint reached last in increasing first-chart order.
     second_end: CurveParameter2,
 }
 
+/// Intersect the first span, map its endpoints, and clip against both
+/// second-chart ranges. Preserve the map’s orientation. Empty or point
+/// intersections yield no span. A missing certified image is a topology
+/// error and an undecided comparison leaves clipping unresolved.
 fn forward_corresponding_parameter_ranges(
     first_overlap: &CurveParameterRange2,
     second_overlap: &CurveParameterRange2,
@@ -1092,6 +1154,10 @@ pub(crate) fn clip_corresponding_parameter_ranges(
     ))))
 }
 
+/// Return the increasing endpoints of the positive intersection, or
+/// no interval for disjoint ranges or a single contact. On equal bounds
+/// prefer a retained scalar, then the first operand. Propagate invalid
+/// ranges, incompatible charts and unresolved comparisons.
 pub(crate) fn intersect_parameter_ranges(
     first: &CurveParameterRange2,
     second: &CurveParameterRange2,
@@ -1139,13 +1205,25 @@ pub(crate) fn intersect_parameter_ranges(
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum BezierSubcurve2 {
     /// Polynomial quadratic Bezier subcurve.
-    Quadratic(QuadraticBezier2),
+    Quadratic(
+        /// Three affine controls with any retained line evidence.
+        QuadraticBezier2,
+    ),
     /// Polynomial cubic Bezier subcurve.
-    Cubic(CubicBezier2),
+    Cubic(
+        /// Four affine controls in increasing local parameter order.
+        CubicBezier2,
+    ),
     /// Rational quadratic Bezier/conic subcurve.
-    RationalQuadratic(RationalQuadraticBezier2),
+    RationalQuadratic(
+        /// Weighted controls and any retained conic or circle relations.
+        RationalQuadraticBezier2,
+    ),
     /// General exact rational Bezier subcurve.
-    Rational(RationalBezier2),
+    Rational(
+        /// Homogeneous controls of the restricted rational map.
+        RationalBezier2,
+    ),
 }
 
 /// One exact analytic Bezier-parallel image restricted to a source-parameter range.
@@ -1157,8 +1235,11 @@ pub(crate) enum BezierSubcurve2 {
 /// rounded coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierParallelFragment2 {
+    /// Original source and signed normal distance used for evaluation.
     parallel: BezierParallel2,
+    /// Increasing interval on the source, retaining any isolated endpoint roots.
     range: BezierParameterRange2,
+    /// Traverse from the upper to the lower parameter when set.
     reversed: bool,
 }
 
@@ -1170,8 +1251,16 @@ pub(crate) struct BezierParallelFragment2 {
 /// fitting the latter.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum BezierSelectedFiberSource2 {
-    Rational(RationalBezier2),
-    AnalyticParallel(BezierParallel2),
+    /// Evaluate in the rational source chart without a normal displacement.
+    Rational(
+        /// Rational map before restriction to the selected interval.
+        RationalBezier2,
+    ),
+    /// Evaluate a signed normal displacement in the original source chart.
+    AnalyticParallel(
+        /// Procedural parallel before restriction to the selected interval.
+        BezierParallel2,
+    ),
 }
 
 /// One exact curve fragment bounded by scalar roots retained in a selected
@@ -1182,10 +1271,15 @@ pub(crate) enum BezierSelectedFiberSource2 {
 /// approximate split construction.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierSelectedFiberFragment2 {
+    /// Carrier on which the range and both endpoint selections were established.
     source: BezierSelectedFiberSource2,
+    /// Ordered source cuts, unchanged by traversal reversal.
     range: CurveParameterRange2,
+    /// Exchange the endpoint roles without modifying the source chart.
     reversed: bool,
+    /// Selected point at the stored range start, even in reverse traversal.
     start_point: CurvePoint2,
+    /// Selected point at the stored range end, even in reverse traversal.
     end_point: CurvePoint2,
 }
 
@@ -1226,33 +1320,51 @@ pub(crate) enum BezierSplitFragment2 {
         end_image: Option<BezierAlgebraicEndpointImage2>,
     },
     /// Exact analytic parallel retained over represented or algebraic source parameters.
-    AnalyticParallel(BezierParallelFragment2),
+    AnalyticParallel(
+        /// Signed parallel, ordered range and independent traversal flag.
+        BezierParallelFragment2,
+    ),
     /// Exact straight chord with represented or retained algebraic endpoints.
     ///
     /// Local cuts retain exact points ordered by one certified monotone chord
     /// coordinate. Endpoint fields stay independent, so a chamfer between
     /// unrelated selected roots needs no artificial primitive element.
-    AlgebraicChord(BezierAlgebraicChord2),
+    AlgebraicChord(
+        /// Directed chord retaining both selected endpoints.
+        BezierAlgebraicChord2,
+    ),
     /// Exact semicircular join centered at a selected algebraic cusp.
     ///
     /// Its local monotone parameter is retained by the carrier rather than
     /// coerced into [`BezierParameter2`]. Interior cuts may depend on two
     /// independent selected roots and therefore deliberately remain compact
     /// predicate evidence instead of an artificial primitive-element scalar.
-    AlgebraicCuspSemicircle(BezierAlgebraicCuspSemicircleFragment2),
+    AlgebraicCuspSemicircle(
+        /// Selected arc with its own monotone cut coordinates.
+        BezierAlgebraicCuspSemicircleFragment2,
+    ),
     /// Exact rational or analytic carrier restricted by selected-fiber scalar roots.
-    SelectedFiber(BezierSelectedFiberFragment2),
+    SelectedFiber(
+        /// Source span, selected range, traversal and endpoint images.
+        BezierSelectedFiberFragment2,
+    ),
     /// A selected polynomial graph with its original source and closed domain.
-    Polynomial(Box<crate::PolynomialCurveBranch2>),
+    Polynomial(
+        /// Graph branch with the retained parameter domain and orientation.
+        Box<crate::PolynomialCurveBranch2>,
+    ),
 }
 
 /// Ordered split result for one Bezier segment.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BezierSplitMaterialization2 {
+    /// Nonempty sequence in source order with each piece’s original cuts.
     fragments: Vec<BezierSplitFragment2>,
 }
 
 impl BezierSplitMaterialization2 {
+    /// Package the splitter’s ordered output. A debug assertion checks
+    /// nonemptiness. Ordering and coverage come from the generating pass.
     fn from_generated_fragments(fragments: Vec<BezierSplitFragment2>) -> Self {
         debug_assert!(!fragments.is_empty());
         Self { fragments }
@@ -1278,6 +1390,9 @@ impl BezierSplitFragment2 {
         }
     }
 
+    /// Recover the stored cuts in their carrier chart without applying a
+    /// separate reversal flag. Materialized pieces retain their original
+    /// split boundaries even though evaluation uses local coordinates.
     pub(crate) fn curve_region_parameter_range(&self) -> CurveParameterRange2 {
         match self {
             Self::Materialized { start, end, .. } | Self::RetainedBezier { start, end, .. } => {
@@ -1305,6 +1420,8 @@ impl BezierSplitFragment2 {
 }
 
 impl BezierSelectedFiberFragment2 {
+    /// Pair a source and its ordered cuts with the supplied endpoint images
+    /// in forward orientation. The producer establishes incidence and order.
     pub(crate) fn new(
         source: BezierSelectedFiberSource2,
         range: CurveParameterRange2,
@@ -1320,10 +1437,12 @@ impl BezierSelectedFiberFragment2 {
         }
     }
 
+    /// Borrow the unrestricted carrier for subsequent parameter queries.
     pub(crate) const fn source(&self) -> &BezierSelectedFiberSource2 {
         &self.source
     }
 
+    /// Borrow a rational source directly. An analytic parallel has no such view here.
     pub(crate) const fn rational_curve(&self) -> Option<&RationalBezier2> {
         match &self.source {
             BezierSelectedFiberSource2::Rational(curve) => Some(curve),
@@ -1331,6 +1450,7 @@ impl BezierSelectedFiberFragment2 {
         }
     }
 
+    /// Borrow a stored normal parallel without lifting a rational source.
     pub(crate) const fn analytic_parallel(&self) -> Option<&BezierParallel2> {
         match &self.source {
             BezierSelectedFiberSource2::Rational(_) => None,
@@ -1354,14 +1474,17 @@ impl BezierSelectedFiberFragment2 {
         }
     }
 
+    /// Borrow the source interval in its stored order for either traversal.
     pub(crate) const fn range(&self) -> &CurveParameterRange2 {
         &self.range
     }
 
+    /// Whether the first point visited lies at the stored range end.
     pub(crate) const fn is_reversed(&self) -> bool {
         self.reversed
     }
 
+    /// Borrow the entry point, using the upper cut on reverse traversal.
     pub(crate) const fn start_point(&self) -> &CurvePoint2 {
         if self.reversed {
             &self.end_point
@@ -1370,6 +1493,7 @@ impl BezierSelectedFiberFragment2 {
         }
     }
 
+    /// Borrow the exit point, using the lower cut on reverse traversal.
     pub(crate) const fn end_point(&self) -> &CurvePoint2 {
         if self.reversed {
             &self.start_point
@@ -1378,6 +1502,9 @@ impl BezierSelectedFiberFragment2 {
         }
     }
 
+    /// Select a scalar strictly between the source cuts and evaluate it on
+    /// the carrier. Rational extensions use the affine chart. Failure to
+    /// separate the cuts or evaluate a finite point propagates to the caller.
     pub(crate) fn representative_point(
         &self,
         policy: &CurveContext,
@@ -1400,6 +1527,7 @@ impl BezierSelectedFiberFragment2 {
         }
     }
 
+    /// Flip traversal while preserving the source, cuts and their point evidence.
     pub(crate) fn reversed(&self) -> Self {
         let mut reversed = self.clone();
         reversed.reversed = !reversed.reversed;
@@ -1481,6 +1609,8 @@ impl BezierParallelFragment2 {
         }))
     }
 
+    /// Store a previously certified increasing range and its traversal flag.
+    /// The caller owns the domain and regularity checks normally made by `try_new`.
     pub(crate) fn from_certified_range(
         parallel: BezierParallel2,
         range: BezierParameterRange2,
@@ -1532,6 +1662,8 @@ impl BezierParallelFragment2 {
     }
 }
 
+/// Compare against both ends of an increasing range by refinement.
+/// Request closed or open membership and preserve unresolved comparisons.
 fn parameter_in_range(
     parameter: &BezierParameter2,
     range: &BezierParameterRange2,
@@ -1672,6 +1804,8 @@ impl BezierSubcurve2 {
         self.certified_injective_axis(policy)
     }
 
+    /// Use only a positive injectivity proof. False also covers a declined
+    /// proof or an error and cannot establish that the image retraces.
     pub(crate) fn has_certified_injective_image(&self, policy: &CurveContext) -> bool {
         matches!(
             self.certified_injective_image(policy),
@@ -1763,6 +1897,9 @@ impl BezierSubcurve2 {
         )
     }
 
+    /// Restrict to ordered cuts in the closed unit interval. The conic path
+    /// may require general homogeneous controls. Return validation errors
+    /// or unresolved rational constructions to the caller.
     pub(crate) fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -1785,6 +1922,9 @@ impl BezierSubcurve2 {
         }
     }
 
+    /// Restrict in the affine chart, allowing exterior cuts. Rational
+    /// quadratics use the general rational path. Propagate range errors
+    /// and unresolved denominators.
     pub(crate) fn subcurve_between_affine_exact(
         &self,
         start: &Real,
@@ -1840,6 +1980,9 @@ impl BezierSubcurve2 {
     }
 }
 
+/// Seek a monotone axis with distinct endpoint coordinates, x before y.
+/// A positive proof on either axis suffices. Otherwise return the first
+/// uncertainty or false if both axes failed conclusively. Errors propagate.
 fn rational_curve_has_injective_axis(
     curve: &RationalBezier2,
     policy: &CurveContext,
@@ -1871,6 +2014,9 @@ fn rational_curve_has_injective_axis(
     Ok(uncertainty.map_or(Classification::Decided(false), Classification::Uncertain))
 }
 
+/// For a nonempty control polygon, seek one coordinate that changes
+/// overall and never steps against its endpoint order. An unresolved
+/// step defeats that axis. Failure gives no proof of self-intersection.
 fn polynomial_control_polygon_has_injective_axis<const N: usize>(
     control_points: [&Point2; N],
     policy: &CurveContext,
@@ -1897,6 +2043,7 @@ fn polynomial_control_polygon_has_injective_axis<const N: usize>(
     })
 }
 
+/// Borrow the component used for a control polygon monotonicity check.
 fn point_coordinate(point: &Point2, axis: Axis2) -> &Real {
     match axis {
         Axis2::X => point.x(),
@@ -1994,6 +2141,9 @@ impl QuadraticBezier2 {
         self.subcurve_between_affine_exact(start, end, policy)
     }
 
+    /// Restrict the quadratic at ordered affine cuts by subdivision. Equal
+    /// cuts give a constant. For an interval ending at zero split at the
+    /// start first to avoid division by zero. Invalid order or division fails.
     pub(crate) fn subcurve_between_affine_exact(
         &self,
         start: &Real,
@@ -2135,6 +2285,9 @@ impl CubicBezier2 {
         self.subcurve_between_affine_exact(start, end, policy)
     }
 
+    /// Restrict the cubic at ordered affine cuts, including extensions.
+    /// Repeat one point for equal cuts and split from the start when the
+    /// end is zero. Propagate ordering and division errors.
     pub(crate) fn subcurve_between_affine_exact(
         &self,
         start: &Real,
@@ -2258,6 +2411,9 @@ impl RationalQuadraticBezier2 {
             .map(crate::CurveGeometry2::from_bezier))
     }
 
+    /// Validate the unit range strictly and evaluate the homogeneous
+    /// quadratic blossom at the two cuts. A repeated cut needs a finite
+    /// point. A nonprojectable middle control can require a general rational span.
     pub(crate) fn subcurve_between_exact_native(
         &self,
         start: &Real,
@@ -2351,6 +2507,9 @@ impl RationalQuadraticBezier2 {
             }))
     }
 
+    /// Subdivide in homogeneous coordinates under strict predicates.
+    /// Only a certified unit cut carries the common weight sign into the
+    /// children. Either half can fail construction or projection.
     pub(crate) fn split_at_exact_native(
         &self,
         t: Real,
@@ -2387,6 +2546,9 @@ impl RationalQuadraticBezier2 {
             .map(|right| (left, right)))
     }
 
+    /// Project the three controls when possible. Unresolved endpoints stop
+    /// construction. If only the middle projection fails, retain homogeneous
+    /// controls and transfer the available conic evidence to a general rational span.
     fn materialize_homogeneous_subcurve(
         &self,
         controls: [HomogeneousControl2; 3],
@@ -2460,6 +2622,11 @@ impl RationalBezier2 {
     }
 }
 
+/// Insert and order cuts, optionally promoting witnessed points and
+/// refining comparisons. Reject cuts outside the supplied range. Check
+/// scalar denominators after endpoint queries, materialize rational pairs
+/// and retain the source chart at other cuts. Missing required evidence
+/// leaves the split unresolved.
 fn split_curve_at_parameters<F, G>(
     range: &BezierParameterRange2,
     parameters: &[BezierParameter2],
@@ -2590,6 +2757,8 @@ where
     ))
 }
 
+/// Request a selected endpoint image only for algebraic cuts. A direct
+/// real needs no image. Preserve callback uncertainty and errors.
 fn endpoint_image_for<G>(
     parameter: &BezierParameter2,
     endpoint_image: &mut G,
@@ -2607,6 +2776,8 @@ where
     }
 }
 
+/// Require a known parameter interval before insertion. An unresolved
+/// interval is reported as a topology error with its diagnostic reason.
 fn validate_parameter(parameter: &BezierParameter2, policy: &CurveContext) -> CurveResult<()> {
     match parameter.known_interval_with_policy(policy)? {
         Classification::Decided(_) => Ok(()),
@@ -2616,6 +2787,8 @@ fn validate_parameter(parameter: &BezierParameter2, policy: &CurveContext) -> Cu
     }
 }
 
+/// Keep the first proved representative of a cut. Unresolved equality
+/// leaves the candidate for sorting. A comparison error aborts insertion.
 fn push_boundary(
     boundaries: &mut Vec<BezierParameter2>,
     candidate: BezierParameter2,
@@ -2633,6 +2806,8 @@ fn push_boundary(
     Ok(())
 }
 
+/// Insertion-sort cuts in increasing order without moving equal cuts
+/// past each other. An error or undecided order can leave a sorted prefix.
 fn sort_boundaries(
     boundaries: &mut [BezierParameter2],
     policy: &CurveContext,
@@ -2659,6 +2834,8 @@ fn sort_boundaries(
     Ok(Classification::Decided(()))
 }
 
+/// Use the selected ordering mode, permitting refinement only when
+/// requested. Either path may leave overlapping intervals unresolved.
 fn compare_boundary_parameters(
     first: &BezierParameter2,
     second: &BezierParameter2,
@@ -2672,6 +2849,8 @@ fn compare_boundary_parameters(
     }
 }
 
+/// Require both cuts in the closed unit interval before checking their
+/// order. Outside cuts are invalid and unresolved membership is a topology error.
 fn validate_exact_range(start: &Real, end: &Real, policy: &CurveContext) -> CurveResult<()> {
     match (
         in_closed_unit_interval(start, policy),
@@ -2688,6 +2867,8 @@ fn validate_exact_range(start: &Real, end: &Real, policy: &CurveContext) -> Curv
     validate_ordered_exact_range(start, end, policy)
 }
 
+/// Accept nondecreasing affine cuts, including equality. Reject descent
+/// as an invalid range and unresolved order as a topology error.
 fn validate_ordered_exact_range(
     start: &Real,
     end: &Real,
@@ -2703,9 +2884,12 @@ fn validate_ordered_exact_range(
 }
 
 #[cfg(test)]
+/// Check exact line provenance through subdivision, reversal and another offset.
 mod line_split_provenance_tests {
     use super::*;
 
+    /// Verify contact ownership, endpoint incidence and directed tangent
+    /// agreement on each split piece and its reversal.
     #[test]
     fn affine_line_splits_keep_endpoint_contacts_and_their_direction() {
         use crate::bezier::BezierParallelLineTangentContact2;
@@ -2802,6 +2986,8 @@ mod line_split_provenance_tests {
         }
     }
 
+    /// Check signed traversal and repeated offsets on both sides of each cut.
+    /// A collapsed piece must drop its directed line image.
     #[test]
     fn affine_line_splits_keep_support_offset_and_traversal() {
         let policy = CurveContext::STRICT;
@@ -2892,15 +3078,19 @@ mod line_split_provenance_tests {
 }
 
 #[cfg(test)]
+/// Exercise conic subdivision at projective controls and exterior singularities.
 mod finite_conic_split_regression {
     use super::*;
 
+    /// Construct an exact fractional control or cut with a nonzero denominator.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
 
     use crate::test_support::{decided, decided_ok};
 
+    /// Split at two thirds where the denominator stays positive but an
+    /// intermediate weight vanishes. Require finite homogeneous children.
     #[test]
     fn finite_conic_split_retains_zero_intermediate_homogeneous_weight() {
         // D(t)=1-3t+3t²=1/4+3(t-1/2)² is positive everywhere.
@@ -3005,6 +3195,8 @@ mod finite_conic_split_regression {
         }
     }
 
+    /// Check that an exterior cut with a zero middle weight keeps circular
+    /// support and the associated tangent evidence.
     #[test]
     fn conic_homogeneous_cuts_retain_circle_and_tangent_evidence() {
         use std::sync::Arc;
@@ -3067,6 +3259,8 @@ mod finite_conic_split_regression {
         }
     }
 
+    /// A double pole at two prevents extending a unit weight certificate
+    /// through the singularity during exterior subdivision.
     #[test]
     fn conic_exterior_cuts_do_not_export_unit_weight_signs_across_poles() {
         let conic = RationalQuadraticBezier2::try_new(

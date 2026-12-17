@@ -175,12 +175,10 @@ impl Branch<'_> {
                         });
                 }
                 Some(BezierParameter2::Algebraic(t)) => {
-                    let derivatives = match curve
-                        .derivatives_at_algebraic_parameter(t, degree, policy)
-                    {
-                        Ok(result) => decided!(result),
-                        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-                    };
+                    let derivatives = decided!(arrangement_projection(
+                        curve.derivatives_at_algebraic_parameter(t, degree, policy),
+                        UncertaintyReason::Unsupported,
+                    ));
                     return self.higher_departure(
                         derivatives.iter().skip(3).map(retained_algebraic_tangent),
                         reversed,

@@ -7,6 +7,7 @@
 //! to the supplied fragments. Missing evidence can leave traversal uncertain.
 
 use crate::CurvePointData2;
+use crate::policy::{classification_after_work, decided_after_work};
 use std::{borrow::Cow, cmp::Ordering, collections::HashMap};
 
 use crate::bezier_tangent_order::{
@@ -141,6 +142,7 @@ impl BezierArrangementGraph2 {
     /// departures relative to the angular cut. Equal departures can require
     /// speed-normalized curvature and third-order comparison.
     /// A missing or unresolved branch choice leaves the traversal uncertain.
+    /// A refused work scope blocks even a walk resolved entirely by topology.
     pub fn traverse_retained_with_tangent_order(
         &self,
         policy: &CurveContext,
@@ -171,6 +173,18 @@ impl BezierArrangementGraph2 {
     /// construction until an uncovered branch needs ordering. Walk predecessor-free starts first
     /// and then remaining cycles.
     fn traverse_retained_with_successor_rule(
+        &self,
+        certified_successors: &[Option<usize>],
+        filled_left_faces: bool,
+        policy: &CurveContext,
+    ) -> Classification<BezierArrangementTraversal2> {
+        crate::policy::classify_with_work(|| {
+            self.walk_retained_fragments(certified_successors, filled_left_faces, policy)
+        })
+    }
+
+    /// Assemble endpoint evidence and walk the graph inside the caller’s work checks.
+    fn walk_retained_fragments(
         &self,
         certified_successors: &[Option<usize>],
         filled_left_faces: bool,
@@ -778,14 +792,14 @@ fn retained_endpoint_data(
                 }
             };
             let (start, end) = if *reversed {
-                let start = match reverse_retained_endpoint_side_option(source_end, policy) {
-                    Some(data) => data,
-                    None => return Some(Classification::Uncertain(UncertaintyReason::Boundary)),
-                };
-                let end = match reverse_retained_endpoint_side_option(source_start, policy) {
-                    Some(data) => data,
-                    None => return Some(Classification::Uncertain(UncertaintyReason::Boundary)),
-                };
+                let start = decided!(
+                    reverse_retained_endpoint_side_option(source_end, policy),
+                    Some
+                );
+                let end = decided!(
+                    reverse_retained_endpoint_side_option(source_start, policy),
+                    Some
+                );
                 (start, end)
             } else {
                 (source_start, source_end)
@@ -880,40 +894,35 @@ fn analytic_parallel_endpoint_data(
     let Some((source_start, source_end)) = fragment.range().scalar_endpoints() else {
         return Classification::Uncertain(UncertaintyReason::Boundary);
     };
-    let source_start_point = match fragment
-        .parallel()
-        .point_at_with_policy(source_start, policy)
-    {
-        Ok(Classification::Decided(point)) => point,
-        Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+    let source_start_point = decided!(arrangement_projection(
+        fragment
+            .parallel()
+            .point_at_with_policy(source_start, policy),
+        UncertaintyReason::Unsupported
+    ));
+    let source_end_point = decided!(arrangement_projection(
+        fragment.parallel().point_at_with_policy(source_end, policy),
+        UncertaintyReason::Unsupported
+    ));
+    let source_start_tangent = decided!(arrangement_projection(
+        fragment
+            .parallel()
+            .derivative_at_with_policy(source_start, policy),
+        UncertaintyReason::Unsupported
+    ));
+    let source_start_tangent = TangentVector {
+        dx: source_start_tangent.dx().clone(),
+        dy: source_start_tangent.dy().clone(),
     };
-    let source_end_point = match fragment.parallel().point_at_with_policy(source_end, policy) {
-        Ok(Classification::Decided(point)) => point,
-        Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
-    let source_start_tangent = match fragment
-        .parallel()
-        .derivative_at_with_policy(source_start, policy)
-    {
-        Ok(Classification::Decided(tangent)) => TangentVector {
-            dx: tangent.dx().clone(),
-            dy: tangent.dy().clone(),
-        },
-        Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
-    let source_end_tangent = match fragment
-        .parallel()
-        .derivative_at_with_policy(source_end, policy)
-    {
-        Ok(Classification::Decided(tangent)) => TangentVector {
-            dx: tangent.dx().clone(),
-            dy: tangent.dy().clone(),
-        },
-        Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
+    let source_end_tangent = decided!(arrangement_projection(
+        fragment
+            .parallel()
+            .derivative_at_with_policy(source_end, policy),
+        UncertaintyReason::Unsupported
+    ));
+    let source_end_tangent = TangentVector {
+        dx: source_end_tangent.dx().clone(),
+        dy: source_end_tangent.dy().clone(),
     };
     let (start, end, start_tangent, end_tangent) = if fragment.is_reversed() {
         (
@@ -980,11 +989,10 @@ fn retained_endpoint_side_data(
                 derivative_source,
             }));
         }
-        let point_image = match image.point() {
-            Ok(Classification::Decided(image)) => image,
-            Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Boundary),
-        };
+        let point_image = decided!(arrangement_projection(
+            image.point(),
+            UncertaintyReason::Boundary
+        ));
         let Some((x, y)) = retained_algebraic_coordinate_roots(point_image) else {
             return Classification::Uncertain(UncertaintyReason::Boundary);
         };
@@ -1001,11 +1009,10 @@ fn retained_endpoint_side_data(
                 derivative_source: None,
             }));
         }
-        let tangent_image = match image.tangent() {
-            Ok(Classification::Decided(image)) => image,
-            Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-            Err(_) => return Classification::Uncertain(UncertaintyReason::Boundary),
-        };
+        let tangent_image = decided!(arrangement_projection(
+            image.tangent(),
+            UncertaintyReason::Boundary
+        ));
         let tangent = retained_algebraic_tangent(tangent_image);
         // Retain every available exact derivative image. Ordering requests
         // missing higher derivatives only when their evidence is needed.
@@ -1090,36 +1097,28 @@ fn retained_endpoint_side_parts(
     }
 }
 
-/// Transport an optional side through reversal. The outer option reports whether the required
-/// derivative negations succeeded.
+/// Preserve an absent side. For a present side, reverse odd derivatives
+/// before toggling the source orientation. Missing negation evidence leaves
+/// the boundary uncertain and a resource refusal stops at that derivative.
 fn reverse_retained_endpoint_side_option(
     side: Option<RetainedEndpointSideData>,
     policy: &CurveContext,
-) -> Option<Option<RetainedEndpointSideData>> {
-    match side {
-        Some(side) => Some(Some(reversed_retained_endpoint_side(side, policy)?)),
-        None => Some(None),
+) -> Classification<Option<RetainedEndpointSideData>> {
+    let Some(mut side) = side else {
+        return Classification::Decided(None);
+    };
+    for slot in [&mut side.tangent, &mut side.third_derivative] {
+        if let Some(tangent) = slot.take() {
+            *slot = decided!(negate_retained_tangent(tangent, policy));
+            if slot.is_none() {
+                return Classification::Uncertain(UncertaintyReason::Boundary);
+            }
+        }
     }
-}
-
-/// Reverse the odd derivatives and toggle the deferred source orientation. A failed negation
-/// leaves the transformation unresolved.
-fn reversed_retained_endpoint_side(
-    mut side: RetainedEndpointSideData,
-    policy: &CurveContext,
-) -> Option<RetainedEndpointSideData> {
-    side.tangent = match side.tangent {
-        Some(tangent) => Some(negate_retained_tangent(tangent, policy)?),
-        None => None,
-    };
-    side.third_derivative = match side.third_derivative {
-        Some(derivative) => Some(negate_retained_tangent(derivative, policy)?),
-        None => None,
-    };
     if let Some(source) = &mut side.derivative_source {
         source.reversed = !source.reversed;
     }
-    Some(side)
+    Classification::Decided(Some(side))
 }
 
 /// Pair an available source curve with the selected parameter for later derivative evaluation,
@@ -1150,23 +1149,22 @@ fn retained_algebraic_tangent(
     RetainedTangentVector::Algebraic(Box::new(BezierAlgebraicTangentVector2::from_image(tangent)))
 }
 
-/// Reverse a native vector componentwise or use the selected derivative’s negation. The
-/// algebraic path can decline.
+/// Reverse native components directly. Preserve the distinction between a
+/// missing algebraic representation and refused work during selected negation.
 fn negate_retained_tangent(
     tangent: RetainedTangentVector,
     policy: &CurveContext,
-) -> Option<RetainedTangentVector> {
+) -> Classification<Option<RetainedTangentVector>> {
     match tangent {
         RetainedTangentVector::Native(tangent) => {
             let TangentVector { dx, dy } = *tangent;
-            Some(RetainedTangentVector::Native(Box::new(TangentVector {
-                dx: -dx,
-                dy: -dy,
-            })))
+            decided_after_work(Some(RetainedTangentVector::Native(Box::new(
+                TangentVector { dx: -dx, dy: -dy },
+            ))))
         }
-        RetainedTangentVector::Algebraic(tangent) => Some(RetainedTangentVector::Algebraic(
-            Box::new(tangent.negated(policy)?),
-        )),
+        RetainedTangentVector::Algebraic(tangent) => tangent
+            .negated(policy)
+            .map(|vector| vector.map(|t| RetainedTangentVector::Algebraic(Box::new(t)))),
     }
 }
 
@@ -1230,6 +1228,9 @@ mod endpoint_jet_tests;
 
 #[cfg(test)]
 mod contact_order_tests;
+
+#[cfg(test)]
+mod work_tests;
 
 #[cfg(test)]
 /// Exercise retained connectivity, derivative demand, topology provenance and traversal order.
@@ -1493,9 +1494,10 @@ mod endpoint_adjacency_tests {
     /// Verify that negating a represented π yields a witnessed negative π.
     fn represented_tangent_negation_accepts_an_exact_real_result() {
         let value = AlgebraicRootRepresentation::from_exact_value(&Real::pi());
-        let negated =
-            crate::bezier_tangent_order::negate_algebraic_root(&value, &CurveContext::STRICT)
-                .expect("exact Real negation remains represented");
+        let negated = crate::test_support::decided(
+            crate::bezier_tangent_order::negate_algebraic_root(&value, &CurveContext::STRICT),
+        )
+        .expect("exact Real negation remains represented");
 
         assert_eq!(negated.exact_point_witness(), Some(&-Real::pi()));
     }
@@ -2239,7 +2241,8 @@ fn compare_retained_turn_from_base(
     filled_left_faces: bool,
     policy: &CurveContext,
 ) -> Classification<TurnOrdering> {
-    match (base, first, second) {
+    decided!(decided_after_work(()));
+    classification_after_work(match (base, first, second) {
         (
             RetainedTangentVector::Native(base),
             RetainedTangentVector::Native(first),
@@ -2285,7 +2288,7 @@ fn compare_retained_turn_from_base(
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
             }
         }
-    }
+    })
 }
 
 /// Borrow a retained algebraic derivative or wrap the two native scalar components as witnessed
@@ -2483,6 +2486,24 @@ fn retained_algebraic_higher_derivative(
     )
 }
 
+/// Classify an endpoint projection under its consumer’s geometric fallback.
+/// Only a construction error uses that fallback. An uncertain predicate or
+/// a work or storage refusal in either channel remains visible to traversal.
+fn arrangement_projection<T>(
+    result: CurveResult<Classification<T>>,
+    fallback: UncertaintyReason,
+) -> Classification<T> {
+    classification_after_work(match result {
+        Ok(value) => value,
+        Err(CurveError::UncertainFiniteCurveProjection { reason })
+            if reason.is_resource_failure() =>
+        {
+            Classification::Uncertain(reason)
+        }
+        Err(_) => Classification::Uncertain(fallback),
+    })
+}
+
 /// Reuse a stored derivative before evaluating its source at the selected parameter. Positive
 /// orders above polynomial degree give zero. Reversal changes the sign at odd orders.
 fn retained_algebraic_derivative(
@@ -2491,6 +2512,7 @@ fn retained_algebraic_derivative(
     order: usize,
     policy: &CurveContext,
 ) -> Classification<Option<RetainedTangentVector>> {
+    decided!(decided_after_work(()));
     if retained.is_some() {
         return Classification::Decided(retained.cloned());
     }
@@ -2542,23 +2564,21 @@ fn retained_algebraic_derivative(
                 derivatives.map(|derivatives| derivatives.into_iter().nth(order - 1))
             }),
     };
-    let mut derivative = match derivative {
-        Ok(Classification::Decided(derivative)) => {
-            derivative.as_ref().map(retained_algebraic_tangent)
-        }
-        Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-        Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
-    };
+    let image = decided!(arrangement_projection(
+        derivative,
+        UncertaintyReason::Unsupported
+    ));
+    let mut derivative = image.as_ref().map(retained_algebraic_tangent);
     if source.reversed && order % 2 == 1 {
         derivative = match derivative {
-            Some(derivative) => match negate_retained_tangent(derivative, policy) {
+            Some(derivative) => match decided!(negate_retained_tangent(derivative, policy)) {
                 Some(derivative) => Some(derivative),
                 None => return Classification::Uncertain(UncertaintyReason::Unsupported),
             },
             None => None,
         };
     }
-    Classification::Decided(derivative)
+    decided_after_work(derivative)
 }
 
 /// Translate the higher-order report. A missing order on success yields Boundary, a failed
@@ -2881,11 +2901,11 @@ impl RetainedEndpointKey {
             Self::Exact(point) => Ok(EndpointPosition::Native(point)),
             Self::Algebraic { x, y } => Ok(EndpointPosition::Represented { x, y }),
             Self::Deferred(endpoint) => {
-                let image = match endpoint.point() {
-                    Ok(Classification::Decided(image)) => image,
-                    Ok(Classification::Uncertain(reason)) => return Err(reason),
-                    Err(_) => return Err(UncertaintyReason::Boundary),
-                };
+                let image =
+                    match arrangement_projection(endpoint.point(), UncertaintyReason::Boundary) {
+                        Classification::Decided(image) => image,
+                        Classification::Uncertain(reason) => return Err(reason),
+                    };
                 let (x, y) = retained_algebraic_coordinate_roots(image)
                     .ok_or(UncertaintyReason::Boundary)?;
                 Ok(EndpointPosition::Represented { x, y })

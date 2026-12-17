@@ -96,7 +96,7 @@ fn retained_turn() {
 #[test]
 fn curvature() {
     with_frame(|v, n, policy| {
-        let opposite = n.negated(policy).unwrap();
+        let opposite = decided(n.negated(policy)).unwrap();
         let report =
             retry(|| compare_algebraic_same_tangent_second_order(v, n, v, &opposite, policy));
         assert_eq!(
@@ -114,7 +114,7 @@ fn curvature() {
 #[test]
 fn third_order() {
     with_frame(|v, n, policy| {
-        let opposite = n.negated(policy).unwrap();
+        let opposite = decided(n.negated(policy)).unwrap();
         let report =
             retry(|| compare_algebraic_same_tangent_third_order(v, n, v, &opposite, policy));
         assert_eq!(
@@ -133,7 +133,7 @@ fn third_order() {
 #[test]
 fn equal_curvature() {
     with_frame(|v, n, policy| {
-        let opposite = n.negated(policy).unwrap();
+        let opposite = decided(n.negated(policy)).unwrap();
         let report = retry(|| {
             compare_algebraic_equal_curvature_third_order([v, n, n], [v, n, &opposite], policy)
         });

@@ -17796,7 +17796,9 @@ const fn quadratic_affine_root_signs(
 }
 
 #[cfg(test)]
-pub(crate) use conversion_tests::recursively_line_contact_radial_half;
+pub(crate) use conversion_tests::{
+    recursively_line_contact_radial_half, selected_fiber_chord_pair,
+};
 
 #[cfg(test)]
 mod conversion_tests;

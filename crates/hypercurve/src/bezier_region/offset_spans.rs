@@ -234,6 +234,8 @@ impl CurveTangent2 {
 
     /// Orders outgoing directions around an incoming traversal with its filled
     /// face on the left. Equal directions retain their higher-order ambiguity.
+    /// A resource refusal on either ray takes precedence over a geometric
+    /// decline on the other. Otherwise preserve the first unresolved reason.
     pub(crate) fn compare_filled_left_turn(
         &self,
         first: &Self,
@@ -249,15 +251,19 @@ impl CurveTangent2 {
             }
             Classification::Uncertain(reason) => Classification::Uncertain(reason),
         };
-        let ((first_half, first_collinear), (second_half, second_collinear)) =
-            match (half(first), half(second)) {
-                (Classification::Decided(first), Classification::Decided(second)) => {
-                    (first, second)
-                }
-                (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
-                    return Classification::Uncertain(reason);
-                }
-            };
+        // Evaluate in traversal order. A geometric decline on the first ray
+        // cannot hide a work or storage refusal on the second.
+        let first_result = half(first);
+        let second_result = half(second);
+        decided!(crate::policy::decided_after_work(()));
+        if let Classification::Uncertain(reason) = second_result
+            && reason.is_resource_failure()
+            && !first_result.is_resource_failure()
+        {
+            return Classification::Uncertain(reason);
+        }
+        let (first_half, first_collinear) = decided!(first_result);
+        let (second_half, second_collinear) = decided!(second_result);
         if first_half != second_half {
             return Classification::Decided(first_half.cmp(&second_half));
         }
@@ -268,11 +274,13 @@ impl CurveTangent2 {
         if first_collinear || second_collinear {
             return Classification::Decided(first_collinear.cmp(&second_collinear));
         }
-        curve_tangent_cross_sign(first, second, policy).map(|sign| match sign {
-            RealSign::Positive => std::cmp::Ordering::Greater,
-            RealSign::Negative => std::cmp::Ordering::Less,
-            RealSign::Zero => std::cmp::Ordering::Equal,
-        })
+        crate::policy::classification_after_work(
+            curve_tangent_cross_sign(first, second, policy).map(|sign| match sign {
+                RealSign::Positive => std::cmp::Ordering::Greater,
+                RealSign::Negative => std::cmp::Ordering::Less,
+                RealSign::Zero => std::cmp::Ordering::Equal,
+            }),
+        )
     }
 }
 

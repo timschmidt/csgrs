@@ -119,20 +119,24 @@ impl BezierAlgebraicTangentVector2 {
         }
     }
 
-    /// Reverse both components, preserving the retained rational expression when available.
-    /// Otherwise both coordinates must admit represented negation.
-    pub(crate) fn negated(&self, policy: &CurveContext) -> Option<Self> {
+    /// Reverse the retained expression when present. Otherwise negate the
+    /// represented coordinates in order. Missing evidence permits a geometric
+    /// decline, while a work refusal stops reversal at the failed component.
+    pub(crate) fn negated(&self, policy: &CurveContext) -> Classification<Option<Self>> {
+        decided!(decided_after_work(()));
         if let Some(image) = self
             .image()
             .and_then(RationalBezierAlgebraicTangentImage2::negated_retained_expression)
         {
-            return Some(Self::from_image(&image));
+            return decided_after_work(Some(Self::from_image(&image)));
         }
-        let (x, y) = self.represented_coordinates()?;
-        Some(Self::new(
-            negate_algebraic_root(x, policy)?,
-            negate_algebraic_root(y, policy)?,
-        ))
+        let Some((x, y)) = self.represented_coordinates() else {
+            return Classification::Decided(None);
+        };
+        let Some(x) = decided!(negate_algebraic_root(x, policy)) else {
+            return Classification::Decided(None);
+        };
+        negate_algebraic_root(y, policy).map(|y| y.map(|y| Self::new(x, y)))
     }
 }
 
@@ -1900,18 +1904,23 @@ fn multiply_evidence_results(
 }
 
 /// Return the selected negative root, wrapping an exact scalar as a point if needed.
-/// A failed negation or a missing result yields no representation.
+/// Missing or invalid evidence yields no representation. A refused operation
+/// remains a blocker even when an enclosing predicate could try another proof.
 pub(crate) fn negate_algebraic_root(
     value: &AlgebraicRootRepresentation,
     policy: &CurveContext,
-) -> Option<AlgebraicRootRepresentation> {
+) -> Classification<Option<AlgebraicRootRepresentation>> {
+    decided!(decided_after_work(()));
     let evidence = crate::bezier_algebraic_image::arithmetic_algebraic_representations_with_policy(
         value,
         None,
         AlgebraicRootArithmeticOp::Negate,
         policy,
     );
-    match evidence.status {
+    decided_after_work(match evidence.status {
+        AlgebraicRootArithmeticStatus::BudgetExhausted => {
+            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
+        }
         AlgebraicRootArithmeticStatus::ComputedRepresentation => evidence.result_representation,
         AlgebraicRootArithmeticStatus::ComputedExactRealWitness
         | AlgebraicRootArithmeticStatus::ComputedExactRationalWitness => evidence
@@ -1919,7 +1928,7 @@ pub(crate) fn negate_algebraic_root(
             .as_ref()
             .map(AlgebraicRootRepresentation::from_exact_value),
         _ => None,
-    }
+    })
 }
 
 /// Multiply two selected roots for a tangent invariant and keep the full construction report.
@@ -2419,7 +2428,8 @@ mod exact_real_status_tests {
             let first = vector(false, 1);
             let rotated = vector(true, 1);
             let scaled = vector(false, 2);
-            let negated = first.negated(&policy).expect("exact retained reversal");
+            let negated = crate::test_support::decided(first.negated(&policy))
+                .expect("exact retained reversal");
             for v in [&first, &rotated, &scaled, &negated] {
                 assert!(v.represented_coordinates().is_none());
             }
@@ -2509,7 +2519,7 @@ mod exact_real_status_tests {
                     );
                 }
             }
-            let restored = negated.negated(&policy).unwrap();
+            let restored = crate::test_support::decided(negated.negated(&policy)).unwrap();
             let cross = crate::test_support::decided(cross_sign(&first, &restored, &policy, true));
             let dot = crate::test_support::decided(dot_sign(&first, &restored, &policy, true));
             assert_eq!(cross.sign, Some(Ordering::Equal));

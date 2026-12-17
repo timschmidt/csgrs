@@ -1159,7 +1159,7 @@ fn chord_parallel_monotonicity_covers_the_retained_parameter_range() {
 /// Build fresh operands with u³ = α and α⁶⁵ = 1/2. The oblique chord starts
 /// at (2u², u) and advances by (1, 1) across the horizontal chord at y = 3/2.
 /// Each construction gets its own refinement and coordinate caches.
-fn selected_fiber_chord_pair(
+pub(crate) fn selected_fiber_chord_pair(
     policy: &CurveContext,
 ) -> (
     BezierAlgebraicChord2,

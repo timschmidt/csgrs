@@ -111,3 +111,66 @@ fn refused_tangents() {
         }
     }
 }
+
+/// A qualified chord declines under strict policy. A zero allowance
+/// still admits the sign of the parabola tangent at 2t² = 1 from
+/// existing evidence, so the original decline must survive.
+#[test]
+fn free_second_half() {
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    let policy = &CurveContext::STRICT;
+    let base = tangent_family_with_cardinal_direction(0, 1, 0, policy);
+    let chord = CurveTangent2::AlgebraicChord(qualified_chord());
+    let parallel = QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1))
+        .parallel_left(Real::zero())
+        .unwrap();
+    let other = CurveTangent2::RetainedParallel {
+        source_parallel: parallel.clone(),
+        parallel,
+        source_range: CurveParameterRange2::unit(),
+        parameter: BezierParameter2::Algebraic(crate::test_support::sqrt_half_parameter()),
+        selected_source_parameter: None,
+        source_direction: RealSign::Positive,
+    };
+    for (a, b) in [(&chord, &other), (&other, &chord)] {
+        let compare = || base.compare_filled_left_turn(a, b, policy);
+        assert_eq!(
+            with_budget(WorkBudget::ZERO, compare).result.unwrap(),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+    }
+}
+
+/// An eastward chord needs an approximate policy. The northeast chord’s
+/// selected origin requires refinement for the determinant against north.
+/// Refusal must survive the strict decline in either candidate order.
+#[test]
+fn refused_second_half() {
+    use hypersolve::work_budget::{WorkBudget, with_budget};
+    let policy = &CurveContext::STRICT;
+    let base = tangent_family_with_cardinal_direction(0, 0, 1, policy);
+    let chord = CurveTangent2::AlgebraicChord(qualified_chord());
+    for reverse in [false, true] {
+        let (selected, _, _) = crate::bezier_offset::selected_fiber_chord_pair(policy);
+        let other = CurveTangent2::AlgebraicChord(selected);
+        let (a, b) = if reverse {
+            (&other, &chord)
+        } else {
+            (&chord, &other)
+        };
+        let compare = || base.compare_filled_left_turn(a, b, policy);
+        let refused = with_budget(WorkBudget::ZERO, compare);
+        assert!(refused.result.is_err());
+        let refused = with_budget(WorkBudget::ZERO, || {
+            assert_eq!(
+                compare(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert!(refused.result.is_err());
+        assert_eq!(
+            compare(),
+            Classification::Uncertain(UncertaintyReason::Unsupported)
+        );
+    }
+}

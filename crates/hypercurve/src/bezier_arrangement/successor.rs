@@ -39,6 +39,7 @@ pub(super) fn choose(
     filled_left_faces: bool,
     policy: &CurveContext,
 ) -> Classification<Option<usize>> {
+    decided!(decided_after_work(()));
     if candidates.is_empty() {
         return Classification::Decided(None);
     }
@@ -158,6 +159,8 @@ pub(super) fn unique_earliest(
     count: usize,
     compare: impl Fn(usize, usize) -> Classification<TurnOrdering>,
 ) -> Classification<usize> {
+    decided!(decided_after_work(()));
+    let compare = |i, j| classification_after_work(compare(i, j));
     let mut best = 0;
     for candidate in 1..count {
         let blocker = match compare(candidate, best) {
