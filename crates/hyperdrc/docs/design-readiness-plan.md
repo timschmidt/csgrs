@@ -1729,12 +1729,26 @@ well-maintained exporter.
 - ODB++ through external services or adapters: ODB++ is data-rich and widely
   used for CAM/assembly, but the format is proprietary. Options include parsing
   a practical subset, driving KiCad's ODB++ exporter, using an external
-  extractor, or integrating a service such as OdbDesign. Initial package-tree
-  evidence inspects ODB++ ZIP/TAR/TGZ/directory handoffs for matrix, step,
-  layer, features, profile, netlist, component/EDA, and drill/tool path
-  families without importing proprietary semantics, and bounded text-payload
-  evidence summarizes matrix, feature, profile, netlist, component, and
-  drill-tool record counts when readable. Note licensing risk: OdbDesign is AGPL
+  extractor, or integrating a service such as OdbDesign.
+  [Package evidence](../src/app/odb.rs) covers ODB++ ZIP, TAR, gzip TAR
+  and directory handoffs. Directory jobs require `matrix/matrix` and
+  `steps` for automatic discovery. Inventory includes files alongside
+  these two trees. Keep the job in its own directory to avoid counting
+  independent release files. ZIP counts the files exposed by its index.
+  TAR counts each regular entry. Directory traversal skips child links.
+  Matrix, feature and profile paths identify file types. Netlist,
+  component and drill/tool name matches are hints.
+
+  The text counters cover `matrix/matrix`, `features`, `profile`, `netlist`,
+  `eda/data` and `tools`. They count physical UTF-8 lines, excluding blank
+  lines and lines starting with `#` or `;` after trimming. EDA lines can
+  include several kinds of records. A read uses at most 65,536 bytes
+  plus one lookahead byte per selected file. A truncated prefix contributes
+  only newline-terminated lines. An unreadable file contributes no lines.
+  Either condition qualifies the totals as partial. The per-file limit
+  leaves archive traversal, total decompression and inventory size unbounded.
+
+  Note licensing risk: OdbDesign is AGPL
   for the open-source edition, so use it as a subprocess or optional service
   only if license constraints are acceptable.
 - STEP/STEPZ for enclosure and mechanical validation: KiCad CLI exports and

@@ -102,6 +102,10 @@ The source tree follows a few explicit boundaries:
   common package sidecars in the same directory, including Excellon, IPC-D-356,
   BOM, centroid, netlist, README, fabrication drawing, assembly drawing, and
   rout/panel drawing files.
+- [ODB++ review](app/odb.rs) inventories job files and counts noncomment
+  lines in selected text files. Supply an archive with `odb` in its name
+  or an unpacked job with `matrix/matrix` and `steps`. The reader reports
+  incomplete text totals separately and imports no fabrication geometry.
 - [`gerber_metadata.rs`](gerber_metadata.rs) exposes the metadata report and
   its file-level projection. [The scanner](gerber_metadata/stream.rs) follows
   commands through `M02*`, recording source lines, coordinate grids, raw

@@ -5,7 +5,7 @@
 //! that discovery logic and source metadata in one place so future adapters can
 //! implement the same shape.
 //!
-//! Role discovery uses filenames alone. Check ambiguous or missing roles
+//! Role discovery uses names and the directory markers of unpacked ODB++ jobs. Check ambiguous or missing roles
 //! against the supplier's naming convention and fabrication README.
 //! Directory scans propagate listing and entry errors. The file and
 //! directory predicates follow symbolic links and return false on metadata
@@ -147,7 +147,7 @@ impl SourceRecord {
     }
 }
 
-/// File discovered with its source provenance.
+/// Discovered file or unpacked manufacturing job with its source provenance.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DiscoveredFile {
     /// Filesystem path to the discovered source.
@@ -179,7 +179,7 @@ pub struct PackageSidecars {
     pub readme_files: Vec<DiscoveredFile>,
     /// Routing/tab drawings.
     pub rout_drawing_files: Vec<DiscoveredFile>,
-    /// Manufacturing exchange or handoff files.
+    /// Manufacturing exchange files and unpacked ODB++ job directories.
     pub manufacturing_handoff_files: Vec<DiscoveredFile>,
 }
 
@@ -238,7 +238,8 @@ pub fn discover_gerber_dir(directory: &Path) -> Result<Vec<DiscoveredFile>> {
 }
 
 /// Collect matching files under an extracted directory, retaining the
-/// archive as origin. Sort by path and propagate directory read errors.
+/// archive as origin. Exclude the matrix and step trees of recognized
+/// ODB++ jobs. Sort by path and propagate directory read errors.
 pub fn discover_gerber_tree_from_archive(
     directory: &Path,
     archive: &Path,
@@ -256,6 +257,7 @@ fn discover_gerber_tree_inner(
     archive: &Path,
     files: &mut Vec<DiscoveredFile>,
 ) -> Result<()> {
+    let job = is_odb_directory(directory);
     for entry in std::fs::read_dir(directory).with_context(|| {
         format!(
             "failed to read extracted package directory {}",
@@ -265,6 +267,9 @@ fn discover_gerber_tree_inner(
         let entry =
             entry.with_context(|| format!("failed to read entry in {}", directory.display()))?;
         let path = entry.path();
+        if job && is_odb_internal(&path) {
+            continue;
+        }
         if path.is_dir() {
             discover_gerber_tree_inner(&path, archive, files)?;
         } else if path.is_file() && is_gerber_path(&path) {
@@ -282,118 +287,122 @@ fn discover_gerber_tree_inner(
     Ok(())
 }
 
-/// Classify immediate files in each directory, retaining that directory as
-/// the origin. Gerber candidates take precedence over sidecar roles.
+/// Classify immediate files and unpacked ODB++ jobs in each directory,
+/// retaining the supplied directory as origin. Recognize a job at the
+/// root or one level below it by its matrix/matrix file and steps directory.
+/// Gerber candidates take precedence over sidecar roles.
 /// A directory or entry read error aborts discovery without returning a
 /// partial collection.
 pub fn discover_package_sidecars(directories: &[PathBuf]) -> Result<PackageSidecars> {
     let mut sidecars = PackageSidecars::default();
     for directory in directories {
-        for entry in std::fs::read_dir(directory).with_context(|| {
-            format!(
-                "failed to read package sidecar directory {}",
-                directory.display()
-            )
-        })? {
-            let entry = entry
-                .with_context(|| format!("failed to read entry in {}", directory.display()))?;
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-
-            let Some(role) = classify_package_sidecar(&path) else {
-                continue;
-            };
-            let discovered = DiscoveredFile {
-                source: SourceRecord::new(
-                    IoAdapter::GerberDirectory,
-                    role.clone(),
-                    &path,
-                    Some(directory),
-                ),
-                path,
-            };
-            match role {
-                IoRole::DrillSidecar => sidecars.excellon_files.push(discovered),
-                IoRole::NetlistSidecar => sidecars.ipc356_files.push(discovered),
-                IoRole::BomFile => sidecars.bom_files.push(discovered),
-                IoRole::CentroidFile => sidecars.centroid_files.push(discovered),
-                IoRole::NetlistFile => sidecars.netlist_files.push(discovered),
-                IoRole::FabDrawing => sidecars.fab_drawing_files.push(discovered),
-                IoRole::AssemblyDrawing => sidecars.assembly_drawing_files.push(discovered),
-                IoRole::ReadmeFile => sidecars.readme_files.push(discovered),
-                IoRole::RoutDrawingFile => sidecars.rout_drawing_files.push(discovered),
-                IoRole::ManufacturingHandoff => {
-                    sidecars.manufacturing_handoff_files.push(discovered)
-                }
-                IoRole::GerberLayer | IoRole::KiCadBoard | IoRole::Waiver => {}
-            }
-        }
+        discover_package_sidecars_in(
+            directory,
+            directory,
+            IoAdapter::GerberDirectory,
+            &mut sidecars,
+        )?;
     }
     sidecars.sort();
     Ok(sidecars)
 }
 
 /// Scan each `(archive, extracted_directory)` pair recursively, keeping the
-/// archive as origin even for nested files. The caller extracts the archive.
+/// archive as origin even for nested files. Report unpacked ODB++ jobs
+/// once and skip their matrix and step trees. The caller extracts the archive.
 /// Propagate directory and entry read failures and sort each role by path.
 pub fn discover_package_sidecars_from_archives(
     packages: &[(PathBuf, PathBuf)],
 ) -> Result<PackageSidecars> {
     let mut sidecars = PackageSidecars::default();
     for (archive, directory) in packages {
-        discover_package_sidecars_tree_inner(
-            directory,
-            archive,
-            IoAdapter::PackageArchive,
-            &mut sidecars,
-        )?;
+        discover_package_sidecars_in(directory, archive, IoAdapter::PackageArchive, &mut sidecars)?;
     }
     sidecars.sort();
     Ok(sidecars)
 }
 
 /// Scan each `(source, output_directory)` pair recursively, recording the
-/// converter input as origin. Propagate directory and entry read failures
+/// converter input as origin. Report unpacked ODB++ jobs once and skip
+/// their matrix and step trees. Propagate directory and entry read failures
 /// and sort each role by output path.
 pub fn discover_package_sidecars_from_conversions(
     outputs: &[(PathBuf, PathBuf)],
 ) -> Result<PackageSidecars> {
     let mut sidecars = PackageSidecars::default();
     for (source, directory) in outputs {
-        discover_package_sidecars_tree_inner(
-            directory,
-            source,
-            IoAdapter::Conversion,
-            &mut sidecars,
-        )?;
+        discover_package_sidecars_in(directory, source, IoAdapter::Conversion, &mut sidecars)?;
     }
     sidecars.sort();
     Ok(sidecars)
 }
 
-/// Append the first matching role for each file, carrying the original
-/// adapter and origin through every directory level. A listing failure
-/// leaves prior appends in the caller's scratch collection. The outer
-/// discovery function sorts and publishes only after all walks succeed.
-fn discover_package_sidecars_tree_inner(
+/// Recognize an unpacked job by its two conventional lowercase paths.
+/// A name containing "odb" alone does not establish a directory's role.
+fn is_odb_directory(path: &Path) -> bool {
+    path.join("matrix/matrix").is_file() && path.join("steps").is_dir()
+}
+
+/// Keep the job's matrix and steps in the handoff reader while allowing
+/// independent release files alongside them.
+fn is_odb_internal(path: &Path) -> bool {
+    matches!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("matrix" | "steps")
+    )
+}
+
+/// Record the directory itself with the same origin as sibling files.
+fn record_odb_directory(
+    path: &Path,
+    origin: &Path,
+    adapter: &IoAdapter,
+    sidecars: &mut PackageSidecars,
+) {
+    sidecars.manufacturing_handoff_files.push(DiscoveredFile {
+        path: path.to_owned(),
+        source: SourceRecord::new(
+            adapter.clone(),
+            IoRole::ManufacturingHandoff,
+            path,
+            Some(origin),
+        ),
+    });
+}
+
+/// Assign the first matching role per file. Only archive and converter
+/// scans recurse. Preserve their original source through every level.
+/// Callers sort and publish the collection after every walk succeeds.
+fn discover_package_sidecars_in(
     directory: &Path,
     origin: &Path,
     adapter: IoAdapter,
     sidecars: &mut PackageSidecars,
 ) -> Result<()> {
+    let job = is_odb_directory(directory);
+    if job {
+        record_odb_directory(directory, origin, &adapter, sidecars);
+    }
     for entry in std::fs::read_dir(directory).with_context(|| {
         format!(
-            "failed to read extracted package sidecar directory {}",
+            "failed to read package sidecar directory {}",
             directory.display()
         )
     })? {
         let entry =
             entry.with_context(|| format!("failed to read entry in {}", directory.display()))?;
         let path = entry.path();
+        if job && is_odb_internal(&path) {
+            continue;
+        }
         if path.is_dir() {
-            discover_package_sidecars_tree_inner(&path, origin, adapter.clone(), sidecars)?;
+            if adapter == IoAdapter::GerberDirectory {
+                if is_odb_directory(&path) {
+                    record_odb_directory(&path, origin, &adapter, sidecars);
+                }
+            } else {
+                discover_package_sidecars_in(&path, origin, adapter.clone(), sidecars)?;
+            }
             continue;
         }
         if !path.is_file() {
@@ -469,7 +478,16 @@ fn is_drawing_extension(extension: &str) -> bool {
     )
 }
 
-/// Exclude mechanical, drawing and raster suffixes even on files named
+/// Identify a lowercase ODB++ archive name before interpreting artwork,
+/// inspection or netlist hints elsewhere in the name. This includes .tar.gz.
+pub(crate) fn is_odb_archive(name: &str) -> bool {
+    name.contains("odb")
+        && name
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| matches!(ext, "zip" | "tgz" | "tar" | "gz"))
+}
+
+/// Exclude ODB++ archives and mechanical, drawing and raster suffixes on files named
 /// for a layer. Check other names for a known Gerber extension, a `gerber_`
 /// prefix or a `copper`, `silkscreen`, `soldermask`, `solderpaste` or
 /// `outline` substring. Matching ignores ASCII case. Include
@@ -484,11 +502,13 @@ pub fn is_gerber_path(path: &Path) -> bool {
         .extension()
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase);
-    if extension.as_deref().is_some_and(|ext| {
-        is_mechanical_3d_handoff_extension(ext)
-            || is_drawing_extension(ext)
-            || is_review_image_extension(ext)
-    }) {
+    if is_odb_archive(&lower)
+        || extension.as_deref().is_some_and(|ext| {
+            is_mechanical_3d_handoff_extension(ext)
+                || is_drawing_extension(ext)
+                || is_review_image_extension(ext)
+        })
+    {
         return false;
     }
     matches!(
@@ -520,7 +540,7 @@ pub fn is_gerber_path(path: &Path) -> bool {
 }
 
 /// Exclude Gerber candidates, then take the first matching extension
-/// or filename rule. Mechanical, drawing and image suffixes precede
+/// or filename rule. ODB++ archives and mechanical, drawing and image suffixes precede
 /// IPC-D-356 hints. A non-UTF-8 filename contributes no keywords, though its extension
 /// may still match independently. Return `None` for unrecognized names.
 fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
@@ -539,7 +559,7 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    if is_mechanical_3d_handoff_extension(&extension) {
+    if is_odb_archive(&name) || is_mechanical_3d_handoff_extension(&extension) {
         return Some(IoRole::ManufacturingHandoff);
     }
     if is_drawing_extension(&extension) {
@@ -607,11 +627,6 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
             "test-point",
         ],
     ) {
-        return Some(IoRole::ManufacturingHandoff);
-    }
-    if matches!(extension.as_str(), "zip" | "tgz" | "tar" | "gz")
-        && has_any(&name, &["odb", "odb++", "odbpp"])
-    {
         return Some(IoRole::ManufacturingHandoff);
     }
     if extension == "json" && has_any(&name, &["statistics", "stats", "kicad-stats"]) {

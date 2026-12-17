@@ -5,6 +5,23 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC ODB++ handoff reports (2026-12-17)
+
+Regenerate reports and check the input roles. Discovery gives `odb`
+archives with ZIP, TAR, TGZ or GZ suffixes priority over artwork,
+netlist and inspection keywords. GZ denotes gzip-compressed TAR.
+An unpacked job with `matrix/matrix` and a `steps` directory now appears
+as a manufacturing handoff. Recursive discovery leaves those two trees
+to the job reader. Supply standalone artwork elsewhere or by direct path.
+
+Tree counts exclude directory entries and links. Step identities include
+the job prefix and retain case. Only `eda/data` contributes component
+line counts. A successful read can report zero lines. Under
+`manufacturing-handoff::`, handle `odb-content-truncated` and
+`odb-content-unreadable` by member path. In either case expect
+`odb-content-partial` in place of `odb-content-summary`. These are
+review counts, with no claim of semantic import.
+
 ## HyperDRC raster reports (2026-12-17)
 
 Regenerate drawing and preview reports. For a recognized header with

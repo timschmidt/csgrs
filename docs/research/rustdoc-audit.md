@@ -53441,6 +53441,57 @@ Local evidence branch `rustdoc-raster-evidence-20261217` at
 `18241c79519ed266c93e67aeeb81541054095254` retains `docs/evidence/2026-12-17-raster-evidence`
 (45 files, 522,146 bytes, digest `0c9cfa33b4ead68cf457f80694ce1a92e579bfd15ba9e9f5878df711e2d8cfe2`).
 
+## HyperDRC ODB++ file and text evidence (17 December 2026)
+
+Base `4b99d4a3bf54db50533be0629a5a6c35d220e7c8`. P6, P19, P26, P30 and P37.
+Reviewed the former ODB++ block, handoff dispatcher, package manifest
+path and existing handoff assertions in `crates/hyperdrc/src/app.rs`.
+Reviewed the complete extracted reader `crates/hyperdrc/src/app/odb.rs`
+and regression suite `crates/hyperdrc/src/app/odb_tests.rs`. Traced
+the affected Gerber and sidecar walks in `crates/hyperdrc/src/io.rs`,
+the shared diagnostic constructor from
+`crates/hyperdrc/src/app/mechanical.rs`, conversion output selection,
+archive extraction and the ZIP and TAR entry readers. Surrounding
+reads are partial. Updated the source guide, readiness plan and migration.
+
+The first eleven regressions failed beside two passing controls.
+All seventeen failed on the expanded base probe and pass unchanged
+on the final source. A directory entry named like a feature file
+used to add a second step and a second feature. Counting only files
+restored the same sample across ZIP, plain TAR, gzip TAR and directory
+inputs. Related cases cover member boundaries, corrupt gzip trailers,
+links, name lists, conflicting role hints, unpacked jobs, mixed path
+separators, separate jobs with the same step, case, comments, empty
+counts and unrelated data files.
+
+The reader keeps a 65,536-byte text prefix plus one lookahead byte per
+selected file. Prefix totals exclude unfinished lines. A split character
+at the cutoff and malformed UTF-8 in a complete file produce different
+warnings. The original code could silently discard all counts on a
+single read failure. Directory and archive CLI reports each retained
+the standalone Gerber and two handoff sources with their origins. Both
+jobs reported six files, one incomplete feature payload and one
+unreadable profile. The partial counts retained two matrix lines, one
+feature and two EDA lines. No archive-wide resource bound, semantic
+import, fabrication geometry or performance comparison is established.
+
+The application library declaration inventory fell from 138 missing
+to 110, with 111 remaining in the test build. The extracted reader has
+35 documented authored items and three derived methods. Each default
+and docs.rs private build checked 25 rendered passages and 715 derived
+methods on 261 pages. Expanded registrations have prose on 2,153 of
+2,292 tests including all 127 in the two selected files. The directory
+link test ran on Unix. Inventory presence remains separate from review.
+
+Workspace formatting, all-feature HyperDRC library and test Clippy,
+217 debug library tests, three integration tests, five doctests and
+125 optimized cases passed, including all 108 original optimized
+controls and the timed Gerber smoke fixture. Full workflows remain waived.
+
+Local evidence branch `rustdoc-odb-evidence-20261217` at
+`d2be4f0a8305c017a7bfd4ab28dbecbc23c511d7` retains `docs/evidence/2026-12-17-odb-evidence`
+(45 files, 615,886 bytes, digest `f55932424dda3db1060dd12c47497819d4fa670251bf6c2eaf4f1ab305755abf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -9,6 +9,9 @@ mod drawing;
 mod ipc;
 mod json_table;
 mod mechanical;
+mod odb;
+#[cfg(test)]
+mod odb_tests;
 mod raster;
 #[cfg(test)]
 mod raster_tests;
@@ -121,8 +124,7 @@ struct PackageInputs {
     readme_files: Vec<io::DiscoveredFile>,
     /// Routing and panel drawings tracked independently of fabrication drawings.
     rout_drawing_files: Vec<io::DiscoveredFile>,
-    /// Additional discovered exchange, review and inspection files used by parser
-    /// diagnostics.
+    /// Exchange files, unpacked jobs, previews and inspection files for parser diagnostics.
     manufacturing_handoff_files: Vec<io::DiscoveredFile>,
 }
 
@@ -4571,7 +4573,19 @@ fn converter_output_diagnostics(output: &conversion::ConversionOutput) -> Vec<Di
     }
 }
 
-/// Choose one warning reader for each discovered sidecar. Mechanical and
+/// Attach one machine-readable warning to the original report source.
+fn handoff_warning(source: &str, code: &str, line: Option<usize>, message: String) -> Diagnostic {
+    Diagnostic {
+        source: source.to_owned(),
+        line,
+        severity: Severity::Warning,
+        code: format!("manufacturing-handoff::{code}"),
+        message,
+    }
+}
+
+/// Choose one warning reader for each discovered sidecar. Unpacked
+/// jobs and ODB++ archives precede other hints. Mechanical and
 /// review image extensions take priority over name fragments.
 /// A file with no matching reader retains an explicit unknown warning.
 fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagnostic> {
@@ -4590,7 +4604,9 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
             .and_then(|extension| extension.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if io::is_mechanical_3d_handoff_extension(&extension) {
+        if io::is_odb_archive(&name) || file.path.is_dir() {
+            diagnostics.extend(odb::diagnostics(&file.path, &source, &extension));
+        } else if io::is_mechanical_3d_handoff_extension(&extension) {
             diagnostics.extend(mechanical_3d_handoff_diagnostics(
                 &file.path, &source, &extension,
             ));
@@ -4618,7 +4634,7 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
         {
             diagnostics.extend(kicad_statistics_handoff_diagnostics(&file.path, &source));
         } else if name.contains("odb") {
-            diagnostics.extend(odb_handoff_diagnostics(&file.path, &source, &extension));
+            diagnostics.extend(odb::diagnostics(&file.path, &source, &extension));
         } else {
             diagnostics.push(Diagnostic {
                 source,
@@ -4630,386 +4646,6 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
         }
     }
     diagnostics
-}
-
-fn odb_handoff_diagnostics(
-    path: &std::path::Path,
-    source: &str,
-    extension: &str,
-) -> Vec<Diagnostic> {
-    let mut diagnostics = vec![Diagnostic {
-        source: source.to_string(),
-        line: None,
-        severity: Severity::Warning,
-        code: "manufacturing-handoff::odb-package".to_string(),
-        message: "ODB++ manufacturing handoff package is present; HyperDRC records provenance and package tree evidence but does not import proprietary ODB++ stackup, net, or route semantics yet".to_string(),
-    }];
-
-    match odb_entry_names(path, extension) {
-        Ok(entries) => {
-            let summary = odb_tree_summary(&entries);
-            diagnostics.push(Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::odb-summary".to_string(),
-                message: format!(
-                    "ODB++ package evidence: entries={} matrix={} steps={} layer-files={} feature-files={} profile-files={} netlist-like={} component-like={} drill-tool-like={}; review as provenance until a licensed ODB++ semantic importer is available",
-                    summary.entry_count,
-                    summary.matrix_present,
-                    summary.step_count,
-                    summary.layer_file_count,
-                    summary.feature_file_count,
-                    summary.profile_file_count,
-                    summary.netlist_like_count,
-                    summary.component_like_count,
-                    summary.drill_tool_like_count
-                ),
-            });
-            if let Ok(payloads) = odb_entry_payloads(path, extension) {
-                let content = odb_content_summary(&payloads);
-                if content.has_evidence() {
-                    diagnostics.push(Diagnostic {
-                        source: source.to_string(),
-                        line: None,
-                        severity: Severity::Warning,
-                        code: "manufacturing-handoff::odb-content-summary".to_string(),
-                        message: format!(
-                            "ODB++ text payload evidence: matrix-records={} feature-records={} profile-records={} netlist-records={} component-records={} drill-tool-records={}; review as provenance until a licensed ODB++ semantic importer is available",
-                            content.matrix_record_count,
-                            content.feature_record_count,
-                            content.profile_record_count,
-                            content.netlist_record_count,
-                            content.component_record_count,
-                            content.drill_tool_record_count
-                        ),
-                    });
-                }
-            }
-        }
-        Err(error) => diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::odb-unreadable".to_string(),
-            message: format!("ODB++ package tree could not be inspected: {error}"),
-        }),
-    }
-
-    diagnostics
-}
-
-fn odb_entry_names(path: &std::path::Path, extension: &str) -> Result<Vec<String>> {
-    use std::io::Read as _;
-
-    if path.is_dir() {
-        let mut entries = Vec::new();
-        collect_directory_entry_names(path, path, &mut entries)?;
-        return Ok(entries);
-    }
-
-    if extension == "zip" {
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("failed to open {}", path.display()))?;
-        let archive = zip::ZipArchive::new(file)
-            .with_context(|| format!("failed to read ZIP archive {}", path.display()))?;
-        return Ok(archive.file_names().map(ToOwned::to_owned).collect());
-    }
-
-    if extension == "tgz"
-        || path
-            .to_string_lossy()
-            .to_ascii_lowercase()
-            .ends_with(".tar.gz")
-    {
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("failed to open {}", path.display()))?;
-        let decoder = flate2::read::GzDecoder::new(file);
-        return tar_entry_names(decoder);
-    }
-
-    if extension == "tar" {
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("failed to open {}", path.display()))?;
-        return tar_entry_names(file);
-    }
-
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .with_context(|| format!("failed to open {}", path.display()))?
-        .read_to_string(&mut text)
-        .with_context(|| format!("failed to read {}", path.display()))?;
-    Ok(text.lines().map(str::to_string).collect())
-}
-
-fn odb_entry_payloads(path: &std::path::Path, extension: &str) -> Result<Vec<(String, String)>> {
-    use std::io::Read as _;
-
-    if path.is_dir() {
-        let mut payloads = Vec::new();
-        collect_directory_odb_payloads(path, path, &mut payloads)?;
-        return Ok(payloads);
-    }
-
-    if extension == "zip" {
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("failed to open {}", path.display()))?;
-        let mut archive = zip::ZipArchive::new(file)
-            .with_context(|| format!("failed to read ZIP archive {}", path.display()))?;
-        let mut payloads = Vec::new();
-        for index in 0..archive.len() {
-            let mut file = archive
-                .by_index(index)
-                .context("failed to read ZIP archive entry")?;
-            let name = file.name().replace('\\', "/");
-            if !is_odb_text_payload_path(&name) {
-                continue;
-            }
-            let mut text = String::new();
-            std::io::Read::by_ref(&mut file)
-                .take(64 * 1024)
-                .read_to_string(&mut text)
-                .with_context(|| format!("failed to read ODB++ payload {name}"))?;
-            payloads.push((name, text));
-        }
-        return Ok(payloads);
-    }
-
-    if extension == "tgz"
-        || path
-            .to_string_lossy()
-            .to_ascii_lowercase()
-            .ends_with(".tar.gz")
-    {
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("failed to open {}", path.display()))?;
-        let decoder = flate2::read::GzDecoder::new(file);
-        return tar_odb_payloads(decoder);
-    }
-
-    if extension == "tar" {
-        let file = std::fs::File::open(path)
-            .with_context(|| format!("failed to open {}", path.display()))?;
-        return tar_odb_payloads(file);
-    }
-
-    Ok(Vec::new())
-}
-
-fn collect_directory_entry_names(
-    root: &std::path::Path,
-    directory: &std::path::Path,
-    entries: &mut Vec<String>,
-) -> Result<()> {
-    for entry in std::fs::read_dir(directory)
-        .with_context(|| format!("failed to read {}", directory.display()))?
-    {
-        let entry =
-            entry.with_context(|| format!("failed to read entry in {}", directory.display()))?;
-        let path = entry.path();
-        if path.is_dir() {
-            collect_directory_entry_names(root, &path, entries)?;
-        } else if path.is_file() {
-            entries.push(
-                path.strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            );
-        }
-    }
-    Ok(())
-}
-
-fn collect_directory_odb_payloads(
-    root: &std::path::Path,
-    directory: &std::path::Path,
-    payloads: &mut Vec<(String, String)>,
-) -> Result<()> {
-    use std::io::Read as _;
-
-    for entry in std::fs::read_dir(directory)
-        .with_context(|| format!("failed to read {}", directory.display()))?
-    {
-        let entry =
-            entry.with_context(|| format!("failed to read entry in {}", directory.display()))?;
-        let path = entry.path();
-        if path.is_dir() {
-            collect_directory_odb_payloads(root, &path, payloads)?;
-        } else if path.is_file() {
-            let name = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            if is_odb_text_payload_path(&name) {
-                let file = std::fs::File::open(&path)
-                    .with_context(|| format!("failed to open {}", path.display()))?;
-                let mut text = String::new();
-                std::io::Read::take(file, 64 * 1024)
-                    .read_to_string(&mut text)
-                    .with_context(|| format!("failed to read {}", path.display()))?;
-                payloads.push((name, text));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn tar_entry_names<R: std::io::Read>(reader: R) -> Result<Vec<String>> {
-    let mut archive = tar::Archive::new(reader);
-    let mut entries = Vec::new();
-    for entry in archive.entries().context("failed to read TAR entries")? {
-        let entry = entry.context("failed to read TAR entry")?;
-        entries.push(entry.path()?.to_string_lossy().replace('\\', "/"));
-    }
-    Ok(entries)
-}
-
-fn tar_odb_payloads<R: std::io::Read>(reader: R) -> Result<Vec<(String, String)>> {
-    use std::io::Read as _;
-
-    let mut archive = tar::Archive::new(reader);
-    let mut payloads = Vec::new();
-    for entry in archive.entries().context("failed to read TAR entries")? {
-        let mut entry = entry.context("failed to read TAR entry")?;
-        let name = entry.path()?.to_string_lossy().replace('\\', "/");
-        if !is_odb_text_payload_path(&name) {
-            continue;
-        }
-        let mut text = String::new();
-        std::io::Read::by_ref(&mut entry)
-            .take(64 * 1024)
-            .read_to_string(&mut text)
-            .with_context(|| format!("failed to read ODB++ payload {name}"))?;
-        payloads.push((name, text));
-    }
-    Ok(payloads)
-}
-
-fn is_odb_text_payload_path(path: &str) -> bool {
-    let normalized = path.trim_matches('/').to_ascii_lowercase();
-    let parts = normalized.split('/').collect::<Vec<_>>();
-    normalized == "matrix/matrix"
-        || normalized.ends_with("/matrix/matrix")
-        || parts.last() == Some(&"features")
-        || parts.last() == Some(&"profile")
-        || parts.last() == Some(&"netlist")
-        || parts.last() == Some(&"data")
-        || parts.last() == Some(&"tools")
-}
-
-#[derive(Default)]
-struct OdbTreeSummary {
-    entry_count: usize,
-    matrix_present: bool,
-    step_count: usize,
-    layer_file_count: usize,
-    feature_file_count: usize,
-    profile_file_count: usize,
-    netlist_like_count: usize,
-    component_like_count: usize,
-    drill_tool_like_count: usize,
-}
-
-fn odb_tree_summary(entries: &[String]) -> OdbTreeSummary {
-    use std::collections::BTreeSet;
-
-    let mut summary = OdbTreeSummary {
-        entry_count: entries.len(),
-        ..OdbTreeSummary::default()
-    };
-    let mut steps = BTreeSet::new();
-    for entry in entries {
-        let normalized = entry.trim_matches('/').to_ascii_lowercase();
-        let parts = normalized.split('/').collect::<Vec<_>>();
-        if normalized == "matrix/matrix" || normalized.ends_with("/matrix/matrix") {
-            summary.matrix_present = true;
-        }
-        if let Some(index) = parts.iter().position(|part| *part == "steps")
-            && let Some(step) = parts.get(index + 1).filter(|step| !step.is_empty())
-        {
-            steps.insert((*step).to_string());
-        }
-        if normalized.contains("/layers/") || normalized.starts_with("layers/") {
-            summary.layer_file_count += 1;
-        }
-        if parts.last() == Some(&"features") {
-            summary.feature_file_count += 1;
-        }
-        if parts.last() == Some(&"profile") {
-            summary.profile_file_count += 1;
-        }
-        if normalized.contains("netlist")
-            || normalized.contains("/nets")
-            || normalized.contains("/net/")
-        {
-            summary.netlist_like_count += 1;
-        }
-        if normalized.contains("component")
-            || normalized.contains("/eda/")
-            || normalized.contains("/bom")
-        {
-            summary.component_like_count += 1;
-        }
-        if normalized.contains("drill")
-            || normalized.contains("tools")
-            || normalized.contains("holes")
-        {
-            summary.drill_tool_like_count += 1;
-        }
-    }
-    summary.step_count = steps.len();
-    summary
-}
-
-#[derive(Default)]
-struct OdbContentSummary {
-    matrix_record_count: usize,
-    feature_record_count: usize,
-    profile_record_count: usize,
-    netlist_record_count: usize,
-    component_record_count: usize,
-    drill_tool_record_count: usize,
-}
-
-impl OdbContentSummary {
-    fn has_evidence(&self) -> bool {
-        self.matrix_record_count
-            + self.feature_record_count
-            + self.profile_record_count
-            + self.netlist_record_count
-            + self.component_record_count
-            + self.drill_tool_record_count
-            > 0
-    }
-}
-
-fn odb_content_summary(payloads: &[(String, String)]) -> OdbContentSummary {
-    let mut summary = OdbContentSummary::default();
-    for (path, text) in payloads {
-        let normalized = path.trim_matches('/').to_ascii_lowercase();
-        let parts = normalized.split('/').collect::<Vec<_>>();
-        let record_count = text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with(';'))
-            .count();
-        if normalized == "matrix/matrix" || normalized.ends_with("/matrix/matrix") {
-            summary.matrix_record_count += record_count;
-        } else if parts.last() == Some(&"features") {
-            summary.feature_record_count += record_count;
-        } else if parts.last() == Some(&"profile") {
-            summary.profile_record_count += record_count;
-        } else if parts.last() == Some(&"netlist") {
-            summary.netlist_record_count += record_count;
-        } else if parts.last() == Some(&"data") {
-            summary.component_record_count += record_count;
-        } else if parts.last() == Some(&"tools") {
-            summary.drill_tool_record_count += record_count;
-        }
-    }
-    summary
 }
 
 fn kicad_statistics_handoff_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {

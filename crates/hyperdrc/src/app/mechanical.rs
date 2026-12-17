@@ -10,19 +10,9 @@ use std::path::Path;
 use super::coordinates::{Bounds, Coordinate};
 use hyperreal::Problem;
 
+use super::handoff_warning as warning;
 use super::json_table::Value;
-use crate::report::{Diagnostic, Severity};
-
-/// Attach one machine-readable warning to the original report source.
-fn warning(source: &str, code: &str, line: Option<usize>, message: String) -> Diagnostic {
-    Diagnostic {
-        source: source.to_owned(),
-        line,
-        severity: Severity::Warning,
-        code: format!("manufacturing-handoff::{code}"),
-        message,
-    }
-}
+use crate::report::Diagnostic;
 
 /// Keep file presence and the reported source even when a reader fails.
 /// STEPZ and U3D have presence evidence only. An unreadable payload has
