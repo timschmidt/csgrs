@@ -49,6 +49,7 @@ impl CurvePoint2 {
     /// queries. Follow transforms and displacements to the original point,
     /// consuming each construction policy before checking a rational image's denominator.
     pub(crate) fn validate_image(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let mut point = self;
         loop {
             match &point.0 {
@@ -81,7 +82,9 @@ impl CurvePoint2 {
     ///
     /// Structural `PartialEq` is a positive identity check. This query also
     /// compares points created by independent constructions and reports any
-    /// predicate that the requested policy cannot certify.
+    /// predicate that the requested policy cannot certify. An exhausted
+    /// shared work budget blocks even a comparison with the point itself.
+    /// A new observation can retry the same evidence.
     pub fn coincides_with(&self, other: &Self) -> crate::ExactCurveResult<bool> {
         crate::ExactCurveError::decided(
             crate::CurveOperation2::Classification,
@@ -99,7 +102,9 @@ impl CurvePoint2 {
         crate::policy::resolve_certified_value(policy, |attempt| self.same_point(other, attempt))
     }
 
-    /// Compares one coordinate using retained exact evidence.
+    /// Compare the requested axis using the retained selections and maps.
+    /// A shared work refusal blocks the result even for identical handles.
+    /// Failure to separate two enclosures alone does not prove a tie.
     pub fn compare_coordinate(
         &self,
         other: &Self,
@@ -346,6 +351,18 @@ impl CurvePoint2 {
         }
     }
 
+    /// Carry a failed projection into a point predicate. A projection may
+    /// report resource denial after its own work scope has already ended.
+    /// Other errors leave the predicate undecided.
+    fn point_classification<T>(answer: CurveResult<Classification<T>>) -> Classification<T> {
+        crate::policy::classification_after_work(answer.unwrap_or_else(|error| {
+            Classification::Uncertain(match error {
+                crate::CurveError::UncertainFiniteCurveProjection { reason } => reason,
+                _ => UncertaintyReason::Predicate,
+            })
+        }))
+    }
+
     /// Compare both cardinal projections. Either strict inequality separates the
     /// points, both equalities identify them, and remaining cases decline.
     pub(crate) fn same_point_by_coordinate_evidence(
@@ -358,13 +375,7 @@ impl CurvePoint2 {
             let order = crate::bezier_offset::algebraic_chord_point_coordinate_order(
                 self, other, axis, policy,
             );
-            let order = order.unwrap_or_else(|error| {
-                Classification::Uncertain(match error {
-                    crate::CurveError::UncertainFiniteCurveProjection { reason } => reason,
-                    _ => UncertaintyReason::Predicate,
-                })
-            });
-            match crate::policy::classification_after_work(order) {
+            match Self::point_classification(order) {
                 Classification::Uncertain(reason) if reason.is_resource_failure() => {
                     return Classification::Uncertain(reason);
                 }
@@ -390,12 +401,22 @@ impl CurvePoint2 {
     /// under `policy`.
     pub(crate) fn same_point(&self, other: &Self, policy: &CurveContext) -> Classification<bool> {
         for point in [self, other] {
-            match point.validate_image(policy) {
-                Ok(Classification::Decided(())) => {}
-                Ok(Classification::Uncertain(reason)) => return Classification::Uncertain(reason),
-                Err(_) => return Classification::Uncertain(UncertaintyReason::Predicate),
-            }
+            decided!(Self::point_classification(point.validate_image(policy)));
         }
+        crate::policy::classification_after_work(self.same_validated_point(other, policy))
+    }
+
+    /// Compare admitted images in proof order. A geometric decline permits
+    /// another chart, while a work or storage refusal stops the comparison.
+    fn same_validated_point(&self, other: &Self, policy: &CurveContext) -> Classification<bool> {
+        use crate::policy::{optional_predicate, optional_specialization};
+        let identity = |point: &crate::BezierAlgebraicCuspChordDerivedPoint2| {
+            Self::point_classification(
+                point
+                    .identity_source_point(policy)
+                    .map(Classification::Decided),
+            )
+        };
         // Separate projections of one retained contact can allocate distinct
         // point handles while sharing the same source and exact transform.
         // Consume that positive identity before reconstructing either field.
@@ -415,18 +436,21 @@ impl CurvePoint2 {
             (CurvePointData2::Endpoint(endpoint), _) => {
                 return match endpoint.resolve(policy) {
                     Ok(Classification::Decided(Some(point))) => point.same_point(other, policy),
-                    Ok(Classification::Uncertain(reason)) => Classification::Uncertain(reason),
+                    Ok(Classification::Uncertain(reason))
+                    | Err(crate::CurveError::UncertainFiniteCurveProjection { reason }) => {
+                        Classification::Uncertain(reason)
+                    }
                     _ => Classification::Uncertain(UncertaintyReason::RealSign),
                 };
             }
             (_, CurvePointData2::Endpoint(_)) => return other.same_point(self, policy),
             (CurvePointData2::AlgebraicCuspChordDerived(point), _)
-                if let Some(source) = point.identity_source_point(policy) =>
+                if let Some(source) = decided!(identity(point)) =>
             {
                 return source.same_point(other, policy);
             }
             (_, CurvePointData2::AlgebraicCuspChordDerived(point))
-                if let Some(source) = point.identity_source_point(policy) =>
+                if let Some(source) = decided!(identity(point)) =>
             {
                 return self.same_point(&source, policy);
             }
@@ -445,10 +469,11 @@ impl CurvePoint2 {
         if (recursive_composite(self) || recursive_composite(other))
             && !matches!(self, Self(CurvePointData2::AnalyticParallel(_)))
             && !matches!(other, Self(CurvePointData2::AnalyticParallel(_)))
-            && let Ok(Classification::Decided(Some(equal))) =
+            && let Some(equal) = decided!(optional_specialization(Self::point_classification(
                 crate::bezier_offset::recursive_projective_point_evidence_equality(
-                    self, other, policy,
-                )
+                    self, other, policy
+                ),
+            )))
         {
             return Classification::Decided(equal);
         }
@@ -468,15 +493,13 @@ impl CurvePoint2 {
                     }
                     _ => None,
                 };
-                if let Some((point, other)) = retained_pair {
-                    match policy.strict_predicate_pass(|| point.same_point_evidence(other, policy))
-                    {
-                        decided @ Classification::Decided(_) => return decided,
-                        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                            return Classification::Uncertain(UncertaintyReason::BudgetExhausted);
-                        }
-                        Classification::Uncertain(_) => {}
-                    }
+                if let Some((point, other)) = retained_pair
+                    && let Some(equal) =
+                        decided!(optional_predicate(policy.strict_predicate_pass(|| {
+                            point.same_point_evidence(other, policy)
+                        })))
+                {
+                    return Classification::Decided(equal);
                 }
                 self.same_point_by_coordinate_evidence(other, policy)
             }
@@ -495,14 +518,17 @@ impl CurvePoint2 {
                 {
                     return classification;
                 }
-                if let (
-                    Some(Classification::Decided(first_bounds)),
-                    Some(Classification::Decided(second_bounds)),
-                ) = (
-                    first.parametric_source_bounds(policy),
-                    second.parametric_source_bounds(policy),
-                ) && first_bounds.overlaps_with_policy(&second_bounds, policy)
-                    == Classification::Decided(false)
+                let bounds = |point: &RationalBezierAlgebraicPointImage2| {
+                    point.parametric_source_bounds(policy).map_or_else(
+                        || crate::policy::decided_after_work(None),
+                        optional_predicate,
+                    )
+                };
+                if let (Some(first_bounds), Some(second_bounds)) =
+                    (decided!(bounds(first)), decided!(bounds(second)))
+                    && decided!(optional_predicate(
+                        first_bounds.overlaps_with_policy(&second_bounds, policy)
+                    )) == Some(false)
                 {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(
@@ -512,7 +538,12 @@ impl CurvePoint2 {
                     );
                     return Classification::Decided(false);
                 }
-                if let Ok(Some(classification)) = first.same_retained_rational_point(second, policy)
+                if let Some(classification) =
+                    decided!(optional_specialization(Self::point_classification(
+                        first
+                            .same_retained_rational_point(second, policy)
+                            .map(Classification::Decided)
+                    ),))
                 {
                     return classification;
                 }
@@ -543,29 +574,12 @@ impl CurvePoint2 {
             }
             (Self(CurvePointData2::Exact(exact)), Self(CurvePointData2::Algebraic(algebraic)))
             | (Self(CurvePointData2::Algebraic(algebraic)), Self(CurvePointData2::Exact(exact))) => {
-                if let (Ok(x), Ok(y)) = (
-                    algebraic.coordinate_order_to_real(true, exact.x(), policy),
-                    algebraic.coordinate_order_to_real(false, exact.y(), policy),
-                ) {
-                    match (x, y) {
-                        (
-                            Classification::Decided(std::cmp::Ordering::Equal),
-                            Classification::Decided(std::cmp::Ordering::Equal),
-                        ) => return Classification::Decided(true),
-                        (
-                            Classification::Decided(
-                                std::cmp::Ordering::Less | std::cmp::Ordering::Greater,
-                            ),
-                            _,
-                        )
-                        | (
-                            _,
-                            Classification::Decided(
-                                std::cmp::Ordering::Less | std::cmp::Ordering::Greater,
-                            ),
-                        ) => return Classification::Decided(false),
-                        _ => {}
-                    }
+                if let Some(equal) = decided!(optional_predicate(
+                    crate::bezier_offset::exact_point_matches_axes(exact, |axis, value| {
+                        algebraic.coordinate_order_to_real(axis == Axis2::X, value, policy)
+                    }),
+                )) {
+                    return Classification::Decided(equal);
                 }
                 let Some(algebraic) = algebraic.resolved(policy) else {
                     return Classification::Uncertain(UncertaintyReason::Unsupported);

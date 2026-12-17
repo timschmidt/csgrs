@@ -576,7 +576,7 @@ fn certified_pair() {
 
 /// Reverse the two policy roles used in selected_cut. Only the
 /// independently selected target root was previously qualified.
-fn qualified_root() -> Arc<Map> {
+pub(super) fn qualified_root() -> Arc<Map> {
     let (_, _, quarter) = selected_fiber_rational_quarter_overlap(&CurveContext::STRICT);
     let root = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         PERMIT.observe_approximate_512();

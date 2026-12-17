@@ -10632,6 +10632,9 @@ fn algebraic_chord_source_incidence_deflates_only_the_retained_contact() {
     }
 }
 
+/// Borrow both homogeneous coordinate pairs at the same parameter.
+/// Retained expressions share a weight. Projected coordinates can
+/// each supply their own numerator and denominator.
 fn rational_image_coordinates(
     image: &RationalBezierAlgebraicPointImage2,
 ) -> [(&[Real], &[Real]); 2] {
@@ -10646,6 +10649,8 @@ fn rational_image_coordinates(
     ]
 }
 
+/// Read the derivative polynomials from a retained expression or
+/// from both projected components, preserving their denominators.
 fn rational_tangent_coordinates(
     image: &RationalBezierAlgebraicTangentImage2,
 ) -> [(&[Real], &[Real]); 2] {
@@ -10661,6 +10666,8 @@ fn rational_tangent_coordinates(
     ]
 }
 
+/// Subtract two rational coordinates by cross multiplication.
+/// The fixture supplies nonvanishing weights on the selected root.
 fn rational_coordinate_difference(
     first: (&[Real], &[Real]),
     second: (&[Real], &[Real]),
@@ -10674,6 +10681,8 @@ fn rational_coordinate_difference(
     )
 }
 
+/// Require a decided residual sign at the selected visit. Uncertainty
+/// cannot certify the expected geometric relation.
 fn assert_algebraic_polynomial_sign(
     coefficients: Vec<Real>,
     parameter: &BezierParameter2,
@@ -10686,6 +10695,8 @@ fn assert_algebraic_polynomial_sign(
     );
 }
 
+/// Clear the squared coordinate denominators and require the squared
+/// point distance to equal the square of the supplied length.
 fn assert_rational_image_distance(
     first: &RationalBezierAlgebraicPointImage2,
     second: &RationalBezierAlgebraicPointImage2,
@@ -10719,6 +10730,8 @@ fn assert_rational_image_distance(
     assert_algebraic_polynomial_sign(squared_distance_residual, parameter, RealSign::Zero, policy);
 }
 
+/// Verify twice the midpoint equals the sum of the endpoints on
+/// each axis after clearing all three weights at the shared root.
 fn assert_rational_image_midpoint(
     first: &RationalBezierAlgebraicPointImage2,
     second: &RationalBezierAlgebraicPointImage2,
@@ -10749,6 +10762,9 @@ fn assert_rational_image_midpoint(
     }
 }
 
+/// Check radial orthogonality and traversal at the selected visit.
+/// Multiplying the cross numerator by its denominator preserves the
+/// affine sign even when a coordinate uses a negative weight.
 fn assert_rational_radius_tangent_relation(
     point: &RationalBezierAlgebraicPointImage2,
     center: &RationalBezierAlgebraicPointImage2,
@@ -10799,6 +10815,9 @@ fn assert_rational_radius_tangent_relation(
     );
 }
 
+/// Select the first algebraic cusp of the cubic's left parallel at
+/// distance 1/2 and attach a semicircle of the requested signed radius
+/// and traversal. Return the source and root for independent checks.
 fn general_algebraic_cusp_semicircle(
     radial_distance: Real,
     clockwise: bool,
@@ -10835,6 +10854,9 @@ fn general_algebraic_cusp_semicircle(
     (parallel, parameter.clone(), semicircle)
 }
 
+/// Verify the shared cusp handle and a clockwise quarter-unit radius.
+/// Check five point and tangent images in the source field and compare
+/// the quarter visit with the complementary visit after reversal.
 #[test]
 fn general_algebraic_cusp_semicircle_is_exact_shared_and_oriented() {
     let quarter = r!(1 / 4);
@@ -10920,6 +10942,8 @@ fn general_algebraic_cusp_semicircle_is_exact_shared_and_oriented() {
     }
 }
 
+/// At the positive root of `2t² = 1`, compare the retained abscissa
+/// `t²` with zero, one half and one under either homogeneous sign.
 #[test]
 fn retained_rational_image_coordinate_order_uses_the_shared_root_field() {
     let BezierParameter2::Algebraic(parameter) =
@@ -10961,6 +10985,9 @@ fn retained_rational_image_coordinate_order_uses_the_shared_root_field() {
     }
 }
 
+/// Select centers at −5 and zero in a reducible field. Both traversals
+/// include the diameter endpoints and upper pole, excluding the lower
+/// pole, center and an exterior point.
 #[test]
 fn algebraic_cusp_semicircle_point_incidence_selects_exactly_one_half() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -11038,6 +11065,9 @@ fn algebraic_cusp_semicircle_certifies_exact_circle_support_relations() {
     }
 }
 
+/// Check the polynomial identity relating the angular tangent cross
+/// product to the derivative of the weighted incidence residual.
+/// The correction term vanishes on the circle in either traversal.
 #[test]
 fn rational_incidence_derivative_is_the_exact_tangent_cross_sign_authority() {
     let policy = CurveContext::STRICT;
@@ -11441,6 +11471,9 @@ fn selected_chord_normal_contact_accepts_complementary_radial_sign() {
     }
 }
 
+/// For a radius-two half with a selected center, check both signed
+/// radii and turns. Reaching the center collapses the span, passing
+/// it changes the radial sign, and reversal exchanges left and right.
 #[test]
 fn direct_algebraic_circle_left_offsets_cover_collapse_crossing_and_reversal() {
     let half = r!(1 / 2);
@@ -11541,6 +11574,9 @@ fn direct_algebraic_circle_left_offsets_cover_collapse_crossing_and_reversal() {
     }
 }
 
+/// Translate the axis-aligned endpoints of each quarter in the center
+/// field. Check the offset image and shared cache entry after either
+/// traversal. The one-third cut must decline this shortcut.
 #[test]
 fn direct_algebraic_circle_cardinal_offsets_translate_cached_endpoint_fields() {
     let half = r!(1 / 2);
@@ -12350,6 +12386,9 @@ fn algebraic_cusp_semicircle_intersects_finite_axis_chords_exactly() {
     }
 }
 
+/// The chord on `y = x` crosses the upper half once in both interiors.
+/// Reuse the selected contact on both supports and require the tangent
+/// cross sign to change when the chord reverses.
 #[test]
 fn algebraic_cusp_semicircle_intersects_exact_oblique_chords_exactly() {
     let half = r!(1 / 2);
@@ -12741,6 +12780,9 @@ fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly
     }
 }
 
+/// On the horizontal chord at height one the four abscissas are
+/// `c ± √3` for centers at `c = √(1/2)` and `c = √(1/3)`.
+/// Order the visits in both operand orders and reverse the left pair.
 #[test]
 fn independent_cusp_chord_contacts_order_on_the_shared_axis() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -12876,6 +12918,8 @@ fn independent_cusp_chord_contacts_order_on_the_shared_axis() {
     }
 }
 
+/// The directed diameter meets each endpoint exactly once. Reversing
+/// the half exchanges the labels in increasing line parameter order.
 #[test]
 fn algebraic_cusp_semicircle_rational_contacts_distinguish_both_endpoints() {
     let diameter =
@@ -12923,6 +12967,9 @@ fn algebraic_cusp_semicircle_rational_contacts_distinguish_both_endpoints() {
     }
 }
 
+/// At `x = 1/2` the upper unit half has one interior contact.
+/// Its shared map must support strict replay and place the irrational
+/// angular parameter between one quarter and one half.
 #[test]
 fn algebraic_cusp_rational_parameter_map_brackets_an_interior_contact() {
     let half = r!(1 / 2);
@@ -13013,6 +13060,9 @@ fn algebraic_cusp_rational_parameter_map_brackets_an_interior_contact() {
     }
 }
 
+/// Move a quadratic parabola down by 1/4 along its initial normal.
+/// The resulting parallel starts at the top of the unit circle when
+/// requested and at the rightmost point otherwise.
 fn non_ph_parallel_touching_upper_unit_circle(at_top: bool) -> BezierParallel2 {
     let quarter = r!(1 / 4);
     let half = r!(1 / 2);
@@ -13034,6 +13084,9 @@ fn non_ph_parallel_touching_upper_unit_circle(at_top: bool) -> BezierParallel2 {
     source.parallel_left(-r!(1 / 4)).unwrap()
 }
 
+/// The downward offset starts tangent to the upper pole. Require a
+/// single visit at angle parameter 1/2 and reject the opposite normal
+/// even though the squared incidence equation has the same root.
 #[test]
 fn algebraic_cusp_semicircle_intersects_a_general_analytic_parallel_exactly() {
     let quarter = r!(1 / 4);
@@ -13126,6 +13179,10 @@ fn algebraic_cusp_semicircle_intersects_a_general_analytic_parallel_exactly() {
     }
 }
 
+/// Check a genuine pole and a stationary cusp against five circle
+/// frames in both traversals. An interior or endpoint singularity
+/// must prevent publication even after constructing a formal system.
+/// The exterior interval from 2 to 5/2 is a regular control.
 #[test]
 fn selected_circle_domains_reject_consumed_poles_and_undefined_normals() {
     let q = |n: i32, d: i32| (Real::from(n) / Real::from(d)).unwrap();
@@ -62223,3 +62280,6 @@ mod normal_location;
 
 /// Point and tangent evidence through circle chart changes.
 mod carrier_replay;
+
+/// Point equality and selected source recovery under refusal and retry.
+mod identity_replay;

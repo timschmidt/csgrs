@@ -5350,18 +5350,24 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
     /// proofs instead of comparing two reconstructed interval boxes. Selected
     /// fibers reuse their source evaluation without promoting the parameter
     /// or reconstructing either Cartesian coordinate.
-    pub(crate) fn identity_source_point(&self, policy: &CurveContext) -> Option<CurvePoint2> {
-        if !self.consume_policy(policy).is_decided() {
-            return None;
+    /// A missing chart or suppressed qualification leaves this proof
+    /// unavailable. Propagate refused work and projection errors to the
+    /// comparison before it can attempt a different proof.
+    pub(crate) fn identity_source_point(
+        &self,
+        policy: &CurveContext,
+    ) -> CurveResult<Option<CurvePoint2>> {
+        if !admit_optional_projection(self.consume_policy(policy))? {
+            return Ok(None);
         }
         if self.data.radial_scale != Real::one()
             || self.data.perpendicular_scale.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_x.zero_status() != ZeroKnowledge::Zero
             || self.data.translation_y.zero_status() != ZeroKnowledge::Zero
         {
-            return None;
+            return Ok(None);
         }
-        match &self.data.source {
+        Ok(match &self.data.source {
             BezierAlgebraicCuspDerivedPointSource2::Mapped {
                 point: Some(point), ..
             } => Some(point.clone()),
@@ -5369,12 +5375,10 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 parameter,
                 point: None,
             } => parameter
-                .selected_fiber_analytic_point(policy)
-                .ok()
-                .flatten()
+                .selected_fiber_analytic_point(policy)?
                 .map(CurvePoint2::from),
             BezierAlgebraicCuspDerivedPointSource2::Chord(_) => None,
-        }
+        })
     }
 
     /// Admit the two source selections for an optional radial proof. A
@@ -7574,10 +7578,14 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
                 policy,
             ),
             CurvePoint2(CurvePointData2::Algebraic(other)) => {
-                if let Ok(Some(point)) = self.exact_one_field_point_image(policy)
-                    && let Ok(Some(classification)) =
-                        point.same_retained_rational_point(other, policy)
-                {
+                if let Some(Some(point)) = decided!(optional_coordinate_proof(
+                    self.exact_one_field_point_image(policy)
+                        .map(Classification::Decided),
+                )) && let Some(Some(classification)) = decided!(optional_coordinate_proof(
+                    point
+                        .same_retained_rational_point(other, policy)
+                        .map(Classification::Decided),
+                )) {
                     return classification;
                 }
                 let other_evidence = CurvePoint2::from(other.clone());

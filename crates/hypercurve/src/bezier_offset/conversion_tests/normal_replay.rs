@@ -372,7 +372,7 @@ fn identity_replays_cut() {
         Some(point.clone().into()),
         Real::one(),
     );
-    displacement_replay::check_optional_value(
+    chord_contact_replay::check_optional_contact(
         || derived.identity_source_point(&CurveContext::APPROXIMATE_512),
         CurvePoint2::from(point),
     );

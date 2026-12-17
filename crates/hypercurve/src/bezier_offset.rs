@@ -3700,19 +3700,31 @@ struct BezierRecursiveParameterChart2 {
     denominator: [Real; 2],
 }
 
+/// Evidence that two line visits use the same oriented chart on a selected
+/// circle. The consumer must also match the quadratic branch. A missing
+/// match leaves numerical equality open.
 #[derive(Clone, Debug)]
 struct BezierRecursiveLineParameterIdentity2 {
+    /// Original selected center and support, shared across known similarities.
     source_frame: Arc<BezierSelectedRadialFrameData2>,
+    /// Signed distance along the original frame normal to the start of the arc.
     source_radial_distance: Real,
+    /// Traversal of the source half before any orientation reversal.
     source_clockwise: bool,
+    /// Directed segment whose endpoints fix zero and one in the current chart.
     line: LineSeg2,
     /// Certified map from the canonical source carrier to `line`.
     transform: Option<Similarity2>,
 }
 
+/// Incidence evidence saved when a rational span meets an algebraic chord.
+/// Replay adjusts the sign for a proved traversal change. Unrelated
+/// supports require an independent tangent predicate.
 #[derive(Clone, Debug)]
 struct BezierRecursiveChordRationalTangentIdentity2 {
+    /// Oriented chord that supplied the first tangent and the endpoint labels.
     chord: BezierAlgebraicChord2,
+    /// Rational support in the increasing parameter direction used by the proof.
     source: RationalBezier2,
     /// `chord` traversal crossed with increasing target traversal.
     tangent_cross_sign: RealSign,
@@ -3723,31 +3735,58 @@ struct BezierRecursiveChordRationalTangentIdentity2 {
     chord_location: BezierRecursiveChordContactLocation2,
 }
 
+/// Position of the selected contact along the original finite chord.
+/// These labels belong to the chord even when the rational visit is interior.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum BezierRecursiveChordContactLocation2 {
+    /// The contact is the chord's initial point.
     Start,
+    /// The contact lies strictly between the two chord endpoints.
     Interior,
+    /// The contact is the chord's terminal point.
     End,
 }
 
+/// Optional construction evidence for a selected scalar. The parameter's
+/// authority and isolator still determine its value when a shortcut fails.
 #[derive(Clone, Debug)]
 enum BezierRecursiveProjectiveParameterIdentity2 {
-    AffineForm(crate::CurvePointAffineForm2),
-    Line(BezierRecursiveLineParameterIdentity2),
-    ChordRationalTangent(BezierRecursiveChordRationalTangentIdentity2),
+    /// Reuse the canonical affine expression when recovering a point coordinate.
+    AffineForm(
+        /// Point and affine coefficients in the canonical expression.
+        crate::CurvePointAffineForm2,
+    ),
+    /// Recognize a line parameter across compatible circle and line transports.
+    Line(
+        /// Original radial frame and the oriented line in the current chart.
+        BezierRecursiveLineParameterIdentity2,
+    ),
+    /// Recover the certified tangent orientation at a rational visit.
+    ChordRationalTangent(
+        /// Original supports, oriented cross sign and finite chord location.
+        BezierRecursiveChordRationalTangentIdentity2,
+    ),
 }
 
 impl PartialEq for BezierRecursiveProjectiveParameter2 {
+    /// Test shared parameter storage. Separate selections, including refinements
+    /// of one root, can still be equal under an exact comparison.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
 }
 
+/// Homogeneous point in a tower of selected quadratic extensions. All
+/// three values share a field. Raw imports can preserve a negative weight.
+/// Orient the triple before using a positive-denominator predicate.
 #[derive(Clone, Debug)]
 struct BezierRecursiveQuadraticProjectivePoint2 {
+    /// Abscissa numerator, scaled by the common weight.
     x: RecursiveQuadraticValue,
+    /// Ordinate numerator at the same root and on the same radical sheets.
     y: RecursiveQuadraticValue,
-    /// Certified strictly positive by construction.
+    /// Nonzero weight shared by both coordinates. Negating the entire
+    /// triple preserves the affine point.
     denominator: RecursiveQuadraticValue,
 }
 
@@ -3757,19 +3796,26 @@ struct BezierRecursiveQuadraticProjectivePoint2 {
 /// anchor retaining the authored normal.
 #[derive(Clone, Debug)]
 struct BezierRecursiveCircleFrame2 {
+    /// Common field of the two centers, including their selected radicals.
     field: RecursiveQuadraticField,
+    /// Center of the circle whose radial direction is being reconstructed.
     center: BezierRecursiveQuadraticProjectivePoint2,
+    /// Second point fixing the normal through its displacement from the center.
     support_center: BezierRecursiveQuadraticProjectivePoint2,
+    /// Signed divisor turning the center difference into a unit direction.
     normal_denominator: Real,
 }
 
 /// One chord contact and its supporting circle center represented in the
-/// recursive quadratic authority. Both points share the same strictly
-/// positive projective denominator and field.
+/// recursive quadratic authority. The points share a field. Their
+/// positive weights may differ when the center is lifted from a parent.
 #[derive(Clone)]
 struct BezierRecursiveQuadraticChordContactFrame2 {
+    /// Joint field in which the contact radius can be formed by subtraction.
     field: RecursiveQuadraticField,
+    /// Intersection selected by the retained chord branch.
     point: BezierRecursiveQuadraticProjectivePoint2,
+    /// Origin of the contact radius, lifted into the intersection field.
     center: BezierRecursiveQuadraticProjectivePoint2,
 }
 
@@ -3788,15 +3834,29 @@ struct BezierRecursiveQuadraticPairContactFrame2 {
 /// Input forms admitted to the common projective field for point predicates.
 enum BezierRecursiveProjectivePointSource2 {
     /// Coordinates already available as a pair of exact scalars.
-    Exact(Point2),
+    Exact(
+        /// Affine coordinates lifted as field constants with weight one.
+        Point2,
+    ),
     /// Two coordinates expressed over one retained rational-curve parameter.
-    Algebraic(RationalBezierAlgebraicPointImage2),
+    Algebraic(
+        /// Coordinate polynomials and signed weight on the same selected root.
+        RationalBezierAlgebraicPointImage2,
+    ),
     /// Homogeneous coordinates retained together in a recursive quadratic field.
-    Recursive(BezierRecursiveQuadraticProjectivePoint2),
+    Recursive(
+        /// Joint point to lift or embed without selecting fresh coordinates.
+        BezierRecursiveQuadraticProjectivePoint2,
+    ),
 }
 
+/// A retained line visit after testing circle membership and the requested
+/// clipping domain. Its angular and tangent expressions can be signed on
+/// this branch without solving the incidence equation again.
 #[derive(Debug)]
 struct BezierRecursiveQuadraticLineContactSystem2 {
+    /// Quadratic root tag. Zero identifies tangency, −1 and +1 distinguish
+    /// the two crossings along the directed line.
     branch: i8,
     /// Exact affine parameter on the authored line, retained in the same
     /// recursive tower as `point` and every contact predicate.
@@ -3806,13 +3866,20 @@ struct BezierRecursiveQuadraticLineContactSystem2 {
     /// certificate; storing its byte beside `branch` consumes existing
     /// alignment padding instead of enlarging the owning map allocation.
     tangent_dot_sign: Option<RealSign>,
+    /// Selected intersection with a positive homogeneous denominator.
     point: BezierRecursiveQuadraticProjectivePoint2,
     /// Dot of the authored parameter-zero radial with this contact radial,
     /// multiplied by the same strictly positive projective scale as
     /// `radius_squared_denominator`.
     diameter: RecursiveQuadraticValue,
+    /// Squared radius under the same positive scale as the diameter projection.
+    /// Their ratio gives the cosine relative to the start radial.
     radius_squared_denominator: RecursiveQuadraticValue,
+    /// Oriented circle tangent crossed with the directed line, up to positive
+    /// scale. A zero sign identifies a tangency.
     tangent_cross: RecursiveQuadraticValue,
+    /// Contact radius crossed with the line direction. Multiplication by the
+    /// turn sign supplies the tangent dot term at the cross term's scale.
     angular_tangent: RecursiveQuadraticValue,
 }
 
@@ -3826,6 +3893,7 @@ struct BezierRecursiveQuadraticLineParameterMapSystem2 {
     /// positive projective denominators before publishing the map. Contact
     /// replay may therefore lift either value without re-signing it.
     center: BezierRecursiveQuadraticProjectivePoint2,
+    /// Retained visits looked up by branch. A missing requested branch is a topology error.
     contacts: Vec<BezierRecursiveQuadraticLineContactSystem2>,
 }
 
@@ -10827,7 +10895,7 @@ fn compare_admitted_point_coordinates(
             second,
             CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
         )
-        && let Some(source) = derived.identity_source_point(policy)
+        && let Some(source) = derived.identity_source_point(policy)?
     {
         return algebraic_chord_point_coordinate_order(&source, second, axis, policy);
     }
@@ -10836,7 +10904,7 @@ fn compare_admitted_point_coordinates(
             first,
             CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
         )
-        && let Some(source) = derived.identity_source_point(policy)
+        && let Some(source) = derived.identity_source_point(policy)?
     {
         return algebraic_chord_point_coordinate_order(first, &source, axis, policy);
     }
@@ -11013,8 +11081,8 @@ fn compare_admitted_point_coordinates(
                 return Ok(order);
             }
             if let (Some(first), Some(second)) = (
-                first.identity_source_point(policy),
-                second.identity_source_point(policy),
+                first.identity_source_point(policy)?,
+                second.identity_source_point(policy)?,
             ) {
                 return algebraic_chord_point_coordinate_order(&first, &second, axis, policy);
             }
@@ -11185,7 +11253,7 @@ fn algebraic_chord_point_coordinate_order_from_bounds(
 
 /// Match both coordinates without letting a disjoint axis hide resource
 /// refusal on the other. Read x before y and preserve projection failures.
-fn exact_point_matches_axes(
+pub(crate) fn exact_point_matches_axes(
     point: &Point2,
     mut compare: impl FnMut(Axis2, &Real) -> CurveResult<Classification<std::cmp::Ordering>>,
 ) -> Classification<bool> {
@@ -15760,10 +15828,17 @@ pub(crate) fn recursive_projective_point_evidence_equality(
     // to compare unrelated contacts and re-prove their denominator signs.
     let strict = policy.strict_counterpart();
     for steps in [0, 2, 4, 8] {
-        if let (Classification::Decided(first), Classification::Decided(second)) = (
-            algebraic_chord_endpoint_local_bounds_refined(first, steps, &strict),
-            algebraic_chord_endpoint_local_bounds_refined(second, steps, &strict),
-        ) && first.overlaps_with_policy(&second, &strict) == Classification::Decided(false)
+        let local = |point| {
+            crate::policy::optional_predicate(algebraic_chord_endpoint_local_bounds_refined(
+                point, steps, &strict,
+            ))
+        };
+        if let (Some(first), Some(second)) =
+            (decided!(local(first), Ok), decided!(local(second), Ok))
+            && decided!(
+                crate::policy::optional_predicate(first.overlaps_with_policy(&second, &strict)),
+                Ok
+            ) == Some(false)
         {
             return Ok(Classification::Decided(Some(false)));
         }

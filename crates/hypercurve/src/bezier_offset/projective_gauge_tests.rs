@@ -3,7 +3,7 @@ use super::*;
 
 /// Encode `(t + x_offset, y)` with homogeneous weight `gauge * t`, where
 /// `t` is the positive root of `2t² = 1`. Callers supply a nonzero gauge.
-fn gauged_point(x_offset: i8, y: i8, gauge: i8) -> CurvePoint2 {
+pub(super) fn gauged_point(x_offset: i8, y: i8, gauge: i8) -> CurvePoint2 {
     let half = r!(1 / 2);
     let parameter = BezierAlgebraicParameter2::try_isolate(
         crate::BezierParameterPolynomial::try_new_power_basis(vec![

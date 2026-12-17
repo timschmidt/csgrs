@@ -504,12 +504,13 @@ mod policy_tests {
         );
     }
 
-    /// Extract proportional homogeneous coordinates while retaining pole and unresolved denominator guards.
-    #[test]
-    fn retained_constant_coordinates_do_not_require_scalar_parameter_images() {
-        use super::{RationalBezierAlgebraicPointImage2, parameter_representation};
-        use crate::{BezierParameter2, BezierParameterPolynomial, Point2, RationalBezier2};
-
+    /// Retain the positive root of `2t² = 1` as a selected parameter,
+    /// with no independent scalar witness for the irrational value.
+    fn selected_quadratic_root() -> (
+        crate::BezierParameterPolynomial,
+        crate::BezierAlgebraicParameter2,
+    ) {
+        use crate::{BezierParameter2, BezierParameterPolynomial};
         let strict = CurveContext::STRICT;
         let Classification::Decided(polynomial) =
             BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -535,6 +536,81 @@ mod policy_tests {
                 .unwrap(),
             Classification::Decided(None),
         );
+        (polynomial, parameter.clone())
+    }
+
+    /// Compare the derivative `(t,1)` at the selected quadratic root
+    /// with itself. The cross vanishes and the dot is 3/2. Keep one
+    /// expression so the local proof also covers a projected partner.
+    #[test]
+    fn shared_parameter_tangents() {
+        use super::{
+            RationalBezierAlgebraicTangentImage2, RationalTangentDefinition,
+            RetainedRationalTangentExpression, parameter_representation,
+            rational_tangent_image_from_power_basis,
+        };
+        use crate::{
+            RealSign, UncertaintyReason,
+            test_support::{after_denial, decided_ok},
+        };
+        let (_, parameter) = selected_quadratic_root();
+        let tangent = RationalBezierAlgebraicTangentImage2::new(
+            parameter_representation(&parameter, &CurveContext::STRICT),
+            RationalTangentDefinition::Expression(RetainedRationalTangentExpression {
+                parameter: parameter.clone(),
+                dx_numerator: vec![Real::zero(), Real::one()],
+                dy_numerator: vec![Real::one()],
+                denominator: vec![Real::one()],
+            }),
+        );
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let projected = decided_ok(rational_tangent_image_from_power_basis(
+                &parameter,
+                vec![Real::zero(), Real::one()],
+                vec![Real::one()],
+                vec![Real::one()],
+                &policy,
+            ));
+            assert!(projected.retained_parameter().is_none());
+            for (first, second) in [
+                (&tangent, &tangent),
+                (&projected, &tangent),
+                (&tangent, &projected),
+                (&projected, &projected),
+            ] {
+                for (dot, sign) in [(false, RealSign::Zero), (true, RealSign::Positive)] {
+                    let prove = || {
+                        first
+                            .shared_parameter_bilinear_sign(second, dot, &policy)
+                            .unwrap()
+                    };
+                    after_denial(|| {
+                        assert_eq!(
+                            prove(),
+                            Some(Classification::Uncertain(
+                                UncertaintyReason::BudgetExhausted
+                            ))
+                        )
+                    });
+                    if first.retained_parameter().is_none() && second.retained_parameter().is_none()
+                    {
+                        assert_eq!(prove(), None);
+                    } else {
+                        assert_eq!(prove(), Some(Classification::Decided(sign)));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Extract proportional homogeneous coordinates while retaining pole and unresolved denominator guards.
+    #[test]
+    fn retained_constant_coordinates_do_not_require_scalar_parameter_images() {
+        use super::{RationalBezierAlgebraicPointImage2, parameter_representation};
+        use crate::{Point2, RationalBezier2};
+
+        let strict = CurveContext::STRICT;
+        let (polynomial, parameter) = &selected_quadratic_root();
         let retained = |x, y, weight| {
             RationalBezierAlgebraicPointImage2::from_retained_expression(
                 parameter.clone(),
@@ -1345,21 +1421,25 @@ impl RationalBezierAlgebraicPointImage2 {
     /// Equality of `N1/D1` and `N2/D2` is the selected-root sign of
     /// `N1*D2-N2*D1`. The method applies only after the retained parameters are
     /// certified equal; unrelated fields continue to the general represented-
-    /// root or multi-field predicate graph.
+    /// root or multi-field predicate graph. An unresolved ordinary sign
+    /// leaves that fallback open. Work or storage refusal stops the comparison.
     pub(crate) fn same_retained_rational_point(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Option<Classification<bool>>> {
-        let Some(parameter) = shared_image_parameter(
+        let parameter = match shared_image_parameter(
             self.retained_parameter(),
             &self.data.parameter,
             other.retained_parameter(),
             &other.data.parameter,
             policy,
-        )?
-        else {
-            return Ok(None);
+        )? {
+            Classification::Decided(Some(parameter)) => parameter,
+            Classification::Decided(None) => return Ok(None),
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
         };
         let (
             Some((first_x, first_y, first_denominator)),
@@ -1396,10 +1476,17 @@ impl RationalBezierAlgebraicPointImage2 {
                     cross_difference[index] = &cross_difference[index] - coefficient * denominator;
                 }
             }
-            match signed_coefficients_at_parameter(&cross_difference, &parameter, policy)? {
+            match crate::policy::classification_after_work(signed_coefficients_at_parameter(
+                &cross_difference,
+                &parameter,
+                policy,
+            )?) {
                 Classification::Decided(RealSign::Zero) => {}
                 Classification::Decided(RealSign::Positive | RealSign::Negative) => {
                     return Ok(Some(Classification::Decided(false)));
+                }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Some(Classification::Uncertain(reason)));
                 }
                 Classification::Uncertain(_) => return Ok(None),
             }
@@ -1896,54 +1983,55 @@ impl RationalBezierAlgebraicPointPredicate2<'_> {
 
 /// Return an available curve-side parameter only when it can serve both images. Compare retained
 /// selections or their represented roots under the requested policy.
+/// An ordinary mismatch permits another proof. A resource refusal
+/// must reach both point and tangent callers even when no root is returned.
 fn shared_image_parameter<'a>(
     first_parameter: Option<&'a BezierAlgebraicParameter2>,
     first_root: &AlgebraicRootRepresentation,
     second_parameter: Option<&'a BezierAlgebraicParameter2>,
     second_root: &AlgebraicRootRepresentation,
     policy: &CurveContext,
-) -> CurveResult<Option<&'a BezierAlgebraicParameter2>> {
-    let parameter = match (first_parameter, second_parameter) {
-        (Some(first), Some(second)) => {
-            if first != second {
-                match BezierParameter2::Algebraic(first.clone())
-                    .same_value(&BezierParameter2::Algebraic(second.clone()), policy)?
-                {
-                    Classification::Decided(true) => {}
-                    Classification::Decided(false) | Classification::Uncertain(_) => {
-                        return Ok(None);
+) -> CurveResult<Classification<Option<&'a BezierAlgebraicParameter2>>> {
+    classify_result_with_work(|| {
+        let parameter = match (first_parameter, second_parameter) {
+            (Some(first), Some(second)) => {
+                if first != second {
+                    let same = BezierParameter2::Algebraic(first.clone())
+                        .same_value(&BezierParameter2::Algebraic(second.clone()), policy)?;
+                    if decided!(optional_predicate(same), Ok) != Some(true) {
+                        return Ok(Classification::Decided(None));
                     }
                 }
+                first
             }
-            first
-        }
-        (Some(first), None) => {
-            let representation = parameter_representation(first, policy);
-            if crate::bezier_arrangement::represented_roots_equal(
-                &representation,
-                second_root,
-                policy,
-            ) != Some(true)
-            {
-                return Ok(None);
+            (Some(first), None) => {
+                let representation = parameter_representation(first, policy);
+                if crate::bezier_arrangement::represented_roots_equal(
+                    &representation,
+                    second_root,
+                    policy,
+                ) != Some(true)
+                {
+                    return Ok(Classification::Decided(None));
+                }
+                first
             }
-            first
-        }
-        (None, Some(second)) => {
-            let representation = parameter_representation(second, policy);
-            if crate::bezier_arrangement::represented_roots_equal(
-                first_root,
-                &representation,
-                policy,
-            ) != Some(true)
-            {
-                return Ok(None);
+            (None, Some(second)) => {
+                let representation = parameter_representation(second, policy);
+                if crate::bezier_arrangement::represented_roots_equal(
+                    first_root,
+                    &representation,
+                    policy,
+                ) != Some(true)
+                {
+                    return Ok(Classification::Decided(None));
+                }
+                second
             }
-            second
-        }
-        (None, None) => return Ok(None),
-    };
-    Ok(Some(parameter))
+            (None, None) => return Ok(Classification::Decided(None)),
+        };
+        Ok(Classification::Decided(Some(parameter)))
+    })
 }
 
 /// Exact finite image of a polynomial or rational Bezier derivative vector.
@@ -2137,8 +2225,9 @@ impl RationalBezierAlgebraicTangentImage2 {
 
     /// Signs a cross or dot product in one certified selected parameter, preserving
     /// correlations that separate coordinate-root images would discard.
-    /// Returns None when there is no proved common selected parameter; that
-    /// case still uses the represented-coordinate arithmetic path.
+    /// If neither image retains the source visit or equality is unproved,
+    /// return `None` for represented-coordinate arithmetic. A resource
+    /// refusal blocks that fallback. A zero weight invalidates the visit.
     pub(crate) fn shared_parameter_bilinear_sign(
         &self,
         other: &Self,
@@ -2146,15 +2235,18 @@ impl RationalBezierAlgebraicTangentImage2 {
         policy: &CurveContext,
     ) -> CurveResult<Option<Classification<RealSign>>> {
         let strict = policy.strict_counterpart();
-        let Some(parameter) = shared_image_parameter(
+        let parameter = match shared_image_parameter(
             self.retained_parameter(),
             &self.data.parameter,
             other.retained_parameter(),
             &other.data.parameter,
             &strict,
-        )?
-        else {
-            return Ok(None);
+        )? {
+            Classification::Decided(Some(parameter)) => parameter,
+            Classification::Decided(None) => return Ok(None),
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
         };
         let (first_x, first_y, first_denominator) = self.coordinate_polynomials();
         let (second_x, second_y, second_denominator) = other.coordinate_polynomials();

@@ -51230,6 +51230,80 @@ Local evidence branch `rustdoc-carrier-replay-20261217` at
 `0bce6b307175a1773ecf982bf58afb54e5b21a58` retains `docs/evidence/2026-12-17-carrier-replay`
 (86 files, 1,977,283 bytes, digest `6b2db7f7c97b242c17adf448fed6bd3a7ca4a6128b6c937cf380580f69b87412`).
 
+## Point identity and shared parameter refusal (17 December 2026)
+
+Review against `f97ef05a3` under P6, P8–P11, P14–P20 and P35–P37
+and admission §§3 and 7. Read `crates/hypercurve/src/curve_point.rs`
+through the generated conversions and predicate dispatch, and
+`crates/hypercurve/src/bezier_offset/conversion_tests/identity_replay.rs`
+through its refusal and retry cases. Reviewed the following portions of
+the surrounding files.
+
+- In `crates/hypercurve/src/bezier_offset.rs`, followed the recursive
+  line parameter, chord contact, projective identity, homogeneous point,
+  circle frame and line contact records into their producers and consumers.
+  The shortcut compares the chart and selected branch. Shared allocation
+  can witness identity. Independent allocations may represent the same
+  value. A raw homogeneous import can carry a negative weight. A center
+  and contact in one field can still use different denominators.
+- Checked the line constructors and identity in
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`,
+  frame lifting in
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`,
+  chart matching, tangent signs and axis order in
+  `crates/hypercurve/src/bezier_offset/recursive_field.rs`, and point
+  import and weight normalization in
+  `crates/hypercurve/src/bezier_offset/recursive_quadratic.rs`.
+- Traced selected projection, one-field equality and retained coordinate
+  proofs in `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`
+  and shared point and tangent parameters in
+  `crates/hypercurve/src/bezier_algebraic_image.rs`. Checked the fixtures
+  and their consumers in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`,
+  `crates/hypercurve/src/bezier_offset/conversion_tests/carrier_replay.rs`,
+  `crates/hypercurve/src/bezier_offset/conversion_tests/normal_replay.rs`
+  and `crates/hypercurve/src/bezier_offset/projective_gauge_tests.rs`.
+
+Eight of 15 new regressions failed on the parent. Exact point admission
+and equality could publish a decision after work was refused. Selected
+identity recovery and shared parameter proofs could lose that refusal
+as a missing proof. The internal projection now returns a fallible option.
+Point comparisons check admission and the final result, preserving an
+explicit refusal from either operand or axis. A fresh request can retry.
+An unused zero budget still admits a free decision. Public signatures
+are unchanged.
+
+The witnesses include shared and independent points, a selected visit
+at 1/2 with image (−3/10, 3/5), a retained chord, opposite homogeneous
+weights and independent numerator perturbations. At the positive root
+of 2t² = 1 the tangent (t, 1) has self-cross zero and self-dot 3/2.
+Both mixed orders and the retained pair can use the root. Two projected
+tangents lack a shared parameter and may decline in a live observation.
+
+Default and all-feature private Rustdoc, test documentation and
+expansions checked 53 pages per configuration, the eight point conversions,
+eleven carriers and affected helper descriptions. The Hypercurve inventory
+lost 39 declaration gaps, one handwritten trait member gap and 12 test
+gaps with no additions. Default and all-feature declaration gaps are
+1,304 and 1,305 respectively, none public. Documented tests are
+1,673/2,664 and 1,738/2,729. Both still lack 42 handwritten member
+descriptions. The inventory separately tracks 1,636/1,673 derived
+members and 244/293 named re-exports. Repository review remains open.
+
+Formatting, all-feature Hypercurve library and test Clippy with warnings
+denied, and 25 tooling tests passed. Debug selections passed 211 per
+configuration and 19 default integration cases. The last documentation
+edits were checked with 24 tests per configuration. Optimized runs passed
+783 selected library tests, all four separately invoked ignored cases,
+172 integration cases across 14 targets, 30 Hyperbrep and three Hyperdrc
+cases. Eighteen benchmark workloads completed. Peak process RSS across
+12 fresh optimized runs was 16,444 KiB including the harness. These runs
+establish no comparative performance bound. The owner waived the full
+workflow matrix for this session.
+
+Local evidence branch `rustdoc-point-identity-20261217` at
+`09b99e7fbbbcfd9c4547495a8a0f4b37d3ee5011` retains `docs/evidence/2026-12-17-point-identity`
+(75 files, 1,648,547 bytes, digest `5d81832fcb4f6ec81aade9f395b35f9f23e438cf78e3c0dc3e7a3f6efb2f7b5e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51458,15 +51532,19 @@ the optional rational component in retained winding and generic
 circle-incidence multiplicity and tangent proofs. In
 `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`,
 trace optional chord comparisons and complement proofs when an earlier
-sign or coordinate comparison exhausts its budget. Follow
-`selected_fiber_analytic_point` into the identity shortcut in
-`crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs` and check
-how a refused projection reaches that caller. The coincident pair and
+sign or coordinate comparison exhausts its budget. The coincident pair and
 chord bounds helpers rely on admission in the derived point source.
 Check the same dependency when sharing an axis and when a retained
 point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
+Trace the sign diagnostic and scalar fallback in `source_bilinear_evidence`
+in `crates/hypercurve/src/bezier_tangent_order.rs` through cross, dot and
+norm queries after denied work. Check length overflow and allocation in
+`same_retained_rational_point` and its quotient arithmetic in
+`crates/hypercurve/src/bezier_algebraic_image.rs`. Follow the optional
+`resolved()` result for algebraic branches in
+`crates/hypercurve/src/curve_point.rs` when storage is refused.
 Follow resource refusals through the remaining parallel endpoint and
 conic range fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before
