@@ -995,9 +995,10 @@ impl BezierAlgebraicChord2 {
             // Certified enclosures of the three vertices decide a clearly
             // turning corner before any structural side replay, which can
             // promote recursive endpoint coordinates at great cost.
-            if let Some(mut sign) =
-                enclosure_orientation_sign(shared_point, first_other, second_other, policy)
-            {
+            if let Some(mut sign) = decided!(
+                enclosure_orientation_sign(shared_point, first_other, second_other, policy),
+                Ok
+            ) {
                 if first_index != second_index {
                     sign = product_sign(sign, RealSign::Negative);
                 }
@@ -3329,40 +3330,36 @@ impl BezierAlgebraicChord2 {
     }
 }
 
-/// Signs `cross(first - shared, second - shared)` from certified vertex
-/// enclosures, refining them a bounded number of times. Returns `None` when
-/// the enclosed cross product still contains zero, including at a genuinely
-/// collinear corner, so callers keep their exact structural routes.
+/// Try to sign `cross(first - shared, second - shared)` with strict
+/// vertex enclosures at levels zero and sixteen. A possible zero leaves
+/// the exact side tests available. A resource refusal ends the query.
 fn enclosure_orientation_sign(
     shared: &CurvePoint2,
     first: &CurvePoint2,
     second: &CurvePoint2,
     policy: &CurveContext,
-) -> Option<RealSign> {
+) -> Classification<Option<RealSign>> {
+    use crate::policy::{decided_after_work, optional_predicate};
+    decided!(decided_after_work(()));
     let strict = policy.strict_counterpart();
     for refinement_steps in [0_usize, 16] {
         let bounds = |point: &CurvePoint2| {
-            match crate::bezier_offset::algebraic_chord_endpoint_bounds_refined(
+            optional_predicate(algebraic_chord_endpoint_bounds_refined(
                 point,
                 refinement_steps,
                 &strict,
-            ) {
-                Classification::Decided(bounds) => Some([
-                    RealInterval {
-                        lower: bounds.min_x().clone(),
-                        upper: bounds.max_x().clone(),
-                    },
-                    RealInterval {
-                        lower: bounds.min_y().clone(),
-                        upper: bounds.max_y().clone(),
-                    },
-                ]),
-                Classification::Uncertain(_) => None,
-            }
+            ))
+            .map(|bounds| {
+                bounds.map(|bounds| {
+                    [Axis2::X, Axis2::Y].map(|axis| real_interval_from_axis(&bounds, axis))
+                })
+            })
         };
-        let (Some([sx, sy]), Some([fx, fy]), Some([tx, ty])) =
-            (bounds(shared), bounds(first), bounds(second))
-        else {
+        let (Some([sx, sy]), Some([fx, fy]), Some([tx, ty])) = (
+            decided!(bounds(shared)),
+            decided!(bounds(first)),
+            decided!(bounds(second)),
+        ) else {
             continue;
         };
         let cross = fx
@@ -3371,8 +3368,31 @@ fn enclosure_orientation_sign(
             .zip(fy.subtract(&sy).multiply(&tx.subtract(&sx)))
             .map(|(left, right)| left.subtract(&right));
         if let Some(sign) = cross.and_then(|cross| cross.strict_nonzero_sign()) {
-            return Some(sign);
+            return decided_after_work(Some(sign));
         }
     }
-    None
+    decided_after_work(None)
+}
+
+/// The optional vertex filter distinguishes an unresolved straight
+/// continuation from denied work. A fresh retry recovers both turn signs.
+#[test]
+fn shared_vertex_enclosure_refusal() {
+    let shared = Point2::from_values(0, 0).into();
+    let first = Point2::from_values(1, 0).into();
+    for (y, expected) in [
+        (1, Some(RealSign::Positive)),
+        (0, None),
+        (-1, Some(RealSign::Negative)),
+    ] {
+        let second = Point2::from_values(-1, y).into();
+        let sign = || enclosure_orientation_sign(&shared, &first, &second, &CurveContext::STRICT);
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                sign(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(sign(), Classification::Decided(expected));
+    }
 }

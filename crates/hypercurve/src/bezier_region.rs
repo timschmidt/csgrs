@@ -5799,6 +5799,11 @@ impl CurveRegion2 {
         Ok(Classification::Decided(windings))
     }
 
+    /// Count each loop from the selected chord or cusp contact along the
+    /// requested side ray. Omit incident origin contacts across all loops
+    /// and retain later crossings. A zero direction or a ray through a
+    /// nonrational fragment endpoint leaves the side ambiguous. A missing
+    /// source or an off-chord origin invalidates the supplied certificate.
     pub(crate) fn algebraic_loop_windings_from_boundary_side_ray(
         &self,
         point: &RationalBezierAlgebraicPointImage2,
@@ -5808,6 +5813,7 @@ impl CurveRegion2 {
         source_fragment_index: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<i32>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let direction_squared = &direction_x * &direction_x + &direction_y * &direction_y;
         match real_sign(&direction_squared, policy) {
             Some(RealSign::Positive) => {}
@@ -5840,8 +5846,9 @@ impl CurveRegion2 {
         let side_y = direction_x.clone();
         let mut windings = Vec::with_capacity(self.data.boundary_loops.len());
         for (loop_index, boundary_loop) in self.data.boundary_loops.iter().enumerate() {
+            let source = (loop_index == source_loop_index).then_some(source_fragment_index);
             let fragments = decided!(
-                prepare_algebraic_ray_retained_fragments(boundary_loop, policy)?,
+                prepare_algebraic_ray_retained_fragments(boundary_loop, source, policy)?,
                 Ok
             );
             match algebraic_ray_retained_fragments_admit_direction(
@@ -5861,7 +5868,7 @@ impl CurveRegion2 {
                     &point,
                     &direction_x,
                     &direction_y,
-                    (loop_index == source_loop_index).then_some(source_fragment_index),
+                    source,
                     true,
                     policy,
                 )?,
@@ -6830,6 +6837,8 @@ fn retained_line_fragment_endpoints(
             }))
         }
         BezierSplitFragment2::AlgebraicChord(chord) => {
+            chord.validate_policy(policy)?;
+            decided!(chord.consume_policy(policy), Ok);
             let line = if let Some(line) = chord.exact_line() {
                 line
             } else {

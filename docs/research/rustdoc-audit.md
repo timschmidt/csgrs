@@ -50740,6 +50740,88 @@ Local evidence branch `rustdoc-procedural-charts-20261216` at
 `2a28dc043c526e4b8eff9a296b061916230309c8` retains `docs/evidence/2026-12-16-procedural-charts`
 (65 files, 1,496,459 bytes, digest `f597d070f9231017bcd5b401a103e901aa3a73c465cdf26f60b417561834d23f`).
 
+## Retained chord winding and omitted origin contacts (16 December 2026)
+
+Hypercurve owns finite chord incidence, projection order and winding
+from Cartesian or selected algebraic origins. Region point location
+uses these decisions to count crossings on each boundary loop. P6,
+P8–P11, P14–P15, P19–P20 and P35–P37 apply. On
+`de210359838c7c520244b15a9498b283ce6d120d`, 25 of 30 new tests failed.
+Twelve reported certified results after using a qualified traversal.
+Four replaced a work refusal with uncertainty about the boundary,
+order, predicate or supported representation. Five controls already
+passed, covering transverse origin removal, a shared vertex, a clipped
+contact, refusal in pair ordering and endpoint signs on a parallel.
+
+Reviewed `crates/hypercurve/src/bezier_offset/conversion_tests/winding_replay.rs`
+and `crates/hypercurve/src/bezier_region/tests/chord_winding.rs` in full.
+The former has 26 tests and four helpers. The latter has six tests and
+two helpers. With 0<t<1 and t²=1/2, the selected endpoint at 2t/(1+t)
+lies strictly east of t. The horizontal chord at y=1 crosses a northward
+ray from (t,0) with contribution −1 and its reversal contributes +1.
+The tests also follow the quarter-unit left offset of (t,t²) and verify
+that reversing traversal changes the crossing sign. In the square
+[1,3] × [0,2], omitting the bottom contact at (1+t,0) leaves the top
+crossing northward and no crossing southward.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord.rs`, reviewed
+prepared and general winding, direction admission and origin omission.
+A parameter for a different line cannot authorize skipping a crossing
+one unit beyond the ray origin. Check finite incidence on the target.
+A common retained support permits reusing the line proof after clipping.
+In `crates/hypercurve/src/bezier_offset.rs`, reviewed the incidence
+records, prepared chord and parallel rays, endpoint signs and projection
+order. A prepared chord retains the policy for later observations.
+The winding evaluators reject a proved zero direction. Projected boxes
+must establish overlap at step 512 before authorizing an approximate
+tie. A singleton zero can prove equality directly.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`,
+the shared vertex filter passes work refusal back to the caller and
+leaves inconclusive turns to exact predicates. In
+`crates/hypercurve/src/bezier_region.rs` and
+`crates/hypercurve/src/bezier_region/point_location.rs`, keep the named
+source and qualified chords through preparation. Reject off-chord
+origins, consume the policy on direct line conversion and preserve
+endpoint uncertainty through parallel preparation. Updated the affected
+test callers and documented seven existing cases across
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` and
+`crates/hypercurve/src/bezier_region/tests.rs`. The three tests using
+the revised helpers cover vertex enclosures, projection intervals and
+endpoint replay after denial.
+
+Private HTML and JSON passed with warnings denied in both feature
+modes. Checked the new helpers and tests in both expansions and compared
+68 generated methods per mode, including four Debug implementations
+for chord incidence, independent support and the two ray records.
+The inventory closed 39 declaration and seven existing test gaps and
+added none. Hypercurve has 1,614/1,615 remaining declaration gaps
+(default/all features), none public in these inventories. Each mode
+has 43 handwritten trait member gaps. Expanded tests have prose on
+1,508/2,544 and 1,573/2,609 cases. These counts leave semantic review
+open across the repository.
+
+Formatting, all-feature Hypercurve library and test Clippy and 25
+Rustdoc tooling tests passed. Debug passed 455 cases plus
+23 projection and policy cases in each mode, 477 distinct per mode.
+Release passed 474 library cases including both diameter fixtures,
+a separate overlapping group of 79 Boolean and region cases and 120
+integration cases. HyperBREP passed 30 and HyperDRC three. Rational
+overlap completed 250 iterations and four editing workloads completed
+ten each. Twelve fresh process runs of four cases peaked at 16,280 KiB
+including the harness. This measures fixture completion only. The
+owner waived full workflow validation.
+
+Continue with the remaining 207 declaration gaps in the offset root,
+parallel point parameter visits, monotone and closed endpoint contacts
+and selected cusp origin ownership. Check work refusal and incomplete
+squared intervals in `retained_point_circle_incidence_sign` and trace
+the result through fillet selection and general circle inversion.
+
+Local evidence branch `rustdoc-chord-winding-20261216` at
+`19177e5bb8c410903282ba0f93e4e6b62fb23c8c` retains `docs/evidence/2026-12-16-chord-winding`
+(67 files, 1,543,048 bytes, digest `fbec5bb3887bcfabe0df57204e7bc65cd011ccf5eca8d16edb83e8c8577e056d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

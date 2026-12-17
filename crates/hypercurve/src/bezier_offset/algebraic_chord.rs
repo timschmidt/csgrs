@@ -4218,20 +4218,25 @@ impl BezierAlgebraicChord2 {
         Ok(start.union(&end))
     }
 
-    /// Prepares exact independent-field endpoint predicates for this chord.
+    /// Prepare the endpoint pair when at least one selected parameter
+    /// remains. Carry the chord policy into later queries. Two Cartesian
+    /// endpoints and composite constructions use other winding paths.
     pub(crate) fn algebraic_ray_evaluator(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChordAlgebraicRay2>> {
         self.validate_policy(policy)?;
-        let [start, end] = decided!(
-            algebraic_chord_endpoint_images(self.start(), self.end(), policy)?,
-            Ok
-        );
-        Ok(Classification::Decided(BezierAlgebraicChordAlgebraicRay2 {
-            start,
-            end,
-        }))
+        crate::policy::classify_result_with_work(|| {
+            Ok(
+                algebraic_chord_endpoint_images(self.start(), self.end(), policy)?.map(
+                    |[start, end]| BezierAlgebraicChordAlgebraicRay2 {
+                        policy: self.policy(),
+                        start,
+                        end,
+                    },
+                ),
+            )
+        })
     }
 
     /// Returns the two endpoint signs relative to a ray through an algebraic
@@ -4245,7 +4250,12 @@ impl BezierAlgebraicChord2 {
         side_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<[RealSign; 2]>> {
-        if let Classification::Decided(ray) = self.algebraic_ray_evaluator(policy)? {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        if let Some(ray) = decided!(
+            crate::policy::optional_predicate(self.algebraic_ray_evaluator(policy)?),
+            Ok
+        ) {
             return ray.endpoint_side_signs(point, side_x, side_y, policy);
         }
         let mut signs = [RealSign::Zero; 2];
@@ -4267,7 +4277,12 @@ impl BezierAlgebraicChord2 {
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        if let Classification::Decided(ray) = self.algebraic_ray_evaluator(policy)? {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        if let Some(ray) = decided!(
+            crate::policy::optional_predicate(self.algebraic_ray_evaluator(policy)?),
+            Ok
+        ) {
             return ray.contains_point(point, policy);
         }
         let evidence = CurvePoint2::from(point.point_image().clone());
@@ -4299,18 +4314,23 @@ impl BezierAlgebraicChord2 {
         direction_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<i32>> {
-        if let Classification::Decided(ray) = self.algebraic_ray_evaluator(policy)? {
+        self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        if let Some(ray) = decided!(
+            crate::policy::optional_predicate(self.algebraic_ray_evaluator(policy)?),
+            Ok
+        ) {
             return ray.forward_ray_winding_delta(point, direction_x, direction_y, policy);
         }
+        decided!(
+            validate_winding_direction(direction_x, direction_y, policy)?,
+            Ok
+        );
         let side_x = -direction_y.clone();
         let side_y = direction_x.clone();
         let [start_side, end_side] =
             match self.algebraic_ray_endpoint_side_signs(point, &side_x, &side_y, policy)? {
-                Classification::Decided(signs) => signs.map(|sign| match sign {
-                    RealSign::Negative => std::cmp::Ordering::Less,
-                    RealSign::Zero => std::cmp::Ordering::Equal,
-                    RealSign::Positive => std::cmp::Ordering::Greater,
-                }),
+                Classification::Decided(signs) => signs.map(crate::classify::sign_order),
                 Classification::Uncertain(reason) => {
                     return Ok(Classification::Uncertain(reason));
                 }
@@ -4479,6 +4499,10 @@ impl BezierAlgebraicChord2 {
     ) -> CurveResult<Classification<i32>> {
         self.validate_policy(policy)?;
         decided!(self.consume_policy(policy), Ok);
+        decided!(
+            validate_winding_direction(direction_x, direction_y, policy)?,
+            Ok
+        );
         if let Some(line) = self.exact_line() {
             let side_x = -direction_y.clone();
             let side_y = direction_x.clone();
@@ -4525,19 +4549,11 @@ impl BezierAlgebraicChord2 {
                 });
             }
             return Ok(Classification::Decided(
-                if start_side != std::cmp::Ordering::Greater
-                    && end_side == std::cmp::Ordering::Greater
-                    && origin_side == crate::classify::LineSide::Left
-                {
-                    1
-                } else if start_side == std::cmp::Ordering::Greater
-                    && end_side != std::cmp::Ordering::Greater
-                    && origin_side == crate::classify::LineSide::Right
-                {
-                    -1
-                } else {
-                    0
-                },
+                crate::contour::line_winding_decision(
+                    start_side != std::cmp::Ordering::Greater,
+                    end_side == std::cmp::Ordering::Greater,
+                    origin_side,
+                ),
             ));
         }
         if real_sign(direction_y, policy) == Some(RealSign::Zero) {
@@ -4642,19 +4658,11 @@ impl BezierAlgebraicChord2 {
                         _ => unreachable!(),
                     };
                     return Ok(Classification::Decided(
-                        if start_side != std::cmp::Ordering::Greater
-                            && end_side == std::cmp::Ordering::Greater
-                            && origin_side == crate::classify::LineSide::Left
-                        {
-                            1
-                        } else if start_side == std::cmp::Ordering::Greater
-                            && end_side != std::cmp::Ordering::Greater
-                            && origin_side == crate::classify::LineSide::Right
-                        {
-                            -1
-                        } else {
-                            0
-                        },
+                        crate::contour::line_winding_decision(
+                            start_side != std::cmp::Ordering::Greater,
+                            end_side == std::cmp::Ordering::Greater,
+                            origin_side,
+                        ),
                     ));
                 }
             }
@@ -4668,6 +4676,10 @@ impl BezierAlgebraicChord2 {
     /// A straight support and a nonparallel ray have exactly one contact, so
     /// incidence plus the certified crossing orientation proves that the
     /// residual contribution is zero without materializing either endpoint.
+    /// Recheck incidence for a parameter from a different support and reclip
+    /// a shared support to the finite target. A wrong fragment or crossing
+    /// direction is a topology error. Preserve a resource refusal even if
+    /// the origin itself cannot be identified.
     pub(crate) fn forward_ray_winding_delta_skipping_origin(
         &self,
         origin: &Point2,
@@ -4678,21 +4690,39 @@ impl BezierAlgebraicChord2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<i32>> {
         self.validate_policy(policy)?;
+        parameter.chord().validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        decided!(parameter.consume_policy(policy)?, Ok);
+        decided!(
+            validate_winding_direction(direction_x, direction_y, policy)?,
+            Ok
+        );
         let origin_evidence = CurvePoint2::from(origin.clone());
-        if parameter.point().same_point(&origin_evidence, policy) != Classification::Decided(true) {
+        if decided!(
+            crate::policy::optional_predicate(
+                parameter.point().same_point(&origin_evidence, policy)
+            ),
+            Ok
+        ) != Some(true)
+        {
             return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
         }
         if !parameter.is_certified_strict_interior_of(self) {
-            match self.parameter_at_certified_point(origin_evidence, policy)? {
-                Classification::Decided(Some(_)) => {}
-                Classification::Decided(None) => {
-                    return Err(CurveError::Topology(
-                        "algebraic-chord origin certificate was outside its source fragment".into(),
-                    ));
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
-                }
+            // A parameter proves incidence on its own support only. Reuse
+            // that proof for a shared line, then clip to this finite chord.
+            let incident = if self.shares_retained_support(parameter.chord()) {
+                decided!(
+                    self.parameter_at_certified_point(origin_evidence, policy)?,
+                    Ok
+                )
+                .is_some()
+            } else {
+                decided!(self.contains_point(&origin_evidence, policy)?, Ok)
+            };
+            if !incident {
+                return Err(CurveError::Topology(
+                    "algebraic-chord origin certificate was outside its source fragment".into(),
+                ));
             }
         }
         let cross = decided!(
@@ -4739,21 +4769,24 @@ impl BezierAlgebraicChord2 {
         )
     }
 
-    pub(super) fn forward_ray_winding_delta_skipping_incident_origin_from_incidence(
+    /// Consume the finite incidence decision for this origin. A miss
+    /// leaves ordinary winding to the caller. A transverse hit removes
+    /// the only possible crossing, while a parallel hit leaves the side
+    /// ambiguous. Propagate unresolved incidence before testing the tangent.
+    fn forward_ray_winding_delta_skipping_incident_origin_from_incidence(
         &self,
         incidence: Classification<bool>,
         direction_x: &Real,
         direction_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<i32>>> {
-        match incidence {
-            Classification::Decided(true) => {}
-            Classification::Decided(false) => {
-                return Ok(Classification::Decided(None));
-            }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
+        let incident = decided!(incidence, Ok);
+        decided!(
+            validate_winding_direction(direction_x, direction_y, policy)?,
+            Ok
+        );
+        if !incident {
+            return Ok(Classification::Decided(None));
         }
         match self.tangent_cross_vector_sign(&(direction_x.clone(), direction_y.clone()), policy)? {
             Classification::Decided(RealSign::Positive | RealSign::Negative) => {
@@ -4766,7 +4799,12 @@ impl BezierAlgebraicChord2 {
         }
     }
 
-    pub(super) fn forward_ray_winding_delta_general(
+    /// Count a half-open crossing for an admitted nonzero ray after the
+    /// exact-line and cardinal shortcuts decline. Composite endpoints use
+    /// projection order and support orientation. A collinear origin needs
+    /// finite clipping to distinguish a boundary hit from a nongeneric ray.
+    /// Other endpoints use the prepared independent-field evaluator.
+    fn forward_ray_winding_delta_general(
         &self,
         origin: &Point2,
         direction_x: &Real,
@@ -4831,19 +4869,11 @@ impl BezierAlgebraicChord2 {
                 };
             }
             return Ok(Classification::Decided(
-                if start_side != std::cmp::Ordering::Greater
-                    && end_side == std::cmp::Ordering::Greater
-                    && side == crate::classify::LineSide::Left
-                {
-                    1
-                } else if start_side == std::cmp::Ordering::Greater
-                    && end_side != std::cmp::Ordering::Greater
-                    && side == crate::classify::LineSide::Right
-                {
-                    -1
-                } else {
-                    0
-                },
+                crate::contour::line_winding_decision(
+                    start_side != std::cmp::Ordering::Greater,
+                    end_side == std::cmp::Ordering::Greater,
+                    side,
+                ),
             ));
         }
         let evaluator = decided!(self.algebraic_ray_evaluator(policy)?, Ok);

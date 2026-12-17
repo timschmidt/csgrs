@@ -1016,6 +1016,9 @@ fn formula_roots_compare_in_their_existing_native_coefficient_field() {
     }
 }
 
+/// For the diagonal against (t,t²), the tangent cross changes sign
+/// at one half. Each closed half still has a strict interior sign.
+/// Check both traversals and opposite homogeneous weight signs.
 #[test]
 fn chord_parallel_monotonicity_rejects_opposed_endpoint_signs() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -1076,6 +1079,9 @@ fn chord_parallel_monotonicity_rejects_opposed_endpoint_signs() {
     }
 }
 
+/// The tangent cross has roots at 3/2 and 5/2. They preclude one
+/// sign on [1,3] even though the two endpoint signs agree. Reversing
+/// the range preserves the sign on the open middle cell.
 #[test]
 fn chord_parallel_monotonicity_covers_the_retained_parameter_range() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -8203,6 +8209,9 @@ fn single_field_chord_speed_preserves_resource_stops() {
     ));
 }
 
+/// Keep the two selected endpoints in their own fields. Check finite
+/// membership with exact radicals, then verify the half-open crossing
+/// and its negation on reversal.
 #[test]
 fn algebraic_chord_retains_independent_endpoint_fields_under_both_policies() {
     let half = r!(1 / 2);
@@ -8441,6 +8450,8 @@ fn represented_circle_retained_point_incidence_observes_requested_policy() {
     }
 }
 
+/// At the selected diagonal point (t,t), projection onto (1,−1)
+/// vanishes. Check that the retained or represented proof finds equality.
 #[test]
 fn correlated_algebraic_point_oblique_projection_is_exact() {
     let half = r!(1 / 2);
@@ -8496,6 +8507,9 @@ fn correlated_algebraic_point_oblique_projection_is_exact() {
     }
 }
 
+/// Two different roots on the same translated diagonal have equal
+/// x−y. Cancelling the shared coordinate terms must keep the result
+/// certified even with an opaque translation smaller than 2⁻⁵¹².
 #[test]
 fn independent_algebraic_point_oblique_projections_compare_exactly() {
     let epsilon = Real::new(
@@ -51947,6 +51961,9 @@ fn selected_parallel_normal_circle_retains_general_rational_overlaps_in_one_fibe
     }
 }
 
+/// For the quarter-unit left offset of (t,t²), the eastward ray at
+/// y=√(1/2) has one upward crossing. Check the endpoint signs, absence
+/// of origin incidence and opposite count on reversal.
 #[test]
 fn genuine_parallel_algebraic_ray_replays_the_unsquared_branch() {
     let half = r!(1 / 2);
@@ -62025,3 +62042,6 @@ mod side_replay;
 
 /// Normal offsets, finite origins and side decisions after replay.
 mod procedural_replay;
+
+/// Finite chord winding, traversal receipts and omitted origin contacts.
+mod winding_replay;

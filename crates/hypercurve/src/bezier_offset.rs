@@ -6191,11 +6191,18 @@ struct BezierAlgebraicChordParameterData2 {
     certified_strict_interior: bool,
 }
 
+/// Equation for intersecting a chord with the rational source that
+/// supplied a selected endpoint. Both ends share the first parameter.
+/// The second parameter ranges over the source before diagonal deflation.
 #[derive(Debug)]
 struct BezierAlgebraicChordSourceIncidence2 {
+    /// Cleared cross product of the chord direction and source minus start.
     incidence: BivariatePolynomial,
+    /// Horizontal displacement numerator in the shared endpoint field.
     line_x: Vec<Real>,
+    /// Vertical displacement numerator in that same field.
     line_y: Vec<Real>,
+    /// Sign of the product of the two endpoint weights for oriented tests.
     chord_denominator_sign: RealSign,
 }
 
@@ -6206,16 +6213,25 @@ struct BezierAlgebraicChordSourceIncidence2 {
 /// to sign an oriented tangent relation.
 #[derive(Debug)]
 struct BezierAlgebraicChordIndependentSupport2 {
+    /// Horizontal displacement numerator with independent endpoint axes.
     line_x: BivariatePolynomial,
+    /// Vertical displacement numerator with the same two weights.
     line_y: BivariatePolynomial,
+    /// Selected start parameter on the first tensor axis.
     first_parameter: BezierParameter2,
+    /// Selected end parameter on the second tensor axis.
     second_parameter: BezierParameter2,
+    /// Product of the nonzero endpoint weight signs restoring orientation.
     chord_denominator_sign: RealSign,
 }
 
-/// Prepared independent-field predicate data for one retained chord.
+/// Endpoint images for one directed chord, possibly over different roots.
+/// A prepared evaluator can outlive the observation that constructed it.
+/// Every geometric query therefore replays the chord's retained policy.
 #[derive(Debug)]
 pub(crate) struct BezierAlgebraicChordAlgebraicRay2 {
+    /// Certainty required to use these endpoint images as a finite traversal.
+    policy: CurveContext,
     /// Selected image at the start of the supporting chord.
     start: RationalBezierAlgebraicPointImage2,
     /// Selected image at the end, possibly over a different root.
@@ -6229,15 +6245,24 @@ pub(crate) struct BezierAlgebraicChordAlgebraicRay2 {
 /// topology decisions replay the authored `A*sqrt(S)+B` normal branch.
 #[derive(Debug)]
 pub(crate) struct BezierParallelAlgebraicRay2 {
+    /// Signed left offset evaluated on its original source.
     parallel: BezierParallel2,
+    /// Finite source domain in increasing parameter order.
     range: CurveParameterRange2,
+    /// Negate crossings when traversal runs against increasing parameters.
     reversed: bool,
+    /// Caller-supplied images in traversal order for rejecting vertex rays.
     endpoints: [CurvePoint2; 2],
 }
 
+/// A projected parallel equation paired with the branch test needed
+/// to discard opposite-normal roots introduced by squaring.
 struct BezierParallelAlgebraicIncidenceSystem2 {
+    /// Candidate polynomial on the query and source axes, possibly squared.
     incidence: BivariatePolynomial,
+    /// Unsquared numerator selecting the intended side of the source.
     expression: BezierAlgebraicCuspTwoTermExpression2,
+    /// Squared tangent norm, or one for an undisplaced source.
     speed_squared: BivariatePolynomial,
 }
 
@@ -7349,6 +7374,9 @@ fn selected_bivariate_parameter_pair_sign(
     )
 }
 
+/// Sign the linear functional on first minus second. Cross multiply the
+/// two homogeneous images, then restore both denominator signs. Shared
+/// parameters use diagonal substitution before independent field replay.
 fn signed_algebraic_point_linear_difference(
     first: &RationalBezierAlgebraicPointPredicate2<'_>,
     second: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -7364,16 +7392,18 @@ fn signed_algebraic_point_linear_difference(
         &bivariate_outer_product(&first_numerator, second_denominator),
         &bivariate_outer_product(first_denominator, &second_numerator),
     );
-    Ok(
+    Ok(crate::policy::classification_after_work(
         selected_bivariate_parameter_pair_sign(&difference, first, second, policy)?.map(|sign| {
             product_sign(
                 sign,
                 product_sign(first.denominator_sign(), second.denominator_sign()),
             )
         }),
-    )
+    ))
 }
 
+/// Order the two points by their projections onto the same vector.
+/// A zero difference includes points separated perpendicular to that vector.
 fn algebraic_point_linear_order(
     first: &RationalBezierAlgebraicPointPredicate2<'_>,
     second: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -7382,13 +7412,8 @@ fn algebraic_point_linear_order(
     policy: &CurveContext,
 ) -> CurveResult<Classification<std::cmp::Ordering>> {
     Ok(
-        signed_algebraic_point_linear_difference(first, second, x_factor, y_factor, policy)?.map(
-            |sign| match sign {
-                RealSign::Negative => std::cmp::Ordering::Less,
-                RealSign::Zero => std::cmp::Ordering::Equal,
-                RealSign::Positive => std::cmp::Ordering::Greater,
-            },
-        ),
+        signed_algebraic_point_linear_difference(first, second, x_factor, y_factor, policy)?
+            .map(crate::classify::sign_order),
     )
 }
 
@@ -13247,9 +13272,9 @@ pub(crate) fn retained_point_circle_incidence_sign(
 /// Signs one exact retained point projection relative to an algebraic query
 /// point without forcing their independent scalar fields into a compositum.
 ///
-/// Disjoint interval projections decide the strict result.  Only the explicit
-/// `APPROXIMATE_512` policy may collapse an overlap remaining after the
-/// 512-step terminal to equality.
+/// Disjoint projections decide a strict sign. A qualified zero needs a
+/// complete projection at step 512 and proof that it encloses the query.
+/// Work and storage refusal stop refinement before a tie can be used.
 pub(crate) fn retained_point_linear_difference_to_algebraic_sign(
     endpoint: &CurvePoint2,
     query: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13257,16 +13282,21 @@ pub(crate) fn retained_point_linear_difference_to_algebraic_sign(
     coefficient_y: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
+    use crate::policy::{decided_after_work, optional_predicate};
+    decided!(decided_after_work(()), Ok);
+    decided!(endpoint.validate_image(policy)?, Ok);
     if let CurvePoint2(CurvePointData2::Exact(point)) = endpoint {
-        return query.homogeneous_linear_difference_sign(
-            point.x(),
-            point.y(),
-            &Real::one(),
-            coefficient_x,
-            coefficient_y,
-            RealSign::Positive,
-            policy,
-        );
+        return query
+            .homogeneous_linear_difference_sign(
+                point.x(),
+                point.y(),
+                &Real::one(),
+                coefficient_x,
+                coefficient_y,
+                RealSign::Positive,
+                policy,
+            )
+            .map(crate::policy::classification_after_work);
     }
 
     let coefficient_x = RealInterval::from_values([coefficient_x.clone()])
@@ -13275,12 +13305,17 @@ pub(crate) fn retained_point_linear_difference_to_algebraic_sign(
         .expect("one exact coefficient defines an interval");
     let mut terminal_refined = false;
     for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-        let Classification::Decided(bounds) =
-            algebraic_chord_endpoint_bounds_refined(endpoint, refinement_steps, policy)
-        else {
+        let Some(bounds) = decided!(
+            optional_predicate(algebraic_chord_endpoint_bounds_refined(
+                endpoint,
+                refinement_steps,
+                policy
+            )),
+            Ok
+        ) else {
             continue;
         };
-        terminal_refined |= refinement_steps == 512;
+
         let Some(projection) = real_interval_from_axis(&bounds, Axis2::X)
             .multiply(&coefficient_x)
             .and_then(|x| {
@@ -13291,45 +13326,30 @@ pub(crate) fn retained_point_linear_difference_to_algebraic_sign(
         else {
             continue;
         };
-        match query.linear_order_to_real(
-            &coefficient_x.lower,
-            &coefficient_y.lower,
-            &projection.lower,
-            &CurveContext::STRICT,
-        )? {
-            Classification::Decided(std::cmp::Ordering::Less) => {
-                return Ok(Classification::Decided(RealSign::Positive));
-            }
-            Classification::Decided(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => {}
-            Classification::Uncertain(_) => {}
-        }
-        match query.linear_order_to_real(
-            &coefficient_x.lower,
-            &coefficient_y.lower,
-            &projection.upper,
-            &CurveContext::STRICT,
-        )? {
-            Classification::Decided(std::cmp::Ordering::Greater) => {
-                return Ok(Classification::Decided(RealSign::Negative));
-            }
-            Classification::Decided(std::cmp::Ordering::Less | std::cmp::Ordering::Equal) => {}
-            Classification::Uncertain(_) => {}
-        }
-        if projection.lower == projection.upper {
-            match query.linear_order_to_real(
+        let compare = |value: &Real| -> CurveResult<_> {
+            Ok(optional_predicate(query.linear_order_to_real(
                 &coefficient_x.lower,
                 &coefficient_y.lower,
-                &projection.lower,
+                value,
                 &CurveContext::STRICT,
-            )? {
-                Classification::Decided(std::cmp::Ordering::Equal) => {
-                    return Ok(Classification::Decided(RealSign::Zero));
-                }
-                Classification::Decided(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
-                | Classification::Uncertain(_) => {}
-            }
+            )?))
+        };
+        let lower = decided!(compare(&projection.lower)?, Ok);
+        if lower == Some(std::cmp::Ordering::Less) {
+            return Ok(decided_after_work(RealSign::Positive));
         }
+        let upper = decided!(compare(&projection.upper)?, Ok);
+        if upper == Some(std::cmp::Ordering::Greater) {
+            return Ok(decided_after_work(RealSign::Negative));
+        }
+        if projection.lower == projection.upper
+            && decided!(compare(&projection.lower)?, Ok) == Some(std::cmp::Ordering::Equal)
+        {
+            return Ok(decided_after_work(RealSign::Zero));
+        }
+        terminal_refined = refinement_steps == 512 && lower.is_some() && upper.is_some();
     }
+    decided!(decided_after_work(()), Ok);
     if terminal_refined && policy.permits_approximate_512() {
         policy.observe_approximate_512();
         Ok(Classification::Decided(RealSign::Zero))
@@ -13342,8 +13362,11 @@ pub(crate) fn retained_point_linear_difference_to_algebraic_sign(
 /// A regular cell may supply its oriented primitive normal without requiring
 /// endpoint geometry, traversal, or a winding-ray carrier.
 struct BezierParallelPointQuery2<'a> {
+    /// Authored source and signed distance used in both incidence equations.
     parallel: &'a BezierParallel2,
+    /// Retained finite domain before an optional incident extension.
     range: &'a CurveParameterRange2,
+    /// Optional regular tangent numerator for the selected source cell.
     frame: Option<&'a BezierAnalyticParallelTangentField2>,
 }
 
@@ -13560,6 +13583,10 @@ impl BezierParallelPointQuery2<'_> {
         Ok(Classification::Decided(ControlFlow::Continue(())))
     }
 
+    /// Clear both weights in the projection of parallel minus query.
+    /// At zero distance keep the linear numerator. Otherwise square to
+    /// enumerate roots and retain the normal term and positive speed
+    /// for the signed test on the selected sheet.
     fn system(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13636,6 +13663,10 @@ impl BezierParallelPointQuery2<'_> {
         })
     }
 
+    /// Restrict the candidate equation to the selected query in a strict
+    /// pass. Scalar substitution yields a univariate polynomial. An algebraic
+    /// query uses a selected fiber, with separate handling of an incident ray.
+    /// An identically vanishing equation cannot enumerate isolated contacts.
     fn projected_parameters(
         system: &BezierParallelAlgebraicIncidenceSystem2,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13688,6 +13719,9 @@ impl BezierParallelPointQuery2<'_> {
         })
     }
 
+    /// Sign a side or forward projection at a root of the authority's
+    /// incidence equation. Undo the signs of the two cleared weights.
+    /// A zero source weight leaves the boundary decision unresolved.
     fn expression_sign_at_candidate(
         &self,
         authority: &BezierParallelAlgebraicIncidenceSystem2,
@@ -13728,6 +13762,9 @@ impl BezierParallelPointQuery2<'_> {
 }
 
 impl BezierParallelAlgebraicRay2 {
+    /// Certify the source frame on the retained range and order its ends
+    /// under strict comparison. A descending chart flips the
+    /// traversal flag. Keep the supplied boundary images in caller order.
     pub(crate) fn try_new(
         parallel: BezierParallel2,
         range: CurveParameterRange2,
@@ -13735,6 +13772,7 @@ impl BezierParallelAlgebraicRay2 {
         endpoints: [CurvePoint2; 2],
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Uncertain(reason) = parallel.certify_source_frame_in_domain(
             SelectedThirdAxisDomain2::Finite(&range),
             None,
@@ -13754,7 +13792,7 @@ impl BezierParallelAlgebraicRay2 {
             range
         };
         let reversed = reversed != descending;
-        Ok(Classification::Decided(Self {
+        Ok(crate::policy::decided_after_work(Self {
             parallel,
             range,
             reversed,
@@ -13762,6 +13800,8 @@ impl BezierParallelAlgebraicRay2 {
         }))
     }
 
+    /// Sign each traversal endpoint relative to the query along the
+    /// supplied side vector. Zero warns of a possible vertex contact.
     pub(crate) fn endpoint_side_signs(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13769,6 +13809,7 @@ impl BezierParallelAlgebraicRay2 {
         side_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<[RealSign; 2]>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let mut signs = [RealSign::Zero; 2];
         for (index, endpoint) in self.endpoints.iter().enumerate() {
             signs[index] = decided!(
@@ -13778,9 +13819,11 @@ impl BezierParallelAlgebraicRay2 {
                 Ok
             );
         }
-        Ok(Classification::Decided(signs))
+        Ok(crate::policy::decided_after_work(signs))
     }
 
+    /// Compare the candidate to both increasing limits. Equality with
+    /// either limit needs separate endpoint ownership.
     fn parameter_orders(
         &self,
         parameter: &BezierParameter2,
@@ -13792,12 +13835,16 @@ impl BezierParallelAlgebraicRay2 {
         Ok(Classification::Decided((start, end)))
     }
 
+    /// Look for a verified preimage in the retained range or on the
+    /// specified incident extension. Stop at the first certified visit.
+    /// An unresolved extension or incidence remains uncertain.
     pub(crate) fn contains_point(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
         incident: Option<&BezierParallelIncidentDomain2>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let query = BezierParallelPointQuery2 {
             parallel: &self.parallel,
             range: &self.range,
@@ -13818,11 +13865,13 @@ impl BezierParallelAlgebraicRay2 {
             incident.map(BezierParallelIncidentDomain2::parameter_ray),
         );
         let retained = CurvePoint2::from(point.point_image().clone());
-        Ok(query
-            .visit_point_parameters(&retained, incident, domain, policy, &mut |_| {
-                ControlFlow::Break(())
-            })?
-            .map(|flow| flow.is_break()))
+        Ok(crate::policy::classification_after_work(
+            query
+                .visit_point_parameters(&retained, incident, domain, policy, &mut |_| {
+                    ControlFlow::Break(())
+                })?
+                .map(|flow| flow.is_break()),
+        ))
     }
 
     /// Omits every transverse contact at an algebraic boundary-side ray
@@ -13834,6 +13883,10 @@ impl BezierParallelAlgebraicRay2 {
         direction_y: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<i32>>> {
+        decided!(
+            validate_winding_direction(direction_x, direction_y, policy)?,
+            Ok
+        );
         match self.contains_point(point, None, policy)? {
             Classification::Decided(true) => {}
             Classification::Decided(false) => return Ok(Classification::Decided(None)),
@@ -13851,6 +13904,9 @@ impl BezierParallelAlgebraicRay2 {
         .map(|delta| delta.map(Some))
     }
 
+    /// Choose a strict scalar between this root and the nearest candidate
+    /// or finite limit on the requested side. The candidate list is sorted
+    /// by source parameter and may include opposite-sheet roots.
     fn neighbor_sample(
         &self,
         parameters: &[BezierParameter2],
@@ -13883,6 +13939,8 @@ impl BezierParallelAlgebraicRay2 {
         }
     }
 
+    /// Evaluate the actual offset at an intervening parameter and compare
+    /// its projection with the algebraic query using the query weight.
     fn exact_sample_sign(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13903,6 +13961,9 @@ impl BezierParallelAlgebraicRay2 {
         )
     }
 
+    /// Count signed crossings ahead of an algebraic origin. An origin hit
+    /// or a candidate at a retained limit requires a different ray or a
+    /// separate boundary decision.
     pub(crate) fn forward_ray_winding_delta(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13919,6 +13980,10 @@ impl BezierParallelAlgebraicRay2 {
         )
     }
 
+    /// Reject the opposite normal and hits behind the origin. Adjacent
+    /// open cells supply the two side signs. Equal signs contribute zero.
+    /// Only transverse origin contacts can be omitted. Reverse the count
+    /// for a descending traversal and report overflow as a topology error.
     fn forward_ray_winding_delta_with_origin_mode(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -13927,6 +13992,10 @@ impl BezierParallelAlgebraicRay2 {
         skip_incident_origin: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<i32>> {
+        decided!(
+            validate_winding_direction(direction_x, direction_y, policy)?,
+            Ok
+        );
         let query = BezierParallelPointQuery2 {
             parallel: &self.parallel,
             range: &self.range,
@@ -14027,7 +14096,7 @@ impl BezierParallelAlgebraicRay2 {
                     CurveError::Topology("analytic-parallel ray winding overflow".into())
                 })?;
         }
-        Ok(Classification::Decided(winding))
+        Ok(crate::policy::decided_after_work(winding))
     }
 }
 
@@ -14195,6 +14264,47 @@ fn represented_point_evidence_equality(
     })
 }
 
+/// Compare a projected displacement with zero. A complete interval
+/// containing zero returns `Decided(None)` unless it is the singleton zero.
+/// Missing products and unresolved bound comparisons cannot authorize a tie.
+fn projected_delta_order(
+    dx: RealInterval,
+    dy: RealInterval,
+    x: &RealInterval,
+    y: &RealInterval,
+) -> Classification<Option<std::cmp::Ordering>> {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let Some(value) = dx
+        .multiply(x)
+        .and_then(|dx| dy.multiply(y).map(|dy| dx.add(&dy)))
+    else {
+        return Classification::Uncertain(UncertaintyReason::Ordering);
+    };
+    let zero = Real::zero();
+    let lower = compare_reals(&value.lower, &zero, &CurveContext::STRICT);
+    if lower == Some(Greater) {
+        return Classification::Decided(Some(Greater));
+    }
+    let upper = compare_reals(&value.upper, &zero, &CurveContext::STRICT);
+    if upper == Some(Less) {
+        return Classification::Decided(Some(Less));
+    }
+    if compare_reals(&value.lower, &zero, &CurveContext::STRICT) == Some(Equal)
+        && compare_reals(&value.upper, &zero, &CurveContext::STRICT) == Some(Equal)
+    {
+        return Classification::Decided(Some(Equal));
+    }
+    if lower.is_some() && upper.is_some() {
+        Classification::Decided(None)
+    } else {
+        Classification::Uncertain(UncertaintyReason::Ordering)
+    }
+}
+
+/// Compare a point with a Cartesian origin along a linear functional.
+/// Try native and cardinal decisions, then local boxes and the selected
+/// coordinate field. Only a certified overlap after 512 refinement steps
+/// permits the requested approximate tie. A zero vector projects to zero.
 pub(crate) fn algebraic_chord_point_linear_order_to_exact(
     point: &CurvePoint2,
     origin: &Point2,
@@ -14202,6 +14312,9 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
     coefficient_y: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<std::cmp::Ordering>> {
+    use crate::policy::{decided_after_work, optional_predicate};
+    decided!(decided_after_work(()), Ok);
+    decided!(point.validate_image(policy)?, Ok);
     if let CurvePoint2(CurvePointData2::Polynomial(point)) = point {
         return point.affine_order(
             coefficient_x,
@@ -14245,45 +14358,31 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
     let origin_y = RealInterval::from_values([origin.y().clone()])
         .expect("one exact coordinate defines an interval");
     let interval_order = |refinement_steps| {
-        let Classification::Decided(bounds) =
-            algebraic_chord_endpoint_bounds_refined(point, refinement_steps, policy)
-        else {
-            return None;
-        };
+        let bounds = decided!(algebraic_chord_endpoint_bounds_refined(
+            point,
+            refinement_steps,
+            policy
+        ));
         let delta_x = real_interval_from_axis(&bounds, Axis2::X).subtract(&origin_x);
         let delta_y = real_interval_from_axis(&bounds, Axis2::Y).subtract(&origin_y);
-        let Some(value) = delta_x
-            .multiply(&coefficient_x_interval)
-            .and_then(|x| delta_y.multiply(&coefficient_y_interval).map(|y| x.add(&y)))
-        else {
-            return Some(None);
-        };
-        let zero = Real::zero();
-        if compare_reals(&value.lower, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Greater)
-        {
-            return Some(Some(std::cmp::Ordering::Greater));
-        }
-        if compare_reals(&value.upper, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Less)
-        {
-            return Some(Some(std::cmp::Ordering::Less));
-        }
-        if compare_reals(&value.lower, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Equal)
-            && compare_reals(&value.upper, &zero, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal)
-        {
-            return Some(Some(std::cmp::Ordering::Equal));
-        }
-        Some(None)
+        projected_delta_order(
+            delta_x,
+            delta_y,
+            &coefficient_x_interval,
+            &coefficient_y_interval,
+        )
     };
     for refinement_steps in [0, 2, 4, 8, 16] {
-        if let Some(Some(order)) = interval_order(refinement_steps) {
-            return Ok(Classification::Decided(order));
+        if let Some(Some(order)) =
+            decided!(optional_predicate(interval_order(refinement_steps)), Ok)
+        {
+            return Ok(decided_after_work(order));
         }
     }
-    if point.same_point(&CurvePoint2::from(origin.clone()), policy) == Classification::Decided(true)
+    if decided!(
+        optional_predicate(point.same_point(&CurvePoint2::from(origin.clone()), policy)),
+        Ok
+    ) == Some(true)
     {
         return Ok(Classification::Decided(std::cmp::Ordering::Equal));
     }
@@ -14298,14 +14397,14 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
             let predicate = decided!(point.predicate_evaluator(policy)?, Ok);
             predicate.linear_order_to_real(coefficient_x, coefficient_y, &value, policy)
         })?;
-        if order.is_decided() {
+        if let Some(order) = decided!(optional_predicate(order), Ok) {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
                 "hypercurve",
                 "algebraic-chord-point-linear-order",
                 "retained-field-projection",
             );
-            return Ok(order);
+            return Ok(decided_after_work(order));
         }
     }
     // Independently refined Cartesian boxes cannot prove a correlated
@@ -14313,13 +14412,21 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
     // algebraic image before applying the policy terminal; this is the same
     // exact cold authority used by point equality and axis ordering.
     if !policy.has_bounded_exact_predicate_budget()
-        && let Classification::Decided([x, y]) = policy
-            .strict_predicate_pass(|| represented_point_evidence_coordinates(point, policy))?
+        && let Some([x, y]) = decided!(
+            optional_predicate(policy.strict_predicate_pass(|| {
+                represented_point_evidence_coordinates(point, policy)
+            })?),
+            Ok
+        )
     {
         let offset = -(coefficient_x * origin.x() + coefficient_y * origin.y());
-        if let Classification::Decided(projection) =
-            represented_affine_coordinate(&[(&x, coefficient_x), (&y, coefficient_y)], &offset)
-            && let Some(sign) = represented_strict_sign(&projection)
+        if let Some(projection) = decided!(
+            optional_predicate(represented_affine_coordinate(
+                &[(&x, coefficient_x), (&y, coefficient_y)],
+                &offset
+            )),
+            Ok
+        ) && let Some(sign) = represented_strict_sign(&projection)
         {
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
@@ -14327,7 +14434,7 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
                 "algebraic-chord-point-linear-order",
                 "represented-cold-fallback",
             );
-            return Ok(Classification::Decided(match sign {
+            return Ok(decided_after_work(match sign {
                 RealSign::Negative => std::cmp::Ordering::Less,
                 RealSign::Zero => std::cmp::Ordering::Equal,
                 RealSign::Positive => std::cmp::Ordering::Greater,
@@ -14336,12 +14443,13 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
     }
     let mut terminal_refined = false;
     for refinement_steps in [32, 64, 128, 256, 512] {
-        match interval_order(refinement_steps) {
-            Some(Some(order)) => return Ok(Classification::Decided(order)),
+        match decided!(optional_predicate(interval_order(refinement_steps)), Ok) {
+            Some(Some(order)) => return Ok(decided_after_work(order)),
             Some(None) => terminal_refined |= refinement_steps == 512,
             None => {}
         }
     }
+    decided!(decided_after_work(()), Ok);
     if terminal_refined && policy.permits_approximate_512() {
         policy.observe_approximate_512();
         Ok(Classification::Decided(std::cmp::Ordering::Equal))
@@ -14350,6 +14458,10 @@ pub(crate) fn algebraic_chord_point_linear_order_to_exact(
     }
 }
 
+/// Compare projected endpoints. Preserve a common field or two correlated
+/// projections before any approximate tie. With two retained projections
+/// the final policy comparison can still decide the order after box refinement.
+/// Work and storage refusals stop the search.
 pub(crate) fn algebraic_chord_points_linear_order(
     first: &CurvePoint2,
     second: &CurvePoint2,
@@ -14357,6 +14469,8 @@ pub(crate) fn algebraic_chord_points_linear_order(
     coefficient_y: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<std::cmp::Ordering>> {
+    use crate::policy::{decided_after_work, optional_predicate};
+    decided!(decided_after_work(()), Ok);
     for point in [first, second] {
         decided!(point.validate_image(policy)?, Ok);
     }
@@ -14379,7 +14493,7 @@ pub(crate) fn algebraic_chord_points_linear_order(
         )?
         .map(std::cmp::Ordering::reverse));
     }
-    if first.same_point(second, policy) == Classification::Decided(true) {
+    if decided!(optional_predicate(first.same_point(second, policy)), Ok) == Some(true) {
         return Ok(Classification::Decided(std::cmp::Ordering::Equal));
     }
     let coefficient_x_interval = RealInterval::from_values([coefficient_x.clone()])
@@ -14387,56 +14501,46 @@ pub(crate) fn algebraic_chord_points_linear_order(
     let coefficient_y_interval = RealInterval::from_values([coefficient_y.clone()])
         .expect("one exact coefficient defines an interval");
     let interval_order = |refinement_steps| {
-        let (Classification::Decided(first), Classification::Decided(second)) = (
-            algebraic_chord_endpoint_bounds_refined(first, refinement_steps, policy),
-            algebraic_chord_endpoint_bounds_refined(second, refinement_steps, policy),
-        ) else {
-            return None;
-        };
+        let first = decided!(algebraic_chord_endpoint_bounds_refined(
+            first,
+            refinement_steps,
+            policy
+        ));
+        let second = decided!(algebraic_chord_endpoint_bounds_refined(
+            second,
+            refinement_steps,
+            policy
+        ));
         let delta_x = real_interval_from_axis(&first, Axis2::X)
             .subtract(&real_interval_from_axis(&second, Axis2::X));
         let delta_y = real_interval_from_axis(&first, Axis2::Y)
             .subtract(&real_interval_from_axis(&second, Axis2::Y));
-        let Some(value) = delta_x
-            .multiply(&coefficient_x_interval)
-            .and_then(|x| delta_y.multiply(&coefficient_y_interval).map(|y| x.add(&y)))
-        else {
-            return Some(None);
-        };
-        let zero = Real::zero();
-        if compare_reals(&value.lower, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Greater)
-        {
-            return Some(Some(std::cmp::Ordering::Greater));
-        }
-        if compare_reals(&value.upper, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Less)
-        {
-            return Some(Some(std::cmp::Ordering::Less));
-        }
-        if compare_reals(&value.lower, &zero, &CurveContext::STRICT)
-            == Some(std::cmp::Ordering::Equal)
-            && compare_reals(&value.upper, &zero, &CurveContext::STRICT)
-                == Some(std::cmp::Ordering::Equal)
-        {
-            return Some(Some(std::cmp::Ordering::Equal));
-        }
-        Some(None)
+        projected_delta_order(
+            delta_x,
+            delta_y,
+            &coefficient_x_interval,
+            &coefficient_y_interval,
+        )
     };
     for refinement_steps in [0, 2, 4, 8, 16] {
-        if let Some(Some(order)) = interval_order(refinement_steps) {
-            return Ok(Classification::Decided(order));
+        if let Some(Some(order)) =
+            decided!(optional_predicate(interval_order(refinement_steps)), Ok)
+        {
+            return Ok(decided_after_work(order));
         }
     }
 
-    match common_point_linear_order(first, second, coefficient_x, coefficient_y, policy)? {
-        Classification::Decided(order) => return Ok(Classification::Decided(order)),
-        Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-            return Ok(Classification::Uncertain(
-                UncertaintyReason::BudgetExhausted,
-            ));
-        }
-        Classification::Uncertain(_) => {}
+    if let Some(order) = decided!(
+        optional_predicate(common_point_linear_order(
+            first,
+            second,
+            coefficient_x,
+            coefficient_y,
+            policy
+        )?),
+        Ok
+    ) {
+        return Ok(decided_after_work(order));
     }
 
     // Preserve each endpoint's one-field coordinate correlation before
@@ -14461,13 +14565,13 @@ pub(crate) fn algebraic_chord_points_linear_order(
             "algebraic-chord-points-linear-order",
             "retained-field-projections",
         );
-        return Ok(Classification::Decided(order));
+        return Ok(decided_after_work(order));
     }
 
     let mut terminal_refined = false;
     for refinement_steps in [32, 64, 128, 256, 512] {
-        match interval_order(refinement_steps) {
-            Some(Some(order)) => return Ok(Classification::Decided(order)),
+        match decided!(optional_predicate(interval_order(refinement_steps)), Ok) {
+            Some(Some(order)) => return Ok(decided_after_work(order)),
             Some(None) => terminal_refined |= refinement_steps == 512,
             None => {}
         }
@@ -14475,8 +14579,9 @@ pub(crate) fn algebraic_chord_points_linear_order(
     if let Some((first, second)) = retained_projections.as_ref()
         && let Some(order) = compare_algebraic_representations_with_policy(first, second, policy)
     {
-        return Ok(Classification::Decided(order));
+        return Ok(decided_after_work(order));
     }
+    decided!(decided_after_work(()), Ok);
     if terminal_refined && policy.permits_approximate_512() {
         policy.observe_approximate_512();
         Ok(Classification::Decided(std::cmp::Ordering::Equal))
@@ -14572,13 +14677,51 @@ fn algebraic_chord_endpoint_images(
     }
 }
 
+/// A zero vector cannot define a winding ray. Known nonzero components
+/// suffice even if the other component has no decidable sign. Use strict
+/// zero tests for unresolved components so an approximate tie cannot
+/// invalidate a ray. Leave the direction undecided when necessary.
+fn validate_winding_direction(
+    x: &Real,
+    y: &Real,
+    policy: &CurveContext,
+) -> CurveResult<Classification<()>> {
+    use crate::policy::decided_after_work;
+    decided!(decided_after_work(()), Ok);
+    if x.zero_status() == ZeroKnowledge::NonZero || y.zero_status() == ZeroKnowledge::NonZero {
+        return Ok(Classification::Decided(()));
+    }
+    let strict = policy.strict_counterpart();
+    let horizontal = crate::classify::is_zero(x, &strict);
+    if horizontal == Some(false) {
+        return Ok(decided_after_work(()));
+    }
+    let vertical = crate::classify::is_zero(y, &strict);
+    decided!(decided_after_work(()), Ok);
+    match (horizontal, vertical) {
+        (_, Some(false)) => Ok(Classification::Decided(())),
+        (Some(true), Some(true)) => Err(CurveError::Topology(
+            "algebraic-chord winding ray has zero direction".into(),
+        )),
+        _ => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+    }
+}
+
 impl BezierAlgebraicChordAlgebraicRay2 {
+    /// Admit the retained traversal before borrowing even a constant image.
+    fn admit(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        policy.validate_retained_policy(self.policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
+        Ok(policy.consume_retained_policy(self.policy))
+    }
+
     /// Embed represented coordinates as constants over the selected start parameter.
     fn exact_point_image(
         &self,
         point: &Point2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
+        decided!(self.admit(policy)?, Ok);
         let parameter = decided!(algebraic_chord_image_parameter(&self.start, policy)?, Ok);
         Ok(Classification::Decided(algebraic_constant_point_image(
             point, &parameter, policy,
@@ -14590,6 +14733,7 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         &'a self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<[RationalBezierAlgebraicPointPredicate2<'a>; 2]>> {
+        decided!(self.admit(policy)?, Ok);
         let start = decided!(self.start.predicate_evaluator(policy)?, Ok);
         let end = decided!(self.end.predicate_evaluator(policy)?, Ok);
         Ok(Classification::Decided([start, end]))
@@ -14684,7 +14828,8 @@ impl BezierAlgebraicChordAlgebraicRay2 {
 
     /// Count a half-open crossing of the ray in the supplied nonzero direction.
     /// Opposite sides and traversal determine the signed contribution. A query
-    /// on the segment reports boundary uncertainty.
+    /// on the segment reports boundary uncertainty. Collinearity outside
+    /// the segment calls for another direction. A zero vector is invalid.
     pub(crate) fn forward_ray_winding_delta(
         &self,
         point: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -14693,6 +14838,10 @@ impl BezierAlgebraicChordAlgebraicRay2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<i32>> {
         let [start, end] = decided!(self.endpoint_predicates(policy)?, Ok);
+        decided!(
+            validate_winding_direction(direction_x, direction_y, policy)?,
+            Ok
+        );
         let side_x = -direction_y.clone();
         let side_y = direction_x.clone();
         let start_side = decided!(
@@ -14726,19 +14875,11 @@ impl BezierAlgebraicChordAlgebraicRay2 {
             };
         }
         Ok(Classification::Decided(
-            if start_side != std::cmp::Ordering::Greater
-                && end_side == std::cmp::Ordering::Greater
-                && side == crate::classify::LineSide::Left
-            {
-                1
-            } else if start_side == std::cmp::Ordering::Greater
-                && end_side != std::cmp::Ordering::Greater
-                && side == crate::classify::LineSide::Right
-            {
-                -1
-            } else {
-                0
-            },
+            crate::contour::line_winding_decision(
+                start_side != std::cmp::Ordering::Greater,
+                end_side == std::cmp::Ordering::Greater,
+                side,
+            ),
         ))
     }
 }

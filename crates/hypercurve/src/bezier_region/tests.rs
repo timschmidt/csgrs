@@ -10266,7 +10266,7 @@ fn algebraic_query_winding_mixes_genuine_parallel_and_native_fragments() {
         )
         .unwrap();
         let Classification::Decided(fragments) =
-            prepare_algebraic_ray_retained_fragments(&boundary, &policy).unwrap()
+            prepare_algebraic_ray_retained_fragments(&boundary, None, &policy).unwrap()
         else {
             panic!("the mixed algebraic ray fragments must prepare");
         };
@@ -10328,6 +10328,9 @@ fn algebraic_query_winding_mixes_genuine_parallel_and_native_fragments() {
     }
 }
 
+/// Two coincident segments straddle the selected origin. Ordinary
+/// winding detects a boundary. The side query removes both transverse
+/// origin contacts even though only one segment is the named source.
 #[test]
 fn algebraic_side_ray_skips_coincident_chords_across_loops() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -10915,7 +10918,7 @@ fn assert_algebraic_ray_spatial_endpoint_ownership(retained: bool) {
             };
             let boundary = CurveRegionBoundaryLoop2::new(fragments, &policy).unwrap();
             let Classification::Decided(prepared) =
-                prepare_algebraic_ray_retained_fragments(&boundary, &policy).unwrap()
+                prepare_algebraic_ray_retained_fragments(&boundary, None, &policy).unwrap()
             else {
                 panic!("the polynomial loop must prepare")
             };
@@ -16697,3 +16700,6 @@ mod miter_joins;
 
 /// Retained direction replay for offset turn and opposition decisions.
 mod tangent_joins;
+
+/// Boundary side rays through retained straight segments.
+mod chord_winding;

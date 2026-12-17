@@ -322,7 +322,7 @@ pub(super) enum AlgebraicRayRetainedFragment2 {
     ),
     /// Evaluate an algebraic chord using its endpoint relations.
     AlgebraicChord(
-        /// Selected chord whose endpoints need algebraic replay.
+        /// Keep the source identity, qualification or selected endpoint fields.
         crate::BezierAlgebraicChord2,
     ),
     /// Use the cusp semicircle’s selected contact and winding predicates.
@@ -396,7 +396,7 @@ pub(super) fn classify_algebraic_point_against_retained_loop_with_cusps(
     policy: &CurveContext,
 ) -> CurveResult<Classification<ContourPointLocation>> {
     let fragments = decided!(
-        prepare_algebraic_ray_retained_fragments(boundary_loop, policy)?,
+        prepare_algebraic_ray_retained_fragments(boundary_loop, None, policy)?,
         Ok
     );
 
@@ -445,6 +445,9 @@ pub(super) fn classify_algebraic_point_against_retained_loop_with_cusps(
             &fragments, point, &side_x, &side_y, policy,
         )? {
             Classification::Decided(admissible) => admissible,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 last_reason = reason;
                 false
@@ -464,6 +467,9 @@ pub(super) fn classify_algebraic_point_against_retained_loop_with_cusps(
             policy,
         )? {
             Classification::Decided(winding) => winding,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 last_reason = reason;
                 admissible = false;
@@ -482,22 +488,29 @@ pub(super) fn classify_algebraic_point_against_retained_loop_with_cusps(
 
 /// Build evaluators in boundary order. Materialize eligible line representations
 /// and retain exact ranges, chord relations, or analytic parallel and cusp data
-/// for the other supported fragments. Propagate failed admission.
+/// for the other supported fragments. Keep a designated source chord
+/// recognizable for origin omission. A qualified chord must also carry
+/// its policy into future observations even when both endpoints are exact.
 pub(super) fn prepare_algebraic_ray_retained_fragments(
     boundary_loop: &CurveRegionBoundaryLoop2,
+    source: Option<usize>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<AlgebraicRayRetainedFragment2>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let mut fragments = Vec::with_capacity(boundary_loop.fragments().len());
-    for fragment in boundary_loop.fragments() {
+    for (index, fragment) in boundary_loop.fragments().iter().enumerate() {
         match fragment {
             BezierSplitFragment2::AlgebraicChord(chord) => {
-                if chord.exact_line().is_some() {
+                chord.validate_policy(policy)?;
+                if Some(index) != source
+                    && CurveContext::STRICT.accepts_retained_policy(chord.policy())
+                    && chord.exact_line().is_some()
+                {
                     let fragment =
                         decided!(retained_fragment_algebraic_ray_curve(fragment, policy)?, Ok);
                     fragments.push(AlgebraicRayRetainedFragment2::Rational(fragment));
                     continue;
                 }
-                chord.validate_policy(policy)?;
                 fragments.push(AlgebraicRayRetainedFragment2::AlgebraicChord(chord.clone()));
             }
             BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => {
@@ -521,7 +534,7 @@ pub(super) fn prepare_algebraic_ray_retained_fragments(
             },
         }
     }
-    Ok(Classification::Decided(fragments))
+    Ok(crate::policy::decided_after_work(fragments))
 }
 
 /// Require both endpoints of each chord, parallel or cusp fragment to be off the
@@ -533,6 +546,7 @@ pub(super) fn algebraic_ray_retained_fragments_admit_direction(
     side_y: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     for fragment in fragments {
         match fragment {
             // Rational winding owns finite endpoints spatially and can use
@@ -585,6 +599,7 @@ pub(super) fn algebraic_ray_retained_fragments_winding(
     skip_incident_origin_contacts: bool,
     policy: &CurveContext,
 ) -> CurveResult<Classification<i32>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     if let Some(fragment_index) = skipped_fragment {
         match fragments.get(fragment_index) {
             Some(
@@ -607,7 +622,7 @@ pub(super) fn algebraic_ray_retained_fragments_winding(
         }
     }
     let mut winding = 0_i32;
-    for fragment in fragments {
+    for (index, fragment) in fragments.iter().enumerate() {
         let delta = match fragment {
             AlgebraicRayRetainedFragment2::Rational(fragment) => {
                 if skip_incident_origin_contacts {
@@ -670,6 +685,11 @@ pub(super) fn algebraic_ray_retained_fragments_winding(
                         policy,
                     )? {
                         Classification::Decided(Some(delta)) => Classification::Decided(delta),
+                        Classification::Decided(None) if skipped_fragment == Some(index) => {
+                            return Err(CurveError::Topology(
+                                "the algebraic side-ray origin is outside its source chord".into(),
+                            ));
+                        }
                         Classification::Decided(None) => fragment
                             .algebraic_forward_ray_winding_delta(
                                 point,
@@ -717,29 +737,33 @@ pub(super) fn algebraic_ray_retained_fragments_winding(
                 }
             }
         };
-        let delta = decided!(delta, Ok);
+        let delta = decided!(crate::policy::classification_after_work(delta), Ok);
         winding = add_ray_winding(winding, delta)?;
     }
     Ok(Classification::Decided(winding))
 }
 
-/// Obtain both selected endpoints in traversal order. Missing or unresolved
-/// endpoint evidence is a topology error at this construction boundary.
+/// Obtain both selected endpoints in traversal order. A proved missing
+/// endpoint violates the fragment contract. An unresolved endpoint keeps
+/// its uncertainty so the caller can distinguish refusal from invalid input.
 pub(super) fn retained_fragment_algebraic_ray_endpoints(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
-) -> CurveResult<[CurvePoint2; 2]> {
-    let endpoint = |start_endpoint| -> CurveResult<_> {
-        match curve_fragment_endpoint_point(fragment, start_endpoint, policy)? {
-            Classification::Decided(Some(point)) => Ok(point),
-            Classification::Decided(None) | Classification::Uncertain(_) => {
-                Err(CurveError::Topology(
+) -> CurveResult<Classification<[CurvePoint2; 2]>> {
+    crate::policy::classify_result_with_work(|| {
+        let endpoint = |start| -> CurveResult<_> {
+            let Some(point) = decided!(curve_fragment_endpoint_point(fragment, start, policy)?, Ok)
+            else {
+                return Err(CurveError::Topology(
                     "a retained algebraic-ray fragment lost exact endpoint evidence".into(),
-                ))
-            }
-        }
-    };
-    Ok([endpoint(true)?, endpoint(false)?])
+                ));
+            };
+            Ok(Classification::Decided(point))
+        };
+        let first = decided!(endpoint(true)?, Ok);
+        let last = decided!(endpoint(false)?, Ok);
+        Ok(Classification::Decided([first, last]))
+    })
 }
 
 /// Prepare an analytic parallel or a parallel-backed selected fiber with its trim,
@@ -770,7 +794,10 @@ pub(super) fn retained_fragment_analytic_algebraic_ray_curve(
         parallel,
         range,
         reversed,
-        retained_fragment_algebraic_ray_endpoints(fragment, policy)?,
+        decided!(
+            retained_fragment_algebraic_ray_endpoints(fragment, policy)?,
+            Ok
+        ),
         policy,
     )
 }
