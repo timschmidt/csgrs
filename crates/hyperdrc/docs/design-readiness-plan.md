@@ -1668,8 +1668,10 @@ well-maintained exporter.
   fabrication, assembly, and rout/panel sidecars are discovered by filename role.
   DXF text drawings get lightweight section/entity parser-evidence diagnostics
   for common outline, note, dimension, insert, arc, circle, line, polyline, and
-  LWPOLYLINE content, plus layer, color, coordinate-pair, and rough XY bounds
-  evidence. Binary DWG/ACIS/SAT drawings are retained in the input manifest with
+  LWPOLYLINE content, plus layer, color and coordinate-pair evidence.
+  XY bounds describe paired decimal fields within ENTITIES records. Radii,
+  block transforms and text extents do not contribute. Binary DWG/ACIS/SAT
+  drawings are retained in the input manifest with
   an explicit not-yet-imported diagnostic. Remaining work: import enclosures,
   panel drawings, mechanical keepouts, board outlines, slots, fab notes, and
   assembly fixture constraints through `dxf`/`acadrust` geometry models after
@@ -1760,7 +1762,8 @@ well-maintained exporter.
   assembly, or rout/panel filenames are discovered and checked as drawing
   artifacts. Initial parser-evidence diagnostics summarize PDF headers/object
   markers, stream/font/XObject/text/media-box markers, PostScript/EPS bounding
-  boxes and drawing commands, and HPGL/plotter command usage. Direct semantic
+  box and verb markers, and HPGL letter pairs. Counts can include strings
+  and comments. Direct semantic
   extraction is weak; prefer producing PDFs from structured report/overlay data
   and using PDF parsing only for rough metadata or text-note extraction.
 - Image inputs: PNG/TIFF renderings from Gerber, KiCad, or vendor viewers can be

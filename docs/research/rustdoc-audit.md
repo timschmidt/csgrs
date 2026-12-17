@@ -53329,6 +53329,71 @@ Local evidence branch `rustdoc-mesh-evidence-20261217` at
 `08dfcecff5a2e8390b75a463a95a76e228e6215a` retains `docs/evidence/2026-12-17-mesh-evidence`
 (48 files, 758,287 bytes, digest `3373328e213aeb1721d8b789aa694f0081064677af5714808d699755eb2907dd`).
 
+## HyperDRC drawing discovery and source coordinates (17 December 2026)
+
+Base `78fa94c587bf0bb5dd75931590f210ae62684880`. P6, P19, P26, P30 and P37.
+Reviewed the drawing readers formerly in `crates/hyperdrc/src/app.rs`
+and the complete extracted modules
+`crates/hyperdrc/src/app/drawing.rs`,
+`crates/hyperdrc/src/app/drawing/dxf.rs`,
+`crates/hyperdrc/src/app/drawing/svg.rs` and
+`crates/hyperdrc/src/app/coordinates.rs`.
+Traced their callers, the coordinate consumer in
+`crates/hyperdrc/src/app/mechanical.rs`, role selection in
+`crates/hyperdrc/src/io.rs`, the release checks, quick-xml namespace
+and event handling, the DXF and SVG overlay writers and their reports.
+Those surrounding reads remain partial. File evidence is independent
+of geometry decisions and the filename and size checks.
+
+The original drawing fixture passed alongside 15 new failures.
+The expanded probe reproduced two additional failures and passed
+the overlay control. A first repair passed all 19. A further four
+cases on the base covered the full vector suffix list, raster roles,
+duplicate expanded XML attributes and simultaneous DXF warnings.
+One separate case reproduced the preview reader selection error.
+All 22 failures now pass unchanged. The overlay test reads both
+outputs from one report. The marker at 1.0000001 returns at 1.000000
+on the exported DXF grid. This check establishes no source fidelity
+beyond the drawing itself.
+
+DXF pairs each occurrence of groups 10–18 with its matching component
+in 20–28 within a single entity. Complete numeric pairs contribute
+to the count. Broken groups, missing partners, bad decimals and exact
+parser exhaustion withhold bounds and retain the first line for each
+issue. Extrema use the same exact comparison and presentation as
+the mechanical readers. The extrema describe coordinate fields
+without units, instance transforms, text extents or radii. SVG checks
+the root, nesting, namespace and attribute evidence and preserves the
+outer viewport. Neither scan validates the complete file format.
+Whole files and per-record data can consume unbounded memory.
+
+Known drawing and raster suffixes now precede artwork and netlist
+keywords. A corresponding name hint is still needed for discovery.
+See `docs/MIGRATIONS.md`. The CLI classified seven sources, preserved
+neighboring decimals and exponents of -400, distinguished invalid
+input on line 8 from exhaustion on line 12, and accepted a directly
+supplied Gerber with a drawing suffix. PDF, PostScript and plot reports
+identify marker occurrences. Their counts may include strings and
+comments. Raster header decoding remains a separate review target.
+
+Each default and docs.rs private build checked 17 rendered passages
+and 714 derived methods on 260 pages. The four new modules have 78
+documented authored items and five resolved derived methods.
+HyperDRC library declaration gaps fell from 205 to 147, all in the
+application. The application test harness retains 148. Expanded test
+registrations have prose on 2,126 of 2,265, including 110 of 110 in
+the application. Presence counts remain separate from semantic review.
+
+Workspace formatting, all-feature HyperDRC library and test Clippy,
+190 debug library tests, three integration tests and five doctests
+passed. All 91 optimized cases passed, including the 68 original
+controls and the timed Gerber package smoke fixture. Full workflows
+remain waived.
+
+Local evidence branch `rustdoc-drawing-evidence-20261217` at
+`36fe8d113860c8ff2530cb8137c32f795fa1f5b6` retains `docs/evidence/2026-12-17-drawing-evidence`
+(52 files, 859,861 bytes, digest `1e2283b710d064675354620080d3553d9b7e93ddb437746a868a1ffc4ee1e375`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

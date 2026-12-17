@@ -7,7 +7,8 @@
 
 use std::path::Path;
 
-use hyperreal::{Problem, Rational};
+use super::coordinates::{Bounds, Coordinate};
+use hyperreal::Problem;
 
 use super::json_table::Value;
 use crate::report::{Diagnostic, Severity};
@@ -228,89 +229,30 @@ impl Issue {
     }
 }
 
-/// Compare rational values while retaining the source text for display.
-/// This avoids both rounding and expanding scientific notation for output.
-#[derive(Clone)]
-struct Coordinate<'a> {
-    /// Signed decimal with optional exponent, borrowed from the file.
-    text: &'a str,
-    /// Exact ordering key for this token.
-    value: Rational,
-}
+/// Empty input, an accumulated box, or the first refusal.
+type Positions<'a> = Result<Option<Bounds<'a, 3>>, Issue>;
 
-impl<'a> Coordinate<'a> {
-    /// Exclude fraction syntax and retain a distinct refusal if the power
-    /// of ten exceeds the exact parser's expansion allowance.
-    fn read(text: &'a str, line: usize) -> Result<Self, Issue> {
-        if text.contains('/') {
-            return Err(Issue::vertex(line));
-        }
-        let value = text.parse().map_err(|error| match error {
-            Problem::Exhausted => Issue {
+/// Add one complete position. Stop on the first failed coordinate and
+/// retain its line and the distinction between refusal and bad input.
+fn include<'a>(bounds: &mut Positions<'a>, [x, y, z]: [&'a str; 3], line: usize) {
+    let Ok(slot) = bounds else { return };
+    let read_point = || {
+        Ok([
+            Coordinate::read(x)?,
+            Coordinate::read(y)?,
+            Coordinate::read(z)?,
+        ])
+    };
+    match read_point() {
+        Ok(point) => Bounds::include(slot, point),
+        Err(Problem::Exhausted) => {
+            *bounds = Err(Issue {
                 code: "number-unavailable",
                 line: Some(line),
                 reason: "exact coordinate construction failed (Exhausted)",
-            },
-            _ => Issue::vertex(line),
-        })?;
-        Ok(Self { text, value })
-    }
-
-    /// Stop on the first failed axis before expanding later exponents.
-    fn point([x, y, z]: [&'a str; 3], line: usize) -> Result<[Self; 3], Issue> {
-        Ok([
-            Self::read(x, line)?,
-            Self::read(y, line)?,
-            Self::read(z, line)?,
-        ])
-    }
-
-    /// Retain the six-place display for short fixed decimals without
-    /// truncating longer spellings or changing an exponent.
-    fn display(&self) -> String {
-        if self.text.contains(['e', 'E']) {
-            return self.text.to_owned();
+            })
         }
-        let (whole, decimals) = self.text.split_once('.').unwrap_or((self.text, ""));
-        format!("{whole}.{decimals:0<6}")
-    }
-}
-
-/// Extrema of all positions read so far. A failed update invalidates the
-/// entire result, even when earlier rows supplied all three axes.
-struct Bounds<'a> {
-    /// Smallest source coordinate on each axis in x, y, z order.
-    min: [Coordinate<'a>; 3],
-    /// Largest source coordinate on each axis in x, y, z order.
-    max: [Coordinate<'a>; 3],
-}
-
-/// Empty input, an accumulated box, or the first refusal.
-type Positions<'a> = Result<Option<Bounds<'a>>, Issue>;
-
-/// Add one complete position. Keep the earliest spelling on exact ties.
-fn include<'a>(bounds: &mut Positions<'a>, xyz: [&'a str; 3], line: usize) {
-    let Ok(slot) = bounds else { return };
-    let point = match Coordinate::point(xyz, line) {
-        Ok(point) => point,
-        Err(issue) => {
-            *bounds = Err(issue);
-            return;
-        }
-    };
-    if let Some(b) = slot {
-        for (axis, coordinate) in point.into_iter().enumerate() {
-            if coordinate.value < b.min[axis].value {
-                b.min[axis] = coordinate;
-            } else if coordinate.value > b.max[axis].value {
-                b.max[axis] = coordinate;
-            }
-        }
-    } else {
-        *slot = Some(Bounds {
-            min: point.clone(),
-            max: point,
-        });
+        Err(_) => *bounds = Err(Issue::vertex(line)),
     }
 }
 
@@ -323,11 +265,7 @@ fn mesh_summary(
     bounds: Positions<'_>,
 ) -> Vec<Diagnostic> {
     let display = match &bounds {
-        Ok(Some(b)) => format!(
-            "{}..{}",
-            b.min.each_ref().map(Coordinate::display).join(","),
-            b.max.each_ref().map(Coordinate::display).join(",")
-        ),
+        Ok(Some(b)) => b.display(),
         _ => "<missing>".to_owned(),
     };
     let mut reports = vec![warning(

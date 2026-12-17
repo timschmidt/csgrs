@@ -46,6 +46,9 @@ The source tree follows a few explicit boundaries:
   keeps number tokens intact until the field-specific checks parse them.
 - [`app/mechanical.rs`](app/mechanical.rs) reports mechanical file evidence.
   It shares the JSON reader's duplicate-key and nesting checks for glTF.
+- [`app/drawing.rs`](app/drawing.rs) selects a file reader for each drawing.
+  [`app/coordinates.rs`](app/coordinates.rs) compares source decimal tokens
+  for both drawing and mechanical reports.
 
 ## User-Facing Configuration
 
@@ -129,11 +132,19 @@ The source tree follows a few explicit boundaries:
   tab must supply rows in each workbook for that role. Selected sheets
   merge by normalized name and column occurrence. See the
   [numeric input boundaries](checks/README.md#tables-and-reference-matching).
-- Drawing sidecars also feed parser diagnostics: SVG files are summarized by
-  element type, DXF files are summarized by section/entity content, and binary
-  DWG/ACIS/SAT files are retained with an explicit not-yet-imported diagnostic.
-  PDF, PostScript/EPS, HPGL/plot, and raster drawings get lightweight header or
-  command evidence for review-package provenance.
+- [SVG](app/drawing/svg.rs) counts elements in the SVG namespace, also
+  accepting unqualified names in namespace-free drawings. Only the root
+  supplies the viewport. Counts include definitions. No styles, links or
+  transforms are evaluated.
+- [DXF](app/drawing/dxf.rs) pairs groups 10 through 18 with 20 through 28
+  by suffix and occurrence within one entity. The bounds cover the paired
+  decimal fields. They exclude radii, block expansion and transforms.
+  Broken groups, unmatched components and numeric failures suppress bounds.
+- Binary CAD files get a presence warning. PDF, PostScript/EPS and HPGL
+  counts are substring matches and can include comments or label text.
+  Raster dimensions come from headers. Automatic discovery excludes known
+  drawing and raster suffixes from Gerber and IPC-D-356 keyword matching.
+  A drawing role or review hint is still required for sidecar discovery.
 - Test and inspection handoff diagnostics include SVF/JTAG boundary-scan command
   summaries plus delimited tester-report table evidence for probe, net, refdes,
   coordinate, and result columns.

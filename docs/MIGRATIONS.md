@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC drawing evidence (2026-12-17)
+
+Regenerate package reports and check the input roles. During discovery,
+`is_gerber_path` and the IPC-D-356 heuristic exclude PDF, DXF, DXB,
+SVG, DWG, SAT, SAB, ACIS, PS, EPS, PLT, HPGL, HPG, PNG, JPG, JPEG, TIF,
+TIFF, BMP and WebP suffixes. Rename mislabeled artwork or supply it
+directly. For drawings without a recognized role in the name, specify
+`--fab-drawing`, `--assembly-drawing` or `--rout-drawing`.
+
+DXF counts include complete numeric pairs within individual entities.
+Decimal extrema can retain exponents and more than six decimal places.
+Missing bounds can accompany `drawing::dxf-invalid-group`,
+`drawing::dxf-unpaired-coordinate`, `drawing::dxf-invalid-coordinate`
+or `drawing::dxf-number-unavailable`. Each code identifies its first
+affected line. The bounds describe source fields only.
+
+SVG dimensions come from the root. Foreign elements no longer contribute
+to the inventory. Check `drawing::svg-invalid` for structural, namespace
+or attribute errors. No public signature changed.
+
 ## HyperDRC mechanical package evidence (2026-12-17)
 
 Regenerate package reports. During automatic discovery, `is_gerber_path`

@@ -438,8 +438,39 @@ pub(crate) fn is_mechanical_3d_handoff_extension(extension: &str) -> bool {
     )
 }
 
-/// Exclude recognized mechanical suffixes even on files named for a layer.
-/// Check the remaining UTF-8 filenames for a known Gerber extension, a `gerber_`
+/// Recognize lowercase raster suffixes for preview and drawing readers.
+/// Automatic discovery also needs a role or review hint in the filename.
+pub(crate) fn is_review_image_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp"
+    )
+}
+
+/// Lowercase vector and CAD suffixes used by all three drawing roles.
+/// The filename still determines the role. A suffix alone does not
+/// cause the file to appear in the package inventory.
+fn is_drawing_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "pdf"
+            | "dxf"
+            | "dxb"
+            | "svg"
+            | "dwg"
+            | "sat"
+            | "sab"
+            | "acis"
+            | "ps"
+            | "eps"
+            | "plt"
+            | "hpgl"
+            | "hpg"
+    )
+}
+
+/// Exclude mechanical, drawing and raster suffixes even on files named
+/// for a layer. Check other names for a known Gerber extension, a `gerber_`
 /// prefix or a `copper`, `silkscreen`, `soldermask`, `solderpaste` or
 /// `outline` substring. Matching ignores ASCII case. Include
 /// both `gtp`/`gbp` and `gpt`/`gpb` paste conventions. Return false
@@ -453,10 +484,11 @@ pub fn is_gerber_path(path: &Path) -> bool {
         .extension()
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase);
-    if extension
-        .as_deref()
-        .is_some_and(is_mechanical_3d_handoff_extension)
-    {
+    if extension.as_deref().is_some_and(|ext| {
+        is_mechanical_3d_handoff_extension(ext)
+            || is_drawing_extension(ext)
+            || is_review_image_extension(ext)
+    }) {
         return false;
     }
     matches!(
@@ -488,8 +520,8 @@ pub fn is_gerber_path(path: &Path) -> bool {
 }
 
 /// Exclude Gerber candidates, then take the first matching extension
-/// or filename rule. Mechanical suffixes precede IPC-D-356 hints. An
-/// unreadable UTF-8 filename contributes no keywords, though its extension
+/// or filename rule. Mechanical, drawing and image suffixes precede
+/// IPC-D-356 hints. A non-UTF-8 filename contributes no keywords, though its extension
 /// may still match independently. Return `None` for unrecognized names.
 fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
     if is_gerber_path(path) {
@@ -509,6 +541,29 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
 
     if is_mechanical_3d_handoff_extension(&extension) {
         return Some(IoRole::ManufacturingHandoff);
+    }
+    if is_drawing_extension(&extension) {
+        return drawing_role(&name, true);
+    }
+    if is_review_image_extension(&extension) {
+        if has_any(
+            &name,
+            &[
+                "render",
+                "preview",
+                "screenshot",
+                "viewer",
+                "visual",
+                "raster",
+                "image",
+            ],
+        ) {
+            return Some(IoRole::ManufacturingHandoff);
+        }
+        return match extension.as_str() {
+            "png" | "jpg" | "jpeg" => drawing_role(&name, false),
+            _ => None,
+        };
     }
     if matches!(extension.as_str(), "drl" | "xln" | "exc" | "drill")
         || has_any(&name, &["excellon", "pth", "npth"])
@@ -562,24 +617,6 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
     if extension == "json" && has_any(&name, &["statistics", "stats", "kicad-stats"]) {
         return Some(IoRole::ManufacturingHandoff);
     }
-    if matches!(
-        extension.as_str(),
-        "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp"
-    ) && has_any(
-        &name,
-        &[
-            "render",
-            "rendering",
-            "preview",
-            "screenshot",
-            "viewer",
-            "visual",
-            "raster",
-            "image",
-        ],
-    ) {
-        return Some(IoRole::ManufacturingHandoff);
-    }
     if has_any(&name, &["bom", "bill-of-materials", "bill_of_materials"])
         && matches!(
             extension.as_str(),
@@ -618,76 +655,26 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
     {
         return Some(IoRole::NetlistFile);
     }
+    None
+}
+
+/// Classify a lowercase drawing filename by the first matching role.
+/// Raster discovery supports routing and assembly only.
+fn drawing_role(name: &str, allow_fabrication: bool) -> Option<IoRole> {
     if has_any(
-        &name,
+        name,
         &[
             "rout", "route", "routing", "vscore", "v-score", "panel", "tool",
         ],
-    ) && matches!(
-        extension.as_str(),
-        "pdf"
-            | "dxf"
-            | "dxb"
-            | "svg"
-            | "dwg"
-            | "sat"
-            | "sab"
-            | "acis"
-            | "png"
-            | "jpg"
-            | "jpeg"
-            | "ps"
-            | "eps"
-            | "plt"
-            | "hpgl"
-            | "hpg"
     ) {
-        return Some(IoRole::RoutDrawingFile);
+        Some(IoRole::RoutDrawingFile)
+    } else if allow_fabrication && has_any(name, &["fab", "fabrication", "fabricator"]) {
+        Some(IoRole::FabDrawing)
+    } else if has_any(name, &["assy", "assembly", "placement"]) {
+        Some(IoRole::AssemblyDrawing)
+    } else {
+        None
     }
-    if has_any(&name, &["fab", "fabrication", "fabricator"])
-        && matches!(
-            extension.as_str(),
-            "pdf"
-                | "dxf"
-                | "dxb"
-                | "svg"
-                | "dwg"
-                | "sat"
-                | "sab"
-                | "acis"
-                | "ps"
-                | "eps"
-                | "plt"
-                | "hpgl"
-                | "hpg"
-        )
-    {
-        return Some(IoRole::FabDrawing);
-    }
-    if has_any(&name, &["assy", "assembly", "placement"])
-        && matches!(
-            extension.as_str(),
-            "pdf"
-                | "dxf"
-                | "dxb"
-                | "svg"
-                | "dwg"
-                | "sat"
-                | "sab"
-                | "acis"
-                | "png"
-                | "jpg"
-                | "jpeg"
-                | "ps"
-                | "eps"
-                | "plt"
-                | "hpgl"
-                | "hpg"
-        )
-    {
-        return Some(IoRole::AssemblyDrawing);
-    }
-    None
 }
 
 impl PackageSidecars {

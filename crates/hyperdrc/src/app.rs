@@ -3,11 +3,14 @@
 //! Use [`run`] when embedding the application and [`run_cli`] when the
 //! process should adopt CLI signal handling and exit behavior.
 
+mod coordinates;
 mod coverage;
+mod drawing;
 mod ipc;
 mod json_table;
 mod mechanical;
 
+use drawing::drawing_sidecar_parser_diagnostics;
 use json_table::load_json_table_text;
 use mechanical::mechanical_3d_handoff_diagnostics;
 
@@ -4565,8 +4568,8 @@ fn converter_output_diagnostics(output: &conversion::ConversionOutput) -> Vec<Di
     }
 }
 
-/// Choose one warning reader for each discovered sidecar. Mechanical
-/// extensions take priority over name fragments used for other formats.
+/// Choose one warning reader for each discovered sidecar. Mechanical and
+/// review image extensions take priority over name fragments.
 /// A file with no matching reader retains an explicit unknown warning.
 fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
@@ -4586,6 +4589,10 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
             .to_ascii_lowercase();
         if io::is_mechanical_3d_handoff_extension(&extension) {
             diagnostics.extend(mechanical_3d_handoff_diagnostics(
+                &file.path, &source, &extension,
+            ));
+        } else if io::is_review_image_extension(&extension) {
+            diagnostics.extend(review_image_handoff_diagnostics(
                 &file.path, &source, &extension,
             ));
         } else if matches!(extension.as_str(), "xml" | "ipc2581" | "cvg")
@@ -4609,10 +4616,6 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
                 || name.contains("kicad-stats"))
         {
             diagnostics.extend(kicad_statistics_handoff_diagnostics(&file.path, &source));
-        } else if is_review_image_handoff_extension(&extension) {
-            diagnostics.extend(review_image_handoff_diagnostics(
-                &file.path, &source, &extension,
-            ));
         } else if name.contains("odb") {
             diagnostics.extend(odb_handoff_diagnostics(&file.path, &source, &extension));
         } else {
@@ -5008,13 +5011,8 @@ fn odb_content_summary(payloads: &[(String, String)]) -> OdbContentSummary {
     summary
 }
 
-fn is_review_image_handoff_extension(extension: &str) -> bool {
-    matches!(
-        extension,
-        "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp"
-    )
-}
-
+/// Record file size for readable previews and report dimensions from
+/// the header when possible. No pixel data is imported as geometry.
 fn review_image_handoff_diagnostics(
     path: &std::path::Path,
     source: &str,
@@ -5067,6 +5065,7 @@ fn review_image_handoff_diagnostics(
     diagnostics
 }
 
+/// Label a preview by its supplied suffix, independently of its byte signature.
 fn review_image_label(extension: &str) -> &'static str {
     match extension {
         "png" => "PNG",
@@ -6254,574 +6253,6 @@ fn text_package_parser_diagnostics(package_inputs: &PackageInputs) -> Vec<Diagno
         checks::TextArtifactParserKind::Netlist,
     ));
     diagnostics
-}
-
-fn drawing_sidecar_parser_diagnostics(package_inputs: &PackageInputs) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
-    diagnostics.extend(drawing_artifact_kind_diagnostics(
-        &package_inputs.fab_drawing_files,
-        "fabrication drawing",
-    ));
-    diagnostics.extend(drawing_artifact_kind_diagnostics(
-        &package_inputs.assembly_drawing_files,
-        "assembly drawing",
-    ));
-    diagnostics.extend(drawing_artifact_kind_diagnostics(
-        &package_inputs.rout_drawing_files,
-        "rout/panel drawing",
-    ));
-    diagnostics
-}
-
-fn drawing_artifact_kind_diagnostics(
-    files: &[io::DiscoveredFile],
-    role_label: &str,
-) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
-    for file in files {
-        let source = file.path.display().to_string();
-        let extension = file
-            .path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        match extension.as_str() {
-            "svg" => diagnostics.extend(svg_drawing_diagnostics(&file.path, role_label, &source)),
-            "dxf" => diagnostics.extend(dxf_drawing_diagnostics(&file.path, role_label, &source)),
-            "pdf" => diagnostics.extend(pdf_drawing_diagnostics(&file.path, role_label, &source)),
-            "ps" | "eps" => {
-                diagnostics.extend(postscript_drawing_diagnostics(&file.path, role_label, &source))
-            }
-            "plt" | "hpgl" | "hpg" => {
-                diagnostics.extend(hpgl_drawing_diagnostics(&file.path, role_label, &source))
-            }
-            "png" | "jpg" | "jpeg" | "tif" | "tiff" | "bmp" | "webp" => {
-                diagnostics.extend(raster_drawing_diagnostics(
-                    &file.path,
-                    role_label,
-                    &source,
-                    &extension,
-                ))
-            }
-            "dwg" | "dxb" | "sat" | "sab" | "acis" => diagnostics.push(Diagnostic {
-                source,
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::binary-cad-present".to_string(),
-                message: format!(
-                    "{role_label} CAD sidecar uses {extension:?}; HyperDRC retains it in the input manifest but does not import binary/mechanical CAD geometry into checks yet"
-                ),
-            }),
-            _ => {}
-        }
-    }
-    diagnostics
-}
-
-fn pdf_drawing_diagnostics(
-    path: &std::path::Path,
-    role_label: &str,
-    source: &str,
-) -> Vec<Diagnostic> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            let text = String::from_utf8_lossy(&bytes);
-            let page_marker_count = text.matches("/Page").count();
-            let annotation_count = text.matches("/Annots").count();
-            let image_count = text.matches("/Image").count();
-            let stream_count = text.matches("stream").count();
-            let font_count = text.matches("/Font").count();
-            let xobject_count = text.matches("/XObject").count();
-            let text_object_count = text.matches("BT").count();
-            let text_show_count = text.matches(" Tj").count() + text.matches(" TJ").count();
-            let media_box_count = text.matches("/MediaBox").count();
-            let mut diagnostics = vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::pdf-summary".to_string(),
-                message: format!(
-                    "{role_label} PDF parser evidence: bytes={} page-markers={} annotations={} images={} streams={} fonts={} xobjects={} text-objects={} text-shows={} media-boxes={}",
-                    bytes.len(),
-                    page_marker_count,
-                    annotation_count,
-                    image_count,
-                    stream_count,
-                    font_count,
-                    xobject_count,
-                    text_object_count,
-                    text_show_count,
-                    media_box_count
-                ),
-            }];
-            if !bytes.starts_with(b"%PDF-") {
-                diagnostics.push(Diagnostic {
-                    source: source.to_string(),
-                    line: None,
-                    severity: Severity::Warning,
-                    code: "drawing::pdf-invalid-header".to_string(),
-                    message: format!("{role_label} PDF does not start with a %PDF header"),
-                });
-            }
-            diagnostics
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "drawing::pdf-unreadable".to_string(),
-            message: format!("{role_label} PDF sidecar could not be read: {error}"),
-        }],
-    }
-}
-
-fn postscript_drawing_diagnostics(
-    path: &std::path::Path,
-    role_label: &str,
-    source: &str,
-) -> Vec<Diagnostic> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let lower = text.to_ascii_lowercase();
-            let line_count = lower.lines().count();
-            let bounding_box_count = lower.matches("%%boundingbox:").count();
-            let moveto_count = lower.matches(" moveto").count() + lower.matches("\nmoveto").count();
-            let lineto_count = lower.matches(" lineto").count() + lower.matches("\nlineto").count();
-            let stroke_count = lower.matches(" stroke").count() + lower.matches("\nstroke").count();
-            let showpage_count = lower.matches("showpage").count();
-            vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::postscript-summary".to_string(),
-                message: format!(
-                    "{role_label} PostScript/EPS parser evidence: lines={line_count} bounding-boxes={bounding_box_count} moveto={moveto_count} lineto={lineto_count} strokes={stroke_count} showpage={showpage_count}"
-                ),
-            }]
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "drawing::postscript-unreadable".to_string(),
-            message: format!("{role_label} PostScript/EPS sidecar could not be read: {error}"),
-        }],
-    }
-}
-
-fn hpgl_drawing_diagnostics(
-    path: &std::path::Path,
-    role_label: &str,
-    source: &str,
-) -> Vec<Diagnostic> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let upper = text.to_ascii_uppercase();
-            let pen_up_count = upper.matches("PU").count();
-            let pen_down_count = upper.matches("PD").count();
-            let absolute_count = upper.matches("PA").count();
-            let relative_count = upper.matches("PR").count();
-            let pen_select_count = upper.matches("SP").count();
-            let circle_count = upper.matches("CI").count();
-            let label_count = upper.matches("LB").count();
-            vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::hpgl-summary".to_string(),
-                message: format!(
-                    "{role_label} HPGL/plot parser evidence: pen-up={pen_up_count} pen-down={pen_down_count} absolute={absolute_count} relative={relative_count} pen-select={pen_select_count} circles={circle_count} labels={label_count}"
-                ),
-            }]
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "drawing::hpgl-unreadable".to_string(),
-            message: format!("{role_label} HPGL/plot sidecar could not be read: {error}"),
-        }],
-    }
-}
-
-fn raster_drawing_diagnostics(
-    path: &std::path::Path,
-    role_label: &str,
-    source: &str,
-    extension: &str,
-) -> Vec<Diagnostic> {
-    match std::fs::read(path) {
-        Ok(bytes) => match image_header_dimensions(&bytes) {
-            Some((width, height)) => vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::raster-summary".to_string(),
-                message: format!(
-                    "{role_label} {} parser evidence: {}; raster drawings are retained for visual review and not imported as dimensional geometry",
-                    review_image_label(extension),
-                    image_dimension_evidence(width, height)
-                ),
-            }],
-            None => vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::raster-unknown-dimensions".to_string(),
-                message: format!("{role_label} raster drawing dimensions could not be read"),
-            }],
-        },
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "drawing::raster-unreadable".to_string(),
-            message: format!("{role_label} raster drawing sidecar could not be read: {error}"),
-        }],
-    }
-}
-
-fn svg_drawing_diagnostics(
-    path: &std::path::Path,
-    role_label: &str,
-    source: &str,
-) -> Vec<Diagnostic> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => match svg_drawing_summary(&text) {
-            Ok(summary) => {
-                let root_name = summary.root_name.as_deref().unwrap_or("<missing>");
-                let geometry_count = summary.geometry_count();
-                let mut diagnostics = vec![Diagnostic {
-                    source: source.to_string(),
-                    line: None,
-                    severity: Severity::Warning,
-                    code: "drawing::svg-summary".to_string(),
-                    message: format!(
-                        "{role_label} SVG parsed as root={root_name:?} geometry={geometry_count} paths={} rects={} circles={} ellipses={} lines={} polylines={} polygons={} text={} images={} uses={} groups={} width={} height={} viewBox={} ids={} classes={} style-attrs={} transforms={} hrefs={}",
-                        summary.path_count,
-                        summary.rect_count,
-                        summary.circle_count,
-                        summary.ellipse_count,
-                        summary.line_count,
-                        summary.polyline_count,
-                        summary.polygon_count,
-                        summary.text_count,
-                        summary.image_count,
-                        summary.use_count,
-                        summary.group_count,
-                        summary.width.as_deref().unwrap_or("<missing>"),
-                        summary.height.as_deref().unwrap_or("<missing>"),
-                        summary.view_box.as_deref().unwrap_or("<missing>"),
-                        summary.id_count,
-                        summary.class_count,
-                        summary.style_attr_count,
-                        summary.transform_count,
-                        summary.href_count
-                    ),
-                }];
-                if geometry_count == 0 {
-                    diagnostics.push(Diagnostic {
-                        source: source.to_string(),
-                        line: None,
-                        severity: Severity::Warning,
-                        code: "drawing::svg-no-geometry".to_string(),
-                        message: format!(
-                            "{role_label} SVG contains no common drawable geometry elements"
-                        ),
-                    });
-                }
-                diagnostics
-            }
-            Err(error) => vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::svg-invalid".to_string(),
-                message: format!("{role_label} SVG could not be parsed: {error}"),
-            }],
-        },
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "drawing::svg-unreadable".to_string(),
-            message: format!("{role_label} SVG sidecar could not be read: {error}"),
-        }],
-    }
-}
-
-#[derive(Default)]
-struct SvgDrawingSummary {
-    root_name: Option<String>,
-    path_count: usize,
-    rect_count: usize,
-    circle_count: usize,
-    ellipse_count: usize,
-    line_count: usize,
-    polyline_count: usize,
-    polygon_count: usize,
-    text_count: usize,
-    image_count: usize,
-    use_count: usize,
-    group_count: usize,
-    width: Option<String>,
-    height: Option<String>,
-    view_box: Option<String>,
-    id_count: usize,
-    class_count: usize,
-    style_attr_count: usize,
-    transform_count: usize,
-    href_count: usize,
-}
-
-impl SvgDrawingSummary {
-    fn geometry_count(&self) -> usize {
-        self.path_count
-            + self.rect_count
-            + self.circle_count
-            + self.ellipse_count
-            + self.line_count
-            + self.polyline_count
-            + self.polygon_count
-    }
-}
-
-fn svg_drawing_summary(text: &str) -> Result<SvgDrawingSummary, quick_xml::Error> {
-    use quick_xml::events::Event;
-    use quick_xml::reader::Reader as XmlReader;
-
-    let mut summary = SvgDrawingSummary::default();
-    let mut reader = XmlReader::from_str(text);
-    reader.config_mut().trim_text(true);
-    loop {
-        match reader.read_event()? {
-            Event::Start(element) | Event::Empty(element) => {
-                let name = element.local_name().as_ref().to_owned();
-                if summary.root_name.is_none() {
-                    summary.root_name = Some(name.clone());
-                }
-                for attribute in element.attributes().flatten() {
-                    let key = attribute.key.as_ref().to_owned();
-                    let value = attribute.value.as_ref().to_owned();
-                    if name == "svg" {
-                        match key.as_str() {
-                            "width" => summary.width = Some(value.clone()),
-                            "height" => summary.height = Some(value.clone()),
-                            "viewBox" => summary.view_box = Some(value.clone()),
-                            _ => {}
-                        }
-                    }
-                    match key.as_str() {
-                        "id" => summary.id_count += 1,
-                        "class" => summary.class_count += 1,
-                        "style" => summary.style_attr_count += 1,
-                        "transform" => summary.transform_count += 1,
-                        _ if key == "href" || key.ends_with(":href") => summary.href_count += 1,
-                        _ => {}
-                    }
-                }
-                match name.as_str() {
-                    "path" => summary.path_count += 1,
-                    "rect" => summary.rect_count += 1,
-                    "circle" => summary.circle_count += 1,
-                    "ellipse" => summary.ellipse_count += 1,
-                    "line" => summary.line_count += 1,
-                    "polyline" => summary.polyline_count += 1,
-                    "polygon" => summary.polygon_count += 1,
-                    "text" => summary.text_count += 1,
-                    "image" => summary.image_count += 1,
-                    "use" => summary.use_count += 1,
-                    "g" => summary.group_count += 1,
-                    _ => {}
-                }
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-    }
-    Ok(summary)
-}
-
-fn dxf_drawing_diagnostics(
-    path: &std::path::Path,
-    role_label: &str,
-    source: &str,
-) -> Vec<Diagnostic> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => {
-            let summary = dxf_drawing_summary(&text);
-            let entity_count = summary.entity_count();
-            let mut diagnostics = vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "drawing::dxf-summary".to_string(),
-                message: format!(
-                    "{role_label} DXF parsed as sections={} entities-section={} entities={} lines={} lwpolylines={} polylines={} circles={} arcs={} text={} mtext={} dimensions={} inserts={} layers={} colors={} coordinate-pairs={} bounds={}",
-                    summary.section_count,
-                    summary.entities_section_count,
-                    entity_count,
-                    summary.line_count,
-                    summary.lwpolyline_count,
-                    summary.polyline_count,
-                    summary.circle_count,
-                    summary.arc_count,
-                    summary.text_count,
-                    summary.mtext_count,
-                    summary.dimension_count,
-                    summary.insert_count,
-                    summary.layer_names.len(),
-                    summary.color_count,
-                    summary.coordinate_pair_count,
-                    summary
-                        .bounds_string()
-                        .unwrap_or_else(|| "<missing>".to_string())
-                ),
-            }];
-            if summary.entities_section_count == 0 || entity_count == 0 {
-                diagnostics.push(Diagnostic {
-                    source: source.to_string(),
-                    line: None,
-                    severity: Severity::Warning,
-                    code: "drawing::dxf-no-entities".to_string(),
-                    message: format!("{role_label} DXF contains no common drawing entities"),
-                });
-            }
-            diagnostics
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "drawing::dxf-unreadable".to_string(),
-            message: format!("{role_label} DXF sidecar could not be read: {error}"),
-        }],
-    }
-}
-
-#[derive(Default)]
-struct DxfDrawingSummary {
-    section_count: usize,
-    entities_section_count: usize,
-    line_count: usize,
-    lwpolyline_count: usize,
-    polyline_count: usize,
-    circle_count: usize,
-    arc_count: usize,
-    text_count: usize,
-    mtext_count: usize,
-    dimension_count: usize,
-    insert_count: usize,
-    layer_names: std::collections::BTreeSet<String>,
-    color_count: usize,
-    coordinate_pair_count: usize,
-    bounds: Option<DrawingBounds>,
-}
-
-struct DrawingBounds {
-    min: [f64; 2],
-    max: [f64; 2],
-}
-
-impl DrawingBounds {
-    fn new(point: [f64; 2]) -> Self {
-        Self {
-            min: point,
-            max: point,
-        }
-    }
-
-    fn include(&mut self, point: [f64; 2]) {
-        for (axis, coordinate) in point.into_iter().enumerate() {
-            self.min[axis] = self.min[axis].min(coordinate);
-            self.max[axis] = self.max[axis].max(coordinate);
-        }
-    }
-}
-
-impl DxfDrawingSummary {
-    fn entity_count(&self) -> usize {
-        self.line_count
-            + self.lwpolyline_count
-            + self.polyline_count
-            + self.circle_count
-            + self.arc_count
-            + self.text_count
-            + self.mtext_count
-            + self.dimension_count
-            + self.insert_count
-    }
-
-    fn bounds_string(&self) -> Option<String> {
-        let bounds = self.bounds.as_ref()?;
-        Some(format!(
-            "{:.6},{:.6}..{:.6},{:.6}",
-            bounds.min[0], bounds.min[1], bounds.max[0], bounds.max[1]
-        ))
-    }
-}
-
-fn dxf_drawing_summary(text: &str) -> DxfDrawingSummary {
-    let mut summary = DxfDrawingSummary::default();
-    let mut in_entity_section = false;
-    let mut pending_section = false;
-    let mut pending_x = None;
-    let lines: Vec<&str> = text.lines().collect();
-    let mut index = 0;
-    while index + 1 < lines.len() {
-        let code = lines[index].trim();
-        let value = lines[index + 1].trim();
-        let upper = value.to_ascii_uppercase();
-        match code {
-            "0" if upper == "SECTION" => {
-                summary.section_count += 1;
-                pending_section = true;
-            }
-            "2" if pending_section && upper == "ENTITIES" => {
-                summary.entities_section_count += 1;
-                in_entity_section = true;
-                pending_section = false;
-            }
-            "0" if upper == "ENDSEC" => {
-                in_entity_section = false;
-                pending_section = false;
-            }
-            "0" if in_entity_section => match upper.as_str() {
-                "LINE" => summary.line_count += 1,
-                "LWPOLYLINE" => summary.lwpolyline_count += 1,
-                "POLYLINE" => summary.polyline_count += 1,
-                "CIRCLE" => summary.circle_count += 1,
-                "ARC" => summary.arc_count += 1,
-                "TEXT" => summary.text_count += 1,
-                "MTEXT" => summary.mtext_count += 1,
-                "DIMENSION" => summary.dimension_count += 1,
-                "INSERT" => summary.insert_count += 1,
-                _ => {}
-            },
-            "8" if in_entity_section && !value.is_empty() => {
-                summary.layer_names.insert(value.to_string());
-            }
-            "62" if in_entity_section => summary.color_count += 1,
-            "10" | "11" | "12" | "13" | "14" | "15" | "16" | "17" | "18" if in_entity_section => {
-                pending_x = value.parse::<f64>().ok();
-            }
-            "20" | "21" | "22" | "23" | "24" | "25" | "26" | "27" | "28" if in_entity_section => {
-                if let (Some(x), Ok(y)) = (pending_x.take(), value.parse::<f64>()) {
-                    summary.coordinate_pair_count += 1;
-                    let point = [x, y];
-                    if let Some(bounds) = summary.bounds.as_mut() {
-                        bounds.include(point);
-                    } else {
-                        summary.bounds = Some(DrawingBounds::new(point));
-                    }
-                }
-            }
-            _ => {}
-        }
-        index += 2;
-    }
-    summary
 }
 
 /// Inspect the selected table projection and available workbook metadata per file.
@@ -10363,6 +9794,470 @@ pub(crate) mod tests {
         }));
         let _ = std::fs::remove_file(bom_path);
         let _ = std::fs::remove_file(centroid_path);
+    }
+
+    /// Exercise the drawing role, file reader and diagnostic attribution together.
+    fn drawing_reports(extension: &str, body: &str) -> Vec<crate::report::Diagnostic> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(format!("panel.{extension}"));
+        std::fs::write(&path, body).unwrap();
+        let files = explicit_package_inputs(
+            std::slice::from_ref(&path),
+            IoAdapter::DirectFile,
+            IoRole::RoutDrawingFile,
+        );
+        let inputs = PackageInputs {
+            rout_drawing_files: files,
+            ..PackageInputs::default()
+        };
+        let reports = super::drawing_sidecar_parser_diagnostics(&inputs);
+        assert!(!reports.is_empty());
+        assert!(
+            reports
+                .iter()
+                .all(|d| d.source == path.display().to_string()
+                    && d.message.starts_with("rout/panel drawing"))
+        );
+        reports
+    }
+
+    /// Isolate one DXF ENTITIES section with an explicit end and file terminator.
+    fn entity_reports(body: &str) -> Vec<crate::report::Diagnostic> {
+        drawing_reports(
+            "DXF",
+            &format!("0\nSECTION\n2\nENTITIES\n{body}0\nENDSEC\n0\nEOF\n"),
+        )
+    }
+
+    /// A position may not straddle either an entity or a section boundary.
+    #[test]
+    fn drawing_evidence_dxf_flushes_unmatched_coordinates() {
+        for separator in [
+            "0\nCIRCLE\n",
+            "0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLINE\n",
+        ] {
+            let rows = entity_reports(&format!("0\nLINE\n10\n4\n{separator}20\n7\n"));
+            assert!(
+                rows[0]
+                    .message
+                    .contains("coordinate-pairs=0 bounds=<missing>"),
+                "{rows:?}"
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r.code == "drawing::dxf-unpaired-coordinate" && r.line == Some(8))
+            );
+        }
+    }
+
+    /// Coordinate families are independent even in the same LINE record.
+    #[test]
+    fn drawing_evidence_dxf_matches_group_suffixes() {
+        let rows = entity_reports("0\nLINE\n10\n4\n21\n7\n");
+        assert!(
+            rows[0]
+                .message
+                .contains("coordinate-pairs=0 bounds=<missing>"),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.code == "drawing::dxf-unpaired-coordinate")
+        );
+    }
+
+    /// Interleaving the start and end point or writing y first must not lose a pair.
+    #[test]
+    fn drawing_evidence_dxf_interleaved_axes() {
+        for groups in [
+            "10\n-7\n11\n3\n20\n4\n21\n9\n",
+            "21\n9\n20\n4\n11\n3\n10\n-7\n",
+        ] {
+            let rows = entity_reports(&format!("0\nLINE\n{groups}"));
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            assert!(
+                rows[0]
+                    .message
+                    .contains("coordinate-pairs=2 bounds=-7.000000,4.000000..3.000000,9.000000"),
+                "{rows:?}"
+            );
+        }
+    }
+
+    /// Repeated polyline components are matched by occurrence within the record.
+    #[test]
+    fn drawing_evidence_dxf_repeated_groups() {
+        let rows = entity_reports("0\nLWPOLYLINE\n90\n2\n10\n2\n10\n11\n20\n6\n20\n1\n");
+        assert!(
+            rows[0]
+                .message
+                .contains("coordinate-pairs=2 bounds=2.000000,1.000000..11.000000,6.000000")
+        );
+        assert_eq!(rows.len(), 1);
+    }
+
+    /// Missing partners suppress bounds even if a different pair was complete.
+    #[test]
+    fn drawing_evidence_dxf_orphan_invalidates_bounds() {
+        for orphan in ["10\n1\n", "20\n4\n"] {
+            let rows = entity_reports(&format!("0\nLWPOLYLINE\n10\n2\n20\n6\n{orphan}"));
+            assert!(
+                rows[0]
+                    .message
+                    .contains("coordinate-pairs=1 bounds=<missing>"),
+                "{rows:?}"
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r.code == "drawing::dxf-unpaired-coordinate" && r.line == Some(12))
+            );
+        }
+    }
+
+    /// Do not erase adjacent decimals or underflow exponents during display.
+    #[test]
+    fn drawing_evidence_dxf_exact_extrema() {
+        let rows =
+            entity_reports("0\nLINE\n10\n1.00000000000000001\n20\n-1e-400\n11\n1\n21\n2e-400\n");
+        assert!(
+            rows[0]
+                .message
+                .contains("bounds=1.000000,-1e-400..1.00000000000000001,2e-400"),
+            "{rows:?}"
+        );
+    }
+
+    /// Count intact pairs while refusing a box computed from a valid subset.
+    #[test]
+    fn drawing_evidence_dxf_rejects_invalid_values() {
+        for bad in ["nan", "inf", "-inf", "9/10", "junk", ""] {
+            let rows = entity_reports(&format!("0\nLINE\n10\n0\n20\n{bad}\n11\n2\n21\n5\n"));
+            assert!(
+                rows[0]
+                    .message
+                    .contains("coordinate-pairs=1 bounds=<missing>"),
+                "{rows:?}"
+            );
+            assert!(
+                rows.iter()
+                    .any(|r| r.code == "drawing::dxf-invalid-coordinate" && r.line == Some(10))
+            );
+        }
+    }
+
+    /// Exact parsing can run out of expansion budget on a valid literal.
+    #[test]
+    fn drawing_evidence_dxf_preserves_exhaustion() {
+        let rows = entity_reports("0\nCIRCLE\n10\n1e-1000000000\n20\n5\n40\n1\n");
+        assert!(
+            rows.iter()
+                .any(|r| r.code == "drawing::dxf-number-unavailable"
+                    && r.line == Some(8)
+                    && r.message.contains("Exhausted")),
+            "{rows:?}"
+        );
+        assert!(
+            rows[0]
+                .message
+                .contains("coordinate-pairs=0 bounds=<missing>")
+        );
+    }
+
+    /// A block name equal to ENTITIES cannot turn BLOCKS into a drawing section.
+    #[test]
+    fn drawing_evidence_dxf_consumes_section_name_once() {
+        let rows = drawing_reports(
+            "dxf",
+            "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nENTITIES\n0\nLINE\n10\n0\n20\n2\n0\nENDSEC\n0\nEOF\n",
+        );
+        assert!(
+            rows[0].message.contains("entities-section=0 entities=0"),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|r| r.code == "drawing::dxf-no-entities"));
+    }
+
+    /// A dangling group code must not produce a partial success.
+    #[test]
+    fn drawing_evidence_dxf_truncated_group() {
+        let rows = drawing_reports(
+            "dxf",
+            "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n3\n20\n5\n11\n",
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.code == "drawing::dxf-invalid-group" && r.line == Some(11)),
+            "{rows:?}"
+        );
+        assert!(rows[0].message.contains("bounds=<missing>"));
+    }
+
+    /// An inner viewport contributes elements without replacing the document viewport.
+    #[test]
+    fn drawing_evidence_svg_preserves_root_viewport() {
+        let rows = drawing_reports(
+            "svg",
+            r#"<svg width="12&#48;mm" height="4mm" viewBox="0 0 120 4"><svg width="1" height="2" viewBox="0 0 1 2"><path/></svg></svg>"#,
+        );
+        assert!(
+            rows[0]
+                .message
+                .contains("width=120mm height=4mm viewBox=0 0 120 4"),
+            "{rows:?}"
+        );
+        assert!(rows[0].message.contains("geometry=1"));
+    }
+
+    /// Ignore foreign namesakes and count only unqualified or XLink hrefs.
+    #[test]
+    fn drawing_evidence_svg_distinguishes_namespaces() {
+        let rows = drawing_reports(
+            "svg",
+            r#"<s:svg xmlns:s="http://www.w3.org/2000/svg" xmlns:f="urn:other" xmlns:link="http://www.w3.org/1999/xlink"><f:path id="x"/><s:use f:href="a" link:href="b"/><s:circle id="y"/></s:svg>"#,
+        );
+        for field in ["geometry=1", "paths=0", "circles=1", "ids=1", "hrefs=1"] {
+            assert!(rows[0].message.contains(field), "{rows:?}");
+        }
+    }
+
+    /// A missing end tag or extra root precludes a complete inventory.
+    #[test]
+    fn drawing_evidence_svg_rejects_incomplete_documents() {
+        for doc in [
+            "",
+            "<svg><path/>",
+            "<svg/><svg/>",
+            "<svg/>outside",
+            "<html><path/></html>",
+            r#"<svg xmlns="urn:wrong"><path/></svg>"#,
+            "<u:svg/>",
+        ] {
+            let rows = drawing_reports("svg", doc);
+            assert_eq!(rows.len(), 1, "{doc} {rows:?}");
+            assert_eq!(rows[0].code, "drawing::svg-invalid", "{doc} {rows:?}");
+        }
+    }
+
+    /// Do not skip malformed attributes or accept an arbitrary duplicate width.
+    #[test]
+    fn drawing_evidence_svg_rejects_ambiguous_attributes() {
+        for doc in [
+            r#"<svg width="1" width="2"><path/></svg>"#,
+            r#"<svg bad><path/></svg>"#,
+            r#"<svg width="&missing;"><path/></svg>"#,
+        ] {
+            let rows = drawing_reports("svg", doc);
+            assert_eq!(rows[0].code, "drawing::svg-invalid", "{doc} {rows:?}");
+        }
+    }
+
+    /// Discovered drawing suffixes outrank artwork and test-netlist hints.
+    #[test]
+    fn drawing_evidence_discovery_respects_file_types() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "panel_outline.dxf",
+            "assembly_copper.svg",
+            "fab_ipc356.DXF",
+            "outline.gko",
+        ] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        let art = discover_gerber_dir(dir.path()).unwrap();
+        assert_eq!(art.len(), 1, "{art:?}");
+        let files = discover_package_sidecars(&[dir.path().to_owned()]).unwrap();
+        assert_eq!(files.rout_drawing_files.len(), 1);
+        assert_eq!(files.assembly_drawing_files.len(), 1);
+        assert_eq!(files.fab_drawing_files.len(), 1);
+        assert!(files.ipc356_files.is_empty());
+    }
+
+    /// Both review exporters must produce files the sidecar readers can inspect.
+    /// A rounded marker center belongs to the DXF grid, even for a finer source.
+    #[test]
+    fn drawing_evidence_reopens_generated_overlays() {
+        use crate::report::{Report, Severity, Violation, report_summary};
+        let violations = vec![Violation::new(
+            "sample",
+            Severity::Warning,
+            vec!["Top & bottom".into()],
+            None,
+            Vec::new(),
+            vec![[1.0000001, -2.0]],
+            None,
+        )];
+        let report = Report {
+            files: Vec::new(),
+            inputs: Vec::new(),
+            diagnostics: Vec::new(),
+            coverage: Default::default(),
+            violation_count: violations.len(),
+            waived_count: 0,
+            waived_violations: Vec::new(),
+            summary: report_summary(&violations, 0),
+            violations,
+        };
+        let dxf = crate::dxf_overlay::report_to_dxf(&report).unwrap();
+        let rows = drawing_reports("dxf", &dxf);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].message.contains("circles=1"));
+        assert!(
+            rows[0]
+                .message
+                .contains("coordinate-pairs=1 bounds=1.000000,-2.000000..1.000000,-2.000000")
+        );
+        let svg = crate::svg_overlay::report_to_svg(&report);
+        let rows = drawing_reports("svg", &svg);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].message.contains("geometry=2"));
+        assert!(rows[0].message.contains("circles=1"));
+        assert!(rows[0].message.contains("rects=1"));
+    }
+
+    /// The last group index participates, comments do not break a position,
+    /// and a file terminator ends the inventory.
+    #[test]
+    fn drawing_evidence_dxf_respects_file_end() {
+        let rows = drawing_reports(
+            "dxf",
+            "0\nSECTION\n999\ncomment\n2\nENTITIES\n0\nDIMENSION\n18\n2\n999\nnote\n28\n4\n0\nENDSEC\n0\nEOF\n0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n8\n20\n9\n0\nENDSEC\n0\nEOF\n",
+        );
+        assert!(
+            rows[0].message.contains("entities-section=1 entities=1"),
+            "{rows:?}"
+        );
+        assert!(
+            rows[0]
+                .message
+                .contains("coordinate-pairs=1 bounds=2.000000,4.000000..2.000000,4.000000")
+        );
+    }
+
+    /// An incomplete section or an unparseable group code cannot certify the
+    /// extent of the input records, even after a complete position.
+    #[test]
+    fn drawing_evidence_dxf_refuses_broken_structure() {
+        for tail in ["", "0\nEOF\n", "bogus\n12\n0\nENDSEC\n0\nEOF\n"] {
+            let rows = drawing_reports(
+                "dxf",
+                &format!("0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n2\n20\n4\n{tail}"),
+            );
+            assert!(rows[0].message.contains("bounds=<missing>"), "{rows:?}");
+            assert!(rows.iter().any(|r| r.code == "drawing::dxf-invalid-group"));
+        }
+    }
+
+    /// The vector and CAD suffixes shared by all three drawing roles must
+    /// keep the same priority, even on files named after the board outline.
+    #[test]
+    fn drawing_evidence_discovery_covers_drawing_suffixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let formats = [
+            "pdf", "dxf", "dxb", "svg", "dwg", "sat", "sab", "acis", "ps", "eps", "plt", "hpgl",
+            "hpg",
+        ];
+        for ext in formats {
+            for stem in ["fab_copper", "assembly_outline", "panel_soldermask"] {
+                std::fs::write(dir.path().join(format!("{stem}.{ext}")), "").unwrap();
+            }
+        }
+        assert!(discover_gerber_dir(dir.path()).unwrap().is_empty());
+        let files = discover_package_sidecars(&[dir.path().to_owned()]).unwrap();
+        assert_eq!(files.rout_drawing_files.len(), formats.len());
+        assert_eq!(files.assembly_drawing_files.len(), formats.len());
+        assert_eq!(files.fab_drawing_files.len(), formats.len());
+    }
+
+    /// A rendered copper preview stays a review image. A plain panel image
+    /// retains its routing role, including when the stem mentions artwork.
+    #[test]
+    fn drawing_evidence_discovery_keeps_raster_roles() {
+        let dir = tempfile::tempdir().unwrap();
+        let formats = ["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"];
+        for ext in formats {
+            std::fs::write(dir.path().join(format!("top_copper_preview.{ext}")), "").unwrap();
+        }
+        for name in [
+            "panel_outline.png",
+            "assembly_soldermask.jpg",
+            "ipc356_preview.jpeg",
+        ] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        assert!(discover_gerber_dir(dir.path()).unwrap().is_empty());
+        let files = discover_package_sidecars(&[dir.path().to_owned()]).unwrap();
+        assert_eq!(files.manufacturing_handoff_files.len(), formats.len() + 1);
+        assert_eq!(files.rout_drawing_files.len(), 1);
+        assert_eq!(files.assembly_drawing_files.len(), 1);
+        assert!(files.ipc356_files.is_empty());
+    }
+
+    /// Namespace aliases cannot supply the same expanded attribute twice.
+    #[test]
+    fn drawing_evidence_svg_rejects_duplicate_expanded_names() {
+        let rows = drawing_reports(
+            "svg",
+            r##"<svg xmlns:a="http://www.w3.org/1999/xlink" xmlns:b="http://www.w3.org/1999/xlink"><use a:href="#first" b:href="#last"/></svg>"##,
+        );
+        assert_eq!(rows[0].code, "drawing::svg-invalid", "{rows:?}");
+    }
+
+    /// A rejected component still occupies its own occurrence. Later rows cannot
+    /// conceal the failure, and independent refusal kinds retain their lines.
+    #[test]
+    fn drawing_evidence_dxf_reports_each_failure_kind() {
+        let rows = entity_reports(
+            "0\nLWPOLYLINE\n10\nbad\n10\n3\n10\n2\n20\n4\n20\n1e1000000000\n20\n1\n11\n9\n",
+        );
+        assert!(
+            rows[0]
+                .message
+                .contains("coordinate-pairs=1 bounds=<missing>"),
+            "{rows:?}"
+        );
+        for (code, line) in [
+            ("invalid-coordinate", 8),
+            ("number-unavailable", 16),
+            ("unpaired-coordinate", 20),
+        ] {
+            assert!(
+                rows.iter()
+                    .any(|d| d.code == format!("drawing::dxf-{code}") && d.line == Some(line)),
+                "{rows:?}"
+            );
+        }
+    }
+
+    /// Inspection and CAD name fragments may occur in image filenames.
+    /// Keep the image warning even when no dimensions can be recovered.
+    #[test]
+    fn drawing_evidence_preview_reader_uses_the_suffix() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "carbon_preview.png",
+            "gencad_render.jpg",
+            "ipc2581_image.bmp",
+        ] {
+            std::fs::write(dir.path().join(name), b"unknown").unwrap();
+        }
+        let sidecars = discover_package_sidecars(&[dir.path().to_owned()]).unwrap();
+        let reports =
+            super::manufacturing_handoff_diagnostics(&sidecars.manufacturing_handoff_files);
+        assert_eq!(
+            reports
+                .iter()
+                .filter(|r| r.code == "manufacturing-handoff::review-image-present")
+                .count(),
+            3,
+            "{reports:?}"
+        );
+        assert_eq!(
+            reports
+                .iter()
+                .filter(|r| r.code == "manufacturing-handoff::review-image-unknown-dimensions")
+                .count(),
+            3
+        );
     }
 
     /// Check drawing evidence by source, including coordinate ranges, image
