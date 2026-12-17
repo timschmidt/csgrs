@@ -853,7 +853,9 @@ impl From<PackageResolutionError> for DesignBuildError {
     }
 }
 
-/// Typed handle to one net owned by a [`Design`].
+/// Typed handle to one net owned by a [`Design`]. Fluent edits require
+/// a single current net under this key. Removing and recreating a net
+/// with the same name makes the handle usable again.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NetHandle {
     /// Design identity checked before using this net.
@@ -980,7 +982,7 @@ impl RouteHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1001,7 +1003,7 @@ impl ViaHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1022,7 +1024,7 @@ impl ZoneHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1043,7 +1045,7 @@ impl KeepoutHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1064,7 +1066,7 @@ impl PlacementConstraintHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1085,7 +1087,7 @@ impl ViaStyleHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1106,7 +1108,7 @@ impl NetClassHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1127,7 +1129,7 @@ impl DifferentialPairHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1148,7 +1150,7 @@ impl LengthTuningPatternHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -1169,7 +1171,7 @@ impl PhaseTuningGroupHandle {
         &self.id
     }
 
-    /// Returns whether this handle belongs to `design`.
+    /// Check the issuing design only. Removal and duplication leave ownership unchanged.
     pub fn belongs_to(&self, design: &Design) -> bool {
         self.owner == design.owner
     }
@@ -3022,6 +3024,12 @@ impl CheckedDesign {
 }
 
 /// Fluent authoring surface that writes directly into retained circuit/layout intent.
+///
+/// A handle identifies its issuing design and a local key. After direct
+/// edits, a duplicate key makes the reference ambiguous and returns
+/// [`DesignBuildError::ForeignHandle`]. Handle ownership alone does not
+/// establish that a record still exists. Edits check their own references.
+/// Use [`Self::check`] to validate all three retained containers.
 #[derive(Debug, PartialEq)]
 pub struct Design {
     /// Identity used to detect handles from another design.
@@ -3233,21 +3241,14 @@ impl Design {
         let mut seen = BTreeSet::new();
         let mut nets = Vec::new();
         for member in members {
-            if member.owner != self.owner {
-                return Err(DesignBuildError::ForeignHandle);
-            }
-            if !self.circuit.nets.iter().any(|net| net.id == member.id) {
-                return Err(DesignBuildError::Circuit(
-                    CircuitError::MissingConnectionNet,
-                ));
-            }
-            if !seen.insert(member.id.clone()) {
+            let net = self.checked_net_id(member)?;
+            if !seen.insert(net) {
                 return Err(DesignBuildError::DuplicateBusNet {
                     bus: id.as_str().into(),
                     net: member.id.as_str().into(),
                 });
             }
-            nets.push(member.id.clone());
+            nets.push(net.clone());
         }
         if nets.is_empty() {
             return Err(DesignBuildError::EmptyBus(id.as_str().into()));
@@ -3268,8 +3269,9 @@ impl Design {
         })
     }
 
-    /// Resolve the current bus by its local handle, then capture the selected
-    /// members. Reject empty, overflowing and out-of-range selections.
+    /// Read the current order from one live bus. Reject empty, overflowing
+    /// and out-of-range selections. Each selected net must resolve once and
+    /// occur once in the slice. [`Self::check`] also checks unselected members.
     #[track_caller]
     pub fn bus_slice(
         &mut self,
@@ -3286,14 +3288,13 @@ impl Design {
         if self.circuit.bus_slices.iter().any(|slice| slice.id == id) {
             return Err(DesignBuildError::DuplicateBusSlice(id.as_str().into()));
         }
-        let Some(retained_bus) = self
-            .circuit
-            .buses
-            .iter()
-            .find(|candidate| candidate.id == bus.id)
-        else {
-            return Err(DesignBuildError::UnknownBus(bus.id.as_str().into()));
-        };
+        let retained_bus = Self::unique_record(
+            self.circuit
+                .buses
+                .iter()
+                .filter(|candidate| candidate.id == bus.id),
+        )?
+        .ok_or_else(|| DesignBuildError::UnknownBus(bus.id.as_str().into()))?;
         let slice = BusSlice {
             id: id.clone(),
             bus: bus.id.clone(),
@@ -3304,6 +3305,16 @@ impl Design {
         let Some(nets) = slice.members(retained_bus) else {
             return Err(DesignBuildError::InvalidBusSlice(id.as_str().into()));
         };
+        let mut seen = BTreeSet::new();
+        for net in &nets {
+            self.require_net(net)?;
+            if !seen.insert(net) {
+                return Err(DesignBuildError::DuplicateBusNet {
+                    bus: bus.id.as_str().into(),
+                    net: net.as_str().into(),
+                });
+            }
+        }
         self.circuit.bus_slices.push(slice);
         self.source_map.push(
             AuthoringTarget::BusSlice(id.clone()),
@@ -3339,19 +3350,7 @@ impl Design {
         optional: bool,
         signal_type: PortSignalType,
     ) -> Result<PortHandle, DesignBuildError> {
-        if net.owner != self.owner {
-            return Err(DesignBuildError::ForeignHandle);
-        }
-        if !self
-            .circuit
-            .nets
-            .iter()
-            .any(|candidate| candidate.id == net.id)
-        {
-            return Err(DesignBuildError::Circuit(
-                CircuitError::MissingConnectionNet,
-            ));
-        }
+        self.checked_net_id(net)?;
         let id = PortId::new(name.into()).map_err(|_| DesignBuildError::InvalidIdentifier)?;
         if self.circuit.ports.iter().any(|port| port.id == id) {
             return Err(DesignBuildError::DuplicatePort(id.as_str().into()));
@@ -3619,13 +3618,23 @@ impl Design {
         })
     }
 
-    /// Resolve a handle key against the current design. Direct edits can
-    /// remove a definition or introduce a second record with the same key.
-    fn unique_definition<T>(mut matches: impl Iterator<Item = T>) -> Result<T, DesignBuildError> {
-        match (matches.next(), matches.next()) {
-            (Some(value), None) => Ok(value),
-            _ => Err(DesignBuildError::ForeignHandle),
+    /// Keep an absent record distinct from two matches. The caller can
+    /// preserve its missing-key diagnostic without accepting the first of
+    /// several records introduced through mutable access.
+    fn unique_record<T>(
+        mut matches: impl Iterator<Item = T>,
+    ) -> Result<Option<T>, DesignBuildError> {
+        let first = matches.next();
+        if first.is_some() && matches.next().is_some() {
+            return Err(DesignBuildError::ForeignHandle);
         }
+        Ok(first)
+    }
+
+    /// Require one live definition when absence and ambiguity both make
+    /// a design-scoped handle unusable.
+    fn unique_definition<T>(matches: impl Iterator<Item = T>) -> Result<T, DesignBuildError> {
+        Self::unique_record(matches)?.ok_or(DesignBuildError::ForeignHandle)
     }
 
     /// Check ownership before resolving the live model used by export or instantiation.
@@ -4359,8 +4368,39 @@ impl Design {
         })
     }
 
+    /// Check references along the requested inheritance path before the
+    /// board-wide resolver runs. A cycle, a missing parent or an ambiguous
+    /// key makes that path unusable. Only the nearest named style is consumed.
+    fn class_ancestors(
+        &self,
+        parent: Option<&NetClassHandle>,
+        style: Option<&ViaStyleHandle>,
+    ) -> Result<BTreeSet<&NetClassId>, DesignBuildError> {
+        if parent.is_some_and(|p| !p.belongs_to(self)) || style.is_some_and(|v| !v.belongs_to(self))
+        {
+            return Err(DesignBuildError::ForeignHandle);
+        }
+        let rules = &self.layout.rules;
+        let mut ancestors = BTreeSet::new();
+        let mut parent = parent.map(NetClassHandle::id);
+        let mut style = style.map(ViaStyleHandle::id);
+        while let Some(id) = parent {
+            let base = Self::unique_definition(rules.net_classes.iter().filter(|c| &c.id == id))?;
+            if !ancestors.insert(&base.id) {
+                return Err(DesignBuildError::ForeignHandle);
+            }
+            style = style.or(base.preferred_via_style.as_ref());
+            parent = base.parent.as_ref();
+        }
+        if let Some(id) = style {
+            Self::unique_definition(rules.via_styles.iter().filter(|v| &v.id == id))?;
+        }
+        Ok(ancestors)
+    }
+
     /// Declare a routing policy after checking ownership and inherited rules.
-    /// An unresolved via fit returns `DesignBuildError::UndecidedLayout`
+    /// The parent chain and effective named style must still resolve uniquely.
+    /// An unresolved via fit returns [`DesignBuildError::UndecidedLayout`]
     /// without inserting the class or a declaration trace.
     #[track_caller]
     pub fn net_class(&mut self, class: NetClassRule) -> Result<NetClassHandle, DesignBuildError> {
@@ -4374,47 +4414,19 @@ impl Design {
         {
             return Err(DesignBuildError::DuplicateNetClass(id.as_str().into()));
         }
-        let parent = class
-            .parent
-            .map(|parent| {
-                if parent.owner != self.owner
-                    || !self
-                        .layout
-                        .rules
-                        .net_classes
-                        .iter()
-                        .any(|candidate| candidate.id == parent.id)
-                {
-                    return Err(DesignBuildError::ForeignHandle);
-                }
-                Ok(parent.id)
-            })
-            .transpose()?;
-        let preferred_via_style = class
-            .preferred_via_style
-            .map(|style| {
-                if style.owner != self.owner
-                    || !self
-                        .layout
-                        .rules
-                        .via_styles
-                        .iter()
-                        .any(|candidate| candidate.id == style.id)
-                {
-                    return Err(DesignBuildError::ForeignHandle);
-                }
-                Ok(style.id)
-            })
-            .transpose()?;
+        let ancestors =
+            self.class_ancestors(class.parent.as_ref(), class.preferred_via_style.as_ref())?;
+        let parent = class.parent.map(|p| p.id);
+        let preferred_via_style = class.preferred_via_style.map(|v| v.id);
         let nets = class
             .nets
             .iter()
-            .map(|net| self.checked_net_id(net))
+            .map(|net| self.checked_net_id(net).cloned())
             .collect::<Result<Vec<_>, _>>()?;
         let retained = NetClass {
             id: id.clone(),
             parent,
-            nets: nets.clone(),
+            nets,
             min_trace_width: class.min_trace_width,
             preferred_trace_width: class.preferred_trace_width,
             min_clearance: class.min_clearance,
@@ -4430,7 +4442,24 @@ impl Design {
         let mut probe = self.empty_layout_probe();
         probe.rules = self.layout.rules.clone();
         probe.rules.net_classes.push(retained.clone());
-        let report = probe.validate(&self.circuit);
+        let mut report = probe.validate(&self.circuit);
+        // A malformed unrelated branch aborts board-wide resolution before
+        // any inherited drill/land comparisons. Keep the global membership
+        // findings and check this path with the same layout validator.
+        if report.issues.iter().any(|issue| {
+            matches!(
+                issue,
+                LayoutValidationIssue::DuplicateNetClass(_)
+                    | LayoutValidationIssue::UnknownNetClassParent { .. }
+                    | LayoutValidationIssue::NetClassInheritanceCycle(_)
+            )
+        }) {
+            probe
+                .rules
+                .net_classes
+                .retain(|c| c.id == id || ancestors.contains(&c.id));
+            report.issues.extend(probe.validate(&self.circuit).issues);
+        }
         if let Some(issue) = report.issues.iter().find(|issue| {
             matches!(issue,
                 LayoutValidationIssue::UndecidedViaDimensions { class, .. } if class == &id
@@ -4458,7 +4487,7 @@ impl Design {
                     } if candidate == &id
             ) || matches!(
                 issue,
-                LayoutValidationIssue::NetInMultipleClasses(net) if nets.contains(net)
+                LayoutValidationIssue::NetInMultipleClasses(net) if retained.nets.contains(net)
             )
         }) {
             return Err(DesignBuildError::InvalidNetClass(id.as_str().into()));
@@ -4496,8 +4525,8 @@ impl Design {
         }
         let retained = DifferentialPair {
             id: id.clone(),
-            positive: self.checked_net_id(&pair.positive)?,
-            negative: self.checked_net_id(&pair.negative)?,
+            positive: self.checked_net_id(&pair.positive)?.clone(),
+            negative: self.checked_net_id(&pair.negative)?.clone(),
             spacing: pair.spacing,
             max_skew: pair.max_skew,
             target_impedance_ohms: pair.target_impedance_ohms,
@@ -4530,7 +4559,8 @@ impl Design {
         })
     }
 
-    /// Declares one bounded route-length tuning request.
+    /// Declare a bounded route-length tuning request. An explicit route
+    /// must name a single retained path on the requested net.
     #[track_caller]
     pub fn length_tuning(
         &mut self,
@@ -4557,9 +4587,14 @@ impl Design {
                 id.as_str().into(),
             ));
         }
+        let net = self.checked_net_id(&rule.net)?.clone();
+        if let Some(route) = &rule.route {
+            Self::unique_record(self.layout.routes.iter().filter(|r| r.id == route.id))?
+                .ok_or_else(|| DesignBuildError::InvalidLengthTuningPattern(id.as_str().into()))?;
+        }
         let retained = LengthTuningPattern {
             id: id.clone(),
-            net: self.checked_net_id(&rule.net)?,
+            net,
             route: rule.route.map(|route| route.id),
             region: rule.region,
             target_length: rule.target_length,
@@ -4596,7 +4631,9 @@ impl Design {
         })
     }
 
-    /// Declares one atomic multi-pattern phase-tuning group.
+    /// Declare an atomic phase-tuning group. Resolve every pattern key,
+    /// its net, its optional route and the optional pair. Check the full
+    /// layout for pattern dimensions and realize the group separately.
     #[track_caller]
     pub fn phase_tuning_group(
         &mut self,
@@ -4626,6 +4663,26 @@ impl Design {
                 id.as_str().into(),
             ));
         }
+        let rules = &self.layout.rules;
+        let invalid = || DesignBuildError::InvalidPhaseTuningGroup(id.as_str().into());
+        for handle in &rule.patterns {
+            let pattern = Self::unique_record(
+                rules
+                    .length_tuning_patterns
+                    .iter()
+                    .filter(|p| p.id == handle.id),
+            )?
+            .ok_or_else(invalid)?;
+            self.require_net(&pattern.net)?;
+            if let Some(route) = &pattern.route {
+                Self::unique_record(self.layout.routes.iter().filter(|r| &r.id == route))?
+                    .ok_or_else(invalid)?;
+            }
+        }
+        if let Some(pair) = &rule.differential_pair {
+            Self::unique_record(rules.differential_pairs.iter().filter(|p| p.id == pair.id))?
+                .ok_or_else(invalid)?;
+        }
         let retained = PhaseTuningGroup {
             id: id.clone(),
             patterns: rule
@@ -4646,6 +4703,9 @@ impl Design {
                     | LayoutValidationIssue::InvalidPhaseTuningTarget(candidate)
                     | LayoutValidationIssue::InvalidPhaseTuningGroup(candidate)
                     if candidate == &id
+            ) || matches!(
+                issue, LayoutValidationIssue::InvalidLengthTuningTarget(pattern)
+                    if retained.patterns.contains(pattern)
             )
         }) {
             return Err(DesignBuildError::InvalidPhaseTuningGroup(
@@ -4744,6 +4804,9 @@ impl Design {
             } => {
                 if subject.owner != self.owner || anchor.owner != self.owner {
                     return Err(DesignBuildError::ForeignHandle);
+                }
+                for pin in [&subject, &anchor] {
+                    self.require_pin(self.placed_instance(&pin.instance)?, &pin.pin)?;
                 }
                 (
                     PlacementConstraintKind::WithinDistance {
@@ -4855,19 +4918,7 @@ impl Design {
         net: &NetHandle,
         route: Route,
     ) -> Result<RouteHandle, DesignBuildError> {
-        if net.owner != self.owner {
-            return Err(DesignBuildError::ForeignHandle);
-        }
-        if !self
-            .circuit
-            .nets
-            .iter()
-            .any(|candidate| candidate.id == net.id)
-        {
-            return Err(DesignBuildError::Circuit(
-                CircuitError::MissingConnectionNet,
-            ));
-        }
+        self.checked_net_id(net)?;
         let id = RouteId::new(route.id).map_err(|_| DesignBuildError::InvalidIdentifier)?;
         if self
             .layout
@@ -4924,19 +4975,7 @@ impl Design {
     /// Declares one exact layer transition for a typed logical net.
     #[track_caller]
     pub fn via(&mut self, net: &NetHandle, via: Via) -> Result<ViaHandle, DesignBuildError> {
-        if net.owner != self.owner {
-            return Err(DesignBuildError::ForeignHandle);
-        }
-        if !self
-            .circuit
-            .nets
-            .iter()
-            .any(|candidate| candidate.id == net.id)
-        {
-            return Err(DesignBuildError::Circuit(
-                CircuitError::MissingConnectionNet,
-            ));
-        }
+        self.checked_net_id(net)?;
         let id = ViaId::new(via.id).map_err(|_| DesignBuildError::InvalidIdentifier)?;
         if self.layout.vias.iter().any(|candidate| candidate.id == id) {
             return Err(DesignBuildError::DuplicateVia(id.as_str().into()));
@@ -4979,19 +5018,7 @@ impl Design {
     /// Declares one retained copper pour for a typed logical net.
     #[track_caller]
     pub fn zone(&mut self, net: &NetHandle, zone: Zone) -> Result<ZoneHandle, DesignBuildError> {
-        if net.owner != self.owner {
-            return Err(DesignBuildError::ForeignHandle);
-        }
-        if !self
-            .circuit
-            .nets
-            .iter()
-            .any(|candidate| candidate.id == net.id)
-        {
-            return Err(DesignBuildError::Circuit(
-                CircuitError::MissingConnectionNet,
-            ));
-        }
+        self.checked_net_id(net)?;
         let id = ZoneId::new(zone.id).map_err(|_| DesignBuildError::InvalidIdentifier)?;
         if self.layout.zones.iter().any(|candidate| candidate.id == id) {
             return Err(DesignBuildError::DuplicateZone(id.as_str().into()));
@@ -5086,8 +5113,7 @@ impl Design {
         )
     }
 
-    /// Resolve a local placement anchor. If no placement exists, the
-    /// diagnostic carries the instance name before the rule is inserted.
+    /// Check the issuing design and retain the instance ID used by the rule.
     fn checked_placement_instance(
         &self,
         instance: &InstanceHandle,
@@ -5095,51 +5121,83 @@ impl Design {
         if instance.owner != self.owner {
             return Err(DesignBuildError::ForeignHandle);
         }
-        if !self
-            .layout
-            .placements
-            .iter()
-            .any(|placement| placement.instance == instance.id)
-        {
-            return Err(DesignBuildError::InvalidPlacementConstraint(
-                instance.id.as_str().into(),
-            ));
-        }
+        self.placed_instance(&instance.id)?;
         Ok(instance.id.clone())
     }
 
-    /// Reject handles from other designs and local nets removed by direct edits.
-    fn checked_net_id(&self, net: &NetHandle) -> Result<NetId, DesignBuildError> {
+    /// A placement and a logical instance share a key. Neither on its own
+    /// suffices to resolve an anchor after editing the other container.
+    fn placed_instance(
+        &self,
+        id: &CircuitInstanceId,
+    ) -> Result<&CircuitInstance, DesignBuildError> {
+        Self::unique_record(self.layout.placements.iter().filter(|p| &p.instance == id))?
+            .ok_or_else(|| DesignBuildError::InvalidPlacementConstraint(id.as_str().into()))?;
+        self.live_instance(id)
+    }
+
+    /// Resolve one logical identity after a direct edit, including keys
+    /// selected from a bus without an individual handle.
+    fn require_net(&self, id: &NetId) -> Result<(), DesignBuildError> {
+        Self::unique_record(self.circuit.nets.iter().filter(|net| &net.id == id))?
+            .ok_or(CircuitError::MissingConnectionNet)?;
+        Ok(())
+    }
+
+    /// Borrow the key only after checking both its issuer and the live circuit.
+    fn checked_net_id<'a>(&self, net: &'a NetHandle) -> Result<&'a NetId, DesignBuildError> {
         if net.owner != self.owner {
             return Err(DesignBuildError::ForeignHandle);
         }
-        if !self
-            .circuit
-            .nets
-            .iter()
-            .any(|candidate| candidate.id == net.id)
-        {
-            return Err(DesignBuildError::Circuit(
-                CircuitError::MissingConnectionNet,
-            ));
-        }
-        Ok(net.id.clone())
+        self.require_net(&net.id)?;
+        Ok(&net.id)
+    }
+
+    /// Require one logical instance before using its model, terminals or placement.
+    fn live_instance(&self, id: &CircuitInstanceId) -> Result<&CircuitInstance, DesignBuildError> {
+        Self::unique_record(
+            self.circuit
+                .instances
+                .iter()
+                .filter(|instance| &instance.id == id),
+        )?
+        .ok_or(CircuitError::MissingInstance.into())
     }
 
     /// Resolve the live model after any direct edits to the circuit graph.
     fn instance_model(&self, instance: &CircuitInstance) -> Result<&DeviceModel, DesignBuildError> {
-        self.circuit
-            .device_models
-            .iter()
-            .find(|model| model.id == instance.model)
-            .ok_or_else(|| DesignBuildError::MissingDeviceModel {
-                instance: instance.id.clone(),
-                model: instance.model.clone(),
-            })
+        Self::unique_record(
+            self.circuit
+                .device_models
+                .iter()
+                .filter(|model| model.id == instance.model),
+        )?
+        .ok_or_else(|| DesignBuildError::MissingDeviceModel {
+            instance: instance.id.clone(),
+            model: instance.model.clone(),
+        })
+    }
+
+    /// A pin selected from a declaration snapshot must still denote one
+    /// terminal on the current model, irrespective of pin order.
+    fn require_pin(
+        &self,
+        instance: &CircuitInstance,
+        pin: &PinRef,
+    ) -> Result<(), DesignBuildError> {
+        let model = self.instance_model(instance)?;
+        Self::unique_record(model.pins.iter().filter(|declared| &declared.pin == pin))?
+            .ok_or_else(|| DesignBuildError::UnknownPin {
+                instance: instance.id.as_str().into(),
+                pin: pin.as_str().into(),
+            })?;
+        Ok(())
     }
 
     /// Attach an independent-source waveform. Reject duplicate stimuli,
     /// missing models and unsupported targets before recording the edit.
+    /// The instance, its model and the component receiving the waveform
+    /// must each have a unique key.
     /// [`Self::check`] validates timing and reports its declaration site.
     #[track_caller]
     pub fn stimulus(
@@ -5150,14 +5208,13 @@ impl Design {
         if source.owner != self.owner {
             return Err(DesignBuildError::ForeignHandle);
         }
-        let Some(instance) = self
-            .circuit
-            .instances
-            .iter()
-            .find(|instance| instance.id == source.id)
-        else {
-            return Err(DesignBuildError::Circuit(CircuitError::MissingInstance));
-        };
+        let instance = self.live_instance(&source.id)?;
+        Self::unique_definition(
+            self.circuit
+                .instances
+                .iter()
+                .filter(|candidate| candidate.component == instance.component),
+        )?;
         if self
             .circuit
             .source_stimuli
@@ -5199,19 +5256,7 @@ impl Design {
         pins: impl IntoIterator<Item = PinHandle>,
     ) -> Result<(), DesignBuildError> {
         let source = SourceLocation::caller();
-        if net.owner != self.owner {
-            return Err(DesignBuildError::ForeignHandle);
-        }
-        if !self
-            .circuit
-            .nets
-            .iter()
-            .any(|candidate| candidate.id == net.id)
-        {
-            return Err(DesignBuildError::Circuit(
-                CircuitError::MissingConnectionNet,
-            ));
-        }
+        self.checked_net_id(net)?;
         let pins = pins.into_iter().collect::<Vec<_>>();
         let mut requested = BTreeSet::new();
         for pin in &pins {
@@ -5224,27 +5269,14 @@ impl Design {
                     pin: pin.pin.as_str().into(),
                 });
             }
-            let Some(instance) = self
-                .circuit
-                .instances
-                .iter()
-                .find(|instance| instance.id == pin.instance)
-            else {
-                return Err(DesignBuildError::Circuit(CircuitError::MissingInstance));
-            };
+            let instance = self.live_instance(&pin.instance)?;
             if instance.pins.iter().any(|binding| binding.pin == pin.pin) {
                 return Err(DesignBuildError::DuplicateConnection {
                     instance: pin.instance.as_str().into(),
                     pin: pin.pin.as_str().into(),
                 });
             }
-            let model = self.instance_model(instance)?;
-            if !model.pins.iter().any(|declared| declared.pin == pin.pin) {
-                return Err(DesignBuildError::UnknownPin {
-                    instance: pin.instance.as_str().into(),
-                    pin: pin.pin.as_str().into(),
-                });
-            }
+            self.require_pin(instance, &pin.pin)?;
         }
         let existing_endpoint = self
             .circuit

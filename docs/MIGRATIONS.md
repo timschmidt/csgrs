@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit handles after direct edits (2026-12-17)
+
+After editing a `Design` directly, restore unique keys before using a
+handle in a fluent request. Ambiguous references return the existing
+`DesignBuildError::ForeignHandle`. Keep handling specific errors for
+missing nets, instances, models and pins. Ownership checks such as
+`belongs_to` do not look up retained records. A compatible replacement
+under the same key remains addressable.
+
+`BusHandle::members` keeps the original order. A new slice reads the
+current order and requires distinct live nets in the selected range.
+Placement rules require live instances. Recheck class ancestry, named
+via styles, routes and tuning targets after board edits. An unrelated
+broken inheritance chain no longer suppresses a new class's via checks.
+
+Before binding a module, repair the local net and port tables of both
+designs and check for name collisions with retained subcircuits.
+`ModuleBuildError::Hierarchy` can now carry a local
+`HierarchyError::InvalidLibrary` during instantiation. Its issues
+identify the affected circuit definitions. Bindings follow the current
+child port, while `PortHandle::net` retains the original net. Failed
+requests leave the parent unchanged. No serialized fields changed.
+
 ## Hypercircuit route checks and reusable parts (2026-12-17)
 
 Update exhaustive matches on `LayoutValidationIssue`,

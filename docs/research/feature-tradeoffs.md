@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit live handle checks (17 December 2026)
+
+Keep the [checks after direct edits](rustdoc-audit.md#hypercircuit-handles-and-module-bindings-17-december-2026).
+Uniqueness can require a full list scan. Ancestor checks scan classes
+per parent and track visited identities. An unrelated broken graph can
+require a second layout validation restricted to the candidate's class
+lineage. Binding a child now indexes both local net and port tables.
+Review the cost for long chains and wide interfaces at phase close.
+
+Compared with `105ebe996` on Linux x86-64, the all-feature development
+probe built a bus and reversed slice, port, inherited class, resistor
+and route. It connected the pins, compiled a bound child and checked
+its flattened net. The root design also completed native JSON replay
+and board materialization. Both revisions matched on semantic and
+source-map digests, certified receipts, two pad positions, three copper
+features, four process features, exact bounds and dispatch counts.
+
+| Policy | Events | Requests before / after | Bytes requested before / after | Elapsed ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| STRICT | 56,624 | 17,067 / 17,078 | 1,982,754 / 1,984,631 | 53.93–54.96 / 52.64–56.38 |
+| APPROXIMATE_512 | 62,622 | 17,968 / 17,979 | 2,060,250 / 2,062,127 | 58.01–58.38 / 55.66–59.11 |
+
+Three alternating process pairs each measured one warm replay per
+policy. Counts include reallocation. Dispatch came from separate runs.
+The development rlib grew from 147,502,350 to 147,720,652 bytes and
+linked probe text from 43,503,728 to 43,557,404 bytes. Timing ranges
+overlapped during concurrent builds. Peak memory, stack, release
+performance and shipped sizes remain unmeasured.
+
 ### Hypercircuit route validation and reusable parts (17 December 2026)
 
 Retain the [live key checks and route refusals](rustdoc-audit.md#hypercircuit-reusable-parts-and-route-proofs-17-december-2026).

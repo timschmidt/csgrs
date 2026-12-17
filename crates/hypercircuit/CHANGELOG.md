@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Recheck live keys before connecting, slicing or applying rules after
+  direct edits. Module instantiation now checks both local interfaces
+  and reserved subcircuit names. See the
+  [migration notes](../../docs/MIGRATIONS.md#hypercircuit-handles-after-direct-edits-2026-12-17).
 - Handle `RouteGeometry` in layout, placement, routing and materialization
   diagnostics. Strict route checks now distinguish missing proofs and
   denied work from proved defects. After direct edits, recheck definition

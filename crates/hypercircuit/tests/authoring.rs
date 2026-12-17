@@ -2022,11 +2022,22 @@ fn rejected_pair(
     pair: &hypercircuit::PartDefinitionHandle,
     expected: DesignBuildError,
 ) {
+    rejected_edit(design, expected, |d| {
+        d.instantiate(pair, pair_instance("Y"))
+    });
+}
+
+/// Compare every retained carrier and the full trace after a failed edit.
+fn rejected_edit<T: std::fmt::Debug + PartialEq>(
+    design: &mut Design,
+    expected: DesignBuildError,
+    apply: impl FnOnce(&mut Design) -> Result<T, DesignBuildError>,
+) {
     let circuit = design.circuit().clone();
     let layout = design.layout().clone();
     let schematic = design.schematic().clone();
     let sources = design.source_map().clone();
-    assert_eq!(design.instantiate(pair, pair_instance("Y")), Err(expected));
+    assert_eq!(apply(design), Err(expected));
     assert_eq!(design.circuit(), &circuit);
     assert_eq!(design.layout(), &layout);
     assert_eq!(design.schematic(), &schematic);
@@ -2413,4 +2424,367 @@ fn admission_circuit_edit_sites_cross_into_board_and_drawing() {
         }
     }
     assert_eq!(seen, [true; 3]);
+}
+
+/// Slicing follows a valid reorder while the bus handle retains the original order.
+#[test]
+fn live_bus_lookup_requires_one_source() {
+    let mut design = admission_design();
+    let a = design.signal("A").unwrap();
+    let b = design.signal("B").unwrap();
+    let bus = design.bus("AB", [&a, &b]).unwrap();
+    let take = |d: &mut Design| d.bus_slice("head", &bus, 0, 1, BusSliceOrder::Forward);
+    let buses = &mut design.circuit_mut().buses;
+    buses.push(buses[0].clone());
+    buses[0].nets.reverse();
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, take);
+    design.circuit_mut().buses.pop();
+    assert_eq!(
+        take(&mut design).unwrap().members(),
+        std::slice::from_ref(&b)
+    );
+    assert_eq!(bus.members(), [a, b]);
+}
+
+/// A removed signal cannot be returned to the caller as a live slice member.
+#[test]
+fn live_slice_cannot_publish_dangling_or_repeated_members() {
+    let mut design = admission_design();
+    let a = design.signal("A").unwrap();
+    let b = design.signal("B").unwrap();
+    let bus = design.bus("AB", [&a, &b]).unwrap();
+    let take = |d: &mut Design| d.bus_slice("both", &bus, 0, 2, BusSliceOrder::Reverse);
+    let signal = design.circuit_mut().nets.pop().unwrap();
+    rejected_edit(
+        &mut design,
+        hypercircuit::CircuitError::MissingConnectionNet.into(),
+        take,
+    );
+    design.circuit_mut().nets.push(signal);
+    design.circuit_mut().buses[0].nets[1] = a.id().clone();
+    rejected_edit(
+        &mut design,
+        DesignBuildError::DuplicateBusNet {
+            bus: "AB".into(),
+            net: "A".into(),
+        },
+        take,
+    );
+    design.circuit_mut().buses[0].nets[1] = b.id().clone();
+    assert_eq!(take(&mut design).unwrap().members(), [b, a]);
+}
+
+/// All logical and copper declarations share the same net lookup after edits.
+#[test]
+fn live_net_lookup_is_unique_across_consumers() {
+    let mut design = admission_design();
+    let a = design.signal("A").unwrap();
+    let b = design.signal("B").unwrap();
+    let bus = design.bus("AB", [&a, &b]).unwrap();
+    let r = design.add(parts::resistor("R", Real::one())).unwrap();
+    let nets = &mut design.circuit_mut().nets;
+    nets.push(nets[0].clone());
+    let err = DesignBuildError::ForeignHandle;
+    rejected_edit(&mut design, err.clone(), |d| d.bus("second", [&b, &a]));
+    rejected_edit(&mut design, err.clone(), |d| {
+        d.bus_slice("first", &bus, 0, 1, BusSliceOrder::Forward)
+    });
+    rejected_edit(&mut design, err.clone(), |d| {
+        d.port("p", &a, PortDirection::Input, false)
+    });
+    rejected_edit(&mut design, err.clone(), |d| {
+        d.connect(&a, [r.pin("1").unwrap()])
+    });
+    rejected_edit(&mut design, err.clone(), |d| {
+        d.net_class(NetClassRule::new("n", [&a]))
+    });
+    rejected_edit(&mut design, err.clone(), |d| {
+        d.differential_pair(DifferentialPairRule::new("pair", &a, &b, Real::one()))
+    });
+    rejected_edit(&mut design, err.clone(), |d| {
+        d.length_tuning(live_tuning("t", &a))
+    });
+    rejected_edit(&mut design, err.clone(), |d| d.route(&a, live_route()));
+    rejected_edit(&mut design, err.clone(), |d| {
+        d.via(
+            &a,
+            Via::new(
+                "v",
+                TraceLayer(0),
+                TraceLayer(1),
+                point(3, 3),
+                2.into(),
+                1.into(),
+            ),
+        )
+    });
+    rejected_edit(&mut design, err, |d| {
+        d.zone(
+            &a,
+            Zone::solid(
+                "z",
+                TraceLayer(0),
+                vec![point(0, 0), point(2, 0), point(2, 2)],
+            ),
+        )
+    });
+    design.circuit_mut().nets.pop();
+    design.connect(&a, [r.pin("1").unwrap()]).unwrap();
+    assert_eq!(design.circuit().instances[0].pins[0].net, *a.id());
+}
+
+/// The last pin in a batch can be ambiguous even when the first one resolves.
+#[test]
+fn live_pin_binding_rejects_duplicate_instances_models_and_pins() {
+    let mut design = admission_design();
+    let a = design.signal("A").unwrap();
+    let first = design.add(parts::resistor("R", Real::one())).unwrap();
+    let source = design
+        .add(parts::voltage_source("V", Real::zero()))
+        .unwrap();
+    let bind =
+        |d: &mut Design| d.connect(&a, [first.pin("1").unwrap(), source.pin("pos").unwrap()]);
+    let drive = |d: &mut Design| d.stimulus(&source, SourceWaveform::Constant(Real::one()));
+    let instances = &mut design.circuit_mut().instances;
+    instances.push(instances[1].clone());
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, bind);
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, drive);
+    design.circuit_mut().instances.pop();
+    let models = &mut design.circuit_mut().device_models;
+    models.push(models[1].clone());
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, bind);
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, drive);
+    design.circuit_mut().device_models.pop();
+    let pins = &mut design.circuit_mut().device_models[1].pins;
+    pins.push(
+        pins.iter()
+            .find(|p| p.pin.as_str() == "pos")
+            .unwrap()
+            .clone(),
+    );
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, bind);
+    design.circuit_mut().device_models[1].pins.pop();
+    let original = design.circuit().instances[0].component.clone();
+    design.circuit_mut().instances[0].component = design.circuit().instances[1].component.clone();
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, drive);
+    design.circuit_mut().instances[0].component = original;
+    bind(&mut design).unwrap();
+    drive(&mut design).unwrap();
+}
+
+/// The placement table alone cannot prove that the circuit handle is still live.
+#[test]
+fn live_placement_rule_requires_a_unique_placed_instance() {
+    let mut design = admission_design();
+    let pair = reusable_pair(&mut design);
+    let part = design.instantiate(&pair, pair_instance("P")).unwrap();
+    let fixed = |d: &mut Design| d.constrain(PlacementRule::fixed("place", &part, point(3, 4)));
+    let instance = design.circuit_mut().instances.pop().unwrap();
+    rejected_edit(
+        &mut design,
+        hypercircuit::CircuitError::MissingInstance.into(),
+        fixed,
+    );
+    design.circuit_mut().instances.push(instance);
+    let placements = &mut design.layout_mut().placements;
+    placements.push(placements[0].clone());
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, fixed);
+    design.layout_mut().placements.pop();
+    fixed(&mut design).unwrap();
+}
+
+/// A pin binding and pad mapping survive direct removal of the model pin.
+/// Both placement anchors must still resolve against the current declarations.
+#[test]
+fn live_distance_anchors_require_the_declared_pins() {
+    let mut design = admission_design();
+    let net = design.signal("A").unwrap();
+    let part = design
+        .add(
+            parts::resistor("R", Real::one())
+                .footprint(Footprint::two_pad_smd(
+                    1.into(),
+                    1.into(),
+                    2.into(),
+                    vec![TraceLayer(0)],
+                ))
+                .at(point(4, 4)),
+        )
+        .unwrap();
+    let first = part.pin("1").unwrap();
+    let second = part.pin("2").unwrap();
+    design
+        .connect(&net, [first.clone(), second.clone()])
+        .unwrap();
+    let constrain = |d: &mut Design| {
+        d.constrain(PlacementRule::pin_within_distance(
+            "reach",
+            &first,
+            &second,
+            4.into(),
+        ))
+    };
+    let pins = &mut design.circuit_mut().device_models[0].pins;
+    let index = pins.iter().position(|p| p.pin == *second.pin()).unwrap();
+    let gone = pins.remove(index);
+    rejected_edit(
+        &mut design,
+        DesignBuildError::UnknownPin {
+            instance: "R".into(),
+            pin: "2".into(),
+        },
+        constrain,
+    );
+    design.circuit_mut().device_models[0]
+        .pins
+        .insert(index, gone);
+    constrain(&mut design).unwrap();
+}
+
+/// A design-scoped rule ID can be ambiguous even for its original owner.
+#[test]
+fn live_class_requires_one_parent_and_style() {
+    let mut design = admission_design();
+    let style = design
+        .via_style(ViaStyleRule::new("v", 2.into(), 1.into()))
+        .unwrap();
+    let parent = design
+        .net_class(NetClassRule::new("base", []).preferred_via_style(&style))
+        .unwrap();
+    let child = |d: &mut Design| d.net_class(NetClassRule::new("derived", []).parent(&parent));
+    let classes = &mut design.layout_mut().rules.net_classes;
+    classes.push(classes[0].clone());
+    assert!(parent.belongs_to(&design));
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, child);
+    design.layout_mut().rules.net_classes.pop();
+    let styles = &mut design.layout_mut().rules.via_styles;
+    styles.push(styles[0].clone());
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, |d| {
+        d.net_class(NetClassRule::new("direct", []).preferred_via_style(&style))
+    });
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, child);
+    design.layout_mut().rules.via_styles.pop();
+    let removed = design.layout_mut().rules.via_styles.pop().unwrap();
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, child);
+    design.layout_mut().rules.via_styles.push(removed);
+    child(&mut design).unwrap();
+}
+
+/// A broken chain must neither validate its descendant nor suppress a separate via check.
+#[test]
+fn live_class_validation_survives_a_broken_inheritance_graph() {
+    let mut design = admission_design();
+    let net = design.signal("held").unwrap();
+    let root = design.net_class(NetClassRule::new("base", [])).unwrap();
+    let mid = design
+        .net_class(NetClassRule::new("mid", [&net]).parent(&root))
+        .unwrap();
+    let removed = design.layout_mut().rules.net_classes.remove(0);
+    let leaf = |d: &mut Design| d.net_class(NetClassRule::new("leaf", []).parent(&mid));
+    rejected_edit(
+        &mut design,
+        DesignBuildError::InvalidNetClass("conflict".into()),
+        |d| d.net_class(NetClassRule::new("conflict", [&net])),
+    );
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, leaf);
+    rejected_edit(
+        &mut design,
+        DesignBuildError::InvalidNetClass("bad".into()),
+        |d| d.net_class(NetClassRule::new("bad", []).preferred_via_geometry(1.into(), 2.into())),
+    );
+    let (needed, stage) = admission_refusal(Real::one() + symbolic::symbolic_zero(), Real::one());
+    rejected_edit(
+        &mut design,
+        DesignBuildError::UndecidedLayout(
+            hypercircuit::LayoutValidationIssue::UndecidedViaDimensions {
+                class: hypercircuit::NetClassId::new("unknown").unwrap(),
+                needed,
+                stage,
+            },
+        ),
+        |d| {
+            d.net_class(
+                NetClassRule::new("unknown", [])
+                    .preferred_via_geometry(Real::one(), Real::one() + symbolic::symbolic_zero()),
+            )
+        },
+    );
+    design
+        .net_class(NetClassRule::new("independent", []))
+        .unwrap();
+    design.layout_mut().rules.net_classes.insert(0, removed);
+    design.layout_mut().rules.net_classes[0].parent = Some(mid.id().clone());
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, leaf);
+    design.layout_mut().rules.net_classes[0].parent = None;
+    leaf(&mut design).unwrap();
+    assert!(design.layout().rules.resolve_net_classes().is_ok());
+}
+
+/// A routed segment on the sole conductor for tuning handle tests.
+fn live_route() -> Route {
+    Route::new("track", TraceLayer(0), Real::one())
+        .line(point(2, 4), point(8, 4))
+        .unwrap()
+}
+
+/// Provide enough room and positive dimensions for a structurally valid pattern.
+fn live_tuning(name: &str, net: &NetHandle) -> LengthTuningRule {
+    LengthTuningRule::new(
+        name,
+        net,
+        vec![point(1, 3), point(9, 3), point(9, 6), point(1, 6)],
+        10.into(),
+        1.into(),
+        1.into(),
+        2,
+    )
+}
+
+/// Named route, pair and pattern keys must each resolve without a first-match choice.
+#[test]
+fn live_tuning_rejects_ambiguous_targets() {
+    let mut design = admission_design();
+    let a = design.signal("A").unwrap();
+    let b = design.signal("B").unwrap();
+    let route = design.route(&a, live_route()).unwrap();
+    let routes = &mut design.layout_mut().routes;
+    routes.push(routes[0].clone());
+    let tune = |d: &mut Design| d.length_tuning(live_tuning("a", &a).route(&route));
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, tune);
+    design.layout_mut().routes.pop();
+    let positive = tune(&mut design).unwrap();
+    let negative = design.length_tuning(live_tuning("b", &b)).unwrap();
+    let pair = design
+        .differential_pair(DifferentialPairRule::new("pair", &a, &b, Real::one()))
+        .unwrap();
+    let group = |d: &mut Design| {
+        d.phase_tuning_group(
+            PhaseTuningGroupRule::new("group", [positive.clone(), negative.clone()])
+                .differential_pair(&pair),
+        )
+    };
+    let patterns = &mut design.layout_mut().rules.length_tuning_patterns;
+    patterns.push(patterns[0].clone());
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, group);
+    design.layout_mut().rules.length_tuning_patterns.pop();
+    let pairs = &mut design.layout_mut().rules.differential_pairs;
+    pairs.push(pairs[0].clone());
+    rejected_edit(&mut design, DesignBuildError::ForeignHandle, group);
+    design.layout_mut().rules.differential_pairs.pop();
+    let gone = design.layout_mut().routes.pop().unwrap();
+    rejected_edit(
+        &mut design,
+        DesignBuildError::InvalidPhaseTuningGroup("group".into()),
+        group,
+    );
+    design.layout_mut().routes.push(gone);
+    design.layout_mut().routes[0].net = b.id().clone();
+    rejected_edit(
+        &mut design,
+        DesignBuildError::InvalidPhaseTuningGroup("group".into()),
+        group,
+    );
+    design.layout_mut().routes[0].net = a.id().clone();
+    group(&mut design).unwrap();
+    assert!(design.check().is_valid());
 }

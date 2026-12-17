@@ -50,6 +50,7 @@ def check(inventory, root):
         files.update(str(source.with_name(name)) for name in (
             "authoring.rs", "placement.rs", "json.rs", "kicad_import.rs", "kicad.rs", "layout.rs", "routing.rs",
             "autoroute.rs", "route_constraints.rs", "tscircuit_routing.rs", "preview.rs", "layout_module.rs",
+            "project.rs",
         ))
         files.add(str(source.parent / "layout" / "route_validation.rs"))
         required.update({
@@ -57,6 +58,7 @@ def check(inventory, root):
             "PadDimension", "PadGeometryError", "PadGeometryIssue", "parts", "AuthoringAction",
             "AuthoringTarget", "AuthoringTrace", "BusHandle", "BusSliceHandle", "CheckedDesign", "Design",
             "DesignBuildError", "DesignCheckReport", "DesignDiagnostic", "DesignSourceMap",
+            "CheckedProject", "DesignModule", "DesignModuleInstance", "ModuleBuildError",
             "DesignValidationIssue", "DifferentialPairHandle", "DifferentialPairRule", "Footprint",
             "InstanceHandle", "Keepout", "KeepoutHandle", "LengthTuningPatternHandle", "LengthTuningRule",
             "NetClassHandle", "NetClassRule", "NetHandle", "Part", "PartDefinition", "PartDefinitionHandle",

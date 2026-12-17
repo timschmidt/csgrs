@@ -54339,6 +54339,107 @@ Local evidence branch `rustdoc-circuit-route-proofs-20261217` at
 `58bd1ac12803957fafb8ffb88a4e49ac1efd2608` retains `docs/evidence/2026-12-17-circuit-route-proofs`
 (96 files, 6,997,977 bytes, digest `97ab16ee3d78be0e61491e1b2160433fb189cb60749e0138440e48d8ae2f1acf`).
 
+## Hypercircuit handles and module bindings (17 December 2026)
+
+P6, P8–P11, P19, P25–P27, P30 and P35–P37. Revisited the
+[authored API](../../crates/hypercircuit/src/authoring.rs) after
+the reusable part checks. At `105ebe996`, all nine new
+`crates/hypercircuit/tests/authoring.rs` cases published an edit
+that needed to fail. Both new `crates/hypercircuit/tests/project.rs`
+cases accepted an ambiguous module binding or a child key already
+used in the circuit.
+
+### Current keys and snapshots
+
+Reviewed handles, error messages, bus and port declarations, the
+logical and physical net consumers, placement anchors, sources and
+connection staging in `crates/hypercircuit/src/authoring.rs`.
+Checked the reference rules and binding order in
+`crates/hypercircuit/src/model.rs`. A handle carries its original
+owner and key. A slice reads the current bus order. Only selected
+members are checked during slicing. The original bus and port
+handles still expose their declaration snapshots. A compatible
+replacement at the same key cannot be distinguished from the
+original. The lower-level `Circuit::connect_pin` still permits
+incomplete models and uses the first matching instance.
+
+Require one live match for the keys consumed by the fluent edit.
+Preserve the missing record errors, including instance and model
+details. A waveform also needs a unique component. Check both
+distance pins against their current models even if a binding and
+pad mapping remain. The permanent tests compare the entire circuit,
+schematic, board and source map on refusal and exercise repaired
+inputs. No per-field mutation history is inferred.
+
+### Routing rules
+
+Traced class resolution, membership, via comparisons, tuning targets
+and anchor validation in `crates/hypercircuit/src/layout.rs`.
+Check ancestry and the effective named style. A missing parent in a
+separate chain used to prevent all inherited dimension checks. An
+isolated probe accepted a drill of two in a land of one. If global
+resolution fails, preserve the membership findings and rerun the
+same validator with just the candidate and its ancestors in the
+class table. The regression covers independent success, conflicting
+membership, reversed dimensions, unresolved comparison evidence,
+a missing base, a cycle and retry. Phase groups check pattern and
+pair identities, including deleted and reassigned routes. Structural
+admission still leaves physical realization to downstream checks.
+
+### Module boundaries
+
+Rechecked `crates/hypercircuit/src/project.rs` and its integration
+suite through definition collection, transform composition, path
+overrides and error sources. Compared the existing local boundary
+checks in `crates/hypercircuit/src/interface.rs` and the validation
+and scope maps in `crates/hypercircuit/src/hierarchy.rs`. Reject
+a collision with a direct subcircuit before appending the child.
+Revalidate both local net and port tables and retain their issues
+under the original hierarchy error. Check the repaired child's flat
+net and the distinct former port net after compilation. Signal
+shape agreement across modules and parameter application remain
+compilation checks. See the [migration](../MIGRATIONS.md#hypercircuit-handles-after-direct-edits-2026-12-17)
+and `crates/hypercircuit/CHANGELOG.md`.
+
+### Checks
+
+The focused layout suites passed 178 tests. Cargo passed 502
+all-feature tests across the library and 19 integration targets
+plus a doctest. Concurrent builds with different bootstrap
+settings initially invalidated a dependency during the doctest
+(E0460). After test expansion ended, the matching configuration
+passed. The tested targets included hierarchy, interface, layout modules,
+project manifests, placement, autorouting, curved routing, schematic
+generation, editing, interchange and materialization. Workspace fmt
+passed. Clippy caught a redundant test clone. After its removal,
+the library and both edited test targets passed Clippy with warnings
+denied under layout and all features. The [development replay](feature-tradeoffs.md#hypercircuit-live-handle-checks-17-december-2026)
+preserved the two certified receipts and all dispatch counts at a cost
+of 11 additional allocation requests and 1,877 requested bytes. Full CI
+was waived for this session.
+
+With warnings denied, built private HTML and JSON with layout alone
+and all features, plus public all-feature docs. The ordinary inventories
+covered 7,649 and 10,536 documented non-derived items in 45 and 61
+sources. Checked 3,429 and 4,648 local fields, 590 and 779 root
+re-exports and 2,028 and 3,085 derived methods on their defining pages.
+Including hidden items still exposes 357 compiler-generated
+`Eq::assert_fields_are_eq` documentation gaps.
+
+Checked 35 rendered methods on 17 pages in each build. Expanded test
+inventories matched 47 and 49 documented authoring tests and seven
+project tests in each build. The separate item checks covered 14 and
+two supporting items respectively. Updated `scripts/test-hypercircuit-rustdoc.py`
+to protect the project source and its four root exports. Temporary
+inventory edits deleting the source, each binding or the private
+collector docs all failed. The 115 integration review hashes matched
+and all 14 scope tests passed. These are inventory checks. Further
+configurations and repository-wide semantic review remain open.
+
+Local evidence branch `rustdoc-circuit-live-handles-20261217` at
+`57b58fc0e75dc1aece9ab9dc0eb7f206e7c3ded5` retains `docs/evidence/2026-12-17-circuit-live-handles`
+(74 files, 3,102,989 bytes, digest `62a1c61b2d874b59c9d7f35bc6d90c8c249ec8a330f43610ca3b9de3edbbd1ab`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54370,8 +54471,9 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with stale bus, rule and connectivity handles
-after direct edits. Check source attribution for inline symbols after
+Continue Hypercircuit with named via styles and inherited dimensions
+after editing values under still-unique keys. Check pad and pin anchors
+after land-pattern edits. Trace source attribution for inline symbols after
 their placements are removed and for generated wires after rewiring.
 Trace unresolved layer thickness and via dimensions through structural
 admission. Check consumers beyond placement, routing and materialization

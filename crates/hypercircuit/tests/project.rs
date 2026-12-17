@@ -319,3 +319,128 @@ fn failed_module_compilation_exposes_hierarchy_source() {
         matches!(hierarchy, Some(hypercircuit::HierarchyError::InvalidLibrary(report)) if !report.issues.is_empty())
     );
 }
+
+/// Checked modules expose their retained records. Ambiguous keys and dangling
+/// child nets must fail before the instance or its bindings become visible.
+#[test]
+fn edited_module_boundaries_retain_local_failures_and_allow_retry() {
+    use hypercircuit::{CircuitLibraryValidationIssue, CircuitValidationIssue, HierarchyError};
+    let empty = |name| {
+        Design::new(
+            name,
+            BoardOutline::rectangle(10.into(), 10.into()).unwrap(),
+            PcbStackup::single_layer(Real::one(), None),
+        )
+        .unwrap()
+    };
+    let mut a = empty("a");
+    let signal = a.signal("bus").unwrap();
+    let mut parent = DesignModule::new("a", a.finish().unwrap()).unwrap();
+    let mut b = empty("b");
+    let net = b.signal("wire").unwrap();
+    let other = b.signal("other").unwrap();
+    let port = b.port("p", &net, PortDirection::Input, false).unwrap();
+    let mut child = DesignModule::new("b", b.finish().unwrap()).unwrap();
+    let apply = |a: &mut DesignModule, b: &DesignModule| {
+        a.instantiate(
+            "part",
+            b.clone(),
+            [(&port, &signal)],
+            LayoutTransform::default(),
+        )
+    };
+    let reject = |a: &mut DesignModule, b: &DesignModule, issue| {
+        let before = a.clone();
+        let err = apply(a, b).unwrap_err();
+        assert_eq!(*a, before);
+        let ModuleBuildError::Hierarchy(HierarchyError::InvalidLibrary(report)) = err else {
+            panic!("missing boundary evidence {err:?}")
+        };
+        assert_eq!(report.issues, [issue]);
+    };
+    let invalid = |d: &DesignModule, issue| CircuitLibraryValidationIssue::InvalidCircuit {
+        circuit: d.design.circuit.id.clone(),
+        issues: vec![issue],
+    };
+    let ports = &mut child.design.circuit.ports;
+    ports.push(ports[0].clone());
+    ports[0].net = other.id().clone();
+    reject(
+        &mut parent,
+        &child,
+        invalid(
+            &child,
+            CircuitValidationIssue::DuplicatePort(port.id().clone()),
+        ),
+    );
+    child.design.circuit.ports.pop();
+    let gone = child.design.circuit.nets.pop().unwrap();
+    reject(
+        &mut parent,
+        &child,
+        invalid(
+            &child,
+            CircuitValidationIssue::UnknownPortNet {
+                port: port.id().clone(),
+                net: other.id().clone(),
+            },
+        ),
+    );
+    child.design.circuit.nets.push(gone);
+    let nets = &mut parent.design.circuit.nets;
+    nets.push(nets[0].clone());
+    let duplicate = invalid(
+        &parent,
+        CircuitValidationIssue::DuplicateNet(signal.id().clone()),
+    );
+    reject(&mut parent, &child, duplicate);
+    parent.design.circuit.nets.pop();
+    assert_eq!(port.net(), net);
+    apply(&mut parent, &child).unwrap();
+    let project = parent.compile().unwrap();
+    let flat = project.circuits.flatten_with_scopes().unwrap();
+    assert_eq!(flat.scopes[0].nets[other.id()], flat.root_nets[signal.id()]);
+    assert_ne!(flat.scopes[0].nets[net.id()], flat.root_nets[signal.id()]);
+}
+
+/// Directly retained subcircuits share the namespace used at compilation.
+#[test]
+fn edited_module_cannot_shadow_a_retained_subcircuit() {
+    let module = |name: &str| {
+        DesignModule::new(
+            name,
+            Design::new(
+                name,
+                BoardOutline::rectangle(10.into(), 10.into()).unwrap(),
+                PcbStackup::single_layer(Real::one(), None),
+            )
+            .unwrap()
+            .finish()
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let mut parent = module("parent");
+    let child = module("child");
+    parent
+        .design
+        .circuit
+        .subcircuits
+        .push(hypercircuit::SubcircuitInstance {
+            id: hypercircuit::SubcircuitInstanceId::new("part").unwrap(),
+            circuit: child.design.circuit.id.clone(),
+            ports: Vec::new(),
+            parameter_overrides: Vec::new(),
+        });
+    let before = parent.clone();
+    assert_eq!(
+        parent.instantiate("part", child.clone(), [], LayoutTransform::default()),
+        Err(ModuleBuildError::DuplicateInstance("part".into()))
+    );
+    assert_eq!(parent, before);
+    parent.design.circuit.subcircuits.clear();
+    parent
+        .instantiate("part", child, [], LayoutTransform::default())
+        .unwrap();
+    assert_eq!(parent.compile().unwrap().layouts.instances.len(), 1);
+}

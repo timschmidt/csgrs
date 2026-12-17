@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter};
 
 use crate::{
-    CheckedDesign, Circuit, CircuitId, CircuitLibrary, CircuitModuleParameterOverride,
-    DesignSourceMap, HierarchyError, LayoutAssembly, LayoutCompositionError,
-    LayoutCompositionReport, LayoutModule, LayoutModuleId, LayoutModuleInstance, LayoutTransform,
-    NetHandle, PcbLayout, PortHandle, SchematicLayout, SubcircuitInstance, SubcircuitInstanceId,
-    SubcircuitPortBinding,
+    CheckedDesign, Circuit, CircuitId, CircuitLibrary, CircuitLibraryValidationIssue,
+    CircuitLibraryValidationReport, CircuitModuleParameterOverride, DesignSourceMap,
+    HierarchyError, LayoutAssembly, LayoutCompositionError, LayoutCompositionReport, LayoutModule,
+    LayoutModuleId, LayoutModuleInstance, LayoutTransform, NetHandle, PcbLayout, PortHandle,
+    SchematicLayout, SubcircuitInstance, SubcircuitInstanceId, SubcircuitPortBinding,
 };
 
 /// Failure while building or compiling a checked recursive design hierarchy.
@@ -16,7 +16,7 @@ use crate::{
 pub enum ModuleBuildError {
     /// A stable module or instance identity could not be constructed.
     InvalidIdentifier,
-    /// Two direct child instances share one identity.
+    /// A direct child conflicts with another child or a retained subcircuit.
     DuplicateInstance(
         /// Conflicting child instance name.
         String,
@@ -151,7 +151,8 @@ pub struct DesignModule {
 }
 
 impl DesignModule {
-    /// Wraps one checked design as a reusable module definition.
+    /// Wrap one checked design without revalidating later edits to its
+    /// public records. An empty module identity fails here.
     pub fn new(id: impl Into<String>, design: CheckedDesign) -> Result<Self, ModuleBuildError> {
         Ok(Self {
             id: LayoutModuleId::new(id.into()).map_err(|_| ModuleBuildError::InvalidIdentifier)?,
@@ -160,7 +161,8 @@ impl DesignModule {
         })
     }
 
-    /// Instantiates a checked child using typed child-port/parent-net bindings.
+    /// Bind typed child ports to parent nets with no parameter overrides.
+    /// See [`Self::instantiate_with_overrides`] for checks after direct edits.
     pub fn instantiate<'a, I>(
         &mut self,
         id: impl Into<String>,
@@ -174,9 +176,12 @@ impl DesignModule {
         self.instantiate_with_overrides(id, child, bindings, transform, Vec::new())
     }
 
-    /// Check handle ownership, port coverage and agreement of shared child nets
-    /// before appending the child. Store the transform and parameter overrides
-    /// for hierarchy elaboration during compilation.
+    /// Require a free child key, including in the parent's retained circuit.
+    /// Recheck both local net and port tables before using the current port
+    /// mappings. [`ModuleBuildError::Hierarchy`] preserves the local issues.
+    /// Check ownership, required port coverage and shared child nets before
+    /// appending anything. Compilation checks cross-module signal shapes,
+    /// elaborates parameters and applies the transform.
     pub fn instantiate_with_overrides<'a, I>(
         &mut self,
         id: impl Into<String>,
@@ -190,8 +195,35 @@ impl DesignModule {
     {
         let id = SubcircuitInstanceId::new(id.into())
             .map_err(|_| ModuleBuildError::InvalidIdentifier)?;
-        if self.instances.iter().any(|instance| instance.id == id) {
+        if self.instances.iter().any(|instance| instance.id == id)
+            || self
+                .design
+                .circuit
+                .subcircuits
+                .iter()
+                .any(|instance| instance.id == id)
+        {
             return Err(ModuleBuildError::DuplicateInstance(id.as_str().into()));
+        }
+        let mut issues = Vec::new();
+        let mut check_boundary = |circuit: &Circuit| {
+            let mut local = Vec::new();
+            let nets = circuit.validate_nets(&mut local);
+            circuit.validate_ports(&nets, &mut local);
+            if !local.is_empty() {
+                issues.push(CircuitLibraryValidationIssue::InvalidCircuit {
+                    circuit: circuit.id.clone(),
+                    issues: local,
+                });
+            }
+            nets
+        };
+        let parent_nets = check_boundary(&self.design.circuit);
+        check_boundary(&child.design.circuit);
+        if !issues.is_empty() {
+            return Err(ModuleBuildError::Hierarchy(HierarchyError::InvalidLibrary(
+                CircuitLibraryValidationReport { issues },
+            )));
         }
         let mut ports = Vec::new();
         let mut bound_ports = BTreeSet::new();
@@ -214,13 +246,7 @@ impl DesignModule {
                     port.id().as_str().into(),
                 ));
             };
-            if !self
-                .design
-                .circuit
-                .nets
-                .iter()
-                .any(|candidate| candidate.id == *net.id())
-            {
+            if !parent_nets.contains(net.id()) {
                 return Err(ModuleBuildError::UnknownParentNet(net.id().as_str().into()));
             }
             if !bound_ports.insert(port.id().clone()) {
