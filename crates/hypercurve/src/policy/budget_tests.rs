@@ -6,6 +6,32 @@ use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
 
 use super::*;
 
+/// An already denied construction cannot start. Denial inside the callback
+/// must also prevent publication, even if the callback returned a value.
+#[test]
+fn curve_construction_checks_work_on_entry_and_publication() {
+    let blocked = |result: crate::CurveResult<u8>| {
+        assert!(matches!(
+            result,
+            Err(crate::CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted
+            })
+        ));
+    };
+    crate::test_support::after_denial(|| {
+        blocked(curve_result_with_work(|| panic!("denied callback ran")));
+    });
+    let attempt = with_budget(WorkBudget::ZERO, || {
+        blocked(curve_result_with_work(|| {
+            consume(WorkKind::RootRefinement, 1).unwrap_err();
+            Ok(42)
+        }));
+    });
+    assert_eq!(attempt.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    let retry = with_budget(WorkBudget::ZERO, || curve_result_with_work(|| Ok(42)));
+    assert_eq!(retry.result.unwrap().unwrap(), 42);
+}
+
 /// A negative geometric answer supplies evidence. Only a geometric decline
 /// opens the fallback. A refusal can survive the scope that recorded it.
 #[test]

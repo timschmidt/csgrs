@@ -1299,6 +1299,24 @@ pub(crate) fn classify_result_with_work<T, E>(
     classify().map(classification_after_work)
 }
 
+/// Stop a construction at a loop boundary if a shared work limit or
+/// cancellation has been observed. A poll does not charge for the next step.
+#[inline]
+pub(crate) fn check_curve_work() -> crate::CurveResult<()> {
+    require_projection(Classification::Decided(()))
+}
+
+/// Check shared work before starting a fallible construction and before
+/// publishing a successful value, including an empty one. Preserve errors
+/// raised by the construction itself. Neither poll consumes work units.
+#[inline]
+pub(crate) fn curve_result_with_work<T>(
+    construct: impl FnOnce() -> crate::CurveResult<T>,
+) -> crate::CurveResult<T> {
+    check_curve_work()?;
+    require_projection(Classification::Decided(construct()?))
+}
+
 /// Publish a value from a non-classifying proof only while its shared work scope
 /// permits completion. This also applies to an optional proof that found no witness.
 pub(crate) fn decided_after_work<T>(value: T) -> Classification<T> {

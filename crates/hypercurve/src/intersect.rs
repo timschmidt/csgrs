@@ -279,7 +279,10 @@ pub enum LineArcIntersection {
     /// No intersection.
     None,
     /// A single intersection point.
-    Point(LineArcIntersectionPoint),
+    Point(
+        /// The surviving hit with its affine line parameter and directed sweep fraction.
+        LineArcIntersectionPoint,
+    ),
     /// Two intersection points, ordered by line parameter.
     TwoPoints {
         /// First hit along the line.
@@ -389,7 +392,10 @@ pub enum ArcArcIntersection {
     /// No intersection.
     None,
     /// A single intersection point.
-    Point(ArcArcIntersectionPoint),
+    Point(
+        /// The shared point and local fractions on the two arcs in operand order.
+        ArcArcIntersectionPoint,
+    ),
     /// Two intersection points.
     TwoPoints {
         /// First hit in deterministic construction order.
@@ -448,7 +454,10 @@ pub enum LineArcOrder {
 #[allow(clippy::large_enum_variant)]
 pub enum SegmentIntersection {
     /// Line-line relation.
-    LineLine(LineLineIntersection),
+    LineLine(
+        /// The finite relation with parameters in the original line order.
+        LineLineIntersection,
+    ),
     /// Line-arc relation, with explicit operand order.
     LineArc {
         /// Whether the original operands were line-then-arc or arc-then-line.
@@ -457,7 +466,10 @@ pub enum SegmentIntersection {
         result: LineArcIntersection,
     },
     /// Arc-arc relation.
-    ArcArc(ArcArcIntersection),
+    ArcArc(
+        /// The finite sweep relation with oriented ranges for any common subarcs.
+        ArcArcIntersection,
+    ),
 }
 
 impl SegmentIntersection {
@@ -473,6 +485,10 @@ impl SegmentIntersection {
 
 impl Segment2 {
     /// Intersects this segment with another native segment.
+    ///
+    /// A mixed pair records which operand supplied the line. The relation
+    /// retains geometric uncertainty for the corresponding pair of families.
+    /// Work denial or cancellation blocks the query even for disjoint segments.
     pub fn intersect_segment(&self, other: &Self) -> crate::ExactCurveResult<SegmentIntersection> {
         self.intersect_segment_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -492,6 +508,8 @@ impl Segment2 {
         self.intersect_segment_impl(other, policy, false)
     }
 
+    /// Reuse a caller's proof of box overlap to skip axis separation on a pair of lines.
+    /// Other families still test their finite domains.
     pub(crate) fn intersect_segment_with_certified_aabb_overlap(
         &self,
         other: &Self,
@@ -500,6 +518,8 @@ impl Segment2 {
         self.intersect_segment_impl(other, policy, true)
     }
 
+    /// Dispatch by family. Mixed pairs always solve with the line first and record the
+    /// operand permutation for contour event replay.
     fn intersect_segment_impl(
         &self,
         other: &Self,
@@ -532,6 +552,9 @@ impl LineSeg2 {
     /// `p + t r = q + u s`. Parallel, collinear, point, and overlap cases stay
     /// separate because polygon clipping degeneracies need those distinctions
     /// later in the boolean pipeline.
+    ///
+    /// A positive overlap follows this segment. The other parameter range
+    /// may descend. Denied work or cancellation blocks even an early box rejection.
     pub fn intersect_line(&self, other: &Self) -> crate::ExactCurveResult<LineLineIntersection> {
         self.intersect_line_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -552,150 +575,75 @@ impl LineSeg2 {
         self.intersect_line_impl(other, policy, false)
     }
 
+    /// Construct a strict interior crossing already certified for the supplied exact
+    /// dyadic endpoints. Respect retained source relations and compute parameters on the
+    /// fragments. The caller must establish the crossing before entry.
     pub(crate) fn intersect_line_with_certified_exact_dyadic_proper_crossing(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<LineLineIntersection> {
-        debug_assert!(matches!(
-            certified_line_segment_support_relation(self, other),
-            CertifiedLineSegmentSupportRelation::ProperCrossing(_)
-        ));
-        if self.retained_support_intervals_decided_disjoint(other, policy) == Some(true) {
-            return Ok(LineLineIntersection::None);
-        }
-        if let Some(relation) = self.retained_offset_relation(other, policy) {
-            return match relation {
-                RetainedLineRelation2::Coincident => intersect_collinear(self, other, policy),
-                RetainedLineRelation2::ParallelDistinct => Ok(LineLineIntersection::None),
-                RetainedLineRelation2::Uncertain => Ok(LineLineIntersection::Uncertain {
-                    reason: UncertaintyReason::RealSign,
-                }),
+        crate::policy::curve_result_with_work(|| {
+            debug_assert!(matches!(
+                certified_line_segment_support_relation(self, other),
+                CertifiedLineSegmentSupportRelation::ProperCrossing(_)
+            ));
+            if self.retained_support_intervals_decided_disjoint(other, policy) == Some(true) {
+                return Ok(LineLineIntersection::None);
+            }
+            if let Some(relation) = self.retained_offset_relation(other, policy) {
+                return match relation {
+                    RetainedLineRelation2::Coincident => intersect_collinear(self, other, policy),
+                    RetainedLineRelation2::ParallelDistinct => Ok(LineLineIntersection::None),
+                    RetainedLineRelation2::Uncertain => Ok(LineLineIntersection::Uncertain {
+                        reason: UncertaintyReason::RealSign,
+                    }),
+                };
+            }
+            if !self.has_retained_support()
+                && !other.has_retained_support()
+                && let Some((a_param, b_param, [x, y])) =
+                    Real::exact_rational_line_intersection2_known_dyadic(
+                        [self.start().x(), self.start().y()],
+                        [self.end().x(), self.end().y()],
+                        [other.start().x(), other.start().y()],
+                        [other.end().x(), other.end().y()],
+                    )
+            {
+                return Ok(LineLineIntersection::Point {
+                    point: Point2::new(x, y),
+                    a_param,
+                    b_param,
+                    kind: IntersectionKind::Crossing,
+                });
+            }
+            let (rx, ry) = self.delta();
+            let (sx, sy) = other.delta();
+            let first_retained_support_delta =
+                self.has_retained_support().then(|| self.support_delta());
+            let second_retained_support_delta =
+                other.has_retained_support().then(|| other.support_delta());
+            let (support_rx, support_ry) = first_retained_support_delta
+                .as_ref()
+                .map_or((&rx, &ry), |(x, y)| (x, y));
+            let (support_sx, support_sy) = second_retained_support_delta
+                .as_ref()
+                .map_or((&sx, &sy), |(x, y)| (x, y));
+            debug_assert!(
+                [self.start(), self.end(), other.start(), other.end()]
+                    .into_iter()
+                    .flat_map(|point| [point.x(), point.y()])
+                    .all(|coordinate| coordinate.to_f64_exact_dyadic().is_some())
+            );
+            let denominator = if self.has_retained_support() || other.has_retained_support() {
+                cross(support_rx, support_ry, support_sx, support_sy)
+            } else {
+                cross_exact_dyadic(support_rx, support_ry, support_sx, support_sy)
             };
-        }
-        if !self.has_retained_support()
-            && !other.has_retained_support()
-            && let Some((a_param, b_param, [x, y])) =
-                Real::exact_rational_line_intersection2_known_dyadic(
-                    [self.start().x(), self.start().y()],
-                    [self.end().x(), self.end().y()],
-                    [other.start().x(), other.start().y()],
-                    [other.end().x(), other.end().y()],
-                )
-        {
-            return Ok(LineLineIntersection::Point {
-                point: Point2::new(x, y),
-                a_param,
-                b_param,
-                kind: IntersectionKind::Crossing,
-            });
-        }
-        let (rx, ry) = self.delta();
-        let (sx, sy) = other.delta();
-        let first_retained_support_delta =
-            self.has_retained_support().then(|| self.support_delta());
-        let second_retained_support_delta =
-            other.has_retained_support().then(|| other.support_delta());
-        let (support_rx, support_ry) = first_retained_support_delta
-            .as_ref()
-            .map_or((&rx, &ry), |(x, y)| (x, y));
-        let (support_sx, support_sy) = second_retained_support_delta
-            .as_ref()
-            .map_or((&sx, &sy), |(x, y)| (x, y));
-        debug_assert!(
-            [self.start(), self.end(), other.start(), other.end()]
-                .into_iter()
-                .flat_map(|point| [point.x(), point.y()])
-                .all(|coordinate| coordinate.to_f64_exact_dyadic().is_some())
-        );
-        let denominator = if self.has_retained_support() || other.has_retained_support() {
-            cross(support_rx, support_ry, support_sx, support_sy)
-        } else {
-            cross_exact_dyadic(support_rx, support_ry, support_sx, support_sy)
-        };
-        let fragment_denominator =
-            (!self.has_retained_support() && !other.has_retained_support()).then_some(denominator);
-        intersect_non_parallel(
-            self,
-            other,
-            policy,
-            &rx,
-            &ry,
-            &sx,
-            &sy,
-            other.start().delta_from(self.start()),
-            fragment_denominator,
-            true,
-            true,
-        )
-    }
-
-    #[inline(always)]
-    fn intersect_line_impl(
-        &self,
-        other: &Self,
-        policy: &CurveContext,
-        aabb_overlap_certified: bool,
-    ) -> CurveResult<LineLineIntersection> {
-        if !aabb_overlap_certified && line_segments_decided_axis_separated(self, other, policy) {
-            return Ok(LineLineIntersection::None);
-        }
-        if self.retained_support_intervals_decided_disjoint(other, policy) == Some(true) {
-            return Ok(LineLineIntersection::None);
-        }
-        // The dense rank schedule has already certified overlapping boxes and
-        // crossed its measured 4,096-pair threshold. Reuse that crossover for
-        // a bounded orientation filter; small/public pairs retain their lean
-        // exact path, and preview tolerance semantics remain unchanged.
-        let certified_support_relation = if !aabb_overlap_certified || policy.is_edge_preview() {
-            CertifiedLineSegmentSupportRelation::Unknown
-        } else {
-            certified_line_segment_support_relation(self, other)
-        };
-        if matches!(
-            certified_support_relation,
-            CertifiedLineSegmentSupportRelation::Separated
-        ) {
-            return Ok(LineLineIntersection::None);
-        }
-        if !policy.is_edge_preview()
-            && let Some(contact) = opposed_shared_endpoint_intersection(self, other)
-        {
-            return Ok(contact);
-        }
-        if let Some(relation) = self.retained_offset_relation(other, policy) {
-            return match relation {
-                RetainedLineRelation2::Coincident => intersect_collinear(self, other, policy),
-                RetainedLineRelation2::ParallelDistinct => Ok(LineLineIntersection::None),
-                RetainedLineRelation2::Uncertain => Ok(LineLineIntersection::Uncertain {
-                    reason: UncertaintyReason::RealSign,
-                }),
-            };
-        }
-
-        let (rx, ry) = self.delta();
-        let (sx, sy) = other.delta();
-        let first_retained_support_delta =
-            self.has_retained_support().then(|| self.support_delta());
-        let second_retained_support_delta =
-            other.has_retained_support().then(|| other.support_delta());
-        let (support_rx, support_ry) = first_retained_support_delta
-            .as_ref()
-            .map_or((&rx, &ry), |(x, y)| (x, y));
-        let (support_sx, support_sy) = second_retained_support_delta
-            .as_ref()
-            .map_or((&sx, &sy), |(x, y)| (x, y));
-
-        let denominator = cross(support_rx, support_ry, support_sx, support_sy);
-        let proper_crossing_certified = matches!(
-            certified_support_relation,
-            CertifiedLineSegmentSupportRelation::ProperCrossing(_)
-        );
-        if proper_crossing_certified {
             let fragment_denominator = (!self.has_retained_support()
                 && !other.has_retained_support())
             .then_some(denominator);
-            return intersect_non_parallel(
+            intersect_non_parallel(
                 self,
                 other,
                 policy,
@@ -706,17 +654,84 @@ impl LineSeg2 {
                 other.start().delta_from(self.start()),
                 fragment_denominator,
                 true,
-                false,
+                true,
+            )
+        })
+    }
+
+    /// Prune separated intervals and preserve retained line relations before solving for
+    /// contact. Only a certified box pair outside edge preview uses the extra
+    /// orientation filter. An inconclusive filter leaves the full support test in
+    /// charge.
+    #[inline(always)]
+    fn intersect_line_impl(
+        &self,
+        other: &Self,
+        policy: &CurveContext,
+        aabb_overlap_certified: bool,
+    ) -> CurveResult<LineLineIntersection> {
+        crate::policy::curve_result_with_work(|| {
+            if !aabb_overlap_certified && line_segments_decided_axis_separated(self, other, policy)
+            {
+                return Ok(LineLineIntersection::None);
+            }
+            if self.retained_support_intervals_decided_disjoint(other, policy) == Some(true) {
+                return Ok(LineLineIntersection::None);
+            }
+            // The dense rank schedule has already certified overlapping boxes and
+            // crossed its measured 4,096-pair threshold. Reuse that crossover for
+            // a bounded orientation filter; small/public pairs retain their lean
+            // exact path, and preview tolerance semantics remain unchanged.
+            let certified_support_relation = if !aabb_overlap_certified || policy.is_edge_preview()
+            {
+                CertifiedLineSegmentSupportRelation::Unknown
+            } else {
+                certified_line_segment_support_relation(self, other)
+            };
+            if matches!(
+                certified_support_relation,
+                CertifiedLineSegmentSupportRelation::Separated
+            ) {
+                return Ok(LineLineIntersection::None);
+            }
+            if !policy.is_edge_preview()
+                && let Some(contact) = opposed_shared_endpoint_intersection(self, other)
+            {
+                return Ok(contact);
+            }
+            if let Some(relation) = self.retained_offset_relation(other, policy) {
+                return match relation {
+                    RetainedLineRelation2::Coincident => intersect_collinear(self, other, policy),
+                    RetainedLineRelation2::ParallelDistinct => Ok(LineLineIntersection::None),
+                    RetainedLineRelation2::Uncertain => Ok(LineLineIntersection::Uncertain {
+                        reason: UncertaintyReason::RealSign,
+                    }),
+                };
+            }
+
+            let (rx, ry) = self.delta();
+            let (sx, sy) = other.delta();
+            let first_retained_support_delta =
+                self.has_retained_support().then(|| self.support_delta());
+            let second_retained_support_delta =
+                other.has_retained_support().then(|| other.support_delta());
+            let (support_rx, support_ry) = first_retained_support_delta
+                .as_ref()
+                .map_or((&rx, &ry), |(x, y)| (x, y));
+            let (support_sx, support_sy) = second_retained_support_delta
+                .as_ref()
+                .map_or((&sx, &sy), |(x, y)| (x, y));
+
+            let denominator = cross(support_rx, support_ry, support_sx, support_sy);
+            let proper_crossing_certified = matches!(
+                certified_support_relation,
+                CertifiedLineSegmentSupportRelation::ProperCrossing(_)
             );
-        }
-        match is_zero(&denominator, policy) {
-            Some(false) => {
-                // Without retained support, this is the fragment determinant:
-                // reuse the nonzero proof instead of rebuilding it below.
+            if proper_crossing_certified {
                 let fragment_denominator = (!self.has_retained_support()
                     && !other.has_retained_support())
                 .then_some(denominator);
-                intersect_non_parallel(
+                return intersect_non_parallel(
                     self,
                     other,
                     policy,
@@ -726,27 +741,49 @@ impl LineSeg2 {
                     &sy,
                     other.start().delta_from(self.start()),
                     fragment_denominator,
+                    true,
                     false,
-                    false,
-                )
+                );
             }
-            Some(true) => intersect_parallel(
-                self,
-                other,
-                policy,
-                support_rx,
-                support_ry,
-                other.support_start().delta_from(self.support_start()),
-            ),
-            None if !aabb_overlap_certified
-                && line_segments_decided_axis_separated(self, other, policy) =>
-            {
-                Ok(LineLineIntersection::None)
+            match is_zero(&denominator, policy) {
+                Some(false) => {
+                    // Without retained support, this is the fragment determinant:
+                    // reuse the nonzero proof instead of rebuilding it below.
+                    let fragment_denominator = (!self.has_retained_support()
+                        && !other.has_retained_support())
+                    .then_some(denominator);
+                    intersect_non_parallel(
+                        self,
+                        other,
+                        policy,
+                        &rx,
+                        &ry,
+                        &sx,
+                        &sy,
+                        other.start().delta_from(self.start()),
+                        fragment_denominator,
+                        false,
+                        false,
+                    )
+                }
+                Some(true) => intersect_parallel(
+                    self,
+                    other,
+                    policy,
+                    support_rx,
+                    support_ry,
+                    other.support_start().delta_from(self.support_start()),
+                ),
+                None if !aabb_overlap_certified
+                    && line_segments_decided_axis_separated(self, other, policy) =>
+                {
+                    Ok(LineLineIntersection::None)
+                }
+                None => Ok(LineLineIntersection::Uncertain {
+                    reason: UncertaintyReason::RealSign,
+                }),
             }
-            None => Ok(LineLineIntersection::Uncertain {
-                reason: UncertaintyReason::RealSign,
-            }),
-        }
+        })
     }
 
     /// Intersects this line segment with a circular arc.
@@ -754,9 +791,11 @@ impl LineSeg2 {
     /// Substitutes the segment's affine parameter into the circle equation and
     /// classifies the resulting quadratic roots once at the supporting-line
     /// layer, then filters those roots by the finite line interval and by the
-    /// arc sweep. Keeping the line-circle relation explicit gives future
-    /// line/arc batches a reusable exact predicate surface without moving arc
-    /// topology into the algebraic primitive.
+    /// arc sweep. Two surviving hits follow the segment's traversal.
+    /// Either operand's endpoint takes precedence over tangency or crossing.
+    ///
+    /// A single unresolved candidate makes the relation uncertain. Denied
+    /// work or cancellation blocks the query before any hits are published.
     pub fn intersect_arc(
         &self,
         arc: &CircularArc2,
@@ -777,44 +816,46 @@ impl LineSeg2 {
         arc: &CircularArc2,
         policy: &CurveContext,
     ) -> CurveResult<LineArcIntersection> {
-        if policy.is_edge_preview()
-            && let Some(result) = intersect_line_arc_edge_preview(self, arc, policy)?
-        {
-            return Ok(result);
-        }
+        crate::policy::curve_result_with_work(|| {
+            if policy.is_edge_preview()
+                && let Some(result) = intersect_line_arc_edge_preview(self, arc, policy)?
+            {
+                return Ok(result);
+            }
 
-        match self.supporting_line_circle_relation_with_policy(arc, policy)? {
-            LineCircleRelation::Disjoint => Ok(LineArcIntersection::None),
-            LineCircleRelation::Tangent { point, line_param } => {
-                match line_arc_hit_candidate(
-                    arc,
-                    point,
-                    line_param,
-                    IntersectionKind::Tangent,
-                    policy,
-                )? {
-                    LineArcCandidate::Hit(hit) => Ok(LineArcIntersection::Point(hit)),
-                    LineArcCandidate::Miss => Ok(LineArcIntersection::None),
-                    LineArcCandidate::Uncertain(reason) => {
-                        Ok(LineArcIntersection::Uncertain { reason })
+            match self.supporting_line_circle_relation_with_policy(arc, policy)? {
+                LineCircleRelation::Disjoint => Ok(LineArcIntersection::None),
+                LineCircleRelation::Tangent { point, line_param } => {
+                    match line_arc_hit_candidate(
+                        arc,
+                        point,
+                        line_param,
+                        IntersectionKind::Tangent,
+                        policy,
+                    )? {
+                        LineArcCandidate::Hit(hit) => Ok(LineArcIntersection::Point(hit)),
+                        LineArcCandidate::Miss => Ok(LineArcIntersection::None),
+                        LineArcCandidate::Uncertain(reason) => {
+                            Ok(LineArcIntersection::Uncertain { reason })
+                        }
                     }
                 }
+                LineCircleRelation::Secant {
+                    first_point,
+                    first_param,
+                    second_point,
+                    second_param,
+                } => line_arc_two_candidates(
+                    arc,
+                    (first_point, first_param),
+                    (second_point, second_param),
+                    policy,
+                ),
+                LineCircleRelation::Uncertain { reason } => {
+                    Ok(LineArcIntersection::Uncertain { reason })
+                }
             }
-            LineCircleRelation::Secant {
-                first_point,
-                first_param,
-                second_point,
-                second_param,
-            } => line_arc_two_candidates(
-                arc,
-                (first_point, first_param),
-                (second_point, second_param),
-                policy,
-            ),
-            LineCircleRelation::Uncertain { reason } => {
-                Ok(LineArcIntersection::Uncertain { reason })
-            }
-        }
+        })
     }
 
     /// Classifies the relation between this segment's supporting line and an
@@ -848,6 +889,9 @@ impl LineSeg2 {
     /// assert_eq!(hit.point, p(0, 1));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
+    ///
+    /// Work denial or cancellation blocks even a contact established
+    /// directly from an incident segment endpoint.
     pub fn supporting_line_circle_relation(
         &self,
         arc: &CircularArc2,
@@ -868,33 +912,35 @@ impl LineSeg2 {
         arc: &CircularArc2,
         policy: &CurveContext,
     ) -> CurveResult<LineCircleRelation> {
-        // A line endpoint certified on the stored circle deflates the
-        // line-circle quadratic exactly. Arc endpoints are recognized by
-        // identity; any other endpoint, such as an earlier cut of this line
-        // at the same circle, by its exact circle residual. Solving the
-        // undeflated quadratic would instead reach that endpoint through a
-        // new square root whose parameter cannot be certified to be 0 or 1.
-        let endpoints_certified = arc.endpoints_on_stored_circle_are_certified();
-        let incident = |point: &Point2| {
-            (endpoints_certified
-                && arc.contains_endpoint(point, &CurveContext::STRICT) == Some(true))
-                || {
-                    let (dx, dy) = point.delta_from(arc.center());
-                    crate::classify::is_zero(
-                        &(dot(&dx, &dy, &dx, &dy) - arc.radius_squared_ref()),
-                        &CurveContext::STRICT,
-                    ) == Some(true)
-                }
-        };
-        if let Some(relation) = line_circle_relation_at_endpoints(
-            self,
-            arc.center(),
-            [incident(self.start()), incident(self.end())],
-            policy,
-        )? {
-            return Ok(relation);
-        }
-        line_circle_relation_from_supports(self, arc.center(), arc.radius_squared_ref(), policy)
+        crate::policy::curve_result_with_work(|| {
+            // A line endpoint certified on the stored circle deflates the
+            // line-circle quadratic exactly. Arc endpoints are recognized by
+            // identity; any other endpoint, such as an earlier cut of this line
+            // at the same circle, by its exact circle residual. Solving the
+            // undeflated quadratic would instead reach that endpoint through a
+            // new square root whose parameter cannot be certified to be 0 or 1.
+            let endpoints_certified = arc.endpoints_on_stored_circle_are_certified();
+            let incident = |point: &Point2| {
+                (endpoints_certified
+                    && arc.contains_endpoint(point, &CurveContext::STRICT) == Some(true))
+                    || {
+                        let (dx, dy) = point.delta_from(arc.center());
+                        crate::classify::is_zero(
+                            &(dot(&dx, &dy, &dx, &dy) - arc.radius_squared_ref()),
+                            &CurveContext::STRICT,
+                        ) == Some(true)
+                    }
+            };
+            if let Some(relation) = line_circle_relation_at_endpoints(
+                self,
+                arc.center(),
+                [incident(self.start()), incident(self.end())],
+                policy,
+            )? {
+                return Ok(relation);
+            }
+            line_circle_relation_from_supports(self, arc.center(), arc.radius_squared_ref(), policy)
+        })
     }
 }
 
@@ -977,50 +1023,55 @@ pub(crate) fn line_circle_relation_from_supports(
     circle_radius_squared: &Real,
     policy: &CurveContext,
 ) -> CurveResult<LineCircleRelation> {
-    let (dx, dy) = line.delta();
-    let start_from_center = line.start().delta_from(circle_center);
-    let a = dot(&dx, &dy, &dx, &dy);
-    let half_b = dot(&start_from_center.0, &start_from_center.1, &dx, &dy);
-    let c = dot(
-        &start_from_center.0,
-        &start_from_center.1,
-        &start_from_center.0,
-        &start_from_center.1,
-    ) - circle_radius_squared;
-    let discriminant = (&half_b * &half_b) - (&a * &c);
+    crate::policy::curve_result_with_work(|| {
+        let (dx, dy) = line.delta();
+        let start_from_center = line.start().delta_from(circle_center);
+        let a = dot(&dx, &dy, &dx, &dy);
+        let half_b = dot(&start_from_center.0, &start_from_center.1, &dx, &dy);
+        let c = dot(
+            &start_from_center.0,
+            &start_from_center.1,
+            &start_from_center.0,
+            &start_from_center.1,
+        ) - circle_radius_squared;
+        let discriminant = (&half_b * &half_b) - (&a * &c);
 
-    match crate::classify::real_sign(&discriminant, policy) {
-        Some(RealSign::Negative) => Ok(LineCircleRelation::Disjoint),
-        Some(RealSign::Zero) => {
-            let parameter = ((-half_b) / &a)?;
-            let point = line_point_at_for_policy(line, &parameter, policy)?;
-            Ok(LineCircleRelation::Tangent {
-                point,
-                line_param: parameter,
-            })
+        match crate::classify::real_sign(&discriminant, policy) {
+            Some(RealSign::Negative) => Ok(LineCircleRelation::Disjoint),
+            Some(RealSign::Zero) => {
+                let parameter = ((-half_b) / &a)?;
+                let point = line_point_at_for_policy(line, &parameter, policy)?;
+                Ok(LineCircleRelation::Tangent {
+                    point,
+                    line_param: parameter,
+                })
+            }
+            Some(RealSign::Positive) => {
+                let sqrt_discriminant = discriminant.clone().sqrt()?;
+                let negative_half_b = -half_b;
+                // Positive discriminant proves a=|D|^2>0, hence these two
+                // quadratic branches already certify increasing parameter order.
+                let first_param = ((&negative_half_b - &sqrt_discriminant) / &a)?;
+                let second_param = ((negative_half_b + sqrt_discriminant) / &a)?;
+                let first_point = line_point_at_for_policy(line, &first_param, policy)?;
+                let second_point = line_point_at_for_policy(line, &second_param, policy)?;
+                Ok(LineCircleRelation::Secant {
+                    first_point,
+                    first_param,
+                    second_point,
+                    second_param,
+                })
+            }
+            None => Ok(LineCircleRelation::Uncertain {
+                reason: UncertaintyReason::RealSign,
+            }),
         }
-        Some(RealSign::Positive) => {
-            let sqrt_discriminant = discriminant.clone().sqrt()?;
-            let negative_half_b = -half_b;
-            // Positive discriminant proves a=|D|^2>0, hence these two
-            // quadratic branches already certify increasing parameter order.
-            let first_param = ((&negative_half_b - &sqrt_discriminant) / &a)?;
-            let second_param = ((negative_half_b + sqrt_discriminant) / &a)?;
-            let first_point = line_point_at_for_policy(line, &first_param, policy)?;
-            let second_point = line_point_at_for_policy(line, &second_param, policy)?;
-            Ok(LineCircleRelation::Secant {
-                first_point,
-                first_param,
-                second_point,
-                second_param,
-            })
-        }
-        None => Ok(LineCircleRelation::Uncertain {
-            reason: UncertaintyReason::RealSign,
-        }),
-    }
+    })
 }
 
+/// Solve the line quadratic in binary64 for edge preview only. The scaled discriminant
+/// band merges near tangencies. Unusable inputs or discriminants decline the shortcut.
+/// Conversion errors propagate and accepted roots still require finite domain checks.
 fn intersect_line_arc_edge_preview(
     line: &LineSeg2,
     arc: &CircularArc2,
@@ -1120,13 +1171,23 @@ fn intersect_line_arc_edge_preview(
     line_arc_two_candidates(arc, candidate(first)?, candidate(second)?, policy).map(Some)
 }
 
+/// Partial orientation proof for two finite line segments. Neither a common endpoint nor
+/// collinear overlap is a proper crossing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CertifiedLineSegmentSupportRelation {
+    /// Both endpoints of one segment lie strictly on the same side of the other's line.
     Separated,
-    ProperCrossing(RealSign),
+    /// Each pair of endpoints strictly straddles the other supporting line.
+    ProperCrossing(
+        /// Side of the second start point relative to the directed first line.
+        RealSign,
+    ),
+    /// Some needed sign is missing or zero. Resolve the pair with the general kernel.
     Unknown,
 }
 
+/// Filter orientations from the original coordinates of both segments. Missing floating
+/// signs can still be supplied by checked rational arithmetic.
 pub(crate) fn certified_line_segment_support_relation(
     first: &LineSeg2,
     second: &LineSeg2,
@@ -1140,6 +1201,8 @@ pub(crate) fn certified_line_segment_support_relation(
     certified_line_segment_support_relation_with_filter(first, second, floating)
 }
 
+/// Reuse the first determinant filter across a sweep row. Both arrays must be lossless
+/// binary64 views of their corresponding endpoints in traversal order.
 pub(crate) fn certified_line_segment_support_relation_with_exact_dyadic_f64_filter(
     first: &LineSeg2,
     second: &LineSeg2,
@@ -1164,6 +1227,8 @@ pub(crate) fn certified_line_segment_support_relation_with_exact_dyadic_f64_filt
     )
 }
 
+/// Ask the paired filter for each direction only when needed. A missing filter leaves
+/// all four signs available for exact fallback.
 fn certified_line_segment_support_relation_with_filter(
     first: &LineSeg2,
     second: &LineSeg2,
@@ -1177,6 +1242,8 @@ fn certified_line_segment_support_relation_with_filter(
     )
 }
 
+/// Fill missing orientation signs with checked word arithmetic. One same-side proof
+/// suffices for separation. A crossing needs strict opposite signs in both directions.
 fn certified_line_segment_support_relation_with_floating_signs<FirstSigns, SecondSigns>(
     first: &LineSeg2,
     second: &LineSeg2,
@@ -1187,6 +1254,7 @@ where
     FirstSigns: FnOnce() -> (Option<RealSign>, Option<RealSign>),
     SecondSigns: FnOnce() -> (Option<RealSign>, Option<RealSign>),
 {
+    /// Keep certified signs and try checked rational determinants for the missing ones.
     fn orientations(
         line: &LineSeg2,
         first: &Point2,
@@ -1211,6 +1279,7 @@ where
         signs
     }
 
+    /// Require two decided, equal nonzero signs to exclude the segment.
     fn strictly_same_side(first: Option<RealSign>, second: Option<RealSign>) -> bool {
         matches!(
             (first, second),
@@ -1219,6 +1288,7 @@ where
         )
     }
 
+    /// Require a strict sign change, excluding endpoints on the line.
     fn strictly_opposite_sides(first: Option<RealSign>, second: Option<RealSign>) -> bool {
         matches!(
             (first, second),
@@ -1250,11 +1320,14 @@ where
     }
 }
 
+/// Reject a pair only when every cross-segment endpoint comparison along one axis proves
+/// a strict gap in the same direction. Equality keeps touching boxes eligible.
 fn line_segments_decided_axis_separated(
     first: &LineSeg2,
     second: &LineSeg2,
     policy: &CurveContext,
 ) -> bool {
+    /// Prove all four strict inequalities on one axis without sorting either pair.
     fn endpoints_strictly_before(
         first: [&Real; 2],
         second: [&Real; 2],
@@ -1284,12 +1357,12 @@ fn line_segments_decided_axis_separated(
 impl CircularArc2 {
     /// Classifies the relation between this arc's full circle and another.
     ///
-    /// This ignores both finite arc sweeps. The returned point witnesses are
-    /// therefore suitable for exact arc-arc filtering, containment probes, and
-    /// future batch dispatch without recomputing the radical-axis algebra.
-    /// Structural-dispatch note: cached exact-rational radius and center facts
-    /// can later select specialized circle-circle reducers here, while this
-    /// API remains the semantic boundary seen by curve topology.
+    /// This ignores both finite arc sweeps. Equal centers require only a
+    /// comparison of squared radii. For distinct centers, the two secant
+    /// witnesses lie to the left and right, respectively, of the directed
+    /// line from this center to the other.
+    ///
+    /// Work denial or cancellation blocks the query even for coincident circles.
     pub fn circle_relation(&self, other: &Self) -> crate::ExactCurveResult<CircleCircleRelation> {
         self.circle_relation_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1325,6 +1398,9 @@ impl CircularArc2 {
     /// A positive-length intersection crossing a full-turn seam is split into
     /// continuous paired ranges. Two disconnected shared intervals on proper
     /// arcs also yield [`ArcArcIntersection::TwoOverlaps`].
+    ///
+    /// An unresolved sweep can make the relation uncertain. Denied work
+    /// or cancellation blocks publication of isolated and shared contacts alike.
     pub fn intersect_arc(&self, other: &Self) -> crate::ExactCurveResult<ArcArcIntersection> {
         self.intersect_arc_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -1342,30 +1418,35 @@ impl CircularArc2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<ArcArcIntersection> {
-        let center_delta = other.center().delta_from(self.center());
-        let center_distance_squared = dot(
-            &center_delta.0,
-            &center_delta.1,
-            &center_delta.0,
-            &center_delta.1,
-        );
+        crate::policy::curve_result_with_work(|| {
+            let center_delta = other.center().delta_from(self.center());
+            let center_distance_squared = dot(
+                &center_delta.0,
+                &center_delta.1,
+                &center_delta.0,
+                &center_delta.1,
+            );
 
-        match is_zero(&center_distance_squared, policy) {
-            Some(true) => intersect_concentric_arcs(self, other, policy),
-            Some(false) => intersect_distinct_circle_arcs(
-                self,
-                other,
-                center_delta,
-                center_distance_squared,
-                policy,
-            ),
-            None => Ok(ArcArcIntersection::Uncertain {
-                reason: UncertaintyReason::RealSign,
-            }),
-        }
+            match is_zero(&center_distance_squared, policy) {
+                Some(true) => intersect_concentric_arcs(self, other, policy),
+                Some(false) => intersect_distinct_circle_arcs(
+                    self,
+                    other,
+                    center_delta,
+                    center_distance_squared,
+                    policy,
+                ),
+                None => Ok(ArcArcIntersection::Uncertain {
+                    reason: UncertaintyReason::RealSign,
+                }),
+            }
+        })
     }
 }
 
+/// Classify full circles from their centers and squared radii without requiring arc
+/// endpoints. Resolve concentricity before dividing by the squared center distance and
+/// preserve undecided signs.
 pub(crate) fn circle_relation_from_supports(
     first_center: &Point2,
     first_radius_squared: &Real,
@@ -1373,38 +1454,44 @@ pub(crate) fn circle_relation_from_supports(
     second_radius_squared: &Real,
     policy: &CurveContext,
 ) -> CurveResult<CircleCircleRelation> {
-    let center_delta = second_center.delta_from(first_center);
-    let center_distance_squared = dot(
-        &center_delta.0,
-        &center_delta.1,
-        &center_delta.0,
-        &center_delta.1,
-    );
-    match is_zero(&center_distance_squared, policy) {
-        Some(true) => {
-            let radius_delta = first_radius_squared - second_radius_squared;
-            match is_zero(&radius_delta, policy) {
-                Some(true) => Ok(CircleCircleRelation::Coincident),
-                Some(false) => Ok(CircleCircleRelation::Disjoint),
-                None => Ok(CircleCircleRelation::Uncertain {
-                    reason: UncertaintyReason::RealSign,
-                }),
+    crate::policy::curve_result_with_work(|| {
+        let center_delta = second_center.delta_from(first_center);
+        let center_distance_squared = dot(
+            &center_delta.0,
+            &center_delta.1,
+            &center_delta.0,
+            &center_delta.1,
+        );
+        match is_zero(&center_distance_squared, policy) {
+            Some(true) => {
+                let radius_delta = first_radius_squared - second_radius_squared;
+                match is_zero(&radius_delta, policy) {
+                    Some(true) => Ok(CircleCircleRelation::Coincident),
+                    Some(false) => Ok(CircleCircleRelation::Disjoint),
+                    None => Ok(CircleCircleRelation::Uncertain {
+                        reason: UncertaintyReason::RealSign,
+                    }),
+                }
             }
+            Some(false) => circle_relation_for_distinct_supports(
+                first_center,
+                first_radius_squared,
+                second_radius_squared,
+                center_delta,
+                center_distance_squared,
+                policy,
+            ),
+            None => Ok(CircleCircleRelation::Uncertain {
+                reason: UncertaintyReason::RealSign,
+            }),
         }
-        Some(false) => circle_relation_for_distinct_supports(
-            first_center,
-            first_radius_squared,
-            second_radius_squared,
-            center_delta,
-            center_distance_squared,
-            policy,
-        ),
-        None => Ok(CircleCircleRelation::Uncertain {
-            reason: UncertaintyReason::RealSign,
-        }),
-    }
+    })
 }
 
+/// Solve the two nonparallel fragment parameters by determinants. Prefer known symbolic
+/// endpoints, reuse supplied denominator or interior proofs, and construct a dyadic
+/// quotient directly only with certified dyadic inputs. Unresolved membership blocks a
+/// hit.
 fn intersect_non_parallel(
     a: &LineSeg2,
     b: &LineSeg2,
@@ -1556,13 +1643,20 @@ fn intersect_non_parallel(
     })
 }
 
+/// Location of a rational parameter relative to the closed segment before forming its
+/// quotient.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ExactUnitIntervalLocation {
+    /// Strictly below zero or above one, so the finite segment misses.
     Outside,
+    /// Strictly between zero and one, excluding both vertices.
     Interior,
+    /// Equal to zero or one. The caller chooses which stored vertex to reuse.
     Endpoint,
 }
 
+/// Compare a borrowed rational numerator with zero and its signed denominator. A zero
+/// denominator or missing rational representation yields no certificate.
 fn exact_rational_quotient_unit_interval(
     numerator: &Real,
     denominator: &Real,
@@ -1585,6 +1679,8 @@ fn exact_rational_quotient_unit_interval(
     }
 }
 
+/// Check for borrowed rational carriers on all four coordinates before relying on the
+/// parameter solve to detect endpoint contacts.
 fn line_endpoints_are_exact_rational(line: &LineSeg2) -> bool {
     [
         line.start().x(),
@@ -1596,6 +1692,8 @@ fn line_endpoints_are_exact_rational(line: &LineSeg2) -> bool {
     .all(|coordinate| coordinate.exact_rational_ref().is_some())
 }
 
+/// Evaluate the first fragment at the solved parameter using its already computed
+/// displacement and affine scalar operations.
 fn line_intersection_point_at(
     line: &LineSeg2,
     parameter: &Real,
@@ -1608,6 +1706,8 @@ fn line_intersection_point_at(
     )
 }
 
+/// Reuse the stored start or end when comparison establishes zero or one. Any missing
+/// proof leaves the caller to evaluate the point.
 fn line_point_at_unit_endpoint(
     line: &LineSeg2,
     parameter: &Real,
@@ -1621,6 +1721,9 @@ fn line_point_at_unit_endpoint(
     }
 }
 
+/// Search shared vertices first, then test each endpoint against the opposite segment.
+/// Nonparallel supports guarantee uniqueness. A miss here still leaves the interior
+/// solve.
 fn non_parallel_endpoint_intersection(
     a: &LineSeg2,
     b: &LineSeg2,
@@ -1661,6 +1764,8 @@ fn non_parallel_endpoint_intersection(
     Ok(None)
 }
 
+/// At an identical endpoint a strictly negative dot product of outgoing directions
+/// excludes collinear overlap. Otherwise defer to the general support predicates.
 fn opposed_shared_endpoint_intersection(
     a: &LineSeg2,
     b: &LineSeg2,
@@ -1697,6 +1802,8 @@ fn opposed_shared_endpoint_intersection(
     None
 }
 
+/// For parallel directions test the displacement against the first direction. Only a
+/// decided zero determinant admits interval clipping.
 fn intersect_parallel(
     a: &LineSeg2,
     b: &LineSeg2,
@@ -1715,6 +1822,9 @@ fn intersect_parallel(
     }
 }
 
+/// Clip the second segment to the first unit interval. Distinguish a gap, a shared
+/// endpoint and positive extent. Preserve the second parameter direction even when
+/// reversed.
 fn intersect_collinear(
     a: &LineSeg2,
     b: &LineSeg2,
@@ -1766,6 +1876,9 @@ fn intersect_collinear(
     }
 }
 
+/// Recover an unrestricted parameter for an incident point on a nondegenerate line,
+/// preferring the x component. Propagate division failure or inability to choose a
+/// usable component.
 fn parameter_on_line(line: &LineSeg2, point: &Point2, policy: &CurveContext) -> CurveResult<Real> {
     let (dx, dy) = line.delta();
     let delta = point.delta_from(line.start());
@@ -1782,18 +1895,26 @@ fn parameter_on_line(line: &LineSeg2, point: &Point2, policy: &CurveContext) -> 
     }
 }
 
+/// Evaluate the oriented planar determinant as a difference of products for support and
+/// parameter tests.
 fn cross(ax: &Real, ay: &Real, bx: &Real, by: &Real) -> Real {
     Real::diff_of_products(ax, by, ay, bx)
 }
 
+/// Use the exact signed product sum for a planar determinant whose four components are
+/// already known to be dyadic.
 fn cross_exact_dyadic(ax: &Real, ay: &Real, bx: &Real, by: &Real) -> Real {
     Real::exact_rational_signed_product_sum_known_dyadic([true, false], [[ax, by], [ay, bx]])
 }
 
+/// Pair two planar vectors with the Euclidean inner product used by the circle
+/// equations.
 fn dot(ax: &Real, ay: &Real, bx: &Real, by: &Real) -> Real {
     Real::dot2_refs([ax, ay], [bx, by])
 }
 
+/// Filter both secant roots in increasing line order. An unresolved candidate blocks
+/// publication even when the other hit is known.
 fn line_arc_two_candidates(
     arc: &CircularArc2,
     first: (Point2, Real),
@@ -2257,6 +2378,9 @@ fn same_circle_overlap_intervals(
     }))
 }
 
+/// Intersect arcs with distinct centers. Filter tangent and secant witnesses through
+/// both sweeps. Edge preview may supply approximate candidates before the radical-axis
+/// solve.
 fn intersect_distinct_circle_arcs(
     a: &CircularArc2,
     b: &CircularArc2,
@@ -2297,6 +2421,9 @@ fn intersect_distinct_circle_arcs(
     }
 }
 
+/// Project onto the line of centers using the nonzero squared separation. The signed
+/// squared height decides disjointness, tangency or two contacts, left then right of the
+/// directed center line.
 fn circle_relation_for_distinct_supports(
     first_center: &Point2,
     first_radius_squared: &Real,
@@ -2339,6 +2466,9 @@ fn circle_relation_for_distinct_supports(
     }
 }
 
+/// Construct binary64 candidates for edge preview. Decline unusable circle data and
+/// nearly coincident centers. Treat heights within the squared tolerance as tangencies
+/// and propagate conversion failures.
 fn intersect_distinct_circle_arcs_edge_preview(
     a: &CircularArc2,
     b: &CircularArc2,
@@ -2400,6 +2530,8 @@ fn intersect_distinct_circle_arcs_edge_preview(
     arc_arc_two_candidates(a, b, first, second, policy).map(Some)
 }
 
+/// Extract both centers followed by both squared radii as lossy finite binary64 values.
+/// Missing or nonfinite coordinates prevent preview.
 fn preview_circle_data(a: &CircularArc2, b: &CircularArc2) -> Option<[f64; 6]> {
     let data = [
         a.center().x().to_f64_lossy()?,
@@ -2413,6 +2545,8 @@ fn preview_circle_data(a: &CircularArc2, b: &CircularArc2) -> Option<[f64; 6]> {
     data.iter().all(|value| value.is_finite()).then_some(data)
 }
 
+/// Scale the larger configured preview tolerance, or the default factor of 1e-12, by the
+/// largest absolute center coordinate or radius with a unit floor.
 fn preview_length_tolerance(values: [f64; 6]) -> f64 {
     let scale = values.into_iter().map(f64::abs).fold(1.0_f64, f64::max);
     crate::policy::preview_tolerance()
@@ -2420,6 +2554,8 @@ fn preview_length_tolerance(values: [f64; 6]) -> f64 {
         .unwrap_or(1e-12 * scale)
 }
 
+/// Keep the construction order of secant witnesses that pass both sweeps. Either
+/// unresolved candidate prevents a complete result.
 fn arc_arc_two_candidates(
     a: &CircularArc2,
     b: &CircularArc2,
@@ -2443,13 +2579,25 @@ fn arc_arc_two_candidates(
     }
 }
 
+/// Disposition of one supporting-circle contact after checking the finite arc sweeps.
 #[allow(clippy::large_enum_variant)]
 enum ArcArcCandidate {
-    Hit(ArcArcIntersectionPoint),
+    /// Both sweeps contain the point and both local fractions are available.
+    Hit(
+        /// Contact kind, position and both local sweep parameters.
+        ArcArcIntersectionPoint,
+    ),
+    /// One sweep excludes the point.
     Miss,
-    Uncertain(UncertaintyReason),
+    /// A sweep, endpoint or fraction could not be resolved.
+    Uncertain(
+        /// Reason the candidate cannot be accepted or excluded.
+        UncertaintyReason,
+    ),
 }
 
+/// Test arc sweeps in operand order, give endpoint incidence precedence over tangency or
+/// crossing, and retain both angular parameters for later splitting.
 fn arc_arc_hit_candidate(
     a: &CircularArc2,
     b: &CircularArc2,
@@ -2496,13 +2644,26 @@ fn arc_arc_hit_candidate(
     }))
 }
 
+/// Disposition of a supporting line and circle contact on the bounded operands.
 #[allow(clippy::large_enum_variant)]
 enum LineArcCandidate {
-    Hit(LineArcIntersectionPoint),
+    /// The line interval and arc sweep both admit the point.
+    Hit(
+        /// Contact kind and position with the two distinct parameter charts.
+        LineArcIntersectionPoint,
+    ),
+    /// At least one of the two finite domains excludes the point.
     Miss,
-    Uncertain(UncertaintyReason),
+    /// Membership or the evidence required for a finite hit is unresolved.
+    Uncertain(
+        /// First unresolved decision needed for this candidate.
+        UncertaintyReason,
+    ),
 }
 
+/// Try strict interval and sweep exclusions before using a permitted terminal decision.
+/// Classify a boundary hit as an endpoint and retain the angular fraction alongside the
+/// line parameter.
 fn line_arc_hit_candidate(
     arc: &CircularArc2,
     point: Point2,
@@ -2566,6 +2727,9 @@ fn line_arc_hit_candidate(
     }))
 }
 
+/// For edge preview, lift a finite floating interpolant when available. Otherwise
+/// evaluate the line with the rational normal form of its parameter when that form
+/// exists.
 fn line_point_at_for_policy(
     line: &LineSeg2,
     line_param: &Real,
@@ -2606,6 +2770,56 @@ fn line_point_at_for_policy(
 mod tests {
     use super::*;
 
+    /// Disjoint boxes, an exact crossing and coincident supports all require a
+    /// live work scope. A fresh query must still recover the unit-circle contacts.
+    #[test]
+    fn primitive_intersections_after_work_denial() {
+        let p = Point2::from_values;
+        let line = LineSeg2::try_new(p(-2, 0), p(2, 0)).unwrap();
+        let vertical = LineSeg2::try_new(p(0, -1), p(0, 1)).unwrap();
+        let far = LineSeg2::try_new(p(3, 0), p(4, 0)).unwrap();
+        let arc = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap();
+        let a = Segment2::Arc(arc.clone());
+        let b = Segment2::Line(line.clone());
+        crate::test_support::after_denial(|| {
+            let blocked = |error: Option<crate::ExactCurveError>| {
+                matches!(error, Some(crate::ExactCurveError::Blocked(b))
+                    if b.reason() == crate::UncertaintyReason::BudgetExhausted)
+            };
+            assert_eq!(
+                [
+                    blocked(line.intersect_line(&far).err()),
+                    blocked(line.intersect_line(&vertical).err()),
+                    blocked(line.intersect_arc(&arc).err()),
+                    blocked(line.supporting_line_circle_relation(&arc).err()),
+                    blocked(arc.circle_relation(&arc).err()),
+                    blocked(arc.intersect_arc(&arc).err()),
+                    blocked(a.intersect_segment(&b).err()),
+                ],
+                [true; 7]
+            );
+        });
+        assert!(line.intersect_line(&far).unwrap().is_none());
+        assert!(matches!(line.intersect_line(&vertical).unwrap(),
+            LineLineIntersection::Point { point, kind: IntersectionKind::Crossing, .. } if point == p(0,0)));
+        assert!(
+            line.supporting_line_circle_relation(&arc)
+                .unwrap()
+                .is_secant()
+        );
+        assert!(matches!(line.intersect_arc(&arc).unwrap(),
+            LineArcIntersection::Point(hit) if hit.point == p(1,0) && hit.kind == IntersectionKind::Endpoint));
+        assert_eq!(
+            arc.circle_relation(&arc).unwrap(),
+            CircleCircleRelation::Coincident
+        );
+        assert!(
+            matches!(arc.intersect_arc(&arc).unwrap(), ArcArcIntersection::Overlap { segment, .. } if segment == arc)
+        );
+    }
+
+    /// Keep a certified sweep exclusion independent of an unresolved line endpoint in
+    /// both directions and under both policies.
     #[test]
     fn line_arc_domain_exclusion_does_not_consume_unneeded_ordering() {
         let sine = Real::e().sin();
@@ -2654,6 +2868,8 @@ mod tests {
         }
     }
 
+    /// Retain a known endpoint match even when equality with the opposite endpoint
+    /// cannot be decided.
     #[test]
     fn arc_endpoint_membership_survives_an_unresolved_other_endpoint() {
         let sine = Real::e().sin();
@@ -2684,6 +2900,8 @@ mod tests {
         }
     }
 
+    /// Reinsert algebraic secant contacts as line endpoints and check the remaining
+    /// secant and tangent cases against the original circle.
     #[test]
     fn line_arc_reentry_preserves_certified_algebraic_endpoints() {
         let center = Point2::from_values(0, 0);
@@ -2799,6 +3017,8 @@ mod tests {
         contact - domain + Real::from(2).powi_i64(-3000).unwrap()
     }
 
+    /// Recover the sole common point of opposed rays under operand exchange and reversal
+    /// without expanding a hard zero determinant.
     #[test]
     fn shared_line_endpoints_do_not_require_a_zero_determinant() {
         let theta = (Real::pi() / Real::from(24)).unwrap();
@@ -2858,6 +3078,8 @@ mod tests {
         }
     }
 
+    /// Recover the exact crossing and midpoint parameters even with a nontrivial
+    /// symbolic coordinate.
     #[test]
     fn line_intersection_reuses_a_certified_nonzero_determinant() {
         let extent = exact_normal_positive();
@@ -2901,6 +3123,8 @@ mod tests {
         );
     }
 
+    /// Cover both denominator signs, both endpoints and exterior sides, and decline a
+    /// zero denominator.
     #[test]
     fn exact_rational_quotient_interval_handles_both_denominator_signs() {
         for (numerator, denominator, expected) in [
@@ -2929,6 +3153,8 @@ mod tests {
         );
     }
 
+    /// Distinguish separation, oriented crossing and collinear fallback. Include
+    /// rational thirds beyond exact binary64 coordinates.
     #[test]
     fn certified_support_separation_is_conservative() {
         let line = |start: (i32, i32), end: (i32, i32)| {
@@ -2972,6 +3198,8 @@ mod tests {
         );
     }
 
+    /// Compare the box-certified dispatch with the ordinary kernel on separation,
+    /// crossing, touching and overlap.
     #[test]
     fn certified_aabb_line_kernel_matches_public_fallback() {
         let point = |x, y| Point2::new(Real::from(x), Real::from(y));
@@ -3003,6 +3231,8 @@ mod tests {
         }
     }
 
+    /// Require a proper crossing proof before comparing fused dyadic point and parameter
+    /// construction with ordinary intersection.
     #[test]
     fn fused_proper_crossing_kernel_matches_public_exact_intersection() {
         let point =

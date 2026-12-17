@@ -52034,6 +52034,66 @@ Local evidence branch `rustdoc-overlap-admission-20261217` at
 `6a4b3ce8bb2f364c5064d30003a37b8f4d7f2555` retains `docs/evidence/2026-12-17-overlap-admission`
 (52 files, 925,060 bytes, digest `5fa8d7c0627675374552d6e55d2c3d8f9273191fc98303d03f99f7aa17284e32`).
 
+## Hypercurve primitive intersections and contour events (17 December 2026)
+
+Reviewed the line and arc dispatch, orientation filters, finite candidate
+classification, overlap ranges and point construction in
+`crates/hypercurve/src/intersect.rs`. Followed their use in
+`crates/hypercurve/src/events.rs` through box pruning, dense and sparse
+candidate schedules, normalized contacts, connectivity and local ordering.
+Checked the two collection entry points in `crates/hypercurve/src/contour.rs`
+and shared work polling in `crates/hypercurve/src/policy.rs` with
+`crates/hypercurve/src/policy/budget_tests.rs`. This review concerns
+P14, P17 and the certainty and resource boundaries of P19–P20.
+
+On `acf73cf507040bf579384ddb9843f62d69d24519` three new tests failed.
+Inside a scope that had refused one refinement, seven primitive and three
+contour queries missed the required work blocker. Cancelling a live scope
+also failed to block empty event admission and ordering. The tests inspect
+the query result before the outer work scope can discard it.
+
+- Check shared work on entry and before returning successful relations
+  or collections, with additional polls in the event loops. Keep the
+  construction's own errors and the original geometric predicate order.
+  No new work units are charged. A fourth regression checks that a denied
+  callback never runs, a refusal inside the callback prevents publication,
+  and a zero-cost retry succeeds with zero available units.
+- The same three failing bodies now pass. Retry witnesses include a
+  crossing at the origin, a unit-circle secant with only the positive
+  x endpoint on the quarter arc, coincident circles, a common arc, a
+  simple rectangle, a disjoint pair and ordered crossings at `(1,0)`
+  and `(3,0)`. These checks cover recorded denial and cancellation.
+  They do not establish bounded cancellation latency, a total memory
+  bound or recovery from every allocation failure.
+
+Each configuration removed 100 declaration gaps and 16 previously
+undocumented registered tests with no new gaps. Separately checked the
+descriptions of 14 function-local items in both compiler expansions,
+including the packed pair field and four orientation or separation
+helpers. The local pair derives a value copy and clone of the packed
+word. Generated implementations remain distinct from authored coverage.
+The library inventories still show 663 nonpublic declaration gaps,
+32 handwritten trait members, 1,636/1,673 derived members and 244/293
+named re-exports without their own prose. Test builds add 43/48 derived
+members. Documented library tests reached 2,032/2,756 and 2,097/2,821.
+
+Both default and optimized all-feature builds passed 119 selected unit
+tests. Default integration targets passed 68 tests plus one selected
+doctest. A focused rerun passed 32 unit and five Boolean tests. The
+optimized integration run passed 186 tests. This includes all 21 cases
+in `crates/hypercurve/tests/hypercurve_fragments.rs`. The previously
+unfinished 512-case radial stress property completed under release with
+all features. Its assertion excludes radius mismatch, allowing other
+declines. The full fragment target took 281.69 seconds on this run.
+Both private HTML and JSON builds, test expansions, test-only comparisons,
+formatting, Hypercurve all-feature library and test Clippy with warnings
+denied and 25 documentation-tool tests passed. Full workflows remain
+waived for this session.
+
+Local evidence branch `rustdoc-primitive-events-20261217` at
+`144bc88455f7fb59258f7dacec0ebe48c2995f96` retains `docs/evidence/2026-12-17-primitive-events`
+(45 files, 732,712 bytes, digest `cd47865bccf8a6d34c0cf981b9a64636e9b4cfe4158a4913a81cc9f54a70d6c8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

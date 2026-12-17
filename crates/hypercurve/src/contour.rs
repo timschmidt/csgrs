@@ -624,7 +624,9 @@ impl Contour2 {
         )
     }
 
-    /// Collects normalized topology events against another contour.
+    /// Validate both contours and collect point, overlap and uncertain events.
+    /// Segment indices follow the original operand order. A disjoint pair
+    /// yields an empty set. Denied work or cancellation blocks collection.
     pub fn intersect_contour(
         &self,
         other: &Self,
@@ -654,8 +656,9 @@ impl Contour2 {
     /// Adjacent segment endpoint contacts are ordinary contour connectivity and
     /// are filtered out. Crossings, tangencies, endpoint contacts, and overlaps
     /// that are not just the connected vertex remain in the result. This keeps
-    /// the same exact pair enumeration used for contour-pair intersections,
-    /// with the bounding-box candidate pruning pattern described by sweep-line scheduling.
+    /// one record per retained contact of each unordered segment pair.
+    /// An undecided vertex match leaves an uncertain event. Denied work or
+    /// cancellation blocks collection even for a simple loop.
     pub fn intersect_self(&self) -> crate::ExactCurveResult<crate::ContourIntersectionSet> {
         self.intersect_self_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
