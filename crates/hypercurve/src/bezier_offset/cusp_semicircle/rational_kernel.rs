@@ -323,6 +323,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Isolate the rational target parameter over a selected center. Check tangent
+    /// candidates against the original radial and speed conditions and keep only the
+    /// selected half. For a vanishing norm distinguish an authored component from a
+    /// conjugate component before retaining the residual roots.
     pub(in crate::bezier_offset) fn selected_parallel_normal_rational_selected_fiber_intersections(
         &self,
         other: &RationalBezier2,
@@ -1284,6 +1288,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         }) == Classification::Decided(true))
     }
 
+    /// Intersect a rational target in the recursive center field. A zero equation
+    /// triggers component replay. Otherwise keep selected visits with point evidence and
+    /// tangent cross signs, and build a requested angular map only for interior
+    /// contacts. The target system must have unit speed factor.
     pub(in crate::bezier_offset) fn recursive_selected_radial_rational_intersections_internal(
         &self,
         other: &RationalBezier2,
@@ -1331,8 +1339,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             )?,
             Ok
         );
-        let mut contacts = Vec::with_capacity(candidates.len());
+        let mut contacts = decided!(crate::storage::workspace(candidates.len()), Ok);
         for candidate in candidates {
+            decided!(crate::policy::decided_after_work(()), Ok);
             let location = match policy.strict_predicate_pass(|| {
                 system.contact_location_at_region_parameter(&candidate, policy)
             })? {
@@ -1351,16 +1360,16 @@ impl BezierAlgebraicCuspSemicircle2 {
                 Ok
             );
             let tangent_dot_sign = if other.degree() == 1 {
-                match policy.strict_predicate_pass(|| {
-                    system.expression_sign_at_region_parameter(
-                        &system.tangent_dot_source,
-                        &candidate,
-                        policy,
-                    )
-                })? {
-                    Classification::Decided(sign) => Some(sign),
-                    Classification::Uncertain(_) => None,
-                }
+                decided!(
+                    crate::policy::optional_predicate(policy.strict_predicate_pass(|| {
+                        system.expression_sign_at_region_parameter(
+                            &system.tangent_dot_source,
+                            &candidate,
+                            policy,
+                        )
+                    })?),
+                    Ok
+                )
             } else {
                 None
             };
@@ -1409,6 +1418,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
+    /// Reduce the target incidence and sign predicates in the retained center parameter.
+    /// Preserve selected fibers for an algebraic center. For a scalar center filter the
+    /// candidates by the original normal and half selection and recover whole components
+    /// through the represented frame.
     pub(in crate::bezier_offset) fn selected_parallel_normal_rational_intersections_internal(
         &self,
         other: &RationalBezier2,
@@ -3015,6 +3028,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         })
     }
 
+    /// Partition a coincident rational carrier at selected diameter and angular
+    /// stationary parameters over its finite discovery envelope. Use the projective
+    /// chord-normal map to orient each retained cell. A degenerate projection cannot
+    /// supply a discrete partition.
     pub(in crate::bezier_offset) fn chord_normal_projective_replay_rational_circle_component(
         &self,
         other: &RationalBezier2,
@@ -3109,6 +3126,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Intersect a rational target with a projective chord-normal circle. Handle a
+    /// component or degenerate projection separately. Filter isolated visits by the
+    /// selected half, retain their tangent cross signs and attach a requested map for
+    /// interior contacts.
     pub(in crate::bezier_offset) fn chord_normal_projective_rational_intersections_internal(
         &self,
         other: &RationalBezier2,
@@ -3208,6 +3229,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
+    /// Use an exact represented frame to partition a rational circle component. Reuse
+    /// known quadratic cuts or isolate diameter and angular stationary roots under
+    /// strict predicates. Publish oriented cells with the supplied parameter system for
+    /// subsequent replay.
     pub(in crate::bezier_offset) fn replay_rational_circle_component_with_exact_frame(
         &self,
         other: &RationalBezier2,

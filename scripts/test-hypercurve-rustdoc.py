@@ -76,6 +76,23 @@ def check_helper_intervals(report):
                 raise SystemExit(f"{source}::{name} must mark {interval} as inline code")
 
 
+def check_authored_docs(report):
+    """Require all named declarations, tuple fields and handwritten trait members.
+
+    Run separately on each private inventory so a gap shared by both builds
+    or exclusive to the library cannot disappear in the test-only comparison.
+    Derived members, exports and registered tests have separate inventories.
+    """
+    coverage = item_coverage(report, set())
+    if coverage["crate"] != "hypercurve":
+        raise SystemExit("expected private Hypercurve JSON")
+    coverage["missing"] = [row for row in coverage["missing"]
+                           if row["role"] in {"declaration", "trait implementation member"}]
+    failures = list(diagnostics(coverage))
+    if failures:
+        raise SystemExit("\n".join(failures))
+
+
 def check_reviewed_sources(report):
     """Require authored items in reviewed sources, including modules and tuple fields.
 
@@ -195,10 +212,12 @@ if __name__ == "__main__":
     if args.test_helpers:
         report = json.loads(args.artifact.read_text())
         check_helper_intervals(report)
+        check_authored_docs(report)
         check_reviewed_sources(report)
         check_export_docs(report)
         if args.library:
             library = json.loads(args.library.read_text())
+            check_authored_docs(library)
             check_test_only_docs(report, library)
             check_export_docs(library)
     else:

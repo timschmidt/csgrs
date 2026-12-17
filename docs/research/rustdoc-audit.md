@@ -52599,6 +52599,46 @@ Local evidence branch `rustdoc-chamfer-transport-20261217` at
 `dfa31f6c7d42a6ebb26eb62f29491ad535bbd234` retains `docs/evidence/2026-12-17-chamfer-transport`
 (37 files, 561,502 bytes, digest `78ea9c9142f3b18c8ca3b57c4e3b9b6dc82c954529e90d57fe4050b3c2d76d67`).
 
+## Hypercurve circle contacts and declaration checks (17 December 2026)
+
+Base `de7004aa4883fefcfc05b10efa36db12a540da55`. For P14, P17–P20 and P37, reviewed selected
+half-circle decisions and rational intersections in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs` and
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`.
+Checked the assertions of 47 more registered tests in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+
+Five new tests reproduced lost work refusal in concentricity, contact
+side, tangent endpoints, recursive dispatch and represented unequal
+radii. Preserve resource failures through optional evidence and prevent
+publication on denial. Retry the shared endpoint of two tangent unit
+circles, the selected diameter and concentric cases under both policies.
+Two additional rational controls already passed on a secant and an
+overlapping quarter with negative weights. Keep the optional line tangent
+dot sign subject to resource checks. Reserve the recursive contact vectors
+fallibly. No allocator failure was injected.
+
+Covered the last ten missing declarations in the paired Hypercurve
+inventories. `scripts/test-hypercurve-rustdoc.py` now checks all named
+declarations, tuple fields and handwritten trait members in both private
+inventories. Three deliberately removed descriptions failed independently
+in each build and feature selection. The previous comparison missed them
+when both builds lacked the same description. These inventories still
+lack descriptions for 239 registered tests and 226 or 275 named exports,
+plus generated members. Anonymous items and full semantic review remain
+separate.
+
+Passed 97 default and 333 optimized all-feature tests, including all
+54 new or newly documented fixtures in the optimized run. Formatting,
+Hypercurve all-feature library and test Clippy with warnings denied,
+10 doctests per configuration, private HTML and JSON builds, compiler
+test expansions and focused script checks passed. Full workflows remain
+waived. No whole-file or performance claim.
+
+Local evidence branch `rustdoc-semicircle-contacts-20261217` at
+`aef14c0336880ca7556f6883f314ea6005154171` retains `docs/evidence/2026-12-17-semicircle-contacts`
+(37 files, 810,700 bytes, digest `605c593d5f0aadcb0509ba947062fe750b51159dd463d2baff794aee63059bde`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52835,7 +52875,7 @@ point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
 Keep comparing private test and library inventories with matching features.
-The separate libtest inventory still needs 286 conversion test descriptions in
+The separate libtest inventory still needs 239 conversion test descriptions in
 `crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Exercise
 denial during retained-circle parameter recovery, crossing derivative
 evaluation and contact ordering after earlier successful roots.

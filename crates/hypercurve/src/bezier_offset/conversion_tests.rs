@@ -28172,6 +28172,9 @@ fn recursive_root_retains_its_proved_native_equality() {
     }
 }
 
+/// Collapse a source isolator at an exact midpoint in both homogeneous gauges. Reuse
+/// existing endpoint signs and trace the defining equation only when the collapse is
+/// new.
 #[test]
 fn recursive_polynomial_crossing_signs_survive_exact_midpoint_collapse() {
     let one = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
@@ -28276,6 +28279,8 @@ fn recursive_polynomial_crossing_signs_survive_exact_midpoint_collapse() {
     }
 }
 
+/// Keep `3/10` on the positive radical sheets. Reject `1/2` and `7/10` introduced by the
+/// norm of the two-radical incidence.
 #[test]
 fn chord_normal_dense_sheet_replay_rejects_conjugate_roots() {
     let map = exact_chord_normal_dense_test_map();
@@ -28314,6 +28319,8 @@ fn chord_normal_dense_sheet_replay_rejects_conjugate_roots() {
     }
 }
 
+/// Retain the even root `1/2` once and distinguish it from an identically vanishing
+/// equation over the entire finite chart.
 #[test]
 fn chord_normal_dense_sheet_replay_keeps_even_roots_and_zero_components() {
     let map = exact_chord_normal_dense_test_map();
@@ -28418,6 +28425,8 @@ fn dense_chord_normal_chord(
     }
 }
 
+/// Intersect an oblique retained displacement lacking an explicit line image. Verify the
+/// same exact point and negative tangent cross using the available support proof.
 #[test]
 fn oblique_retained_offset_chord_reuses_exact_line_contacts() {
     let quarter = r!(1 / 4);
@@ -28518,6 +28527,8 @@ fn oblique_retained_offset_chord_reuses_exact_line_contacts() {
     }
 }
 
+/// Enumerate the cubic’s crossings at `1/4`, `1/2` and `3/4` in order. Opposite endpoint
+/// sides cannot establish uniqueness.
 #[test]
 fn recursive_chord_kernel_retains_all_cubic_crossings_with_opposite_endpoint_sides() {
     let q = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -28575,6 +28586,8 @@ fn recursive_chord_kernel_retains_all_cubic_crossings_with_opposite_endpoint_sid
     }
 }
 
+/// Import a similarity applied to algebraic chord endpoints into the recursive
+/// projective field. Require one transverse crossing.
 #[test]
 fn recursive_projective_kernel_imports_similarity_of_algebraic_endpoints() {
     let transform = Similarity2::try_from_real_affine(
@@ -28834,6 +28847,8 @@ fn rational_unit_circle_quarter(
     .unwrap()
 }
 
+/// Recover the whole rational quarter as one overlap with a chord-normal half circle.
+/// Check the conic inverse, both weight signs and reversal of the circle.
 #[test]
 fn rank_independent_chord_normal_circle_publishes_rational_overlap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -28943,6 +28958,8 @@ fn rank_independent_chord_normal_circle_publishes_rational_overlap() {
     }
 }
 
+/// Partition a partial quarter-circle overlap with an independent chord-normal anchor.
+/// Reversing the target reverses the cell without adding isolated contacts.
 #[test]
 fn rank_independent_chord_normal_circle_partitions_rational_overlap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -29336,6 +29353,9 @@ rank_independent_public_boolean_case!(
     false
 );
 
+/// Use a cusp tangency and its derived point as retained inputs without Cartesian
+/// images. Check the known endpoint identities and incidence for both displacement
+/// signs.
 #[test]
 fn recursive_incidence_accepts_cusp_contact_and_derived_points() {
     let half = r!(1 / 2);
@@ -29398,6 +29418,8 @@ fn recursive_incidence_accepts_cusp_contact_and_derived_points() {
     }
 }
 
+/// Compare the algebraic image `(2α²,0)` with `(1,0)` for `α²=1/2`. Only the matching
+/// signed displacement owns an entire collapsed parameter range.
 #[test]
 fn algebraic_image_incidence_retains_a_collapsed_parallel_domain() {
     let half = r!(1 / 2);
@@ -29484,6 +29506,8 @@ fn recursive_test_point(point: &Point2, policy: &CurveContext) -> CurvePoint2 {
     point
 }
 
+/// Retain `α²+2α=2` when displacing the source `(-2u−u²,2)`. Check incidence with its
+/// exact unit-left image `(-2,1)` without a Cartesian projection.
 #[test]
 fn displaced_algebraic_point_incidence_reuses_its_retained_field() {
     // P(u)=(-2u-u²,2), alpha²+2alpha-2=0, 0<alpha<1.
@@ -29544,6 +29568,8 @@ fn displaced_algebraic_point_incidence_reuses_its_retained_field() {
     }
 }
 
+/// Preserve each selected point field through incidence, reversal and changes of domain.
+/// Distinguish positive from negative parameter ranges for the two root signs.
 #[test]
 fn recursive_incidence_preserves_selected_point_fields() {
     let fifth = r!(1 / 5);
@@ -29681,6 +29707,8 @@ fn recursive_incidence_preserves_selected_point_fields() {
     }
 }
 
+/// Check isolated visits at `1/4` and `3/4` on the two normal sheets. Distinguish
+/// stationarity from a collapsed component.
 #[test]
 fn recursive_incidence_keeps_stationary_and_collapsed_semantics() {
     let quarter = r!(1 / 4);
@@ -29767,6 +29795,8 @@ fn recursive_incidence_keeps_stationary_and_collapsed_semantics() {
     }
 }
 
+/// Compare finite membership with regular exterior continuation in both directions. Keep
+/// the pole barrier when deciding incidence on the extended chart.
 #[test]
 fn recursive_incidence_preserves_exterior_domains_and_pole_barriers() {
     let quarter = r!(1 / 4);
@@ -30087,6 +30117,8 @@ fn point_incidence_checks_regular_frames_at_each_isolated_contact() {
     }
 }
 
+/// Visit the matching image of a collapsed rational circle once with no isolated
+/// parameter. A distinct point gets no visit.
 #[test]
 fn point_incidence_visits_a_collapsed_circle_as_a_complete_domain() {
     let center = Point2::new(Real::from(2).sqrt().unwrap(), Real::from(3).sqrt().unwrap());
@@ -30138,6 +30170,8 @@ fn point_incidence_visits_a_collapsed_circle_as_a_complete_domain() {
     }
 }
 
+/// Compare a finite chart with its incident extension. Check that the additional
+/// contacts satisfy the original correlated equation.
 #[test]
 fn correlated_point_incidence_retains_exterior_contact_parameters() {
     let parallel = RationalBezier2::try_new(
@@ -30203,6 +30237,8 @@ fn correlated_point_incidence_retains_exterior_contact_parameters() {
     }
 }
 
+/// Query the undisplaced source `((s−2)²,0)` across its stationary point. Its vanishing
+/// speed must never certify a negative abscissa.
 #[test]
 fn zero_distance_retained_point_membership_keeps_stationary_sources() {
     let half = r!(1 / 2);
@@ -30769,6 +30805,8 @@ fn dense_chord_normal_independent_anchor_uses_rank_independent_fallback() {
     }
 }
 
+/// Extend a non-PH source to `t=2`. Check the chord-normal circle contact at the signed
+/// unit offset `(2,−1)/√5` beyond the authored chart.
 #[test]
 fn dense_chord_normal_circle_extends_over_an_independent_analytic_speed() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -30867,6 +30905,8 @@ fn dense_chord_normal_circle_extends_over_an_independent_analytic_speed() {
     }
 }
 
+/// Continue a circular parallel along its increasing ray and retain the coincident
+/// component as a span.
 #[test]
 fn dense_chord_normal_incident_circle_retains_its_component() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -30926,6 +30966,8 @@ fn dense_chord_normal_incident_circle_retains_its_component() {
     }
 }
 
+/// Separate a disjoint chord from one clipped short of its support contact. Verify
+/// finite exclusion and the effect of extension under reversal.
 #[test]
 fn dense_chord_normal_rejects_disjoint_and_finitely_clipped_chords() {
     let half = r!(1 / 2);
@@ -31002,6 +31044,8 @@ fn dense_chord_normal_rejects_disjoint_and_finitely_clipped_chords() {
     }
 }
 
+/// Keep both discrete contacts of a rational target and its chord-normal projective map.
+/// Check that coincidence with a circular target yields a component.
 #[test]
 fn dense_chord_normal_retains_rational_contacts_and_circle_components() {
     let half = r!(1 / 2);
@@ -33026,6 +33070,8 @@ fn recursive_exact_line_contact_chord(policy: &CurveContext) -> BezierAlgebraicC
     chord
 }
 
+/// Use two closure chords sharing a selected diameter endpoint. Require a nonzero
+/// tangent cross at that exact vertex without materializing the recursive point.
 #[test]
 fn recursive_radial_closure_chords_sign_a_shared_exact_vertex() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -33058,6 +33104,8 @@ fn recursive_radial_closure_chords_sign_a_shared_exact_vertex() {
     }
 }
 
+/// Intersect a retained diameter with a rational quadratic. The contact must give a
+/// strict side for the closing chord through the retained endpoint.
 #[test]
 fn recursive_rational_contact_orients_a_retained_radial_endpoint() {
     let half = r!(1 / 2);
@@ -33116,6 +33164,8 @@ fn recursive_rational_contact_orients_a_retained_radial_endpoint() {
     }
 }
 
+/// Bisect a semicircle chart around `1/3` and require a width of `1/256` with the root
+/// still enclosed.
 #[test]
 fn retained_semicircle_bracket_refinement_honors_requested_depth() {
     let Classification::Decided(initial) = BezierParameterInterval::try_new_with_policy(
@@ -33312,6 +33362,8 @@ fn pair_radial_circle_intersects_an_ordinary_selected_circle_exactly() {
     }
 }
 
+/// Represent the center and start direction of a pair-generated half circle. Check that
+/// both abscissas enclose `1/2` and both ordinates are strictly negative.
 #[test]
 fn recursively_pair_radial_circle_materializes_its_exact_frame() {
     let half = r!(1 / 2);
@@ -33373,6 +33425,8 @@ fn recursively_pair_radial_circle_materializes_its_exact_frame() {
     }
 }
 
+/// Offset a cap closed by a recursive diameter. Require four boundary pieces with one
+/// chord for round joins and three for bevel joins.
 #[test]
 fn recursively_pair_radial_cap_offsets_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -33526,6 +33580,8 @@ fn recursively_pair_radial_cap_offsets_exactly() {
     }
 }
 
+/// Intersect the recursive circles with a rational quadratic. Check isolated contacts
+/// and a single recursive solve when dispatch tracing is enabled.
 #[test]
 fn recursively_pair_radial_circle_intersects_a_rational_quadratic_without_representation() {
     let half = r!(1 / 2);
@@ -34831,6 +34887,8 @@ fn recursive_projective_oblique_chord_handles_even_contact_multiplicity() {
     }
 }
 
+/// Intersect a recursive circle centered at `(0,−1)` with its rational quarters. Check
+/// component discovery and the two directions of the retained angular correspondence.
 #[test]
 fn recursively_pair_radial_rational_circle_component_maps_both_directions_exactly() {
     let half = r!(1 / 2);
@@ -35124,6 +35182,8 @@ fn exterior_rational_analytic_points_use_the_selected_denominator_sign() {
     }
 }
 
+/// Clone an analytic point and recover its recursive coordinates in the original field.
+/// Verify both coordinate residuals exactly.
 #[test]
 fn analytic_point_clones_reuse_the_certified_recursive_field() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -35162,6 +35222,8 @@ fn analytic_point_clones_reuse_the_certified_recursive_field() {
     }
 }
 
+/// Reflect a monotone cubic whose derivative vanishes at `1/2`. Keep its stationary
+/// contact with the selected circle on the appropriate half.
 #[test]
 fn recursive_selected_radial_rational_kernel_retains_singular_circle_contacts() {
     let half = r!(1 / 2);
@@ -35248,6 +35310,8 @@ fn recursive_selected_radial_rational_kernel_retains_singular_circle_contacts() 
     }
 }
 
+/// Reverse a rational line through a selected radial circle. The point must remain the
+/// same and the nonzero tangent cross sign must reverse.
 #[test]
 fn recursive_selected_radial_line_image_preserves_target_orientation() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -35300,6 +35364,8 @@ fn recursive_selected_radial_line_image_preserves_target_orientation() {
     }
 }
 
+/// Intersect a recursive half circle with a quadratic’s `1/20` parallel. Require
+/// isolated contacts on the analytic carrier when rational conversion declines.
 #[test]
 fn recursively_pair_radial_circle_intersects_a_genuine_analytic_parallel() {
     let half = r!(1 / 2);
@@ -35968,6 +36034,8 @@ fn independently_encoded_scaled_rotated_recursive_circles_intersect_exactly() {
     }
 }
 
+/// Use two polynomial factorizations for a common selected root. Check exact root
+/// equality, zero relative translation and shared coordinate axes.
 #[test]
 fn differently_factored_selected_roots_share_frame_axes_and_translation() {
     let half = r!(1 / 2);
@@ -36301,6 +36369,9 @@ fn represented_recursive_contact_centers_handle_exact_tangency() {
     }
 }
 
+/// Prove tangency at unit center separation with independently constructed centers
+/// `(1,0)` and `(1/2,−√3/2)`. Require the general path after structural evidence
+/// declines.
 #[test]
 fn nonstructural_recursive_centers_handle_exact_tangency() {
     let translate = Similarity2::try_from_real_affine(
@@ -36469,6 +36540,8 @@ fn independently_reencoded_recursive_parent_handles_exact_tangency() {
     }
 }
 
+/// Rotate independent recursive frames about `(0,−1)` and exchange operands. Check
+/// overlap orientation, endpoint maps and the complementary diameter cases.
 #[test]
 fn independently_encoded_recursive_circles_map_all_coincident_half_relations() {
     // Counterclockwise quarter turn about the retained rational center
@@ -36746,6 +36819,8 @@ fn recursively_pair_radial_circles_handle_tangent_and_disjoint_supports() {
     }
 }
 
+/// Certify disjointness in either order for circles with recursively retained
+/// line-contact centers.
 #[test]
 fn recursive_line_contact_circles_reject_disjoint_supports_without_flattening() {
     let translate = Similarity2::try_from_real_affine(
@@ -36774,6 +36849,8 @@ fn recursive_line_contact_circles_reject_disjoint_supports_without_flattening() 
     }
 }
 
+/// Keep a transverse contact between two line-derived circles. Verify nonzero tangent
+/// cross and strict interior parameter bounds on both halves in either order.
 #[test]
 fn recursive_line_contact_circles_publish_transverse_contacts_without_flattening() {
     let quarter = r!(1 / 4);
@@ -36820,6 +36897,9 @@ fn recursive_line_contact_circles_publish_transverse_contacts_without_flattening
     }
 }
 
+/// Pair the complementary halves of two tangent circles derived from line contacts.
+/// Check the unique zero branch, vanishing tangent cross and order on both incident
+/// charts.
 #[test]
 fn recursive_line_contact_circles_publish_tangent_contacts_without_flattening() {
     let half = r!(1 / 2);
@@ -36893,6 +36973,8 @@ fn recursive_line_contact_circles_publish_tangent_contacts_without_flattening() 
     }
 }
 
+/// Compare a pair-generated half with a partly coincident ordinary circle. Check
+/// matching traversal and recover angular cuts without an exact endpoint map.
 #[test]
 fn pair_radial_circle_maps_partial_ordinary_circle_overlap_exactly() {
     let third = r!(1 / 3);
@@ -36933,6 +37015,9 @@ fn pair_radial_circle_maps_partial_ordinary_circle_overlap_exactly() {
     }
 }
 
+/// Compare a pair-generated circle with aligned and antipodal ordinary halves in both
+/// orders. Expect complete endpoint correspondence for alignment and two isolated
+/// endpoints for opposite halves.
 #[test]
 fn pair_radial_circle_handles_aligned_and_antipodal_ordinary_overlaps() {
     let half = r!(1 / 2);
@@ -36983,6 +37068,8 @@ fn pair_radial_circle_handles_aligned_and_antipodal_ordinary_overlaps() {
     }
 }
 
+/// Verify one same-direction tangency between pair-derived and ordinary circles. Exclude
+/// both separated supports and unequal concentric circles in either order.
 #[test]
 fn pair_radial_circle_handles_ordinary_tangent_disjoint_and_concentric_supports() {
     let ninth = r!(1 / 9);
@@ -37159,6 +37246,8 @@ fn independently_pair_radial_circles_intersect_exactly() {
     }
 }
 
+/// Require a single opposite-direction tangency between independently generated circles.
+/// Check disjoint and unequal concentric controls after exchanging operands.
 #[test]
 fn independently_pair_radial_circles_handle_tangent_disjoint_and_concentric_supports() {
     let transform = |scale: i8, translation_x: i8, half_turn: bool| {
@@ -37219,6 +37308,8 @@ fn independently_pair_radial_circles_handle_tangent_disjoint_and_concentric_supp
     }
 }
 
+/// Distinguish full from partial and endpoint-only overlap of independent pair-generated
+/// halves. Check endpoint correspondence and traversal in both operand orders.
 #[test]
 fn independently_pair_radial_circles_map_all_coincident_half_relations() {
     let quarter_turn = Similarity2::try_from_real_affine(
@@ -37449,6 +37540,8 @@ fn pair_radial_circle_intersects_independent_field_chord_exactly() {
     }
 }
 
+/// Import independently selected points in both source orders into one circle frame.
+/// Check field identity and each defining relation in the joined field.
 #[test]
 fn selected_frame_import_preserves_every_independent_point() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -37547,6 +37640,8 @@ fn selected_frame_import_preserves_every_independent_point() {
     }
 }
 
+/// Join a selected radial frame to a separately allocated equivalent recursive base.
+/// Check both coordinate differences in the resulting field.
 #[test]
 fn selected_radial_frame_joins_an_equivalent_recursive_point_base() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -37772,6 +37867,8 @@ fn pair_radial_circle_rejects_disjoint_and_finitely_clipped_four_field_chords() 
     }
 }
 
+/// Recover `t=√(1/2)` at the tangency of `x=1`, `y=t²−1/2` with the unit circle despite
+/// the squared incidence factor.
 #[test]
 fn pair_radial_circle_retains_an_algebraic_rational_tangency() {
     let half = r!(1 / 2);
@@ -37844,6 +37941,8 @@ fn pair_radial_circle_retains_an_algebraic_rational_tangency() {
     }
 }
 
+/// At height `1/2` compare the circle tangent with a horizontal cutter. Check the dot
+/// sign after reversing either or both traversals.
 #[test]
 fn rational_circle_tangent_dot_follows_both_traversals() {
     let half = r!(1 / 2);
@@ -63140,5 +63239,300 @@ fn chamfer_chart_pole_distinguishes_denial_from_invalid_range() {
             cusp_chamfer_parameter_value(&Real::one(), &-Real::one(), &policy).unwrap(),
             Classification::Decided(r!(1 / 2))
         );
+    }
+}
+
+/// Even with concentricity supplied by exact center identity, denial must
+/// block the support classification before publishing a concentric result.
+#[test]
+fn recursive_center_relation_requires_live_work() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let Classification::Decided(Some([first, second])) = circle
+            .recursive_pair_frame_authorities(&circle, &policy)
+            .unwrap()
+        else {
+            panic!("the two frames must embed together")
+        };
+        let relation = || {
+            circle
+                .recursive_pair_support_relation_from_centers(
+                    &circle,
+                    &first.center,
+                    &second.center,
+                    Some(true),
+                )
+                .unwrap()
+        };
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                relation(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ))
+        });
+        assert!(matches!(
+            relation(),
+            Classification::Decided(Some(BezierRecursiveCirclePairSupportRelation2::Concentric))
+        ));
+    }
+}
+
+/// Classify the start radial of the upper unit semicircle with and without
+/// a prior endpoint proof. Neither may publish angular evidence after refusal.
+#[test]
+fn recursive_contact_side_preserves_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let Classification::Decided(Some(frame)) =
+            circle.recursive_circle_frame_authority(&policy).unwrap()
+        else {
+            panic!("the rational frame must embed")
+        };
+        let start = BezierAlgebraicCuspSemicircleContactLocation2::Start;
+        let one = frame.field.constant(Real::one()).unwrap();
+        let radial = [one.clone(), frame.field.constant(Real::zero()).unwrap()];
+        for certified in [Some(start), None] {
+            let side = || {
+                circle
+                    .recursive_pair_contact_side(
+                        &frame.center,
+                        &frame.support_center,
+                        &frame.normal_denominator,
+                        &radial,
+                        &one,
+                        certified,
+                    )
+                    .unwrap()
+                    .map(|s| s.map(|s| s.location))
+            };
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    side(),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )
+            });
+            assert_eq!(side(), Classification::Decided(Some(start)));
+        }
+    }
+}
+
+/// The two upper unit semicircles centered at zero and two share only
+/// the first start and second end. A failed proof is not an absent endpoint.
+#[test]
+fn tangent_endpoint_match_keeps_work_refusal() {
+    use BezierAlgebraicCuspSemicircleContactLocation2::{End, Start};
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let other =
+            synthetic_independent_unit_cusp_semicircle_with_center_x(vec![Real::from(2)], &policy);
+        let endpoint = || {
+            circle
+                .recursive_pair_shared_tangent_endpoint_locations(&other, &policy)
+                .unwrap()
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                endpoint(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            )
+        });
+        assert_eq!(endpoint(), Classification::Decided(Some([Start, End])));
+    }
+}
+
+/// A declined recursive specialization permits another proof. Refused
+/// work must instead survive both contact construction and pair dispatch.
+#[test]
+fn recursive_pair_dispatch_distinguishes_denial_from_decline() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let other =
+            synthetic_independent_unit_cusp_semicircle_with_center_x(vec![Real::from(2)], &policy);
+        let attempts = || {
+            [
+                circle
+                    .recursive_pair_contact_intersections(&other, RealSign::Zero, &policy)
+                    .unwrap(),
+                circle
+                    .recursive_pair_intersections(&other, &policy)
+                    .unwrap(),
+            ]
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                attempts().map(|r| r.map(|c| c.map(|_| ()))),
+                [Some(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                )); 2]
+            )
+        });
+        for attempt in attempts() {
+            let Some(Classification::Decided(
+                BezierAlgebraicCuspSemicirclePairIntersections2::Contacts { contacts, .. },
+            )) = attempt
+            else {
+                panic!("missing recursive tangency")
+            };
+            assert_eq!(contacts.len(), 1);
+            assert_eq!(contacts[0].tangent_cross_sign, RealSign::Zero);
+        }
+    }
+}
+
+/// Unequal radii on the same supporting center exclude all contacts.
+/// Enforce work refusal even when represented frames are already available.
+#[test]
+fn represented_concentric_disjointness_requires_live_work() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let other = synthetic_selected_cusp_semicircle(
+            vec![Real::zero()],
+            vec![Real::zero()],
+            r!(1 / 3),
+            r!(1 / 2),
+            r!(2 / 3),
+            Real::from(2),
+            false,
+            &policy,
+        );
+        let Classification::Decided(a) = circle.represented_circle_frame(&policy).unwrap() else {
+            panic!("unit frame")
+        };
+        let Classification::Decided(b) = other.represented_circle_frame(&policy).unwrap() else {
+            panic!("outer frame")
+        };
+        let hits = || {
+            circle
+                .represented_coincident_pair_intersections(
+                    &other,
+                    &a,
+                    &b,
+                    &Real::one(),
+                    &Real::from(4),
+                    &policy,
+                )
+                .unwrap()
+        };
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                hits(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ))
+        });
+        assert!(matches!(
+            hits(),
+            Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::NoContacts)
+        ));
+    }
+}
+
+/// A vertical diameter visits the upper unit half only at (0,1).
+/// Reuse its recursive system after work refusal and verify both tangents.
+#[test]
+fn recursive_rational_diameter_requires_live_work() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let line =
+            RationalBezier2::try_new(vec![pt!(0, -2), pt!(0, 2)], vec![Real::one(), Real::one()])
+                .unwrap();
+        let range = CurveParameterRange2::unit();
+        let Classification::Decided(system) = circle
+            .recursive_selected_radial_rational_system(&line, &range, &policy)
+            .unwrap()
+        else {
+            panic!("unit circle diameter system")
+        };
+        let hits = || {
+            circle
+                .recursive_selected_radial_rational_intersections_internal(
+                    &line,
+                    &range,
+                    true,
+                    system.clone(),
+                    &policy,
+                )
+                .unwrap()
+        };
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                hits(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ))
+        });
+        let Classification::Decided((
+            BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped { contacts, overlaps },
+            Some(_),
+        )) = hits()
+        else {
+            panic!("expected the upper radial contact and map")
+        };
+        assert!(overlaps.is_empty());
+        let [hit] = contacts.as_slice() else {
+            panic!("expected one visit")
+        };
+        assert_eq!(
+            hit.location,
+            BezierAlgebraicCuspSemicircleContactLocation2::Interior
+        );
+        assert_eq!(hit.tangent_cross_sign, RealSign::Negative);
+        assert_eq!(hit.tangent_dot_sign, Some(RealSign::Zero));
+        assert_eq!(
+            hit.other_parameter
+                .cmp_by_refinement(&CurveParameter2::from(r!(3 / 4)), &policy)
+                .unwrap(),
+            Classification::Decided(std::cmp::Ordering::Equal)
+        );
+    }
+}
+
+/// A positive quarter of the unit circle is a whole overlap cell. Keep
+/// the selected diameter and traversal when retrying with a negative gauge.
+#[test]
+fn represented_quarter_replay_preserves_work_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let circle = synthetic_independent_unit_cusp_semicircle(&policy);
+        let quarter = RationalBezier2::from(rational_unit_circle_quarter(
+            pt!(1, 0),
+            pt!(1, 1),
+            pt!(0, 1),
+            -1,
+        ));
+        let Classification::Decided(frame) = circle.represented_circle_frame(&policy).unwrap()
+        else {
+            panic!("unit frame")
+        };
+        let range = CurveParameterRange2::unit();
+        let replay = || {
+            circle
+                .replay_rational_circle_component_with_exact_frame(
+                    &quarter,
+                    &range,
+                    &frame,
+                    BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::Represented {
+                        frame: frame.clone(),
+                    },
+                    &policy,
+                )
+                .unwrap()
+        };
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                replay(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            ))
+        });
+        let Classification::Decided(BezierAlgebraicCuspSemicircleRationalIntersections2::Mapped {
+            contacts,
+            overlaps,
+        }) = replay()
+        else {
+            panic!("expected a mapped quarter")
+        };
+        assert!(contacts.is_empty());
+        let [cell] = overlaps.as_slice() else {
+            panic!("expected a single cell")
+        };
+        assert_eq!(cell.other_range(), &range);
+        assert_eq!(cell.orientation(), CurveOverlapOrientation2::Same);
     }
 }
