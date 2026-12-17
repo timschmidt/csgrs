@@ -52397,6 +52397,45 @@ Local evidence branch `rustdoc-primitive-fits-20261217` at
 `4ff46915514c7fba830cf71ab434f90e58f08f17` retains `docs/evidence/2026-12-17-primitive-fits`
 (36 files, 504,084 bytes, digest `7e58d95ad69e9f9c5c94d3214ecb0dd22b2431be5ee32bb83635740e7a563bca`).
 
+## Hypercurve native regions and query admission (17 December 2026)
+
+Base `5d00ad1cd97ad2d77d4b56fb049cfc41e61b282c`. For P14, P17–P20 and P37,
+reviewed the native fixtures in `crates/hypercurve/src/native_region_tests.rs`,
+the affected definitions and consumers in `crates/hypercurve/src/bezier_region.rs`
+and the shared operation resolver in `crates/hypercurve/src/curve.rs`.
+The latter two files receive scoped review only.
+
+A denied work scope still allowed all five empty construction cases,
+several empty or cached queries and empty segmentation. Further controls
+found an identity transform returning its input and an offset reporting a
+line before selecting a support. Apply the existing operation checks to
+construction, validated replay, component extraction, transformation and
+offsets. Guard classification queries and the empty path batch. Keep the
+operation and leave the family unset when no support has been consulted.
+Six new tests include SVG replay, structural observations, certified retries,
+a warmed square and attribution on a disk. They exercise both policy settings.
+
+Documented 62 declarations, three handwritten trait members and 45 registered
+tests, including generated rectangle cases. Extend
+`scripts/test-hypercurve-rustdoc.py` to catch omissions in both files even
+when both JSON builds lose the same comment. Negative controls removed an
+endpoint validator description and a generated test description.
+The two inventories still list 122 nonpublic declarations, nine handwritten
+trait members and 577 registered tests without descriptions per configuration,
+plus export and generated rows. No repository-wide completeness claim.
+
+The final default selection passed 88 tests and the optimized all-feature
+selection passed 292, including Boolean, promotion, dispatch, offset, SVG
+and work-budget consumers. The earlier repair also passed 191 default and
+287 optimized tests. Formatting, Hypercurve all-feature library and test
+Clippy with warnings denied, both private HTML and JSON builds, compiler
+test expansions, 10 doctests per configuration and focused script checks
+passed. Full workflow runs remain waived. No performance inference.
+
+Local evidence branch `rustdoc-native-regions-20261217` at
+`4e5952c32a80c6182b9193b549e2847764b72949` retains `docs/evidence/2026-12-17-native-regions`
+(58 files, 700,089 bytes, digest `c56c3ac2ce6f5448f61a5681bd5a02c00becd9769f7f0c4d83c1fd7e224a092a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

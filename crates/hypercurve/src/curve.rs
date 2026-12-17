@@ -5998,7 +5998,7 @@ pub(crate) fn try_map_corner_solutions<T, U>(
 /// including a cache hit or a full-domain clone. Retain the affected family
 /// for single-curve queries and preserve the callback's own diagnostics.
 #[inline]
-fn resolve_curve_operation<T>(
+pub(crate) fn resolve_curve_operation<T>(
     operation: CurveOperation2,
     family: Option<CurveFamily2>,
     policy: &CurveContext,

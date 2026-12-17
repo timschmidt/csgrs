@@ -65,12 +65,12 @@ use crate::bezier_split::BezierSelectedFiberSource2;
 use crate::bezier_topology::exact_polynomial_line_contact_relation_from_direction;
 use crate::classify::LineSide;
 use crate::classify::{compare_reals, is_zero, real_sign};
-use crate::curve::RetainedFilletRadialFrame2;
 use crate::curve::{
     CornerPlacement2, CornerTrimCut2, RetainedFilletFrame2, compact_optional_corner_solutions,
     exact_corner_carrier, solve_exact_chamfer_corner, solve_exact_fillet_corner,
     try_map_corner_solutions, validate_corner_design_value,
 };
+use crate::curve::{RetainedFilletRadialFrame2, resolve_curve_operation};
 use crate::curve_support::CurveSupport2;
 use crate::policy::{
     PolicyClassificationCache, PolicyEvaluationCache, resolve_cached_classification,
@@ -329,7 +329,21 @@ fn shared_empty_curve_region_data() -> Arc<CurveRegionData2> {
     }))
 }
 
+/// Preserve the caller's policy receipt while checking work before a region
+/// query and before publishing its decision, including a cached or empty result.
+/// The caller maps uncertainty to its own operation and keeps invalid input distinct.
+fn resolve_region_query<T, E>(
+    policy: &CurveContext,
+    query: impl FnOnce(&CurveContext) -> Result<Classification<T>, E>,
+) -> Result<CurveOutcome<Classification<T>>, E> {
+    resolve_certified_operation(policy, |attempt| {
+        crate::policy::classify_result_with_work(|| query(attempt))
+    })
+}
+
 impl Default for CurveRegion2 {
+    /// Construct the canonical empty region with shared empty topology and native
+    /// evidence.
     fn default() -> Self {
         Self {
             data: shared_empty_curve_region_data(),
@@ -344,7 +358,9 @@ impl Default for CurveRegion2 {
 /// authority. Higher-order regions return explicit `Unsupported` uncertainty.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurveRegionNativeContourView2<'a> {
+    /// Borrowed material boundaries in the native carrier's order, excluding holes.
     material_contours: &'a [Contour2],
+    /// Borrowed hole boundaries, independent of the direction of their source segments.
     hole_contours: &'a [Contour2],
 }
 
@@ -373,26 +389,40 @@ impl<'a> CurveRegionNativeContourView2<'a> {
 /// Certified source-segmentation evidence for one region boundary loop used by an offset.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveRegionSegmentationLoopEvidence2 {
+    /// Material or hole ownership assigned before chord construction.
     role: CurveRegionLoopRole,
+    /// Winding rule used to interpret the source loop and its replacement contour.
     fill_rule: FillRule,
+    /// Number of top-level curves in the reconstructed source path.
     source_curve_count: usize,
+    /// Number of native spans certified by the path segmentation, before subdivision
+    /// into chords.
     source_fragment_count: usize,
+    /// Number of line segments in this loop's flattening certificate.
     output_segment_count: usize,
+    /// Greatest subdivision depth recorded in the path's flattening certificate.
     max_depth: usize,
 }
 
 /// Exact-scalar chordization evidence for every unified region boundary loop.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveRegionCertifiedSegmentationEvidence2 {
+    /// Requested upper bound on source-to-chord error for each accepted span.
     max_source_chord_error: Real,
+    /// One record per source boundary, in path order before grouping material and holes.
     loop_evidence: Vec<CurveRegionSegmentationLoopEvidence2>,
+    /// Records replacement of the source by chords even when the exact scalar endpoints
+    /// agree.
     lossy_boundary: bool,
 }
 
 /// A line-only unified region emitted by certified exact-scalar segmentation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveRegionCertifiedSegmentationResult2 {
+    /// Regularized region assembled from the segmented material and hole contours.
     region: CurveRegion2,
+    /// Error budget, loss marker and per-loop counts retained alongside the line-only
+    /// output.
     evidence: CurveRegionCertifiedSegmentationEvidence2,
 }
 
@@ -468,6 +498,8 @@ impl CurveRegionCertifiedSegmentationResult2 {
 }
 
 impl std::fmt::Debug for CurveRegion2 {
+    /// Display retained boundaries, certified roles and topology state without printing
+    /// derived query caches.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("CurveRegion2")
@@ -548,6 +580,8 @@ fn exact_rational_line_endpoints(fragment: &BezierSplitFragment2) -> Option<(&Po
 }
 
 impl PartialEq for CurveRegion2 {
+    /// Compare the stored loops, roles and topology state, using shared data as a
+    /// shortcut. This structural comparison does not decide equality of filled sets.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.boundary_loops == other.data.boundary_loops
@@ -675,7 +709,9 @@ impl<'a> CurveRegionProfile2<'a> {
 /// Internal result of nesting raw native loops. Boundary provenance remains
 /// owned by the region; the caller consumes only roles and signed areas.
 struct NativeLoopNesting2 {
+    /// Material or hole assignment in the original boundary order.
     roles: Vec<CurveRegionLoopRole>,
+    /// Signed area for each boundary in the same order as its nesting role.
     signed_areas: Vec<Real>,
 }
 
@@ -1023,6 +1059,8 @@ impl CurveRegionBoundaryLoop2 {
         }
     }
 
+    /// Classify an exact Cartesian point against this retained loop using its boundary
+    /// and winding predicates under the supplied policy.
     pub(crate) fn classify_point_raw(
         &self,
         point: &Point2,
@@ -1086,6 +1124,8 @@ impl CurveRegionBoundaryLoop2 {
         })
     }
 
+    /// Check nonempty, one-to-one fragment and source lists and validate each fragment.
+    /// The arrangement has already certified the joins.
     fn try_new_from_certified_arrangement_chain(
         fragments: Vec<BezierSplitFragment2>,
         arrangement_sources: Vec<CurveRegionFragmentSource2>,
@@ -1107,6 +1147,8 @@ impl CurveRegionBoundaryLoop2 {
         ))
     }
 
+    /// Store a certified chain in traversal order. Share line vertices when the policy
+    /// permits and start with no derived curve or bound caches.
     fn from_certified_arrangement_chain(
         mut fragments: Vec<BezierSplitFragment2>,
         arrangement_sources: Vec<CurveRegionFragmentSource2>,
@@ -1185,6 +1227,8 @@ impl CurveRegionBoundaryLoop2 {
         })
     }
 
+    /// Borrow retained fragments in traversal order without constructing top-level curve
+    /// wrappers.
     pub(crate) fn fragments(&self) -> &[BezierSplitFragment2] {
         &self.fragments
     }
@@ -1241,6 +1285,8 @@ impl CurveRegionBoundaryLoop2 {
         Ok(())
     }
 
+    /// Detach the traversal-specific source indices when the loop leaves its original
+    /// arrangement. Keep the fragments and connectivity evidence.
     pub(crate) fn without_arrangement_sources(mut self) -> Self {
         self.arrangement_sources = None;
         self
@@ -1383,6 +1429,8 @@ impl CurveRegionBoundaryLoop2 {
     }
 }
 
+/// Require at least one fragment, check the evidence of each representation and validate
+/// the closing join as well as the interior joins.
 fn validate_retained_boundary_loop(
     fragments: &[BezierSplitFragment2],
     policy: &CurveContext,
@@ -1398,6 +1446,8 @@ fn validate_retained_boundary_loop(
     validate_retained_boundary_loop_connectivity(fragments, policy)
 }
 
+/// Check chart order, endpoint evidence or retained policy according to the fragment
+/// carrier. A polynomial fragment needs no additional evidence here.
 fn validate_retained_fragment_provenance(
     fragment: &BezierSplitFragment2,
     policy: &CurveContext,
@@ -1472,6 +1522,8 @@ fn validate_retained_fragment_provenance(
     }
 }
 
+/// Require a strict increase in the source parameter even if traversal runs backward. A
+/// reversed or unresolved comparison fails validation.
 fn validate_retained_fragment_parameter_order(
     start: &BezierParameter2,
     end: &BezierParameter2,
@@ -1490,6 +1542,9 @@ fn validate_retained_fragment_parameter_order(
     }
 }
 
+/// Check finiteness directly for an exact parameter. For a selected root require
+/// matching root identity and replay the exact or lazy first-order image against the
+/// original source.
 fn validate_retained_source_endpoint_image(
     boundary: &BezierParameter2,
     source_curve: &BezierSubcurve2,
@@ -1552,6 +1607,8 @@ fn validate_retained_source_endpoint_image(
     Ok(())
 }
 
+/// Reject a repeated arrangement fragment index within one loop after sorting a
+/// temporary copy of the indices.
 fn validate_retained_boundary_loop_sources(
     arrangement_sources: &[CurveRegionFragmentSource2],
 ) -> CurveResult<()> {
@@ -1569,6 +1626,8 @@ fn validate_retained_boundary_loop_sources(
     Ok(())
 }
 
+/// Reject duplicate fragment and source sequences, then check arrangement index
+/// ownership across all loops.
 fn validate_retained_region_loops(boundary_loops: &[CurveRegionBoundaryLoop2]) -> CurveResult<()> {
     for (index, boundary_loop) in boundary_loops.iter().enumerate() {
         if boundary_loops[index + 1..].iter().any(|candidate| {
@@ -1583,6 +1642,8 @@ fn validate_retained_region_loops(boundary_loops: &[CurveRegionBoundaryLoop2]) -
     validate_retained_region_arrangement_sources(boundary_loops)
 }
 
+/// Gather indices from loops retaining arrangement provenance. Reject reuse across the
+/// whole region without manufacturing indices for other loops.
 fn validate_retained_region_arrangement_sources(
     boundary_loops: &[CurveRegionBoundaryLoop2],
 ) -> CurveResult<()> {
@@ -1602,6 +1663,8 @@ fn validate_retained_region_arrangement_sources(
     )
 }
 
+/// Prove equality of each outgoing endpoint with the next incoming endpoint, including
+/// wraparound. Disconnection and missing proof both fail topology validation.
 fn validate_retained_boundary_loop_connectivity(
     fragments: &[BezierSplitFragment2],
     policy: &CurveContext,
@@ -1752,6 +1815,9 @@ fn share_line_image_vertices(fragments: &mut [BezierSplitFragment2], policy: &Cu
     }
 }
 
+/// Resolve traversal indices against the graph and check cyclic adjacency by certified
+/// vertex identity when both ends have it. Otherwise compare the actual fragment
+/// endpoints.
 fn validate_retained_arrangement_chain_connectivity(
     graph: &BezierArrangementGraph2,
     fragment_indices: &[usize],
@@ -1995,6 +2061,8 @@ pub(crate) fn curve_fragment_endpoints_equal(
     }
 }
 
+/// Recover the parallel carrier and parameter at the requested traversal endpoint,
+/// accounting for reversal. A missing or unconstructible analytic view returns no pair.
 fn fragment_endpoint_analytic_source(
     fragment: &BezierSplitFragment2,
     start_endpoint: bool,
@@ -2042,6 +2110,8 @@ fn fragment_endpoint_analytic_source(
     }
 }
 
+/// Construct a signed left parallel in the retained span’s own family. Zero distance
+/// lets endpoint queries reuse the original source.
 fn retained_subcurve_parallel(
     source: &BezierSubcurve2,
     distance: Real,
@@ -2118,6 +2188,8 @@ fn curve_path_from_native_contour(
     ))
 }
 
+/// Group paths by role when each has a native line or arc view. A full-circle segment or
+/// higher-order carrier declines the view. Mismatched metadata or invalid contours fail.
 fn native_region_from_curve_paths(
     paths: &[CurvePath2],
     roles: &[CurveRegionLoopRole],
@@ -2164,6 +2236,7 @@ fn native_region_from_curve_paths(
     Ok(Some(LineArcRegion2::new(material, holes)))
 }
 
+/// Attach line-family construction context to an error from the native adapter.
 fn curve_region_promotion_error(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(CurveOperation2::Construction, CurveFamily2::Line, cause)
 }
@@ -2208,13 +2281,23 @@ fn arrange_unordered_native_segments_raw(
     raw.finish_construction(policy)
 }
 
+/// Attribute a native region edit failure to the requested operation with line-family
+/// context.
 fn curve_region_edit_error(operation: CurveOperation2, cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(operation, CurveFamily2::Line, cause)
 }
 
+/// A selected circular contact and the incident source data required to reconstruct and
+/// orient the fillet trim.
 struct RetainedPreselectedArcFilletContact2 {
+    /// Explicit incident fragments when a single cut cannot express the selected arc.
+    /// Otherwise reconstruction uses the cut itself.
     replacement: Option<Vec<BezierSplitFragment2>>,
+    /// Parallel carrier on which the selected source contact and tangent direction are
+    /// interpreted.
     source_parallel: BezierParallel2,
+    /// Selected contact in the source chart, retained independently of the replacement
+    /// fragments.
     source_parameter: CurveParameter2,
     /// Orientation of the source-arc tangent relative to the offset cell
     /// whose rational contact map selected the fillet center.
@@ -2271,7 +2354,7 @@ impl CurveRegion2 {
         fill_rule: FillRule,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_curve_operation(CurveOperation2::Construction, None, policy, |attempt| {
             arrange_unordered_native_segments_raw(source_segments, fill_rule, attempt)
         })
     }
@@ -2300,7 +2383,7 @@ impl CurveRegion2 {
         hole_contours: Vec<Contour2>,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_curve_operation(CurveOperation2::Construction, None, policy, |attempt| {
             // Region admission may discard authored subdivision vertices.
             // Compact certified codirected line runs before building carriers;
             // unresolved collinearity leaves the original contour intact.
@@ -2317,6 +2400,8 @@ impl CurveRegion2 {
         })
     }
 
+    /// Promote material contours followed by holes, preserving each fill rule and
+    /// seeding the native view. These authored loops still need regularization.
     pub(crate) fn try_from_native_contours_raw(
         material_contours: Vec<Contour2>,
         hole_contours: Vec<Contour2>,
@@ -2470,6 +2555,10 @@ impl CurveRegion2 {
         fill_rule: FillRule,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
+        ExactCurveError::decided(
+            CurveOperation2::Construction,
+            crate::policy::decided_after_work(()),
+        )?;
         let paths = contours
             .iter()
             .map(|contour| curve_path_from_native_contour(contour, policy))
@@ -2497,6 +2586,8 @@ impl CurveRegion2 {
             .map_err(curve_region_promotion_error)
     }
 
+    /// Copy an existing native region's material and hole bins into the authored
+    /// boundary representation before regularization.
     pub(crate) fn try_from_line_arc_region_raw(
         region: &LineArcRegion2,
         policy: &CurveContext,
@@ -2539,7 +2630,7 @@ impl CurveRegion2 {
         fill_rules: &[FillRule],
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_curve_operation(CurveOperation2::Construction, None, policy, |attempt| {
             Self::try_from_boundary_paths_with_loop_semantics_raw(
                 paths, roles, fill_rules, attempt,
             )?
@@ -2547,6 +2638,8 @@ impl CurveRegion2 {
         })
     }
 
+    /// Require a role and fill rule per path, retain the authored semantics and seed a
+    /// native view when all paths qualify.
     pub(crate) fn try_from_boundary_paths_with_loop_semantics_raw(
         paths: &[CurvePath2],
         roles: &[CurveRegionLoopRole],
@@ -2604,7 +2697,7 @@ impl CurveRegion2 {
         fill_rule: FillRule,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_curve_operation(CurveOperation2::Construction, None, policy, |attempt| {
             Self::regularize_boundary_paths_raw(paths, fill_rule, attempt, false)
                 .map_err(|error| error.with_operation(CurveOperation2::Construction))
         })
@@ -2619,7 +2712,7 @@ impl CurveRegion2 {
         fill_rule: FillRule,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_curve_operation(CurveOperation2::Construction, None, policy, |attempt| {
             Self::regularize_boundary_paths_raw(paths, fill_rule, attempt, true)
                 .map_err(|error| error.with_operation(CurveOperation2::Construction))
         })
@@ -2632,6 +2725,9 @@ impl CurveRegion2 {
             .map_err(|error| error.with_operation(CurveOperation2::Construction))
     }
 
+    /// Collect validated boundary loops in input order and assign successive source
+    /// indices across loops. Preserve connectivity blockers and leave fill selection to
+    /// the caller.
     pub(crate) fn try_from_boundary_paths_raw(
         paths: &[CurvePath2],
         policy: &CurveContext,
@@ -2706,11 +2802,14 @@ impl CurveRegion2 {
         ty: &Real,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_curve_operation(CurveOperation2::Transformation, None, policy, |attempt| {
             self.transform_affine_raw(m00, m01, m10, m11, tx, ty, attempt)
         })
     }
 
+    /// Validate replay policy and reuse a structural identity. Otherwise require a
+    /// decided nonzero determinant, transport each carrier and reverse reflected
+    /// canonical loops to keep material on the left.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn transform_affine_raw(
         &self,
@@ -2904,6 +3003,8 @@ impl CurveRegion2 {
         )
     }
 
+    /// Install previously validated loops without repeating admission. An empty vector
+    /// reuses the canonical empty region.
     fn from_certified_boundary_loops(boundary_loops: Vec<CurveRegionBoundaryLoop2>) -> Self {
         if boundary_loops.is_empty() {
             return Self::default();
@@ -2913,6 +3014,8 @@ impl CurveRegion2 {
         }
     }
 
+    /// Require one certified side per loop before storing the shared slice. No winding
+    /// is recomputed here.
     pub(crate) fn with_certified_filled_side_is_left(
         self,
         filled_side_is_left: Vec<bool>,
@@ -3250,6 +3353,8 @@ impl CurveRegion2 {
         }
     }
 
+    /// Materialize an already certified traversal without repeating endpoint
+    /// comparisons. Open chains and stale graph references can still block publication.
     pub(crate) fn from_certified_arrangement_traversal(
         graph: &BezierArrangementGraph2,
         traversal: &BezierArrangementTraversal2,
@@ -3258,6 +3363,9 @@ impl CurveRegion2 {
         Self::from_arrangement_traversal_raw(graph, traversal, policy, false)
     }
 
+    /// Recover selected fragments and their source indices from closed chains. Drop
+    /// local cusp endpoint tangency hints and optionally revalidate connectivity before
+    /// assembling loops.
     fn from_arrangement_traversal_raw(
         graph: &BezierArrangementGraph2,
         traversal: &BezierArrangementTraversal2,
@@ -3537,9 +3645,11 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<CurveOutcome<Classification<Vec<CurveRegionLoopRole>>>> {
-        resolve_certified_operation(policy, |attempt| self.loop_roles_raw(attempt))
+        resolve_region_query(policy, |attempt| self.loop_roles_raw(attempt))
     }
 
+    /// Check inherited policy before using certified roles. Otherwise use single-loop or
+    /// disjoint-bound evidence when available and fall back to topology queries.
     pub(crate) fn loop_roles_raw(
         &self,
         policy: &CurveContext,
@@ -3682,9 +3792,11 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<CurveOutcome<Classification<(usize, usize)>>> {
-        resolve_certified_operation(policy, |attempt| self.loop_role_counts_raw(attempt))
+        resolve_region_query(policy, |attempt| self.loop_role_counts_raw(attempt))
     }
 
+    /// Count material and hole entries only after resolving all roles. Forward any
+    /// unresolved role instead of counting a partial set.
     pub(crate) fn loop_role_counts_raw(
         &self,
         policy: &CurveContext,
@@ -3717,7 +3829,7 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<CurveOutcome<Classification<Vec<CurveRegionProfile2<'_>>>>> {
-        resolve_certified_operation(policy, |attempt| self.boundary_profiles_raw(attempt))
+        resolve_region_query(policy, |attempt| self.boundary_profiles_raw(attempt))
     }
 
     /// Returns each regularized material exterior with its owned holes.
@@ -3738,7 +3850,7 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Vec<Self>>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_curve_operation(CurveOperation2::Construction, None, policy, |attempt| {
             let normalized = self
                 .regularized_region_raw(attempt)
                 .map_err(|error| error.with_operation(CurveOperation2::Construction))?;
@@ -4033,6 +4145,8 @@ impl CurveRegion2 {
         })
     }
 
+    /// Borrow material and hole slices from a decided line/arc representation under the
+    /// active policy. Keep an unavailable view distinct from an empty view.
     pub(crate) fn native_contours_fast_path_raw(
         &self,
         policy: &CurveContext,
@@ -4201,6 +4315,9 @@ impl CurveRegion2 {
         })
     }
 
+    /// Install a corner chain using the solver’s contact proofs and the original
+    /// unaffected joins. Normalize the edited boundary without requiring independent
+    /// point coordinates.
     fn with_corner_chain_replaced(
         &self,
         loop_index: usize,
@@ -4266,6 +4383,9 @@ impl CurveRegion2 {
             .map_err(|error| error.with_operation(operation))
     }
 
+    /// Reconstruct closed paths after checking replay policy. Reuse compatible retained
+    /// connectivity or validate the path anew. Preserve operation attribution on
+    /// failure.
     fn boundary_paths_for_operation(
         &self,
         operation: CurveOperation2,
@@ -4317,7 +4437,7 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Classification<Vec<CurvePath2>>>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_region_query(policy, |attempt| {
             self.boundary_paths_for_operation(CurveOperation2::NativeTopology, attempt)
         })
     }
@@ -4351,11 +4471,14 @@ impl CurveRegion2 {
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Classification<CurveRegionCertifiedSegmentationResult2>>>
     {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_region_query(policy, |attempt| {
             self.segment_certified_raw(options, attempt)
         })
     }
 
+    /// Flatten each loop with the requested chord bound, reapply its role and fill rule,
+    /// and regularize the line contours. Preserve per-loop counts and mark the result
+    /// lossy even when the source is empty.
     fn segment_certified_raw(
         &self,
         options: &BezierFlatteningOptions,
@@ -4486,6 +4609,9 @@ impl CurveRegion2 {
         })
     }
 
+    /// Build a filled band from the path, signed parallels, joins and applicable end
+    /// caps. Validate stroke options and preserve any blocker from the selected
+    /// construction.
     fn stroke_path_raw(
         path: &CurvePath2,
         half_width: Real,
@@ -4709,15 +4835,15 @@ impl CurveRegion2 {
         corner_style: &OffsetCornerStyle2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        crate::policy::resolve_certified_operation(policy, |attempt| {
-            match self.offset_raw(distance.clone(), corner_style, attempt)? {
-                Classification::Decided(region) => Ok(region),
-                Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-                    CurveOperation2::Offset,
-                    CurveFamily2::Line,
-                    reason,
-                )),
-            }
+        resolve_curve_operation(CurveOperation2::Offset, None, policy, |attempt| match self
+            .offset_raw(distance.clone(), corner_style, attempt)?
+        {
+            Classification::Decided(region) => Ok(region),
+            Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
+                CurveOperation2::Offset,
+                CurveFamily2::Line,
+                reason,
+            )),
         })
     }
 
@@ -5446,6 +5572,11 @@ impl CurveRegion2 {
     ) -> CurveResult<CurveOutcome<Vec<Classification<RegionPointLocation>>>> {
         resolve_certified_operation(policy, |attempt| {
             self.validate_regularized_topology_policy(attempt)?;
+            // A nonempty batch can carry a refusal on each classification.
+            // An empty batch has only the error channel.
+            if points.is_empty() {
+                crate::policy::check_curve_work()?;
+            }
             let native = if points.iter().any(|point| point.coordinates().is_some())
                 && self.has_regularized_filled_left_topology(attempt)
             {
@@ -5543,6 +5674,8 @@ impl CurveRegion2 {
         })
     }
 
+    /// Locate a selected algebraic image, including the possibility of a boundary hit,
+    /// under the region’s retained topology policy.
     pub(crate) fn classify_algebraic_point_raw(
         &self,
         point: &RationalBezierAlgebraicPointImage2,
@@ -5551,6 +5684,8 @@ impl CurveRegion2 {
         self.classify_algebraic_point_with_boundary_contract(point, policy, true)
     }
 
+    /// Classify a selected image whose nonincidence is already established by the
+    /// caller. Omit the boundary certification step.
     pub(crate) fn classify_algebraic_point_off_boundary_raw(
         &self,
         point: &RationalBezierAlgebraicPointImage2,
@@ -5559,6 +5694,9 @@ impl CurveRegion2 {
         self.classify_algebraic_point_with_boundary_contract(point, policy, false)
     }
 
+    /// Validate the loop metadata and reuse one evaluator for the selected point.
+    /// Combine loop locations by the retained roles or parity and respect the caller’s
+    /// boundary contract.
     fn classify_algebraic_point_with_boundary_contract(
         &self,
         point: &RationalBezierAlgebraicPointImage2,
@@ -5755,6 +5893,9 @@ impl CurveRegion2 {
         }))
     }
 
+    /// Accumulate signed loop crossings on a ray from a known boundary event. Use the
+    /// supplied source indices and parameter to identify the originating contact and
+    /// check the ray direction.
     pub(crate) fn loop_windings_from_boundary_side_ray(
         &self,
         point: &Point2,
@@ -6248,6 +6389,9 @@ fn absolute_nonzero_area(area: Real, policy: &CurveContext) -> CurveResult<Class
     })
 }
 
+/// Try to certify a simple represented loop by checking individual spans and pair
+/// contacts. Reject overlaps or contacts beyond the ordinary joins. Missing pair proofs
+/// remain uncertain.
 fn represented_boundary_loop_is_simple(
     boundary_loop: &CurveRegionBoundaryLoop2,
     policy: &CurveContext,
@@ -6321,6 +6465,8 @@ fn represented_boundary_loop_is_simple(
     Ok(Classification::Decided(true))
 }
 
+/// Compare the contact parameters with the end and start of consecutive spans, including
+/// the last-to-first join. Preserve uncertainty in those comparisons.
 fn curve_path_contact_is_ordinary_adjacent_endpoint(
     path: &CurvePath2,
     contact: &CurvePathIntersectionContact2,
@@ -6614,6 +6760,8 @@ fn transform_region_endpoint_image(
     }
 }
 
+/// Map the native control data under the given affine coefficients, preserving weights.
+/// Use the certified similarity when available to transport compatible provenance.
 #[allow(clippy::too_many_arguments)]
 fn transform_region_subcurve(
     curve: &BezierSubcurve2,
@@ -6673,6 +6821,8 @@ fn transform_region_subcurve(
     }
 }
 
+/// Evaluate both rows of the affine map on exact coordinates. The caller is responsible
+/// for deciding whether the map is admissible.
 #[allow(clippy::too_many_arguments)]
 fn affine_region_point(
     point: &Point2,
@@ -7301,6 +7451,8 @@ mod tests;
 mod single_loop_corner_publication_tests {
     use super::*;
 
+    /// Require both isolated fillet candidates to publish certified normalized
+    /// single-loop regions under both policies.
     #[test]
     fn selected_circle_corner_candidates_publish_normalized_single_loops() {
         let p = Point2::from_values;
@@ -7554,18 +7706,26 @@ mod retained_point_classification_tests {
         );
     }
 
+    /// Classify points selected by chord-normal construction against the known sides of
+    /// a rectangle.
     #[test]
     fn chord_normal_points_classify_on_exact_rectangle_oracles() {
         check(0);
     }
+    /// Check analytic parallel point locations using the exact rectangle queries,
+    /// including batch agreement.
     #[test]
     fn analytic_parallel_points_classify_on_exact_rectangle_oracles() {
         check(1);
     }
+    /// Use transported points to check that a similarity preserves the expected
+    /// rectangle locations.
     #[test]
     fn similarity_points_classify_on_exact_rectangle_oracles() {
         check(2);
     }
+    /// Exercise the same rectangle locations using deferred endpoints without requiring
+    /// prior Cartesian projection.
     #[test]
     fn lazy_endpoint_points_classify_on_exact_rectangle_oracles() {
         check(3);
@@ -7588,6 +7748,8 @@ mod retained_point_classification_tests {
         .unwrap()
     }
 
+    /// Compare individual and batched queries through nested material, a hole and an
+    /// island, then require every probe to be outside the empty set.
     #[test]
     fn public_point_queries_preserve_nested_islands_holes_and_empty_regions() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7650,6 +7812,8 @@ mod retained_point_classification_tests {
         }
     }
 
+    /// Retracing a segment removes filled material. Generated points can still lie on
+    /// the original path boundary.
     #[test]
     fn generated_point_queries_preserve_the_boundary_of_a_retraced_path() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7684,6 +7848,8 @@ mod retained_point_classification_tests {
         }
     }
 
+    /// Query a parabolic cap after a round offset of one quarter, retaining
+    /// certification for generated point locations under both policies.
     #[test]
     fn generated_point_queries_reenter_an_exact_parabolic_offset() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {

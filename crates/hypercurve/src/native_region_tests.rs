@@ -114,6 +114,7 @@ fn assert_boundary_blocked(result: ExactCurveResult<CurveRegion2>) {
     assert_eq!(blocker.reason(), UncertaintyReason::Boundary);
 }
 
+/// The canonical empty region has no loops and classifies the origin as outside.
 #[test]
 fn empty_region_classifies_everything_outside() {
     let region = CurveRegion2::empty();
@@ -124,6 +125,8 @@ fn empty_region_classifies_everything_outside() {
     );
 }
 
+/// An empty list of native boundaries produces a certified empty set under both
+/// policies. Its origin query still decides outside.
 #[test]
 fn empty_native_boundary_input_constructs_an_exact_empty_region() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -146,6 +149,7 @@ fn empty_native_boundary_input_constructs_an_exact_empty_region() {
     }
 }
 
+/// Probe the interior, exterior and right edge of a ten-unit square.
 #[test]
 fn material_contour_classifies_inside_outside_and_boundary() {
     let region = region(vec![rectangle(0, 0, 10, 10)], Vec::new());
@@ -163,6 +167,8 @@ fn material_contour_classifies_inside_outside_and_boundary() {
     );
 }
 
+/// Separate three material components and a hole. Distinguish a remote boundary from the
+/// exterior and the excluded center.
 #[test]
 fn sparse_region_and_hole_classification_are_exact() {
     let region = region(
@@ -191,6 +197,8 @@ fn sparse_region_and_hole_classification_are_exact() {
     );
 }
 
+/// Walk inward through material, a square hole and its island, checking the hole edge
+/// separately.
 #[test]
 fn material_island_inside_hole_restores_membership() {
     let region = region(
@@ -213,6 +221,8 @@ fn material_island_inside_hole_restores_membership() {
     );
 }
 
+/// Even-odd fill of two nested squares assigns one material loop and one hole despite
+/// equal traversal orientations.
 #[test]
 fn boundary_contour_fill_assigns_disjoint_nested_roles() {
     let region = CurveRegion2::try_from_native_boundary_contours_with_policy(
@@ -239,6 +249,9 @@ fn boundary_contour_fill_assigns_disjoint_nested_roles() {
     );
 }
 
+/// Compare parity with nonzero winding in crossings, remove shared edges and retain
+/// corner touches. Rebuild native contours, check empty XOR and offset across the
+/// removed seam.
 #[test]
 fn boundary_contour_fill_regularizes_crossings_and_touches() {
     use crate::{BooleanOp, OffsetCornerStyle2};
@@ -350,6 +363,9 @@ fn boundary_contour_fill_regularizes_crossings_and_touches() {
     }
 }
 
+/// The global rule sees both turns of a doubled contour and cancels opposite traversals.
+/// Five nested rings yield three material loops and two holes in either input order
+/// under parity.
 #[test]
 fn native_boundary_global_fill_retains_winding_and_recursive_islands() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -452,6 +468,8 @@ fn native_boundary_global_fill_retains_winding_and_recursive_islands() {
     }
 }
 
+/// Probe the overlap or tangency of radius-two disks before and after self-intersection.
+/// Check both fills and require empty XOR with the original.
 #[test]
 fn native_boundary_circle_fills_reenter_exact_boolean_operations() {
     use crate::BooleanOp;
@@ -509,6 +527,8 @@ fn native_boundary_circle_fills_reenter_exact_boolean_operations() {
     }
 }
 
+/// Recover one four-edge square from unordered segments with mixed directions and check
+/// its center.
 #[test]
 fn unordered_lines_materialize_one_authoritative_region() {
     let built = arrange_lines(
@@ -537,6 +557,8 @@ fn unordered_lines_materialize_one_authoritative_region() {
     );
 }
 
+/// Disjoint open edges cannot supply a closed walk. Require a construction blocker for
+/// the boundary.
 #[test]
 fn unordered_open_lines_retain_a_boundary_blocker() {
     assert_boundary_blocked(arrange_lines(
@@ -545,6 +567,7 @@ fn unordered_open_lines_retain_a_boundary_blocker() {
     ));
 }
 
+/// An interior crossing or partial overlap cannot close either open endpoint graph.
 #[test]
 fn unordered_crossing_and_overlapping_lines_remain_explicit_blockers() {
     for lines in [
@@ -555,6 +578,8 @@ fn unordered_crossing_and_overlapping_lines_remain_explicit_blockers() {
     }
 }
 
+/// A closed bow-tie walk yields two filled lobes under either rule. The space beside the
+/// crossing stays outside.
 #[test]
 fn unordered_self_crossing_walk_uses_the_authoritative_curve_arrangement() {
     let source = vec![
@@ -577,6 +602,8 @@ fn unordered_self_crossing_walk_uses_the_authoritative_curve_arrangement() {
     }
 }
 
+/// Assemble two crossing rectangles independently. Across unordered walks parity
+/// excludes their common interior for either per-walk fill rule.
 #[test]
 fn unordered_crossing_walks_are_regularized_by_global_parity() {
     let source = vec![
@@ -603,6 +630,8 @@ fn unordered_crossing_walks_are_regularized_by_global_parity() {
     }
 }
 
+/// An arc returning to its start after a full turn closes a walk by itself. Probe both
+/// sides of its radius.
 #[test]
 fn unordered_single_full_circle_is_a_closed_walk() {
     let start = p(2, 0);
@@ -620,6 +649,8 @@ fn unordered_single_full_circle_is_a_closed_walk() {
     );
 }
 
+/// The lower half-disk retains one material loop with a diameter and two native arc
+/// spans.
 #[test]
 fn unordered_line_arc_segments_recover_the_exact_native_view() {
     let built = arrange_segments(
@@ -647,6 +678,8 @@ fn unordered_line_arc_segments_recover_the_exact_native_view() {
     assert_eq!(facts.segment_kinds, SegmentKindCounts { lines: 1, arcs: 2 });
 }
 
+/// Two coincident semicircles can form a walk enclosing no material. Open line–arc and
+/// arc–arc crossings instead report boundary blockers.
 #[test]
 fn native_overlap_regularizes_empty_and_open_crossings_remain_blocked() {
     let coincident = arrange_segments(
@@ -676,6 +709,8 @@ fn native_overlap_regularizes_empty_and_open_crossings_remain_blocked() {
     }
 }
 
+/// Check that each disjoint material loop owns its enclosed hole and retains the
+/// corresponding source indices.
 #[test]
 fn contour_profiles_group_holes_with_their_exact_material_owner() {
     let region = region(
@@ -697,6 +732,7 @@ fn contour_profiles_group_holes_with_their_exact_material_owner() {
     assert_eq!(profiles[1].hole_loop_indices(), &[3]);
 }
 
+/// A lone hole without a containing material loop contributes no boundary profile.
 #[test]
 fn contour_profiles_remove_holes_without_a_material_owner() {
     let region = region(Vec::new(), vec![rectangle(2, 2, 4, 4)]);
@@ -709,6 +745,8 @@ fn contour_profiles_remove_holes_without_a_material_owner() {
     );
 }
 
+/// A projected ten-unit square repeats its first vertex once. Check finite area and
+/// vertex centroid on that closed ring.
 #[test]
 fn contour_projection_closes_finite_ring_without_owning_topology() {
     let ring = rectangle(0, 0, 10, 10)
@@ -722,6 +760,8 @@ fn contour_projection_closes_finite_ring_without_owning_topology() {
     assert_eq!(ring.try_vertex_centroid().unwrap(), Some([5.0, 5.0]));
 }
 
+/// Require checked measurements to reject NaN, infinity and area overflow. Exercise the
+/// legacy unchecked results separately.
 #[test]
 fn finite_projection_checked_measurements_reject_nonfinite_or_overflow() {
     assert_eq!(
@@ -740,6 +780,8 @@ fn finite_projection_checked_measurements_reject_nonfinite_or_overflow() {
     assert!(finite_polyline_vertex_centroid(&[[0.0, 0.0], [f64::INFINITY, 1.0]]).is_some());
 }
 
+/// A projected semicircle needs interior samples. The following straight tail remains
+/// open with both outer endpoints unchanged.
 #[test]
 fn curve_string_projection_subdivides_arcs_and_keeps_exact_endpoints() {
     let start = crate::Point2::new(Real::one(), Real::zero());
@@ -757,6 +799,8 @@ fn curve_string_projection_subdivides_arcs_and_keeps_exact_endpoints() {
     assert_eq!(polyline.points().last(), Some(&[-2.0, 0.0]));
 }
 
+/// Even with finite defining coordinates, sampling a large arc can overflow. Reject the
+/// nonfinite projection.
 #[test]
 fn curve_string_projection_rejects_nonfinite_arc_samples() {
     let huge = Real::try_from(1.1e308).unwrap();
@@ -776,6 +820,8 @@ fn curve_string_projection_rejects_nonfinite_arc_samples() {
     );
 }
 
+/// Keep each projected square paired with its own hole, preserving signed ring areas and
+/// filled area 96 per profile.
 #[test]
 fn unified_finite_profiles_preserve_material_hole_bins_and_ownership() {
     let region = region(
@@ -804,6 +850,8 @@ fn unified_finite_profiles_preserve_material_hole_bins_and_ownership() {
     assert_eq!(profiles[1].try_projected_filled_area().unwrap(), 96.0);
 }
 
+/// Rotate and translate a quarter arc, then check that reflection reverses an arc's
+/// orientation and that shear fails similarity admission.
 #[test]
 fn similarity_transform_preserves_arcs_and_reflection_flips_orientation() {
     let arc = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap();
@@ -837,6 +885,8 @@ fn similarity_transform_preserves_arcs_and_reflection_flips_orientation() {
     );
 }
 
+/// Explicit material and hole roles give area 84 despite reversed traversal. Adding an
+/// island inside the larger hole gives 68.
 #[test]
 fn filled_area_uses_roles_not_orientation_and_counts_nested_islands() {
     let simple = region(
@@ -857,6 +907,7 @@ fn filled_area_uses_roles_not_orientation_and_counts_nested_islands() {
     );
 }
 
+/// Two center-defined unit semicircles give an exact filled area of π.
 #[test]
 fn filled_area_is_exact_for_center_defined_circle() {
     let top = CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap();
@@ -868,6 +919,8 @@ fn filled_area_is_exact_for_center_defined_circle() {
     );
 }
 
+/// For a square with one square hole both policies decide the same interior point and
+/// area 84.
 #[test]
 fn strict_and_approximate_512_share_the_unified_policy_terminal() {
     let region = region(vec![rectangle(0, 0, 10, 10)], vec![rectangle(3, 3, 7, 7)]);
@@ -959,6 +1012,8 @@ fn unordered_native_arrangement_obeys_the_approximate_512_terminal() {
 }
 
 proptest! {
+    /// Vary integer bounds, edge order and individual reversals. The assembled rectangle
+    /// retains four sides and an interior point one unit from its lower and left edges.
     #[test]
     fn generated_unordered_line_rectangles_build_unified_regions(
         xmin in -50_i32..50,
@@ -996,6 +1051,9 @@ proptest! {
         );
     }
 
+    /// Generate either semicircle, shuffle its diameter and reverse segments
+    /// independently. Check the native span counts and the material side selected by the
+    /// original bulge.
     #[test]
     fn generated_unordered_line_arc_semicircles_build_unified_regions(
         xmin in -50_i32..50,
@@ -1034,6 +1092,8 @@ proptest! {
         );
     }
 
+    /// Keep a one-unit margin around each generated rectangular hole. Subtract its area
+    /// even when both contours run clockwise.
     #[test]
     fn generated_rectangle_hole_area_uses_roles_not_orientation(
         width in 3_i32..80,
@@ -1056,6 +1116,8 @@ proptest! {
     }
 }
 
+/// A material island and its surroundings have twelve line spans and a decided box.
+/// Compare batched and individual location queries including the hole edge.
 #[test]
 fn batched_classifier_and_structural_facts_use_the_unified_surface() {
     let region = region(
@@ -1094,6 +1156,8 @@ fn batched_classifier_and_structural_facts_use_the_unified_surface() {
     );
 }
 
+/// Use a certified empty arrangement on both sides of all four Booleans and erode it.
+/// Verify membership, boundary and certainty for both policies and fills.
 #[test]
 fn empty_unordered_arrangement_reenters_exact_set_operations() {
     use crate::BooleanOp;
@@ -1160,6 +1224,8 @@ fn empty_unordered_arrangement_reenters_exact_set_operations() {
     }
 }
 
+/// Offset authored, subtracted and collapsed empty regions with all three corner styles,
+/// including symbolic zero. Invalid miter limits must still fail.
 #[test]
 fn empty_region_offsets_preserve_set_and_policy_identity() {
     use crate::{BooleanOp, ExactCurveError, OffsetCornerStyle2};
@@ -1214,6 +1280,8 @@ fn empty_region_offsets_preserve_set_and_policy_identity() {
     }
 }
 
+/// Immediately grow an assembled square or disk, probe the new boundary and recover the
+/// original by intersection and empty XOR.
 #[test]
 fn unordered_native_regions_reenter_operations_without_summary_queries() {
     use crate::{BooleanOp, OffsetCornerStyle2};
@@ -1268,6 +1336,8 @@ fn unordered_native_regions_reenter_operations_without_summary_queries() {
     }
 }
 
+/// The diagonal strip is √2 units wide. A unit disk cannot fit, while erosion by a
+/// half-unit disk retains material.
 #[test]
 fn round_erosion_of_regions_narrower_than_its_diameter_is_empty() {
     use crate::OffsetCornerStyle2;
@@ -1299,6 +1369,8 @@ fn round_erosion_of_regions_narrower_than_its_diameter_is_empty() {
     }
 }
 
+/// Clip a diamond using a height with an unresolved zero. The bounds retain the
+/// approximate receipt even where projected extrema match the ideal half-diamond.
 #[test]
 fn approximate_region_bounds_order_approximately_coincident_representations() {
     use crate::BooleanOp;
@@ -1357,4 +1429,250 @@ fn approximate_region_bounds_order_approximately_coincident_representations() {
     assert_eq!(bounds.min_x().to_f64_lossy(), Some(-1.0));
     assert_eq!(bounds.max_x().to_f64_lossy(), Some(1.0));
     assert_eq!(bounds.min_y().to_f64_lossy().map(f64::abs), Some(0.0));
+}
+
+/// Empty inputs admit the empty set under both policies. Each constructor
+/// must still stop when its caller's work scope has already refused work.
+#[test]
+fn empty_boundary_constructors_preserve_work_refusal() {
+    use crate::CurveOperation2::Construction;
+    for context in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for fill in [FillRule::EvenOdd, FillRule::NonZero] {
+            let build = || {
+                [
+                    CurveRegion2::arrange_unordered_segments_with_policy(&[], fill, &context),
+                    CurveRegion2::try_from_native_contours_with_policy(vec![], vec![], &context),
+                    CurveRegion2::try_from_native_boundary_contours_with_policy(
+                        &[],
+                        fill,
+                        &context,
+                    ),
+                    CurveRegion2::try_from_boundary_paths_with_policy(&[], fill, &context),
+                    CurveRegion2::try_from_boundary_paths_with_loop_semantics_with_policy(
+                        &[],
+                        &[],
+                        &[],
+                        &context,
+                    ),
+                ]
+            };
+            let check = || {
+                for result in build() {
+                    let region = certified(result.unwrap());
+                    assert!(region.is_empty());
+                    assert_eq!(
+                        classify(&region, &p(0, 0)),
+                        Classification::Decided(RegionPointLocation::Outside)
+                    );
+                }
+            };
+            check();
+            crate::test_support::after_denial(|| {
+                assert_eq!(build().map(|result|matches!(result,Err(ExactCurveError::Blocked(b))
+                    if b.reason()==UncertaintyReason::BudgetExhausted && b.operation()==Construction)),[true;5]);
+            });
+            check();
+        }
+    }
+}
+
+/// A cached view or a vacuous loop must not supply an answer once work has
+/// been denied. Retry the same queries on both the empty set and a square.
+#[test]
+fn empty_and_warmed_region_queries_preserve_work_refusal() {
+    use crate::{CurveOperation2, OffsetCornerStyle2};
+    for (region, count, location) in [
+        (CurveRegion2::empty(), 0, RegionPointLocation::Outside),
+        (
+            region(vec![rectangle(-2, -2, 2, 2)], vec![]),
+            1,
+            RegionPointLocation::Inside,
+        ),
+    ] {
+        let point = crate::CurvePoint2::from(p(0, 0));
+        let check = || {
+            assert_eq!(region.loop_roles().unwrap().len(), count);
+            assert_eq!(region.loop_role_counts().unwrap(), (count, 0));
+            assert_eq!(region.boundary_profiles().unwrap().len(), count);
+            assert_eq!(region.material_components().unwrap().len(), count);
+            assert_eq!(
+                region
+                    .native_contours_fast_path()
+                    .unwrap()
+                    .unwrap()
+                    .material_contours()
+                    .len(),
+                count
+            );
+            assert_eq!(region.boundary_paths().unwrap().len(), count);
+            assert_eq!(region.classify_point(&point).unwrap(), location);
+            assert_eq!(
+                region
+                    .classify_points(std::slice::from_ref(&point))
+                    .unwrap(),
+                vec![location]
+            );
+            assert!(region.classify_points(&[]).unwrap().is_empty());
+            assert_eq!(
+                region.structural_facts().unwrap().material_contour_count,
+                count
+            );
+            assert_eq!(
+                region
+                    .offset(Real::zero(), &OffsetCornerStyle2::Round)
+                    .unwrap()
+                    .len(),
+                count
+            );
+        };
+        check();
+        crate::test_support::after_denial(|| {
+            use CurveOperation2::{
+                Classification, Construction, Evaluation, NativeTopology, Offset,
+            };
+            let refused = |err, op| {
+                matches!(err,Some(ExactCurveError::Blocked(b))
+                if b.reason()==UncertaintyReason::BudgetExhausted && b.operation()==op)
+            };
+            assert_eq!(
+                [
+                    refused(region.loop_roles().err(), Classification),
+                    refused(region.loop_role_counts().err(), Classification),
+                    refused(region.boundary_profiles().err(), Classification),
+                    refused(region.material_components().err(), Construction),
+                    refused(region.native_contours_fast_path().err(), NativeTopology),
+                    refused(region.boundary_paths().err(), Evaluation),
+                    refused(region.classify_point(&point).err(), Classification),
+                    refused(
+                        region.classify_points(std::slice::from_ref(&point)).err(),
+                        Classification
+                    ),
+                    refused(region.classify_points(&[]).err(), Classification),
+                    refused(region.structural_facts().err(), Classification),
+                    refused(
+                        region
+                            .offset(Real::zero(), &OffsetCornerStyle2::Round)
+                            .err(),
+                        Offset
+                    )
+                ],
+                [true; 11],
+                "loop count {count}"
+            );
+        });
+        check();
+    }
+}
+
+/// A topology receipt, a transformed image and a chordal segmentation all
+/// publish results, even when no edge needs visiting.
+#[test]
+fn empty_region_views_and_transforms_preserve_work_refusal() {
+    use crate::{BezierFlatteningOptions, CurveOperation2};
+    let region = CurveRegion2::empty();
+    let transformed = || region.transform_affine(&s(2), &s(0), &s(0), &s(1), &s(1), &s(2));
+    let options = BezierFlatteningOptions::try_new(s(1), 4).unwrap();
+    let check = || {
+        assert!(region.filled_side_is_left().unwrap().is_empty());
+        assert!(transformed().unwrap().is_empty());
+        assert!(
+            region
+                .segment_certified(&options)
+                .unwrap()
+                .into_region()
+                .is_empty()
+        );
+    };
+    check();
+    crate::test_support::after_denial(|| {
+        let refused = |err, op| {
+            matches!(err,Some(ExactCurveError::Blocked(b))
+            if b.reason()==UncertaintyReason::BudgetExhausted && b.operation()==op)
+        };
+        assert_eq!(
+            [
+                refused(
+                    region.filled_side_is_left().err(),
+                    CurveOperation2::Classification
+                ),
+                refused(transformed().err(), CurveOperation2::Transformation),
+                refused(
+                    region.segment_certified(&options).err(),
+                    CurveOperation2::Evaluation
+                )
+            ],
+            [true; 3]
+        );
+    });
+    check();
+}
+
+/// Replay must repeat the construction guard even when there are no paths
+/// to validate, then recover the certified empty region on retry.
+#[cfg(feature = "svg")]
+#[test]
+fn empty_boundary_replay_respects_work_refusal() {
+    for context in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let replay =
+            || CurveRegion2::replay_boundary_paths_with_policy(&[], FillRule::EvenOdd, &context);
+        assert!(certified(replay().unwrap()).is_empty());
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                replay(),Err(ExactCurveError::Blocked(b)) if b.reason()==UncertaintyReason::BudgetExhausted &&
+                b.operation()==crate::CurveOperation2::Construction
+            ))
+        });
+        assert!(certified(replay().unwrap()).is_empty());
+    }
+}
+
+/// A stop at the region boundary has no particular supporting curve.
+/// Even a full circle and an empty region must not acquire a line attribution.
+#[test]
+fn offset_entry_refusal_has_no_invented_family() {
+    use crate::{CurveOperation2, OffsetCornerStyle2};
+    let circle = Contour2::try_new(vec![
+        Segment2::Arc(arc_bulge(-2, 0, 2, 0, 1)),
+        Segment2::Arc(arc_bulge(2, 0, -2, 0, 1)),
+    ])
+    .unwrap();
+    for input in [CurveRegion2::empty(), region(vec![circle], vec![])] {
+        let offset = || input.offset(Real::one(), &OffsetCornerStyle2::Round);
+        crate::test_support::after_denial(|| {
+            let error = offset().unwrap_err();
+            assert!(
+                matches!(&error,ExactCurveError::Blocked(b) if b.reason()==UncertaintyReason::BudgetExhausted)
+            );
+            assert_eq!(error.operation(), CurveOperation2::Offset);
+            assert_eq!(error.family(), None);
+        });
+        let grown = offset().unwrap();
+        let expected = if input.is_empty() {
+            RegionPointLocation::Outside
+        } else {
+            RegionPointLocation::Boundary
+        };
+        assert_eq!(
+            classify(&grown, &p(3, 0)),
+            Classification::Decided(expected)
+        );
+    }
+}
+
+/// The affine identity can reuse the original region only if the caller can
+/// accept the result. A denied attempt must leave that same input reusable.
+#[test]
+fn affine_identity_respects_work_refusal() {
+    for input in [
+        CurveRegion2::empty(),
+        region(vec![rectangle(-2, -2, 2, 2)], vec![]),
+    ] {
+        let map = || input.transform_affine(&s(1), &s(0), &s(0), &s(1), &s(0), &s(0));
+        crate::test_support::after_denial(|| {
+            assert!(matches!(map(),Err(ExactCurveError::Blocked(b))
+                if b.reason()==UncertaintyReason::BudgetExhausted &&
+                b.operation()==crate::CurveOperation2::Transformation && b.family().is_none()));
+        });
+        assert_eq!(map().unwrap(), input);
+    }
 }

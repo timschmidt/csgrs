@@ -89,6 +89,7 @@ def check_reviewed_sources(report):
     for suffix in (
         "bezier_fit.rs",
         "bezier_fit/tests.rs",
+        "bezier_region.rs",
         "bezier_region/tests.rs",
         "bezier_offset/conversion_tests.rs",
         "curve.rs",
@@ -97,6 +98,7 @@ def check_reviewed_sources(report):
         "curve_fillet.rs",
         "curve_fillet_centers.rs",
         "curve_vector.rs",
+        "native_region_tests.rs",
         "polynomial_curve.rs",
         "rational_map.rs",
         "rational_map/tests.rs",
@@ -119,8 +121,9 @@ def check_reviewed_sources(report):
 def check_registered_tests(expanded):
     """Check test functions omitted by Rustdoc using the compiler's libtest inventory."""
     sources = {
-        "lib.rs", "bezier_fit/tests.rs", "curve_corner_cuts.rs", "curve_fillet.rs",
-        "polynomial_curve.rs", "rational_map/tests.rs",
+        "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs",
+        "curve_corner_cuts.rs", "curve_fillet.rs",
+        "native_region_tests.rs", "polynomial_curve.rs", "rational_map/tests.rs",
     }
     seen = set()
     errors = []
