@@ -227,6 +227,7 @@ impl BezierAlgebraicChord2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
+        decided!(self.admit_tangent_pair(other, policy)?, Ok);
         if let Some(reversed) = self.shared_tangent_orientation(other) {
             return Ok(Classification::Decided(reversed));
         }
@@ -625,7 +626,7 @@ impl BezierAlgebraicChord2 {
 
     /// Admit the two traversals before using a stored or computed relation.
     /// Validate both before attributing either qualification to the query.
-    fn admit_tangent_pair(
+    pub(super) fn admit_tangent_pair(
         &self,
         other: &Self,
         policy: &CurveContext,

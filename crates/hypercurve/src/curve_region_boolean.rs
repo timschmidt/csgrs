@@ -4103,38 +4103,67 @@ impl<'a> CurveRegionBooleanContext<'a> {
         })
     }
 
+    /// Turn an inconclusive line test into a declined merge. Exhaustion or
+    /// refused storage blocks reconstruction even if a predicate decided.
+    fn optional_line_predicate<T>(decision: Classification<T>) -> ExactCurveResult<Option<T>> {
+        match crate::policy::optional_predicate(decision) {
+            Classification::Decided(value) => Ok(value),
+            Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
+                CurveOperation2::Boolean,
+                CurveFamily2::Line,
+                reason,
+            )),
+        }
+    }
+
+    /// Respect the shared scope before changing a loop or publishing its
+    /// replacement. The refusal may come from a different input carrier.
+    fn check_reconstruction_work() -> ExactCurveResult<()> {
+        match crate::policy::decided_after_work(()) {
+            Classification::Decided(()) => Ok(()),
+            Classification::Uncertain(reason) => Err(ExactCurveError::blocked_unattributed(
+                CurveOperation2::Boolean,
+                reason,
+            )),
+        }
+    }
+
+    /// Try to combine two consecutive, already connected boundary pieces.
+    /// Only two materialized lines or two retained chords can merge. Require
+    /// forward collinearity and keep the original pieces on an ordinary
+    /// decline. A denied query cannot authorize either outcome.
     fn merge_certified_boolean_line_fragments(
         &self,
         first: &BezierSplitFragment2,
         second: &BezierSplitFragment2,
     ) -> ExactCurveResult<Option<BezierSplitFragment2>> {
+        Self::check_reconstruction_work()?;
         match (first, second) {
             (
                 BezierSplitFragment2::Materialized { .. },
                 BezierSplitFragment2::Materialized { .. },
             ) => {
-                let line = |fragment| match crate::bezier_region::retained_line_fragment_segment(
-                    fragment,
-                    &self.data.policy,
-                )
-                .map_err(|cause| self.invalid(0, cause))?
-                {
-                    Classification::Decided(line) => Ok(Some(line)),
-                    Classification::Uncertain(_) => Ok(None),
+                let line = |fragment| {
+                    Self::optional_line_predicate(
+                        crate::bezier_region::retained_line_fragment_segment(
+                            fragment,
+                            &self.data.policy,
+                        )
+                        .map_err(|cause| self.invalid(0, cause))?,
+                    )
                 };
                 let (Some(first), Some(second)) = (line(first)?, line(second)?) else {
                     return Ok(None);
                 };
-                let merged = match crate::curve_string::merge_adjacent_line_segments(
-                    &crate::Segment2::Line(first),
-                    &crate::Segment2::Line(second),
-                    &self.data.policy,
-                )
-                .map_err(|cause| self.invalid(0, cause))?
-                {
-                    Classification::Decided(merged) => merged,
-                    Classification::Uncertain(_) => None,
-                };
+                let merged = Self::optional_line_predicate(
+                    crate::curve_string::merge_adjacent_line_segments(
+                        &crate::Segment2::Line(first),
+                        &crate::Segment2::Line(second),
+                        &self.data.policy,
+                    )
+                    .map_err(|cause| self.invalid(0, cause))?,
+                )?
+                .flatten();
                 Ok(merged.map(|line| BezierSplitFragment2::Materialized {
                     start: BezierParameter2::Exact(Real::zero()),
                     end: BezierParameter2::Exact(Real::one()),
@@ -4147,14 +4176,16 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 BezierSplitFragment2::AlgebraicChord(first),
                 BezierSplitFragment2::AlgebraicChord(second),
             ) => {
-                if first
-                    .tangent_cross_sign(second, &self.data.policy)
-                    .map_err(|cause| self.invalid(0, cause))?
-                    != Classification::Decided(RealSign::Zero)
-                    || first
-                        .tangent_dot_sign(second, &self.data.policy)
-                        .map_err(|cause| self.invalid(0, cause))?
-                        != Classification::Decided(RealSign::Positive)
+                if Self::optional_line_predicate(
+                    first
+                        .tangent_cross_sign(second, &self.data.policy)
+                        .map_err(|cause| self.invalid(0, cause))?,
+                )? != Some(RealSign::Zero)
+                    || Self::optional_line_predicate(
+                        first
+                            .tangent_dot_sign(second, &self.data.policy)
+                            .map_err(|cause| self.invalid(0, cause))?,
+                    )? != Some(RealSign::Positive)
                 {
                     return Ok(None);
                 }
@@ -4171,21 +4202,23 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     )
                     .map_err(|cause| self.invalid(0, cause))?
                 };
-                match merged {
-                    Classification::Decided(chord) => {
-                        Ok(Some(BezierSplitFragment2::AlgebraicChord(chord)))
-                    }
-                    Classification::Uncertain(_) => Ok(None),
-                }
+                Ok(
+                    Self::optional_line_predicate(merged)?
+                        .map(BezierSplitFragment2::AlgebraicChord),
+                )
             }
             _ => Ok(None),
         }
     }
 
+    /// Merge forward runs, including the last-to-first junction, and
+    /// materialize surviving certified lines. Rebuild source indices only
+    /// for changed loops. Recompute filled-left topology after any change.
     fn coalesce_certified_boolean_line_runs(
         &self,
         region: CurveRegion2,
     ) -> ExactCurveResult<CurveRegion2> {
+        Self::check_reconstruction_work()?;
         let mut changed = false;
         let mut boundaries = Vec::with_capacity(region.boundary_loops().len());
         let mut next_arrangement_fragment = region
@@ -4234,14 +4267,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 if matches!(fragment, BezierSplitFragment2::Materialized { .. }) {
                     continue;
                 }
-                let line = match crate::bezier_region::retained_line_fragment_segment(
-                    fragment,
-                    &self.data.policy,
-                )
-                .map_err(|cause| self.invalid(0, cause))?
-                {
-                    Classification::Decided(line) => line,
-                    Classification::Uncertain(_) => continue,
+                let Some(line) = Self::optional_line_predicate(
+                    crate::bezier_region::retained_line_fragment_segment(
+                        fragment,
+                        &self.data.policy,
+                    )
+                    .map_err(|cause| self.invalid(0, cause))?,
+                )?
+                else {
+                    continue;
                 };
                 *fragment = BezierSplitFragment2::Materialized {
                     start: BezierParameter2::Exact(Real::zero()),
@@ -4275,25 +4309,34 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 .map_err(|cause| self.invalid(0, cause))?,
             );
         }
-        if !changed {
-            return Ok(region);
-        }
-        CurveRegion2::new(boundaries)
-            .and_then(|region| region.with_regularized_filled_left_topology(&self.data.policy))
-            .map_err(|cause| self.invalid(0, cause))
+        let result = if changed {
+            CurveRegion2::new(boundaries)
+                .and_then(|region| region.with_regularized_filled_left_topology(&self.data.policy))
+                .map_err(|cause| self.invalid(0, cause))?
+        } else {
+            region
+        };
+        Self::check_reconstruction_work()?;
+        Ok(result)
     }
 
+    /// Preserve the original region if no compact representation can be
+    /// proved. Resource failures and invalid geometry remain errors.
     fn compact_line_image_result_or_retain(
         &self,
         mut region: CurveRegion2,
     ) -> ExactCurveResult<CurveRegion2> {
-        match self.compact_line_image_result(&mut region) {
-            Ok(Some(compacted)) => Ok(compacted),
-            Ok(None) | Err(ExactCurveError::Blocked(_)) => Ok(region),
-            Err(error) => Err(error),
-        }
+        Self::check_reconstruction_work()?;
+        let compacted =
+            crate::error::optional_exact_proof(self.compact_line_image_result(&mut region))?;
+        Self::check_reconstruction_work()?;
+        Ok(compacted.flatten().unwrap_or(region))
     }
 
+    /// Recover affine contours and classify their roles by signed area.
+    /// Only exact cancellation permits dropping a zero-area chain. If no
+    /// edges disappeared, move the input into the result with its new
+    /// role evidence. An empty input needs no replacement.
     fn compact_line_image_result(
         &self,
         region: &mut CurveRegion2,
@@ -9148,3 +9191,7 @@ mod certified_successor_tests;
 mod contact_index_tests;
 #[cfg(test)]
 mod oblique_probe_tests;
+
+/// Resource refusal and retry during line reconstruction.
+#[cfg(test)]
+mod line_run_tests;

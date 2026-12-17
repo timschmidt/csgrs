@@ -4038,11 +4038,17 @@ impl BezierAlgebraicChord2 {
         Some(line)
     }
 
-    /// Returns a conservative exact box containing the complete chord.
+    /// Enclose the finite chord by the union of its endpoint boxes without
+    /// requesting additional refinement. The box can be wider than the
+    /// coordinate extrema. Incompatible policy is an error. Unresolved
+    /// bounds or a refused work request prevent a decided enclosure.
+    /// Reusing a qualified chord carries its original certainty forward.
     pub fn conservative_bounds(&self, policy: &CurveContext) -> CurveResult<Classification<Aabb2>> {
         self.conservative_bounds_refined(0, policy)
     }
 
+    /// Request further endpoint refinement before taking the union. A step
+    /// count limits refinement effort and promises no particular box width.
     pub(crate) fn conservative_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -4051,6 +4057,8 @@ impl BezierAlgebraicChord2 {
         self.conservative_bounds_refined_impl(refinement_steps, policy, false)
     }
 
+    /// Restrict the enclosure attempt to local endpoint evidence. Callers
+    /// may need another proof if the resulting boxes still overlap.
     pub(crate) fn conservative_local_bounds_refined(
         &self,
         refinement_steps: usize,
@@ -4059,6 +4067,9 @@ impl BezierAlgebraicChord2 {
         self.conservative_bounds_refined_impl(refinement_steps, policy, true)
     }
 
+    /// Enclose both endpoints after admitting this finite traversal. The
+    /// local route avoids global promotion. A missing rational envelope
+    /// leaves the original certified box in the union.
     pub(super) fn conservative_bounds_refined_impl(
         &self,
         refinement_steps: usize,
@@ -4066,6 +4077,7 @@ impl BezierAlgebraicChord2 {
         local_only: bool,
     ) -> CurveResult<Classification<Aabb2>> {
         self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let endpoint_bounds = |endpoint| {
             if local_only {
                 refined_local_endpoint_bounds(endpoint, refinement_steps, policy)

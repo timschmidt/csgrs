@@ -50501,6 +50501,85 @@ Local evidence branch `rustdoc-tangent-replay-20261216` at
 `cf806735d939d6e817aab0bb4c742f6851696a6b` retains `docs/evidence/2026-12-16-tangent-replay`
 (45 files, 866,280 bytes, digest `97ed93c5bc961914f01b57c607dac17fd3798d70969e953e397d50b131c79517`).
 
+## Collinear cuts, Boolean line runs and shared loop roles (16 December 2026)
+
+Reviewed P6, P8–P11, P14–P15, P19–P20 and P35–P37 against
+`0b1a44952c87af62b7b9a4e1904372fa205f023c`. On that parent 22 of 26 cases
+failed. Fourteen runs reported certified certainty despite using a
+qualified chord. One refused a valid partial overlap. Three Boolean
+paths missed the required work blocker. Image compaction and three
+direct role assignments panicked on shared nonempty data. An earlier
+test assumed direct coordinate storage for a rational cut. The parent
+and final checks use exact point equality at both ends instead.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord/chord_kernel.rs`
+traced finite collinear clipping from support selection to oriented
+parameter ranges and isolated visits. Admit both chords before bounding
+or using direction flags. On proved collinear supports a monotone
+coordinate comparison can orient the pair when a strict dot product
+cannot reuse qualified evidence. For regular offsets keep support,
+weight and direction proofs strict. A qualified chord can retry finite
+clipping under its admitted policy after an unsupported strict pass.
+The bounded half-plane proofs check new comparisons under strict
+predicates after the caller consumes the original qualification.
+
+Checked the affected enclosures, rational rejection and traversal in
+`crates/hypercurve/src/bezier_offset/algebraic_chord.rs`,
+`crates/hypercurve/src/bezier_offset/algebraic_chord/rational_kernel.rs`
+and `crates/hypercurve/src/bezier_offset/algebraic_chord/tangent.rs`.
+In `crates/hypercurve/src/curve_region_boolean.rs` followed materialized
+and retained joins, cyclic coalescing and line-image compaction. A
+geometric decline permits retaining the original pieces. A resource
+failure must stop reconstruction. The region data, state and role
+paths in `crates/hypercurve/src/bezier_region.rs` preserve normalization
+and boundary order. Identical roles keep shared caches. Changed roles
+on shared data get independent region caches. Construction still
+requires unique ownership of nonempty data.
+
+Reviewed `crates/hypercurve/src/bezier_offset/conversion_tests/collinear_replay.rs`
+and `crates/hypercurve/src/curve_region_boolean/line_run_tests.rs`
+in full. The common interval of [−3,3] and [−1,5] at y=1 is [−1,3]
+in either operand order. Reversing exactly one traversal reverses the
+correspondence. The unit left offset of x=(t−2)² on the regular
+interior of [2,3] runs from (0,1) to (1,1). The Boolean tests require
+both a typed refusal and successful retry. Reviewed the shared
+disjoint-loop fixture and three alias tests in
+`crates/hypercurve/src/bezier_region/tests.rs`, the horizontal builder
+in `crates/hypercurve/src/bezier_offset/conversion_tests/chord_builders.rs`
+and related overlap and source-incidence tests in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+The surrounding modules remain under review.
+
+Private Rustdoc passed with warnings denied in both modes. Checked both
+rendered region pages, the expanded test modules, 36 chord and cache
+methods and 12 generated region methods per mode. Closed 46 declaration
+gaps including the final ten in the chord kernel, one trait method and
+four existing test gaps. Added 27 documented tests. No inventory gaps
+were introduced. Hypercurve still has 1,697/1,698 declaration gaps
+(default/all features), none public. Expanded test coverage is
+1,383/2,443 and 1,448/2,508. Neither inventory measures completion of
+the line-by-line review.
+
+Formatting, all-feature Hypercurve library and test Clippy and 25
+Rustdoc tooling tests passed. Debug passed 272 tests per mode. Release
+passed 289 library cases and a separate overlapping set of 79 Boolean
+and region cases. Integration checks passed 86 query, policy, SVG,
+promotion and incidence cases plus 34 circle, stroke, chord, analytic
+parallel and PCB cases. HyperBREP passed 30 and HyperDRC three. The
+rational overlap benchmark completed 250 iterations and four editing
+workloads completed ten each. Twelve fresh processes covering four
+regressions peaked at 16,068 KiB including the harness. These figures
+record completion without a comparative performance claim. The owner
+waived the full workflow suite.
+
+Continue with recursive support-line fallback and paired side predicates.
+Trace the remaining selected-source and projection cases in the rational
+kernel through both Boolean operand orders.
+
+Local evidence branch `rustdoc-collinear-replay-20261216` at
+`9aa7e5e46f711dfa9602262af21b4dc0094e1ebb` retains `docs/evidence/2026-12-16-collinear-replay`
+(57 files, 1,126,661 bytes, digest `206d15b62e80ed1d68ef18e871de4d92c5da1f11014dd1e4168fb400647c1d71`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

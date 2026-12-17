@@ -14897,66 +14897,147 @@ fn retained_parallel_offset_preserves_algebraic_cusp_partition() {
 
 /// Prove material and hole roles for nested and disjoint quadratic loops on their
 /// zero-distance parallels. A failed separation attempt remains retryable.
+/// Four connected quadratic arcs with distinct arrangement indices and certified traversal.
+fn analytic_loop(
+    radius: i32,
+    center_x: i32,
+    source_base: usize,
+    policy: &CurveContext,
+) -> CurveRegionBoundaryLoop2 {
+    let sources = [
+        QuadraticBezier2::new(
+            p(center_x + radius, 0),
+            p(center_x + radius, radius),
+            p(center_x, radius),
+        ),
+        QuadraticBezier2::new(
+            p(center_x, radius),
+            p(center_x - radius, radius),
+            p(center_x - radius, 0),
+        ),
+        QuadraticBezier2::new(
+            p(center_x - radius, 0),
+            p(center_x - radius, -radius),
+            p(center_x, -radius),
+        ),
+        QuadraticBezier2::new(
+            p(center_x, -radius),
+            p(center_x + radius, -radius),
+            p(center_x + radius, 0),
+        ),
+    ];
+    let range = BezierParameterRange2::new_validated(
+        BezierParameter2::Exact(Real::zero()),
+        BezierParameter2::Exact(Real::one()),
+    );
+    let fragments = sources
+        .into_iter()
+        .map(|source| {
+            BezierSplitFragment2::AnalyticParallel(
+                crate::BezierParallelFragment2::from_certified_range(
+                    source.parallel_left(Real::zero()).unwrap(),
+                    range.clone(),
+                    false,
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    let boundary = CurveRegionBoundaryLoop2::new(fragments, policy).unwrap();
+    CurveRegionBoundaryLoop2::try_new_from_certified_arrangement_chain(
+        boundary.fragments,
+        (0..4)
+            .map(|index| {
+                CurveRegionFragmentSource2::new(source_base + index, source_base + index, 0)
+            })
+            .collect(),
+        policy,
+    )
+    .unwrap()
+}
+
+/// A normalized pair of disjoint analytic loops can be shared by
+/// the caller and an in-progress Boolean reconstruction.
+fn shared_disjoint_loops() -> CurveRegion2 {
+    let policy = CurveContext::STRICT;
+    CurveRegion2::new(vec![
+        analytic_loop(4, 0, 0, &policy),
+        analytic_loop(2, 10, 4, &policy),
+    ])
+    .unwrap()
+    .with_regularized_filled_left_topology(&policy)
+    .unwrap()
+}
+
+/// Check that only the returned handle gains roles and that its
+/// topology still certifies both left sides under the same policy.
+fn assert_shared_roles(original: &CurveRegion2, result: CurveRegion2) {
+    assert!(original.data.certified_loop_roles.is_none());
+    assert!(!Arc::ptr_eq(&original.data, &result.data));
+    assert_eq!(result.data.state, original.data.state);
+    assert_eq!(result.filled_side_is_left().unwrap(), &[true, true]);
+    assert_eq!(
+        result.data.certified_loop_roles.as_deref(),
+        Some([CurveRegionLoopRole::Material; 2].as_slice())
+    );
+    let replay = result
+        .clone()
+        .with_certified_all_material_loop_roles(2)
+        .unwrap();
+    assert!(Arc::ptr_eq(&result.data, &replay.data));
+}
+
+/// Explicit role lists must match the number of retained boundaries.
+#[test]
+fn shared_region_role_list() {
+    let original = shared_disjoint_loops();
+    assert!(matches!(
+        original.clone().with_certified_loop_roles(vec![]),
+        Err(CurveError::Topology(_))
+    ));
+    assert_shared_roles(
+        &original,
+        original
+            .clone()
+            .with_certified_loop_roles(vec![CurveRegionLoopRole::Material; 2])
+            .unwrap(),
+    );
+}
+
+/// A known material count may be published on a shared result.
+#[test]
+fn shared_region_role_count() {
+    let original = shared_disjoint_loops();
+    assert!(matches!(
+        original.clone().with_certified_all_material_loop_roles(1),
+        Err(CurveError::Topology(_))
+    ));
+    assert_shared_roles(
+        &original,
+        original
+            .clone()
+            .with_certified_all_material_loop_roles(2)
+            .unwrap(),
+    );
+}
+
+/// The bounds proof must leave a previously queried alias unchanged.
+#[test]
+fn shared_region_role_bounds() {
+    let original = shared_disjoint_loops();
+    let sides = original.filled_side_is_left().unwrap();
+    assert_shared_roles(
+        &original,
+        original
+            .clone()
+            .with_pairwise_disjoint_material_loop_roles(&CurveContext::STRICT)
+            .unwrap(),
+    );
+    assert!(std::ptr::eq(sides, original.filled_side_is_left().unwrap()));
+}
+
+/// Nested loops alternate roles. A refused disjointness proof can be retried.
 #[test]
 fn regularized_analytic_loop_roles_follow_exact_nesting() {
-    /// Four connected quadratic arcs with distinct arrangement indices and certified traversal.
-    fn analytic_loop(
-        radius: i32,
-        center_x: i32,
-        source_base: usize,
-        policy: &CurveContext,
-    ) -> CurveRegionBoundaryLoop2 {
-        let sources = [
-            QuadraticBezier2::new(
-                p(center_x + radius, 0),
-                p(center_x + radius, radius),
-                p(center_x, radius),
-            ),
-            QuadraticBezier2::new(
-                p(center_x, radius),
-                p(center_x - radius, radius),
-                p(center_x - radius, 0),
-            ),
-            QuadraticBezier2::new(
-                p(center_x - radius, 0),
-                p(center_x - radius, -radius),
-                p(center_x, -radius),
-            ),
-            QuadraticBezier2::new(
-                p(center_x, -radius),
-                p(center_x + radius, -radius),
-                p(center_x + radius, 0),
-            ),
-        ];
-        let range = BezierParameterRange2::new_validated(
-            BezierParameter2::Exact(Real::zero()),
-            BezierParameter2::Exact(Real::one()),
-        );
-        let fragments = sources
-            .into_iter()
-            .map(|source| {
-                BezierSplitFragment2::AnalyticParallel(
-                    crate::BezierParallelFragment2::from_certified_range(
-                        source.parallel_left(Real::zero()).unwrap(),
-                        range.clone(),
-                        false,
-                    ),
-                )
-            })
-            .collect::<Vec<_>>();
-        let boundary = CurveRegionBoundaryLoop2::new(fragments, policy).unwrap();
-        CurveRegionBoundaryLoop2::try_new_from_certified_arrangement_chain(
-            boundary.fragments,
-            (0..4)
-                .map(|index| {
-                    CurveRegionFragmentSource2::new(source_base + index, source_base + index, 0)
-                })
-                .collect(),
-            policy,
-        )
-        .unwrap()
-    }
-
     let policy = CurveContext::STRICT;
     let nested = CurveRegion2::new(vec![
         analytic_loop(4, 0, 0, &policy),

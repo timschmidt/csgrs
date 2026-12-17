@@ -18,7 +18,7 @@ fn required_replay<T>(build: impl Fn() -> CurveResult<T>) -> T {
 }
 
 /// The eastward witness at y=1 has exact endpoints.
-fn horizontal(lo: i32, hi: i32) -> BezierAlgebraicChord2 {
+pub(super) fn horizontal(lo: i32, hi: i32) -> BezierAlgebraicChord2 {
     BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
         Point2::from_values(lo, 1).into(),
         Point2::from_values(hi, 1).into(),

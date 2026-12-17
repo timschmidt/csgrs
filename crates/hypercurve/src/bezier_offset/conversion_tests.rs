@@ -9359,6 +9359,7 @@ fn independent_field_chord_retains_both_noninjective_endpoint_preimages() {
     }
 }
 
+/// Check the signed endpoint contact, disjoint case and collinear cuts on independent chords.
 #[test]
 fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
     let fraction =
@@ -10171,6 +10172,7 @@ fn retained_offset_chord_pair_intersects_the_physical_supports() {
     }
 }
 
+/// Keep both traversals of a retraced interval with their individual source ranges.
 #[test]
 fn noninjective_collinear_chord_overlap_partitions_every_monotone_branch() {
     let half = r!(1 / 2);
@@ -10455,6 +10457,7 @@ fn independent_field_chord_retains_a_third_contact_in_its_recursive_field() {
     }
 }
 
+/// Remove a known source visit while retaining collinear overlap and other intersections.
 #[test]
 fn algebraic_chord_source_incidence_deflates_only_the_retained_contact() {
     let half = r!(1 / 2);
@@ -39643,6 +39646,8 @@ fn regular_rational_parallel_components_select_exterior_speed_sheets() {
     }
 }
 
+/// Clip exterior regular branches in their selected speed direction,
+/// including mixed weights with a pole outside the retained range.
 #[test]
 fn regular_rational_parallel_components_retain_exterior_collinear_bounds() {
     let quarter = r!(1 / 4);
@@ -61982,3 +61987,6 @@ mod chord_builders;
 
 /// Chord tangent decisions across retained policies and work scopes.
 mod tangent_replay;
+
+/// Finite line intersections and passage between collinear charts.
+mod collinear_replay;

@@ -1114,6 +1114,7 @@ impl BezierAlgebraicChord2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierAlgebraicChordRationalIntersections2>> {
         self.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
         let unit = CurveParameterRange2::unit();
         let unit_covers_range = CurveParameterDomain2::new(&unit, None)
             .contains_finite_range(range, &policy.strict_counterpart())?;
