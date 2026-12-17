@@ -2933,7 +2933,13 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 other_parameter,
                 ..
             } => {
-                map.validate_policy(policy)?;
+                if !admit_optional_projection(consume_selected_circle_map(
+                    map.data.policy,
+                    other_parameter,
+                    policy,
+                )?)? {
+                    return Ok(None);
+                }
                 Some(BezierAnalyticParallelPoint2::new_selected_fiber(
                     map.data.curve.parallel_left(Real::zero())?,
                     other_parameter.clone(),
@@ -2945,7 +2951,13 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 other_parameter,
                 ..
             } => {
-                map.validate_policy(policy)?;
+                if !admit_optional_projection(consume_selected_circle_map(
+                    map.data.policy,
+                    other_parameter,
+                    policy,
+                )?)? {
+                    return Ok(None);
+                }
                 Some(BezierAnalyticParallelPoint2::new_selected_fiber(
                     map.data.parallel.clone(),
                     other_parameter.clone(),
@@ -2955,10 +2967,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             Self::PairOverlapMap {
                 overlap, source, ..
             } => {
-                if !policy.accepts_retained_policy(overlap.data.policy) {
-                    return Err(CurveError::Topology(
-                        "mapped overlap point used a different predicate policy".into(),
-                    ));
+                if !admit_optional_projection(overlap.consume_policy(policy)?)? {
+                    return Ok(None);
                 }
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
                     return Ok(None);
@@ -2973,11 +2983,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 policy: retained,
                 ..
             } => {
-                if !policy.accepts_retained_policy(*retained) {
-                    return Err(CurveError::Topology(
-                        "a selected parallel contact point used a different predicate policy"
-                            .into(),
-                    ));
+                if !admit_optional_projection(consume_circle_map_policy(*retained, policy)?)? {
+                    return Ok(None);
                 }
                 BezierAnalyticParallelPoint2::new_with_region_parameter_and_tangent_distance(
                     parallel.clone(),
@@ -3929,11 +3936,17 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     policy: *policy,
                 },
             ),
-            Self::PairOverlapMap { source, .. } => {
+            Self::PairOverlapMap {
+                overlap, source, ..
+            } => {
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
                     return None;
                 };
-                source.coincident_tangent_source()
+                use BezierAlgebraicCuspSemicircleMappedTangentSource2::{Parallel, Rational};
+                let mut tangent = source.coincident_tangent_source()?;
+                let (Parallel { policy, .. } | Rational { policy, .. }) = &mut tangent;
+                *policy = circle_map_policy(overlap.data.policy, Some(*policy));
+                Some(tangent)
             }
             Self::Pair { .. } | Self::PairOverlap { .. } => None,
             Self::SelectedFiberRational { .. }
@@ -3970,12 +3983,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         else {
             return Ok(Classification::Decided(None));
         };
-        if !policy.accepts_retained_policy(*transport_policy) {
-            return Err(CurveError::Topology(
-                "mapped chamfer point used a different predicate policy".into(),
-            ));
-        }
-        decided!(policy.consume_retained_policy(*transport_policy), Ok);
+        decided!(consume_circle_map_policy(*transport_policy, policy)?, Ok);
         let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
             return Ok(Classification::Decided(None));
         };
@@ -4061,42 +4069,49 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
     fn selected_fiber_source(
         &self,
         policy: &CurveContext,
-    ) -> CurveResult<Option<BezierAlgebraicCuspSemicircleMappedPointSource2>> {
-        match self {
+    ) -> CurveResult<Classification<Option<BezierAlgebraicCuspSemicircleMappedPointSource2>>> {
+        use BezierAlgebraicCuspSemicircleMappedPointParameter2::Selected;
+        use BezierAlgebraicCuspSemicircleMappedPointSource2::{Parallel, Rational};
+        let source = match self {
             Self::SelectedFiberRational {
                 map,
                 other_parameter,
                 ..
             } => {
-                map.validate_policy(policy)?;
-                Ok(Some(
-                    BezierAlgebraicCuspSemicircleMappedPointSource2::Rational {
-                        curve: map.data.curve.clone(),
-                        parameter: BezierAlgebraicCuspSemicircleMappedPointParameter2::Selected(
-                            other_parameter.clone(),
-                        ),
-                        policy: map.data.policy,
-                    },
-                ))
+                decided!(
+                    consume_selected_circle_map(map.data.policy, other_parameter, policy)?,
+                    Ok
+                );
+                Rational {
+                    curve: map.data.curve.clone(),
+                    parameter: Selected(other_parameter.clone()),
+                    policy: circle_map_policy(
+                        map.data.policy,
+                        Some(other_parameter.data.authority.data.policy),
+                    ),
+                }
             }
             Self::SelectedFiberParallel {
                 map,
                 other_parameter,
                 ..
             } => {
-                map.validate_policy(policy)?;
-                Ok(Some(
-                    BezierAlgebraicCuspSemicircleMappedPointSource2::Parallel {
-                        parallel: map.data.parallel.clone(),
-                        parameter: BezierAlgebraicCuspSemicircleMappedPointParameter2::Selected(
-                            other_parameter.clone(),
-                        ),
-                        policy: map.data.policy,
-                    },
-                ))
+                decided!(
+                    consume_selected_circle_map(map.data.policy, other_parameter, policy)?,
+                    Ok
+                );
+                Parallel {
+                    parallel: map.data.parallel.clone(),
+                    parameter: Selected(other_parameter.clone()),
+                    policy: circle_map_policy(
+                        map.data.policy,
+                        Some(other_parameter.data.authority.data.policy),
+                    ),
+                }
             }
-            _ => Ok(None),
-        }
+            _ => return Ok(Classification::Decided(None)),
+        };
+        Ok(Classification::Decided(Some(source)))
     }
 
     /// Recovers an owned carrier and its exact parameter for point
@@ -4110,36 +4125,28 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         decided!(crate::policy::decided_after_work(()), Ok);
         match self.as_ref() {
             Self::IncidentPoint { .. } => Ok(Classification::Decided(None)),
-            Self::Rational { map, .. } => {
-                if !policy.accepts_retained_policy(map.data.policy) {
-                    return Err(CurveError::Topology(
-                        "mapped rational point source used a different predicate policy".into(),
-                    ));
-                }
-                Ok(Classification::Decided(
-                    self.coincident_tangent_source()
-                        .map(BezierAlgebraicCuspSemicircleMappedPointSource2::from_borrowed),
-                ))
+            Self::Rational { .. } | Self::Parallel { .. } => {
+                let Some(source) = self.coincident_tangent_source() else {
+                    return Ok(Classification::Decided(None));
+                };
+                decided!(consume_circle_map_policy(source.policy(), policy)?, Ok);
+                Ok(Classification::Decided(Some(
+                    BezierAlgebraicCuspSemicircleMappedPointSource2::from_borrowed(source),
+                )))
             }
-            Self::Parallel { map, .. } => {
-                if !policy.accepts_retained_policy(map.data.policy) {
-                    return Err(CurveError::Topology(
-                        "mapped analytic point source used a different predicate policy".into(),
-                    ));
-                }
-                Ok(Classification::Decided(
-                    self.coincident_tangent_source()
-                        .map(BezierAlgebraicCuspSemicircleMappedPointSource2::from_borrowed),
-                ))
+            Self::SelectedFiberRational { .. } | Self::SelectedFiberParallel { .. } => {
+                self.selected_fiber_source(policy)
             }
-            Self::SelectedFiberRational { .. } | Self::SelectedFiberParallel { .. } => self
-                .selected_fiber_source(policy)
-                .map(Classification::Decided),
-            Self::PairOverlapMap { source, .. } => {
+            Self::PairOverlapMap {
+                overlap, source, ..
+            } => {
+                decided!(overlap.consume_policy(policy)?, Ok);
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
                     return Ok(Classification::Decided(None));
                 };
-                source.mapped_point_source(policy)
+                Ok(source
+                    .mapped_point_source(policy)?
+                    .map(|source| source.map(|s| s.retain_transport(policy))))
             }
             Self::SimilarityTransport {
                 source,
@@ -4147,23 +4154,13 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 policy: transport_policy,
                 ..
             } => {
-                if !policy.accepts_retained_policy(*transport_policy) {
-                    return Err(CurveError::Topology(
-                        "mapped point similarity used a different predicate policy".into(),
-                    ));
-                }
+                decided!(consume_circle_map_policy(*transport_policy, policy)?, Ok);
                 let CurvePoint2(CurvePointData2::Similarity(point)) = point else {
                     return Err(CurveError::Topology(
                         "mapped point similarity lost its exact transform provenance".into(),
                     ));
                 };
-                if !policy.accepts_retained_policy(point.data.policy) {
-                    return Err(CurveError::Topology(
-                        "mapped point similarity evidence used a different predicate policy".into(),
-                    ));
-                }
-                decided!(policy.consume_retained_policy(*transport_policy), Ok);
-                decided!(policy.consume_retained_policy(point.data.policy), Ok);
+                decided!(consume_circle_map_policy(point.data.policy, policy)?, Ok);
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
                     return Ok(Classification::Decided(None));
                 };
@@ -4171,10 +4168,15 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     return Ok(Classification::Decided(None));
                 };
                 Ok(Classification::Decided(Some(
-                    source.transform_similarity(&point.data.transform)?,
+                    source
+                        .transform_similarity(&point.data.transform)?
+                        .retain_transport(policy),
                 )))
             }
-            Self::Chamfer { .. } => {
+            Self::Chamfer {
+                policy: retained, ..
+            } => {
+                decided!(consume_circle_map_policy(*retained, policy)?, Ok);
                 if self.retained_one_field_point_image(policy)?.is_some() {
                     return Ok(Classification::Decided(None));
                 }
@@ -4186,7 +4188,9 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     return Ok(Classification::Decided(None));
                 };
                 Ok(Classification::Decided(Some(
-                    source.transform_similarity(&transform)?,
+                    source
+                        .transform_similarity(&transform)?
+                        .retain_transport(policy),
                 )))
             }
             Self::SelectedParallelContact { .. }
@@ -4618,58 +4622,107 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Option<Classification<RealSign>>> {
-        policy.strict_predicate_pass(|| {
-            Ok(match self {
-                Self::IncidentPoint { .. } => None,
-                Self::Rational { map, contact } => {
-                    Some(map.tangent_cross_dot_linear_combination_sign(
-                        contact,
-                        cross_scale,
-                        dot_scale,
-                        policy,
-                    )?)
+        // A transport changes the carrier and reference tangent together.
+        // Admit each layer before suppressing terminal predicate decisions.
+        let (receipt, selected) = match self {
+            Self::Rational { map, .. } => (map.data.policy, None),
+            Self::Parallel { map, .. } => (map.data.policy, None),
+            Self::SelectedFiberRational {
+                map,
+                other_parameter,
+                ..
+            } => (map.data.policy, Some(other_parameter)),
+            Self::SelectedFiberParallel {
+                map,
+                other_parameter,
+                ..
+            } => (map.data.policy, Some(other_parameter)),
+            Self::PairOverlapMap {
+                overlap, source, ..
+            } => {
+                if let Classification::Uncertain(reason) = overlap.consume_policy(policy)? {
+                    return Ok(Some(Classification::Uncertain(reason)));
                 }
-                Self::Parallel { map, contact } => Some(
+                let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
+                    return Ok(None);
+                };
+                return source.ordinary_carrier_tangent_cross_dot_linear_combination_sign(
+                    cross_scale,
+                    dot_scale,
+                    policy,
+                );
+            }
+            Self::SimilarityTransport {
+                source,
+                policy: receipt,
+                ..
+            }
+            | Self::Chamfer {
+                source,
+                policy: receipt,
+                ..
+            } => {
+                if let Classification::Uncertain(reason) =
+                    consume_circle_map_policy(*receipt, policy)?
+                {
+                    return Ok(Some(Classification::Uncertain(reason)));
+                }
+                let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
+                    return Ok(None);
+                };
+                return source.ordinary_carrier_tangent_cross_dot_linear_combination_sign(
+                    cross_scale,
+                    dot_scale,
+                    policy,
+                );
+            }
+            _ => return Ok(None),
+        };
+        let admission = match selected {
+            Some(root) => consume_selected_circle_map(receipt, root, policy)?,
+            None => consume_circle_map_policy(receipt, policy)?,
+        };
+        if let Classification::Uncertain(reason) = admission {
+            return Ok(Some(Classification::Uncertain(reason)));
+        }
+        selected_fiber::strict_fiber_comparison(selected, None, policy, || {
+            let cross_only = |sign| {
+                if dot_scale.zero_status() != ZeroKnowledge::Zero {
+                    return None;
+                }
+                real_sign(cross_scale, &CurveContext::STRICT).map(|scale| product_sign(sign, scale))
+            };
+            match self {
+                Self::Rational { map, contact } => {
+                    map.admitted_tangent_sign(contact, cross_scale, dot_scale, policy)
+                }
+                Self::Parallel { map, contact } => {
                     if dot_scale.zero_status() == ZeroKnowledge::Zero
-                        && let Some(cross_scale_sign) =
-                            real_sign(cross_scale, &CurveContext::STRICT)
+                        && let Some(scale) = real_sign(cross_scale, &CurveContext::STRICT)
                         && let Some(sign) = contact.tangent_cross_sign
                     {
-                        Classification::Decided(product_sign(sign, cross_scale_sign))
-                    } else {
-                        map.data
-                            .semicircle
-                            .parallel_contact_tangent_cross_dot_source_sign(
-                                &map.data.parallel,
-                                contact,
-                                cross_scale,
-                                dot_scale,
-                                policy,
-                            )?
-                    },
-                ),
+                        return Ok(Classification::Decided(product_sign(sign, scale)));
+                    }
+                    map.data
+                        .semicircle
+                        .parallel_contact_tangent_cross_dot_source_sign(
+                            &map.data.parallel,
+                            contact,
+                            cross_scale,
+                            dot_scale,
+                            policy,
+                        )
+                }
                 Self::SelectedFiberRational {
                     map,
                     other_parameter,
                     tangent_cross_sign,
                     ..
                 } => {
-                    map.validate_policy(policy)?;
-                    if dot_scale.zero_status() == ZeroKnowledge::Zero
-                        && let Some(scale) = real_sign(cross_scale, &CurveContext::STRICT)
-                    {
-                        Some(Classification::Decided(product_sign(
-                            *tangent_cross_sign,
-                            scale,
-                        )))
-                    } else {
-                        Some(map.tangent_cross_dot_linear_combination_sign(
-                            other_parameter,
-                            cross_scale,
-                            dot_scale,
-                            policy,
-                        )?)
+                    if let Some(sign) = cross_only(*tangent_cross_sign) {
+                        return Ok(Classification::Decided(sign));
                     }
+                    map.admitted_tangent_sign(other_parameter, cross_scale, dot_scale, policy)
                 }
                 Self::SelectedFiberParallel {
                     map,
@@ -4677,45 +4730,15 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                     tangent_cross_sign,
                     ..
                 } => {
-                    map.validate_policy(policy)?;
-                    if dot_scale.zero_status() == ZeroKnowledge::Zero
-                        && let Some(scale) = real_sign(cross_scale, &CurveContext::STRICT)
-                    {
-                        Some(Classification::Decided(product_sign(
-                            *tangent_cross_sign,
-                            scale,
-                        )))
-                    } else {
-                        Some(map.tangent_cross_dot_linear_combination_sign(
-                            other_parameter,
-                            cross_scale,
-                            dot_scale,
-                            policy,
-                        )?)
+                    if let Some(sign) = cross_only(*tangent_cross_sign) {
+                        return Ok(Classification::Decided(sign));
                     }
+                    map.admitted_tangent_sign(other_parameter, cross_scale, dot_scale, policy)
                 }
-                Self::PairOverlapMap { source, .. }
-                | Self::SimilarityTransport { source, .. }
-                | Self::Chamfer { source, .. } => {
-                    let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
-                        return Ok(None);
-                    };
-                    return source.ordinary_carrier_tangent_cross_dot_linear_combination_sign(
-                        cross_scale,
-                        dot_scale,
-                        policy,
-                    );
-                }
-                Self::SelectedParallelContact { .. }
-                | Self::SelectedCircularTangentContact { .. }
-                | Self::SelectedPairContact { .. }
-                | Self::SelectedChordNormalContact { .. }
-                | Self::SelectedChordParallelNormalContact { .. }
-                | Self::Pair { .. }
-                | Self::Chord { .. }
-                | Self::PairOverlap { .. } => None,
-            })
+                _ => unreachable!("only a direct source has an admitted tangent"),
+            }
         })
+        .map(Some)
     }
 
     /// Returns the exact circle-tangent/source-tangent cross sign for an
@@ -4748,12 +4771,20 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             CurveContext,
         )>,
     > {
+        if !admit_optional_projection(crate::policy::decided_after_work(()))? {
+            return Ok(None);
+        }
         if let Some(source) = self.coincident_tangent_source() {
+            if !admit_optional_projection(consume_circle_map_policy(source.policy(), policy)?)? {
+                return Ok(None);
+            }
             if let Some(sign) = self.ordinary_carrier_tangent_cross_sign(policy)? {
-                match sign {
-                    Classification::Decided(RealSign::Zero) => {}
-                    Classification::Decided(RealSign::Negative | RealSign::Positive)
-                    | Classification::Uncertain(_) => return Ok(None),
+                match crate::policy::optional_predicate(sign) {
+                    Classification::Decided(Some(RealSign::Zero)) => {}
+                    Classification::Decided(_) => return Ok(None),
+                    Classification::Uncertain(reason) => {
+                        return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                    }
                 }
             }
             return Ok(Some((
@@ -4772,19 +4803,35 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
             | Self::SelectedFiberParallel {
                 tangent_cross_sign, ..
             } => {
+                let Some(source) = require_projection(crate::policy::optional_specialization(
+                    self.selected_fiber_source(policy)?,
+                ))?
+                else {
+                    return Ok(None);
+                };
                 if *tangent_cross_sign != RealSign::Zero {
                     return Ok(None);
                 }
-                let Some(source) = self.selected_fiber_source(policy)? else {
-                    return Ok(None);
-                };
                 source.tangent_power_source(policy)
             }
-            Self::PairOverlapMap { source, .. } => {
+            Self::PairOverlapMap {
+                overlap, source, ..
+            } => {
+                if !admit_optional_projection(overlap.consume_policy(policy)?)? {
+                    return Ok(None);
+                }
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
                     return Ok(None);
                 };
-                source.coincident_tangent_power_source(policy)
+                Ok(source.coincident_tangent_power_source(policy)?.map(
+                    |(parameter, tangent, receipt)| {
+                        (
+                            parameter,
+                            tangent,
+                            circle_map_policy(overlap.data.policy, Some(receipt)),
+                        )
+                    },
+                ))
             }
             Self::SimilarityTransport {
                 source,
@@ -4792,20 +4839,22 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 policy: transport_policy,
                 ..
             } => {
-                if !policy.accepts_retained_policy(*transport_policy) {
-                    return Err(CurveError::Topology(
-                        "mapped tangent similarity used a different predicate policy".into(),
-                    ));
+                if !admit_optional_projection(consume_circle_map_policy(
+                    *transport_policy,
+                    policy,
+                )?)? {
+                    return Ok(None);
                 }
                 let CurvePoint2(CurvePointData2::Similarity(point)) = point else {
                     return Err(CurveError::Topology(
                         "mapped tangent similarity lost its exact transform provenance".into(),
                     ));
                 };
-                if !policy.accepts_retained_policy(point.data.policy) {
-                    return Err(CurveError::Topology(
-                        "mapped tangent similarity point used a different predicate policy".into(),
-                    ));
+                if !admit_optional_projection(consume_circle_map_policy(
+                    point.data.policy,
+                    policy,
+                )?)? {
+                    return Ok(None);
                 }
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
                     return Ok(None);
@@ -4815,11 +4864,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 else {
                     return Ok(None);
                 };
-                if !policy.accepts_retained_policy(source_policy) {
-                    return Err(CurveError::Topology(
-                        "mapped tangent similarity source used a different predicate policy".into(),
-                    ));
-                }
+                policy.validate_retained_policy(source_policy)?;
                 let (m00, m01, m10, m11, _, _) = point.data.transform.affine_components();
                 let transformed = [
                     polynomial_add(
@@ -4831,7 +4876,14 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                         &polynomial_scale(&tangent[1], m11),
                     ),
                 ];
-                Ok(Some((parameter, transformed, *transport_policy)))
+                Ok(Some((
+                    parameter,
+                    transformed,
+                    policy.retained_object_policy_with_dependencies([
+                        source_policy,
+                        *transport_policy,
+                    ]),
+                )))
             }
             Self::Chamfer {
                 source,
@@ -4839,10 +4891,11 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 policy: transport_policy,
                 ..
             } => {
-                if !policy.accepts_retained_policy(*transport_policy) {
-                    return Err(CurveError::Topology(
-                        "mapped chamfer tangent used a different predicate policy".into(),
-                    ));
+                if !admit_optional_projection(consume_circle_map_policy(
+                    *transport_policy,
+                    policy,
+                )?)? {
+                    return Ok(None);
                 }
                 let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
                     return Ok(None);
@@ -4852,11 +4905,7 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                 else {
                     return Ok(None);
                 };
-                if !policy.accepts_retained_policy(source_policy) {
-                    return Err(CurveError::Topology(
-                        "mapped chamfer tangent source used a different predicate policy".into(),
-                    ));
-                }
+                policy.validate_retained_policy(source_policy)?;
                 let CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(point)) = point else {
                     return Err(CurveError::Topology(
                         "mapped chamfer tangent lost its exact rotation provenance".into(),
@@ -4888,7 +4937,14 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
                         &polynomial_scale(&tangent[1], radial),
                     ),
                 ];
-                Ok(Some((parameter, transformed, *transport_policy)))
+                Ok(Some((
+                    parameter,
+                    transformed,
+                    policy.retained_object_policy_with_dependencies([
+                        source_policy,
+                        *transport_policy,
+                    ]),
+                )))
             }
             Self::Rational { .. }
             | Self::Parallel { .. }
@@ -4946,9 +5002,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         else {
             return None;
         };
-        if !policy.accepts_retained_policy(source_policy) {
-            return Some(Classification::Uncertain(UncertaintyReason::Unsupported));
-        }
+        decided!(crate::policy::decided_after_work(()), Some);
+        decided!(policy.consume_retained_policy(source_policy), Some);
         Some(rational_bezier_point_bounds_refined(
             curve,
             parameter,
@@ -4978,9 +5033,8 @@ impl BezierAlgebraicCuspSemicircleMappedParameterData2 {
         else {
             return None;
         };
-        if !policy.accepts_retained_policy(source_policy) {
-            return Some(Classification::Uncertain(UncertaintyReason::Unsupported));
-        }
+        decided!(crate::policy::decided_after_work(()), Some);
+        decided!(policy.consume_retained_policy(source_policy), Some);
         Some(analytic_parallel_point_bounds_refined(
             parallel,
             parameter,
@@ -5229,13 +5283,11 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                 map.data.policy
             }
             BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedFiberRational {
-                map,
-                ..
-            } => map.data.policy,
+                map, other_parameter, ..
+            } => circle_map_policy(map.data.policy, Some(other_parameter.data.authority.data.policy)),
             BezierAlgebraicCuspSemicircleMappedParameterData2::SelectedFiberParallel {
-                map,
-                ..
-            } => map.data.policy,
+                map, other_parameter, ..
+            } => circle_map_policy(map.data.policy, Some(other_parameter.data.authority.data.policy)),
             BezierAlgebraicCuspSemicircleMappedParameterData2::Parallel { map, .. } => {
                 map.data.policy
             }
@@ -5250,9 +5302,7 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
                 // Both the correspondence and its source point contribute
                 // evidence. Validation below still checks each dependency,
                 // including incompatible preview contexts.
-                source.evidence_policy()
-                    .filter(|source| source.accepts_retained_policy(overlap.data.policy))
-                    .unwrap_or(overlap.data.policy)
+                circle_map_policy(overlap.data.policy, source.evidence_policy())
             }
             BezierAlgebraicCuspSemicircleMappedParameterData2::SimilarityTransport {
                 policy,
@@ -5436,6 +5486,10 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         }))
     }
 
+    /// Compare translated pair contacts in a common oriented chart by
+    /// their signed radii, cross and dot products. With one exact cut only
+    /// zero and one can be ordered from a contact label. Return `None`
+    /// when these proofs do not apply and retain unresolved signs.
     pub(in crate::bezier_offset) fn translated_pair_or_exact_order(
         &self,
         other: &Self,
@@ -5503,26 +5557,36 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         if let Some(evidence_policy) = self.evidence_policy() {
             policy.validate_retained_policy(evidence_policy)?;
         }
-        if let Self::Mapped(data) = self
-            && let BezierAlgebraicCuspSemicircleMappedParameterData2::PairOverlapMap {
-                source, ..
-            } = data.as_ref()
-        {
-            source.validate_policy(policy)?;
-        }
-        if let Self::Mapped(data) = self
-            && let BezierAlgebraicCuspSemicircleMappedParameterData2::Chamfer { source, .. } =
-                data.as_ref()
-        {
-            source.validate_policy(policy)?;
-        }
-        if let Self::Mapped(data) = self
-            && let BezierAlgebraicCuspSemicircleMappedParameterData2::SimilarityTransport {
-                source,
-                ..
-            } = data.as_ref()
-        {
-            source.validate_policy(policy)?;
+        use BezierAlgebraicCuspSemicircleMappedParameterData2 as Map;
+        if let Self::Mapped(data) = self {
+            match data.as_ref() {
+                Map::PairOverlapMap {
+                    overlap, source, ..
+                } => {
+                    policy.validate_retained_policy(overlap.data.policy)?;
+                    source.validate_policy(policy)?;
+                }
+                Map::Chamfer { source, .. } | Map::SimilarityTransport { source, .. } => {
+                    source.validate_policy(policy)?;
+                }
+                Map::SelectedFiberRational {
+                    map,
+                    other_parameter,
+                    ..
+                } => {
+                    map.validate_policy(policy)?;
+                    other_parameter.validate_policy(policy)?;
+                }
+                Map::SelectedFiberParallel {
+                    map,
+                    other_parameter,
+                    ..
+                } => {
+                    map.validate_policy(policy)?;
+                    other_parameter.validate_policy(policy)?;
+                }
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -6084,6 +6148,9 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         }
     }
 
+    /// Peel point-preserving overlaps and check for a common mapped
+    /// witness. Equal inline scalars alone identify no carrier. A false
+    /// result leaves physical point equality open.
     pub(in crate::bezier_offset) fn shares_coincident_point_evidence(&self, other: &Self) -> bool {
         let (Self::Mapped(_), Self::Mapped(_)) = (
             self.coincident_base_parameter(),
@@ -6145,6 +6212,11 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
             && first_policy == second_policy
     }
 
+    /// Recognize reuse of an inline value or the same construction
+    /// evidence. Some mapped contacts can also match through a shared
+    /// map and branch, or matching transported sources. Distinct evidence
+    /// can still denote equal cuts. This structural check neither admits
+    /// a policy nor compares independently selected roots.
     pub(crate) fn shares_exact_evidence(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Exact(first), Self::Exact(second)) => first == second,
@@ -6309,6 +6381,9 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         }
     }
 
+    /// Borrow the outer correspondence for an overlap boundary or
+    /// transported cut. Other maps can carry the same physical point
+    /// without providing that parameter correspondence.
     pub(in crate::bezier_offset) fn pair_overlap_evidence(
         &self,
     ) -> Option<&BezierAlgebraicCuspSemicirclePairOverlap2> {
@@ -6324,6 +6399,10 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         }
     }
 
+    /// Compare chord visits on the same half using compact point evidence
+    /// where available, then a common supporting line and traversal-adjusted
+    /// branch. Distinct lines may intersect on the circle, so a failed
+    /// collinearity test leaves equality open.
     pub(in crate::bezier_offset) fn correlated_chord_same_value(
         &self,
         other: &Self,
@@ -6412,6 +6491,11 @@ impl BezierAlgebraicCuspSemicircleParameter2 {
         )))
     }
 
+    /// Compare a chord visit with a rational visit on the same half.
+    /// For coincident line supports, replay the rational contacts, identify
+    /// the unique parameter and orient its tangent cross sign along the
+    /// chord. Otherwise compare point evidence. Missing or duplicate visits
+    /// on a completed line replay contradict the retained topology.
     pub(in crate::bezier_offset) fn correlated_chord_rational_same_value(
         &self,
         other: &Self,
@@ -7274,6 +7358,10 @@ other => return match other {
         Ok(Classification::Uncertain(UncertaintyReason::Ordering))
     }
 
+    /// Return a scalar strictly inside an increasing gap. Reject equal or
+    /// reversed cuts and propagate uncertain order. Refine both brackets
+    /// until separated, then bisect the gap between their inner bounds.
+    /// Overflow of the refinement schedule is a topology error.
     pub(crate) fn strict_scalar_between(
         &self,
         other: &Self,

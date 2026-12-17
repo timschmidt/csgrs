@@ -46,7 +46,7 @@ fn inverse_cache_separates_opposite_charts() {
 
 /// Make a circle correspondence inside a qualified operation and consume
 /// it outside that operation so ambient observation cannot mask a lost receipt.
-fn qualified_overlap() -> BezierAlgebraicCuspSemicircleMappedOverlap2 {
+pub(super) fn qualified_overlap() -> BezierAlgebraicCuspSemicircleMappedOverlap2 {
     let policy = CurveContext::APPROXIMATE_512;
     let overlap = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
         policy.observe_approximate_512();
@@ -592,7 +592,7 @@ fn selected_overlap_refusal_is_retryable() {
 
 /// The two unit halves meet on the first quadrant. A source cut at
 /// t = u/(1+u) maps to (1+u)/2 on the half starting at the south pole.
-fn quadrant_pair(
+pub(super) fn quadrant_pair(
     policy: &CurveContext,
 ) -> (
     BezierAlgebraicCuspSemicircle2,
@@ -616,7 +616,7 @@ fn quadrant_pair(
 }
 
 /// Require a positive-length overlap in the supplied operand order.
-fn circle_pair_overlap(
+pub(super) fn circle_pair_overlap(
     first: &BezierAlgebraicCuspSemicircle2,
     second: &BezierAlgebraicCuspSemicircle2,
     policy: &CurveContext,

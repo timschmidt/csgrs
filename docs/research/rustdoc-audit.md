@@ -51144,6 +51144,92 @@ Local evidence branch `rustdoc-normal-location-20261217` at
 `7584170ca9064f4698ec6a4c66f297f8a96ad6bd` retains `docs/evidence/2026-12-17-normal-location`
 (98 files, 1,994,628 bytes, digest `d1b8070058f02f311150568ec122eb0ea5621e48c52d0109e5e1a5f1fa138560`).
 
+## Circle contact replay through transported carriers (17 December 2026)
+
+From `cdb6e36a21c3587d7d1a48bb24460b1331078314`, reviewed
+`crates/hypercurve/src/bezier_offset/conversion_tests/carrier_replay.rs`
+in full. Other reviews below are partial. P6, P8–P11, P14–P20 and P35–P37
+apply to reuse of an ordinary or selected contact under a fresh observation.
+No public signature changed.
+
+In `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`,
+a mapped cut could return a carrier without accounting for the map used
+to recover it. The source and correspondence can require different
+policies. A certified map can also have a qualified selected root with a
+known scalar value. Checked point and analytic recovery, borrowed and
+owned tangent sources, cross and dot signs, policy validation and
+consumption. The new paths admit both dependencies before a shortcut.
+A recovered point source carries the permission needed to reuse it
+after crossing a pair overlap, similarity or chamfer rotation. Strict
+tangent evaluation admits the inputs before suppressing new terminal
+decisions. Incompatible use reports the predicate policy error. Reviewed
+translated contact order, structural evidence, overlap identity, correlated
+chord comparisons and scalar separation. Shared evidence and equality of
+independently constructed points have different proof obligations.
+
+In `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`, checked
+ordinary rational and selected rational and parallel map admission,
+angular order, bounds, coordinate comparisons and tangent predicates.
+Reviewed the rational frame's similarity, signed displacement, point
+and derivative images. The scaled source and homogeneous weight share
+the scale factor. A reflection reverses the transformed left normal.
+The point construction can retain the original expression under the
+nonzero denominator proof. Traced overlap inversion and the derived
+point bounds caller in
+`crates/hypercurve/src/bezier_offset/cusp_semicircle/points.rs`.
+That caller checks the original selection before using a cached point
+or asking the coincident chord or pair for an enclosure.
+
+In `crates/hypercurve/src/bezier_offset/conversion_tests.rs`, reviewed
+angular policy tests and the analytic, selected and reversed overlap
+inverses from the similarity case through the selected rational return
+to the analytic quarter. Ten existing tests now document their oracles.
+Reviewed the three shared fixtures in
+`crates/hypercurve/src/bezier_offset/conversion_tests/overlap_replay.rs`
+and the observation, refusal and retry helper in
+`crates/hypercurve/src/test_support.rs`.
+
+The parent failed 36 of the final 39 new cases. Three controls passed.
+After the first repair the root-only qualification and ordinary rational
+order and sign cases still exposed five failures. The final tests recover
+the point `(3/5, 4/5)` through both overlap orders, its reflected and
+translated image `(19/5, −27/5)` and the rotated image `(24/25, 7/25)`.
+Separate cases cover a selected rational quarter and the transverse
+parallel visit `(−1/2, 0)`. They check the returned policy, exact values,
+tangent relations, refusal and retry. Some tests deliberately isolate a
+single qualified dependency. They do not establish that every combination
+arises through the public constructors.
+
+Formatting, all-feature library and test Clippy with warnings denied,
+25 documentation tooling tests, private HTML with warnings denied, JSON
+and test expansion passed. Both configurations checked 35 generated
+pages, 21 structures, two enums and the new module and helpers. The
+inventory removed 17 and seven declaration gaps from the two semicircle
+files and ten libtest gaps, with no additions. Hypercurve now has
+1,343 / 1,344 missing declarations in default / all features, none
+public. Documented tests number 1,646 of 2,649 and 1,711 of 2,714.
+Both configurations still have 43 handwritten trait member gaps.
+Separate inventories retain 1,636 / 1,673 derived members and 244 / 293
+named re-exports. These checks establish neither full file review nor
+complete repository coverage.
+
+The focused debug selections passed 229 tests per configuration.
+The final repeat passed 53 per configuration, including the 39 regressions.
+Release passed 691 selected library cases. The four ignored cases passed
+separately, including all three drivers with one complete iteration each
+and checksums 4, 4 and 6. Six integration targets passed 14, 13, 42,
+14, 2 and 23 cases respectively. Downstream release passed 30 Hyperbrep
+and three Hyperdrc cases. Sixteen benchmark workloads completed. Twelve
+fresh processes covering four focused cases peaked at 19,820 KiB RSS
+including the harness. No comparative performance claim. The broader
+checks preceded comment and spacing edits. Final focused runs repeated
+the affected tests, documentation, expansions and lint. The owner waived
+the full workflow matrix for this session.
+
+Local evidence branch `rustdoc-carrier-replay-20261217` at
+`0bce6b307175a1773ecf982bf58afb54e5b21a58` retains `docs/evidence/2026-12-17-carrier-replay`
+(86 files, 1,977,283 bytes, digest `6b2db7f7c97b242c17adf448fed6bd3a7ca4a6128b6c937cf380580f69b87412`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51371,12 +51457,16 @@ resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic
 circle-incidence multiplicity and tangent proofs. In
 `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`,
-follow `mapped_point_source` through pair overlaps, similarity transports
-and chamfer rotations. A pair overlap recurses into its source. A
-similarity charges the transport and the point before transforming the
-carrier. Check which outer selections the recovered carrier needs when
-queried in a fresh observation. Trace the same dependency through
-coincident tangent and selected analytic point recovery.
+trace optional chord comparisons and complement proofs when an earlier
+sign or coordinate comparison exhausts its budget. Follow
+`selected_fiber_analytic_point` into the identity shortcut in
+`crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs` and check
+how a refused projection reaches that caller. The coincident pair and
+chord bounds helpers rely on admission in the derived point source.
+Check the same dependency when sharing an axis and when a retained
+point has already supplied its coordinates. For transported tangents,
+distinguish the vanishing of a cross product from its sign after
+reflection or reversal of a chart.
 Follow resource refusals through the remaining parallel endpoint and
 conic range fallbacks. Check resource
 outcomes where optional symbolic relations or common-root counts decline before

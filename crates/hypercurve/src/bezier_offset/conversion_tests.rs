@@ -5689,6 +5689,9 @@ fn selected_fiber_rational_component_rejects_the_conjugate_circle() {
     }
 }
 
+/// Order the mapped end of a selected quarter against two forms of
+/// zero. Keep the exact trigonometric reduction as a control and
+/// require a receipt for the unresolved identity before strict reuse.
 #[test]
 fn selected_fiber_angle_query_observes_its_requested_policy() {
     let (_, _, overlap) = selected_fiber_rational_quarter_overlap(&CurveContext::STRICT);
@@ -5724,6 +5727,9 @@ fn selected_fiber_angle_query_observes_its_requested_policy() {
     );
 }
 
+/// Map the analytic source midpoint into the overlap's angular chart.
+/// Require a parallel witness and check both endpoint comparisons
+/// across strict and terminal-enabled passes.
 #[test]
 fn mapped_parallel_angle_query_observes_requested_policy() {
     let (_, _, overlap) = general_analytic_circle_overlap(&CurveContext::STRICT);
@@ -6485,6 +6491,9 @@ fn retained_chord_fallback_affine_queries_match_certified_bounds() {
     assert_retained_chord_affine_bounds_oracle(&point, &policy);
 }
 
+/// Compare overlap limits and interior cuts from both charts against
+/// symbolic endpoints. After transporting a parallel visit, require
+/// eight refinement steps to enclose 3/4 in a gap narrower than 1/32.
 #[test]
 fn mapped_overlap_angle_queries_observe_requested_policy() {
     let policy = CurveContext::STRICT;
@@ -15608,6 +15617,9 @@ fn algebraic_cusp_semicircle_replays_a_selected_circle_component() {
     }
 }
 
+/// Carry a cut at the positive root of `t² = 1/2` through a scaled
+/// quarter turn and a scaled reflection with translation. Each
+/// transformed overlap must recover the original source parameter.
 #[test]
 fn similarity_transported_mapped_cusp_cut_inverts_on_analytic_overlap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -15696,6 +15708,9 @@ fn similarity_transported_mapped_cusp_cut_inverts_on_analytic_overlap() {
     }
 }
 
+/// Invert the inward 1/4 setback on the original half and the outward
+/// 7/4 and diameter setbacks on its complement. Compare the returned
+/// angles with the retained cuts at every eighth of the unit chart.
 #[test]
 fn chamfer_transported_mapped_cusp_cut_inverts_on_analytic_overlap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -15809,6 +15824,9 @@ fn chamfer_transported_mapped_cusp_cut_inverts_on_analytic_overlap() {
     }
 }
 
+/// Cut the quarter at height 1/2 and step inward by a chord of
+/// length 1/4. Invert the new angle on both rational and analytic
+/// overlaps and check its order against the eighths of each chart.
 #[test]
 fn transverse_chamfer_cut_inverts_by_radial_incidence() {
     let half = r!(1 / 2);
@@ -15928,6 +15946,9 @@ fn transverse_chamfer_cut_inverts_by_radial_incidence() {
     }
 }
 
+/// Rotate and translate an algebraic parallel cut onto a selected
+/// rational quarter. Require its original visit or its unit complement
+/// according to traversal and compare angles after mapping back.
 #[test]
 fn selected_fiber_overlap_inverts_transported_mapped_cusp_cut() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -16019,6 +16040,9 @@ fn selected_fiber_overlap_inverts_transported_mapped_cusp_cut() {
     }
 }
 
+/// Use the injective tangent chart `(t, 1)` on both sides. Its only
+/// inverse must preserve the degree-nine selection. When tracing,
+/// check that the solver uses the local image.
 #[test]
 fn selected_fiber_tangent_correspondence_retains_local_image() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -16067,6 +16091,9 @@ fn selected_fiber_tangent_correspondence_retains_local_image() {
     }
 }
 
+/// Reflect a right analytic visit onto a left rational quarter.
+/// Both chart directions must give complementary angles in either
+/// operand order. The left cut alone is a negative control.
 #[test]
 fn mixed_circle_overlap_maps_replay_reversed_complementary_cuts() {
     let left_quarter = RationalBezier2::try_new(
@@ -16130,6 +16157,10 @@ fn mixed_circle_overlap_maps_replay_reversed_complementary_cuts() {
     }
 }
 
+/// Reuse a live transported cut, then drop it and reconstruct the
+/// selected rational contact. Check its inverse on the reversed chart
+/// and on both analytic traversals after the return transform. Tracing
+/// must show no tangent image construction for the point inverse.
 #[test]
 fn selected_fiber_mapped_cut_inverts_on_analytic_overlap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -62189,3 +62220,6 @@ mod pair_radial_replay;
 
 /// Reuse of native normals, mapped visits and represented circle contacts.
 mod normal_location;
+
+/// Point and tangent evidence through circle chart changes.
+mod carrier_replay;

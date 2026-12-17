@@ -3006,6 +3006,28 @@ fn consume_circle_map_policy(
     Ok(policy.consume_retained_policy(retained))
 }
 
+/// Keep the stronger permission requirement of the map and its source
+/// without consulting the current observation. This only summarizes the
+/// receipt. Validate the original dependencies before consuming them.
+fn circle_map_policy(retained: CurveContext, source: Option<CurveContext>) -> CurveContext {
+    source
+        .filter(|p| p.accepts_retained_policy(retained))
+        .unwrap_or(retained)
+}
+
+/// Admit both the circle correspondence and the target parameter before
+/// using a stored contact, including an endpoint or exact scalar witness.
+/// The two selections can have different construction histories.
+fn consume_selected_circle_map(
+    retained: CurveContext,
+    parameter: &BezierAlgebraicSelectedFiberParameter2,
+    policy: &CurveContext,
+) -> CurveResult<Classification<()>> {
+    decided!(consume_circle_map_policy(retained, policy)?, Ok);
+    parameter.validate_policy(policy)?;
+    Ok(parameter.data.authority.consume_policy(policy))
+}
+
 impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
     /// Consume the coincidence proof before using the overlap's chart or bounds.
     pub(crate) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
@@ -3864,6 +3886,19 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
         match self {
             Self::Rational { policy, .. } | Self::Parallel { policy, .. } => *policy,
         }
+    }
+
+    /// Bind a recovered visit to the correspondence or transform used to
+    /// obtain it. The caller has admitted that proof and the original map.
+    fn retain_transport(mut self, policy: &CurveContext) -> Self {
+        let (Self::Rational {
+            policy: receipt, ..
+        }
+        | Self::Parallel {
+            policy: receipt, ..
+        }) = &mut self;
+        *receipt = policy.retained_object_policy_with_dependencies([*receipt]);
+        self
     }
 
     /// Transport the support while preserving the visit in its original chart.
@@ -5661,11 +5696,19 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        if !policy.accepts_retained_policy(self.data.policy) {
-            return Err(CurveError::Topology(
-                "a rational circle-contact tangent map crossed predicate policies".into(),
-            ));
-        }
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
+        self.admitted_tangent_sign(contact, cross_scale, dot_scale, policy)
+    }
+
+    /// Evaluate the field or radial predicate after admitting the map.
+    /// A strict carrier query admits it before disabling terminal use.
+    fn admitted_tangent_sign(
+        &self,
+        contact: &BezierAlgebraicCuspSemicircleRationalMapContact2,
+        cross_scale: &Real,
+        dot_scale: &Real,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<RealSign>> {
         let BezierAlgebraicCuspSemicircleRationalParameterMapSystem2::OneField {
             cusp_parameter,
             incidence,
@@ -5968,13 +6011,16 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
             .then_some(CurveOverlapOrientation2::Reversed)
     }
 
-    /// Orders one exact contact parameter against a represented parameter.
+    /// Admit the contact before using an endpoint label, a cached chord
+    /// cut or a scalar witness. Otherwise compare the diameter expression
+    /// on the selected circle chart. Propagate invalid input and uncertainty.
     pub(super) fn mapped_contact_order_to_real(
         &self,
         contact: &BezierAlgebraicCuspSemicircleRationalMapContact2,
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         if let Some(order) =
             algebraic_cusp_semicircle_endpoint_contact_order(contact.location, parameter, policy)
         {
@@ -6541,6 +6587,8 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
 }
 
 impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
+    /// Share the parallel incidence map, target root, endpoint label
+    /// and oriented tangent cross sign for later angular queries.
     pub(super) fn mapped_data(
         &self,
         other_parameter: BezierAlgebraicSelectedFiberParameter2,
@@ -6557,6 +6605,8 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
         )
     }
 
+    /// Publish a known contact without materializing either coordinate
+    /// or discarding the original target parameter.
     pub(super) fn contact(
         &self,
         other_parameter: BezierAlgebraicSelectedFiberParameter2,
@@ -6568,6 +6618,8 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
         }
     }
 
+    /// Check compatibility only. A geometric query must also admit
+    /// the retained map and its target root in the active observation.
     pub(super) fn validate_policy(&self, policy: &CurveContext) -> CurveResult<()> {
         policy.validate_retained_policy(self.data.policy)
     }
@@ -6586,7 +6638,22 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        self.validate_policy(policy)?;
+        decided!(
+            consume_selected_circle_map(self.data.policy, other_parameter, policy)?,
+            Ok
+        );
+        self.admitted_tangent_sign(other_parameter, cross_scale, dot_scale, policy)
+    }
+
+    /// Evaluate only after admission. The strict carrier query has
+    /// already charged the map before suppressing terminal decisions.
+    fn admitted_tangent_sign(
+        &self,
+        other_parameter: &BezierAlgebraicSelectedFiberParameter2,
+        cross_scale: &Real,
+        dot_scale: &Real,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<RealSign>> {
         let zero = BivariatePolynomial::new(vec![vec![Real::zero()]]);
         let expression = BezierParallelTwoNormalExpression2 {
             product: bivariate_scale(self.data.tangent_dot_source.product.clone(), dot_scale),
@@ -6612,6 +6679,9 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
         )
     }
 
+    /// Compare the selected angle with a scalar on the unit chart.
+    /// Use endpoint ownership first, then sign the diameter expression
+    /// against the scalar's radial coefficient. Propagate an unresolved sign.
     pub(super) fn contact_order_to_real(
         &self,
         other_parameter: &BezierAlgebraicSelectedFiberParameter2,
@@ -6619,7 +6689,10 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        self.validate_policy(policy)?;
+        decided!(
+            consume_selected_circle_map(self.data.policy, other_parameter, policy)?,
+            Ok
+        );
         if let Some(order) =
             algebraic_cusp_semicircle_endpoint_contact_order(location, parameter, policy)
         {
@@ -6667,15 +6740,17 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
             }))
     }
 
+    /// Enclose the target point after refining the selected root.
+    /// Preserve refusal before refining, even for a singleton interval.
+    /// An incompatible map has no supported enclosure under this policy.
     pub(super) fn point_bounds_refined(
         &self,
         other_parameter: &BezierAlgebraicSelectedFiberParameter2,
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> Classification<Aabb2> {
-        if self.validate_policy(policy).is_err() {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
+        decided!(crate::policy::decided_after_work(()));
+        decided!(policy.consume_retained_policy(self.data.policy));
         let other_parameter = match other_parameter.refined(refinement_steps, policy) {
             Ok(Classification::Decided(parameter)) => parameter,
             Ok(Classification::Uncertain(reason)) => {
@@ -6695,6 +6770,9 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
         )
     }
 
+    /// Compare one parallel coordinate by enclosing the selected visit
+    /// after admitting both dependencies. An unresolved overlap can yield
+    /// a qualified tie only when the active policy permits it.
     #[cfg(test)]
     pub(super) fn point_coordinate_order_to_real(
         &self,
@@ -6703,7 +6781,10 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
         value: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        self.validate_policy(policy)?;
+        decided!(
+            consume_selected_circle_map(self.data.policy, other_parameter, policy)?,
+            Ok
+        );
         Ok(retained_bounds_axis_order_to_real(
             |refinement_steps| self.point_bounds_refined(other_parameter, refinement_steps, policy),
             axis,
@@ -7239,6 +7320,8 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
 }
 
 impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
+    /// Share the rational incidence map, target root, endpoint label
+    /// and oriented tangent cross sign for later angular queries.
     pub(super) fn mapped_data(
         &self,
         other_parameter: BezierAlgebraicSelectedFiberParameter2,
@@ -7255,6 +7338,8 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         )
     }
 
+    /// Keep a local fiber for an interior visit and use the exact
+    /// chart boundary for a certified start or end.
     pub(super) fn mapped_parameter(
         &self,
         other_parameter: BezierAlgebraicSelectedFiberParameter2,
@@ -7270,6 +7355,8 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         })
     }
 
+    /// Publish a known contact without materializing either coordinate
+    /// or discarding the original target parameter.
     pub(super) fn contact(
         &self,
         other_parameter: BezierAlgebraicSelectedFiberParameter2,
@@ -7281,6 +7368,8 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         }
     }
 
+    /// Check compatibility only. A geometric query must also admit
+    /// the retained map and its target root in the active observation.
     pub(super) fn validate_policy(&self, policy: &CurveContext) -> CurveResult<()> {
         policy.validate_retained_policy(self.data.policy)
     }
@@ -7297,7 +7386,22 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         dot_scale: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
-        self.validate_policy(policy)?;
+        decided!(
+            consume_selected_circle_map(self.data.policy, other_parameter, policy)?,
+            Ok
+        );
+        self.admitted_tangent_sign(other_parameter, cross_scale, dot_scale, policy)
+    }
+
+    /// Evaluate only after admission. The strict carrier query has
+    /// already charged the map before suppressing terminal decisions.
+    fn admitted_tangent_sign(
+        &self,
+        other_parameter: &BezierAlgebraicSelectedFiberParameter2,
+        cross_scale: &Real,
+        dot_scale: &Real,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<RealSign>> {
         let dot_scale = dot_scale * self.data.semicircle.turn_sign();
         let expression = BezierAlgebraicCuspTwoTermExpression2 {
             rational: bivariate_add(
@@ -7312,6 +7416,9 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         other_parameter.radical_sum_sign(&expression, &self.data.speed_squared, policy)
     }
 
+    /// Compare the selected angle with a scalar on the unit chart.
+    /// Use endpoint ownership first, then sign the diameter expression
+    /// against the scalar's radial coefficient. Propagate an unresolved sign.
     pub(super) fn contact_order_to_real(
         &self,
         other_parameter: &BezierAlgebraicSelectedFiberParameter2,
@@ -7319,7 +7426,10 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        self.validate_policy(policy)?;
+        decided!(
+            consume_selected_circle_map(self.data.policy, other_parameter, policy)?,
+            Ok
+        );
         if let Some(order) =
             algebraic_cusp_semicircle_endpoint_contact_order(location, parameter, policy)
         {
@@ -7362,6 +7472,9 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
             }))
     }
 
+    /// Compare X/W or Y/W against a scalar in the selected field.
+    /// The weight sign orients the comparison. A zero weight contradicts
+    /// the finite contact and yields a topology error.
     pub(super) fn point_coordinate_order_to_real(
         &self,
         other_parameter: &BezierAlgebraicSelectedFiberParameter2,
@@ -7369,7 +7482,10 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         value: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        self.validate_policy(policy)?;
+        decided!(
+            consume_selected_circle_map(self.data.policy, other_parameter, policy)?,
+            Ok
+        );
         let source = self.data.curve.homogeneous_power_basis()?;
         let numerator = match axis {
             Axis2::X => &source.x_numerator,
@@ -7404,15 +7520,17 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberRationalParameterMap2 {
         ))
     }
 
+    /// Enclose the target point after refining the selected root.
+    /// Preserve refusal before refining, even for a singleton interval.
+    /// An incompatible map has no supported enclosure under this policy.
     pub(super) fn point_bounds_refined(
         &self,
         other_parameter: &BezierAlgebraicSelectedFiberParameter2,
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> Classification<Aabb2> {
-        if self.validate_policy(policy).is_err() {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
+        decided!(crate::policy::decided_after_work(()));
+        decided!(policy.consume_retained_policy(self.data.policy));
         let other_parameter = match other_parameter.refined(refinement_steps, policy) {
             Ok(Classification::Decided(parameter)) => parameter,
             Ok(Classification::Uncertain(reason)) => {
@@ -8109,6 +8227,10 @@ impl BezierParallelAlgebraicCuspFrame2 {
         Ok(None)
     }
 
+    /// Carry the selected root into the new frame. Scale the source
+    /// and weight together and reverse the left normal under reflection.
+    /// Keep a cardinal shortcut only for a proved axis direction. Propagate
+    /// errors from normalizing the unit vector or transforming the parallel.
     pub(super) fn transform_similarity(&self, transform: &Similarity2) -> CurveResult<Self> {
         debug_assert!(self.data.direct_center.is_none() || self.data.parallel.is_none());
         let zero = Real::zero();
@@ -8214,6 +8336,8 @@ impl BezierParallelAlgebraicCuspFrame2 {
         })
     }
 
+    /// Displace the source by the signed distance along its unit normal.
+    /// Both polynomial numerators still use the frame denominator and root.
     pub(super) fn point_numerators_at_parallel_distance(
         &self,
         distance: &Real,
@@ -8343,6 +8467,11 @@ impl BezierParallelAlgebraicCuspFrame2 {
         )))
     }
 
+    /// Form a point in the selected field from the source and unit normal
+    /// `N`. Add the weighted sum of `N` and its counterclockwise quarter
+    /// turn divided by the caller's certified nonzero source scale.
+    /// A vanishing denominator contradicts that proof. If compact image
+    /// construction is undecided otherwise, retain the homogeneous expression.
     pub(super) fn point_image_from_frame_scales(
         &self,
         source_scale: &Real,
@@ -8396,6 +8525,9 @@ impl BezierParallelAlgebraicCuspFrame2 {
         })
     }
 
+    /// Combine the normal and its counterclockwise quarter turn over the
+    /// supplied denominator scale. Preserve derivative magnitude and pass
+    /// through any failure or uncertainty from strict image construction.
     pub(super) fn tangent_image_from_frame_scales(
         &self,
         normal_scale: &Real,
@@ -8420,6 +8552,9 @@ impl BezierParallelAlgebraicCuspFrame2 {
         )
     }
 
+    /// Specialize the frame point to a pure signed normal displacement.
+    /// The center and both diameter endpoints can reuse the same root
+    /// even when only a retained expression is available.
     pub(crate) fn point_image_at_parallel_distance(
         &self,
         distance: &Real,
