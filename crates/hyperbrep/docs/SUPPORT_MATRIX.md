@@ -796,6 +796,14 @@ with that edge. Exact construction still requires decided scalar signs
 and division. Archive admission and whole-image proof after replay are
 separate checks.
 
+[Repeated control expressions](../../../docs/research/rustdoc-audit.md#hyperreal-repeated-quotients-17-december-2026)
+now pass both image checks on three unit-weight height nets with
+`a = ∛2`, `⁵√2`, `⁷√2` or `π−2`. The fixtures cover cold replay and
+replay after a nonsingular affine transform. Hyperreal's optional
+comparison proof indexes up to 512 distinct arithmetic recipes. Indexing
+and projection share 8,192 work charges. Larger or different expressions
+can still leave a predicate undecided.
+
 Clipping a translated profile checks both ruling boundaries for
 isolated points, including repeated roots and contacts at spline knots.
 For `S(u,v) = (u,v,u + v − 2v²)` on the unit square the plane `z = 0`

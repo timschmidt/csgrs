@@ -90,14 +90,14 @@ impl<'a> RingRecognition<'a> {
     }
 
     /// Retrieve a completed local quotient and try removing its explicit denominator.
-    /// Charge before lookup by live node pointer. A successful exact division returns
+    /// Charge before lookup by live node pointer or its indexed representative. A successful exact division returns
     /// a polynomial and true; no denominator or failed optional division returns the
     /// original clone and false, even if the division spent its last work charge.
     /// Missing cache entries or a declined entry charge return None. The original
     /// cache is not overwritten. Its admission proof justifies factor cancellation.
     fn reduce_cached_quotient(&mut self, value: &Computable) -> Option<(RingQuotient, bool)> {
         self.charge()?;
-        let quotient = self.quotients.get(&Arc::as_ptr(&value.internal))?.clone();
+        let quotient = self.quotients.get(&self.quotient_identity(value))?.clone();
         // A cached projection has already discharged every inverse guard.
         // A formally nonzero polynomial alone would not suffice here.
         if let Some(denominator) = &quotient.denominator

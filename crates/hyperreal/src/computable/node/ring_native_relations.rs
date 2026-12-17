@@ -115,8 +115,9 @@ impl<'a> RingRecognition<'a> {
     /// Choose whether a bounded product/square subtree may remain a single opaque scalar atom.
     /// Recurse left before right through products; selected arithmetic/Jacobi leaves
     /// force expansion. Roots may stay opaque in the first native strategy but not
-    /// in root completion. Other native functions are accepted without descending
-    /// into their domains. Charge each entry; depth zero gives Some(false), while
+    /// in root completion. Indexed recovery exposes named pi and its reciprocal
+    /// so their product can reduce to one. Other functions may stay opaque
+    /// without checking domains. Charge each entry. Depth zero gives Some(false), while
     /// work exhaustion or cancellation gives None. This is a storage-strategy test,
     /// not a definedness, sign or value proof.
     fn scalar_product_shape(&mut self, value: &Computable, depth: usize) -> Option<bool> {
@@ -141,6 +142,11 @@ impl<'a> RingRecognition<'a> {
             | Approximation::JacobiSn(_)
             | Approximation::JacobiCn(_)
             | Approximation::JacobiDn(_) => Some(false),
+            Approximation::Constant(SharedConstant::Pi | SharedConstant::InvPi)
+                if self.rational_squares.is_some() =>
+            {
+                Some(false)
+            }
             Approximation::Sqrt(_)
             | Approximation::Constant(SharedConstant::Sqrt2 | SharedConstant::Sqrt3) => {
                 Some(!self.root_completion)

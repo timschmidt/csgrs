@@ -54913,6 +54913,81 @@ Local evidence branch `rustdoc-bilinear-cuts-20261217` at
 `41275768c7027b99a984861879bd7684996cafb7` retains `docs/evidence/2026-12-17-bilinear-cuts`
 (95 files, 2,356,862 bytes, digest `24fa0cba3a747c3c6fb445c1633294000640efeb247a3d5d01ed2c43f68601d7`).
 
+## Hyperreal repeated quotients (17 December 2026)
+
+On `086e5ff35` all 25 bilinear graphs constructed and passed initial
+archive admission. Twelve subsequently lost the plane-image proof.
+The two committed regressions also failed on that revision. In
+`crates/hyperreal/tests/serde_graph_domains.rs`, a balanced sum of
+128 copies of `4 + ∛2` divided by another copy lost its exact rational
+projection. Decoding the 645-node recipe removed the original allocation
+sharing. Interning after import in an experiment discarded useful
+evidence on individual occurrences. No graph rewrites were retained.
+
+Reviewed the new index in
+`crates/hyperreal/src/computable/node/ring_quotient_recipes.rs` and
+the affected proof paths in `ring_polynomial.rs`, `ring_quotient.rs`,
+`ring_quotient_reduction.rs`, `ring_parameter_atoms.rs`,
+`ring_native_projection.rs` and `ring_native_relations.rs` beside
+`crates/hyperreal/src/computable/node.rs`. Checked the public cascade in
+`crates/hyperreal/src/real/arithmetic/facts.rs` and the new tests in
+`crates/hyperreal/src/computable/node/ring_quotient_tests.rs`.
+Under P4, P6 and P10 the authoritative expression, earlier attempts,
+and inverse guards must survive reuse. After native node exhaustion
+one optional attempt indexes exact leaf payloads and ordered operands
+bottom up. Matching recipes have the same value and domain by
+induction. Only a completed quotient may be reused. The index also
+identifies repeat visits in the parameter scan. A direct product of
+the two named π constants exposed a further issue with opaque products.
+Indexed projection keeps π and its reciprocal visible to the existing
+pair reduction.
+
+The new attempt allows 512 distinct keys, depth 64 and 512 projection
+node visits. Indexing and projection share 8,192 explicit work charges.
+These limits leave nested arithmetic, hash lookups and overall memory
+without a total bound. Tests check the key cap, work and cancellation,
+retry, invalid inverses, changed divisors, distinct ordered recipes,
+π reduction and unchanged JSON after JSON and CBOR decoding.
+See the [cost comparison](feature-tradeoffs.md#hyperreal-repeated-quotients-17-december-2026).
+
+For P17–P20, P30 and P35–P37 the new `bilinear_repeated_controls`
+case in `crates/hyperbrep/tests/plane_tensor_sections.rs` and
+`crates/hyperbrep/tests/support/plane_tensor_sections.rs` independently
+checks both edge cuts on the three affected nets for cube, fifth and
+seventh roots of two and π−2. Both complete images validate before
+and after replay, including affine transport and a fresh receiver for
+the original models. All 25 probes finished. The 38 archives available
+on both revisions are byte-identical. The twelve further affine archives
+also match the committed fixtures. These examples do not establish
+general exact section closure.
+
+Locked Linux x86-64 checks on Rust 1.100.0 passed 1,137 Hyperreal
+all-feature unit tests with three existing multi-billion-bit cases
+ignored, 95 no-default ring tests, 27 all-feature integration tests,
+five serde-only graph tests and 44 doctests. All 30 plane-section tests,
+five Hyperlimit resolution tests and 125 Hypercurve rational Bézier
+tests passed. Workspace formatting, included-file formatting, Hyperreal
+all-feature library and test Clippy, no-default library Clippy and the
+HyperBREP plane harness Clippy passed with warnings denied. The five
+HyperBREP fixture roots rendered. Full CI was waived.
+
+Ordinary private HTML and JSON covered 3,700 all-feature and 3,297
+no-default Hyperreal items with 530 and 457 fields. The 61 and 60
+reexports have documented targets. All 307 and 228 derived methods
+rendered with docs. Hidden output still lacks the compiler helper
+`Eq::assert_fields_are_eq` on 30 and 21 implementations including
+`QuotientRecipe`. All 30 plane harness and five graph harness tests
+are documented. The expanded Hyperreal library audit found 937/1,140
+documented tests and seven additional missing declarations, all gaps
+in `crates/hyperreal/src/real/tests.rs`. The 14 scope tests passed
+and all 115 integration hashes matched. The revised code was compared
+byte for byte with the verified copy after an earlier scratch copy
+received an outdated patch.
+
+Local evidence branch `rustdoc-replay-proofs-20261217` at
+`45743e93d278a554659b8bee6d13dcaf0d88a459` retains `docs/evidence/2026-12-17-replay-proofs`
+(179 files, 3,938,890 bytes, digest `162d7348e584975e6d7798d8c16d4e6cbc239592222fbae93be208c4804b4c59`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54924,11 +54999,8 @@ check the cost of Sturm fallback as frame degree increases. Investigate the gene
 for multiple covers and mixed spherical cap walls in distinct frames.
 Check repeated folds and holes in planar
 revolution charts beyond the rectangular regression cases.
-For bilinear graph replay, recover comparison proofs on separately
-decoded expressions without weakening scalar domain checks. Reproduce
-the twelve unresolved cases from the bilinear cuts record, including
-the affine replay of heights −2, −1, ∛2 and 2. Bound the cost of
-recognizing repeated expressions and preserve the serialized recipes.
+Review the 203 remaining Hyperreal test registrations and seven
+supporting declarations in `crates/hyperreal/src/real/tests.rs`.
 The `TransformMetric::arc_frame` scale fallback remains open. Thirty
 small positive squared norms with radical cancellations through
 `2⁻⁴⁰⁹⁶` all admitted the strict sign and square root on `38bd50995`.

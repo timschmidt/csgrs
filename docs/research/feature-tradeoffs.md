@@ -14,6 +14,31 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hyperreal repeated quotients (17 December 2026)
+
+Retain [indexed quotient recovery](rustdoc-audit.md#hyperreal-repeated-quotients-17-december-2026).
+It recovers twelve exact HyperBREP plane-image comparisons after replay.
+The preceding strategies retain their order. When native projection
+has spent its node allowance, the optional recovery can spend another
+8,192 work charges across indexing and projection. It retains at most
+512 distinct recipe keys while building the index, one representative
+per visited address and up to 512 completed projections during proof.
+These counts do not bound the total bytes used by coefficients or caches.
+
+On Linux x86-64 the development plane-section test executable grew
+from 74,442,312 to 74,489,872 bytes relative to `086e5ff35`. Two
+fresh processes per revision ran six rational cuts and both image
+checks through affine replay, first under `STRICT` and then under
+`APPROXIMATE_512`. All outcomes were certified. The twelve archive
+hashes agreed. After excluding the first run per policy and process,
+the ten-run medians were 93.71 and 92.85 ms before and after the
+change under strict policy, and 93.28 and 92.82 ms under the second
+policy. Peak process RSS ranged from 25,492 to 25,796 KiB before
+and 25,532 to 26,204 KiB after. Other checks ran concurrently.
+These controls measure previously completing cuts. They establish
+neither a speedup nor a shipped-size or peak-memory bound. Revisit
+the extra work and storage with larger replayed expression graphs.
+
 ### HyperBREP bilinear graph cuts (17 December 2026)
 
 Retain [direct affine clipping](rustdoc-audit.md#hyperbrep-bilinear-graph-cuts-17-december-2026).

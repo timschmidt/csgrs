@@ -6347,6 +6347,30 @@
       ],
       "evidence": "../../../docs/research/rustdoc-audit.md#hyperbrep-bilinear-graph-cuts-17-december-2026",
       "limits": "Positive-weight bilinear patches with decidable scalar predicates. The archive size is input dependent. Whole-image comparison can remain undecided after replay of higher roots."
+    },
+    {
+      "id": "bilinear-repeated-controls",
+      "source_base_revision": "086e5ff35",
+      "properties": [
+        "P4",
+        "P6",
+        "P10",
+        "P17",
+        "P18",
+        "P19",
+        "P20",
+        "P30",
+        "P35",
+        "P36",
+        "P37"
+      ],
+      "change": "Recover exact plane-image comparisons after replay of clipped bilinear graphs with repeated control expressions. Check both images before and after affine transport.",
+      "source": "../../hyperreal/src/computable/node/ring_quotient_recipes.rs",
+      "regressions": [
+        "bilinear_repeated_controls"
+      ],
+      "evidence": "../../../docs/research/rustdoc-audit.md#hyperreal-repeated-quotients-17-december-2026",
+      "limits": "Three unit-weight height nets with cube, fifth and seventh roots of two or pi minus two. Distinct recipes, index visits and projection work are bounded. General scalar decisions may still be unresolved."
     }
   ],
   "work_packages": [

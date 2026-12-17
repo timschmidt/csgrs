@@ -263,3 +263,36 @@ fn logarithm_residuals_preserve_zero_and_both_sides_of_one() {
         }
     }
 }
+
+/// A balanced tree contains 128 copies of d = 4 + ∛2 and a separate
+/// divisor d. Decoding loses sharing, but 128d/d remains exactly 128.
+/// A changed divisor must prevent that cancellation in both formats.
+#[test]
+fn decoded_quotient_reuses_equal_recipes() {
+    let divisor = |n| {
+        node(
+            "Add",
+            json!([leaf(n, 1), node("NthRoot", json!([leaf(2, 1), 3]))]),
+        )
+    };
+    let mut sum = divisor(4);
+    for _ in 0..7 {
+        sum = node("Add", json!([sum, sum]));
+    }
+    for n in [4, 5] {
+        let quotient = node("Multiply", json!([sum, node("Inverse", divisor(n))]));
+        let wire =
+            json!({"rational": rational(1, 1), "class": "Irrational", "computable": quotient});
+        for value in [
+            Real::from_json(&wire.to_string()).unwrap(),
+            Real::from_bytes(&cbor(&wire)).unwrap(),
+        ] {
+            // With n = 5 the result is 128 − 128/(5 + ∛2), irrational.
+            assert_eq!(
+                value.exact_rational_normal_form(),
+                (n == 4).then(|| Rational::new(128))
+            );
+            assert_eq!(serde_json::to_value(&value).unwrap(), wire);
+        }
+    }
+}

@@ -119,7 +119,7 @@ impl<'a> RingRecognition<'a> {
 
     /// Scan the authoritative borrowed DAG for Jacobi log-complement parameters to compress.
     /// Charge each popped visit before depth/identity checks, then charge a node only
-    /// for a new live Arc identity. Retained rational reductions terminate a branch.
+    /// for a new live Arc identity or, in indexed recovery, a new exact recipe. Retained rational reductions terminate a branch.
     /// Arithmetic children are pushed in stored order and therefore scanned in reverse
     /// by the LIFO stack; Jacobi sn/cn/dn inspect only their log-complement payload.
     /// Do not insert temporary replay expressions into the identity set. The scan
@@ -135,7 +135,7 @@ impl<'a> RingRecognition<'a> {
             }
             // All pointers belong to the borrowed authoritative root. Never
             // insert temporary logarithm-replay expressions into this set.
-            if !visited.insert(Arc::as_ptr(&value.internal)) {
+            if !visited.insert(self.quotient_identity(value)) {
                 continue;
             }
             self.nodes_left = self.nodes_left.checked_sub(1)?;

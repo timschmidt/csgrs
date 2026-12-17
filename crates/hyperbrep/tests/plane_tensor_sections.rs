@@ -181,3 +181,9 @@ fn bilinear_radical_cuts() {
 fn bilinear_radical_edge() {
     support::bilinear_radical_edge();
 }
+
+/// Recheck the clipped graphs whose repeated control expressions lose sharing on replay.
+#[test]
+fn bilinear_repeated_controls() {
+    support::bilinear_repeated_controls();
+}

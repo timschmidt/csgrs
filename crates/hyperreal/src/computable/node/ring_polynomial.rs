@@ -30,6 +30,9 @@ struct RingRecognition<'a> {
     // identities alive for the attempt; no entry survives the query.
     /// Completed quotient projections keyed by live authoritative node addresses; temporary derived pointers must not enter this query-local map.
     quotients: std::collections::HashMap<*const Node, RingQuotient>,
+    /// During indexed recovery, map original live addresses to representatives of equal recipes.
+    /// All other attempts use allocation identity and allocate no index.
+    recipe_representatives: Option<&'a std::collections::HashMap<*const Node, *const Node>>,
     /// Remaining charged node expansions shared by the configured strategy; this is not a byte or total-DAG-size bound.
     nodes_left: usize,
     /// Remaining explicit work charges; nested rational/matcher internals are not individually metered.
@@ -117,6 +120,7 @@ impl<'a> RingRecognition<'a> {
         Self {
             atoms: Vec::new(),
             quotients: std::collections::HashMap::new(),
+            recipe_representatives: None,
             nodes_left: Self::MAX_NODES,
             operations_left: Self::MAX_OPERATIONS,
             signal: &value.signal,

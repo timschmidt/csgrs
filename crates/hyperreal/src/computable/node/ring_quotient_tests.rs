@@ -355,4 +355,151 @@ mod ring_quotient_tests {
             }
         }
     }
+
+    #[test]
+    /// Charge the root and both occurrences before allowing cross-allocation
+    /// reuse. A cancelled or short attempt leaves the same graph retryable.
+    fn repeated_recipe_index_charges_visits_and_observes_cancellation() {
+        let mut value = raw(Approximation::Add(
+            raw(Approximation::One),
+            raw(Approximation::One),
+        ));
+        let signal = Arc::new(AtomicBool::new(true));
+        value.abort(signal.clone());
+        let mut attempt = RingRecognition::new(&value);
+        assert!(attempt.repeated_recipes(&value).is_none());
+        assert_eq!(attempt.operations_left, RingRecognition::MAX_OPERATIONS);
+        signal.store(false, std::sync::atomic::Ordering::Relaxed);
+        attempt.operations_left = 2;
+        assert!(attempt.repeated_recipes(&value).is_none());
+        assert_eq!(attempt.operations_left, 0);
+        assert_unproved(&value);
+
+        let mut retry = RingRecognition::new(&value);
+        let index = retry.repeated_recipes(&value).unwrap();
+        assert_eq!(retry.operations_left, RingRecognition::MAX_OPERATIONS - 3);
+        assert_eq!(index.len(), 3);
+        retry.recipe_representatives = Some(&index);
+        retry.native_relations = true;
+        assert_eq!(retry.recognize_native(&value), Some(Rational::new(2)));
+        assert_eq!(retry.quotients.len(), 2);
+        assert_unproved(&value);
+    }
+
+    #[test]
+    /// Distinguish degree, shift, operator, operand order and exact signed
+    /// payloads even when child recipes coincide. These are recipe comparisons,
+    /// so unequal keys need not represent unequal real numbers.
+    fn repeated_recipe_index_preserves_tags_parameters_and_order() {
+        let one = || raw(Approximation::One);
+        let two = || raw(Approximation::Int(2.into()));
+        let ratio = |n, d| raw(Approximation::Ratio(Rational::fraction(n, d).unwrap()));
+        for (left, right) in [
+            (
+                Approximation::NthRoot(two(), 3),
+                Approximation::NthRoot(two(), 5),
+            ),
+            (
+                Approximation::Offset(one(), 1),
+                Approximation::Offset(one(), -1),
+            ),
+            (Approximation::Negate(one()), Approximation::Square(one())),
+            (
+                Approximation::Add(one(), two()),
+                Approximation::Multiply(one(), two()),
+            ),
+            (
+                Approximation::Add(one(), two()),
+                Approximation::Add(two(), one()),
+            ),
+            (
+                Approximation::Add(one(), ratio(1, 3)),
+                Approximation::Add(one(), ratio(-1, 3)),
+            ),
+            (
+                Approximation::Add(one(), ratio(1, 3)),
+                Approximation::Add(one(), ratio(1, 4)),
+            ),
+            (
+                Approximation::Add(one(), ratio(1, 3)),
+                Approximation::Add(one(), ratio(2, 3)),
+            ),
+        ] {
+            let (a, b) = (raw(left), raw(right));
+            let root = raw(Approximation::Add(a.clone(), b.clone()));
+            let mut attempt = RingRecognition::new(&root);
+            let index = attempt.repeated_recipes(&root).unwrap();
+            attempt.recipe_representatives = Some(&index);
+            assert_ne!(attempt.quotient_identity(&a), attempt.quotient_identity(&b));
+        }
+    }
+
+    #[test]
+    /// A zero numerator cannot admit 0/(1−1) even when both occurrences
+    /// of one and both zero subexpressions share projection keys.
+    fn repeated_recipe_recovery_requires_a_defined_inverse() {
+        let zero = || {
+            raw(Approximation::Add(
+                raw(Approximation::One),
+                raw(Approximation::Negate(raw(Approximation::One))),
+            ))
+        };
+        let value = raw(Approximation::Multiply(
+            zero(),
+            raw(Approximation::Inverse(zero())),
+        ));
+        let mut attempt = RingRecognition::new(&value);
+        let index = attempt.repeated_recipes(&value).unwrap();
+        attempt.recipe_representatives = Some(&index);
+        attempt.native_relations = true;
+        assert!(attempt.recognize_native(&value).is_none());
+        assert_unproved(&value);
+    }
+
+    /// Sum 256 separately constructed terms at depth eight above the leaves.
+    fn balanced_sum(term: impl Fn(i32) -> Computable) -> Computable {
+        let mut row = (0..256).map(term).collect::<Vec<_>>();
+        while row.len() > 1 {
+            let (pairs, remainder) = row.as_chunks::<2>();
+            assert!(remainder.is_empty());
+            row = pairs
+                .iter()
+                .map(|[left, right]| raw(Approximation::Add(left.clone(), right.clone())))
+                .collect();
+        }
+        row.pop().unwrap()
+    }
+
+    #[test]
+    /// A 511-node sum with distinct leaves plus one negation exactly
+    /// fills the recipe table. Another sum with a repeated leaf still
+    /// needs its own key and must decline without a partial index.
+    fn repeated_recipe_index_enforces_the_distinct_recipe_limit() {
+        let full = raw(Approximation::Negate(balanced_sum(|i| {
+            raw(Approximation::Int(i.into()))
+        })));
+        let too_many = raw(Approximation::Add(full, raw(Approximation::Int(0.into()))));
+        let mut attempt = RingRecognition::new(&too_many);
+        assert!(attempt.repeated_recipes(&too_many).is_none());
+        assert!(attempt.operations_left > 0);
+        assert_unproved(&too_many);
+    }
+
+    #[test]
+    /// Force indexed native projection of 256 independently constructed
+    /// π·(1/π) terms. Storage identity alone cannot complete the scan.
+    fn repeated_recipe_projection_retains_the_pi_reciprocal_relation() {
+        let sum = balanced_sum(|_| {
+            raw(Approximation::Multiply(
+                raw(Approximation::Constant(SharedConstant::Pi)),
+                raw(Approximation::Constant(SharedConstant::InvPi)),
+            ))
+        });
+        assert_eq!(
+            sum.bounded_native_relation_rational(),
+            Some(Rational::new(256))
+        );
+        assert_eq!(sum.retained_rational_reduction(), Some(Rational::new(256)));
+        assert!(sum.cached().is_none());
+    }
 }

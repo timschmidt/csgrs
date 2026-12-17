@@ -276,6 +276,11 @@ impl Computable {
     }
 
     /// Try optional exact native-relation projection, then root completion with remaining work.
+    /// When both passes decline with no nodes left, one separate native pass
+    /// can reuse completed projections across equal arithmetic recipes and
+    /// reduce rational square roots and built-in pi/reciprocal pairs. Its
+    /// index and projection share 8192 work charges and the projection has
+    /// 512 node visits. No atom IDs or partial proofs cross attempts.
     /// The attempt admits original inverse domains along its recognized arithmetic
     /// skeleton and relies on defined native function atoms. It is not a full import
     /// validator. Success returns an exact rational without rewriting the source graph;
@@ -291,10 +296,28 @@ impl Computable {
     pub(crate) fn bounded_native_relation_rational(&self) -> Option<Rational> {
         let mut recognition = RingRecognition::new(self);
         recognition.native_relations = true;
-        let rational = recognition.recognize_native(self).or_else(|| {
-            recognition.begin_root_completion()?;
-            recognition.recognize_native(self)
-        })?;
+        let rational = recognition
+            .recognize_native(self)
+            .or_else(|| {
+                recognition.begin_root_completion()?;
+                recognition.recognize_native(self)
+            })
+            .or_else(|| {
+                if recognition.nodes_left != 0 {
+                    return None;
+                }
+                // A serialized expression can repeat the same subtree at each use.
+                // Keep the original graph and retry only with a complete index.
+                drop(recognition);
+                let mut retry = RingRecognition::new(self);
+                let index = retry.repeated_recipes(self)?;
+                retry.recipe_representatives = Some(&index);
+                retry.native_relations = true;
+                // Replay can expose both named pi and its named reciprocal.
+                // Keep the existing exact pair and rational-square reductions.
+                retry.rational_squares = Some(Vec::new());
+                retry.recognize_native(self)
+            })?;
         if should_stop(&self.signal) {
             return None;
         }

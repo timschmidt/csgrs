@@ -1016,6 +1016,15 @@ free-coordinate order. The mixed control of `tD` averages the two
 cross products of endpoint values. This construction avoids carrying
 the expansion of an off-patch subdivision into the native archive.
 
+Native decoding can still repeat a scalar expression in several controls.
+To compare the spatial curve with the plane lift, Hyperreal can reuse
+completed quotient proofs for identical arithmetic recipes within one
+comparison. It indexes the ordered operands and exact scalar payloads
+after the ordinary native proof runs out of node visits. The original
+recipes retain their domains, including every reciprocal guard. This
+temporary index supplies no persistent identity or admission certificate.
+An inconclusive comparison still leaves the image unproved.
+
 When neither graph has a strict denominator sign, HyperBREP inserts
 the exact roots of the denominator, numerator, and numerator-plus-denominator.
 Those roots are respectively graph poles and contacts with the solved

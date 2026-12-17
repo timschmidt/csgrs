@@ -242,8 +242,10 @@ impl<'a> RingRecognition<'a> {
     /// entry and child depth is positive. Both routes share spent work and partial local
     /// state. A seen root relation additionally reduces Square/Multiply results before
     /// insertion. Only completed results enter the live-pointer-keyed cache, using the
-    /// same atom table and strategy flags; failed children may leave other completed
-    /// entries. Entries are bounded by the node allowance, not by a byte budget.
+    /// same atom table and strategy flags. Indexed recovery uses the live address
+    /// of an equal recipe for lookup and insertion. In either mode, failed
+    /// children may leave other completed entries. The node allowance bounds
+    /// the entry count but does not bound the byte cost of individual entries.
     ///
     /// The graph and recognition strategy must remain compatible for this attempt.
     /// There is no cross-query memo here and no publication of a queried root fact.
@@ -252,7 +254,7 @@ impl<'a> RingRecognition<'a> {
         if depth == 0 {
             return None;
         }
-        let identity = Arc::as_ptr(&value.internal);
+        let identity = self.quotient_identity(value);
         if self.quotients.contains_key(&identity) {
             // A hit reuses a completed exact projection. Charge and check
             // cancellation before cloning it, without expanding this node

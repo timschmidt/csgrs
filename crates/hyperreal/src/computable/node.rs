@@ -59,6 +59,7 @@ include!("node/shared_square_quotient_tests.rs");
 include!("node/ring_polynomial.rs");
 include!("node/ring_polynomial_tests.rs");
 include!("node/ring_quotient.rs");
+include!("node/ring_quotient_recipes.rs");
 include!("node/ring_native_relations.rs");
 include!("node/ring_native_reduction.rs");
 include!("node/ring_native_projection.rs");

@@ -2321,3 +2321,80 @@ pub fn bilinear_radical_edge() {
         }
     }
 }
+
+/// Build the twelve clipped graphs that lost plane-image proofs after decoding.
+/// For 1 < a < 2 the height increases strictly with u at every v. The
+/// two opposite edges u = 1 and u = 0 therefore determine the exact
+/// start and end of the increasing v chart. Each graph has one branch.
+fn repeated_control_archives() -> String {
+    let plane = plane();
+    let mut archives = Vec::new();
+    for degree in [3, 5, 7, 0] {
+        let a = if degree == 0 {
+            Real::pi() - Real::from(2)
+        } else {
+            Real::from(2).root_n(degree).unwrap()
+        };
+        let slope = &a + Real::from(2);
+        for (index, (heights, start, end)) in [
+            (
+                [-&a, (-1).into(), 2.into(), 4.into()],
+                q(1, 5),
+                (&a / &slope).unwrap(),
+            ),
+            (
+                [(-2).into(), (-1).into(), a.clone(), 2.into()],
+                q(1, 3),
+                (Real::from(2) / &slope).unwrap(),
+            ),
+            (
+                [-&a, (-1).into(), Real::from(2) - &a, 3.into()],
+                q(1, 4),
+                &a * q(1, 2),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let patch = bilinear_height_patch(heights);
+            let tag = format!("bilinear-repeated-{degree}-{index}");
+            let SurfaceSurfaceIntersection::Curve(section) =
+                plane.intersect_surface(&patch).unwrap()
+            else {
+                panic!("{tag} expected one clipped section");
+            };
+            check_height_section(&section, &plane, &patch, Real::zero(), Real::one(), start);
+            check_height_section(&section, &plane, &patch, Real::one(), Real::zero(), end);
+            let model = model_and_replay(&[*section], &patch, &tag);
+            archives.push(model.to_json().unwrap());
+        }
+    }
+    serde_json::to_string(&archives).unwrap()
+}
+
+/// Validate both images again without producer caches, retaining the
+/// original model bytes and requiring the unit correspondence on each use.
+pub fn bilinear_repeated_controls() {
+    super::model_replay::in_child(
+        "bilinear_repeated_controls",
+        "HYPERBREP_BILINEAR_REPEATED_INPUT",
+        repeated_control_archives,
+        |text| {
+            let archives: [String; 12] = serde_json::from_str(text).unwrap();
+            for archive in archives {
+                let model = RawModel::from_json(&archive, &ArchiveLimits::default())
+                    .unwrap()
+                    .validate()
+                    .unwrap();
+                assert_eq!(model.to_json().unwrap(), archive);
+                assert_eq!(model.curves().count(), 1);
+                assert_eq!(model.pcurves().count(), 2);
+                revalidate_recorded_images(
+                    &model,
+                    &[(1.into(), 0.into()), (1.into(), 0.into())],
+                    "cold-repeated",
+                );
+            }
+        },
+    );
+}

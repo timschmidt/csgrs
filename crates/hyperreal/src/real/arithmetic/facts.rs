@@ -154,7 +154,7 @@ impl Real {
     /// cosine values whose arguments have equal admitted quotient forms. Nested
     /// argument proofs share the remaining budgets and enforce inverse domains;
     /// different functions and unresolved argument equalities remain distinct.
-    /// A final attempt also admits nonnegative rational square-root radicands
+    /// The ordinary relation attempt also admits nonnegative rational square-root radicands
     /// and the built-in `pi * inv_pi = 1` relation. Radicand admission, relation
     /// scans and coefficient arithmetic share that attempt's remaining limits.
     /// Earlier successful proofs retain their original paths and budgets.
@@ -165,7 +165,7 @@ impl Real {
     /// cosine of one rational turn take, since exact `cos(pi * r)` is stored
     /// as `sin(pi * (1/2 - r))`; it covers turns beyond the cyclotomic order
     /// limit.
-    /// After those attempts decline, a final attempt can use matching native Jacobi square relations,
+    /// After those attempts decline, native projection can use matching Jacobi square relations,
     /// square roots with nonnegative radicand evidence, and exact inverse
     /// exponential relations. Its degree limit is 12; the other outer limits
     /// also cover derived arithmetic parsing and substitution. Logarithm
@@ -178,7 +178,19 @@ impl Real {
     /// be defined; this optional normalizer is not a full import-domain validator.
     /// Derived atoms and parameter-basis choices live only for this query;
     /// no refinement occurs and a declined attempt supplies no negative fact.
-    /// A completed final-attempt rational proof is retained in the existing
+    /// If native projection and root completion decline with no nodes left,
+    /// one more native projection can recognize repeated arithmetic recipes,
+    /// including copies decoded without shared storage. It indexes integers,
+    /// ratios, one, named constants, sums, products, negations, binary shifts,
+    /// inverses, squares and roots by exact payload and ordered children.
+    /// It also applies the rational square-root and `pi * inv_pi = 1`
+    /// reductions. Indexing and projection share 8192 additional work charges,
+    /// including one per indexed visit. At most 512 distinct recipes are indexed.
+    /// Projection retains the limits of 512 node visits, depth 64 and the
+    /// other native bounds.
+    /// Reuse requires a completed projection with its inverse guards intact.
+    ///
+    /// A completed native rational proof is retained in the existing
     /// exact-reduction cache for subsequent arithmetic; the original
     /// expression and its serialized form remain unchanged. This proof cache
     /// shares the owning node's lifetime and is distinct from the temporary
