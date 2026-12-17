@@ -113,6 +113,32 @@ Non-library targets, other platforms, feature subsets and function-local
 definitions require their own checks. Read generated and inherited prose in
 context before awarding semantic review credit.
 
+### Checking rendered derived methods
+
+Use `scripts/check_rustdoc_derived.py` with matching private JSON and
+HTML from the same compiler, sources, target and features. Save the
+JSON before generating HTML in the same Cargo target directory.
+
+```sh
+cargo +nightly rustdoc --frozen -p hypercurve --lib --all-features -- \
+    -Zunstable-options --document-private-items --output-format json
+cp "$CARGO_TARGET_DIR/doc/hypercurve.json" "$CARGO_TARGET_DIR/private.json"
+cargo +nightly doc --frozen -p hypercurve --lib --all-features --no-deps --document-private-items
+python3 -B scripts/check_rustdoc_derived.py "$CARGO_TARGET_DIR/private.json" \
+    "$CARGO_TARGET_DIR/doc/hypercurve"
+```
+
+Generate both artifacts with the same hidden-item setting. If adding
+`--document-hidden-items` to the JSON build, also set
+`RUSTDOCFLAGS="--document-hidden-items -Zunstable-options"`
+on the HTML command. A build that includes hidden compiler methods can
+report gaps absent from ordinary private HTML. Keep those results separate.
+The checker expects source links, external trait links, and defining pages
+for local types. It checks functions in automatically derived impls.
+An exit of 1 reports missing pages or unmatched method descriptions.
+An exit of 2 indicates unusable inputs or no derived methods.
+Check inlined aliases, other generated items and semantic coverage separately.
+
 ### Checking expanded test functions
 
 Rustdoc JSON with `cfg(test)` can include test helpers while omitting
@@ -52745,6 +52771,40 @@ Local evidence branch `rustdoc-incident-ray-brackets-20261217` at
 `4c88430a3850dccda984daa71e5ae503b39ff492` retains `docs/evidence/2026-12-17-incident-ray-brackets`
 (31 files, 285,100 bytes, digest `33cac331fff0d4b90e1b01c676f5f0e9c7a4f725259a5490fa6823ebcc3f28b8`).
 
+## Rendered Hypercurve derivations (17 December 2026)
+
+Base `6c4282d29d5741beea9ad19f527913385a056b30`. For P37, paired the private inventories with
+the corresponding HTML from the incident ray batch and built additional
+test pages with hidden items. `scripts/check_rustdoc_derived.py` walks
+the compiler's impl, owner and trait IDs. Matching just the trait link
+conflated several equality overloads for `BezierParameter2`,
+`BezierParameterRange2` and `ParamRange`. Match the source location
+within the same method too. Removing only the derived equality prose
+from disposable copies of each page failed in both feature selections.
+`scripts/test-rustdoc-fields.py` covers the overload, missing owner,
+empty block, wrong trait, method, source and incomplete inventory cases.
+
+All 1,636 default and 1,673 all-feature derived methods had rendered
+prose on 748 and 764 defining pages respectively. The test builds also
+showed prose for the two generated formatters in
+`crates/hypercurve/src/bezier_offset/k06_selected_field_bench.rs`
+and the neighbor clone in `crates/hypercurve/src/bezier_region/tests.rs`.
+Both hidden-item checks exited 1. All 40 default and 45 all-feature
+omissions were `core::cmp::Eq::assert_fields_are_eq`. Rust 1.100.0
+generates this unstable method to check the fields of an Eq derivation.
+Verified its hidden attribute and absent description on every affected
+page and checked the installed core source. These remain direct and
+rendered gaps. No compiler methods were replaced or suppressed.
+
+Ten inventory and three expansion tests passed with nightly options.
+This check measures prose presence on the specified pages. Review the
+meaning of equality, ordering, cloning and shared state on each type
+separately. No new Rust changes or workflow rerun in this batch.
+
+Local evidence branch `rustdoc-derived-methods-20261217` at
+`e81cf92c680d0507b7b513741f825b6a75135f67` retains `docs/evidence/2026-12-17-derived-methods`
+(21 files, 53,812 bytes, digest `766ca82e6f94725d84311cfb57fd2bc975299e422b7eededf751ccbb84d7a4e8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52981,8 +53041,8 @@ point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
 Keep comparing private test and library inventories with matching features.
-Reconcile the derived trait members with their owners and rendered
-documentation, including members generated only under test. Exercise
+Review the semantics of derived methods on their owners and check
+additional configurations and inlined aliases. Exercise
 denial during retained-circle parameter recovery, crossing derivative
 evaluation and contact ordering after earlier successful roots.
 Check growth in the rational factor search and the dense moment

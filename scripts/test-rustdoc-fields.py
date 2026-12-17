@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from check_rustdoc_derived import check_pages, derived_methods
 from check_rustdoc_fields import field_coverage
 from check_rustdoc_html import check_introduction
 from check_rustdoc_items import item_coverage
@@ -30,6 +31,70 @@ class IntroductionTests(unittest.TestCase):
             self.assertIsNone(check_introduction(page))
             page.write_text(start + intro + '\nOne Visit\non a curve.' + end)
             self.assertEqual(check_introduction(page), f"{page} repeats its introduction")
+
+
+class DerivedMethodTests(unittest.TestCase):
+    """Keep a compiler-derived equality method separate from handwritten overloads."""
+
+    def setUp(self):
+        """Model an external trait implemented on a private local type."""
+        self.report = {
+            "includes_private": True,
+            "root": 1,
+            "index": {
+                "1": {"name": "geometry", "crate_id": 0, "attrs": [],
+                      "span": {"filename": "src/lib.rs"}},
+                "2": {"crate_id": 0, "attrs": ["automatically_derived"],
+                      "inner": {"impl": {"trait": {"id": 7}, "items": [3],
+                                         "for": {"resolved_path": {"id": 8}}}}},
+                "3": {"name": "eq", "crate_id": 0, "attrs": [], "inner": {"function": {}},
+                      "span": {"filename": "src/root.rs", "begin": [12, 3], "end": [12, 12]}},
+            },
+            "paths": {
+                "7": {"kind": "trait", "crate_id": 2, "path": ["core", "cmp", "PartialEq"]},
+                "8": {"kind": "enum", "crate_id": 0, "path": ["geometry", "root", "Root"]},
+            },
+        }
+        self.method = (
+            '<details class="toggle method-toggle"><summary><section class="method trait-impl">'
+            '<a class="src rightside" href="../../src/geometry/root.rs.html#12">Source</a>'
+            '<a href="../core/cmp/trait.PartialEq.html#tymethod.eq" class="fn">eq</a>'
+            '</section></summary><div class="docblock">Equality <code>==</code>. '
+            '<a href="#">Read more</a></div></details>'
+        )
+
+    def test_match_source_and_trait_within_one_method(self):
+        """Sibling documentation and another overload cannot cover the derived method."""
+        pages = derived_methods(self.report)
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            self.assertEqual(check_pages(pages, directory), ["root/enum.Root.html missing owner page"])
+            other = self.method.replace("#12", "#41-44")
+            page.write_text(self.method + other)
+            self.assertEqual(check_pages(pages, directory), [])
+            for broken in [
+                self.method.replace("Equality <code>==</code>. ", ""),
+                self.method.replace("trait.PartialEq", "trait.Other"),
+                self.method.replace("tymethod.eq", "tymethod.ne"),
+                self.method.replace("root.rs", "other.rs"),
+                self.method.replace("trait-impl", "inherent"),
+                self.method + self.method,
+            ]:
+                with self.subTest(broken=broken):
+                    page.write_text(broken + other)
+                    self.assertEqual(len(check_pages(pages, directory)), 1)
+
+    def test_private_derivations_required(self):
+        """An empty selection or public-only report cannot certify private coverage."""
+        self.report["includes_private"] = False
+        with self.assertRaisesRegex(ValueError, "document-private-items"):
+            derived_methods(self.report)
+        self.report["includes_private"] = True
+        self.report["index"]["2"]["attrs"] = []
+        with self.assertRaisesRegex(ValueError, "no automatically derived"):
+            derived_methods(self.report)
 
 
 class FieldCoverageTests(unittest.TestCase):
