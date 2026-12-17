@@ -121,7 +121,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
         };
         let mut center = decided!(
-            pair_map.represented_selected_radial_contact_point(pair_contact)?,
+            pair_map.represented_selected_radial_contact_point(pair_contact, policy)?,
             Ok
         );
         // Keep the unscaled retained radial through a similarity. Scaling its

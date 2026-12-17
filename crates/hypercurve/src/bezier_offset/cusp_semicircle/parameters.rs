@@ -7203,6 +7203,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierRecursiveQuadraticPairContactFrame2>>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         if !(-1..=1).contains(&contact.branch) {
             return Err(CurveError::Topology(
                 "a recursive pair contact retained an invalid radical branch".into(),
@@ -7353,6 +7354,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                     .into(),
             ));
         }
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let selected = |frame: &BezierRecursiveQuadraticPairContactFrame2| {
             BezierRecursiveQuadraticChordContactFrame2 {
                 field: frame.field.clone(),
@@ -7377,9 +7379,13 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             return Ok(Classification::Decided(Some(selected(frame))));
         }
         let mut deferred_reason = None;
-        let frame = match self.recursive_geometric_pair_contact_frame(contact, policy)? {
-            Classification::Decided(Some(frame)) => Some(frame),
-            Classification::Decided(None) => None,
+        let frame = match crate::policy::classification_after_work(
+            self.recursive_geometric_pair_contact_frame(contact, policy)?,
+        ) {
+            Classification::Decided(frame) => frame,
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
             Classification::Uncertain(reason) => {
                 deferred_reason = Some(reason);
                 None
@@ -7470,6 +7476,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 ],
             }
         };
+        decided!(crate::policy::decided_after_work(()), Ok);
         let _ = contact_data.recursive_contact_frame.set(frame);
         let frame = contact_data
             .recursive_contact_frame
@@ -7529,6 +7536,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 "cusp-pair tangent predicate was replayed under a different policy".into(),
             ));
         }
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         if !(-1..=1).contains(&contact.branch) {
             return Err(CurveError::Topology(
                 "cusp-pair contact retained an invalid support branch".into(),
@@ -7594,14 +7602,13 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
     ) -> CurveResult<Classification<RealSign>> {
         self.tangent_cross_dot_linear_combination_sign(contact, &Real::zero(), &Real::one(), policy)
     }
-    /// Materializes one recursively authored circle contact as two exact
-    /// represented algebraic coordinates. Construction is deliberately
-    /// STRICT even when the enclosing operation permits terminal
-    /// APPROXIMATE_512 equality: the operation policy may decide a predicate,
-    /// but it may never select an algebraic sheet.
+    /// Materialize both coordinates under the caller's proof scope.
+    /// Strict root selection fixes the algebraic sheet. It cannot upgrade
+    /// the receipt of the branch that supplied the contact.
     pub(in crate::bezier_offset) fn represented_selected_radial_contact_point(
         &self,
         contact: &BezierAlgebraicCuspSemicirclePairContact2,
+        policy: &CurveContext,
     ) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
         self.represented_selected_radial_derived_point(
             contact,
@@ -7610,7 +7617,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             &Real::zero(),
             &Real::zero(),
             &Real::zero(),
-            &self.data.policy,
+            policy,
         )
     }
 
@@ -7684,6 +7691,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 "a represented selected-radial point crossed predicate policies".into(),
             ));
         }
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         if !(-1..=1).contains(&contact.branch) {
             return Err(CurveError::Topology(
                 "a represented selected-radial contact retained an invalid branch".into(),
@@ -7707,18 +7715,9 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
             };
             let center = decided!(circle.center_point_evidence(policy)?, Ok);
             let center = decided!(represented_point_evidence_coordinates(&center, policy)?, Ok);
-            return Ok(
-                match (
-                    represented_affine_coordinate(&[(&center[0], center_bias)], &delta[0]),
-                    represented_affine_coordinate(&[(&center[1], center_bias)], &delta[1]),
-                ) {
-                    (Classification::Decided(x), Classification::Decided(y)) => {
-                        Classification::Decided([x, y])
-                    }
-                    (Classification::Uncertain(reason), _)
-                    | (_, Classification::Uncertain(reason)) => Classification::Uncertain(reason),
-                },
-            );
+            let x = represented_affine_coordinate(&[(&center[0], center_bias)], &delta[0]);
+            let y = represented_affine_coordinate(&[(&center[1], center_bias)], &delta[1]);
+            return Ok(x.zip(y).map(|(x, y)| [x, y]));
         }
         if let Some((system, data)) = self.represented_contact_data(contact) {
             let center = if first {
@@ -7744,16 +7743,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                     &[(&center[1], center_bias)],
                     &(translation_y + delta_y),
                 );
-                return Ok(match (x, y) {
-                    (Classification::Decided(x), Classification::Decided(y)) => {
-                        Classification::Decided([x, y])
-                    }
-                    (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-                    | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                        Classification::Uncertain(UncertaintyReason::Unsupported)
-                    }
-                    _ => Classification::Uncertain(UncertaintyReason::Predicate),
-                });
+                return Ok(x.zip(y).map(|(x, y)| [x, y]));
             }
             let center_scale = center_bias - radial_scale;
             let negative_perpendicular = -perpendicular_scale.clone();
@@ -7775,16 +7765,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 ],
                 translation_y,
             );
-            return Ok(match (x, y) {
-                (Classification::Decided(x), Classification::Decided(y)) => {
-                    Classification::Decided([x, y])
-                }
-                (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-                | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                    Classification::Uncertain(UncertaintyReason::Unsupported)
-                }
-                _ => Classification::Uncertain(UncertaintyReason::Predicate),
-            });
+            return Ok(x.zip(y).map(|(x, y)| [x, y]));
         }
         if self.recursive_contact_data(contact).is_some() {
             let frame = match self.recursive_represented_contact_frame(contact, first, policy)? {
@@ -7843,18 +7824,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 denominator: common_denominator,
             }
             .represented_value(policy)?;
-            return Ok(match (x, y) {
-                (Classification::Decided(x), Classification::Decided(y)) => {
-                    Classification::Decided([x, y])
-                }
-                (Classification::Uncertain(UncertaintyReason::Unsupported), _)
-                | (_, Classification::Uncertain(UncertaintyReason::Unsupported)) => {
-                    Classification::Uncertain(UncertaintyReason::Unsupported)
-                }
-                (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
-                    Classification::Uncertain(reason)
-                }
-            });
+            return Ok(x.zip(y).map(|(x, y)| [x, y]));
         }
         Err(CurveError::Topology(
             "a circle-pair map lost its retained contact data".into(),
@@ -7900,6 +7870,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 "cusp-pair parameter map was replayed under a different predicate policy".into(),
             ));
         }
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let (opposite, expected_location) = self.opposite_contact_carrier(contact, first);
         let tangent_factor = if first == target_reversed_from_pair_carrier {
             RealSign::Positive
@@ -7991,6 +7962,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
                 "cusp-pair parameter map was replayed under a different predicate policy".into(),
             ));
         }
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let (opposite, expected_location) = self.opposite_contact_carrier(contact, first);
         let tangent_factor = if first == target_reversed_from_pair_carrier {
             RealSign::Positive
@@ -8053,6 +8025,7 @@ impl BezierAlgebraicCuspSemicirclePairParameterMap2 {
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
+        decided!(consume_circle_map_policy(self.data.policy, policy)?, Ok);
         let (location, semicircle) = if first {
             (contact.first_location, &self.data.first_semicircle)
         } else {

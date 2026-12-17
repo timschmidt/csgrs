@@ -61,11 +61,17 @@ pub enum CurvePointLocations2 {
     /// The complete ordered set of distinct parameter locations. A point
     /// visited more than once keeps one location per visit; a continuous
     /// spline seam is reported once.
-    Locations(Vec<CurveLocation2>),
+    Locations(
+        /// Discrete visits in parameter order with continuous seams deduplicated.
+        Vec<CurveLocation2>,
+    ),
     /// Complete preimages containing proper continuous components. Components
     /// retain source span charts and endpoint inclusion; adjacent charts need
     /// not be merged. Isolated visits remain explicit `Single` components.
-    Components(Vec<CurveLocationComponent2>),
+    Components(
+        /// Isolated cuts and interval components in the original span charts.
+        Vec<CurveLocationComponent2>,
+    ),
 }
 
 /// One connected parameter component in an original source span chart.
@@ -87,10 +93,17 @@ pub struct CurveLocationComponent2 {
 /// One exact top-level curve contact with parameters on both operands.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveIntersectionContact2 {
+    /// Where the first curve visits the common point.
     first: CurveLocation2,
+    /// Paired visit on the second curve, including its local chart.
     second: CurveLocation2,
+    /// Shared image retained independently of parameter materialization.
     point: CurvePoint2,
+    /// True only when the available evidence proves a crossing. False also covers
+    /// contacts without a transversality proof.
     certified_transverse: bool,
+    /// Sign of the first traversal tangent crossed with the second when
+    /// certified. Absence leaves the sign unknown.
     tangent_cross_sign: Option<hyperreal::RealSign>,
 }
 
@@ -98,12 +111,20 @@ pub struct CurveIntersectionContact2 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveParameterSet2 {
     /// One exact parameter, retaining its selected-root or geometric authority.
-    Single(CurveParameter2),
+    Single(
+        /// The selected cut on this support.
+        CurveParameter2,
+    ),
     /// Every parameter in one nondegenerate closed range.
-    Range(CurveParameterRange2),
+    Range(
+        /// Closure in the support's local traversal order.
+        CurveParameterRange2,
+    ),
 }
 
 impl CurveParameterSet2 {
+    /// Yield the single cut once or both bounds in stored order for splitting the
+    /// source span.
     pub(crate) fn boundaries(&self) -> impl Iterator<Item = &CurveParameter2> {
         let (start, end) = match self {
             Self::Single(parameter) => (parameter, None),
@@ -119,10 +140,15 @@ impl CurveParameterSet2 {
 /// collapsed trace from an isolated contact or a positive-length image overlap.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveIntersectionParameterComponent2 {
+    /// Promoted span contributing the first parameter set.
     first_span_index: usize,
+    /// Promoted span contributing the second parameter set.
     second_span_index: usize,
+    /// Every first coordinate of the Cartesian preimage on this span pair.
     first_parameters: CurveParameterSet2,
+    /// Every second coordinate paired with each first coordinate.
     second_parameters: CurveParameterSet2,
+    /// Common point of all pairs, including any constant spans.
     point: CurvePoint2,
 }
 
@@ -673,6 +699,9 @@ impl CurveOverlapCorrespondence2 {
 }
 
 impl PartialEq for CurveIntersectionOverlap2 {
+    /// Compare indices, oriented ranges, relative traversal and endpoint
+    /// membership. This compares the reported component descriptors without
+    /// testing the maps on interior parameters.
     fn eq(&self, other: &Self) -> bool {
         self.first_span_index == other.first_span_index
             && self.second_span_index == other.second_span_index
@@ -775,28 +804,42 @@ pub struct CurveIntersectionPairBlocker2 {
 /// Retained top-level curve intersection result.
 #[derive(Clone, Debug)]
 pub struct CurveIntersectionResult2 {
+    /// Shared report including any unresolved span pairs.
     data: Arc<CurveIntersectionResultData>,
 }
 
 /// Clone-shared exact curve pieces for one complete curve pair.
 #[derive(Clone, Debug)]
 pub struct CurveIntersectionTopology2 {
+    /// Shared report and both sequences of resulting curve pieces.
     data: Arc<CurveIntersectionTopologyData>,
 }
 
+/// Store both splits with the complete evidence that determined their cuts.
 #[derive(Debug)]
 struct CurveIntersectionTopologyData {
+    /// Report admitted only after checking for unresolved span pairs.
     result: CurveIntersectionResult2,
+    /// Pieces of the first operand in traversal order.
     first: Arc<[Curve2]>,
+    /// Pieces of the second operand in traversal order.
     second: Arc<[Curve2]>,
 }
 
+/// Intersection evidence in the original operand order. An empty set of hits
+/// proves disjointness only for a complete report.
 #[derive(Debug)]
 struct CurveIntersectionResultData {
+    /// Number of promoted span pairs covered by this dispatch.
     span_pair_count: usize,
+    /// Isolated visits and any retained overlap endpoint contacts.
     contacts: Arc<[CurveIntersectionContact2]>,
+    /// Positive-length shared images with their parameter maps.
     overlaps: Arc<[CurveIntersectionOverlap2]>,
+    /// Span pairs still missing a complete replay.
     blockers: Arc<[CurveIntersectionPairBlocker2]>,
+    /// Cartesian parameter sets with one point image. Absence is exposed as an
+    /// empty slice.
     parameter_components: Option<Arc<[CurveIntersectionParameterComponent2]>>,
 }
 
@@ -1156,36 +1199,74 @@ struct CurveIntersectionContextData {
     result: IntersectionEvidenceCell<CurveIntersectionResult2>,
 }
 
+/// Work retained after preparing a pair under one predicate policy. Native
+/// relations still need conversion into the operands' exact span charts.
 #[derive(Debug)]
 enum CurveIntersectionDispatch {
-    SupportSelf(Option<Arc<UnitParallelSelfIntersections>>),
-    SupportEvidence(CurveIntersectionResult2),
-    RationalPairs(Vec<PreparedRationalPair>),
-    NativeLine(LineLineIntersection),
+    /// Compute off-diagonal visits on a single support.
+    SupportSelf(
+        /// Optional shared unit-domain discovery for a parallel.
+        Option<Arc<UnitParallelSelfIntersections>>,
+    ),
+    /// Reuse an already assembled support report.
+    SupportEvidence(
+        /// Contacts, components, overlaps and any unresolved pairs.
+        CurveIntersectionResult2,
+    ),
+    /// Evaluate promoted spans in Cartesian order.
+    RationalPairs(
+        /// First-span-major table including blocked entries.
+        Vec<PreparedRationalPair>,
+    ),
+    /// Convert a native line relation to local cuts or an affine overlap.
+    NativeLine(
+        /// Relation of directed segments in caller order.
+        LineLineIntersection,
+    ),
+    /// Replay line and arc hits in the original operand order.
     NativeLineArc {
+        /// Record which operand supplied the affine line.
         order: LineArcOrder,
+        /// Oriented sweep used to select spans for each contact.
         arc: CircularArc2,
+        /// Native hit parameters or the reason the relation was undecided.
         relation: LineArcIntersection,
     },
+    /// Recover every paired span visit to isolated circle intersections.
     NativeArcPoints {
+        /// First oriented sweep used to locate the visits.
         first_arc: CircularArc2,
+        /// Second oriented sweep used to locate the visits.
         second_arc: CircularArc2,
+        /// Points admitted by both sweeps. An empty list proves disjoint arcs.
         points: Vec<Point2>,
     },
+    /// Resolve overlap and endpoint ownership on a common supporting circle.
     NativeCoincidentArcs {
+        /// First retained sweep on that circle.
         first_arc: CircularArc2,
+        /// Second retained sweep, possibly traversed in reverse.
         second_arc: CircularArc2,
     },
 }
 
+/// Native circle result before lifting any contact into the original rational
+/// charts. An unavailable solve declines this dispatch.
 enum NativeArcIntersectionDispatch {
+    /// The finite sweeps have at most two isolated intersections.
     Points {
+        /// First sweep used for candidate admission.
         first_arc: CircularArc2,
+        /// Second sweep used for candidate admission.
         second_arc: CircularArc2,
+        /// Accepted points in support construction order, possibly empty.
         points: Vec<Point2>,
     },
+    /// A common circle requires a separate finite overlap solve.
     Coincident {
+        /// First oriented operand on the common circle.
         first_arc: CircularArc2,
+        /// Second oriented operand on the common circle.
         second_arc: CircularArc2,
     },
 }
@@ -1373,30 +1454,65 @@ fn prepare_rational_pairs(
     Ok(pairs)
 }
 
-fn has_native_point_image_span(curve: &Curve2, policy: &CurveContext) -> ExactCurveResult<bool> {
-    let strict = policy.strict_counterpart();
-    Ok(curve
-        .native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?
-        .iter()
-        .any(|fragment| {
-            matches!(
-                fragment.native_curve().point_image(&strict),
-                Classification::Decided(Some(_))
-            )
-        }))
+/// Attribute an unresolved pair decision to both operands. Check the
+/// shared budget even on a shortcut that used no additional predicates.
+fn pair_decision<T>(
+    first: &Curve2,
+    second: &Curve2,
+    result: Classification<T>,
+) -> ExactCurveResult<T> {
+    match crate::policy::classification_after_work(result) {
+        Classification::Decided(value) => Ok(value),
+        Classification::Uncertain(reason) => Err(ExactCurveError::blocked_pair(
+            CurveOperation2::Intersection,
+            first.family(),
+            second.family(),
+            reason,
+        )),
+    }
 }
 
+/// Look for a promoted span proved constant under strict predicates. Such a span
+/// needs the point-component solver. An ordinary decline permits further
+/// dispatch.
+fn has_native_point_image_span(curve: &Curve2, policy: &CurveContext) -> ExactCurveResult<bool> {
+    let strict = policy.strict_counterpart();
+    for fragment in
+        curve.native_bezier_fragments_for_operation(policy, CurveOperation2::Intersection)?
+    {
+        let image =
+            crate::policy::optional_specialization(fragment.native_curve().point_image(&strict));
+        if ExactCurveError::decided_for(CurveOperation2::Intersection, curve.family(), image)?
+            .is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Try to prove the complete intersection from a singleton common bounding box.
+/// Pair every isolated preimage, merging duplicate seam visits. An unavailable
+/// finite proof leaves the general solve responsible for the pair.
 fn certified_singleton_aabb_intersection(
     first: &Curve2,
     second: &Curve2,
     policy: &CurveContext,
 ) -> ExactCurveResult<Option<CurveIntersectionResult2>> {
-    let (Ok(first_bounds), Ok(second_bounds)) = (first.bounds(), second.bounds()) else {
+    pair_decision(first, second, Classification::Decided(()))?;
+    let (Some(first_bounds), Some(second_bounds)) = (
+        crate::error::optional_exact_proof(first.bounds())?,
+        crate::error::optional_exact_proof(second.bounds())?,
+    ) else {
         return Ok(None);
     };
-    let point = match first_bounds.singleton_intersection(second_bounds) {
-        Classification::Decided(Some(point)) => point,
-        Classification::Decided(None) | Classification::Uncertain(_) => return Ok(None),
+    let Some(point) = pair_decision(
+        first,
+        second,
+        crate::policy::optional_specialization(first_bounds.singleton_intersection(second_bounds)),
+    )?
+    else {
+        return Ok(None);
     };
     // A singleton image intersection can have many parameter preimages.
     // Use the existing exact incidence authority for every authored span;
@@ -1404,10 +1520,15 @@ fn certified_singleton_aabb_intersection(
     // Point images use the common component publisher. An unresolved or
     // constant incidence never certifies a missing visit.
     let locations = |curve: &Curve2| -> ExactCurveResult<Option<Vec<CurveLocation2>>> {
-        match curve.span_point_locations(&point, CurveOperation2::Intersection, policy)? {
-            Classification::Decided(Some(locations)) => Ok(Some(locations)),
-            Classification::Decided(None) | Classification::Uncertain(_) => Ok(None),
-        }
+        pair_decision(
+            first,
+            second,
+            crate::policy::optional_specialization(curve.span_point_locations(
+                &point,
+                CurveOperation2::Intersection,
+                policy,
+            )?),
+        )
     };
     let Some(first_locations) = locations(first)? else {
         return Ok(None);
@@ -1417,11 +1538,11 @@ fn certified_singleton_aabb_intersection(
     };
     let mut contacts = Vec::new();
     let point = CurvePoint2::from(point);
-    for first in first_locations {
-        for second in &second_locations {
+    for first_location in first_locations {
+        for second_location in &second_locations {
             let contact = CurveIntersectionContact2 {
-                first: first.clone(),
-                second: second.clone(),
+                first: first_location.clone(),
+                second: second_location.clone(),
                 point: point.clone(),
                 certified_transverse: false,
                 tangent_cross_sign: None,
@@ -1429,6 +1550,9 @@ fn certified_singleton_aabb_intersection(
             match matching_contact_index(&contacts, &contact, policy) {
                 Classification::Decided(None) => contacts.push(contact),
                 Classification::Decided(Some(_)) => {}
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return pair_decision(first, second, Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => return Ok(None),
             }
         }
@@ -1444,6 +1568,8 @@ fn certified_singleton_aabb_intersection(
     }))
 }
 
+/// Use segment intersection only when both operands retain affine line charts.
+/// Preserve invalid input errors from the line solver.
 fn native_line_intersection(
     first: &Curve2,
     second: &Curve2,
@@ -1463,6 +1589,8 @@ fn native_line_intersection(
         })
 }
 
+/// Borrow an authored line or the retained line of an exact quadratic degree
+/// elevation. Collinearity alone cannot prove an affine parameterization.
 fn affine_line_image(geometry: &CurveGeometry2) -> Option<&crate::LineSeg2> {
     match geometry {
         CurveGeometry2::Line(line) => Some(line),
@@ -1475,6 +1603,9 @@ fn affine_line_image(geometry: &CurveGeometry2) -> Option<&crate::LineSeg2> {
     }
 }
 
+/// Recognize a materializable circular arc opposite an affine segment in either
+/// order. Reuse certified tangency when possible and otherwise solve the finite
+/// line and arc.
 fn native_line_arc_intersection(
     first: &Curve2,
     second: &Curve2,
@@ -1507,6 +1638,9 @@ fn native_line_arc_intersection(
         })
 }
 
+/// Accept a stored tangent point only at an endpoint of both the matching segment
+/// and the arc. Recover zero or one in each current traversal, including a
+/// reversed segment.
 fn retained_tangent_line_arc_contact(
     arc_curve: &Curve2,
     line: &crate::LineSeg2,
@@ -1559,6 +1693,9 @@ fn native_contact_structural_sign(value: &Real) -> Option<hyperreal::RealSign> {
         .or_else(|| value.structural_facts().sign)
 }
 
+/// Convert a native segment relation to span evidence. Partial overlaps include
+/// their paired endpoints and full overlaps retain the affine map. Compute
+/// tangent signs only from available structural facts.
 fn build_native_line_evidence(
     first: &Curve2,
     second: &Curve2,
@@ -1635,7 +1772,7 @@ fn build_native_line_evidence(
                 }
             };
             let contacts = if parameter_range_covers_unit(a_range, first, policy)?
-                && parameter_range_covers_unit(b_range, first, policy)?
+                && parameter_range_covers_unit(b_range, second, policy)?
             {
                 Vec::new()
             } else {
@@ -1690,6 +1827,8 @@ fn build_native_line_evidence(
     })
 }
 
+/// Lift zero, one or two native hits into paired span locations. An uncertain
+/// relation blocks publication of the report.
 fn build_native_line_arc_evidence(
     first: &Curve2,
     second: &Curve2,
@@ -1747,6 +1886,8 @@ fn build_native_line_arc_evidence(
     })
 }
 
+/// Recover each arc visit and orient the tangent cross sign for the caller's line
+/// and sweep order. Reject a native hit that supplies no new paired location.
 fn append_native_line_arc_contact(
     contacts: &mut Vec<CurveIntersectionContact2>,
     first: &Curve2,
@@ -1851,6 +1992,9 @@ fn append_native_line_arc_contact(
     Ok(())
 }
 
+/// Check both extremities of a directed affine interval against zero and one. An
+/// unresolved direction blocks the test. Omit separate endpoint contacts only
+/// with proof of full coverage.
 fn parameter_range_covers_unit(
     range: &ParamRange,
     curve: &Curve2,
@@ -1874,6 +2018,8 @@ fn parameter_range_covers_unit(
     )
 }
 
+/// Filter full-circle contacts through both finite sweeps. Preserve coincidence
+/// for span clipping. A missing geometric proof permits rational dispatch.
 fn native_arc_intersection(
     first: &Curve2,
     second: &Curve2,
@@ -1917,22 +2063,30 @@ fn native_arc_intersection(
             first_point,
             second_point,
         } => vec![first_point, second_point],
-        CircleCircleRelation::Uncertain { .. } => {
-            return Ok(None);
+        CircleCircleRelation::Uncertain { reason } if reason.is_resource_failure() => {
+            return Err(ExactCurveError::blocked_pair(
+                CurveOperation2::Intersection,
+                first.family(),
+                second.family(),
+                reason,
+            ));
         }
+        CircleCircleRelation::Uncertain { .. } => return Ok(None),
     };
 
     let mut points = Vec::with_capacity(candidates.len());
     for point in candidates {
-        match (
-            first_arc.contains_sweep_point_with_policy(&point, policy),
-            second_arc.contains_sweep_point_with_policy(&point, policy),
-        ) {
-            (Classification::Decided(true), Classification::Decided(true)) => points.push(point),
-            (Classification::Decided(false), _) | (_, Classification::Decided(false)) => {}
-            (Classification::Uncertain(_), _) | (_, Classification::Uncertain(_)) => {
-                return Ok(None);
-            }
+        let a = first_arc.contains_sweep_point_with_policy(&point, policy);
+        let b = second_arc.contains_sweep_point_with_policy(&point, policy);
+        let (a, b) = pair_decision(
+            first,
+            second,
+            crate::policy::optional_predicate(a).zip(crate::policy::optional_predicate(b)),
+        )?;
+        match (a, b) {
+            (Some(true), Some(true)) => points.push(point),
+            (Some(false), _) | (_, Some(false)) => {}
+            _ => return Ok(None),
         }
     }
     Ok(Some(NativeArcIntersectionDispatch::Points {
@@ -1942,6 +2096,8 @@ fn native_arc_intersection(
     }))
 }
 
+/// Clone an authored arc or reconstruct one from a retained circular conic. An
+/// unavailable conic proof declines native dispatch.
 fn materialized_circular_arc(
     curve: &Curve2,
     policy: &CurveContext,
@@ -1963,12 +2119,15 @@ fn materialized_circular_arc(
     .map_err(|cause| {
         ExactCurveError::invalid(CurveOperation2::Intersection, curve.family(), cause)
     })?;
-    Ok(match arc {
-        Classification::Decided(arc) => arc,
-        Classification::Uncertain(_) => None,
-    })
+    ExactCurveError::decided_for(
+        CurveOperation2::Intersection,
+        curve.family(),
+        crate::policy::optional_specialization(arc),
+    )
 }
 
+/// Recover paired rational cuts for every admitted arc intersection, coalescing
+/// continuous seam visits. A point without a new pair blocks the result.
 fn build_native_arc_evidence(
     first: &Curve2,
     second: &Curve2,
@@ -2260,6 +2419,8 @@ fn build_native_coincident_arc_evidence(
     })
 }
 
+/// Convert a certified point on a coincident span pair to local cuts and append
+/// it unless both authored parameters already occur together.
 #[allow(clippy::too_many_arguments)]
 fn append_native_arc_span_contact(
     contacts: &mut Vec<CurveIntersectionContact2>,
@@ -2319,6 +2480,8 @@ fn append_native_arc_span_contact(
     Ok(())
 }
 
+/// Pull the oriented endpoints of a circular overlap into one rational span.
+/// Propagate invalid range construction or an undecided order.
 fn native_arc_overlap_range(
     curve: &Curve2,
     evaluator: &RationalBezier2,
@@ -2339,6 +2502,8 @@ fn native_arc_overlap_range(
     }
 }
 
+/// Require exact endpoint equality with both ends of the unit interval in either
+/// traversal. A singleton cannot cover the interval.
 fn bezier_parameter_range_covers_unit(
     range: &BezierParameterRange2,
     curve: &Curve2,
@@ -2368,14 +2533,17 @@ fn bezier_parameter_range_covers_unit(
     let upper_is_one = upper
         .same_value(&one, policy)
         .map_err(|cause| native_arc_parameter_error(curve, cause))?;
-    match (lower_is_zero, upper_is_one) {
-        (Classification::Decided(lower), Classification::Decided(upper)) => Ok(lower && upper),
-        (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => Err(
-            ExactCurveError::blocked(CurveOperation2::Intersection, curve.family(), reason),
-        ),
-    }
+    ExactCurveError::decided_for(
+        CurveOperation2::Intersection,
+        curve.family(),
+        lower_is_zero
+            .zip(upper_is_one)
+            .map(|(lower, upper)| lower && upper),
+    )
 }
 
+/// Find every promoted sweep containing a known point of the arc. The single-span
+/// case needs no further test. Adjacent spans can both own a seam point.
 fn arc_span_indices_for_point(
     curve: &Curve2,
     arc: &CircularArc2,
@@ -2414,6 +2582,10 @@ fn arc_span_indices_for_point(
     Ok(indices)
 }
 
+/// Invert a certified circular point in its rational span. A quadratic uses
+/// endpoints or the positive square root of the homogeneous ratio `t²/(1-t)²`.
+/// Other degrees require a unique retained visit. Missing or multiple visits
+/// cannot supply a single cut.
 fn native_arc_span_parameter(
     curve: &Curve2,
     span: &RationalBezier2,
@@ -2481,6 +2653,8 @@ fn native_arc_span_parameter(
     Ok(BezierParameter2::Exact(parameter))
 }
 
+/// Attribute an inverse or chart failure to intersection on the supplied curve
+/// family.
 fn native_arc_parameter_error(curve: &Curve2, cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(CurveOperation2::Intersection, curve.family(), cause)
 }
@@ -2535,6 +2709,8 @@ impl Curve2 {
         })
     }
 
+    /// Prepare and materialize one pair in the caller's observation scope. The
+    /// returned report can retain unresolved span pairs.
     pub(crate) fn intersect_curve_raw(
         &self,
         other: &Self,
@@ -2564,6 +2740,8 @@ impl Curve2 {
         })
     }
 
+    /// Require a complete pair report and split both operands under the caller's
+    /// policy. An unresolved pair prevents publication of topology.
     pub(crate) fn intersection_topology_raw(
         &self,
         other: &Self,
@@ -2745,9 +2923,11 @@ impl CurveIntersectionContext {
         policy: &CurveContext,
         batch_cache: Option<&mut CurveIntersectionBatchCache>,
     ) -> ExactCurveResult<Self> {
+        pair_decision(first, second, Classification::Decided(()))?;
         let prepared = resolve_certified_operation(policy, |p| {
             Self::prepare_pair(first, second, p, batch_cache)
         })?;
+        pair_decision(first, second, Classification::Decided(()))?;
         Ok(Self {
             data: prepared.value,
             preparation_certainty: prepared.certainty,
@@ -3143,6 +3323,9 @@ impl Curve2 {
         resolve_certified_operation(policy, |attempt| self.point_locations_raw(point, attempt))
     }
 
+    /// Recover all point preimages through the appropriate branch or span charts.
+    /// Preserve continuous components where supported and report a blocker when a
+    /// complete inverse cannot be established.
     pub(crate) fn point_locations_raw(
         &self,
         point: &CurvePoint2,
@@ -3959,6 +4142,9 @@ impl CurveIntersectionTopology2 {
     }
 }
 
+/// Lift local intersection cuts into the authored chart and split in traversal
+/// order. A polynomial graph already uses its abscissa. Unknown spans are invalid
+/// and undecided lifts block arrangement.
 pub(crate) fn split_curve(
     curve: &Curve2,
     parameters: impl Iterator<Item = (usize, CurveParameter2)>,
@@ -4028,44 +4214,50 @@ pub(crate) fn split_curve(
         .map_err(|error| error.with_operation(CurveOperation2::Arrangement))
 }
 
+/// Find the first contact with the same pair of authored parameters. Stop on an
+/// unresolved comparison so a possible duplicate cannot become another visit.
 fn matching_contact_index(
     contacts: &[CurveIntersectionContact2],
     candidate: &CurveIntersectionContact2,
     policy: &CurveContext,
 ) -> Classification<Option<usize>> {
-    for (index, existing) in contacts.iter().enumerate() {
-        match same_contact(existing, candidate, policy) {
-            Classification::Decided(true) => return Classification::Decided(Some(index)),
-            Classification::Decided(false) => {}
-            Classification::Uncertain(reason) => return Classification::Uncertain(reason),
+    crate::policy::classify_with_work(|| {
+        for (index, existing) in contacts.iter().enumerate() {
+            match same_contact(existing, candidate, policy) {
+                Classification::Decided(true) => return Classification::Decided(Some(index)),
+                Classification::Decided(false) => {}
+                Classification::Uncertain(reason) => return Classification::Uncertain(reason),
+            }
         }
-    }
-    Classification::Decided(None)
+        Classification::Decided(None)
+    })
 }
 
+/// Compare both visits independently. A proved difference on either operand
+/// distinguishes the pair even when the other geometric comparison is unresolved.
 fn same_contact(
     first: &CurveIntersectionContact2,
     second: &CurveIntersectionContact2,
     policy: &CurveContext,
 ) -> Classification<bool> {
     let first_parameter = same_curve_parameter(&first.first, &second.first, policy);
-    if first_parameter == Classification::Decided(false) {
-        return Classification::Decided(false);
+    match first_parameter {
+        Classification::Decided(false) => return Classification::Decided(false),
+        Classification::Uncertain(reason) if reason.is_resource_failure() => {
+            return first_parameter;
+        }
+        _ => {}
     }
     let second_parameter = same_curve_parameter(&first.second, &second.second, policy);
-    match (first_parameter, second_parameter) {
-        (Classification::Decided(false), _) | (_, Classification::Decided(false)) => {
-            Classification::Decided(false)
-        }
-        (Classification::Decided(true), Classification::Decided(true)) => {
-            Classification::Decided(true)
-        }
-        (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
-            Classification::Uncertain(reason)
-        }
+    if second_parameter == Classification::Decided(false) {
+        return Classification::Decided(false);
     }
+    first_parameter.zip(second_parameter).map(|(a, b)| a && b)
 }
 
+/// Compare local cuts within one chart. Across charts, first exclude strictly
+/// separated increasing spans, then lift both cuts to the authored parameter to
+/// recognize a shared seam.
 fn same_curve_parameter(
     first: &CurveLocation2,
     second: &CurveLocation2,
@@ -4094,24 +4286,114 @@ fn same_curve_parameter(
     {
         return Classification::Decided(false);
     }
-    let (Ok(Classification::Decided(first)), Ok(Classification::Decided(second))) = (
-        first.parameter_with_policy(policy),
-        second.parameter_with_policy(policy),
-    ) else {
-        return Classification::Uncertain(UncertaintyReason::Ordering);
+    let lift = |location: &CurveLocation2| {
+        location
+            .parameter_with_policy(policy)
+            .unwrap_or(Classification::Uncertain(UncertaintyReason::Ordering))
+    };
+    let (first, second) = match lift(first).zip(lift(second)) {
+        Classification::Decided(pair) => pair,
+        Classification::Uncertain(reason) => return Classification::Uncertain(reason),
     };
     first
         .same_value(&second, policy)
         .unwrap_or(Classification::Uncertain(UncertaintyReason::Ordering))
 }
 
+/// Native dispatch, retained intersection evidence and retries across work and
+/// policy scopes.
 #[cfg(test)]
 mod native_dispatch_tests {
     use super::*;
     use crate::{CircularArc2, LineSeg2, QuadraticBezier2};
 
+    /// Build an exact integer point for native line and circle fixtures.
     fn point(x: i8, y: i8) -> Point2 {
         Point2::from_values(x, y)
+    }
+
+    /// The native line solver can finish without requesting another
+    /// refinement. A refused scope must still stop preparation itself.
+    #[test]
+    fn native_pair_preparation_denial_and_retry() {
+        let a = Curve2::from(LineSeg2::try_new(point(-1, 0), point(1, 0)).unwrap());
+        let b = Curve2::from(LineSeg2::try_new(point(0, -1), point(0, 1)).unwrap());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let prepare = || CurveIntersectionContext::try_new(&a, &b, &policy);
+            crate::test_support::after_denial(|| {
+                assert!(matches!(prepare(), Err(ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::BudgetExhausted
+                    && blocker.operation() == CurveOperation2::Intersection
+                    && blocker.family() == Some(a.family())
+                    && blocker.counterpart_family() == Some(b.family())));
+            });
+            let result = prepare().unwrap().result().unwrap();
+            assert!(result.is_complete());
+            let [contact] = result.contacts() else {
+                panic!("one crossing at the origin")
+            };
+            assert_eq!(contact.point(), &CurvePoint2::from(point(0, 0)));
+            assert!(contact.is_certified_transverse());
+        }
+    }
+
+    /// The two closed boxes touch only at the origin. Exhaustion must
+    /// not turn a denied bounds or incidence proof into a geometric miss.
+    #[test]
+    fn singleton_proof_denial_and_retry() {
+        let a = Curve2::from(LineSeg2::try_new(point(-1, 0), point(0, 0)).unwrap());
+        let b = Curve2::from(LineSeg2::try_new(point(0, 0), point(0, 1)).unwrap());
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || certified_singleton_aabb_intersection(&a, &b, &policy);
+            crate::test_support::after_denial(|| {
+                assert!(matches!(query(), Err(ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::BudgetExhausted));
+            });
+            let result = query().unwrap().expect("the two endpoints coincide");
+            assert!(result.is_complete());
+            let [contact] = result.contacts() else {
+                panic!("one endpoint contact")
+            };
+            assert_eq!(contact.point(), &CurvePoint2::from(point(0, 0)));
+            assert_eq!(
+                contact.first().local_parameter().scalar(),
+                Some(&Real::one())
+            );
+            assert_eq!(
+                contact.second().local_parameter().scalar(),
+                Some(&Real::zero())
+            );
+        }
+    }
+
+    /// An empty candidate table and a structural match both need permission
+    /// to publish their decision. Neither outcome changes on a fresh retry.
+    #[test]
+    fn contact_search_denial_and_retry() {
+        let location = CurveLocation2::new(
+            0,
+            CurveSpanRange2::from_affine_chart(&Real::one(), &Real::zero()),
+            Real::zero().into(),
+        );
+        let contact = CurveIntersectionContact2 {
+            first: location.clone(),
+            second: location,
+            point: point(0, 0).into(),
+            certified_transverse: false,
+            tangent_cross_sign: None,
+        };
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for (table, expected) in [(&[][..], None), (std::slice::from_ref(&contact), Some(0))] {
+                let query = || matching_contact_index(table, &contact, &policy);
+                crate::test_support::after_denial(|| {
+                    assert_eq!(
+                        query(),
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    )
+                });
+                assert_eq!(query(), Classification::Decided(expected));
+            }
+        }
     }
 
     /// Whole-unit discovery and restricted pair evidence remain retryable on the same
@@ -4359,6 +4641,9 @@ mod native_dispatch_tests {
         assert!(reserve_rational_pairs([2, 3], families).unwrap().capacity() >= 6);
     }
 
+    /// Check oriented line and circle tangent signs after reversing traversal or
+    /// swapping operands. Structural proofs must survive a zero allowance for
+    /// refinement and promotion.
     #[test]
     fn native_contacts_retain_exact_oriented_tangent_facts() {
         use hyperreal::RealSign;
@@ -4473,6 +4758,8 @@ mod native_dispatch_tests {
         }
     }
 
+    /// Degree elevation must preserve native line dispatch and both midpoint
+    /// parameters of the crossing.
     #[test]
     fn degree_elevated_affine_lines_keep_native_pair_dispatch() {
         let horizontal = Curve2::from(QuadraticBezier2::from_line_segment(
@@ -4722,6 +5009,8 @@ mod native_dispatch_tests {
         }
     }
 
+    /// Require one cached support classification across multiple span pairs on
+    /// the same two circles.
     #[test]
     fn batch_cache_reuses_one_circle_support_relation_across_spans() {
         let first =
@@ -4754,6 +5043,7 @@ mod native_dispatch_tests {
     }
 }
 
+/// Distinguish isolated visits, constant span components and excluded parameters.
 #[cfg(test)]
 mod point_component_dispatch_tests {
     use super::*;
@@ -4762,24 +5052,30 @@ mod point_component_dispatch_tests {
         RationalQuadraticBezier2,
     };
 
+    /// Use exact integer controls for collapsed and retraced spans.
     fn p(x: i32, y: i32) -> Point2 {
         Point2::from_values(x, y)
     }
+    /// Require a decided geometric answer before checking the fixture.
     fn exact<T: std::fmt::Debug>(value: Classification<T>) -> T {
         match value {
             Classification::Decided(value) => value,
             Classification::Uncertain(reason) => panic!("{reason:?}"),
         }
     }
+    /// Reject any terminal decision in a fixture with an exact oracle.
     fn certified<T>(value: CurveOutcome<T>) -> T {
         assert_eq!(value.certainty, CurveCertainty::Certified);
         value.value
     }
+    /// Require both a certified receipt and complete replay of all span pairs.
     fn query(first: &Curve2, second: &Curve2, policy: &CurveContext) -> CurveIntersectionResult2 {
         let result = certified(first.intersect_curve_with_policy(second, policy).unwrap());
         assert!(result.is_complete(), "{:?}", result.blockers());
         result
     }
+    /// Generate constant polynomial and rational spans at the origin, including
+    /// splines with nonunit authored charts.
     fn constants(policy: &CurveContext) -> Vec<Curve2> {
         vec![
             QuadraticBezier2::new(p(0, 0), p(0, 0), p(0, 0)).into(),
@@ -4819,6 +5115,8 @@ mod point_component_dispatch_tests {
         ]
     }
 
+    /// Verify Cartesian preimages for constant spans against lines and other
+    /// constant spans and check their downstream topology.
     #[test]
     fn native_constant_images_retain_complete_parameter_fibers() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4905,6 +5203,8 @@ mod point_component_dispatch_tests {
         }
     }
 
+    /// An endpoint shared with a retraced curve has two distinct source visits,
+    /// including when the source is a spline.
     #[test]
     fn native_endpoint_shortcut_does_not_erase_retraced_or_spline_visits() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4970,6 +5270,8 @@ mod point_component_dispatch_tests {
         }
     }
 
+    /// A homogeneous zero at the midpoint blocks the full constant span. Its
+    /// finite initial quarter still contributes a point component.
     #[test]
     fn native_point_components_preserve_homogeneous_pole_domains() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5003,6 +5305,8 @@ mod point_component_dispatch_tests {
             assert_eq!(result.parameter_components().len(), 1);
         }
     }
+    /// Retain one cut per shared knot and distinguish repeated visits at
+    /// different knots in both operand orders.
     #[test]
     fn singleton_incidence_merges_spline_seams_but_keeps_distinct_visits() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5053,11 +5357,15 @@ mod point_component_dispatch_tests {
     }
 }
 
+/// Exercise repeated restriction and paired lookup in the original line and
+/// circular charts.
 #[cfg(test)]
 mod overlap_restriction_tests {
     use super::*;
     use crate::{CurveCertainty, LineSeg2};
 
+    /// Require an exact decision with a certified receipt for every lifted point
+    /// and range.
     fn exact<T: std::fmt::Debug>(value: CurveOutcome<Classification<T>>) -> T {
         assert_eq!(value.certainty, CurveCertainty::Certified);
         match value.value {
@@ -5066,6 +5374,8 @@ mod overlap_restriction_tests {
         }
     }
 
+    /// Clip a native overlap, preserve open ends, and verify corresponding
+    /// locations by incidence on each original span.
     fn check_native_restriction(first: &Curve2, second: &Curve2, policy: &CurveContext) {
         let result = first.intersect_curve_with_policy(second, policy).unwrap();
         assert_eq!(result.certainty, CurveCertainty::Certified);
@@ -5237,6 +5547,8 @@ mod overlap_restriction_tests {
         }
     }
 
+    /// Require the original affine map to survive clipping with an excluded
+    /// endpoint.
     #[test]
     fn native_line_overlap_restriction_retains_affine_transport_and_open_ends() {
         let first = Curve2::from(
@@ -5257,6 +5569,8 @@ mod overlap_restriction_tests {
         }
     }
 
+    /// Check that circle restriction retains the two distinct rational charts for
+    /// the same arc.
     #[test]
     fn native_arc_overlap_restriction_retains_distinct_rational_charts() {
         let first = Curve2::from(

@@ -2586,6 +2586,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(Classification::Decided((ray, intersections, parameter_map)))
     }
 
+    /// Recover the pair branch and anchoring support of a generated
+    /// radial frame. Compose nested similarities in construction order
+    /// and consume their receipts before returning the selected center.
+    /// A non-pair center leaves this specialization unavailable.
     pub(super) fn selected_radial_frame_source<'a>(
         &'a self,
         policy: &CurveContext,
@@ -2600,6 +2604,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "a pair-radial selected circle crossed predicate policies".into(),
             ));
         }
+        decided!(consume_circle_map_policy(frame.policy, policy)?, Ok);
         let mut center_parameter = frame.center_parameter.as_ref();
         let mut similarity_transports = Vec::new();
         let (pair_map, pair_contact, support_first) = loop {
@@ -2620,6 +2625,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                             "a pair-radial similarity crossed predicate policies".into(),
                         ));
                     }
+                    decided!(consume_circle_map_policy(*transport_policy, policy)?, Ok);
                     let BezierAlgebraicCuspSemicircleParameter2::Mapped(source) = source else {
                         return Err(CurveError::Topology(
                             "a pair-radial similarity lost its mapped source parameter".into(),
@@ -2635,6 +2641,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                             "a pair-radial similarity point crossed predicate policies".into(),
                         ));
                     }
+                    decided!(consume_circle_map_policy(point.data.policy, policy)?, Ok);
                     similarity_transports.push(&point.data.transform);
                     center_parameter = source.as_ref();
                 }
@@ -2648,6 +2655,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "a pair-radial frame lost its authored pair policy or branch".into(),
             ));
         }
+        decided!(consume_circle_map_policy(pair_map.data.policy, policy)?, Ok);
         let expected_support = if support_first {
             &pair_map.data.first_semicircle
         } else {
@@ -2946,9 +2954,10 @@ impl BezierAlgebraicCuspSemicircleContactLocation2 {
     }
 }
 
-/// Admit a circle correspondence before even an endpoint or range
-/// shortcut. A denied scope cannot use retained coincidence evidence.
-fn consume_overlap_policy(
+/// Admit the retained branch or coincidence proof before using a
+/// circle map, even at a stored endpoint or a cached contact. A denied
+/// scope cannot consume or publish an earlier proof.
+fn consume_circle_map_policy(
     retained: CurveContext,
     policy: &CurveContext,
 ) -> CurveResult<Classification<()>> {
@@ -2960,7 +2969,7 @@ fn consume_overlap_policy(
 impl BezierAlgebraicCuspSemicircleMappedOverlap2 {
     /// Consume the coincidence proof before using the overlap's chart or bounds.
     pub(crate) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
-        consume_overlap_policy(self.map_policy(), policy)
+        consume_circle_map_policy(self.map_policy(), policy)
     }
 
     /// Closed interval in the other carrier’s published chart.
@@ -4211,7 +4220,7 @@ impl BezierAlgebraicCuspSemicircleMappedPointSource2 {
 impl BezierAlgebraicCuspSemicirclePairOverlap2 {
     /// Consume the coincidence proof before using the overlap's chart or bounds.
     pub(crate) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
-        consume_overlap_policy(self.data.policy, policy)
+        consume_circle_map_policy(self.data.policy, policy)
     }
 
     /// Return the relative traversal of the two overlapping halves.
@@ -6607,7 +6616,7 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberParallelParameterMap2 {
 impl BezierAlgebraicCuspSemicircleSelectedFiberRationalOverlap2 {
     /// Consume the coincidence proof before using the overlap's chart or bounds.
     pub(crate) fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
-        consume_overlap_policy(self.map.data.policy, policy)
+        consume_circle_map_policy(self.map.data.policy, policy)
     }
 
     /// Pair source and angular cuts in increasing angular order, reversing the

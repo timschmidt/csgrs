@@ -5711,6 +5711,8 @@ fn mapped_parallel_angle_query_observes_requested_policy() {
     assert_mapped_angle_query_policy(&parameter);
 }
 
+/// Use the transverse rational cut at height 4/5 to check replay under terminal
+/// permission and strict suppression.
 #[test]
 fn mapped_rational_angle_query_observes_requested_policy() {
     let policy = CurveContext::STRICT;
@@ -5753,6 +5755,9 @@ fn mapped_rational_angle_query_observes_requested_policy() {
     assert_mapped_angle_query_policy(&parameter);
 }
 
+/// Compare one mapped cut to symbolic endpoint identities. Alternate strict,
+/// terminal-enabled and forced strict passes to check both the ordering and its
+/// receipt after reuse.
 fn assert_mapped_angle_query_policy(parameter: &BezierAlgebraicCuspSemicircleParameter2) {
     assert!(matches!(
         parameter,
@@ -5809,35 +5814,15 @@ fn assert_mapped_angle_query_policy(parameter: &BezierAlgebraicCuspSemicirclePar
     );
 }
 
+/// Order the unique upper contact from each side of two independently selected
+/// unit halves, including interval refinement.
 #[test]
 fn mapped_pair_angle_queries_observe_requested_policy_on_both_sides() {
     let policy = CurveContext::STRICT;
-    let first = synthetic_reducible_cusp_semicircle((3, 4), ((2, 3), (4, 5)), &policy);
-    let translation = Similarity2::try_from_real_affine(
-        Real::one(),
-        Real::zero(),
-        Real::zero(),
-        Real::one(),
-        Real::from(6_i8),
-        Real::zero(),
-    )
-    .unwrap();
-    let second = synthetic_reducible_cusp_semicircle((1, 4), ((1, 5), (1, 3)), &policy)
-        .transform_similarity(&translation)
-        .unwrap();
-    let Classification::Decided(BezierAlgebraicCuspSemicirclePairIntersections2::Contacts {
-        contacts,
-        parameter_map: map,
-    }) = first.pair_intersections(&second, &policy).unwrap()
-    else {
-        panic!("the independent upper halves must retain their transverse contact");
-    };
-    let [contact] = contacts.as_slice() else {
-        panic!("expected one contact");
-    };
+    let (map, contact) = pair_contact_replay::upper_contact(&policy);
     for parameter in [
-        map.first_contact_parameter(contact),
-        map.second_contact_parameter(contact),
+        map.first_contact_parameter(&contact),
+        map.second_contact_parameter(&contact),
     ] {
         assert_mapped_angle_query_policy(&parameter);
         assert!(matches!(
@@ -5847,6 +5832,8 @@ fn mapped_pair_angle_queries_observe_requested_policy_on_both_sides() {
     }
 }
 
+/// Recover the generating pair from a nested circle center and check both angular
+/// charts under changing policies.
 #[test]
 fn recursive_pair_angle_queries_observe_requested_policy_on_both_sides() {
     let circle = recursively_pair_radial_half(&CurveContext::STRICT);
@@ -5868,6 +5855,8 @@ fn recursive_pair_angle_queries_observe_requested_policy_on_both_sides() {
     }
 }
 
+/// Compare contacts with known normalized radial projections across signed radii,
+/// directions and independent frame representations.
 #[test]
 fn circle_pair_parameter_order_reuses_angles_across_frames_and_radii() {
     let policy = CurveContext::STRICT;
@@ -5952,6 +5941,8 @@ fn circle_pair_parameter_order_reuses_angles_across_frames_and_radii() {
     }
 }
 
+/// Check that ordering the retained chord contact respects the active terminal
+/// permission.
 #[test]
 fn mapped_chord_angle_query_observes_requested_policy() {
     let policy = CurveContext::STRICT;
@@ -18194,6 +18185,8 @@ fn algebraic_cusp_semicircle_parallel_endpoint_respects_reversal() {
     }
 }
 
+/// Track a transverse pair cut through rational and analytic quarter charts,
+/// reversals, a coincident chart change and operand exchange.
 #[test]
 fn algebraic_cusp_semicircle_pair_replays_independent_selected_roots() {
     let translate_second = Similarity2::try_from_real_affine(
@@ -32370,6 +32363,8 @@ fn independent_pair_radial_unit_circle(policy: &CurveContext) -> BezierAlgebraic
     circle
 }
 
+/// Intersect a pair-authored circle with the unit half centered at (1, 0) and
+/// retain the resulting branch as the center of a radius-one-half circle.
 fn recursively_pair_radial_half(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
     let ninth = r!(1 / 9);
     let half = r!(1 / 2);
@@ -32692,6 +32687,8 @@ fn retained_semicircle_bracket_refinement_honors_requested_depth() {
     }
 }
 
+/// Verify the three-root contact with an ordinary half, including tangent signs,
+/// selected coordinates and chart order.
 #[test]
 fn pair_radial_circle_intersects_an_ordinary_selected_circle_exactly() {
     let ninth = r!(1 / 9);
@@ -32740,7 +32737,7 @@ fn pair_radial_circle_intersects_an_ordinary_selected_circle_exactly() {
                 Classification::Decided(RealSign::Negative),
             );
             let represented = parameter_map
-                .represented_selected_radial_contact_point(contact)
+                .represented_selected_radial_contact_point(contact, &policy)
                 .unwrap();
             let Classification::Decided([represented_x, represented_y]) = represented else {
                 panic!("the three-root contact must materialize exactly: {represented:?}");
@@ -34955,6 +34952,8 @@ fn recursively_pair_radial_circle_intersects_a_genuine_analytic_parallel() {
     }
 }
 
+/// Retain both transverse branches on complementary halves of radius one half
+/// separated by 3/4 and reuse the contacts as exact geometry.
 #[test]
 fn recursively_pair_radial_circles_intersect_and_recurse_exactly() {
     let half = r!(1 / 2);
@@ -35013,7 +35012,7 @@ fn recursively_pair_radial_circles_intersect_and_recurse_exactly() {
                 Classification::Decided(RealSign::Negative),
             );
             let Classification::Decided([x, y]) = parameter_map
-                .represented_selected_radial_contact_point(contact)
+                .represented_selected_radial_contact_point(contact, &policy)
                 .unwrap()
             else {
                 panic!("the recursive pair contact must retain exact coordinates");
@@ -35087,6 +35086,8 @@ fn recursively_pair_radial_circles_intersect_and_recurse_exactly() {
     }
 }
 
+/// Build the two recursive frames independently to require replay of center
+/// relations before using the translated circle construction.
 #[test]
 fn independently_encoded_recursive_circles_intersect_and_recurse_exactly() {
     let half = r!(1 / 2);
@@ -35146,7 +35147,7 @@ fn independently_encoded_recursive_circles_intersect_and_recurse_exactly() {
                 Classification::Decided(RealSign::Negative),
             );
             let Classification::Decided([x, y]) = parameter_map
-                .represented_selected_radial_contact_point(contact)
+                .represented_selected_radial_contact_point(contact, &policy)
                 .unwrap()
             else {
                 panic!("the independent recursive contact must retain exact coordinates");
@@ -35218,6 +35219,8 @@ fn independently_encoded_recursive_circles_intersect_and_recurse_exactly() {
     }
 }
 
+/// Check both branches after independently rotating recursive frames and require
+/// their exact coordinate witnesses.
 #[test]
 fn independently_encoded_rotated_recursive_circles_intersect_exactly() {
     let fifth = r!(1 / 5);
@@ -35267,7 +35270,7 @@ fn independently_encoded_rotated_recursive_circles_intersect_exactly() {
                     Classification::Decided(RealSign::Positive),
                 );
                 let Classification::Decided([x, y]) = parameter_map
-                    .represented_selected_radial_contact_point(contact)
+                    .represented_selected_radial_contact_point(contact, &policy)
                     .unwrap()
                 else {
                     panic!("the rotated recursive contact must retain exact coordinates");
@@ -35381,6 +35384,8 @@ fn selected_point_bounds_reject_a_stale_bracket() {
     );
 }
 
+/// Verify the unit radial relation after scaling and rotating a recursive frame
+/// and retain both transverse contacts.
 #[test]
 fn independently_encoded_scaled_rotated_recursive_circles_intersect_exactly() {
     let fifth = r!(1 / 5);
@@ -35459,7 +35464,7 @@ fn independently_encoded_scaled_rotated_recursive_circles_intersect_exactly() {
                     Classification::Decided(RealSign::Negative),
                 );
                 let Classification::Decided([x, y]) = parameter_map
-                    .represented_selected_radial_contact_point(contact)
+                    .represented_selected_radial_contact_point(contact, &policy)
                     .unwrap()
                 else {
                     panic!("the scaled recursive contact must retain exact coordinates");
@@ -35540,6 +35545,8 @@ fn differently_factored_selected_roots_share_frame_axes_and_translation() {
     assert_eq!(coordinates[0], coordinates[1]);
 }
 
+/// Require two exact contacts for recursive circles whose centers lack a common
+/// structural source.
 #[test]
 fn unrelated_recursive_circle_centers_intersect_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -35584,7 +35591,7 @@ fn unrelated_recursive_circle_centers_intersect_exactly() {
                     Classification::Decided(RealSign::Positive),
                 );
                 let Classification::Decided([x, y]) = parameter_map
-                    .represented_selected_radial_contact_point(contact)
+                    .represented_selected_radial_contact_point(contact, &policy)
                     .unwrap()
                 else {
                     panic!("the unrelated recursive contact must retain exact coordinates");
@@ -35757,7 +35764,7 @@ fn represented_recursive_contact_centers_handle_exact_tangency() {
             );
             assert!(matches!(
                 parameter_map
-                    .represented_selected_radial_contact_point(contact)
+                    .represented_selected_radial_contact_point(contact, &policy)
                     .unwrap(),
                 Classification::Decided(_),
             ));
@@ -35891,6 +35898,8 @@ fn nonstructural_recursive_centers_handle_exact_tangency() {
     }
 }
 
+/// Reconstruct the parent circle independently and recover the single tangent
+/// branch of the nested circle pair.
 #[test]
 fn independently_reencoded_recursive_parent_handles_exact_tangency() {
     let half = r!(1 / 2);
@@ -35970,7 +35979,7 @@ fn independently_reencoded_recursive_parent_handles_exact_tangency() {
             );
             assert!(matches!(
                 parameter_map
-                    .represented_selected_radial_contact_point(contact)
+                    .represented_selected_radial_contact_point(contact, &policy)
                     .unwrap(),
                 Classification::Decided(_),
             ));
@@ -36110,6 +36119,8 @@ fn independently_encoded_recursive_circles_map_all_coincident_half_relations() {
     }
 }
 
+/// Track the authored external tangency of parent and child halves through a
+/// scaled reflection.
 #[test]
 fn pair_radial_authored_tangency_survives_scaled_reflection() {
     let half = r!(1 / 2);
@@ -36167,7 +36178,7 @@ fn pair_radial_authored_tangency_survives_scaled_reflection() {
                 panic!("the authored tangent direction must be decided");
             };
             let Classification::Decided([x, y]) = parameter_map
-                .represented_selected_radial_contact_point(contact)
+                .represented_selected_radial_contact_point(contact, &policy)
                 .unwrap()
             else {
                 panic!("the authored tangent point must remain represented exactly");
@@ -36188,6 +36199,8 @@ fn pair_radial_authored_tangency_survives_scaled_reflection() {
     }
 }
 
+/// Isolate the single tangent contact of two recursive circles and distinguish it
+/// from disjoint supports.
 #[test]
 fn recursively_pair_radial_circles_handle_tangent_and_disjoint_supports() {
     let translate = |distance: Real| {
@@ -36233,7 +36246,7 @@ fn recursively_pair_radial_circles_handle_tangent_and_disjoint_supports() {
             Classification::Decided(RealSign::Negative),
         );
         let Classification::Decided([x, y]) = parameter_map
-            .represented_selected_radial_contact_point(contact)
+            .represented_selected_radial_contact_point(contact, &policy)
             .unwrap()
         else {
             panic!("the recursive tangency must retain exact coordinates");
@@ -36549,6 +36562,8 @@ fn pair_radial_circle_handles_ordinary_tangent_disjoint_and_concentric_supports(
     }
 }
 
+/// Verify the selected contact of a four-root pair, including the represented
+/// coordinates and retained point evidence.
 #[test]
 fn independently_pair_radial_circles_intersect_exactly() {
     let translate = Similarity2::try_from_real_affine(
@@ -36605,7 +36620,7 @@ fn independently_pair_radial_circles_intersect_exactly() {
                 Classification::Decided(RealSign::Positive),
             );
             let represented = parameter_map
-                .represented_selected_radial_contact_point(contact)
+                .represented_selected_radial_contact_point(contact, &policy)
                 .unwrap();
             let Classification::Decided([represented_x, represented_y]) = represented else {
                 panic!("the four-root contact must materialize exactly: {represented:?}");
@@ -47191,6 +47206,8 @@ fn finite_circle_component_inverse_charts(
     }
 }
 
+/// Rational unit quarter from right to top whose parameter is the tangent of half
+/// the polar angle.
 fn finite_chart_unit_quarter() -> RationalBezier2 {
     RationalQuadraticBezier2::try_new(
         pt!(1, 0),
@@ -61867,3 +61884,6 @@ mod lazy_endpoint;
 mod overlap_replay;
 
 mod parallel_point;
+
+/// Direct replay of isolated circle pairs under new proof and work scopes.
+mod pair_contact_replay;

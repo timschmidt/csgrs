@@ -49719,6 +49719,78 @@ Local evidence branch `rustdoc-pair-charts-20261216` at
 `eca3bdc6f0bde32f30611ade67643f9e7deb34ec` retains `docs/evidence/2026-12-16-pair-charts`
 (55 files, 976,433 bytes, digest `b0e9b3e67bdcd89f6ec9b222b018eacd76683dafd9b204e46032cbaf7a9a6e6c`).
 
+## Hypercurve isolated pair contacts and native intersection refusal (16 December 2026)
+
+Reviewed P8–P11, P14, P19 and P35–P37 on
+`856c51d5c2b1bec9b8f3ba4f6d589e60561de656`. The inputs are isolated
+contacts of selected circular halves and native finite curve pairs. The
+tests reuse the selected contact in a different observation, in a forced
+strict pass and after work denial. No public signature changed.
+
+- In `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`
+  traced the geometric and recursive frames, tangent signs, angular
+  comparisons, derived coordinates and rational and analytic visits from
+  the pair map. In `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`
+  checked the generated radial frame, including similarity and point
+  dependencies. Followed radial materialization through
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/frames.rs` and
+  `crates/hypercurve/src/bezier_offset/cusp_semicircle/pair_kernel.rs`.
+  The caller now supplies its policy to the coordinate query. Consume
+  the retained branch before shortcuts and cache hits. Stop on resource
+  refusal before Cartesian fallback or frame publication and preserve
+  resource failures when combining coordinates.
+- In `crates/hypercurve/src/bezier_offset/conversion_tests.rs` reviewed
+  mapped angles, radial construction, independently selected centers and
+  tangency controls. Added ten cases in
+  `crates/hypercurve/src/bezier_offset/conversion_tests/pair_contact_replay.rs`.
+  Eight previously reported certified reuse after the fixture explicitly
+  recorded terminal consumption at construction. A ninth returned a cached
+  frame under denial. The existing tangent refusal behavior passed as a
+  control. An exact solve with terminal permission still replays as certified.
+  The unit halves meet at (1/2, sqrt(3)/2). Both quarter charts must return
+  sqrt(1/3). A reflected and scaled generated half must retain its center
+  at (1, -1) after transport.
+- In `crates/hypercurve/src/curve_intersection.rs` reviewed preparation,
+  point-image and singleton shortcuts, native line and arc evidence, sweep
+  filtering, rational span inversion, seam matching, overlap equality,
+  split behavior and the associated tests. Three new tests reproduced
+  success or a miss after work denial in pair preparation, singleton proof
+  and contact lookup. Preserve refusal through optional proofs and report
+  both operand families on a denied preparation. Attribute the second line
+  interval to its own operand. Retries check the crossing, endpoint cuts
+  and both empty and populated contact tables.
+
+Both private Rustdoc builds passed with warnings denied. Checked the
+rendered pages and matched both test expansions to the library inventories.
+The intersection file has prose on 299/299 declarations, the handwritten
+trait method and all 23 tests. Checked all 54 derived methods against the
+expansions, including the contact equality field order, the degenerate
+resultant variant and the three default caches. They lack individual
+docstrings. These targeted reviews leave whole-file coverage open.
+
+Each inventory closed 82 declaration gaps, one handwritten trait method
+and 25 pre-existing test gaps without adding missing identities. Hypercurve
+still has 2,201 default and 2,202 all-feature declaration gaps, none public
+in these inventories. Documented libtest counts are 1,183/2,273 and
+1,248/2,338. Track trait members and re-exports separately. Continue with
+chord map admission and recursive projection in the offset module.
+
+Workspace formatting, Hypercurve all-feature library and test Clippy with
+warnings denied and 25 inventory tooling tests passed. Both debug runs
+passed 86 cases each. Release library runs passed 106 focused cases and
+32 composition and geometry cases, with one common test. Release integration
+passed 65 intersection, 57 SVG replay, 15 selected point-incidence and
+14 polynomial chart cases. HyperBREP passed 30 extrusion and parameter
+cases and HyperDRC passed three board and outline cases. Nine fresh
+release test processes completed the generated half, analytic visit and
+recursive frame fixtures. Rational overlap completed 250 iterations and
+four corner edits completed ten each. No comparative performance or general
+closure claim follows. Full workflow checks were waived for this session.
+
+Local evidence branch `rustdoc-pair-contacts-20261216` at
+`d3110838408258b0b33828e273ffca91c8963117` retains `docs/evidence/2026-12-16-pair-contacts`
+(58 files, 1,028,326 bytes, digest `582061c6c78b8fef94c7c6b428f1b5c4ce22a5084d576575046c9197b78af9d4`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

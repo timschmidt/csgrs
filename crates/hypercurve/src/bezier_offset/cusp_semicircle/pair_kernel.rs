@@ -291,7 +291,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             optional_predicate(
                 first
                     .pair_map
-                    .represented_selected_radial_contact_point(first.pair_contact)?
+                    .represented_selected_radial_contact_point(first.pair_contact, policy)?
             ),
             Ok
         ) else {
@@ -304,7 +304,7 @@ impl BezierAlgebraicCuspSemicircle2 {
             optional_predicate(
                 second
                     .pair_map
-                    .represented_selected_radial_contact_point(second.pair_contact)?
+                    .represented_selected_radial_contact_point(second.pair_contact, policy)?
             ),
             Ok
         ) else {
