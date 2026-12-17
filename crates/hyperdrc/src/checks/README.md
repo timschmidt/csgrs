@@ -83,8 +83,9 @@ signoff. They should be deterministic, explainable, and conservative:
   supply reference and component evidence. [Release notes](artifacts/readme.rs)
   and [drawing and filename checks](artifacts/release.rs) cover the handoff.
   [Readiness tests](artifacts/tests.rs) share the public input types.
-- [`artifact_table.rs`](artifact_table.rs) contains the small delimited-table
-  parser shared by BOM, centroid, and netlist sidecar checks.
+- [`artifact_table.rs`](artifact_table.rs) reads single-line BOM, centroid
+  and netlist records. [Inspection reports](../app/inspection.rs) reuse its
+  delimiter selection and cell decoder after gathering logical records.
 - [`artifact_handoff.rs`](artifact_handoff.rs) contains package-level README
   handoff vocabulary used by `production-artifact-readiness`.
 - [`surface_finish.rs`](surface_finish.rs) contains README/order-note surface

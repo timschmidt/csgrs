@@ -1,8 +1,7 @@
 //! Check JSON reports through the application dispatchers and file readers.
 
-use super::{PackageInputs, package_inputs, parser_diagnostics};
+use super::{PackageInputs, package_diagnostics as package, parser_diagnostics};
 use crate::conversion::ConversionOutput;
-use crate::io;
 use crate::report::{Diagnostic, Severity};
 use std::path::PathBuf;
 
@@ -28,28 +27,6 @@ fn drc(text: Option<&str>) -> Vec<Diagnostic> {
     assert!(
         rows.iter()
             .all(|row| row.source == path.display().to_string())
-    );
-    rows
-}
-
-/// Exercise ordinary package discovery independently of a live converter.
-fn package(name: &str, text: &str) -> Vec<Diagnostic> {
-    use clap::Parser;
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join(name);
-    std::fs::write(&path, text).unwrap();
-    let sidecars = io::discover_package_sidecars(&[root.path().to_owned()]).unwrap();
-    assert_eq!(
-        sidecars.manufacturing_handoff_files.len(),
-        1,
-        "{sidecars:?}"
-    );
-    let inputs = package_inputs(&crate::cli::Cli::parse_from(["hyperdrc"]), sidecars);
-    let rows = parser_diagnostics(&[], &[], &[], &[], &inputs);
-    assert!(
-        rows.iter()
-            .all(|row| row.source == path.display().to_string()),
-        "{rows:?}"
     );
     rows
 }

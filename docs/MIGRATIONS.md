@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC inspection handoffs (2026-12-17)
+
+Regenerate input inventories and diagnostic snapshots. SVF and BSDL
+suffixes identify boundary-scan handoffs on their own. Use separate
+filename tokens for AOI, ICT and BON, optionally followed by digits.
+Words such as `carbon` and `prediction` no longer select the inspection
+reader. Fixture reports and AOI XML now reach it. Explicit IPC-2581
+XML and IPC-D-356 text keep their exchange roles.
+
+SVF counts include configuration, scan headers, trailers and parallel
+I/O. Comments and incomplete commands do not contribute. Check
+`manufacturing-handoff::boundary-scan-unterminated` for the start
+line of an unfinished recognized command.
+
+Table rows can include quoted newlines. Fix malformed quotes, mismatched
+widths or competing result headers at the line reported by
+`manufacturing-handoff::test-inspection-table-invalid` before relying
+on a tally. Pass labels are `PASS`, `PASSED` and `OK`. Failure labels
+are `FAIL`, `FAILED` and `ERROR`. Open and short labels may include
+the word `CIRCUIT`. `FAIL: OPEN` and `FAIL: SHORT` also count as failures.
+Matching ignores ASCII case and surrounding whitespace. Other nonempty
+values such as `BYPASS` contribute only to `other-results`.
+
 ## HyperDRC KiCad JSON diagnostics (2026-12-17)
 
 Regenerate report snapshots. Discovery recognizes `kicad_drc.json` as a

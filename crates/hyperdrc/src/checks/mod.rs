@@ -20,7 +20,7 @@
 //! board context but is primarily mechanical production readiness.
 
 mod artifact_handoff;
-mod artifact_table;
+pub(crate) mod artifact_table;
 mod artifacts;
 pub mod assembly;
 #[cfg(test)]

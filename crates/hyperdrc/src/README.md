@@ -153,9 +153,11 @@ The source tree follows a few explicit boundaries:
 - Automatic discovery excludes known
   drawing and raster suffixes from Gerber and IPC-D-356 keyword matching.
   A drawing role or review hint is still required for sidecar discovery.
-- Test and inspection handoff diagnostics include SVF/JTAG boundary-scan command
-  summaries plus delimited tester-report table evidence for probe, net, refdes,
-  coordinate, and result columns.
+- [Inspection reports](app/inspection.rs) distinguish physical line hints,
+  terminated SVF statements and delimited result records. A table can span
+  quoted lines. Malformed records and competing result columns withhold
+  the tally. Unknown nonempty labels count as `other-results`. These warnings
+  cannot establish test coverage or a passing board.
 - Mechanical extensions take precedence over layer and inspection keywords
   during package discovery. STEP counts matching lines. STEPZ and U3D report
   presence only. GLB reports header lengths. glTF counts object arrays.

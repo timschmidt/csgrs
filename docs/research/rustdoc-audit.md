@@ -53544,6 +53544,56 @@ Local evidence branch `rustdoc-kicad-evidence-20261217` at
 `5d1c1700109e3bc32a3ff91f32f7babb15a17452` retains `docs/evidence/2026-12-17-kicad-evidence`
 (55 files, 738,848 bytes, digest `669f681ce10d37eef7889befa13c10a8d459b659dfd60650d93d3f7cc23c5fe6`).
 
+## HyperDRC inspection handoff evidence (17 December 2026)
+
+Base `290281d5fb4952ae5b8a1ef55bdb709ae5b4170b`. P6, P19, P26, P30 and P37.
+Reviewed the former inspection block, dispatcher, shared package test
+helper and related parser assertions in `crates/hyperdrc/src/app.rs`.
+Read the extracted reader `crates/hyperdrc/src/app/inspection.rs`, the
+regressions in `crates/hyperdrc/src/app/inspection_tests.rs` and the
+shared table parser `crates/hyperdrc/src/checks/artifact_table.rs`.
+Traced package discovery and classification in `crates/hyperdrc/src/io.rs`,
+the visibility change in `crates/hyperdrc/src/checks/mod.rs` and reuse
+of the same package fixture by `crates/hyperdrc/src/app/kicad_reports_tests.rs`.
+Surrounding files remain partially reviewed. Updated both source guides,
+the readiness plan and the migration entry.
+
+All eighteen original witnesses failed alongside three passing controls.
+The expanded base probe failed twenty-one cases. Five failed against the
+intermediate repair, including two original successes. Restored discovery
+of numbered equipment and precedence for explicit IPC-D-356 text. The
+other three cover a hash in a tab-separated cell, a malformed header and
+a State column in a JTAG report. All twenty-three pass unchanged.
+
+On both the directory and ZIP CLI paths the base missed an SVF input,
+reported fixture material as unknown and treated AOI XML as IPC-2581.
+It counted four statements including commented commands. Both final
+reports retained one Gerber and six inspection inputs with their origins.
+The corrected scan summary retained three commands. The other vector
+file and a ragged table received separate warnings at line three.
+A four-column TSV retained a pass and a short. The fixture report
+counted one OK and two unrecognized results including BYPASS. Physical
+line hints remain substring counts. No scan simulation, semantic tester
+import, hardware coverage, total work bound or performance result follows.
+
+Missing application declarations fell from 84 to 49 in the library and
+85 to 50 in the test build. The reader inventory has 18 documented
+authored items and one derived method. Each default and docs.rs private
+build checked 25 rendered passages and 714 derived methods on 260 pages.
+Expanded registrations have prose on 2,192 of 2,331 tests, including
+all 148 in the application, inspection and KiCad test files selected.
+Inventory presence remains separate from line review.
+
+Workspace formatting, all-feature HyperDRC library and test Clippy,
+338 debug library tests, three integration tests, five doctests and
+221 optimized cases passed. Optimized checks include all 172 original
+controls, the shared table suite and the timed Gerber smoke fixture.
+Full workflows remain waived.
+
+Local evidence branch `rustdoc-inspection-evidence-20261217` at
+`af430bea5dfc53bc14f224cf70550fe4ad6c7ef5` retains `docs/evidence/2026-12-17-inspection-evidence`
+(52 files, 753,603 bytes, digest `10ddaadb198046db93738c765195dd7920fb0ee6f73679c1ee1d01eecf47a839`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

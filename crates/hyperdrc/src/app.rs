@@ -6,6 +6,9 @@
 mod coordinates;
 mod coverage;
 mod drawing;
+mod inspection;
+#[cfg(test)]
+mod inspection_tests;
 mod ipc;
 mod json_table;
 mod kicad_reports;
@@ -4593,9 +4596,33 @@ fn handoff_warning(source: &str, code: &str, line: Option<usize>, message: Strin
     }
 }
 
+/// Exercise ordinary package discovery independently of a live converter.
+#[cfg(test)]
+fn package_diagnostics(name: &str, text: &str) -> Vec<Diagnostic> {
+    use clap::Parser;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(name);
+    std::fs::write(&path, text).unwrap();
+    let sidecars = io::discover_package_sidecars(&[root.path().to_owned()]).unwrap();
+    assert_eq!(
+        sidecars.manufacturing_handoff_files.len(),
+        1,
+        "{sidecars:?}"
+    );
+    let inputs = package_inputs(&crate::cli::Cli::parse_from(["hyperdrc"]), sidecars);
+    let rows = parser_diagnostics(&[], &[], &[], &[], &inputs);
+    assert!(
+        rows.iter()
+            .all(|row| row.source == path.display().to_string()),
+        "{rows:?}"
+    );
+    rows
+}
+
 /// Choose one warning reader for each discovered sidecar. Unpacked
 /// jobs, ODB++ archives and named KiCad reports precede other hints. Mechanical and
-/// review image extensions take priority over name fragments.
+/// review image extensions take priority over name fragments. Inspection
+/// XML uses the same filename hints as discovery before the XML fallback.
 /// A file with no matching reader retains an explicit unknown warning.
 fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
@@ -4625,6 +4652,10 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
             ));
         } else if io::is_review_image_extension(&extension) {
             diagnostics.extend(raster::diagnostics(&file.path, &source, &extension, None));
+        } else if let Some(kind) = io::inspection_kind(&name, &extension) {
+            diagnostics.extend(inspection::diagnostics(
+                &file.path, &source, kind, &extension,
+            ));
         } else if matches!(extension.as_str(), "xml" | "ipc2581" | "cvg")
             || name.contains("ipc2581")
             || name.contains("ipc-2581")
@@ -4636,10 +4667,6 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
             || name.contains("gen-cad")
         {
             diagnostics.extend(gencad_handoff_diagnostics(&file.path, &source));
-        } else if is_test_inspection_handoff_name(&name) {
-            diagnostics.extend(test_inspection_handoff_diagnostics(
-                &file.path, &source, &name,
-            ));
         } else if extension == "json"
             && (name.contains("statistics")
                 || name.contains("stats")
@@ -4659,362 +4686,6 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
         }
     }
     diagnostics
-}
-
-fn is_test_inspection_handoff_name(name: &str) -> bool {
-    [
-        "boundary-scan",
-        "boundary_scan",
-        "jtag",
-        "flying-probe",
-        "flying_probe",
-        "aoi",
-        "bed-of-nails",
-        "bed_of_nails",
-        "bon",
-        "ict",
-        "testpoint",
-        "test-point",
-    ]
-    .iter()
-    .any(|needle| name.contains(needle))
-}
-
-fn test_inspection_handoff_diagnostics(
-    path: &std::path::Path,
-    source: &str,
-    name: &str,
-) -> Vec<Diagnostic> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            return vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::test-inspection-unreadable".to_string(),
-                message: format!("test/inspection handoff file could not be read: {error}"),
-            }];
-        }
-    };
-    let summary = test_inspection_text_summary(&text);
-    let mut diagnostics = vec![
-        Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::test-inspection-present".to_string(),
-            message: format!(
-                "{} handoff is present; HyperDRC records parser evidence but does not import boundary-scan, flying-probe, AOI, ICT, or fixture semantics yet",
-                test_inspection_label(name)
-            ),
-        },
-        Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::test-inspection-summary".to_string(),
-            message: format!(
-                "test/inspection parser evidence: lines={}, probe-like={}, net-like={}, component-like={}, pass/fail-like={}; review against design package outputs until a full tester-format importer is implemented",
-                summary.line_count,
-                summary.probe_like_count,
-                summary.net_like_count,
-                summary.component_like_count,
-                summary.pass_fail_like_count
-            ),
-        },
-    ];
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if name.contains("boundary") || name.contains("jtag") || extension == "svf" {
-        let svf = boundary_scan_svf_summary(&text);
-        if svf.command_count > 0 {
-            diagnostics.push(Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::boundary-scan-summary".to_string(),
-                message: format!(
-                    "boundary-scan parser evidence: commands={} sir={} sdr={} runtest={} state={} trst={} tdi={} tdo={} masks={}",
-                    svf.command_count,
-                    svf.sir_count,
-                    svf.sdr_count,
-                    svf.runtest_count,
-                    svf.state_count,
-                    svf.trst_count,
-                    svf.tdi_count,
-                    svf.tdo_count,
-                    svf.mask_count
-                ),
-            });
-        }
-    }
-    if let Some(table) = test_inspection_table_summary(&text) {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::test-inspection-table-summary".to_string(),
-            message: format!(
-                "test/inspection table evidence: rows={} columns={} refdes-column={} net-column={} probe-column={} xy-columns={} result-column={} pass-results={} fail-results={} open-results={} short-results={}",
-                table.row_count,
-                table.column_count,
-                table.has_refdes_column,
-                table.has_net_column,
-                table.has_probe_column,
-                table.has_xy_columns,
-                table.has_result_column,
-                table.pass_result_count,
-                table.fail_result_count,
-                table.open_result_count,
-                table.short_result_count
-            ),
-        });
-    }
-    diagnostics
-}
-
-fn test_inspection_label(name: &str) -> &'static str {
-    if name.contains("boundary") || name.contains("jtag") {
-        "boundary-scan"
-    } else if name.contains("flying") {
-        "flying-probe"
-    } else if name.contains("aoi") {
-        "AOI"
-    } else if name.contains("bed") || name.contains("bon") || name.contains("ict") {
-        "bed-of-nails/ICT"
-    } else {
-        "test/inspection"
-    }
-}
-
-#[derive(Default)]
-struct TestInspectionTextSummary {
-    line_count: usize,
-    probe_like_count: usize,
-    net_like_count: usize,
-    component_like_count: usize,
-    pass_fail_like_count: usize,
-}
-
-fn test_inspection_text_summary(text: &str) -> TestInspectionTextSummary {
-    let mut summary = TestInspectionTextSummary::default();
-    for line in text.lines() {
-        let lower = line.trim().to_ascii_lowercase();
-        if lower.is_empty() {
-            continue;
-        }
-        summary.line_count += 1;
-        if lower.contains("probe") || lower.contains("testpoint") || lower.contains("test point") {
-            summary.probe_like_count += 1;
-        }
-        if lower.contains("net") || lower.contains("signal") {
-            summary.net_like_count += 1;
-        }
-        if lower.contains("refdes")
-            || lower.contains("component")
-            || lower.contains("part")
-            || lower.contains("pin")
-        {
-            summary.component_like_count += 1;
-        }
-        if lower.contains("pass")
-            || lower.contains("fail")
-            || lower.contains("open")
-            || lower.contains("short")
-        {
-            summary.pass_fail_like_count += 1;
-        }
-    }
-    summary
-}
-
-#[derive(Default)]
-struct BoundaryScanSvfSummary {
-    command_count: usize,
-    sir_count: usize,
-    sdr_count: usize,
-    runtest_count: usize,
-    state_count: usize,
-    trst_count: usize,
-    tdi_count: usize,
-    tdo_count: usize,
-    mask_count: usize,
-}
-
-fn boundary_scan_svf_summary(text: &str) -> BoundaryScanSvfSummary {
-    let mut summary = BoundaryScanSvfSummary::default();
-    for command in text.split(';') {
-        let upper = command.trim().to_ascii_uppercase();
-        if upper.is_empty() || upper.starts_with('!') {
-            continue;
-        }
-        let keyword = upper.split_ascii_whitespace().next().unwrap_or_default();
-        match keyword {
-            "SIR" => summary.sir_count += 1,
-            "SDR" => summary.sdr_count += 1,
-            "RUNTEST" => summary.runtest_count += 1,
-            "STATE" => summary.state_count += 1,
-            "TRST" => summary.trst_count += 1,
-            _ => {}
-        }
-        if matches!(keyword, "SIR" | "SDR" | "RUNTEST" | "STATE" | "TRST") {
-            summary.command_count += 1;
-        }
-        if upper.contains("TDI") {
-            summary.tdi_count += 1;
-        }
-        if upper.contains("TDO") {
-            summary.tdo_count += 1;
-        }
-        if upper.contains("MASK") || upper.contains("SMASK") {
-            summary.mask_count += 1;
-        }
-    }
-    summary
-}
-
-struct TestInspectionTableSummary {
-    row_count: usize,
-    column_count: usize,
-    has_refdes_column: bool,
-    has_net_column: bool,
-    has_probe_column: bool,
-    has_xy_columns: bool,
-    has_result_column: bool,
-    pass_result_count: usize,
-    fail_result_count: usize,
-    open_result_count: usize,
-    short_result_count: usize,
-}
-
-fn test_inspection_table_summary(text: &str) -> Option<TestInspectionTableSummary> {
-    let lines = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .collect::<Vec<_>>();
-    let header = *lines.first()?;
-    let delimiter = if header.contains('\t') {
-        '\t'
-    } else if header.contains(',') {
-        ','
-    } else if header.contains(';') {
-        ';'
-    } else {
-        return None;
-    };
-    let headers = split_simple_table_row(header, delimiter)
-        .into_iter()
-        .map(|header| normalized_field_name(&header))
-        .collect::<Vec<_>>();
-    if headers.len() < 2 {
-        return None;
-    }
-    let row_count = lines
-        .iter()
-        .skip(1)
-        .filter(|line| {
-            split_simple_table_row(line, delimiter)
-                .iter()
-                .any(|cell| !cell.trim().is_empty())
-        })
-        .count();
-    let has_x = headers.iter().any(|header| {
-        matches!(
-            header.as_str(),
-            "x" | "xmm" | "xmil" | "posx" | "locationx" | "probex"
-        )
-    });
-    let has_y = headers.iter().any(|header| {
-        matches!(
-            header.as_str(),
-            "y" | "ymm" | "ymil" | "posy" | "locationy" | "probey"
-        )
-    });
-    let result_index = headers.iter().position(|header| {
-        matches!(
-            header.as_str(),
-            "result" | "status" | "outcome" | "measurement" | "inspectionresult"
-        )
-    });
-    let mut pass_result_count = 0;
-    let mut fail_result_count = 0;
-    let mut open_result_count = 0;
-    let mut short_result_count = 0;
-    if let Some(result_index) = result_index {
-        for row in lines.iter().skip(1) {
-            let cells = split_simple_table_row(row, delimiter);
-            let Some(result) = cells.get(result_index) else {
-                continue;
-            };
-            let result = result.trim_matches('"').to_ascii_lowercase();
-            if result.contains("pass") || result == "ok" {
-                pass_result_count += 1;
-            }
-            if result.contains("fail") || result.contains("error") {
-                fail_result_count += 1;
-            }
-            if result.contains("open") {
-                open_result_count += 1;
-            }
-            if result.contains("short") {
-                short_result_count += 1;
-            }
-        }
-    }
-    Some(TestInspectionTableSummary {
-        row_count,
-        column_count: headers.len(),
-        has_refdes_column: headers.iter().any(|header| {
-            matches!(
-                header.as_str(),
-                "refdes" | "reference" | "designator" | "component" | "part"
-            )
-        }),
-        has_net_column: headers
-            .iter()
-            .any(|header| matches!(header.as_str(), "net" | "signal" | "netname")),
-        has_probe_column: headers.iter().any(|header| {
-            matches!(
-                header.as_str(),
-                "probe" | "probeid" | "testpoint" | "testpointid" | "tp" | "fixturepin"
-            )
-        }),
-        has_xy_columns: has_x && has_y,
-        has_result_column: result_index.is_some(),
-        pass_result_count,
-        fail_result_count,
-        open_result_count,
-        short_result_count,
-    })
-}
-
-fn split_simple_table_row(line: &str, delimiter: char) -> Vec<String> {
-    let mut cells = Vec::new();
-    let mut current = String::new();
-    let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '"' {
-            if in_quotes && chars.peek() == Some(&'"') {
-                current.push('"');
-                chars.next();
-            } else {
-                in_quotes = !in_quotes;
-            }
-        } else if ch == delimiter && !in_quotes {
-            cells.push(current.trim().to_string());
-            current.clear();
-        } else {
-            current.push(ch);
-        }
-    }
-    cells.push(current.trim().to_string());
-    cells
 }
 
 /// Compare statistics keys and inspection headers by lowercase ASCII

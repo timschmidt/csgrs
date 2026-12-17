@@ -1,6 +1,7 @@
-//! Read one physical line per sidecar record. The header selects a delimiter.
+//! Share delimiter detection and cell decoding with inspection reports.
+//! BOM, placement and netlist checks read one physical line per record.
 //! Quoted fields may contain separators and doubled quotes. This lightweight
-//! reader does not validate quote balance or join multiline fields.
+//! reader leaves quote validation and multiline assembly to its caller.
 //! Coordinates stay as text until the numeric checks parse them.
 
 /// Decoded header cells and nonempty rows in source order.
@@ -50,7 +51,7 @@ impl Header {
 
 /// One separator convention applies to both header and data.
 #[derive(Copy, Clone)]
-enum TableDelimiter {
+pub(crate) enum TableDelimiter {
     /// Separate CSV fields, preserving empty cells.
     Comma,
     /// Keep leading and trailing empty fields in tabular exports.
@@ -119,7 +120,7 @@ pub(super) fn cell(row: &[String], column: usize) -> &str {
 
 /// Prefer tabs, then commas, then semicolons outside quoted header fields.
 /// Each quote toggles the state, so doubled quotes have no net effect.
-fn detect_table_delimiter(header: &str) -> TableDelimiter {
+pub(crate) fn detect_table_delimiter(header: &str) -> TableDelimiter {
     let mut delimiter = TableDelimiter::Whitespace;
     for field in header.split('"').step_by(2) {
         if field.contains('\t') {
@@ -136,7 +137,7 @@ fn detect_table_delimiter(header: &str) -> TableDelimiter {
 
 /// Decode one record, trimming cell padding after splitting. Only the
 /// whitespace fallback may discard separators at the ends of a line.
-fn split_row(line: &str, delimiter: TableDelimiter) -> Vec<String> {
+pub(crate) fn split_row(line: &str, delimiter: TableDelimiter) -> Vec<String> {
     let line = match delimiter {
         TableDelimiter::Whitespace => line.trim(),
         _ => line,
@@ -173,7 +174,7 @@ fn split_row(line: &str, delimiter: TableDelimiter) -> Vec<String> {
 
 impl TableDelimiter {
     /// Test a single character outside quotes before collapsing any whitespace run.
-    fn matches(self, ch: char) -> bool {
+    pub(crate) fn matches(self, ch: char) -> bool {
         match self {
             TableDelimiter::Comma => ch == ',',
             TableDelimiter::Tab => ch == '\t',

@@ -1659,6 +1659,21 @@ well-maintained exporter.
   Zone counts describe arrays. Filled-zone counts include either Boolean
   value on direct zone objects. None of these counts validates the board.
   ODB++ is preserved as provenance until a full importer is practical.
+- Inspection reports provide review evidence. Physical line hints can
+  include comments and substrings. The
+  [SVF reader](https://www.asset-intertech.com/wp-content/uploads/2020/09/svf-serial-vector-format-specification-jtag-boundary-scan-revision-e.pdf#page=6)
+  counts recognized, semicolon-terminated statements after stripping
+  `!` and `//` line comments. A trailing recognized command without its
+  terminator gets a warning. No state simulation or scan-length validation
+  is performed. BSDL, XML and JSON inspection inputs receive text hints only.
+  CSV and TSV use table evidence. For other boundary-scan text a leading
+  SVF comment selects the scan reader. A recognizable table header can
+  distinguish a State column from a STATE command.
+  Delimited reports prefer tabs, commas and then semicolons outside
+  quoted headers. Result labels are trimmed and compared as complete
+  ASCII case-insensitive values. Unknown nonempty labels stay visible
+  as a count. A malformed record or multiple candidate result columns
+  suppress the table summary. Files are read in full as UTF-8.
 - Gerber X2/X3 and Gerber job files through `gerber_parser` / `gerber-types`:
   mine attributes for layer role, net/component metadata, file function,
   polarity, aperture intent, board profile, drill map, and job-level manifest

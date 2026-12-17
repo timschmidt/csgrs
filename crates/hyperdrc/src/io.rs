@@ -497,7 +497,58 @@ pub(crate) fn is_odb_archive(name: &str) -> bool {
             .is_some_and(|(_, ext)| matches!(ext, "zip" | "tgz" | "tar" | "gz"))
 }
 
-/// Exclude KiCad JSON reports, ODB++ archives and mechanical,
+/// Select a single inspection reader and its report label at discovery
+/// and dispatch. The label describes a filename hint, never a verified format.
+#[derive(Clone, Copy)]
+pub(crate) enum InspectionKind {
+    /// Scan vectors or a device description. Only vectors carry SVF statements.
+    BoundaryScan,
+    /// Flying probe measurement or result export.
+    FlyingProbe,
+    /// Automated optical inspection report.
+    Optical,
+    /// Bed-of-nails or in-circuit test report.
+    Contact,
+    /// Generic fixture or test-point material.
+    Fixture,
+}
+
+/// Classify a lowercase basename and suffix together. SVF and BSDL are
+/// distinctive on their own. Exchange XML keeps its IPC-2581 route.
+/// Short abbreviations may carry an equipment number. Ignore them
+/// inside unrelated words such as carbon or prediction.
+pub(crate) fn inspection_kind(name: &str, extension: &str) -> Option<InspectionKind> {
+    if matches!(extension, "svf" | "bsdl") {
+        return Some(InspectionKind::BoundaryScan);
+    }
+    if !matches!(
+        extension,
+        "csv" | "tsv" | "txt" | "log" | "xml" | "json" | "brd"
+    ) || (extension == "xml" && has_any(name, &["ipc2581", "ipc-2581", "dpmx", "cvg"]))
+    {
+        return None;
+    }
+    let mut codes = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|word| word.trim_end_matches(|c: char| c.is_ascii_digit()));
+    if has_any(name, &["boundary-scan", "boundary_scan", "jtag"]) {
+        Some(InspectionKind::BoundaryScan)
+    } else if has_any(name, &["flying-probe", "flying_probe"]) {
+        Some(InspectionKind::FlyingProbe)
+    } else if codes.clone().any(|word| word == "aoi") {
+        Some(InspectionKind::Optical)
+    } else if has_any(name, &["bed-of-nails", "bed_of_nails"])
+        || codes.any(|word| matches!(word, "bon" | "ict"))
+    {
+        Some(InspectionKind::Contact)
+    } else if has_any(name, &["fixture", "testpoint", "test-point", "test_point"]) {
+        Some(InspectionKind::Fixture)
+    } else {
+        None
+    }
+}
+
+/// Exclude KiCad JSON reports, inspection reports, ODB++ archives and mechanical,
 /// drawing and raster suffixes on files named
 /// for a layer. Check other names for a known Gerber extension, a `gerber_`
 /// prefix or a `copper`, `silkscreen`, `soldermask`, `solderpaste` or
@@ -517,7 +568,8 @@ pub fn is_gerber_path(path: &Path) -> bool {
         || is_kicad_statistics_name(&lower)
         || is_odb_archive(&lower)
         || extension.as_deref().is_some_and(|ext| {
-            is_mechanical_3d_handoff_extension(ext)
+            inspection_kind(&lower, ext).is_some()
+                || is_mechanical_3d_handoff_extension(ext)
                 || is_drawing_extension(ext)
                 || is_review_image_extension(ext)
         })
@@ -554,8 +606,9 @@ pub fn is_gerber_path(path: &Path) -> bool {
 
 /// Exclude Gerber candidates, then take the first matching extension
 /// or filename rule. Named KiCad JSON reports, ODB++ archives and
-/// mechanical, drawing and image suffixes precede
-/// IPC-D-356 hints. A non-UTF-8 filename contributes no keywords, though its extension
+/// scan, mechanical, drawing and image suffixes precede IPC-D-356
+/// hints. Other inspection names follow drill and IPC-D-356 matches.
+/// A non-UTF-8 filename contributes no keywords, though its extension
 /// may still match independently. Return `None` for unrecognized names.
 fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
     if is_gerber_path(path) {
@@ -576,6 +629,7 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
     if name == KICAD_DRC_REPORT
         || is_kicad_statistics_name(&name)
         || is_odb_archive(&name)
+        || matches!(extension.as_str(), "svf" | "bsdl")
         || is_mechanical_3d_handoff_extension(&extension)
     {
         return Some(IoRole::ManufacturingHandoff);
@@ -624,27 +678,7 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
     {
         return Some(IoRole::ManufacturingHandoff);
     }
-    if matches!(
-        extension.as_str(),
-        "csv" | "tsv" | "txt" | "log" | "xml" | "json" | "brd" | "bsdl" | "svf"
-    ) && has_any(
-        &name,
-        &[
-            "boundary-scan",
-            "boundary_scan",
-            "jtag",
-            "flying-probe",
-            "flying_probe",
-            "aoi",
-            "bed-of-nails",
-            "bed_of_nails",
-            "bon",
-            "fixture",
-            "ict",
-            "testpoint",
-            "test-point",
-        ],
-    ) {
+    if inspection_kind(&name, &extension).is_some() {
         return Some(IoRole::ManufacturingHandoff);
     }
     if extension == "json" && has_any(&name, &["statistics", "stats", "kicad-stats"]) {
