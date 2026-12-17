@@ -136,6 +136,14 @@ The source tree follows a few explicit boundaries:
   tab must supply rows in each workbook for that role. Selected sheets
   merge by normalized name and column occurrence. See the
   [numeric input boundaries](checks/README.md#tables-and-reference-matching).
+- [GenCAD](app/gencad.rs) counts compact rows and named declarations.
+  Placement, pin and route details can supply numeric evidence without
+  becoming extra components, signals or routes. A malformed record
+  withholds the totals.
+- [IPC-2581](app/ipc2581.rs) inventories selected elements and attributes
+  in the root namespace. Its [XML reader](app/xml.rs) also checks SVG
+  documents. A failed scan publishes no partial inventory. The readers
+  load UTF-8 files in memory and do not validate exchange schemas.
 - [SVG](app/drawing/svg.rs) counts elements in the SVG namespace, also
   accepting unqualified names in namespace-free drawings. Only the root
   supplies the viewport. Counts include definitions. No styles, links or

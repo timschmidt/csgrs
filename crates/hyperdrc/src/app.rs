@@ -6,10 +6,14 @@
 mod coordinates;
 mod coverage;
 mod drawing;
+#[cfg(test)]
+mod exchange_tests;
+mod gencad;
 mod inspection;
 #[cfg(test)]
 mod inspection_tests;
 mod ipc;
+mod ipc2581;
 mod json_table;
 mod kicad_reports;
 #[cfg(test)]
@@ -21,6 +25,7 @@ mod odb_tests;
 mod raster;
 #[cfg(test)]
 mod raster_tests;
+mod xml;
 
 use drawing::drawing_sidecar_parser_diagnostics;
 use json_table::load_json_table_text;
@@ -4596,6 +4601,19 @@ fn handoff_warning(source: &str, code: &str, line: Option<usize>, message: Strin
     }
 }
 
+/// Require a unique warning from the requested handoff reader.
+#[cfg(test)]
+fn package_warning<'a>(rows: &'a [Diagnostic], code: &str) -> &'a Diagnostic {
+    let code = format!("manufacturing-handoff::{code}");
+    let mut matches = rows.iter().filter(|row| row.code == code);
+    let row = matches
+        .next()
+        .unwrap_or_else(|| panic!("{code} missing in {rows:?}"));
+    assert!(matches.next().is_none(), "{rows:?}");
+    assert_eq!(row.severity, Severity::Warning);
+    row
+}
+
 /// Exercise ordinary package discovery independently of a live converter.
 #[cfg(test)]
 fn package_diagnostics(name: &str, text: &str) -> Vec<Diagnostic> {
@@ -4621,8 +4639,8 @@ fn package_diagnostics(name: &str, text: &str) -> Vec<Diagnostic> {
 
 /// Choose one warning reader for each discovered sidecar. Unpacked
 /// jobs, ODB++ archives and named KiCad reports precede other hints. Mechanical and
-/// review image extensions take priority over name fragments. Inspection
-/// XML uses the same filename hints as discovery before the XML fallback.
+/// review image extensions take priority over name fragments. GenCAD,
+/// IPC-2581 and inspection XML use the same hints as discovery.
 /// A file with no matching reader retains an explicit unknown warning.
 fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
@@ -4652,21 +4670,14 @@ fn manufacturing_handoff_diagnostics(files: &[io::DiscoveredFile]) -> Vec<Diagno
             ));
         } else if io::is_review_image_extension(&extension) {
             diagnostics.extend(raster::diagnostics(&file.path, &source, &extension, None));
+        } else if io::is_gencad(&name, &extension) {
+            diagnostics.extend(gencad::diagnostics(&file.path, &source));
+        } else if io::is_ipc2581(&name, &extension) {
+            diagnostics.extend(ipc2581::diagnostics(&file.path, &source));
         } else if let Some(kind) = io::inspection_kind(&name, &extension) {
             diagnostics.extend(inspection::diagnostics(
                 &file.path, &source, kind, &extension,
             ));
-        } else if matches!(extension.as_str(), "xml" | "ipc2581" | "cvg")
-            || name.contains("ipc2581")
-            || name.contains("ipc-2581")
-            || name.contains("dpmx")
-        {
-            diagnostics.extend(ipc2581_handoff_diagnostics(&file.path, &source));
-        } else if matches!(extension.as_str(), "gencad" | "gcd" | "cad")
-            || name.contains("gencad")
-            || name.contains("gen-cad")
-        {
-            diagnostics.extend(gencad_handoff_diagnostics(&file.path, &source));
         } else if extension == "json"
             && (name.contains("statistics")
                 || name.contains("stats")
@@ -4696,475 +4707,6 @@ fn normalized_field_name(header: &str) -> String {
         .filter(|ch| ch.is_ascii_alphanumeric())
         .collect::<String>()
         .to_ascii_lowercase()
-}
-
-fn gencad_handoff_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            return vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::gencad-unreadable".to_string(),
-                message: format!("GenCAD handoff file could not be read: {error}"),
-            }];
-        }
-    };
-    let summary = gencad_text_summary(&text);
-    let mut diagnostics = vec![Diagnostic {
-        source: source.to_string(),
-        line: None,
-        severity: Severity::Warning,
-        code: "manufacturing-handoff::gencad-present".to_string(),
-        message: "GenCAD manufacturing/test handoff is present; HyperDRC records parser evidence but does not import full component, route, or fixture semantics yet".to_string(),
-    }];
-    if summary.section_count == 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::gencad-no-sections".to_string(),
-            message: "GenCAD handoff file contains no recognizable $SECTION headers".to_string(),
-        });
-    } else {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::gencad-summary".to_string(),
-            message: format!(
-                "GenCAD parser evidence: sections={}, board={}, components={}, parts={}, signals={}, routes={}, test={}, component-records={}, part-records={}, signal-records={}, route-records={}, testpoint-records={}, unique-components={}, unique-parts={}, unique-signals={}, unique-testpoints={}, coordinate-like-records={}; review against Gerber/drill/BOM sidecars until full GenCAD import is implemented",
-                summary.section_count,
-                summary.board_sections,
-                summary.component_sections,
-                summary.part_sections,
-                summary.signal_sections,
-                summary.route_sections,
-                summary.test_sections,
-                summary.component_records,
-                summary.part_records,
-                summary.signal_records,
-                summary.route_records,
-                summary.testpoint_records,
-                summary.unique_component_count,
-                summary.unique_part_count,
-                summary.unique_signal_count,
-                summary.unique_testpoint_count,
-                summary.coordinate_like_record_count
-            ),
-        });
-    }
-    diagnostics
-}
-
-#[derive(Default)]
-struct GencadTextSummary {
-    section_count: usize,
-    board_sections: usize,
-    component_sections: usize,
-    part_sections: usize,
-    signal_sections: usize,
-    route_sections: usize,
-    test_sections: usize,
-    component_records: usize,
-    part_records: usize,
-    signal_records: usize,
-    route_records: usize,
-    testpoint_records: usize,
-    unique_component_count: usize,
-    unique_part_count: usize,
-    unique_signal_count: usize,
-    unique_testpoint_count: usize,
-    coordinate_like_record_count: usize,
-}
-
-fn gencad_text_summary(text: &str) -> GencadTextSummary {
-    use std::collections::BTreeSet;
-
-    let mut summary = GencadTextSummary::default();
-    let mut current_section = String::new();
-    let mut component_ids = BTreeSet::new();
-    let mut part_ids = BTreeSet::new();
-    let mut signal_ids = BTreeSet::new();
-    let mut testpoint_ids = BTreeSet::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with('#') {
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix('$') {
-            let section = rest
-                .split(|character: char| character.is_whitespace() || character == ';')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            if section.is_empty() {
-                continue;
-            }
-            if section == "end" || section.starts_with("end") {
-                current_section.clear();
-                continue;
-            }
-            current_section = section.clone();
-            summary.section_count += 1;
-            if section.contains("board") {
-                summary.board_sections += 1;
-            }
-            if section.contains("component") || section.contains("comp") {
-                summary.component_sections += 1;
-            }
-            if section.contains("part") || section.contains("package") {
-                summary.part_sections += 1;
-            }
-            if section.contains("signal") || section.contains("net") {
-                summary.signal_sections += 1;
-            }
-            if section.contains("route") || section.contains("track") {
-                summary.route_sections += 1;
-            }
-            if section.contains("test") || section.contains("probe") || section.contains("fixture")
-            {
-                summary.test_sections += 1;
-            }
-            continue;
-        }
-        if !gencad_data_record_like(trimmed) {
-            continue;
-        }
-        let record_id = trimmed
-            .split(|character: char| {
-                character.is_whitespace() || character == ',' || character == ';'
-            })
-            .next()
-            .unwrap_or_default()
-            .trim_matches('"')
-            .to_string();
-        if gencad_coordinate_like_record(trimmed) {
-            summary.coordinate_like_record_count += 1;
-        }
-        if current_section.contains("component") || current_section.contains("comp") {
-            summary.component_records += 1;
-            if !record_id.is_empty() {
-                component_ids.insert(record_id);
-            }
-        } else if current_section.contains("part") || current_section.contains("package") {
-            summary.part_records += 1;
-            if !record_id.is_empty() {
-                part_ids.insert(record_id);
-            }
-        } else if current_section.contains("signal") || current_section.contains("net") {
-            summary.signal_records += 1;
-            if !record_id.is_empty() {
-                signal_ids.insert(record_id);
-            }
-        } else if current_section.contains("route") || current_section.contains("track") {
-            summary.route_records += 1;
-        } else if current_section.contains("test")
-            || current_section.contains("probe")
-            || current_section.contains("fixture")
-        {
-            summary.testpoint_records += 1;
-            if !record_id.is_empty() {
-                testpoint_ids.insert(record_id);
-            }
-        }
-    }
-    summary.unique_component_count = component_ids.len();
-    summary.unique_part_count = part_ids.len();
-    summary.unique_signal_count = signal_ids.len();
-    summary.unique_testpoint_count = testpoint_ids.len();
-    summary
-}
-
-fn gencad_data_record_like(line: &str) -> bool {
-    let keyword = line
-        .split(|character: char| character.is_whitespace() || character == ',' || character == ';')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    !keyword.is_empty()
-        && !matches!(
-            keyword.as_str(),
-            "comment" | "user" | "units" | "unit" | "version" | "generated"
-        )
-}
-
-fn gencad_coordinate_like_record(line: &str) -> bool {
-    line.split(|character: char| character.is_whitespace() || character == ',' || character == ';')
-        .filter(|token| token.parse::<f64>().is_ok())
-        .take(2)
-        .count()
-        >= 2
-}
-
-fn ipc2581_handoff_diagnostics(path: &std::path::Path, source: &str) -> Vec<Diagnostic> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) => {
-            return vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::ipc2581-unreadable".to_string(),
-                message: format!("IPC-2581 handoff file could not be read: {error}"),
-            }];
-        }
-    };
-    match ipc2581_xml_summary(&text) {
-        Ok(summary) => {
-            let mut diagnostics = vec![Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: "manufacturing-handoff::ipc2581-present".to_string(),
-                message: format!(
-                    "IPC-2581/DPMX manufacturing handoff is present with root {}; HyperDRC records parser evidence but does not import full manufacturing geometry yet",
-                    summary.root_name.unwrap_or_else(|| "unknown".to_string())
-                ),
-            }];
-            if summary.stackup_like_count > 0
-                || summary.layer_like_count > 0
-                || summary.net_like_count > 0
-                || summary.component_like_count > 0
-                || summary.package_like_count > 0
-            {
-                diagnostics.push(Diagnostic {
-                    source: source.to_string(),
-                    line: None,
-                    severity: Severity::Warning,
-                    code: "manufacturing-handoff::ipc2581-summary".to_string(),
-                    message: format!(
-                        "IPC-2581/DPMX parser evidence: layers={}, stackup-like={}, nets={}, components={}, packages={}; review against Gerber/drill/BOM sidecars until full IPC-2581 import is implemented",
-                        summary.layer_like_count,
-                        summary.stackup_like_count,
-                        summary.net_like_count,
-                        summary.component_like_count,
-                        summary.package_like_count
-                    ),
-                });
-            }
-            if summary.named_layer_count > 0
-                || summary.named_net_count > 0
-                || summary.refdes_count > 0
-                || summary.package_name_count > 0
-                || summary.drill_like_count > 0
-                || summary.coordinate_like_count > 0
-                || summary.unit_like_count > 0
-                || summary.material_like_count > 0
-                || summary.thickness_like_count > 0
-                || summary.material_name_count > 0
-                || summary.thickness_value_count > 0
-            {
-                diagnostics.push(Diagnostic {
-                    source: source.to_string(),
-                    line: None,
-                    severity: Severity::Warning,
-                    code: "manufacturing-handoff::ipc2581-design-evidence".to_string(),
-                    message: format!(
-                        "IPC-2581/DPMX design evidence: named-layers={}, named-nets={}, refdes={}, package-names={}, drill-like={}, coordinate-like={}, unit-like={}, material-like={}, material-names={}, thickness-like={}, thickness-values={}; evidence is informational until full IPC-2581 object import is implemented",
-                        summary.named_layer_count,
-                        summary.named_net_count,
-                        summary.refdes_count,
-                        summary.package_name_count,
-                        summary.drill_like_count,
-                        summary.coordinate_like_count,
-                        summary.unit_like_count,
-                        summary.material_like_count,
-                        summary.material_name_count,
-                        summary.thickness_like_count,
-                        summary.thickness_value_count
-                    ),
-                });
-            }
-            diagnostics
-        }
-        Err(error) => vec![Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: "manufacturing-handoff::ipc2581-xml-invalid".to_string(),
-            message: format!("IPC-2581 handoff XML could not be parsed: {error}"),
-        }],
-    }
-}
-
-#[derive(Default)]
-struct Ipc2581XmlSummary {
-    root_name: Option<String>,
-    layer_like_count: usize,
-    stackup_like_count: usize,
-    net_like_count: usize,
-    component_like_count: usize,
-    package_like_count: usize,
-    named_layer_count: usize,
-    named_net_count: usize,
-    refdes_count: usize,
-    package_name_count: usize,
-    drill_like_count: usize,
-    coordinate_like_count: usize,
-    unit_like_count: usize,
-    material_like_count: usize,
-    thickness_like_count: usize,
-    material_name_count: usize,
-    thickness_value_count: usize,
-}
-
-fn ipc2581_xml_summary(text: &str) -> Result<Ipc2581XmlSummary, quick_xml::Error> {
-    use quick_xml::XmlVersion;
-    use quick_xml::events::Event;
-    use quick_xml::reader::Reader as XmlReader;
-    use std::collections::BTreeSet;
-
-    let mut summary = Ipc2581XmlSummary::default();
-    // Attribute values are normalized as the document's declared XML version
-    // requires; a document without a declaration is XML 1.0.
-    let mut xml_version = XmlVersion::default();
-    let mut layer_names = BTreeSet::new();
-    let mut net_names = BTreeSet::new();
-    let mut refdes_values = BTreeSet::new();
-    let mut package_names = BTreeSet::new();
-    let mut material_names = BTreeSet::new();
-    let mut thickness_values = BTreeSet::new();
-    let mut reader = XmlReader::from_str(text);
-    reader.config_mut().trim_text(true);
-    loop {
-        match reader.read_event()? {
-            Event::Start(element) | Event::Empty(element) => {
-                let name = element.local_name().as_ref().to_owned();
-                if summary.root_name.is_none() {
-                    summary.root_name = Some(name.clone());
-                }
-                let lower = name.to_ascii_lowercase();
-                if lower.contains("layer") {
-                    summary.layer_like_count += 1;
-                }
-                if lower.contains("stackup") || lower.contains("stack") {
-                    summary.stackup_like_count += 1;
-                }
-                if lower.contains("material")
-                    || lower.contains("dielectric")
-                    || lower.contains("laminate")
-                    || lower.contains("prepreg")
-                    || lower.contains("core")
-                {
-                    summary.material_like_count += 1;
-                }
-                if lower.contains("net") {
-                    summary.net_like_count += 1;
-                }
-                if lower.contains("component") || lower.contains("part") {
-                    summary.component_like_count += 1;
-                }
-                if lower.contains("package") || lower.contains("bom") {
-                    summary.package_like_count += 1;
-                }
-                for attribute in element.attributes().with_checks(false).flatten() {
-                    let key = attribute.key.local_name().as_ref().to_ascii_lowercase();
-                    let Ok(value) = attribute.normalized_value(xml_version) else {
-                        continue;
-                    };
-                    let value = value.trim();
-                    if value.is_empty() {
-                        continue;
-                    }
-                    if (lower.contains("layer") || key.contains("layer"))
-                        && matches!(
-                            key.as_str(),
-                            "name" | "layer" | "layerref" | "layerrefdes" | "id"
-                        )
-                    {
-                        layer_names.insert(value.to_string());
-                    }
-                    if (lower.contains("net") || key.contains("net"))
-                        && matches!(key.as_str(), "name" | "net" | "netname" | "id")
-                    {
-                        net_names.insert(value.to_string());
-                    }
-                    if matches!(
-                        key.as_str(),
-                        "refdes" | "ref" | "componentref" | "component" | "designator"
-                    ) {
-                        refdes_values.insert(value.to_string());
-                    }
-                    if (lower.contains("package") || lower.contains("part") || key.contains("part"))
-                        && matches!(
-                            key.as_str(),
-                            "name" | "package" | "packagename" | "part" | "partname" | "id"
-                        )
-                    {
-                        package_names.insert(value.to_string());
-                    }
-                    if key.contains("diam")
-                        || key.contains("hole")
-                        || key.contains("drill")
-                        || lower.contains("drill")
-                        || lower.contains("hole")
-                    {
-                        summary.drill_like_count += 1;
-                    }
-                    if matches!(key.as_str(), "x" | "y" | "x1" | "y1" | "x2" | "y2")
-                        || key.contains("coord")
-                        || key.contains("location")
-                        || key.contains("position")
-                    {
-                        summary.coordinate_like_count += 1;
-                    }
-                    if key.contains("unit")
-                        || matches!(
-                            value.to_ascii_lowercase().as_str(),
-                            "mm" | "millimeter" | "millimeters" | "inch" | "in" | "mil"
-                        )
-                    {
-                        summary.unit_like_count += 1;
-                    }
-                    if key.contains("material")
-                        || key.contains("dielectric")
-                        || key.contains("laminate")
-                        || key.contains("prepreg")
-                        || key.contains("core")
-                    {
-                        summary.material_like_count += 1;
-                    }
-                    if (lower.contains("material")
-                        || lower.contains("dielectric")
-                        || lower.contains("laminate")
-                        || lower.contains("prepreg")
-                        || lower.contains("core")
-                        || key.contains("material"))
-                        && matches!(
-                            key.as_str(),
-                            "name" | "material" | "materialname" | "materialref" | "id"
-                        )
-                    {
-                        material_names.insert(value.to_string());
-                    }
-                    if key.contains("thick")
-                        || key.contains("height")
-                        || key.contains("copperweight")
-                        || key.contains("weight")
-                    {
-                        summary.thickness_like_count += 1;
-                        thickness_values.insert(value.to_string());
-                    }
-                }
-            }
-            Event::Decl(declaration) => {
-                if let Ok(version) = declaration.xml_version() {
-                    xml_version = version;
-                }
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-    }
-    summary.named_layer_count = layer_names.len();
-    summary.named_net_count = net_names.len();
-    summary.refdes_count = refdes_values.len();
-    summary.package_name_count = package_names.len();
-    summary.material_name_count = material_names.len();
-    summary.thickness_value_count = thickness_values.len();
-    Ok(summary)
 }
 
 /// Apply the same role-specific sheet selection as the production checks, visiting
@@ -8620,7 +8162,7 @@ pub(crate) mod tests {
     }
 
     /// Exercise the drawing role, file reader and diagnostic attribution together.
-    fn drawing_reports(extension: &str, body: &str) -> Vec<crate::report::Diagnostic> {
+    pub(super) fn drawing_reports(extension: &str, body: &str) -> Vec<crate::report::Diagnostic> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(format!("panel.{extension}"));
         std::fs::write(&path, body).unwrap();

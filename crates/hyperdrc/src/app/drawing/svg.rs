@@ -1,7 +1,7 @@
 //! SVG markup evidence for review drawings, without rendering or layout.
 
+use crate::app::xml;
 use crate::report::{Diagnostic, Severity};
-use anyhow::Context;
 
 /// Retain the drawing role on read errors, invalid documents and markup
 /// summaries. Warn separately when no basic geometry tags were found.
@@ -11,7 +11,7 @@ pub(super) fn diagnostics(
     source: &str,
 ) -> Vec<Diagnostic> {
     match std::fs::read_to_string(path) {
-        Ok(text) => match summarize(&text) {
+        Ok(text) => match xml::scan::<Summary>(&text) {
             Ok(summary) => {
                 let geometry_count = summary.geometry_count();
                 let mut diagnostics = vec![Diagnostic {
@@ -55,9 +55,9 @@ pub(super) fn diagnostics(
                 }
                 diagnostics
             }
-            Err(error) => vec![Diagnostic {
+            Err((line, error)) => vec![Diagnostic {
                 source: source.to_string(),
-                line: None,
+                line: Some(line),
                 severity: Severity::Warning,
                 code: "drawing::svg-invalid".to_string(),
                 message: format!("{role_label} SVG could not be parsed: {error}"),
@@ -76,6 +76,8 @@ pub(super) fn diagnostics(
 /// Occurrences in the SVG namespace or in an unqualified SVG document.
 #[derive(Default)]
 struct Summary {
+    /// Allow unprefixed elements when the outermost SVG omits a namespace.
+    unqualified: bool,
     /// Path elements, including those in definitions.
     path_count: usize,
     /// Rectangle elements, including any background.
@@ -130,121 +132,53 @@ impl Summary {
     }
 }
 
-/// Scan one SVG document and keep the viewport of its outermost element.
-/// Accept unqualified names in a namespace-free drawing. Ignore foreign
-/// elements when counting SVG tags. Check aliases for duplicate expanded
-/// attribute names on the same tag. No external resource is loaded.
-/// The XML event checks are not a complete SVG or DTD validator.
-fn summarize(text: &str) -> anyhow::Result<Summary> {
-    use anyhow::{bail, ensure};
-    use quick_xml::XmlVersion;
-    use quick_xml::events::Event;
-    use quick_xml::name::Namespace;
-    use quick_xml::reader::NsReader;
+impl xml::Inventory for Summary {
+    /// Count SVG names in the standard namespace, plus unqualified names
+    /// under an unqualified SVG root. Reject another root vocabulary.
+    fn element(&mut self, root: bool, namespace: Option<&str>, name: &str) -> anyhow::Result<bool> {
+        if root {
+            self.unqualified = namespace.is_none();
+        }
+        let svg = namespace == Some("http://www.w3.org/2000/svg")
+            || (self.unqualified && namespace.is_none());
+        anyhow::ensure!(!root || (svg && name == "svg"), "expected an SVG root");
+        if svg {
+            match name {
+                "path" => self.path_count += 1,
+                "rect" => self.rect_count += 1,
+                "circle" => self.circle_count += 1,
+                "ellipse" => self.ellipse_count += 1,
+                "line" => self.line_count += 1,
+                "polyline" => self.polyline_count += 1,
+                "polygon" => self.polygon_count += 1,
+                "text" => self.text_count += 1,
+                "image" => self.image_count += 1,
+                "use" => self.use_count += 1,
+                "g" => self.group_count += 1,
+                _ => {}
+            }
+        }
+        Ok(svg)
+    }
 
-    let mut summary = Summary::default();
-    let mut reader = NsReader::from_str(text);
-    reader.config_mut().check_comments = true;
-    let mut version = XmlVersion::default();
-    let mut root_seen = false;
-    let mut unqualified = false;
-    let mut depth = 0usize;
-    loop {
-        let event = reader.read_event()?;
-        let opens = matches!(event, Event::Start(_));
-        match event {
-            Event::Start(element) | Event::Empty(element) => {
-                let root = depth == 0;
-                let (namespace, name) = reader.resolver().resolve_element(element.name());
-                let namespace = Option::<Namespace>::try_from(namespace)?;
-                if root {
-                    ensure!(!root_seen, "multiple document elements");
-                    root_seen = true;
-                    unqualified = namespace.is_none();
-                }
-                let svg = namespace == Some(Namespace("http://www.w3.org/2000/svg"))
-                    || (unqualified && namespace.is_none());
-                ensure!(
-                    !root || (svg && name.as_ref() == "svg"),
-                    "expected an SVG root"
-                );
-                depth += usize::from(opens);
-                let mut qualified = std::collections::BTreeSet::new();
-                for attribute in element.attributes() {
-                    let attribute = attribute?;
-                    let value = attribute.normalized_value(version)?;
-                    if attribute.key.as_namespace_binding().is_some() {
-                        continue;
-                    }
-                    let (ns, key) = reader.resolver().resolve_attribute(attribute.key);
-                    let ns = Option::<Namespace>::try_from(ns)?;
-                    if let Some(ns) = ns {
-                        ensure!(
-                            qualified.insert((ns, key)),
-                            "duplicate namespaced attribute {}",
-                            attribute.key.as_ref()
-                        );
-                        if svg
-                            && ns == Namespace("http://www.w3.org/1999/xlink")
-                            && key.as_ref() == "href"
-                        {
-                            summary.href_count += 1;
-                        }
-                        continue;
-                    }
-                    if !svg {
-                        continue;
-                    }
-                    match key.as_ref() {
-                        "width" if root => summary.width = Some(value.into_owned()),
-                        "height" if root => summary.height = Some(value.into_owned()),
-                        "viewBox" if root => summary.view_box = Some(value.into_owned()),
-                        "id" => summary.id_count += 1,
-                        "class" => summary.class_count += 1,
-                        "style" => summary.style_attr_count += 1,
-                        "transform" => summary.transform_count += 1,
-                        "href" => summary.href_count += 1,
-                        _ => {}
-                    }
-                }
-                if svg {
-                    match name.as_ref() {
-                        "path" => summary.path_count += 1,
-                        "rect" => summary.rect_count += 1,
-                        "circle" => summary.circle_count += 1,
-                        "ellipse" => summary.ellipse_count += 1,
-                        "line" => summary.line_count += 1,
-                        "polyline" => summary.polyline_count += 1,
-                        "polygon" => summary.polygon_count += 1,
-                        "text" => summary.text_count += 1,
-                        "image" => summary.image_count += 1,
-                        "use" => summary.use_count += 1,
-                        "g" => summary.group_count += 1,
-                        _ => {}
-                    }
-                }
-            }
-            Event::End(_) => depth = depth.checked_sub(1).context("unexpected closing tag")?,
-            Event::Text(text) if depth == 0 => {
-                ensure!(text.trim().is_empty(), "text outside SVG root")
-            }
-            Event::CData(_) if depth == 0 => bail!("CDATA outside SVG root"),
-            Event::GeneralRef(reference) => {
-                ensure!(depth != 0, "reference outside SVG root");
-                ensure!(
-                    reference.resolve_char_ref()?.is_some()
-                        || quick_xml::escape::resolve_xml_entity(&reference).is_some(),
-                    "unsupported XML entity"
-                );
-            }
-            Event::Decl(declaration) => {
-                ensure!(!root_seen, "misplaced XML declaration");
-                version = declaration.xml_version()?;
-            }
-            Event::Eof => {
-                ensure!(root_seen && depth == 0, "missing or unclosed SVG root");
-                return Ok(summary);
-            }
+    /// Only the outermost SVG contributes viewport dimensions. Count
+    /// unqualified and XLink references without following them.
+    fn attribute(
+        &mut self,
+        root: bool,
+        namespace: Option<&str>,
+        key: &str,
+        value: std::borrow::Cow<'_, str>,
+    ) {
+        match (namespace, key) {
+            (None, "width") if root => self.width = Some(value.into_owned()),
+            (None, "height") if root => self.height = Some(value.into_owned()),
+            (None, "viewBox") if root => self.view_box = Some(value.into_owned()),
+            (None, "id") => self.id_count += 1,
+            (None, "class") => self.class_count += 1,
+            (None, "style") => self.style_attr_count += 1,
+            (None, "transform") => self.transform_count += 1,
+            (None | Some("http://www.w3.org/1999/xlink"), "href") => self.href_count += 1,
             _ => {}
         }
     }

@@ -1688,7 +1688,14 @@ well-maintained exporter.
   manufacturing handoff sidecars, and lightweight section diagnostics summarize
   board, component, part, signal, route, and test/fixture sections plus basic
   component, part, signal, route, and testpoint record counts, unique
-  component/part/signal/testpoint IDs, and coordinate-bearing records. Remaining
+  component/part/signal/testpoint IDs, and lines with at least two unquoted
+  decimal tokens. Exponents are recognized lexically. Those lines can
+  include other numeric attributes and do not establish positions.
+  Compact rows begin with the identifier. After the first explicit
+  declaration in a section, only declaration commands add records.
+  Child lines such as `PLACE` and `NODE` describe their parent.
+  A new section, `$END` or EOF can close a section. Named closers must
+  match. Malformed quoted records withhold totals. Remaining
   work: replace this evidence pass with a full `gencad`-crate-backed importer
   for geometry, package, net, route, and fixture semantics.
 - DXF/DWG mechanical data via `dxf` or `acadrust`: DXF/DXB/DWG/ACIS/SAT
@@ -1746,12 +1753,17 @@ well-maintained exporter.
 
 - IPC-2581 / IPC-DPMX through XML parsing: IPC-2581 is an open, bidirectional
   PCB design/manufacturing exchange format and includes fabrication and assembly
-  information. There does not appear to be a mature Rust-native parser today,
-  but it is XML, so an incremental parser using `quick-xml`, `roxmltree`, or
-  `xml-rs` is realistic. Initial `quick-xml` evidence diagnostics summarize
+  information. The shared `quick-xml` reader checks one complete UTF-8
+  document and rejects malformed attributes, duplicate expanded names and
+  unresolved references. It loads no external resources. The IPC reader
+  accepts `IPC-2581`, `IPC2581` and `DPMX` roots with no namespace or the
+  KiCad export namespace `http://webstds.ipc.org/2581`. It selects tags in
+  the same namespace and unqualified attributes. Evidence diagnostics summarize
   root/section presence plus common named layer, net, refdes, package, drill,
   coordinate, unit, material, and thickness attributes, including unique
-  material names and thickness values where present. Existing web tooling such
+  material names and thickness values where present. Element totals include
+  repeated references. Names are distinct trimmed spellings. Unit conversion,
+  schema validation and object reconstruction remain open. Existing web tooling such
   as BoardUI can serve as a reference for object modeling.
 - ODB++ through external services or adapters: ODB++ is data-rich and widely
   used for CAM/assembly, but the format is proprietary. Options include parsing

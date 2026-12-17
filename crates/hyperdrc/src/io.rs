@@ -497,6 +497,20 @@ pub(crate) fn is_odb_archive(name: &str) -> bool {
             .is_some_and(|(_, ext)| matches!(ext, "zip" | "tgz" | "tar" | "gz"))
 }
 
+/// Recognize lowercase GenCAD names. The generic CAD suffix still
+/// needs a GenCAD, test or fixture hint to select the text reader.
+pub(crate) fn is_gencad(name: &str, extension: &str) -> bool {
+    matches!(extension, "gencad" | "gcd")
+        || (extension == "cad" && has_any(name, &["gencad", "gen-cad", "test", "fixture"]))
+}
+
+/// Recognize IPC-2581 exchange paths before interpreting artwork and
+/// tester keywords. Generic XML requires a filename hint.
+pub(crate) fn is_ipc2581(name: &str, extension: &str) -> bool {
+    matches!(extension, "ipc2581" | "cvg")
+        || (extension == "xml" && has_any(name, &["ipc2581", "ipc-2581", "dpmx", "cvg"]))
+}
+
 /// Select a single inspection reader and its report label at discovery
 /// and dispatch. The label describes a filename hint, never a verified format.
 #[derive(Clone, Copy)]
@@ -524,7 +538,7 @@ pub(crate) fn inspection_kind(name: &str, extension: &str) -> Option<InspectionK
     if !matches!(
         extension,
         "csv" | "tsv" | "txt" | "log" | "xml" | "json" | "brd"
-    ) || (extension == "xml" && has_any(name, &["ipc2581", "ipc-2581", "dpmx", "cvg"]))
+    ) || is_ipc2581(name, extension)
     {
         return None;
     }
@@ -548,8 +562,8 @@ pub(crate) fn inspection_kind(name: &str, extension: &str) -> Option<InspectionK
     }
 }
 
-/// Exclude KiCad JSON reports, inspection reports, ODB++ archives and mechanical,
-/// drawing and raster suffixes on files named
+/// Exclude KiCad JSON, inspection, GenCAD, IPC-2581 and ODB++ paths
+/// and mechanical, drawing and raster suffixes on files named
 /// for a layer. Check other names for a known Gerber extension, a `gerber_`
 /// prefix or a `copper`, `silkscreen`, `soldermask`, `solderpaste` or
 /// `outline` substring. Matching ignores ASCII case. Include
@@ -568,7 +582,9 @@ pub fn is_gerber_path(path: &Path) -> bool {
         || is_kicad_statistics_name(&lower)
         || is_odb_archive(&lower)
         || extension.as_deref().is_some_and(|ext| {
-            inspection_kind(&lower, ext).is_some()
+            is_ipc2581(&lower, ext)
+                || is_gencad(&lower, ext)
+                || inspection_kind(&lower, ext).is_some()
                 || is_mechanical_3d_handoff_extension(ext)
                 || is_drawing_extension(ext)
                 || is_review_image_extension(ext)
@@ -605,7 +621,7 @@ pub fn is_gerber_path(path: &Path) -> bool {
 }
 
 /// Exclude Gerber candidates, then take the first matching extension
-/// or filename rule. Named KiCad JSON reports, ODB++ archives and
+/// or filename rule. GenCAD, IPC-2581, KiCad JSON, ODB++ archives and
 /// scan, mechanical, drawing and image suffixes precede IPC-D-356
 /// hints. Other inspection names follow drill and IPC-D-356 matches.
 /// A non-UTF-8 filename contributes no keywords, though its extension
@@ -629,6 +645,8 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
     if name == KICAD_DRC_REPORT
         || is_kicad_statistics_name(&name)
         || is_odb_archive(&name)
+        || is_gencad(&name, &extension)
+        || is_ipc2581(&name, &extension)
         || matches!(extension.as_str(), "svf" | "bsdl")
         || is_mechanical_3d_handoff_extension(&extension)
     {
@@ -667,16 +685,6 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
         || has_any(&name, &["ipc356", "ipc-356", "d-356", "d356"])
     {
         return Some(IoRole::NetlistSidecar);
-    }
-    if matches!(extension.as_str(), "xml" | "ipc2581" | "cvg")
-        && has_any(&name, &["ipc2581", "ipc-2581", "dpmx", "cvg"])
-    {
-        return Some(IoRole::ManufacturingHandoff);
-    }
-    if matches!(extension.as_str(), "gencad" | "gcd" | "cad")
-        && has_any(&name, &["gencad", "gen-cad", "test", "fixture"])
-    {
-        return Some(IoRole::ManufacturingHandoff);
     }
     if inspection_kind(&name, &extension).is_some() {
         return Some(IoRole::ManufacturingHandoff);

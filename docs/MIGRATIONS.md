@@ -5,6 +5,25 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC GenCAD and IPC-2581 evidence (2026-12-17)
+
+Regenerate package inventories and diagnostic snapshots. GenCAD, GCD,
+IPC2581 and CVG suffixes select exchange readers before artwork or
+IPC-D-356 keywords. Generic CAD and XML names still need a format hint.
+
+GenCAD counts declarations separately from their child commands. Unique
+names retain quoted spaces, case and embedded hashes. Numeric line counts
+exclude comments, quoted labels and nonfinite tokens. Check
+`manufacturing-handoff::gencad-invalid-record` when totals are unavailable.
+
+IPC-2581 counts use whole local names. A package reference contributes a
+name, while a software package or part number does not. Pad stacks do not
+contribute to stackup counts. An unrelated document, including HyperDRC's
+XML review companion, receives `manufacturing-handoff::ipc2581-unsupported-root`.
+Malformed XML can produce `manufacturing-handoff::ipc2581-xml-invalid`
+or `drawing::svg-invalid` with the start line of the rejected event.
+The shared reader withholds partial inventories.
+
 ## HyperDRC inspection handoffs (2026-12-17)
 
 Regenerate input inventories and diagnostic snapshots. SVF and BSDL

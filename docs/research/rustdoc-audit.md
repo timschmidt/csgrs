@@ -53594,6 +53594,61 @@ Local evidence branch `rustdoc-inspection-evidence-20261217` at
 `af430bea5dfc53bc14f224cf70550fe4ad6c7ef5` retains `docs/evidence/2026-12-17-inspection-evidence`
 (52 files, 753,603 bytes, digest `10ddaadb198046db93738c765195dd7920fb0ee6f73679c1ee1d01eecf47a839`).
 
+## HyperDRC exchange records and XML inventories (17 December 2026)
+
+Base `2057b17a30ec1b94ae71506e07e3b1f751ff01f6`. P6, P19, P26, P30 and P37.
+Reviewed the former GenCAD and IPC-2581 block, dispatcher, package
+fixture and related assertions in `crates/hyperdrc/src/app.rs`. Read
+the extracted readers `crates/hyperdrc/src/app/gencad.rs` and
+`crates/hyperdrc/src/app/ipc2581.rs`, the shared event checks in
+`crates/hyperdrc/src/app/xml.rs`, the SVG consumer in
+`crates/hyperdrc/src/app/drawing/svg.rs` and the regression suite
+`crates/hyperdrc/src/app/exchange_tests.rs`. Traced package routing
+in `crates/hyperdrc/src/io.rs`, quoted strings in
+`crates/hyperdrc/src/sexp.rs`, the warning assertion shared with
+`crates/hyperdrc/src/app/inspection_tests.rs` and the two companion
+writers. Surrounding reads are partial. Updated the source guide,
+readiness plan and migration.
+
+The first 23 regressions failed alongside three passing parser controls.
+The expanded base probe failed 27. Three failed on the intermediate
+repair, including two original successes for embedded net-name hashes
+and free-text comments. All 29 pass unchanged on the final reader.
+Additional witnesses cover compact rows, malformed records, exact
+decimal syntax without float conversion, section delimiters, XML
+structure, declarations, references, namespaces, duplicates and lines.
+
+The original CLI sent copper-named exchange XML through the Gerber
+parser and stopped on the missing M02. Neutral filenames reproduced
+the incorrect totals. KiCad 9.0.2 exported the offset board with an
+outline warning. Independent token and XML checks on those exports
+confirmed one component, three signals and one route against base
+counts of nine, six and three. Stackup occurrences fell from 24 to
+11 after excluding pad stacks. Both directory and ZIP reports retained
+the artwork and seven handoffs with their origins, diagnosed incomplete
+XML and broken GenCAD records, and distinguished the review companion
+from a candidate exchange root. The selected vocabulary and counts do
+not validate every grammar rule, schema, geometry or production data.
+The UTF-8 readers retain whole files without a total work bound.
+
+Application declaration gaps fell from 49 to seven in the library and
+50 to eight in the test build. The GenCAD, IPC-2581, XML and SVG files
+have 24, 31, eight and 26 documented authored items respectively.
+Each default and docs.rs private build checked 30 rendered passages
+and 717 derived methods on 262 pages. Expanded registrations have
+prose on 2,221 of 2,360 tests including all 162 selected application,
+inspection and exchange cases. Presence remains separate from review.
+
+Workspace formatting, all-feature HyperDRC library and test Clippy,
+381 debug library tests, three integration tests, five doctests and
+264 optimized cases passed. Optimized checks retained all 221 original
+controls including the timed Gerber smoke fixture. No performance
+comparison was attempted. Full workflows remain waived.
+
+Local evidence branch `rustdoc-exchange-evidence-20261217` at
+`c28614f1db9df62567f66f21ca9be256710ea5f0` retains `docs/evidence/2026-12-17-exchange-evidence`
+(58 files, 874,215 bytes, digest `eb310d4e56bbc0ef1393e92d63eea054b68318bb2242b75114164f3d42cb3042`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

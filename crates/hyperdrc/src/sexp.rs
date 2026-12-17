@@ -217,9 +217,12 @@ fn tokenize(input: &str) -> Result<Vec<Token>> {
     Ok(tokens)
 }
 
-/// Reads a quoted string after its opening quote. Reaching the end of input
-/// before the closing quote is an error, including after a trailing escape.
-fn read_string(chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>) -> Result<String> {
+/// Read a quoted atom after its opening quote for S-expressions and
+/// GenCAD handoffs. Backslash quotes the next character literally.
+/// Reaching the end of input before the closing quote is an error, including after a trailing escape.
+pub(crate) fn read_string(
+    chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+) -> Result<String> {
     let mut out = String::new();
     let mut escaped = false;
 

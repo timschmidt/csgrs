@@ -1,20 +1,8 @@
 //! Verify tester evidence through file discovery and report diagnostics.
 
-use super::package_diagnostics as package;
+use super::{package_diagnostics as package, package_warning as warning};
 use crate::io;
-use crate::report::{Diagnostic, Severity};
-
-/// Require a unique warning from the requested handoff reader.
-fn warning<'a>(rows: &'a [Diagnostic], code: &str) -> &'a Diagnostic {
-    let code = format!("manufacturing-handoff::{code}");
-    let mut matches = rows.iter().filter(|row| row.code == code);
-    let row = matches
-        .next()
-        .unwrap_or_else(|| panic!("{code} missing in {rows:?}"));
-    assert!(matches.next().is_none(), "{rows:?}");
-    assert_eq!(row.severity, Severity::Warning);
-    row
-}
+use crate::report::Diagnostic;
 
 /// Check whole key/value fields so that one cannot match ten.
 fn fields(row: &Diagnostic, expected: &str) {
