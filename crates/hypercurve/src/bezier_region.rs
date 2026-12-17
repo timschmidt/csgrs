@@ -1106,45 +1106,52 @@ impl CurveRegionBoundaryLoop2 {
         })
     }
 
-    /// Constructs a retained boundary loop from accepted split fragments.
+    /// Canonicalize split fragments, then check provenance and cyclic connectivity.
+    /// Work denial blocks publication even if the joins share source evidence.
     pub(crate) fn new(
         fragments: Vec<BezierSplitFragment2>,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        let fragments =
-            crate::policy::require_projection(canonicalize_retained_fragments(fragments, policy))?;
-        validate_retained_boundary_loop(&fragments, policy)?;
-        Ok(Self {
-            fragments,
-            arrangement_sources: None,
-            connectivity_policy: Some(policy.retained_object_policy()),
-            curves: OnceLock::new(),
-            rational_evaluators: OnceLock::new(),
-            query_bounds: Default::default(),
+        crate::policy::curve_result_with_work(|| {
+            let fragments = crate::policy::require_projection(canonicalize_retained_fragments(
+                fragments, policy,
+            ))?;
+            validate_retained_boundary_loop(&fragments, policy)?;
+            Ok(Self {
+                fragments,
+                arrangement_sources: None,
+                connectivity_policy: Some(policy.retained_object_policy()),
+                curves: OnceLock::new(),
+                rational_evaluators: OnceLock::new(),
+                query_bounds: Default::default(),
+            })
         })
     }
 
     /// Check nonempty, one-to-one fragment and source lists and validate each fragment.
-    /// The arrangement has already certified the joins.
+    /// The arrangement has already certified the joins. Its proof does not
+    /// authorize admission after a work refusal.
     fn try_new_from_certified_arrangement_chain(
         fragments: Vec<BezierSplitFragment2>,
         arrangement_sources: Vec<CurveRegionFragmentSource2>,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        if fragments.is_empty() || fragments.len() != arrangement_sources.len() {
-            return Err(CurveError::Topology(
-                "certified arrangement chain has inconsistent retained fragments".into(),
-            ));
-        }
-        for fragment in &fragments {
-            validate_retained_fragment_provenance(fragment, policy)?;
-        }
-        validate_retained_boundary_loop_sources(&arrangement_sources)?;
-        Ok(Self::from_certified_arrangement_chain(
-            fragments,
-            arrangement_sources,
-            policy,
-        ))
+        crate::policy::curve_result_with_work(|| {
+            if fragments.is_empty() || fragments.len() != arrangement_sources.len() {
+                return Err(CurveError::Topology(
+                    "certified arrangement chain has inconsistent retained fragments".into(),
+                ));
+            }
+            for fragment in &fragments {
+                validate_retained_fragment_provenance(fragment, policy)?;
+            }
+            validate_retained_boundary_loop_sources(&arrangement_sources)?;
+            Ok(Self::from_certified_arrangement_chain(
+                fragments,
+                arrangement_sources,
+                policy,
+            ))
+        })
     }
 
     /// Store a certified chain in traversal order. Share line vertices when the policy
@@ -1176,35 +1183,39 @@ impl CurveRegionBoundaryLoop2 {
     /// here would discard that stronger pair-owned proof. Fragment provenance
     /// and optional source records remain validated locally; the caller must
     /// have decided every cyclic join before invoking this constructor.
+    /// A denied work scope prevents reuse even for an already connected chain.
     pub(crate) fn try_new_from_certified_connected_chain(
         mut fragments: Vec<BezierSplitFragment2>,
         arrangement_sources: Option<Vec<CurveRegionFragmentSource2>>,
         policy: &CurveContext,
     ) -> CurveResult<Self> {
-        if fragments.is_empty() {
-            return Err(CurveError::Topology(
-                "certified retained boundary chain requires nonempty fragments".into(),
-            ));
-        }
-        for fragment in &fragments {
-            validate_retained_fragment_provenance(fragment, policy)?;
-        }
-        if let Some(sources) = &arrangement_sources {
-            if fragments.len() != sources.len() {
+        crate::policy::curve_result_with_work(|| {
+            if fragments.is_empty() {
                 return Err(CurveError::Topology(
-                    "certified retained boundary source count does not match fragment count".into(),
+                    "certified retained boundary chain requires nonempty fragments".into(),
                 ));
             }
-            validate_retained_boundary_loop_sources(sources)?;
-        }
-        share_line_image_vertices(&mut fragments, policy);
-        Ok(Self {
-            fragments,
-            arrangement_sources,
-            connectivity_policy: Some(policy.retained_object_policy()),
-            curves: OnceLock::new(),
-            rational_evaluators: OnceLock::new(),
-            query_bounds: Default::default(),
+            for fragment in &fragments {
+                validate_retained_fragment_provenance(fragment, policy)?;
+            }
+            if let Some(sources) = &arrangement_sources {
+                if fragments.len() != sources.len() {
+                    return Err(CurveError::Topology(
+                        "certified retained boundary source count does not match fragment count"
+                            .into(),
+                    ));
+                }
+                validate_retained_boundary_loop_sources(sources)?;
+            }
+            share_line_image_vertices(&mut fragments, policy);
+            Ok(Self {
+                fragments,
+                arrangement_sources,
+                connectivity_policy: Some(policy.retained_object_policy()),
+                curves: OnceLock::new(),
+                rational_evaluators: OnceLock::new(),
+                query_bounds: Default::default(),
+            })
         })
     }
 
@@ -1257,7 +1268,12 @@ impl CurveRegionBoundaryLoop2 {
 
     /// Replay the proof that cyclic neighbours share one endpoint before a
     /// sampling adapter chooses one representation for that endpoint.
+    /// Denied work blocks evaluation even when the stored proof is compatible.
     pub(crate) fn replay_connectivity(&self, policy: &CurveContext) -> ExactCurveResult<()> {
+        ExactCurveError::decided(
+            CurveOperation2::Evaluation,
+            crate::policy::decided_after_work(()),
+        )?;
         if crate::curve::replay_path_certificate(self.connectivity_policy, policy) {
             return Ok(());
         }
@@ -1282,7 +1298,10 @@ impl CurveRegionBoundaryLoop2 {
                 }
             }
         }
-        Ok(())
+        ExactCurveError::decided(
+            CurveOperation2::Evaluation,
+            crate::policy::decided_after_work(()),
+        )
     }
 
     /// Detach the traversal-specific source indices when the loop leaves its original
@@ -1446,6 +1465,23 @@ fn validate_retained_boundary_loop(
     validate_retained_boundary_loop_connectivity(fragments, policy)
 }
 
+/// Keep work and storage failures on the projection error channel so the
+/// enclosing operation can report its blocker. Preserve the caller's topology
+/// diagnostic when required evidence is unavailable for geometric reasons.
+fn require_retained_proof<T>(
+    proof: Classification<T>,
+    diagnostic: impl FnOnce(UncertaintyReason) -> String,
+) -> CurveResult<T> {
+    match crate::policy::require_projection(proof) {
+        Err(CurveError::UncertainFiniteCurveProjection { reason })
+            if !reason.is_resource_failure() =>
+        {
+            Err(CurveError::Topology(diagnostic(reason)))
+        }
+        result => result,
+    }
+}
+
 /// Check chart order, endpoint evidence or retained policy according to the fragment
 /// carrier. A polynomial fragment needs no additional evidence here.
 fn validate_retained_fragment_provenance(
@@ -1489,56 +1525,52 @@ fn validate_retained_fragment_provenance(
                 fragment.range().end(),
                 policy,
             )?;
-            match crate::BezierParallelFragment2::try_new(
-                fragment.parallel().clone(),
-                fragment.range().clone(),
-                policy,
-            )? {
-                Classification::Decided(_) => Ok(()),
-                Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-                    "analytic parallel fragment validation remained uncertain: {reason:?}"
-                ))),
-            }
+            require_retained_proof(
+                crate::BezierParallelFragment2::try_new(
+                    fragment.parallel().clone(),
+                    fragment.range().clone(),
+                    policy,
+                )?,
+                |reason| {
+                    format!("analytic parallel fragment validation remained uncertain: {reason:?}")
+                },
+            )?;
+            Ok(())
         }
         BezierSplitFragment2::AlgebraicChord(chord) => chord.validate_policy(policy),
         BezierSplitFragment2::AlgebraicCuspSemicircle(fragment) => fragment.validate_policy(policy),
         BezierSplitFragment2::SelectedFiber(fragment) => {
-            match fragment
-                .range()
-                .start()
-                .cmp_by_refinement(fragment.range().end(), policy)?
-            {
-                Classification::Decided(std::cmp::Ordering::Less) => Ok(()),
-                Classification::Decided(
-                    std::cmp::Ordering::Equal | std::cmp::Ordering::Greater,
-                ) => Err(CurveError::Topology(
-                    "selected-fiber fragment range was not increasing".into(),
-                )),
-                Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-                    "selected-fiber fragment range remained uncertain: {reason:?}"
-                ))),
+            match require_retained_proof(
+                fragment
+                    .range()
+                    .start()
+                    .cmp_by_refinement(fragment.range().end(), policy)?,
+                |reason| format!("selected-fiber fragment range remained uncertain: {reason:?}"),
+            )? {
+                std::cmp::Ordering::Less => Ok(()),
+                std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Err(
+                    CurveError::Topology("selected-fiber fragment range was not increasing".into()),
+                ),
             }
         }
     }
 }
 
 /// Require a strict increase in the source parameter even if traversal runs backward. A
-/// reversed or unresolved comparison fails validation.
+/// reversed range is invalid. A resource refusal leaves the order undecided.
 fn validate_retained_fragment_parameter_order(
     start: &BezierParameter2,
     end: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<()> {
-    match start.cmp_by_refinement_with_policy(end, policy)? {
-        Classification::Decided(std::cmp::Ordering::Less) => Ok(()),
-        Classification::Decided(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => {
-            Err(CurveError::Topology(
-                "retained Bezier fragment range must be certified strictly increasing".into(),
-            ))
-        }
-        Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-            "retained Bezier fragment range ordering is uncertain: {reason:?}"
-        ))),
+    match require_retained_proof(
+        start.cmp_by_refinement_with_policy(end, policy)?,
+        |reason| format!("retained Bezier fragment range ordering is uncertain: {reason:?}"),
+    )? {
+        std::cmp::Ordering::Less => Ok(()),
+        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => Err(CurveError::Topology(
+            "retained Bezier fragment range must be certified strictly increasing".into(),
+        )),
     }
 }
 
@@ -1562,13 +1594,14 @@ fn validate_retained_source_endpoint_image(
             // Connectivity may use source identity without projecting a point.
             // Establish affine endpoint validity at admission, including the
             // nonzero denominator of a rational chart, before that shortcut.
-            if let Classification::Uncertain(reason) =
-                subcurve_point_at(source_curve, parameter.clone(), policy)
-            {
-                return Err(CurveError::Topology(format!(
-                    "could not certify retained boundary exact endpoint from source curve: {reason:?}"
-                )));
-            }
+            require_retained_proof(
+                subcurve_point_at(source_curve, parameter.clone(), policy),
+                |reason| {
+                    format!(
+                        "could not certify retained boundary exact endpoint from source curve: {reason:?}"
+                    )
+                },
+            )?;
         }
         BezierParameter2::Algebraic(parameter) => {
             let Some(image) = image else {
@@ -1586,17 +1619,14 @@ fn validate_retained_source_endpoint_image(
                     "retained algebraic endpoint image must retain exact or replayable first-order source evidence".into(),
                 ));
             }
-            let Classification::Decided(expected) =
+            let expected = require_retained_proof(
                 crate::BezierAlgebraicEndpointImage2::from_source_curve(
                     source_curve,
                     parameter,
                     policy,
-                )?
-            else {
-                return Err(CurveError::Topology(
-                    "retained algebraic endpoint is not a certified finite source point".into(),
-                ));
-            };
+                )?,
+                |_| "retained algebraic endpoint is not a certified finite source point".into(),
+            )?;
             if !image.matches_required_source_evidence(&expected) {
                 return Err(CurveError::Topology(
                     "retained algebraic endpoint image does not match retained source curve".into(),
@@ -1664,7 +1694,8 @@ fn validate_retained_region_arrangement_sources(
 }
 
 /// Prove equality of each outgoing endpoint with the next incoming endpoint, including
-/// wraparound. Disconnection and missing proof both fail topology validation.
+/// wraparound. Report a resource refusal separately from a disconnected
+/// pair or missing geometric evidence.
 fn validate_retained_boundary_loop_connectivity(
     fragments: &[BezierSplitFragment2],
     policy: &CurveContext,
@@ -1674,20 +1705,17 @@ fn validate_retained_boundary_loop_connectivity(
         .zip(fragments.iter().cycle().skip(1))
         .take(fragments.len())
     {
-        match curve_fragment_endpoints_equal(left, false, right, true, policy) {
-            Classification::Decided(true) => {}
-            Classification::Decided(false) => {
-                return Err(CurveError::Topology(
-                    "retained Bezier boundary loop fragments must be endpoint-connected and closed"
-                        .into(),
-                ));
-            }
-            Classification::Uncertain(_) => {
-                return Err(CurveError::Topology(
-                    "retained Bezier boundary loop must carry certified endpoint connectivity evidence"
-                        .into(),
-                ));
-            }
+        if !require_retained_proof(
+            curve_fragment_endpoints_equal(left, false, right, true, policy),
+            |_| {
+                "retained Bezier boundary loop must carry certified endpoint connectivity evidence"
+                    .into()
+            },
+        )? {
+            return Err(CurveError::Topology(
+                "retained Bezier boundary loop fragments must be endpoint-connected and closed"
+                    .into(),
+            ));
         }
     }
     Ok(())
@@ -1845,19 +1873,13 @@ fn validate_retained_arrangement_chain_connectivity(
             ));
         }
 
-        match curve_fragment_endpoints_equal(left.fragment(), false, right.fragment(), true, policy)
-        {
-            Classification::Decided(true) => {}
-            Classification::Decided(false) => {
-                return Err(CurveError::Topology(
-                    "retained arrangement chain contains disconnected fragments".into(),
-                ));
-            }
-            Classification::Uncertain(_) => {
-                return Err(CurveError::Topology(
-                    "retained arrangement chain endpoint connectivity is uncertified".into(),
-                ));
-            }
+        if !require_retained_proof(
+            curve_fragment_endpoints_equal(left.fragment(), false, right.fragment(), true, policy),
+            |_| "retained arrangement chain endpoint connectivity is uncertified".into(),
+        )? {
+            return Err(CurveError::Topology(
+                "retained arrangement chain contains disconnected fragments".into(),
+            ));
         }
     }
     Ok(())
@@ -3365,13 +3387,14 @@ impl CurveRegion2 {
 
     /// Recover selected fragments and their source indices from closed chains. Drop
     /// local cusp endpoint tangency hints and optionally revalidate connectivity before
-    /// assembling loops.
+    /// assembling loops. Work denial also blocks an empty traversal.
     fn from_arrangement_traversal_raw(
         graph: &BezierArrangementGraph2,
         traversal: &BezierArrangementTraversal2,
         policy: &CurveContext,
         validate: bool,
     ) -> Classification<Self> {
+        decided!(crate::policy::decided_after_work(()));
         let validation_policy = validate.then_some(policy);
         let mut loops = Vec::with_capacity(traversal.chains().len());
         for chain in traversal.chains() {
@@ -3414,14 +3437,16 @@ impl CurveRegion2 {
                 ));
             }
             if let Some(policy) = validation_policy
-                && validate_retained_arrangement_chain_connectivity(
+                && let Err(error) = validate_retained_arrangement_chain_connectivity(
                     graph,
                     chain.fragment_indices(),
                     policy,
                 )
-                .is_err()
             {
-                return Classification::Uncertain(UncertaintyReason::Boundary);
+                return Classification::Uncertain(match error {
+                    CurveError::UncertainFiniteCurveProjection { reason } => reason,
+                    _ => UncertaintyReason::Boundary,
+                });
             }
             let loop_ = if let Some(policy) = validation_policy {
                 match CurveRegionBoundaryLoop2::try_new_from_certified_arrangement_chain(
@@ -3430,6 +3455,9 @@ impl CurveRegion2 {
                     policy,
                 ) {
                     Ok(loop_) => loop_,
+                    Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                        return Classification::Uncertain(reason);
+                    }
                     Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
                 }
             } else {
@@ -3442,14 +3470,14 @@ impl CurveRegion2 {
             loops.push(loop_);
         }
 
-        if validation_policy.is_some() {
+        crate::policy::classification_after_work(if validation_policy.is_some() {
             match Self::new(loops) {
                 Ok(region) => Classification::Decided(region),
                 Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
             }
         } else {
             Classification::Decided(Self::from_certified_boundary_loops(loops))
-        }
+        })
     }
 
     /// Lowers retained exact line images and assigns roles through the

@@ -121,7 +121,8 @@ def check_reviewed_sources(report):
 def check_registered_tests(expanded):
     """Check test functions omitted by Rustdoc using the compiler's libtest inventory."""
     sources = {
-        "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs",
+        "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs", "bezier_region/tests.rs",
+        "bezier_offset/conversion_tests/chord_contact_replay.rs",
         "curve_corner_cuts.rs", "curve_fillet.rs",
         "native_region_tests.rs", "polynomial_curve.rs", "rational_map/tests.rs",
     }

@@ -279,6 +279,10 @@ fn shared_line_vertices_keep_support_offset_and_traversal() {
     }
 }
 
+/// Transport a parabola’s tangent through signed concentric scaling and similarities.
+/// Only the parallel at distance 1 minus the scale inherits the double contact. Check
+/// direction separately on both sides of normal reversal and through a native arc
+/// offset.
 #[test]
 fn concentric_circle_contacts_keep_directions_without_false_incidence() {
     use crate::rational_bezier::{
@@ -470,6 +474,9 @@ fn terminally_unresolved_zero() -> Real {
     crate::test_support::terminally_unresolved_zero()
 }
 
+/// On the exterior chart starting at 3, certify the negative denominator and incidence
+/// at √10. A rightward ray from (−4, −44/5) crosses once. Reversing the span reverses
+/// that winding for both scalar and selected query points.
 #[test]
 fn algebraic_ray_queries_keep_exterior_roots_and_denominator_orientation() {
     use crate::test_support::{decided, decided_ok};
@@ -568,6 +575,8 @@ fn algebraic_ray_queries_keep_exterior_roots_and_denominator_orientation() {
     }
 }
 
+/// Even with certified joins, both constructors reject empty chains, mismatched counts
+/// and repeated graph indices. Distinct pieces of one source survive in traversal order.
 #[test]
 fn certified_boundary_constructors_validate_arrangement_sources() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -648,6 +657,8 @@ fn certified_boundary_constructors_validate_arrangement_sources() {
     }
 }
 
+/// Two nested squares cannot claim the same graph fragment, even when their source
+/// curves differ and each loop passes local validation.
 #[test]
 fn retained_region_constructor_rejects_reused_arrangement_sources_across_loops() {
     let boundary = |vertices: &[Point2], sources| {
@@ -698,6 +709,8 @@ fn retained_region_constructor_rejects_reused_arrangement_sources_across_loops()
     ));
 }
 
+/// Convert a two-arc quadratic lens and check that unified admission rejects a second
+/// copy of the same boundary.
 #[test]
 fn native_boundary_loops_convert_into_unified_region_validation() {
     let boundary = BezierBoundaryLoop2 {
@@ -713,6 +726,8 @@ fn native_boundary_loops_convert_into_unified_region_validation() {
     ));
 }
 
+/// Two copies of the same closed chord walk must fail admission even without graph
+/// indices to expose the duplication.
 #[test]
 fn retained_region_constructor_rejects_duplicate_boundary_loops() {
     let chord = |start: Point2, end: Point2| {
@@ -735,6 +750,8 @@ fn retained_region_constructor_rejects_duplicate_boundary_loops() {
     ));
 }
 
+/// Trim the affine quadratic at √2/2 and recover the selected endpoint (√2, 0) directly.
+/// Reversing the fragment exchanges the endpoints.
 #[test]
 fn selected_fiber_line_images_reuse_exact_real_endpoints_in_both_directions() {
     let half_root_two = (Real::from(2).sqrt().unwrap() / Real::from(2)).unwrap();
@@ -791,6 +808,8 @@ fn selected_fiber_line_images_reuse_exact_real_endpoints_in_both_directions() {
     }
 }
 
+/// The quartic fits its full line segment but leaves the segment spanned by its values
+/// at 1/5 and 4/5. Decline native reconstruction on that trim.
 #[test]
 fn selected_fiber_line_image_fit_rejects_nonmonotone_subrange_excursions() {
     // x(t)=4t(1-t)^3+t^4 stays in [0,1] on the full source chart,
@@ -904,6 +923,8 @@ fn retained_line_reconstruction_checks_the_consumed_range() {
     }
 }
 
+/// Extract the sole material component of a square sixteen times. Each result must stay
+/// certified and share the original region storage.
 #[test]
 fn material_component_reentry_shares_single_region_evidence() {
     let vertices = [p(0, 0), p(4, 0), p(4, 4), p(0, 4)];
@@ -936,6 +957,8 @@ fn material_component_reentry_shares_single_region_evidence() {
     }
 }
 
+/// A materialized cubic turns left in its local chart. Retained, parallel and selected
+/// spans on the exterior interval from 2 to 3 turn right until reversed.
 #[test]
 fn retained_fragment_turn_certificates_own_the_consumed_range() {
     // P(t)=(t,t²-t³/3) has turning polynomial 2-2t and nonzero
@@ -999,6 +1022,8 @@ fn retained_fragment_turn_certificates_own_the_consumed_range() {
     }
 }
 
+/// The opposite weights give a pole at 1/2. Both evaluation and admission across that
+/// pole must report a boundary blocker even at zero distance.
 #[test]
 fn zero_distance_parallel_admission_excludes_source_poles() {
     let source =
@@ -1023,6 +1048,9 @@ fn zero_distance_parallel_admission_excludes_source_poles() {
     }
 }
 
+/// Admit finite trims beyond a pole in either direction. Zero distance keeps stationary
+/// and constant images without a normal. A unit parabola offset requires splitting at
+/// both interior cusps and retains each selected endpoint.
 #[test]
 fn finite_parallel_admission_preserves_regular_and_zero_distance_images() {
     let range = |start: Real, end: Real| {
@@ -1163,6 +1191,8 @@ fn finite_parallel_admission_preserves_regular_and_zero_distance_images() {
     }
 }
 
+/// Cast rays from both sides of a circular boundary in materialized and retained charts.
+/// Reversal flips the interior winding while the exterior winding stays zero.
 #[test]
 fn boundary_side_rays_preserve_winding_through_reversed_source_charts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1281,6 +1311,8 @@ fn boundary_side_rays_preserve_winding_through_reversed_source_charts() {
     }
 }
 
+/// Compare represented directions and translated chord tangents through four rotations.
+/// The return ray comes last in filled-face order and tied directions compare equal.
 #[test]
 fn retained_and_represented_tangents_share_filled_face_order() {
     // Clockwise order from the reverse of the incoming +X ray. A return
@@ -1349,6 +1381,8 @@ fn retained_and_represented_tangents_share_filled_face_order() {
     }
 }
 
+/// Reversing the quadratic exchanges the stationary and regular ends. Only the regular
+/// derivative supplies a tangent.
 #[test]
 fn boundary_tangent_does_not_assign_a_direction_to_a_stationary_endpoint() {
     let source = BezierSplitFragment2::Materialized {
@@ -1499,6 +1533,8 @@ fn materialized_line_image_offset_preserves_both_normal_reversals() {
     }
 }
 
+/// The common squared derivative factor vanishes without reversing the normal. Keep the
+/// split fragments of (s³, s⁴) together in one offset span.
 #[test]
 fn even_multiplicity_stationary_source_coalesces_one_offset_span() {
     // With s=2u-1, P(u)=(s^3,s^4) has P'(u)=s^2(6,8s).
@@ -1578,6 +1614,8 @@ fn one_fragment_selected_corner_region(reversed: bool, policy: &CurveContext) ->
     .expect("the selected one-fragment loop has authored topology")
 }
 
+/// Order three degree-nine selections without promoting their parameters. A chamfer cut
+/// must retain the original start and the selected cut in their own fields.
 #[test]
 fn retained_selected_corner_trim_keeps_distinct_bounded_fields_local() {
     let half = r!(1 / 2);
@@ -1656,6 +1694,8 @@ fn retained_selected_corner_trim_keeps_distinct_bounded_fields_local() {
     }
 }
 
+/// Repeatedly shorten a parabola parallel in either direction. Reuse the original source
+/// and untouched endpoint while replaying every new selected endpoint exactly.
 #[test]
 fn analytic_corner_restrictions_keep_common_scalar_cuts_and_one_source() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1740,6 +1780,9 @@ fn analytic_corner_restrictions_keep_common_scalar_cuts_and_one_source() {
     }
 }
 
+/// Trim four native Bézier families between scalar or selected cuts. Check the original
+/// rational chart and endpoint storage through interior evaluation, a further cut and
+/// reversal.
 #[test]
 fn native_corner_intervals_retain_general_cuts_and_replay_after_trimming() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1886,6 +1929,9 @@ fn native_corner_intervals_retain_general_cuts_and_replay_after_trimming() {
     }
 }
 
+/// A cut at the retained limit consumes the range. Cutting the cubic at 1/2 leaves a
+/// closed trace with both endpoints at the origin and an interior point at (21/32,
+/// 27/32).
 #[test]
 fn corner_trims_drop_consumed_ranges_without_dropping_closed_traces() {
     // P(0) = P(1/2) = (0, 0), but P(1/4) = (21/32, 27/32).
@@ -1971,6 +2017,8 @@ fn corner_trims_drop_consumed_ranges_without_dropping_closed_traces() {
     }
 }
 
+/// After each of two cuts on a selected semicircle, keep the tangency certificate only
+/// at the uncut endpoint, in either traversal direction.
 #[test]
 fn repeated_circle_corner_restrictions_preserve_only_outer_tangency() {
     use crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2;
@@ -2030,6 +2078,9 @@ fn repeated_circle_corner_restrictions_preserve_only_outer_tangency() {
     }
 }
 
+/// Feed a selected horizontal interval directly to the unit fillet solver against x = 7.
+/// Endpoint promotion stays undecided. Extending must yield more solutions than trimming
+/// alone.
 #[test]
 fn resource_blocked_selected_range_enters_shared_fillet_kernel_directly() {
     let half = r!(1 / 2);
@@ -2114,6 +2165,8 @@ fn resource_blocked_selected_range_enters_shared_fillet_kernel_directly() {
     }
 }
 
+/// Offset the selected straight interval by 1/4 despite an unresolved endpoint
+/// promotion. The single resulting span keeps a start chord certified along positive x.
 #[test]
 fn resource_blocked_selected_offset_span_completes_its_cold_projection() {
     let half = r!(1 / 2);
@@ -2169,6 +2222,8 @@ fn resource_blocked_selected_offset_span_completes_its_cold_projection() {
     }
 }
 
+/// Chamfer the selected triangle with equal setbacks. At 1/4, extension adds candidates.
+/// A setback of six must retain an exterior parameter on the original parallel.
 #[test]
 fn resource_blocked_selected_corner_chamfers_in_its_affine_fiber() {
     let half = r!(1 / 2);
@@ -2330,6 +2385,9 @@ fn resource_blocked_selected_corner_chamfers_in_its_affine_fiber() {
     }
 }
 
+/// A 1/10 chamfer on the nonlinear selected side leaves both lobes after regularization.
+/// Check interior and removed points, the local cut and, with tracing, the absence of
+/// global center fallback.
 #[test]
 fn nonlinear_selected_corner_chamfers_through_retained_fixed_distance_image() {
     let half = q(1, 2);
@@ -2497,6 +2555,8 @@ fn nonlinear_selected_corner_chamfers_through_retained_fixed_distance_image() {
     }
 }
 
+/// Extend both ends of a selected interval by 1/4 within its chart. Compare both rebuilt
+/// parameters to the translated selections in either traversal direction.
 #[test]
 fn one_fragment_selected_native_extensions_keep_the_local_fiber() {
     let half = r!(1 / 2);
@@ -2618,6 +2678,9 @@ fn one_fragment_selected_native_extensions_keep_the_local_fiber() {
     }
 }
 
+/// Extend one or both cuts beyond the unit chart by a setback of six. Rebuild on one
+/// finite source range and share the cut points and any untouched endpoint through
+/// reversal.
 #[test]
 fn one_fragment_selected_projective_extensions_keep_the_local_fiber() {
     let half = q(1, 2);
@@ -2807,6 +2870,8 @@ fn one_fragment_selected_projective_extensions_keep_the_local_fiber() {
     }
 }
 
+/// A trim-only fillet of radius 1/4 between two selected sides must leave both selected
+/// fragments and insert a circular fragment in each returned region.
 #[test]
 fn selected_parallel_companion_fillets_without_range_promotion() {
     let half = q(1, 2);
@@ -2929,6 +2994,9 @@ fn selected_parallel_companion_fillets_without_range_promotion() {
     }
 }
 
+/// Chamfer and fillet a triangle with an unpromoted selected range. Check certified
+/// candidates, retention of the selected side and additional solutions when extension is
+/// allowed.
 #[test]
 fn resource_blocked_selected_boundary_fillets_and_reconstructs_in_place() {
     let half = r!(1 / 2);
@@ -3447,6 +3515,8 @@ fn assert_one_fragment_edit_shape(
     });
 }
 
+/// Chamfer the selected cubic seam with setbacks of 1/2 in either traversal. Each
+/// certified solution retains one source interval and one connector.
 #[test]
 fn one_fragment_selected_loop_chamfers_from_one_interval() {
     let setback = r!(1 / 2);
@@ -3478,6 +3548,9 @@ fn one_fragment_selected_loop_chamfers_from_one_interval() {
     }
 }
 
+/// On a rectangle with algebraic chord endpoints, extension adds both chamfer and fillet
+/// solutions. Require regularized material beyond both incident edges in an extended
+/// candidate.
 #[test]
 fn retained_algebraic_straights_trim_or_extend_chamfer_and_fillet() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3590,6 +3663,8 @@ fn retained_algebraic_straights_trim_or_extend_chamfer_and_fillet() {
     }
 }
 
+/// Extend the polynomial side through rational and algebraic cuts. For the unit setback
+/// verify the added lobe and the filled sectors at the parabola’s original corner.
 #[test]
 fn retained_polynomial_chamfer_extends_exact_and_algebraic_incident_roots() {
     use RegionPointLocation::{Boundary, Inside, Outside};
@@ -3704,6 +3779,8 @@ fn retained_polynomial_chamfer_extends_exact_and_algebraic_incident_roots() {
     }
 }
 
+/// Extend the rational side in its incident pole-free cell. Require extra candidates and
+/// the expected exact or algebraic endpoint in a classifiable result.
 #[test]
 fn retained_rational_chamfer_extends_exact_and_algebraic_pre_pole_roots() {
     let sqrt_sixty_eight = Real::from(68_i8).sqrt().unwrap();
@@ -3780,6 +3857,9 @@ fn retained_rational_chamfer_extends_exact_and_algebraic_pre_pole_roots() {
     }
 }
 
+/// Check the regularized sets of parabola edits in both retained representations. A
+/// crossing can hide a construction cut or an entire fillet, while an exposed major arc
+/// adds material.
 #[test]
 fn retained_analytic_corners_preserve_normalized_sets() {
     use RegionPointLocation::{Boundary, Inside, Outside};
@@ -3979,6 +4059,8 @@ fn retained_analytic_corners_preserve_normalized_sets() {
     }
 }
 
+/// Chamfer both ends of the same materialized cubic at distance 1/2. The rebuilt loop
+/// has two fragments for either traversal.
 #[test]
 fn one_fragment_materialized_loop_chamfers_to_one_middle_interval() {
     let setback = r!(1 / 2);
@@ -4011,6 +4093,8 @@ fn one_fragment_materialized_loop_chamfers_to_one_middle_interval() {
     }
 }
 
+/// Extending the closed cubic adds chamfer solutions. Reevaluate the source at both
+/// selected cuts, accounting for the difference between parameter order and traversal.
 #[test]
 fn one_fragment_materialized_loop_extends_algebraic_chamfer_cuts_once() {
     let setback = r!(1 / 2);
@@ -4098,6 +4182,8 @@ fn one_fragment_materialized_loop_extends_algebraic_chamfer_cuts_once() {
     }
 }
 
+/// Compare trim-only and extended chamfers at the selected cubic seam. Require an
+/// exterior interval that still identifies the original support.
 #[test]
 fn one_fragment_selected_loop_extends_chamfer_cuts_on_its_analytic_carrier() {
     let setback = r!(1 / 2);
@@ -4172,6 +4258,8 @@ fn one_fragment_selected_loop_extends_chamfer_cuts_on_its_analytic_carrier() {
     }
 }
 
+/// Chamfer a closed quartic parallel at distance 1/4 from its source. Extension adds
+/// candidates and the trace must record use of the certified cut chord.
 #[test]
 fn one_fragment_nonzero_parallel_loop_extends_chamfer_cuts_on_one_finite_envelope() {
     let setback = r!(1 / 2);
@@ -4255,6 +4343,8 @@ fn one_fragment_nonzero_parallel_loop_extends_chamfer_cuts_on_one_finite_envelop
     }
 }
 
+/// Set one setback to zero at either end of a selected cubic seam. Each candidate must
+/// contain exactly one copy of the surviving span and its connector.
 #[test]
 fn one_fragment_selected_loop_one_sided_chamfers_do_not_duplicate_the_source() {
     let setback = r!(1 / 2);
@@ -4293,6 +4383,8 @@ fn one_fragment_selected_loop_one_sided_chamfers_do_not_duplicate_the_source() {
     }
 }
 
+/// Fillet the selected cubic seam with radius 1/4 in both directions. Keep one source
+/// interval and a circular connector.
 #[test]
 fn one_fragment_selected_loop_fillets_from_one_interval() {
     let radius = r!(1 / 4);
@@ -4333,6 +4425,8 @@ fn one_fragment_selected_loop_fillets_from_one_interval() {
     }
 }
 
+/// Use the rational self-contact of a closed Pythagorean-hodograph cubic to fillet its
+/// seam at radius 7√3/768. Verify the retained interval and connector.
 #[test]
 fn one_fragment_ph_loop_fillets_through_rational_self_contact() {
     let root_three = Real::from(3_i8).sqrt().unwrap();
@@ -4403,6 +4497,9 @@ fn one_fragment_ph_loop_fillets_through_rational_self_contact() {
     }
 }
 
+/// Extend a closed Pythagorean-hodograph cubic to parameters −1/2 and 3/2. Check both
+/// lobes and their boundary samples after a fillet and a chamfer, allowing the
+/// arrangement to split the trace.
 #[test]
 fn closed_ph_corner_edits_preserve_both_normalized_source_lobes() {
     // This is the regular closed PH cubic used by the direct projective
@@ -4544,6 +4641,8 @@ fn closed_ph_corner_edits_preserve_both_normalized_source_lobes() {
     }
 }
 
+/// Extend the closed Pythagorean-hodograph cubic with a fillet of radius 13√3/48. Both
+/// analytic and selected spans must retain the source beyond the unit domain.
 #[test]
 fn one_fragment_retained_ph_loop_extends_fillet_on_one_analytic_carrier() {
     let root_three = Real::from(3_i8).sqrt().unwrap();
@@ -4729,6 +4828,8 @@ fn parallel_pair_fillet_region(
     .expect("the parallel-pair fixture has authored topology")
 }
 
+/// Mix direct and retained parallel sides in either orientation. Each trim must yield
+/// one certified fillet whose material still contains (3, 1).
 #[test]
 fn direct_mixed_and_retained_parallel_pairs_share_the_fillet_kernel() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5808,6 +5909,8 @@ fn assert_disjoint_square_replay(
     }
 }
 
+/// Regularize chamfered circle walks that touch themselves at a vertex. Require a split
+/// into filled loops and compare point classifications before and after the split.
 #[test]
 fn regularization_orders_retained_circle_branches_at_shared_vertices() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5855,6 +5958,8 @@ fn regularization_orders_retained_circle_branches_at_shared_vertices() {
     }
 }
 
+/// Rescale the rational arc’s homogeneous coordinates with either sign. Each traversal
+/// yields one fillet with two circular fragments and supports a disjoint Boolean replay.
 #[test]
 fn selected_circle_and_retained_rational_arc_fillet_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5916,6 +6021,8 @@ fn selected_circle_and_retained_rational_arc_fillet_exactly() {
     }
 }
 
+/// Fillet a selected circle against a major rational arc in either orientation. Degree
+/// elevation must leave solutions available in both corner modes.
 #[test]
 fn selected_circle_and_major_retained_rational_arc_fillet_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6124,6 +6231,9 @@ fn selected_circle_and_retained_rational_arc_chamfer_extend_exactly() {
     }
 }
 
+/// The quartic quarter circle reaches (3/5, 4/5) at the positive root of s² + s − 1.
+/// Retain the algebraic source cut and check both chamfer and fillet contacts after
+/// reconstruction.
 #[test]
 fn nonlinear_retained_rational_circle_corner_edits_keep_algebraic_source_cuts() {
     // Compose the unit quarter circle's tan-half-angle parameter with the
@@ -6343,6 +6453,8 @@ fn nonlinear_retained_rational_circle_corner_edits_keep_algebraic_source_cuts() 
     }
 }
 
+/// When the rational offset collapses, the selected circle only meets its center at the
+/// excluded corner. Report a solution outside the trim domain.
 #[test]
 fn collapsed_rational_arc_offset_tests_selected_circle_incidence_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6374,6 +6486,8 @@ fn collapsed_rational_arc_offset_tests_selected_circle_incidence_exactly() {
     }
 }
 
+/// A collapsed selected circle fixes the center exactly. The neighboring carrier cannot
+/// supply a tangent circle in either traversal.
 #[test]
 fn collapsed_selected_circle_offset_retains_its_exact_center() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6406,6 +6520,8 @@ fn collapsed_selected_circle_offset_retains_its_exact_center() {
     }
 }
 
+/// Coincident collapsed centers leave a family of possible contacts. Require an explicit
+/// fillet constraint for both orientations.
 #[test]
 fn collapsed_concentric_offsets_compare_retained_and_represented_centers() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6440,6 +6556,8 @@ fn collapsed_concentric_offsets_compare_retained_and_represented_centers() {
     }
 }
 
+/// Test the fixed center after collapse against a selected circle, parallel, line and
+/// Bézier neighbor. Each trim must certify the absence of a tangent circle.
 #[test]
 fn collapsed_selected_circle_center_classifies_every_neighbor_carrier() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6486,6 +6604,8 @@ fn collapsed_selected_circle_center_classifies_every_neighbor_carrier() {
     }
 }
 
+/// Recover the collapsed center in chord-normal, parallel-normal and transformed frames.
+/// Check each center representation before ruling out a tangent circle.
 #[test]
 fn collapsed_general_selected_frames_retain_exact_centers() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6578,6 +6698,8 @@ fn collapsed_general_selected_frames_retain_exact_centers() {
     }
 }
 
+/// The analytic parallel meets the collapsed chord-pair center only at the excluded
+/// corner. Require the trim-domain diagnostic in both orientations.
 #[test]
 fn collapsed_chord_pair_center_classifies_an_analytic_parallel() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6626,6 +6748,9 @@ fn collapsed_chord_pair_center_classifies_an_analytic_parallel() {
     }
 }
 
+/// Keep the recursive contact between a selected parallel-normal circle and a line. When
+/// tracing, require the direct quadratic solve and zero calls to the general projective
+/// path.
 #[test]
 fn selected_parallel_normal_circle_and_line_fillet_retains_recursive_contact() {
     let half = r!(1 / 2);
@@ -6883,6 +7008,8 @@ fn selected_circle_and_retained_rational_arc_extend_on_full_supports() {
     }
 }
 
+/// Compare a promoted line and its retained chord on both rays. Each must enumerate the
+/// same number of extensions and retain a circular boundary.
 #[test]
 fn selected_circle_and_promoted_line_extend_through_the_chord_support_cell() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6934,6 +7061,9 @@ fn selected_circle_and_promoted_line_extend_through_the_chord_support_cell() {
     }
 }
 
+/// A fillet against a line, rational arc, parallel or Bézier neighbor can consume the
+/// seam between two pieces of one selected circle. Check the resulting material in
+/// either traversal.
 #[test]
 fn selected_circle_mixed_fillet_crosses_one_sided_smooth_run_seam() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7003,6 +7133,8 @@ fn selected_circle_mixed_fillet_crosses_one_sided_smooth_run_seam() {
     }
 }
 
+/// Chamfer across a selected circle seam with shared or independently constructed
+/// frames. Both corner modes must yield a candidate that consumes the seam.
 #[test]
 fn selected_circle_chamfer_crosses_one_sided_smooth_run_seam() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7093,6 +7225,8 @@ fn selected_circle_chamfer_crosses_one_sided_smooth_run_seam() {
     }
 }
 
+/// When the fillet contact lands exactly on the smooth seam, require the surviving
+/// circle range to own that endpoint independently of normalized traversal.
 #[test]
 fn selected_circle_fillet_owns_exact_smooth_run_seam_endpoint() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7330,6 +7464,9 @@ fn selected_circle_fillet_crosses_an_independently_reframed_run() {
     }
 }
 
+/// A rationalizable pair of selected circles gives one fillet and three circular
+/// fragments. Reuse the result in a disjoint union and intersection in either
+/// orientation.
 #[test]
 fn selected_circle_pair_with_rationalizable_support_fillet_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7391,6 +7528,8 @@ fn selected_circle_pair_with_rationalizable_support_fillet_exactly() {
     }
 }
 
+/// Compare trimming with extension over both full circles. Require additional solutions
+/// and keep the two incident circles and inserted fillet in the boundary.
 #[test]
 fn selected_circle_pair_fillets_extend_over_both_full_supports() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7604,6 +7743,8 @@ fn independent_selected_circle_pair_region(policy: &CurveContext, reversed: bool
     .expect("the independent selected-circle loop has authored topology")
 }
 
+/// Independent selected circles gain fillet centers outside their trims. Preserve the
+/// shared radial construction of the inserted circle and both source circles.
 #[test]
 fn independent_selected_circle_pair_fillets_extend_over_both_full_supports() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7833,6 +7974,8 @@ fn pair_radial_crossing_corner(region: &CurveRegion2, policy: &CurveContext) -> 
     panic!("the lens retains one pair-native/pair-native corner");
 }
 
+/// One radial offset collapses and the other admits its center only outside the strict
+/// trim. Report the excluded domain in either orientation.
 #[test]
 fn collapsed_pair_radial_fillet_rejects_the_excluded_contact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7864,6 +8007,8 @@ fn collapsed_pair_radial_fillet_rejects_the_excluded_contact() {
     }
 }
 
+/// Fillet a previously constructed radial circle again at half the parent radius.
+/// Require a certified exclusion by the trim domain for the tested frames.
 #[test]
 fn noncollapsed_pair_radial_fillet_reenters_the_corner_kernel() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7931,6 +8076,9 @@ fn noncollapsed_pair_radial_fillet_reenters_the_corner_kernel() {
     }
 }
 
+/// Retain the correlated radial frame and line-contact parameter map through
+/// similarities. Check parameter identity, reflection of crossing signs and disjoint
+/// Boolean reuse.
 #[test]
 fn independent_selected_circle_pair_fillet_retains_pair_native_circle() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8730,6 +8878,8 @@ fn exact_raw_bevel_offset_loops(
     (offset_loops, mixed_tangent_joins)
 }
 
+/// Carry nested radial fillets through a fourth generation, offsets and a chamfer.
+/// Verify adjacent tangencies, mixed joins, retained trim evidence and Boolean reuse.
 #[test]
 fn recursively_nested_selected_radial_operations_remain_exact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -9034,6 +9184,8 @@ fn recursive_selected_radial_cap_crosses_a_nonlinear_quadratic() {
     }
 }
 
+/// Extend a recursive radial chamfer, then chamfer and fillet again at a mapped
+/// endpoint. Trace the endpoint order, tangent map and unit bounds used during replay.
 #[test]
 fn recursive_selected_radial_projective_chamfer_reenters_corner_kernel() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -9218,6 +9370,8 @@ fn recursive_selected_radial_projective_chamfer_reenters_corner_kernel() {
     }
 }
 
+/// Offset the fourth radial generation by one twentieth of its radius under the preview
+/// policy. Require a decision for every nonadjacent pair of circular fragments.
 #[test]
 fn fourth_selected_radial_approximate_nonadjacent_circle_pairs_decide() {
     let policy = CurveContext::APPROXIMATE_512;
@@ -10036,6 +10190,9 @@ fn translated_pair_native_circles_fillet_after_boolean_crossing() {
     }
 }
 
+/// A selected circle and an analytic parallel yield one fillet. Count both circular
+/// fragments, check material and exterior points and reuse the region in disjoint
+/// Booleans.
 #[test]
 fn selected_circle_and_analytic_parallel_fillet_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -10122,6 +10279,8 @@ fn selected_circle_and_analytic_parallel_fillet_exactly() {
     }
 }
 
+/// A chord closes three quarters of the unit circle about (−1, 0). Check zero winding on
+/// the exterior ray, an interior center and ownership of the origin in both traversals.
 #[test]
 fn selected_parallel_ray_vertices_use_spatial_endpoint_ownership() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -10294,6 +10453,9 @@ fn selected_circle_and_analytic_parallel_extend_on_full_supports() {
     }
 }
 
+/// Fillet a selected circle against a materialized quadratic in either order. The
+/// isolated solution must keep two circular pieces and a rational span with an algebraic
+/// cut.
 #[test]
 fn selected_circle_and_direct_bezier_share_the_parallel_fillet_kernel() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -10398,6 +10560,8 @@ fn positive_inverse_sqrt_parameter(denominator: i8, policy: &CurveContext) -> Be
     parameter.clone()
 }
 
+/// Mix a nonrational parabola parallel with native fragments. Verify the algebraic query
+/// misses the boundary, admits a vertical ray and has zero horizontal winding.
 #[test]
 fn algebraic_query_winding_mixes_genuine_parallel_and_native_fragments() {
     let half = r!(1 / 2);
@@ -10608,6 +10772,8 @@ fn algebraic_side_ray_skips_coincident_chords_across_loops() {
     }
 }
 
+/// Skip a certified incident rational contact at the origin of an algebraic side ray.
+/// The upward ray contributes zero winding after that exclusion.
 #[test]
 fn algebraic_side_ray_skips_retained_rational_contacts_across_loops() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -10661,6 +10827,8 @@ fn algebraic_side_ray_skips_retained_rational_contacts_across_loops() {
     }
 }
 
+/// Skip only the origin on the parabola parallel at distance √3. The upward contribution
+/// vanishes while the downward ray still counts a negative crossing.
 #[test]
 fn algebraic_side_ray_skips_genuine_parallel_contacts_across_loops() {
     let half = r!(1 / 2);
@@ -10762,6 +10930,8 @@ fn algebraic_side_ray_skips_genuine_parallel_contacts_across_loops() {
     }
 }
 
+/// Compare represented and algebraic cusp contacts. Skip the incident origin, retain the
+/// oblique negative crossing and decline the same shortcut on the complementary arc.
 #[test]
 fn boundary_side_rays_skip_retained_cusp_contacts_across_loops() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -11416,6 +11586,8 @@ fn independent_field_algebraic_chord_region(policy: &CurveContext, reversed: boo
     .unwrap()
 }
 
+/// Use independent algebraic intercepts to construct exterior cuts on a triangle. Verify
+/// the original edges, new lobe and connector for both a chamfer and a major-arc fillet.
 #[test]
 fn independent_field_corner_edits_preserve_normalized_sets() {
     let x_leg = q(1, 2).sqrt().unwrap();
@@ -11652,6 +11824,8 @@ fn nonlinear_algebraic_endpoint_region(policy: &CurveContext, reversed: bool) ->
     .unwrap()
 }
 
+/// With a √2 setback, extending a nonlinear side adds chamfer candidates. Check
+/// retention of the side and trace reuse of the correlated chord certificate.
 #[test]
 fn nonlinear_algebraic_endpoint_chamfer_uses_complete_incident_ray() {
     let setback = Real::from(2_i8).sqrt().unwrap();
@@ -11729,6 +11903,8 @@ fn nonlinear_algebraic_endpoint_chamfer_uses_complete_incident_ray() {
     }
 }
 
+/// Extend a radius-1/10 fillet past algebraic endpoints. Check the surviving parabola by
+/// its homogeneous identity XW = Y² and locate material in the exterior lobe.
 #[test]
 fn nonlinear_algebraic_endpoint_fillet_uses_complete_incident_domain() {
     let radius = q(1, 10);
@@ -11912,6 +12088,8 @@ fn nonlinear_algebraic_endpoint_fillet_uses_complete_incident_domain() {
     }
 }
 
+/// Offset a boundary with nonlinear algebraic endpoints by 1/100 in either traversal.
+/// Require a nonempty classified result containing an analytic parallel.
 #[test]
 fn nonlinear_algebraic_endpoint_images_reenter_exact_offset_kernel() {
     let distance = q(1, 100);
@@ -11945,6 +12123,8 @@ fn nonlinear_algebraic_endpoint_images_reenter_exact_offset_kernel() {
     }
 }
 
+/// Close the region with a chord joining independent algebraic fields. Check interior,
+/// exterior and boundary classifications against exact points.
 #[test]
 fn independent_field_algebraic_chord_closes_and_classifies_a_region() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -11974,6 +12154,8 @@ fn independent_field_algebraic_chord_closes_and_classifies_a_region() {
     }
 }
 
+/// Certify a collinear overlap with a nonzero parallel in either traversal. Require
+/// complete evidence and trace use of the regular rational component.
 #[test]
 fn independent_field_chord_publishes_nonzero_parallel_line_overlap() {
     let tenth = r!(1 / 10);
@@ -12176,6 +12358,9 @@ fn independent_field_chord_publishes_nonzero_parallel_line_overlap() {
     }
 }
 
+/// Intersect a chord without a represented line with a nonrational parallel. Verify a
+/// transverse contact, complete evidence and nonempty Boolean intersection and
+/// difference.
 #[test]
 fn independent_field_chord_crosses_a_genuine_analytic_parallel_boolean() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -12293,6 +12478,8 @@ fn independent_field_chord_crosses_a_genuine_analytic_parallel_boolean() {
     }
 }
 
+/// Recover a transverse endpoint contact with a nonrational parallel. Check its exact
+/// chord parameter again after reversal.
 #[test]
 fn independent_field_chord_replays_a_genuine_parallel_endpoint_contact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -12964,6 +13151,8 @@ fn nonrepresented_chord_selected_circle_corner_region(
     .unwrap()
 }
 
+/// Fillet perpendicular algebraic chords at radius 1/100. Both incident chords must meet
+/// the inserted arc only at their shared endpoint, in either traversal.
 #[test]
 fn nonrepresented_cardinal_chord_pair_fillets_through_shared_carriers() {
     let radius = r!(1 / 100);
@@ -13029,6 +13218,8 @@ fn nonrepresented_cardinal_chord_pair_fillets_through_shared_carriers() {
     }
 }
 
+/// Extending oblique chords on independent supports adds solutions. Retain both source
+/// tangencies and check that adjacent chords have no further contact with the arc.
 #[test]
 fn independent_oblique_chord_pair_fillets_extend_on_infinite_supports() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -13163,6 +13354,8 @@ fn independent_oblique_chord_pair_fillets_extend_on_infinite_supports() {
     }
 }
 
+/// Cross the fillet of two oblique algebraic chords with a rational line. Every contact
+/// must be transverse and evaluable through the retained parameter map.
 #[test]
 fn independent_oblique_chord_pair_fillet_crosses_a_rational_line_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -13271,6 +13464,8 @@ fn independent_oblique_chord_pair_fillet_crosses_a_rational_line_exactly() {
     }
 }
 
+/// Cross a chord-pair fillet with algebraic chords from two fields. Trace the quadratic
+/// solve in the chord-normal frame and exclude the general projective fallback.
 #[test]
 fn independent_oblique_chord_pair_fillet_crosses_algebraic_chords_exactly() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -13461,6 +13656,8 @@ fn independent_oblique_chord_pair_fillet_crosses_algebraic_chords_exactly() {
     }
 }
 
+/// Fillet a chord and rational arc at radii 1/100 and 3/2. Inspect surviving arcs across
+/// all loops and check the radius directly at each end and the midpoint.
 #[test]
 fn nonrepresented_chord_and_retained_rational_arc_share_the_fillet_kernel() {
     for radius in [r!(1 / 100), r!(3 / 2)] {
@@ -13597,6 +13794,8 @@ fn nonrepresented_chord_and_retained_rational_arc_share_the_fillet_kernel() {
     }
 }
 
+/// Recover curves and paths from retained boundaries. Check that clones reuse the curve
+/// slice, replay shares parameter domains and endpoint evidence survives.
 #[test]
 fn boundary_curve_views_share_retained_domains_and_endpoint_evidence() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -13626,6 +13825,8 @@ fn boundary_curve_views_share_retained_domains_and_endpoint_evidence() {
     }
 }
 
+/// Regularize extended chord and arc fillet candidates with their retained contacts.
+/// Require a nonempty filled-left result that stays unchanged on a second pass.
 #[test]
 fn selected_corner_candidates_reenter_normalization_with_retained_contacts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -13673,6 +13874,8 @@ fn selected_corner_candidates_reenter_normalization_with_retained_contacts() {
     }
 }
 
+/// Extend an oblique chord and rational arc beyond their trims. Require additional
+/// fillet solutions and replay of tangency and endpoint-only chord contacts.
 #[test]
 fn general_nonrepresented_chord_and_retained_rational_arc_complete_the_fillet_kernel() {
     let radius = r!(1 / 100);
@@ -13760,6 +13963,8 @@ fn general_nonrepresented_chord_and_retained_rational_arc_complete_the_fillet_ke
     }
 }
 
+/// Pair an oblique chord with a major rational arc. A radius-1/100 fillet must remain
+/// available after degree elevation or reversal, with or without extension.
 #[test]
 fn major_retained_rational_arc_and_general_chord_share_the_fillet_kernel() {
     let radius = r!(1 / 100);
@@ -13795,6 +14000,8 @@ fn major_retained_rational_arc_and_general_chord_share_the_fillet_kernel() {
     }
 }
 
+/// Extending the chord and selected circle exposes a complementary branch. Check
+/// surviving fillets across all regularized loops, including results split by the edit.
 #[test]
 fn nonrepresented_chord_and_selected_circle_complete_the_fillet_kernel() {
     let radius = r!(1 / 10);
@@ -13905,6 +14112,8 @@ fn nonrepresented_chord_and_selected_circle_complete_the_fillet_kernel() {
     }
 }
 
+/// The fixed center of a collapsed selected circle rules out a tangent fillet against
+/// the algebraic chord in both orientations.
 #[test]
 fn collapsed_selected_circle_center_classifies_nonrepresented_chord() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -13932,6 +14141,8 @@ fn collapsed_selected_circle_center_classifies_nonrepresented_chord() {
     }
 }
 
+/// Follow both semicircle charts through one-, two- and three-piece extensions. Check
+/// cyclic chart joins and replay the terminal point from angular cuts.
 #[test]
 fn selected_circle_extension_reconstructs_every_half_chart_path() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -14123,6 +14334,8 @@ fn selected_circle_extension_reconstructs_every_half_chart_path() {
     }
 }
 
+/// Extend an algebraic chord and line to recover a second fillet branch. Verify retained
+/// tangencies and endpoint-only chord contacts across the output loops.
 #[test]
 fn nonrepresented_chord_line_corner_fillets_through_shared_carriers() {
     let radius = r!(1 / 100);
@@ -14212,6 +14425,8 @@ fn nonrepresented_chord_line_corner_fillets_through_shared_carriers() {
     }
 }
 
+/// Fillet an algebraic chord and analytic parallel, allowing extension to add solutions.
+/// Check retained circular contacts and the adjacent chord’s endpoint proof.
 #[test]
 fn nonrepresented_chord_parallel_corner_fillets_without_reintersection() {
     let radius = r!(1 / 100);
@@ -14312,6 +14527,8 @@ fn nonrepresented_chord_parallel_corner_fillets_without_reintersection() {
     }
 }
 
+/// An offset chord keeps both endpoints as chord-parallel images. Cross a nonrational
+/// parallel transversely in each direction without a represented line.
 #[test]
 fn retained_offset_independent_chord_crosses_a_genuine_analytic_parallel() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -14388,6 +14605,8 @@ fn retained_offset_independent_chord_crosses_a_genuine_analytic_parallel() {
     }
 }
 
+/// Compose signed offsets at a stationary endpoint. Locate the new endpoint at the total
+/// distance and keep the tangent chord anchored at the previous image through reversal.
 #[test]
 fn retained_stationary_endpoint_composition_keeps_source_and_tangent_anchor() {
     let source = RationalBezier2::try_new(
@@ -14529,6 +14748,8 @@ fn selected_cusp_parabola_range(
     (parallel, fragment)
 }
 
+/// Two existing cusps split one selected input into three spans. Check the middle
+/// branch’s opposite distance correction and the endpoints in traversal order.
 #[test]
 fn selected_parallel_offset_partitions_existing_cusps_before_composition() {
     let distance = r!(1 / 16);
@@ -14620,6 +14841,8 @@ fn selected_parallel_offset_partitions_existing_cusps_before_composition() {
     }
 }
 
+/// Reject coalescing across cusps even when the two midpoint signs agree. Repeat with
+/// the traversal reversed.
 #[test]
 fn selected_parallel_coalescing_requires_regular_cells() {
     let half = r!(1 / 2);
@@ -14651,6 +14874,8 @@ fn selected_parallel_coalescing_requires_regular_cells() {
     }
 }
 
+/// Use the incident branch to sign the horizontal tangent at each selected endpoint. The
+/// offset scale changes sign between the outer endpoints and the midpoint.
 #[test]
 fn selected_parallel_endpoint_tangents_use_the_incident_branch() {
     let vertical = CurveTangent2::RepresentedDirection((Real::zero(), Real::one()));
@@ -14710,6 +14935,8 @@ fn selected_parallel_endpoint_tangents_use_the_incident_branch() {
     }
 }
 
+/// The cubic’s derivative vanishes at 1/2 without reversing. Preserve two regular spans
+/// meeting at the same point and check their tangent signs in both traversals.
 #[test]
 fn selected_parallel_offset_preserves_stationary_branch_frames() {
     // P(u)=((2u-1)^3,0). The derivative vanishes at 1/2 without
@@ -14798,6 +15025,8 @@ fn selected_parallel_offset_preserves_stationary_branch_frames() {
     }
 }
 
+/// Compose the second signed distance in the retained quadratic’s traversal direction.
+/// Keep a single parallel with the expected reversal flag.
 #[test]
 fn retained_parallel_offset_composition_respects_traversal_orientation() {
     let policy = CurveContext::STRICT;
@@ -14839,6 +15068,8 @@ fn retained_parallel_offset_composition_respects_traversal_orientation() {
     }
 }
 
+/// The new parabola offset has a cusp at 1/2. Split the source there and exchange the
+/// two ranges when the input traversal reverses.
 #[test]
 fn retained_parallel_offset_composition_splits_new_cusps_in_traversal_order() {
     let policy = CurveContext::STRICT;
@@ -14894,6 +15125,8 @@ fn retained_parallel_offset_composition_splits_new_cusps_in_traversal_order() {
     }
 }
 
+/// Merge two regular pieces split only by an algebraic arrangement parameter. Recover
+/// the unit interval and retain traversal through another offset.
 #[test]
 fn retained_parallel_offset_coalesces_non_cusp_algebraic_arrangement_partitions() {
     let construction_policy = CurveContext::STRICT;
@@ -15064,6 +15297,8 @@ fn retained_parallel_offset_coalesces_non_cusp_algebraic_arrangement_partitions(
     }
 }
 
+/// Reject a merge across a selected algebraic cusp. Its two incident ranges have
+/// different offset scale signs.
 #[test]
 fn retained_parallel_offset_preserves_algebraic_cusp_partition() {
     let construction_policy = CurveContext::STRICT;
@@ -15322,6 +15557,8 @@ fn regularized_analytic_loop_roles_follow_exact_nesting() {
     );
 }
 
+/// Nest three scaled triangles with algebraic chords. Preserve material, hole and island
+/// roles and assign the hole only to the outer profile.
 #[test]
 fn regularized_composite_chord_roles_preserve_nested_islands_and_profiles() {
     for (policy, reversed) in [
@@ -15429,6 +15666,8 @@ fn regularized_composite_chord_roles_preserve_nested_islands_and_profiles() {
     }
 }
 
+/// Both coordinates vanish at an irrational split of the cubic (2t² − 1, 2t³ − t).
+/// Reject a line replacement despite the simple endpoint.
 #[test]
 fn exact_line_fragment_lowering_rejects_nonlinear_algebraic_source() {
     let policy = CurveContext::STRICT;
@@ -15477,6 +15716,8 @@ fn exact_line_fragment_lowering_rejects_nonlinear_algebraic_source() {
     ));
 }
 
+/// Sharing a parameter cannot certify a finite junction at a pole. Check both simple and
+/// double denominator zeros at 1/2 and compare with finite ranges.
 #[test]
 fn retained_boundary_identity_requires_finite_affine_endpoints() {
     // The line has W(t)=1-2t; the conic has W(t)=(1-2t)^2.
@@ -15529,6 +15770,8 @@ fn retained_boundary_identity_requires_finite_affine_endpoints() {
     }
 }
 
+/// Bound the cache overhead, require a one-word region handle and check that canonical
+/// empty handles share storage even when a clone is consumed.
 #[test]
 fn curve_region_is_one_word_and_empty_data_is_process_shared() {
     assert!(
@@ -15548,6 +15791,8 @@ fn curve_region_is_one_word_and_empty_data_is_process_shared() {
     assert!(first.clone().into_boundary_loops().is_empty());
 }
 
+/// Normalize an authored region through two handles. The certified image must be shared
+/// and remain queryable after the original storage is released.
 #[test]
 fn authored_region_clones_share_certified_normalization_without_retaining_the_input() {
     let path = CurvePath2::try_new(vec![
@@ -15593,6 +15838,8 @@ fn authored_region_clones_share_certified_normalization_without_retaining_the_in
     }
 }
 
+/// An unarranged rational boundary crosses a rectangle. Require a boundary blocker for
+/// both native nesting and loop-role assignment.
 #[test]
 fn raw_crossing_loops_need_arrangement_before_nesting() {
     let curved = CurvePath2::try_new(vec![
@@ -15631,6 +15878,8 @@ fn raw_crossing_loops_need_arrangement_before_nesting() {
     }
 }
 
+/// Strict construction blocks on an unresolved closure. Check the preview receipt on the
+/// empty result separately from a strictly certified empty control.
 #[test]
 fn boundary_path_construction_obeys_selected_terminal_policy() {
     let start = Point2::new(Real::e().sin(), Real::zero());
@@ -15685,6 +15934,8 @@ fn boundary_path_construction_obeys_selected_terminal_policy() {
     assert!(exact.data.strict_materialized_connectivity_certified);
 }
 
+/// Measure an unresolved rational line and its enclosing loop. Verify the qualified area
+/// and moments, then check that a strict query cannot inherit the preview decision.
 #[test]
 fn rational_line_measurements_obey_policy_and_isolate_cached_certainty() {
     let undecidable_zero = terminally_unresolved_zero();
@@ -15795,6 +16046,8 @@ fn rational_line_measurements_obey_policy_and_isolate_cached_certainty() {
     );
 }
 
+/// Check the transformed control point and certainty of region edits. Strict
+/// segmentation and offset stay blocked where the preview policy consumes its terminal.
 #[test]
 fn curve_region_mutations_report_selected_terminal_policy() {
     let undecidable_zero = terminally_unresolved_zero();
@@ -15991,6 +16244,8 @@ fn single_quadratic_loop_region(clockwise: bool) -> CurveRegion2 {
     .expect("one retained loop")
 }
 
+/// A clone shares the region and warms the original signed-area cache. Consuming the
+/// clone leaves the original loop available.
 #[test]
 fn curve_region_clones_share_geometry_and_lazy_caches() {
     let region = single_quadratic_loop_region(false);
@@ -16018,6 +16273,8 @@ fn curve_region_clones_share_geometry_and_lazy_caches() {
     assert_eq!(region.len(), 1);
 }
 
+/// Read the filled side from a single square’s signed area in either orientation. The
+/// nesting bounds must stay uninitialized.
 #[test]
 fn single_loop_filled_side_uses_area_without_constructing_nesting_bounds() {
     let policy = CurveContext::STRICT;
@@ -16035,6 +16292,8 @@ fn single_loop_filled_side_uses_area_without_constructing_nesting_bounds() {
     }
 }
 
+/// Compare the native query box to the exact control hull and check containment at the
+/// nine eighth-step parameters.
 #[test]
 fn native_query_bounds_use_exact_conservative_control_hulls() {
     let policy = CurveContext::STRICT;
@@ -16094,6 +16353,8 @@ fn independent_region_orientations_share_equal_conic_area_kernels() {
     assert_eq!(cache.retained_integral_count(), 1);
 }
 
+/// A conic with weights 1, −1, 1 has a projective singularity. Even a distant point
+/// query must preserve the boundary blocker.
 #[test]
 fn retained_subcurve_point_query_preserves_projective_denominator_uncertainty() {
     let conic = RationalQuadraticBezier2::try_new(
@@ -16113,6 +16374,9 @@ fn retained_subcurve_point_query_preserves_projective_denominator_uncertainty() 
     );
 }
 
+/// Recover native circular geometry from rational semicircle spans with irrational
+/// weights. Verify interior, boundary and exterior classifications and the cached
+/// specialization.
 #[test]
 fn irrational_weight_semicircle_region_recovers_exact_native_accelerator() {
     let policy = CurveContext::STRICT;
@@ -16176,6 +16440,8 @@ fn irrational_weight_semicircle_region_recovers_exact_native_accelerator() {
     ));
 }
 
+/// Compare the moments of nonuniform rational line parameterizations with the exact line
+/// integral from (2, 0) to (4, 2).
 #[test]
 fn nonuniform_rational_line_images_use_exact_geometric_moments() {
     let expected = BezierAreaMoments2::line_contribution(&p(2, 0), &p(4, 2)).unwrap();
@@ -16214,6 +16480,8 @@ fn nonuniform_rational_line_images_use_exact_geometric_moments() {
     );
 }
 
+/// Regularize overlapping material and hole rectangles with nonzero fill. The left probe
+/// stays inside and the right probe lies outside.
 #[test]
 fn explicit_signed_loops_classify_after_regularization() {
     fn rectangle(min_x: i32, max_x: i32) -> CurvePath2 {
@@ -17080,4 +17348,216 @@ fn retained_loop_canonicalization_preserves_refusal() {
         });
         assert_eq!(build().unwrap().signed_area(), Ok(Some(r!(4))));
     }
+}
+
+/// A certified join supplies connectivity only. It cannot authorize the
+/// remaining provenance checks once the work scope has been denied.
+#[test]
+fn certified_chain_refusal_keeps_work_and_source_identity() {
+    let square = single_quadratic_loop_region(false);
+    let fragments = square.boundary_loops()[0].fragments();
+    let sources = (0..4)
+        .map(|i| CurveRegionFragmentSource2::new(7 + i, i, 0))
+        .collect::<Vec<_>>();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let build = || {
+            [
+                CurveRegionBoundaryLoop2::try_new_from_certified_arrangement_chain(
+                    fragments.to_vec(),
+                    sources.clone(),
+                    &policy,
+                ),
+                CurveRegionBoundaryLoop2::try_new_from_certified_connected_chain(
+                    fragments.to_vec(),
+                    Some(sources.clone()),
+                    &policy,
+                ),
+            ]
+        };
+        let check = || {
+            for result in build() {
+                let boundary = result.unwrap();
+                assert_eq!(boundary.fragments(), fragments);
+                assert_eq!(boundary.arrangement_sources(), Some(sources.as_slice()));
+                assert_eq!(boundary.signed_area(), Ok(Some(r!(4))));
+            }
+        };
+        check();
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                build().map(|result| matches!(
+                    result,
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    })
+                )),
+                [true; 2]
+            );
+        });
+        check();
+    }
+}
+
+/// A refused range proof must not turn a valid increasing interval into
+/// invalid topology. A genuinely reversed interval still fails after retry.
+#[test]
+fn retained_range_keeps_refusal_distinct_from_bad_order() {
+    let start = BezierParameter2::Exact(r!(0));
+    let end = BezierParameter2::Exact(r!(1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let order = || validate_retained_fragment_parameter_order(&start, &end, &policy);
+        order().unwrap();
+        crate::test_support::after_denial(|| {
+            let result = order();
+            assert!(
+                matches!(
+                    result,
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    })
+                ),
+                "{result:?}"
+            );
+        });
+        order().unwrap();
+        assert!(matches!(
+            validate_retained_fragment_parameter_order(&end, &start, &policy),
+            Err(CurveError::Topology(_))
+        ));
+    }
+}
+
+/// Replaying a closed graph still consumes the work scope even when there
+/// are no fragments. A retry restores source order under either validation path.
+#[test]
+fn retained_traversal_refusal_includes_empty_and_certified_chains() {
+    let square = single_quadratic_loop_region(false);
+    let fragments = square.boundary_loops()[0].fragments();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for pieces in [&fragments[..0], fragments] {
+            let graph = BezierArrangementGraph2::from_certified_fragments(
+                pieces
+                    .iter()
+                    .cloned()
+                    .enumerate()
+                    .map(|(i, f)| crate::BezierArrangementFragment2::new(i, 0, f))
+                    .collect(),
+            );
+            let Classification::Decided(walk) = graph.traverse_retained_with_tangent_order(&policy)
+            else {
+                panic!("closed graph")
+            };
+            let build = || {
+                [
+                    CurveRegion2::from_certified_arrangement_traversal(&graph, &walk, &policy),
+                    CurveRegion2::from_arrangement_traversal_raw(&graph, &walk, &policy, true),
+                ]
+            };
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    build().map(|value| matches!(
+                        value,
+                        Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                    )),
+                    [true; 2]
+                );
+            });
+            for result in build() {
+                let Classification::Decided(region) = result else {
+                    panic!("retry must assemble the retained chain")
+                };
+                assert_eq!(region.is_empty(), pieces.is_empty());
+                if !pieces.is_empty() {
+                    let [boundary] = region.boundary_loops() else {
+                        panic!("one square")
+                    };
+                    assert_eq!(boundary.fragments(), pieces);
+                    let sources = (0..4)
+                        .map(|i| CurveRegionFragmentSource2::new(i, i, 0))
+                        .collect::<Vec<_>>();
+                    assert_eq!(boundary.arrangement_sources(), Some(sources.as_slice()));
+                }
+            }
+        }
+    }
+}
+
+/// Even an exact parameter needs a finite source image. Work denial
+/// during that check or a cyclic endpoint comparison must remain typed.
+#[test]
+fn retained_source_and_join_validation_preserve_refusal() {
+    let source = BezierSubcurve2::Quadratic(QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 0)));
+    let square = single_quadratic_loop_region(false);
+    let fragments = square.boundary_loops()[0].fragments();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let validate = || {
+            [
+                validate_retained_source_endpoint_image(
+                    &BezierParameter2::Exact(r!(0)),
+                    &source,
+                    None,
+                    &policy,
+                ),
+                validate_retained_boundary_loop_connectivity(fragments, &policy),
+            ]
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                validate().map(|result| matches!(
+                    result,
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    })
+                )),
+                [true; 2]
+            );
+        });
+        for result in validate() {
+            result.unwrap();
+        }
+        assert!(matches!(
+            validate_retained_boundary_loop_connectivity(&fragments[..3], &policy),
+            Err(CurveError::Topology(_))
+        ));
+    }
+}
+
+/// The sampling adapter must observe a refusal even when the loop already
+/// has a compatible connectivity proof. Recheck the same proof on retry.
+#[test]
+fn retained_connectivity_replay_respects_work_refusal() {
+    let square = single_quadratic_loop_region(false);
+    let boundary = &square.boundary_loops()[0];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        boundary.replay_connectivity(&policy).unwrap();
+        crate::test_support::after_denial(|| {
+            let result = boundary.replay_connectivity(&policy);
+            assert!(
+                matches!(&result,Err(ExactCurveError::Blocked(blocker))
+                if blocker.reason()==UncertaintyReason::BudgetExhausted
+                    && blocker.operation()==CurveOperation2::Evaluation && blocker.family().is_none()),
+                "{result:?}"
+            );
+        });
+        boundary.replay_connectivity(&policy).unwrap();
+    }
+}
+
+/// A storage refusal is independent of the ambient work budget. Only
+/// geometric declines use the validation diagnostic.
+#[test]
+fn retained_evidence_preserves_explicit_resource_errors() {
+    for reason in [
+        UncertaintyReason::StorageUnavailable,
+        UncertaintyReason::BudgetExhausted,
+    ] {
+        assert!(
+            matches!(require_retained_proof::<()>(Classification::Uncertain(reason), |_| panic!("unexpected topology error")),
+            Err(CurveError::UncertainFiniteCurveProjection { reason: actual }) if actual == reason)
+        );
+    }
+    assert!(
+        matches!(require_retained_proof::<()>(Classification::Uncertain(UncertaintyReason::Boundary), |_| "missing join".into()),
+        Err(CurveError::Topology(message)) if message=="missing join")
+    );
 }

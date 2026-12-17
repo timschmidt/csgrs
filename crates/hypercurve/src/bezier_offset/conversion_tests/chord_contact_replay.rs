@@ -493,3 +493,88 @@ fn axis_clip_replays_pair_policy() {
     );
     assert!(cached.into_inner().is_some());
 }
+
+/// The left half of the unit circle about (√2, 0) cuts the unit line
+/// at x = √2 − 1. Its offset ancestor runs from x = 0 to x = 4.
+/// Keep the finite line's parameter even when the ancestor could supply
+/// the same contact in a different chart.
+#[test]
+fn finite_line_contact_keeps_its_own_recursive_parameter() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let centers =
+            QuadraticBezier2::from_line_segment(LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap())
+                .parallel_left(r!(0))
+                .unwrap();
+        let circle = decided_ok(
+            BezierAlgebraicCuspSemicircle2::from_selected_parallel_normal(
+                centers,
+                BezierParameter2::Algebraic(crate::test_support::sqrt_half_parameter()).into(),
+                r!(1),
+                false,
+                &policy,
+            ),
+        )
+        .unwrap();
+        let ancestor = decided_ok(BezierAlgebraicChord2::try_new(
+            pt!(0, -1).into(),
+            pt!(4, -1).into(),
+            &policy,
+        ))
+        .parallel_left_retained(r!(1), &policy)
+        .unwrap();
+        let line = ancestor
+            .chord_between_certified_ordered_support_points(
+                pt!(0, 0).into(),
+                pt!(1, 0).into(),
+                &policy,
+            )
+            .unwrap();
+        for (finite, polynomial) in [
+            (line.clone(), [r!(-1), r!(2), r!(1)]),
+            (line.reversed(), [r!(2), r!(-4), r!(1)]),
+        ] {
+            let solve = || circle.chord_intersections_prefer_exact_line(&finite, true, &policy);
+            after_denial(|| {
+                assert!(matches!(
+                    solve(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                ))
+            });
+            let contacts = decided_ok(solve());
+            let [contact] = contacts.as_slice() else {
+                panic!("one interior contact")
+            };
+            let scalar = contact
+                .point
+                .as_algebraic_cusp_chord()
+                .and_then(|p| p.recursive_quadratic_line_parameter())
+                .expect("the finite line must retain its recursive contact parameter");
+            let parameter = CurveParameter2::from_recursive_projective(scalar);
+            assert_eq!(
+                decided_ok(parameter.polynomial_sign(&polynomial, &policy)),
+                RealSign::Zero
+            );
+            assert_eq!(
+                decided_ok(parameter.cmp_by_refinement(&r!(0).into(), &policy)),
+                Greater
+            );
+            assert_eq!(
+                decided_ok(parameter.cmp_by_refinement(&r!(1).into(), &policy)),
+                Less
+            );
+        }
+        let short = ancestor
+            .chord_between_certified_ordered_support_points(
+                pt!(0, 0).into(),
+                Point2::new(r!(1 / 4), r!(0)).into(),
+                &policy,
+            )
+            .unwrap();
+        assert!(
+            decided_ok(circle.chord_intersections_prefer_exact_line(&short, true, &policy))
+                .is_empty()
+        );
+    }
+}

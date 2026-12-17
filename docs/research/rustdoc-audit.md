@@ -52436,6 +52436,47 @@ Local evidence branch `rustdoc-native-regions-20261217` at
 `4e5952c32a80c6182b9193b549e2847764b72949` retains `docs/evidence/2026-12-17-native-regions`
 (58 files, 700,089 bytes, digest `c56c3ac2ce6f5448f61a5681bd5a02c00becd9769f7f0c4d83c1fd7e224a092a`).
 
+## Hypercurve retained loops and finite line contact (17 December 2026)
+
+Base `7cafd4de4f4e0402349156d9166270d9909aa4d0`. For P14, P17–P20 and P37, reviewed retained
+validation and arrangement traversal in `crates/hypercurve/src/bezier_region.rs`,
+the assertions behind 123 missing test descriptions in its `tests.rs`,
+and the relevant projection, Boolean, fillet and offset consumers.
+This is a scoped review of the affected paths.
+
+Five new witnesses reproduced work denial lost during certified chain
+construction, source and join validation, range comparison, traversal and
+connectivity replay. Reuse the projection and construction checks, preserving
+resource reasons separately from geometric topology diagnostics. A sixth
+test exercises explicit storage, work and geometric failures.
+
+The optimized selection also exposed an existing fillet failure, reproduced
+independently on the base. In `bezier_offset/cusp_semicircle/chord_kernel.rs`
+a represented parallel support took precedence over the finite line chart.
+For the selected normal case, let the requested exact line keep its recursive
+parameter before trying the ancestor. Preserve resource refusal on either
+path. The original fillet assertion now passes. A seventh test in
+`bezier_offset/conversion_tests/chord_contact_replay.rs` checks both directions
+of the unit segment at `x = √2 − 1`, a shorter disjoint segment and retry.
+The two diagnostic runs show two direct recursive contacts per policy after
+repair and no retained chord fallback for that fixture.
+
+Guard all 176 retained-region and 21 chord-contact registrations in
+`scripts/test-hypercurve-rustdoc.py`. Both configurations rejected each
+removed description. The inventories still show 454 missing registered test
+descriptions, 122 nonpublic declarations and nine handwritten trait members
+per configuration, plus exports and generated items.
+
+The final default selection passed 161 tests and the optimized all-feature
+selection passed 494. Formatting, Hypercurve all-feature library and test
+Clippy with warnings denied, both private HTML and JSON builds, test
+expansions, 10 doctests per configuration and focused script checks passed.
+Full workflow runs remain waived. No performance claim.
+
+Local evidence branch `rustdoc-retained-loop-proofs-20261217` at
+`17b3da7df3ef432929e3e72fdda2f180e0902638` retains `docs/evidence/2026-12-17-retained-loop-proofs`
+(82 files, 1,187,252 bytes, digest `7a61cfdf2adb6483eff3a39f08b1e89860f0765e2fac8d0b589ee5b2258b0ff4`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

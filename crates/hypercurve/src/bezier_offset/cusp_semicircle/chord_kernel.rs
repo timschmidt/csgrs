@@ -7948,27 +7948,33 @@ impl BezierAlgebraicCuspSemicircle2 {
                 return Ok(decided);
             }
         }
-        // A procedural displaced support is more compact and more complete
-        // than any Cartesian line synthesized from its endpoint provenance.
-        // Consult it even when a strict affine support adapter exists: the
-        // latter deliberately cannot materialize two correlated displaced
-        // endpoints into independent coordinate fields.
-        let procedural_support = self.represented_parallel_support_chord_intersections_in_domain(
-            chord,
-            clip_to_finite_chord,
-            policy,
-        )?;
-        match procedural_support {
-            Classification::Decided(Some(intersections)) => {
-                #[cfg(feature = "dispatch-trace")]
+        // An authored finite line can carry offset ancestry only to prove
+        // tangency. Its own unit parameter must survive the selected-circle
+        // solve. For other chords the procedural support remains primary.
+        let prefer_finite_line = prefer_selected_parallel_exact_line && clip_to_finite_chord;
+        let procedural_contacts = || -> CurveResult<Classification<Option<_>>> {
+            let contacts = decided!(
+                crate::policy::optional_specialization(
+                    self.represented_parallel_support_chord_intersections_in_domain(
+                        chord,
+                        clip_to_finite_chord,
+                        policy,
+                    )?
+                ),
+                Ok
+            );
+            #[cfg(feature = "dispatch-trace")]
+            if contacts.is_some() {
                 hyperreal::dispatch_trace::record(
                     "hypercurve",
                     "algebraic-circle-chord-kernel",
                     "represented-parallel-support",
                 );
-                return Ok(Classification::Decided(intersections));
             }
-            Classification::Decided(None) | Classification::Uncertain(_) => {}
+            Ok(Classification::Decided(contacts))
+        };
+        if !prefer_finite_line && let Some(contacts) = decided!(procedural_contacts()?, Ok) {
+            return Ok(Classification::Decided(contacts));
         }
         // One procedural endpoint and one represented endpoint already have a
         // correlation-preserving dense line/circle kernel. Run it before the
@@ -8137,7 +8143,13 @@ impl BezierAlgebraicCuspSemicircle2 {
                         policy,
                     );
                 }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {}
+            }
+            if prefer_finite_line && let Some(contacts) = decided!(procedural_contacts()?, Ok) {
+                return Ok(Classification::Decided(contacts));
             }
             #[cfg(feature = "dispatch-trace")]
             hyperreal::dispatch_trace::record(
