@@ -45,7 +45,7 @@ use crate::classify::{
     classify_oriented_line, compare_reals, in_closed_unit_interval, is_zero, real_sign,
 };
 use crate::intersect::{circle_relation_from_supports, oriented_param_range_overlap};
-use crate::policy::{PolicyClassificationCache, resolve_cached_classification};
+use crate::policy::{PolicyClassificationCache, decided_after_work, resolve_cached_classification};
 use crate::{
     Aabb2, Axis2, BezierLineContactKind, BezierLineContactRelation, BezierLineCrossingDirection,
     BezierLineImageFitRelation, BezierParameter2, BezierParameterPolynomial, BezierParameterRange2,
@@ -1433,6 +1433,28 @@ fn append_complete_rational_contacts(
     }
 }
 
+/// Prove a property by either coordinate, trying the horizontal axis first.
+/// A positive proof can resolve an ordinary uncertainty on the other axis.
+/// A work or storage refusal ends the search even after a prior uncertainty.
+pub(crate) fn prove_on_either_axis(
+    mut proof: impl FnMut(Axis2) -> CurveResult<Classification<bool>>,
+) -> CurveResult<Classification<bool>> {
+    let mut uncertainty = None;
+    for axis in [Axis2::X, Axis2::Y] {
+        match crate::policy::classify_result_with_work(|| proof(axis))? {
+            Classification::Decided(true) => return Ok(Classification::Decided(true)),
+            Classification::Decided(false) => {}
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Ok(Classification::Uncertain(reason));
+            }
+            Classification::Uncertain(reason) => {
+                uncertainty.get_or_insert(reason);
+            }
+        }
+    }
+    Ok(uncertainty.map_or(Classification::Decided(false), Classification::Uncertain))
+}
+
 impl PartialEq for RationalBezier2 {
     /// Compare shared storage or the full ordered homogeneous net. Equivalent
     /// images can differ under rescaling or parameter reversal.
@@ -2185,18 +2207,9 @@ impl RationalBezier2 {
         let power_basis = self.homogeneous_power_basis()?;
         let image = rational_point_image_from_power_basis(
             parameter,
-            decided!(
-                crate::bezier_algebraic_image::quotient::copy(&power_basis.x_numerator),
-                Ok
-            ),
-            decided!(
-                crate::bezier_algebraic_image::quotient::copy(&power_basis.y_numerator),
-                Ok
-            ),
-            decided!(
-                crate::bezier_algebraic_image::quotient::copy(&power_basis.weight),
-                Ok
-            ),
+            decided!(crate::storage::copy(&power_basis.x_numerator), Ok),
+            decided!(crate::storage::copy(&power_basis.y_numerator), Ok),
+            decided!(crate::storage::copy(&power_basis.weight), Ok),
             policy,
         )?;
         decided!(crate::policy::decided_after_work(()), Ok);
@@ -2236,18 +2249,9 @@ impl RationalBezier2 {
         let power_basis = self.homogeneous_power_basis()?;
         let images = rational_derivative_images_from_power_basis(
             parameter,
-            decided!(
-                crate::bezier_algebraic_image::quotient::copy(&power_basis.x_numerator),
-                Ok
-            ),
-            decided!(
-                crate::bezier_algebraic_image::quotient::copy(&power_basis.y_numerator),
-                Ok
-            ),
-            decided!(
-                crate::bezier_algebraic_image::quotient::copy(&power_basis.weight),
-                Ok
-            ),
+            decided!(crate::storage::copy(&power_basis.x_numerator), Ok),
+            decided!(crate::storage::copy(&power_basis.y_numerator), Ok),
+            decided!(crate::storage::copy(&power_basis.weight), Ok),
             policy,
             max_order,
         )?;
@@ -2258,7 +2262,7 @@ impl RationalBezier2 {
                 .all(|image| image.status() == crate::BezierAlgebraicImageStatus::Transformed)
         {
             // Retained expressions own this parameter and must not form a cache cycle.
-            let retained = decided!(crate::bezier_algebraic_image::quotient::copy(images), Ok);
+            let retained = decided!(crate::storage::copy(images), Ok);
             decided!(
                 parameter.retain_rational_bezier_derivative_images(self, retained),
                 Ok
@@ -2931,7 +2935,10 @@ impl RationalBezier2 {
         }
     }
 
-    /// Splits this curve exactly at one represented parameter.
+    /// Split in homogeneous coordinates at a represented unit parameter.
+    /// Both children inherit the oriented source chart. Unproved unit membership
+    /// or a blocked endpoint projection withholds both children. The working
+    /// triangle uses a shrinking row and checks for cancellation between levels.
     pub fn split_at_exact(&self, parameter: &Real) -> crate::ExactCurveResult<(Self, Self)> {
         self.split_at_exact_with_policy(parameter, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -2968,53 +2975,60 @@ impl RationalBezier2 {
         root_parameter: Option<Real>,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(Self, Self)>> {
-        if in_closed_unit_interval(parameter, policy) != Some(true) {
-            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-        }
-        self.retain_root_image_injectivity(policy);
-        if self.degree() == 2 {
-            let _ = self.implicit_quadratic_conic(policy);
-        }
-        let mut level = self.homogeneous_controls().to_vec();
-        let mut left = Vec::with_capacity(level.len());
-        let mut right = Vec::with_capacity(level.len());
-        let one_minus_parameter = Real::one() - parameter;
-        let is_midpoint = compare_reals(parameter, &one_minus_parameter, policy)
-            == Some(std::cmp::Ordering::Equal);
-        left.push(level[0].clone());
-        right.push(
-            level
-                .last()
-                .expect("validated rational Bezier has controls")
-                .clone(),
-        );
-        for next_len in (1..level.len()).rev() {
-            for index in 0..next_len {
-                let interpolated = if is_midpoint {
-                    level[index].midpoint(&level[index + 1], parameter)
-                } else {
-                    level[index].lerp_with_complement(
-                        &level[index + 1],
-                        parameter,
-                        &one_minus_parameter,
-                    )
-                };
-                level[index] = interpolated;
+        crate::policy::classify_result_with_work(|| {
+            if in_closed_unit_interval(parameter, policy) != Some(true) {
+                return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
             }
+            self.retain_root_image_injectivity(policy);
+            if self.degree() == 2 {
+                let _ = self.implicit_quadratic_conic(policy);
+            }
+            decided!(decided_after_work(()), Ok);
+            let mut level = decided!(crate::storage::copy(self.homogeneous_controls()), Ok);
+            let mut left = decided!(crate::storage::workspace(level.len()), Ok);
+            let mut right = decided!(crate::storage::workspace(level.len()), Ok);
+            let one_minus_parameter = Real::one() - parameter;
+            let is_midpoint = compare_reals(parameter, &one_minus_parameter, policy)
+                == Some(std::cmp::Ordering::Equal);
             left.push(level[0].clone());
-            right.push(level[next_len - 1].clone());
-        }
-        right.reverse();
-        let lineage = &self.data.lineage;
-        let cut = root_parameter.unwrap_or_else(|| lineage.range.parameter_at_unit(parameter));
-        let left_lineage = lineage.with_root_range(lineage.range.start().clone(), cut.clone());
-        let right_lineage = lineage.with_root_range(cut, lineage.range.end().clone());
-        let left = decided!(from_homogeneous(left, left_lineage, policy)?, Ok);
-        let right = decided!(from_homogeneous(right, right_lineage, policy)?, Ok);
-        Ok(Classification::Decided((left, right)))
+            right.push(
+                level
+                    .last()
+                    .expect("validated rational Bezier has controls")
+                    .clone(),
+            );
+            for next_len in (1..level.len()).rev() {
+                decided!(decided_after_work(()), Ok);
+                for index in 0..next_len {
+                    let interpolated = if is_midpoint {
+                        level[index].midpoint(&level[index + 1], parameter)
+                    } else {
+                        level[index].lerp_with_complement(
+                            &level[index + 1],
+                            parameter,
+                            &one_minus_parameter,
+                        )
+                    };
+                    level[index] = interpolated;
+                }
+                left.push(level[0].clone());
+                right.push(level[next_len - 1].clone());
+            }
+            right.reverse();
+            let lineage = &self.data.lineage;
+            let cut = root_parameter.unwrap_or_else(|| lineage.range.parameter_at_unit(parameter));
+            let left_lineage = lineage.with_root_range(lineage.range.start().clone(), cut.clone());
+            let right_lineage = lineage.with_root_range(cut, lineage.range.end().clone());
+            let left = decided!(from_homogeneous(left, left_lineage, policy)?, Ok);
+            let right = decided!(from_homogeneous(right, right_lineage, policy)?, Ok);
+            Ok(Classification::Decided((left, right)))
+        })
     }
 
-    /// Materializes the exact subcurve over an ordered represented range.
+    /// Restrict to a nondecreasing represented unit range. A repeated cut
+    /// requires a finite point and returns a constant net of the same degree.
+    /// A failed range check blocks ordering. Work and storage refusals
+    /// prevent returning even a cached full-domain result.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -3044,49 +3058,57 @@ impl RationalBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        if in_closed_unit_interval(start, policy) != Some(true)
-            || in_closed_unit_interval(end, policy) != Some(true)
-        {
-            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-        }
-        match crate::classify::compare_reals(start, end, policy) {
-            Some(std::cmp::Ordering::Greater) | None => {
+        crate::policy::classify_result_with_work(|| {
+            if in_closed_unit_interval(start, policy) != Some(true)
+                || in_closed_unit_interval(end, policy) != Some(true)
+            {
                 return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
             }
-            Some(std::cmp::Ordering::Equal) => {
-                let point = decided!(self.point_at_classified(start, policy), Ok);
-                self.retain_root_image_injectivity(policy);
-                return Self::try_new_with_lineage(
-                    vec![point; self.degree() + 1],
-                    vec![Real::one(); self.weights().len()],
-                    self.data.lineage.with_root_range(
-                        self.data.lineage.range.parameter_at_unit(start),
-                        self.data.lineage.range.parameter_at_unit(end),
-                    ),
-                )
-                .map(Classification::Decided);
+            match crate::classify::compare_reals(start, end, policy) {
+                Some(std::cmp::Ordering::Greater) | None => {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+                }
+                Some(std::cmp::Ordering::Equal) => {
+                    let point = decided!(self.point_at_classified(start, policy), Ok);
+                    self.retain_root_image_injectivity(policy);
+                    decided!(decided_after_work(()), Ok);
+                    let len = self.homogeneous_controls().len();
+                    let mut points = decided!(crate::storage::workspace(len), Ok);
+                    let mut weights = decided!(crate::storage::workspace(len), Ok);
+                    points.resize(len, point);
+                    weights.resize(len, Real::one());
+                    return Self::try_new_with_lineage(
+                        points,
+                        weights,
+                        self.data.lineage.with_root_range(
+                            self.data.lineage.range.parameter_at_unit(start),
+                            self.data.lineage.range.parameter_at_unit(end),
+                        ),
+                    )
+                    .map(Classification::Decided);
+                }
+                Some(std::cmp::Ordering::Less) => {}
             }
-            Some(std::cmp::Ordering::Less) => {}
-        }
-        if crate::classify::compare_reals(start, &Real::zero(), policy)
-            == Some(std::cmp::Ordering::Equal)
-            && crate::classify::compare_reals(end, &Real::one(), policy)
+            if crate::classify::compare_reals(start, &Real::zero(), policy)
                 == Some(std::cmp::Ordering::Equal)
-        {
-            return Ok(Classification::Decided(self.clone()));
-        }
-        let (left, _) = decided!(self.split_at_exact_with_policy(end, policy)?, Ok);
-        if crate::classify::compare_reals(start, &Real::zero(), policy)
-            == Some(std::cmp::Ordering::Equal)
-        {
-            return Ok(Classification::Decided(left));
-        }
-        let local_start = (start / end)?;
-        let root_start = self.data.lineage.range.parameter_at_unit(start);
-        match left.split_at_with_root_parameter(&local_start, Some(root_start), policy)? {
-            Classification::Decided((_, middle)) => Ok(Classification::Decided(middle)),
-            Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
-        }
+                && crate::classify::compare_reals(end, &Real::one(), policy)
+                    == Some(std::cmp::Ordering::Equal)
+            {
+                return Ok(Classification::Decided(self.clone()));
+            }
+            let (left, _) = decided!(self.split_at_exact_with_policy(end, policy)?, Ok);
+            if crate::classify::compare_reals(start, &Real::zero(), policy)
+                == Some(std::cmp::Ordering::Equal)
+            {
+                return Ok(Classification::Decided(left));
+            }
+            let local_start = (start / end)?;
+            let root_start = self.data.lineage.range.parameter_at_unit(start);
+            match left.split_at_with_root_parameter(&local_start, Some(root_start), policy)? {
+                Classification::Decided((_, middle)) => Ok(Classification::Decided(middle)),
+                Classification::Uncertain(reason) => Ok(Classification::Uncertain(reason)),
+            }
+        })
     }
 
     /// Materializes the exact rational image over any ordered finite affine
@@ -3104,78 +3126,83 @@ impl RationalBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        match compare_reals(start, end, policy) {
-            Some(Ordering::Greater) => return Err(CurveError::InvalidBezierRange),
-            Some(_) => {}
-            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-        }
-
-        let span = end - start;
-        let transformed_weight = match compose_univariate_polynomial_linear_fractional(
-            &self.homogeneous_power_basis()?.weight,
-            &span,
-            start,
-            &Real::zero(),
-            &Real::one(),
-            policy.predicate_policy(),
-        ) {
-            Some(coefficients) => coefficients,
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
-        let transformed_weight = decided!(
-            BezierParameterPolynomial::try_new_power_basis_with_policy(transformed_weight, policy,)?,
-            Ok
-        );
-        match transformed_weight.isolate_unit_interval_roots_with_policy(policy)? {
-            Classification::Decided(roots) if roots.is_empty() => {}
-            Classification::Decided(_) => {
-                return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+        crate::policy::classify_result_with_work(|| {
+            match compare_reals(start, end, policy) {
+                Some(Ordering::Greater) => return Err(CurveError::InvalidBezierRange),
+                Some(_) => {}
+                None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
             }
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
-        }
 
-        let start_at_one = match compare_reals(start, &Real::one(), policy) {
-            Some(Ordering::Equal) => true,
-            Some(_) => false,
-            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-        };
-        let controls = affine_homogeneous_subcurve_controls(
-            self.homogeneous_controls(),
-            start,
-            end,
-            start_at_one,
-            policy,
-        )?;
-        let root = Arc::new(RationalBezierLineageRoot::default());
-        if let Some(implicit) = self.data.lineage.root.implicit_quadratic_conic.get() {
-            let _ = root.implicit_quadratic_conic.set(Arc::clone(implicit));
-        }
-        if let Some(circle) = self.data.lineage.root.circular_conic.get() {
-            let _ = root.circular_conic.set(Arc::clone(circle));
-        }
-        let curve = decided!(
-            from_homogeneous(
-                controls,
-                RationalBezierLineage {
-                    root,
-                    range: ParamRange::new(Real::zero(), Real::one()),
-                },
+            let span = end - start;
+            let transformed_weight = match compose_univariate_polynomial_linear_fractional(
+                &self.homogeneous_power_basis()?.weight,
+                &span,
+                start,
+                &Real::zero(),
+                &Real::one(),
+                policy.predicate_policy(),
+            ) {
+                Some(coefficients) => coefficients,
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            };
+            let transformed_weight = decided!(
+                BezierParameterPolynomial::try_new_power_basis_with_policy(
+                    transformed_weight,
+                    policy,
+                )?,
+                Ok
+            );
+            match transformed_weight.isolate_unit_interval_roots_with_policy(policy)? {
+                Classification::Decided(roots) if roots.is_empty() => {}
+                Classification::Decided(_) => {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                }
+                Classification::Uncertain(reason) => {
+                    return Ok(Classification::Uncertain(reason));
+                }
+            }
+
+            let start_at_one = match compare_reals(start, &Real::one(), policy) {
+                Some(Ordering::Equal) => true,
+                Some(_) => false,
+                None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+            };
+            let controls = affine_homogeneous_subcurve_controls(
+                self.homogeneous_controls(),
+                start,
+                end,
+                start_at_one,
                 policy,
-            )?,
-            Ok
-        );
-        if self.data.exact_line_image.is_some() {
-            let line = LineSeg2::try_new(curve.start().clone(), curve.end().clone()).ok();
-            let mut data =
-                Arc::try_unwrap(curve.data).expect("newly materialized curve is unshared");
-            data.exact_line_image = line;
-            return Ok(Classification::Decided(Self {
-                data: Arc::new(data),
-            }));
-        }
-        Ok(Classification::Decided(curve))
+            )?;
+            let root = Arc::new(RationalBezierLineageRoot::default());
+            if let Some(implicit) = self.data.lineage.root.implicit_quadratic_conic.get() {
+                let _ = root.implicit_quadratic_conic.set(Arc::clone(implicit));
+            }
+            if let Some(circle) = self.data.lineage.root.circular_conic.get() {
+                let _ = root.circular_conic.set(Arc::clone(circle));
+            }
+            let curve = decided!(
+                from_homogeneous(
+                    controls,
+                    RationalBezierLineage {
+                        root,
+                        range: ParamRange::new(Real::zero(), Real::one()),
+                    },
+                    policy,
+                )?,
+                Ok
+            );
+            if self.data.exact_line_image.is_some() {
+                let line = LineSeg2::try_new(curve.start().clone(), curve.end().clone()).ok();
+                let mut data =
+                    Arc::try_unwrap(curve.data).expect("newly materialized curve is unshared");
+                data.exact_line_image = line;
+                return Ok(Classification::Decided(Self {
+                    data: Arc::new(data),
+                }));
+            }
+            Ok(Classification::Decided(curve))
+        })
     }
 
     /// Evaluate the affine position and derivatives at the indicated end of the unit chart.
@@ -3951,11 +3978,13 @@ impl RationalBezier2 {
                     || (start == &Real::one() && end == &Real::zero())
             });
             let inside_unit = is_unit
-                || matches!(
-                    crate::bezier_split::CurveParameterDomain2::new(&unit, None)
-                        .contains_finite_range(range, strict),
-                    Ok(Classification::Decided(true))
-                );
+                || decided!(
+                    crate::policy::optional_coordinate_proof(
+                        crate::bezier_split::CurveParameterDomain2::new(&unit, None)
+                            .contains_finite_range(range, strict)
+                    ),
+                    Ok
+                ) == Some(true);
             if inside_unit {
                 if let Some(sign) = self.data.unit_weight_sign.get() {
                     return Ok(Classification::Decided(*sign));
@@ -3995,8 +4024,13 @@ impl RationalBezier2 {
                 })
             }
         };
-        match classify() {
+        match crate::policy::classify_result_with_work(classify) {
             Ok(result) => result,
+            Err(CurveError::UncertainFiniteCurveProjection { reason })
+                if reason.is_resource_failure() =>
+            {
+                Classification::Uncertain(reason)
+            }
             Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
         }
     }
@@ -4388,6 +4422,8 @@ impl RationalBezier2 {
             })
     }
 
+    /// Cache a positive strict injectivity proof on the lineage only for a span
+    /// covering the entire original unit domain, in either direction.
     fn retain_root_image_injectivity(&self, policy: &CurveContext) {
         if self
             .data
@@ -4727,6 +4763,8 @@ impl RationalBezier2 {
         }))
     }
 
+    /// Accept an injective root chart or a strictly monotone local axis.
+    /// A false result includes declined proofs and cannot establish a retrace.
     pub(crate) fn has_certified_injective_axis(&self, policy: &CurveContext) -> bool {
         if self.has_injective_root_chart(policy) {
             return true;
@@ -4738,35 +4776,34 @@ impl RationalBezier2 {
             .any(|axis| self.has_certified_injective_axis_on(axis, policy))
     }
 
+    /// Check the unit parameter and finite denominator before looking for
+    /// a nonzero derivative component. Preserve a refused axis proof.
     pub(crate) fn derivative_is_certified_nonzero_at(
         &self,
         parameter: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        if in_closed_unit_interval(parameter, policy) != Some(true) {
-            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-        }
-        match is_zero(
-            &Real::eval_poly(&self.homogeneous_power_basis()?.weight, parameter),
-            policy,
-        ) {
-            Some(false) => {}
-            Some(true) => return Ok(Classification::Uncertain(UncertaintyReason::Boundary)),
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
-        let mut uncertainty = None;
-        for axis in [Axis2::X, Axis2::Y] {
-            match self.axis_derivative_is_certified_nonzero_at(axis, parameter, policy)? {
-                Classification::Decided(true) => return Ok(Classification::Decided(true)),
-                Classification::Decided(false) => {}
-                Classification::Uncertain(reason) => {
-                    uncertainty.get_or_insert(reason);
-                }
+        crate::policy::classify_result_with_work(|| {
+            if in_closed_unit_interval(parameter, policy) != Some(true) {
+                return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
             }
-        }
-        Ok(uncertainty.map_or(Classification::Decided(false), Classification::Uncertain))
+            match is_zero(
+                &Real::eval_poly(&self.homogeneous_power_basis()?.weight, parameter),
+                policy,
+            ) {
+                Some(false) => {}
+                Some(true) => return Ok(Classification::Uncertain(UncertaintyReason::Boundary)),
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            }
+            prove_on_either_axis(|axis| {
+                self.axis_derivative_is_certified_nonzero_at(axis, parameter, policy)
+            })
+        })
     }
 
+    /// Use one-signed Bernstein controls on the interior, or the matching
+    /// endpoint coefficient at a boundary. Otherwise isolate the unit roots
+    /// and test the parameter for equality with each candidate.
     fn axis_derivative_is_certified_nonzero_at(
         &self,
         axis: Axis2,
@@ -4838,6 +4875,8 @@ impl RationalBezier2 {
         Ok(Classification::Decided(true))
     }
 
+    /// Require monotonicity and distinct endpoint coordinates on this axis.
+    /// A missing comparison or failed classification supplies no certificate.
     pub(crate) fn has_certified_injective_axis_on(
         &self,
         axis: Axis2,
@@ -4914,6 +4953,9 @@ impl RationalBezier2 {
         })
     }
 
+    /// With a common weight sign and finite controls, check that successive
+    /// nonconstant steps agree in direction. A constant coordinate is monotone.
+    /// A failed comparison leaves the derivative test available.
     fn control_polygon_certifies_axis_monotone(&self, axis: Axis2, policy: &CurveContext) -> bool {
         if !matches!(self.control_weight_sign(), Classification::Decided(_)) {
             return false;
@@ -6787,39 +6829,44 @@ pub(crate) fn project_homogeneous<T: AsRef<Real>>(
     Classification::Decided(Point2::new(x, y))
 }
 
+/// Project only the endpoints of a positive-degree homogeneous net. Interior
+/// controls may remain at infinity. A refused or unresolved projection withholds
+/// the entire span, including the supplied source lineage.
 fn from_homogeneous(
     controls: Vec<HomogeneousControl2>,
     lineage: RationalBezierLineage,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezier2>> {
-    if controls.len() < 2 {
-        return Err(CurveError::InvalidRationalBezier);
-    }
-    let endpoints = match [
-        project_homogeneous(
-            &controls[0].weight,
-            || [&controls[0].x, &controls[0].y],
-            policy,
-        ),
-        project_homogeneous(
-            &controls[controls.len() - 1].weight,
-            || {
-                [
-                    &controls[controls.len() - 1].x,
-                    &controls[controls.len() - 1].y,
-                ]
-            },
-            policy,
-        ),
-    ] {
-        [Classification::Decided(start), Classification::Decided(end)] => [start, end],
-        [Classification::Uncertain(reason), _] | [_, Classification::Uncertain(reason)] => {
-            return Ok(Classification::Uncertain(reason));
+    crate::policy::classify_result_with_work(|| {
+        if controls.len() < 2 {
+            return Err(CurveError::InvalidRationalBezier);
         }
-    };
-    Ok(Classification::Decided(
-        RationalBezier2::from_validated_homogeneous(controls, endpoints, lineage, None),
-    ))
+        let endpoints = match [
+            project_homogeneous(
+                &controls[0].weight,
+                || [&controls[0].x, &controls[0].y],
+                policy,
+            ),
+            project_homogeneous(
+                &controls[controls.len() - 1].weight,
+                || {
+                    [
+                        &controls[controls.len() - 1].x,
+                        &controls[controls.len() - 1].y,
+                    ]
+                },
+                policy,
+            ),
+        ] {
+            [Classification::Decided(start), Classification::Decided(end)] => [start, end],
+            [Classification::Uncertain(reason), _] | [_, Classification::Uncertain(reason)] => {
+                return Ok(Classification::Uncertain(reason));
+            }
+        };
+        Ok(Classification::Decided(
+            RationalBezier2::from_validated_homogeneous(controls, endpoints, lineage, None),
+        ))
+    })
 }
 
 #[cfg(test)]

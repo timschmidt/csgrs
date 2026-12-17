@@ -1531,7 +1531,7 @@ impl RationalBezierAlgebraicPointImage2 {
                     };
                 let numerator = if use_x { x_numerator } else { y_numerator };
                 let difference_length = numerator.len().max(denominator.len());
-                let mut difference = decided!(quotient::workspace(difference_length), Ok);
+                let mut difference = decided!(crate::storage::workspace(difference_length), Ok);
                 difference.extend((0..difference_length).map(|index| {
                     numerator.get(index).cloned().unwrap_or_else(Real::zero)
                         - value * denominator.get(index).cloned().unwrap_or_else(Real::zero)
@@ -2317,7 +2317,7 @@ impl RationalBezierAlgebraicTangentImage2 {
             .dx_numerator
             .len()
             .max(expression.dy_numerator.len());
-        let mut coefficients = match quotient::workspace(len) {
+        let mut coefficients = match crate::storage::workspace(len) {
             Classification::Decided(buffer) => buffer,
             Classification::Uncertain(reason) => {
                 return Ok(Some(Classification::Uncertain(reason)));
@@ -2627,7 +2627,7 @@ impl RationalQuadraticBezier2 {
                 .iter()
                 .all(|image| image.status() == BezierAlgebraicImageStatus::Transformed)
         {
-            let retained = decided!(crate::bezier_algebraic_image::quotient::copy(images), Ok);
+            let retained = decided!(crate::storage::copy(images), Ok);
             decided!(
                 parameter.retain_rational_quadratic_derivative_images(self, retained),
                 Ok
@@ -2787,7 +2787,7 @@ fn reduce_algebraic_image_polynomial(
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<Real>>> {
     decided!(crate::policy::decided_after_work(()), Ok);
-    let input = decided!(quotient::copy(&coefficients), Ok);
+    let input = decided!(crate::storage::copy(&coefficients), Ok);
     Ok(
         optional_predicate(parameter.polynomial().reduce_power_basis(input, policy)?)
             .map(|remainder| remainder.unwrap_or(coefficients)),

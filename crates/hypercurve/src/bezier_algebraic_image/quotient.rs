@@ -7,22 +7,7 @@ use crate::policy::{classification_after_work, decided_after_work};
 use crate::rational_bezier_general::accumulate_power_product;
 use UncertaintyReason::StorageUnavailable;
 
-/// Reserve all slots before forming any values. An unaddressable element
-/// layout and a refused allocation both prevent publication of the result.
-pub(super) fn workspace<T>(len: usize) -> Classification<Vec<T>> {
-    let mut values = Vec::new();
-    if values.try_reserve_exact(len).is_err() {
-        return Classification::Uncertain(StorageUnavailable);
-    }
-    Classification::Decided(values)
-}
-
-/// Reserve the full slice before cloning scalar or image handles.
-pub(crate) fn copy<T: Clone>(values: &[T]) -> Classification<Vec<T>> {
-    let mut result = decided!(workspace(values.len()));
-    result.extend_from_slice(values);
-    Classification::Decided(result)
-}
+use crate::storage::{copy, workspace};
 
 /// Reserve one zeroed accumulator for one or more polynomial products.
 /// A zero-length operand contributes no terms. Subtract one before adding

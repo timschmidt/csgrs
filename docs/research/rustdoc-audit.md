@@ -51546,6 +51546,112 @@ Local evidence branch `rustdoc-rational-images-20261217` at
 `e83a6a6caebbed2348f005ffe5f525e679d2ca9d` retains `docs/evidence/2026-12-17-rational-images`
 (41 files, 889,355 bytes, digest `80b74aa39087f47f40a1a32f3bd0c21b7a7a2e13c0db13d14e48464daae4deb7`).
 
+## Bézier split admission and parameter ordering (17 December 2026)
+
+On `d7642d3f4b9aba944b35ec24a6faeaf2d0e3ff4c`, eleven split witnesses and three
+interval and derivative witnesses failed. After those repairs, four further
+parameter tests reproduced unchecked arithmetic in two Bernstein degree
+calculations, publication of an empty root list after denial, and an
+undecided root comparison reported as invalid topology. This batch covers
+P6, P8–P11, P14, P17–P20 and P35–P37. No public signatures changed.
+
+Reviewed the full new `crates/hypercurve/src/storage.rs` and
+`crates/hypercurve/src/bezier_split/work_tests.rs`. The storage module
+shares the existing checked vector operations with the image kernels.
+It covers vector slots. Element allocations and total work have their
+own limits. The test module checks blockers by subdivision operation,
+family and reason, denied callbacks on early and final children, unchanged
+cut storage, and subsequent successful use. The weighted cubic midpoint
+is (49/20, 9/4). At the conic cut 2/3 the middle homogeneous control
+has zero weight but the shared endpoint is (2, −2/3).
+
+Partial reviews under `crates/hypercurve/src/` covered these paths.
+
+- In `bezier_split.rs`, a known exterior cut or descending restriction
+  is invalid. Unknown membership or order blocks subdivision. Duplicate
+  checks can defer ordinary ambiguity to sorting. A work or storage
+  refusal must stop insertion, endpoint construction and publication.
+  Verified that the zero parallel of a source with weight `2−t` rejects
+  [1,3] and retains the reversal on [4,3]. The zero-distance path
+  requires no normal. Checked homogeneous fallback and the three
+  test-only unit split adapters.
+- In `rational_bezier_general.rs`, the denominator shortcut checks
+  the active scope before reusing the unit sign. General subdivision
+  reserves the working row and both child nets, checking work between
+  levels. Coordinate injectivity and derivative tests use a shared
+  horizontal-then-vertical proof. A positive result may resolve ordinary
+  uncertainty. Resource failure stops on either axis. Direct axis tests
+  include storage refusal and the second-axis precedence rule.
+- In `bezier_parameter.rs`, checked interval and order publication,
+  strict gap refinement, ray mapping, Sturm partitioning, sign filters,
+  polynomial remainder and basis conversion, the ordered root list and
+  its tests. An unavailable order remains a classification. The degree
+  checks exercise both addition and slot-layout failure. A valid cubic
+  elevation, a rational basis row and an invalid degree remain separate
+  controls. Reviewed test descriptions against their fixtures. This
+  inventory does not certify every allocation within root isolation.
+- Traced the shared required projection in `policy.rs` and
+  `bezier_offset.rs`, module registration in `lib.rs` and the updated
+  storage calls in `bezier_algebraic_image.rs`,
+  `bezier_algebraic_image/quotient.rs`,
+  `bezier_offset/cusp_semicircle/differentials.rs` and
+  `selected_query_scalar.rs`.
+- In `curve_region_boolean.rs`, keep a Bézier split refusal typed
+  across the refinement schedule. The unit segment in
+  `curve_region_boolean/certified_successor_tests.rs` previously lost
+  that refusal. The new regression checks denial and both endpoints on
+  a fresh retry in each policy.
+- Reviewed the active-range contact fallback in
+  `bezier_region/point_location.rs` and side rays, representative retries
+  and seed propagation in `curve_region_boolean/regularization.rs`.
+  The first optimized run failed the existing cubic SVG test in
+  `crates/hypercurve/tests/svg_arrangement_errors.rs`. After a root
+  refinement refusal it reported unsupported construction. Guarding
+  just the ray retries reproduced the same failure. Propagation may
+  defer a geometrically uncertain seed when a neighbor could decide it.
+  It must stop on a work or storage refusal. Verified the original
+  refinement limits of zero and one, successful retry at 16, and
+  inside, boundary and outside on both lobes before and after replay.
+
+The two private builds closed 43 declaration, three handwritten trait
+member and 51 existing test gaps. All 22 new tests have descriptions.
+Hypercurve retains 1,022 declaration gaps per mode, none public, and
+33 handwritten member gaps. Documented tests total 1,818/2,721 default
+and 1,883/2,786 all features. The inventory separately tracks 1,636/1,673
+derived members and 244/293 named re-exports. Checked 43 generated
+methods on 21 types in both expansions.
+
+Both private Rustdoc builds passed with warnings denied. Checked 18
+rendered pages and the test harness in each mode. Comparing test-harness
+JSON with library JSON revealed eight missing test-only descriptions
+outside the named test inventory. Added documentation for three modules,
+two helpers and three split adapters. Verified that only those
+comments changed in the isolated documentation patch. Also documented
+the two Boolean test helpers. Repeated formatting, Clippy, page, harness,
+inventory and expansion checks. The four split, parameter, storage and
+split-test files have no remaining authored gaps in those checks.
+
+The new `harness-gaps.tsv` records additional missing test-harness items
+across Hypercurve. It lists 212 declaration gaps in 20 files in each
+build, comprising 181 functions, 26 modules and five fields, plus 43/48
+derived members. Keep this separate from the library and libtest counts.
+
+Formatting, all-feature Hypercurve library and test Clippy with warnings
+denied, 25 Rustdoc tooling tests and 127 debug cases per mode passed.
+Release passed 578 selected units, 140 cases in 14 integration
+targets and 44 operation-chain tests. The additional selections of
+101 resource and 81 winding and regularization cases overlap those runs.
+Downstream release passed 30 Hyperbrep and three Hyperdrc cases.
+Both tangent benchmarks completed 200 iterations
+and both capsule Boolean workloads completed three iterations under
+each policy. Twelve optimized test processes peaked at 11,468 KiB RSS
+including the harness. These observations establish no relative
+performance change. The owner waived the full workflow matrix.
+
+Local evidence branch `rustdoc-split-order-20261217` at
+`605538f1d8cf21c401502052a22e3dcea384b24d` retains `docs/evidence/2026-12-17-split-order`
+(100 files, 2,268,255 bytes, digest `8057904501aa915a187476e7ccbfa34784a8585a741433b14f12bebb2ad5a4f9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51780,17 +51886,28 @@ Check the same dependency when sharing an axis and when a retained
 point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
-Trace allocation through the original Bernstein conversion and the
+Reconcile the test-only declarations in the split-order evidence
+`harness-gaps.tsv` with the library and expanded tests on each revision.
+Start with the 55 entries in `crates/hypercurve/src/bezier_region/tests.rs`
+and the 30 in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`.
+Trace allocation of the inputs to Bernstein conversion, its per-row
+rational product lists, the subdivision stack and other users of the
 optional `retained_coordinate_polynomials` view. Check the remaining
 power products in `PolynomialGraph2::contains_curve` and implicit conic
 substitution, where length failure can look like unavailable geometry.
 Check scaling and bivariate pullback in the selected scalar derivative
 adapter. Trace optional exact point and scalar views after projection.
-In `crates/hypercurve/src/bezier_split.rs`, check the second axis
-after a resource refusal in `rational_curve_has_injective_axis`.
-Trace uncertain membership through `validate_parameter` and duplicate
-comparisons in `push_boundary` before sorting. Check the homogeneous
-middle-control fallback and the zero-distance parallel domain checks.
+Follow the Boolean-only injectivity shortcuts in rational overlap and
+lineage retention. Trace the optional reconstruction loop in
+`map_compact_incident_ray_root`, including the last root on the ray,
+and the final sign checks in optional Bernstein isolation. Check the
+remaining split denominator diagnostics for poles versus missing signs
+and the ordering of duplicate cuts that become comparable during sorting.
+In `crates/hypercurve/src/curve_region_boolean/regularization.rs`, trace
+resource refusals inside the semicircle and exterior probe loops before
+they return to the seed selector. Check the specialized carrier splitters
+and the optional access to an exact tangent when only one component
+is available.
 In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth
 in endpoint, adjacency and traversal index collections.
 Follow resource refusals through the remaining parallel endpoint and

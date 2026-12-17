@@ -11284,16 +11284,7 @@ fn compact_contact_coordinates(
     })
 }
 
-/// A required projection has no fallback. Carry its uncertainty on
-/// the error channel for consumers that cannot return a classification.
-fn require_projection<T>(projection: Classification<T>) -> CurveResult<T> {
-    match crate::policy::classification_after_work(projection) {
-        Classification::Decided(value) => Ok(value),
-        Classification::Uncertain(reason) => {
-            Err(CurveError::UncertainFiniteCurveProjection { reason })
-        }
-    }
-}
+use crate::policy::require_projection;
 
 /// Admit an optional point projection whose return type lacks an
 /// uncertainty arm. A strict pass can decline a qualified source.

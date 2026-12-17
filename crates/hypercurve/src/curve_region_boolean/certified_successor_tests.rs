@@ -659,6 +659,7 @@ fn sqrt_reciprocal_parameter(denominator: i8, policy: &CurveContext) -> BezierAl
     )
 }
 
+/// Unit weights make the horizontal segment affine in its parameter.
 fn rational_line(start_x: i32, end_x: i32) -> RationalBezier2 {
     RationalBezier2::try_new(vec![pt!(start_x, 0), pt!(end_x, 0)], vec![Real::one(); 2])
         .expect("valid rational line")
@@ -5832,6 +5833,7 @@ fn dyadic_epsilon(exponent: usize) -> Real {
     )
 }
 
+/// Use the unit segment of the first operand with no cached bounds or injectivity proof.
 fn injective_test_carrier() -> RegionCarrier {
     RegionCarrier {
         operand: CurveRegionBooleanOperand2::First,
@@ -5847,6 +5849,33 @@ fn injective_test_carrier() -> RegionCarrier {
         image_is_injective: OnceLock::new(),
         bounds: OnceLock::new(),
         refined_bounds: Default::default(),
+    }
+}
+
+/// An exhausted split must survive Boolean refinement retries as a typed
+/// refusal. A fresh scope must recover the entire original interval.
+#[test]
+fn boolean_split_preserves_denial_and_retry() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let carrier = injective_test_carrier();
+        let events = [&carrier.start, &carrier.end].map(|parameter| CarrierEvent {
+            parameter: parameter.clone(),
+            topology_vertex: None,
+        });
+        let split = || split_carrier(&carrier, &events, &[], &[], &policy);
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                split(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
+        let pieces = split().unwrap();
+        assert_eq!(pieces.len(), 1);
+        let (start, end) = fragment_range(&pieces[0].fragment).unwrap();
+        assert_eq!(start, carrier.start.as_bezier_parameter().unwrap());
+        assert_eq!(end, carrier.end.as_bezier_parameter().unwrap());
     }
 }
 

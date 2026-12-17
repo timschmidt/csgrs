@@ -264,15 +264,15 @@ impl SelectedQueryScalar2 {
         let images = crate::bezier_algebraic_image::map_rational_derivatives_from_power_basis(
             crate::ExactCurveError::decided(
                 crate::CurveOperation2::Evaluation,
-                crate::bezier_algebraic_image::quotient::copy(&basis.x_numerator),
+                crate::storage::copy(&basis.x_numerator),
             )?,
             crate::ExactCurveError::decided(
                 crate::CurveOperation2::Evaluation,
-                crate::bezier_algebraic_image::quotient::copy(&basis.y_numerator),
+                crate::storage::copy(&basis.y_numerator),
             )?,
             crate::ExactCurveError::decided(
                 crate::CurveOperation2::Evaluation,
-                crate::bezier_algebraic_image::quotient::copy(&basis.weight),
+                crate::storage::copy(&basis.weight),
             )?,
             max_order,
             |values| Ok(Classification::Decided(values)),

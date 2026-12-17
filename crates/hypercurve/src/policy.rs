@@ -1325,6 +1325,17 @@ pub(crate) fn optional_predicate<T>(result: Classification<T>) -> Classification
     optional_specialization(result.map(Some))
 }
 
+/// A required projection has no fallback. Carry its uncertainty on
+/// the error channel for consumers that cannot return a classification.
+pub(crate) fn require_projection<T>(projection: Classification<T>) -> crate::CurveResult<T> {
+    match classification_after_work(projection) {
+        Classification::Decided(value) => Ok(value),
+        Classification::Uncertain(reason) => {
+            Err(crate::CurveError::UncertainFiniteCurveProjection { reason })
+        }
+    }
+}
+
 /// Optional projection evidence may decline when an image has no usable
 /// representation in that chart. Preserve work or storage denial from
 /// either the projection error or the underlying classification.

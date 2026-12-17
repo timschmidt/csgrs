@@ -2387,9 +2387,10 @@ pub(super) fn classify_point_with_retained_ray_skipping_origin(
             ),
             Err(_) => Classification::Uncertain(UncertaintyReason::Unsupported),
         };
+        let relation = crate::policy::classification_after_work(relation);
         let relation = if unit_covers_range
             && active_range != &unit
-            && matches!(relation, Classification::Uncertain(_))
+            && matches!(&relation, Classification::Uncertain(reason) if !reason.is_resource_failure())
         {
             // The unused part of the unit chart may contain a pole even
             // though this retained range is finite.

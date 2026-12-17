@@ -25,7 +25,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// a contradiction involving a tangency need not invalidate both graphs.
     /// Rebuild inferred actions after disabling a contradictory component.
     ///
-    /// A blocked split may inherit a neighbor's action at a degree-two
+    /// Resource failures in a geometric seed stop propagation immediately.
+    /// A geometrically undecided split may inherit a neighbor's action at a degree-two
     /// authored continuation where no boundary crosses. A discarded duplicate
     /// cannot supply that proof. Unresolved splits block publication and
     /// inconsistent orientations are topology errors. Successor IDs refer
@@ -903,10 +904,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         )
                         .map_err(|cause| self.invalid(carrier_index, cause))?;
                     }
-                    Err(error @ ExactCurveError::Blocked(_)) => {
-                        blockers[carrier_index][split_index] = Some(error);
+                    Err(ExactCurveError::Blocked(blocker))
+                        if !blocker.reason().is_resource_failure() =>
+                    {
+                        blockers[carrier_index][split_index] =
+                            Some(ExactCurveError::Blocked(blocker));
                     }
-                    Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -1506,10 +1510,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                             break;
                         }
                     }
-                    Err(error @ ExactCurveError::Blocked(_)) => {
-                        blockers[carrier_index][split_index] = Some(error);
+                    Err(ExactCurveError::Blocked(blocker))
+                        if !blocker.reason().is_resource_failure() =>
+                    {
+                        blockers[carrier_index][split_index] =
+                            Some(ExactCurveError::Blocked(blocker));
                     }
-                    Err(error @ ExactCurveError::Invalid { .. }) => return Err(error),
+                    Err(error) => return Err(error),
                 }
             }
             if !equation_component_changed {
@@ -1716,7 +1723,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// moving the upper parameter toward the start. A retained circular arc
     /// may first use its authored endpoint beside a touching isolator.
     /// After a boundary or unsupported result the last regular point can
-    /// seed an exterior probe. Failure to find a witness remains explicit.
+    /// seed an exterior probe. A side ray resource failure precludes another
+    /// representative or an approximate retry.
     pub(super) fn regularized_fragment_geometric_decision(
         &self,
         carrier_index: usize,
@@ -1734,7 +1742,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     has_single_boundary_jump,
                 )
             }) {
-                Err(ExactCurveError::Blocked(_)) => {}
+                Err(ExactCurveError::Blocked(blocker))
+                    if !blocker.reason().is_resource_failure() => {}
                 result => return result,
             }
         }
@@ -1968,7 +1977,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 true,
             ) {
                 Ok(location) => location,
-                Err(ExactCurveError::Blocked(blocker)) => {
+                Err(ExactCurveError::Blocked(blocker))
+                    if !blocker.reason().is_resource_failure() =>
+                {
                     last_reason = blocker.reason();
                     continue;
                 }
@@ -1983,7 +1994,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 false,
             ) {
                 Ok(location) => location,
-                Err(ExactCurveError::Blocked(blocker)) => {
+                Err(ExactCurveError::Blocked(blocker))
+                    if !blocker.reason().is_resource_failure() =>
+                {
                     last_reason = blocker.reason();
                     continue;
                 }
@@ -3182,7 +3195,8 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// components contribute no displacement. If both signs are decided
     /// and a ray meets a boundary ambiguity, try up to `2N + 1` more slopes
     /// in the open half-plane for `N` carriers. Avoiding endpoint directions
-    /// cannot guarantee that all other ray predicates decide.
+    /// cannot guarantee that all other ray predicates decide. A resource
+    /// failure in either tangent sign or a ray ends the search immediately.
     pub(super) fn retained_point_fragment_side_classification(
         &self,
         carrier_index: usize,
@@ -3198,15 +3212,21 @@ impl<'a> CurveRegionBooleanContext<'a> {
             RealSign::Positive => RealSign::Negative,
         };
         let mut last_reason = UncertaintyReason::RealSign;
-        let tangent_x = match tangent_x {
+        let tangent_x = match crate::policy::classification_after_work(tangent_x) {
             Classification::Decided(sign) => Some(sign),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Err(self.blocked(carrier_index, reason));
+            }
             Classification::Uncertain(reason) => {
                 last_reason = reason;
                 None
             }
         };
-        let tangent_y = match tangent_y {
+        let tangent_y = match crate::policy::classification_after_work(tangent_y) {
             Classification::Decided(sign) => Some(sign),
+            Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                return Err(self.blocked(carrier_index, reason));
+            }
             Classification::Uncertain(reason) => {
                 last_reason = reason;
                 None
@@ -3290,12 +3310,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     &self.data.policy,
                 )
                 .map_err(|cause| self.invalid(carrier_index, cause))?;
-            match classification {
+            match crate::policy::classification_after_work(classification) {
                 Classification::Decided(windings) => {
                     let location = self
                         .location_from_windings(self.region_for_carrier(carrier_index), &windings)
                         .map_err(|cause| self.invalid(carrier_index, cause))?;
                     return Ok((windings, location));
+                }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(self.blocked(carrier_index, reason));
                 }
                 Classification::Uncertain(reason) => {
                     encountered_boundary |= reason == UncertaintyReason::Boundary;
@@ -3334,6 +3357,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// the ray origin while probing the same physical side. Try available
     /// signed axes, the normal, then four tangent shifts. Return the first
     /// decided winding vector and fill, or the last uncertainty if all fail.
+    /// Resource failures stop the search even when other rays remain.
     pub(super) fn fragment_side_classification_with_reference_tangent(
         &self,
         carrier_index: usize,
@@ -3411,12 +3435,15 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     &self.data.policy,
                 )
                 .map_err(|cause| self.invalid(carrier_index, cause))?;
-            match result {
+            match crate::policy::classification_after_work(result) {
                 Classification::Decided(windings) => {
                     let location = self
                         .location_from_windings(self.region_for_carrier(carrier_index), &windings)
                         .map_err(|cause| self.invalid(carrier_index, cause))?;
                     return Ok((windings, location));
+                }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(self.blocked(carrier_index, reason));
                 }
                 Classification::Uncertain(reason) => {
                     last_reason = reason;

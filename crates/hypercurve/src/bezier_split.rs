@@ -1,21 +1,15 @@
-//! Native Bezier split materialization over exact and algebraic parameters.
+//! Exact subdivision and retained parameter ranges for Bézier curves.
 //!
-//! This module is the first consumer of [`BezierParameter2`]. It materializes
-//! polynomial and rational Bezier subcurves when both range boundaries are
-//! represented [`Real`] values. For algebraic boundaries it
-//! now consumes the boundary into exact endpoint point/tangent images when
-//! that construction is certified, otherwise it carries the interval forward
-//! as an unresolved fragment. That is intentional: the exactness model's exact
-//! geometric-computation model requires exact objects to survive until the
-//! kernel has a certified operation for them, rather than converting algebraic
-//! roots to finite approximations.
+//! Order cuts and check endpoint evidence before publishing any fragments.
+//! Rational scalar cuts permit de Casteljau subdivision. A pair with an
+//! irrational or isolated cut keeps its source chart, traversal and any
+//! required endpoint images. Later operations can still compare positions
+//! in the selected parameter field.
 //!
-//! Exact materialization uses de Casteljau subdivision. The construction is
-//! affine for polynomial Beziers and homogeneous for rational Beziers, matching
-//! de Casteljau subdivision, and the rational Bezier treatment in the Bernstein and de Casteljau curve model. Algebraic parameters
-//! whose defining equation is certified linear are first promoted to their
-//! represented [`Real`] root, so the same exact subdivision path handles that
-//! materializable algebraic subset without approximating nonlinear roots.
+//! Polynomial subdivision is affine. Rational curves use homogeneous
+//! controls, so an interior control at infinity need not invalidate a
+//! finite span. An unresolved required predicate or refused resource
+//! blocks the split without exposing a partial fragment list.
 
 use hyperreal::{Real, RealSign};
 use std::cmp::Ordering;
@@ -29,7 +23,8 @@ use crate::bezier_offset::{
     BezierRecursiveProjectiveParameter2,
 };
 use crate::classify::{compare_reals, in_closed_unit_interval, is_zero};
-use crate::rational_bezier_general::project_homogeneous;
+use crate::policy::{decided_after_work, optional_predicate, require_projection};
+use crate::rational_bezier_general::{project_homogeneous, prove_on_either_axis};
 use crate::selected_scalar::SelectedScalar2;
 use crate::{
     Axis2, BezierAlgebraicChord2, BezierAlgebraicCuspSemicircleFragment2,
@@ -1536,77 +1531,83 @@ impl BezierSelectedFiberFragment2 {
 }
 
 impl BezierParallelFragment2 {
-    /// Constructs an analytic parallel fragment; see [`Curve2::try_analytic_parallel`].
+    /// Retain a nonempty ordered range and record descending traversal separately.
+    /// At zero distance a rational source needs a finite chart but no normal.
+    /// Otherwise reject undefined normals and unsplit interior cusps. An
+    /// undecided domain predicate or resource refusal blocks admission.
     pub(crate) fn try_new(
         parallel: BezierParallel2,
         range: BezierParameterRange2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
-        let order = decided!(
-            range
-                .start()
-                .cmp_by_refinement_with_policy(range.end(), policy)?,
-            Ok
-        );
-        let (range, reversed) = match order {
-            Ordering::Less => (range, false),
-            Ordering::Greater => (range.reversed(), true),
-            Ordering::Equal => return Err(CurveError::InvalidBezierRange),
-        };
-        let distance_sign = match crate::classify::real_sign(parallel.distance(), policy) {
-            Some(sign) => sign,
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        };
-        let active_range = CurveParameterRange2::from_bezier_range(range.clone());
-        if distance_sign == RealSign::Zero {
-            if let crate::BezierParallelSource2::Rational(source) = parallel.source() {
-                match source.denominator_sign(&active_range) {
-                    Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
-                    Classification::Decided(RealSign::Zero) => {
-                        return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
-                    }
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
-            }
-        } else {
-            let analysis = decided!(
-                parallel.singularity_analysis_with_policy(&active_range, policy)?,
+        crate::policy::classify_result_with_work(|| {
+            let order = decided!(
+                range
+                    .start()
+                    .cmp_by_refinement_with_policy(range.end(), policy)?,
                 Ok
             );
-            for singularity in analysis.source_singularities() {
-                match parameter_in_range(singularity, &range, true, policy)? {
-                    Classification::Decided(true) => {
-                        return Err(CurveError::Topology(
-                            "analytic parallel range contains an undefined source normal".into(),
-                        ));
+            let (range, reversed) = match order {
+                Ordering::Less => (range, false),
+                Ordering::Greater => (range.reversed(), true),
+                Ordering::Equal => return Err(CurveError::InvalidBezierRange),
+            };
+            let distance_sign = match crate::classify::real_sign(parallel.distance(), policy) {
+                Some(sign) => sign,
+                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            };
+            let active_range = CurveParameterRange2::from_bezier_range(range.clone());
+            if distance_sign == RealSign::Zero {
+                if let crate::BezierParallelSource2::Rational(source) = parallel.source() {
+                    match source.denominator_sign(&active_range) {
+                        Classification::Decided(RealSign::Positive | RealSign::Negative) => {}
+                        Classification::Decided(RealSign::Zero) => {
+                            return Ok(Classification::Uncertain(UncertaintyReason::Boundary));
+                        }
+                        Classification::Uncertain(reason) => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                     }
-                    Classification::Decided(false) => {}
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
+                }
+            } else {
+                let analysis = decided!(
+                    parallel.singularity_analysis_with_policy(&active_range, policy)?,
+                    Ok
+                );
+                for singularity in analysis.source_singularities() {
+                    match parameter_in_range(singularity, &range, true, policy)? {
+                        Classification::Decided(true) => {
+                            return Err(CurveError::Topology(
+                                "analytic parallel range contains an undefined source normal"
+                                    .into(),
+                            ));
+                        }
+                        Classification::Decided(false) => {}
+                        Classification::Uncertain(reason) => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                    }
+                }
+                for cusp in analysis.parallel_cusps() {
+                    match parameter_in_range(cusp, &range, false, policy)? {
+                        Classification::Decided(true) => {
+                            return Err(CurveError::Topology(
+                                "analytic parallel range contains an unsplit interior cusp".into(),
+                            ));
+                        }
+                        Classification::Decided(false) => {}
+                        Classification::Uncertain(reason) => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                     }
                 }
             }
-            for cusp in analysis.parallel_cusps() {
-                match parameter_in_range(cusp, &range, false, policy)? {
-                    Classification::Decided(true) => {
-                        return Err(CurveError::Topology(
-                            "analytic parallel range contains an unsplit interior cusp".into(),
-                        ));
-                    }
-                    Classification::Decided(false) => {}
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                }
-            }
-        }
-        Ok(Classification::Decided(Self {
-            parallel,
-            range,
-            reversed,
-        }))
+            Ok(Classification::Decided(Self {
+                parallel,
+                range,
+                reversed,
+            }))
+        })
     }
 
     /// Store a previously certified increasing range and its traversal flag.
@@ -1742,34 +1743,36 @@ impl BezierSubcurve2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        match self {
-            Self::Quadratic(curve)
-                if polynomial_control_polygon_has_injective_axis(
-                    curve.control_points(),
-                    policy,
-                ) =>
-            {
-                return Ok(Classification::Decided(true));
+        crate::policy::classify_result_with_work(|| {
+            match self {
+                Self::Quadratic(curve)
+                    if polynomial_control_polygon_has_injective_axis(
+                        curve.control_points(),
+                        policy,
+                    ) =>
+                {
+                    return Ok(Classification::Decided(true));
+                }
+                Self::Cubic(curve)
+                    if polynomial_control_polygon_has_injective_axis(
+                        curve.control_points(),
+                        policy,
+                    ) =>
+                {
+                    return Ok(Classification::Decided(true));
+                }
+                Self::Quadratic(_)
+                | Self::Cubic(_)
+                | Self::RationalQuadratic(_)
+                | Self::Rational(_) => {}
             }
-            Self::Cubic(curve)
-                if polynomial_control_polygon_has_injective_axis(
-                    curve.control_points(),
-                    policy,
-                ) =>
-            {
-                return Ok(Classification::Decided(true));
-            }
-            Self::Quadratic(_)
-            | Self::Cubic(_)
-            | Self::RationalQuadratic(_)
-            | Self::Rational(_) => {}
-        }
 
-        if let Self::Rational(curve) = self {
-            return rational_curve_has_injective_axis(curve, policy);
-        }
-        let curve = RationalBezier2::try_from_subcurve(self)?;
-        rational_curve_has_injective_axis(&curve, policy)
+            if let Self::Rational(curve) = self {
+                return rational_curve_has_injective_axis(curve, policy);
+            }
+            let curve = RationalBezier2::try_from_subcurve(self)?;
+            rational_curve_has_injective_axis(&curve, policy)
+        })
     }
 
     /// Classifies injectivity of the complete image, including retained conic
@@ -1778,30 +1781,34 @@ impl BezierSubcurve2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
-        let circular_quadratic = match self {
-            Self::RationalQuadratic(curve) => curve.retained_circular_conic().is_some(),
-            Self::Rational(curve) => {
-                curve.retained_circular_conic().is_some()
-                    && matches!(
-                        curve.quadratic_homogeneous_controls(policy)?,
-                        Classification::Decided(Some(_))
-                    )
+        crate::policy::classify_result_with_work(|| {
+            let circular_quadratic = match self {
+                Self::RationalQuadratic(curve) => curve.retained_circular_conic().is_some(),
+                Self::Rational(curve) => {
+                    curve.retained_circular_conic().is_some()
+                        && decided!(
+                            optional_predicate(curve.quadratic_homogeneous_controls(policy)?),
+                            Ok
+                        )
+                        .flatten()
+                        .is_some()
+                }
+                _ => false,
+            };
+            // A circle equation alone says nothing about repeated traversal.
+            // The retained nondegenerate quadratic chart supplies injectivity;
+            // degree elevations retain that proof only after exact reduction.
+            // Distinct endpoints exclude a collapsed chart with inherited support.
+            if circular_quadratic
+                && crate::classify::is_zero(
+                    &self.start().distance_squared(self.end()),
+                    &policy.strict_counterpart(),
+                ) == Some(false)
+            {
+                return Ok(Classification::Decided(true));
             }
-            _ => false,
-        };
-        // A circle equation alone says nothing about repeated traversal.
-        // The retained nondegenerate quadratic chart supplies injectivity;
-        // degree elevations retain that proof only after exact reduction.
-        // Distinct endpoints exclude a collapsed chart with inherited support.
-        if circular_quadratic
-            && crate::classify::is_zero(
-                &self.start().distance_squared(self.end()),
-                &policy.strict_counterpart(),
-            ) == Some(false)
-        {
-            return Ok(Classification::Decided(true));
-        }
-        self.certified_injective_axis(policy)
+            self.certified_injective_axis(policy)
+        })
     }
 
     /// Use only a positive injectivity proof. False also covers a declined
@@ -1982,36 +1989,23 @@ impl BezierSubcurve2 {
 
 /// Seek a monotone axis with distinct endpoint coordinates, x before y.
 /// A positive proof on either axis suffices. Otherwise return the first
-/// uncertainty or false if both axes failed conclusively. Errors propagate.
+/// uncertainty or false if both axes failed conclusively. A resource refusal
+/// stops the proof before another axis can supersede it.
 fn rational_curve_has_injective_axis(
     curve: &RationalBezier2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    let mut uncertainty = None;
-    for axis in [Axis2::X, Axis2::Y] {
-        match curve.axis_monotonicity_classified(axis, policy)? {
-            Classification::Decided(true) => {
-                let (start, end) = match axis {
-                    Axis2::X => (curve.start().x(), curve.end().x()),
-                    Axis2::Y => (curve.start().y(), curve.end().y()),
-                };
-                match compare_reals(start, end, policy) {
-                    Some(Ordering::Less | Ordering::Greater) => {
-                        return Ok(Classification::Decided(true));
-                    }
-                    Some(Ordering::Equal) => {}
-                    None => {
-                        uncertainty.get_or_insert(UncertaintyReason::Ordering);
-                    }
-                };
-            }
-            Classification::Decided(false) => {}
-            Classification::Uncertain(reason) => {
-                uncertainty.get_or_insert(reason);
-            }
+    prove_on_either_axis(|axis| {
+        if !decided!(curve.axis_monotonicity_classified(axis, policy)?, Ok) {
+            return Ok(Classification::Decided(false));
         }
-    }
-    Ok(uncertainty.map_or(Classification::Decided(false), Classification::Uncertain))
+        let start = point_coordinate(curve.start(), axis);
+        let end = point_coordinate(curve.end(), axis);
+        Ok(match compare_reals(start, end, policy) {
+            Some(order) => Classification::Decided(!order.is_eq()),
+            None => Classification::Uncertain(UncertaintyReason::Ordering),
+        })
+    })
 }
 
 /// For a nonempty control polygon, seek one coordinate that changes
@@ -2093,6 +2087,8 @@ impl BezierSplitFragment2 {
 
 impl QuadraticBezier2 {
     #[cfg(test)]
+    /// Exercise unit cuts with witness promotion and interval ordering.
+    /// Retain quadratic endpoint images for algebraic boundaries.
     pub(crate) fn split_at_parameters(
         &self,
         parameters: &[BezierParameter2],
@@ -2114,7 +2110,9 @@ impl QuadraticBezier2 {
         )
     }
 
-    /// Materializes the exact subcurve over `[start, end]`.
+    /// Restrict to nondecreasing cuts in the closed unit interval.
+    /// Equal cuts give a constant curve. Proved exterior or descending cuts
+    /// are invalid. Unresolved membership or order blocks subdivision.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -2258,7 +2256,9 @@ impl QuadraticBezier2 {
 }
 
 impl CubicBezier2 {
-    /// Materializes the exact subcurve over `[start, end]`.
+    /// Restrict to nondecreasing cuts in the closed unit interval.
+    /// Equal cuts give a constant curve. Proved exterior or descending cuts
+    /// are invalid. Unresolved membership or order blocks subdivision.
     pub fn subcurve_between_exact(
         &self,
         start: &Real,
@@ -2354,6 +2354,8 @@ impl CubicBezier2 {
 
 impl RationalQuadraticBezier2 {
     #[cfg(test)]
+    /// Use interval ordering and witness promotion on the unit conic.
+    /// Keep homogeneous children when an interior weight vanishes.
     pub(crate) fn split_at_parameters(
         &self,
         parameters: &[BezierParameter2],
@@ -2420,49 +2422,51 @@ impl RationalQuadraticBezier2 {
         end: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierSubcurve2>> {
-        let strict = policy.strict_counterpart();
-        validate_exact_range(start, end, &strict)?;
-        if compare_reals(start, end, &strict) == Some(Ordering::Equal) {
-            let point = decided!(self.point_at_with_policy(start.clone(), &strict), Ok);
-            return Ok(Classification::Decided(BezierSubcurve2::RationalQuadratic(
-                RationalQuadraticBezier2::try_new(
-                    point.clone(),
-                    point.clone(),
-                    point,
-                    Real::one(),
-                    Real::one(),
-                    Real::one(),
-                )?,
-            )));
-        }
-        if compare_reals(start, &Real::zero(), &strict) == Some(Ordering::Equal)
-            && compare_reals(end, &Real::one(), &strict) == Some(Ordering::Equal)
-        {
-            return Ok(Classification::Decided(BezierSubcurve2::RationalQuadratic(
-                self.clone(),
-            )));
-        }
-        let points = self.control_points();
-        let weights = self.weights();
-        let controls: [_; 3] = std::array::from_fn(|i| {
-            HomogeneousControl2::from_affine(points[i], weights[i].clone())
-        });
-        // The symmetric quadratic blossom gives H(start,start),
-        // H(start,end), H(end,end) directly. No local start/end division or
-        // intermediate affine control net is needed.
-        let first = controls[0].lerp(&controls[1], start);
-        let second = controls[1].lerp(&controls[2], start);
-        let last_first = controls[0].lerp(&controls[1], end);
-        let last_second = controls[1].lerp(&controls[2], end);
-        self.materialize_homogeneous_subcurve(
-            [
-                first.lerp(&second, start),
-                first.lerp(&second, end),
-                last_first.lerp(&last_second, end),
-            ],
-            self.common_nonzero_weight_sign(&strict),
-            &strict,
-        )
+        crate::policy::classify_result_with_work(|| {
+            let strict = policy.strict_counterpart();
+            validate_exact_range(start, end, &strict)?;
+            if compare_reals(start, end, &strict) == Some(Ordering::Equal) {
+                let point = decided!(self.point_at_with_policy(start.clone(), &strict), Ok);
+                return Ok(Classification::Decided(BezierSubcurve2::RationalQuadratic(
+                    RationalQuadraticBezier2::try_new(
+                        point.clone(),
+                        point.clone(),
+                        point,
+                        Real::one(),
+                        Real::one(),
+                        Real::one(),
+                    )?,
+                )));
+            }
+            if compare_reals(start, &Real::zero(), &strict) == Some(Ordering::Equal)
+                && compare_reals(end, &Real::one(), &strict) == Some(Ordering::Equal)
+            {
+                return Ok(Classification::Decided(BezierSubcurve2::RationalQuadratic(
+                    self.clone(),
+                )));
+            }
+            let points = self.control_points();
+            let weights = self.weights();
+            let controls: [_; 3] = std::array::from_fn(|i| {
+                HomogeneousControl2::from_affine(points[i], weights[i].clone())
+            });
+            // The symmetric quadratic blossom gives H(start,start),
+            // H(start,end), H(end,end) directly. No local start/end division or
+            // intermediate affine control net is needed.
+            let first = controls[0].lerp(&controls[1], start);
+            let second = controls[1].lerp(&controls[2], start);
+            let last_first = controls[0].lerp(&controls[1], end);
+            let last_second = controls[1].lerp(&controls[2], end);
+            self.materialize_homogeneous_subcurve(
+                [
+                    first.lerp(&second, start),
+                    first.lerp(&second, end),
+                    last_first.lerp(&last_second, end),
+                ],
+                self.common_nonzero_weight_sign(&strict),
+                &strict,
+            )
+        })
     }
 
     /// Splits this rational quadratic at one exact finite parameter.
@@ -2515,35 +2519,38 @@ impl RationalQuadraticBezier2 {
         t: Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<(BezierSubcurve2, BezierSubcurve2)>> {
-        let strict = policy.strict_counterpart();
-        let retained_common_weight_sign = if in_closed_unit_interval(&t, &strict) == Some(true) {
-            self.common_nonzero_weight_sign(&strict)
-        } else {
-            None
-        };
-        let points = self.control_points();
-        let weights = self.weights();
-        let [start, control, end] = std::array::from_fn(|i| {
-            HomogeneousControl2::from_affine(points[i], weights[i].clone())
-        });
-        let first = start.lerp(&control, &t);
-        let second = control.lerp(&end, &t);
-        let contact = first.lerp(&second, &t);
-        let left = decided!(
-            self.materialize_homogeneous_subcurve(
-                [start, first, contact.clone()],
-                retained_common_weight_sign,
-                &strict,
-            )?,
-            Ok
-        );
-        Ok(self
-            .materialize_homogeneous_subcurve(
-                [contact, second, end],
-                retained_common_weight_sign,
-                &strict,
-            )?
-            .map(|right| (left, right)))
+        crate::policy::classify_result_with_work(|| {
+            let strict = policy.strict_counterpart();
+            let retained_common_weight_sign = if in_closed_unit_interval(&t, &strict) == Some(true)
+            {
+                self.common_nonzero_weight_sign(&strict)
+            } else {
+                None
+            };
+            let points = self.control_points();
+            let weights = self.weights();
+            let [start, control, end] = std::array::from_fn(|i| {
+                HomogeneousControl2::from_affine(points[i], weights[i].clone())
+            });
+            let first = start.lerp(&control, &t);
+            let second = control.lerp(&end, &t);
+            let contact = first.lerp(&second, &t);
+            let left = decided!(
+                self.materialize_homogeneous_subcurve(
+                    [start, first, contact.clone()],
+                    retained_common_weight_sign,
+                    &strict,
+                )?,
+                Ok
+            );
+            Ok(self
+                .materialize_homogeneous_subcurve(
+                    [contact, second, end],
+                    retained_common_weight_sign,
+                    &strict,
+                )?
+                .map(|right| (left, right)))
+        })
     }
 
     /// Project the three controls when possible. Unresolved endpoints stop
@@ -2556,8 +2563,17 @@ impl RationalQuadraticBezier2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierSubcurve2>> {
         let points = controls.each_ref().map(|control| {
-            project_homogeneous(&control.weight, || [&control.x, &control.y], policy)
+            crate::policy::classify_with_work(|| {
+                project_homogeneous(&control.weight, || [&control.x, &control.y], policy)
+            })
         });
+        for point in &points {
+            if let Classification::Uncertain(reason) = point
+                && reason.is_resource_failure()
+            {
+                return Ok(Classification::Uncertain(*reason));
+            }
+        }
         match points {
             [
                 Classification::Decided(start),
@@ -2582,25 +2598,30 @@ impl RationalQuadraticBezier2 {
             }
             [Classification::Uncertain(reason), _, _]
             | [_, _, Classification::Uncertain(reason)] => Ok(Classification::Uncertain(reason)),
-            [_, Classification::Uncertain(_), _] => Ok(
-                RationalBezier2::from_homogeneous_controls_with_policy(controls.into(), policy)?
-                    .map(|curve| {
-                        let curve = match self.retained_implicit_quadratic_conic() {
-                            Some(conic) => curve.with_implicit_quadratic_conic(
-                                conic.clone(),
-                                self.retained_circular_conic().cloned(),
-                            ),
-                            None => curve,
-                        };
-                        BezierSubcurve2::Rational(curve)
-                    }),
-            ),
+            [_, Classification::Uncertain(_), _] => {
+                Ok(RationalBezier2::from_homogeneous_controls_with_policy(
+                    decided!(crate::storage::copy(&controls), Ok),
+                    policy,
+                )?
+                .map(|curve| {
+                    let curve = match self.retained_implicit_quadratic_conic() {
+                        Some(conic) => curve.with_implicit_quadratic_conic(
+                            conic.clone(),
+                            self.retained_circular_conic().cloned(),
+                        ),
+                        None => curve,
+                    };
+                    BezierSubcurve2::Rational(curve)
+                }))
+            }
         }
     }
 }
 
 impl RationalBezier2 {
     #[cfg(test)]
+    /// Split the unit span with interval ordering and witness promotion.
+    /// Require finite scalar cuts and retain selected rational endpoint images.
     pub(crate) fn split_at_parameters(
         &self,
         parameters: &[BezierParameter2],
@@ -2643,9 +2664,11 @@ where
         &BezierAlgebraicParameter2,
     ) -> CurveResult<Classification<BezierAlgebraicEndpointImage2>>,
 {
-    let mut boundaries = vec![range.start().clone(), range.end().clone()];
+    decided!(decided_after_work(()), Ok);
+    let mut boundaries = decided!(crate::storage::workspace(2), Ok);
+    boundaries.extend([range.start().clone(), range.end().clone()]);
     for parameter in parameters {
-        validate_parameter(parameter, policy)?;
+        decided!(parameter.known_interval_with_policy(policy)?, Ok);
         let parameter = if promote_exact_points {
             decided!(
                 parameter
@@ -2656,7 +2679,10 @@ where
         } else {
             parameter.clone()
         };
-        push_boundary(&mut boundaries, parameter, policy, refine_ordering)?;
+        decided!(
+            push_boundary(&mut boundaries, parameter, policy, refine_ordering)?,
+            Ok
+        );
     }
     match sort_boundaries(&mut boundaries, policy, refine_ordering)? {
         Classification::Decided(()) => {}
@@ -2674,9 +2700,11 @@ where
         }
     }
 
-    let mut endpoint_images = Vec::with_capacity(boundaries.len());
+    let mut endpoint_images = decided!(crate::storage::workspace(boundaries.len()), Ok);
     for boundary in &boundaries {
-        match endpoint_image_for(boundary, &mut endpoint_image)? {
+        match crate::policy::classify_result_with_work(|| {
+            endpoint_image_for(boundary, &mut endpoint_image)
+        })? {
             Classification::Decided(image) => endpoint_images.push(image),
             Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
         }
@@ -2707,11 +2735,12 @@ where
                 ) == Some(false)
             }
         };
+        decided!(decided_after_work(()), Ok);
         if !regular {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         }
     }
-    let mut fragments = Vec::with_capacity(boundaries.len().saturating_sub(1));
+    let mut fragments = decided!(crate::storage::workspace(boundaries.len() - 1), Ok);
     for (pair, image_pair) in boundaries.windows(2).zip(endpoint_images.windows(2)) {
         let start = pair[0].clone();
         let end = pair[1].clone();
@@ -2724,7 +2753,13 @@ where
                 if start_exact.exact_rational_ref().is_some()
                     && end_exact.exact_rational_ref().is_some() =>
             {
-                let curve = decided!(materialize(start_exact, end_exact)?, Ok);
+                let curve = decided!(
+                    crate::policy::classify_result_with_work(|| materialize(
+                        start_exact,
+                        end_exact
+                    ))?,
+                    Ok
+                );
                 fragments.push(BezierSplitFragment2::Materialized { start, end, curve });
             }
             _ => {
@@ -2752,7 +2787,7 @@ where
         }
     }
 
-    Ok(Classification::Decided(
+    Ok(decided_after_work(
         BezierSplitMaterialization2::from_generated_fragments(fragments),
     ))
 }
@@ -2776,34 +2811,27 @@ where
     }
 }
 
-/// Require a known parameter interval before insertion. An unresolved
-/// interval is reported as a topology error with its diagnostic reason.
-fn validate_parameter(parameter: &BezierParameter2, policy: &CurveContext) -> CurveResult<()> {
-    match parameter.known_interval_with_policy(policy)? {
-        Classification::Decided(_) => Ok(()),
-        Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-            "Bezier split parameter interval uncertain: {reason:?}"
-        ))),
-    }
-}
-
-/// Keep the first proved representative of a cut. Unresolved equality
-/// leaves the candidate for sorting. A comparison error aborts insertion.
+/// Keep the first proved representative. An ordinary comparison decline
+/// leaves the candidate for sorting. A resource refusal stops before insertion.
 fn push_boundary(
     boundaries: &mut Vec<BezierParameter2>,
     candidate: BezierParameter2,
     policy: &CurveContext,
     refine_ordering: bool,
-) -> CurveResult<()> {
+) -> CurveResult<Classification<()>> {
     for existing in boundaries.iter() {
-        if let Classification::Decided(Ordering::Equal) =
-            compare_boundary_parameters(&candidate, existing, policy, refine_ordering)?
-        {
-            return Ok(());
+        let order = compare_boundary_parameters(&candidate, existing, policy, refine_ordering)?;
+        if decided!(optional_predicate(order), Ok) == Some(Ordering::Equal) {
+            return Ok(Classification::Decided(()));
         }
     }
+    if boundaries.try_reserve(1).is_err() {
+        return Ok(Classification::Uncertain(
+            UncertaintyReason::StorageUnavailable,
+        ));
+    }
     boundaries.push(candidate);
-    Ok(())
+    Ok(Classification::Decided(()))
 }
 
 /// Insertion-sort cuts in increasing order without moving equal cuts
@@ -2850,36 +2878,38 @@ fn compare_boundary_parameters(
 }
 
 /// Require both cuts in the closed unit interval before checking their
-/// order. Outside cuts are invalid and unresolved membership is a topology error.
+/// order. A proved exterior cut is invalid. Unresolved membership blocks ordering.
 fn validate_exact_range(start: &Real, end: &Real, policy: &CurveContext) -> CurveResult<()> {
-    match (
+    require_projection(Classification::Decided(()))?;
+    match require_projection(Classification::Decided((
         in_closed_unit_interval(start, policy),
         in_closed_unit_interval(end, policy),
-    ) {
+    )))? {
         (Some(true), Some(true)) => {}
         (Some(false), _) | (_, Some(false)) => return Err(CurveError::InvalidBezierParameter),
         _ => {
-            return Err(CurveError::Topology(
-                "Bezier exact split range endpoint ordering is uncertain".to_string(),
-            ));
+            return Err(CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::Ordering,
+            });
         }
     }
     validate_ordered_exact_range(start, end, policy)
 }
 
 /// Accept nondecreasing affine cuts, including equality. Reject descent
-/// as an invalid range and unresolved order as a topology error.
+/// as an invalid range and retain an undecided order as a blocker.
 fn validate_ordered_exact_range(
     start: &Real,
     end: &Real,
     policy: &CurveContext,
 ) -> CurveResult<()> {
-    match compare_reals(start, end, policy) {
+    require_projection(Classification::Decided(()))?;
+    match require_projection(Classification::Decided(compare_reals(start, end, policy)))? {
         Some(Ordering::Greater) => Err(CurveError::InvalidBezierRange),
         Some(_) => Ok(()),
-        None => Err(CurveError::Topology(
-            "Bezier exact split range order is uncertain".to_string(),
-        )),
+        None => Err(CurveError::UncertainFiniteCurveProjection {
+            reason: UncertaintyReason::Ordering,
+        }),
     }
 }
 
@@ -3287,3 +3317,6 @@ mod finite_conic_split_regression {
         }
     }
 }
+
+#[cfg(test)]
+mod work_tests;

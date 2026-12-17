@@ -5408,6 +5408,7 @@ fn split_polynomial_carrier(
 /// Split one carrier at admitted events, dispatching selected fibers, chords and
 /// cusp semicircles to their own splitters. Other carriers retry refinement up
 /// to eight steps and return the final error if no attempt completes.
+/// A resource refusal ends refinement at the first failed attempt.
 fn split_carrier(
     carrier: &RegionCarrier,
     events: &[CarrierEvent],
@@ -5432,7 +5433,7 @@ fn split_carrier(
     // former eight-step proof budget for close roots or endpoint images whose
     // complete topology replay needs a narrower interval.
     for max_refinement_steps in [0, 1, 2, 4] {
-        if let Ok(fragments) = split_carrier_with_refinement(
+        match split_carrier_with_refinement(
             carrier,
             events,
             contact_points,
@@ -5440,7 +5441,13 @@ fn split_carrier(
             max_refinement_steps,
             policy,
         ) {
-            return Ok(fragments);
+            Ok(fragments) => return Ok(fragments),
+            Err(error @ CurveError::UncertainFiniteCurveProjection { reason })
+                if reason.is_resource_failure() =>
+            {
+                return Err(error);
+            }
+            Err(_) => {}
         }
     }
     split_carrier_with_refinement(
@@ -5464,6 +5471,7 @@ fn split_carrier_with_refinement(
     max_refinement_steps: usize,
     policy: &CurveContext,
 ) -> Result<Vec<SplitCarrierFragment>, CurveError> {
+    crate::policy::require_projection(Classification::Decided(()))?;
     // Specialized event splitters receive only authored endpoints, contacts
     // admitted by `parameter_in_carrier`, and clipped overlap endpoints.
     // Their sorted event windows are therefore already within the finite
@@ -5498,19 +5506,12 @@ fn split_carrier_with_refinement(
             .ok_or(CurveError::InvalidCurveParameter)?
             .clone(),
     );
-    let materialization =
-        match carrier
+    let materialization = crate::policy::require_projection(
+        carrier
             .geometry
             .bezier()
-            .split_at_parameters_refined(&range, &parameters, policy)?
-        {
-            Classification::Decided(materialization) => materialization,
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "retained curved-region split remained uncertain: {reason:?}"
-                )));
-            }
-        };
+            .split_at_parameters_refined(&range, &parameters, policy)?,
+    )?;
     let mut output = Vec::new();
     for fragment in materialization.fragments() {
         let Some((start, end)) = fragment_range(fragment) else {

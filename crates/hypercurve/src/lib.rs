@@ -115,6 +115,7 @@ mod spline_periodic;
 mod split;
 #[cfg(test)]
 mod split_materialization_tests;
+mod storage;
 mod straight_skeleton;
 #[cfg(feature = "svg")]
 mod svg;

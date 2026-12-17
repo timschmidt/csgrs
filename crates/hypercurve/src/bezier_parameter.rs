@@ -760,6 +760,9 @@ impl BezierParameterPolynomial {
         self.isolate_incident_ray_roots_impl(anchor, direction, true, policy)
     }
 
+    /// Compact a ray as `anchor ± u/(1−u)` and isolate the transformed roots.
+    /// Keep only `0 < u < 1`, in increasing distance from the anchor. Reuse
+    /// a square-free certificate only when the caller supplies one.
     fn isolate_incident_ray_roots_impl(
         &self,
         anchor: &Real,
@@ -799,7 +802,7 @@ impl BezierParameterPolynomial {
         };
         let zero = BezierParameter2::Exact(Real::zero());
         let one = BezierParameter2::Exact(Real::one());
-        let mut roots = Vec::with_capacity(compact_roots.len());
+        let mut roots = decided!(crate::storage::workspace(compact_roots.len()), Ok);
         for compact in compact_roots {
             let after_zero = decided!(compact.cmp_by_refinement_with_policy(&zero, policy)?, Ok);
             let before_one = decided!(compact.cmp_by_refinement_with_policy(&one, policy)?, Ok);
@@ -1088,6 +1091,10 @@ impl BezierParameterPolynomial {
     }
 }
 
+/// Transport an interior compact root back to the incident polynomial.
+/// Map an isolator with its projective source, reversing bounds on a
+/// decreasing ray. For a direct nonrational value, try to retain a source
+/// singleton with that scalar witness. The chart pole cannot be divided out.
 fn map_compact_incident_ray_root(
     source: &BezierParameterPolynomial,
     compact: BezierParameter2,
@@ -1636,8 +1643,7 @@ impl BezierAlgebraicParameter2 {
                 ) && images.derivatives.len() >= max_order
             })
             .map_or(Classification::Decided(None), |images| {
-                crate::bezier_algebraic_image::quotient::copy(&images.derivatives[..max_order])
-                    .map(Some)
+                crate::storage::copy(&images.derivatives[..max_order]).map(Some)
             })
     }
 
@@ -1753,8 +1759,7 @@ impl BezierAlgebraicParameter2 {
                 ) && images.derivatives.len() >= max_order
             })
             .map_or(Classification::Decided(None), |images| {
-                crate::bezier_algebraic_image::quotient::copy(&images.derivatives[..max_order])
-                    .map(Some)
+                crate::storage::copy(&images.derivatives[..max_order]).map(Some)
             })
     }
 
@@ -2384,7 +2389,8 @@ impl BezierParameter2 {
         }
     }
 
-    /// Returns the known enclosing interval.
+    /// Return the retained isolator or a singleton at a known scalar.
+    /// This includes finite exterior values. Denied work blocks either view.
     pub fn known_interval(&self) -> crate::ExactCurveResult<BezierParameterInterval> {
         self.known_interval_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -2403,20 +2409,22 @@ impl BezierParameter2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierParameterInterval>> {
-        // Internal incident charts may carry finite values outside [0, 1].
-        // An enclosure query preserves them without reapplying the authored
-        // domain, and an already proved scalar needs no further isolation.
-        if let Some(value) = self.scalar() {
-            return BezierParameterInterval::try_new_with_policy(
-                value.clone(),
-                value.clone(),
-                policy,
-            );
-        }
-        let Self::Algebraic(value) = self else {
-            unreachable!("an exact parameter always has a scalar view");
-        };
-        Ok(Classification::Decided(value.interval().clone()))
+        crate::policy::classify_result_with_work(|| {
+            // Internal incident charts may carry finite values outside [0, 1].
+            // An enclosure query preserves them without reapplying the authored
+            // domain, and an already proved scalar needs no further isolation.
+            if let Some(value) = self.scalar() {
+                return BezierParameterInterval::try_new_with_policy(
+                    value.clone(),
+                    value.clone(),
+                    policy,
+                );
+            }
+            let Self::Algebraic(value) = self else {
+                unreachable!("an exact parameter always has a scalar view");
+            };
+            Ok(Classification::Decided(value.interval().clone()))
+        })
     }
 
     /// Constructs an exact scalar strictly between these parameters.
@@ -2463,14 +2471,20 @@ impl BezierParameter2 {
         let mut right_refinement = BezierParameterRefinement2::new(other, policy);
         for refinement_steps in [1, 2, 4, 8] {
             let refined_left = left_refinement.refine_to(refinement_steps);
+            decided!(crate::policy::decided_after_work(()), Ok);
             let refined_right = right_refinement.refine_to(refinement_steps);
-            let Classification::Decided(left) = refined_left.known_interval_with_policy(policy)?
-            else {
+            let Some(left) = decided!(
+                crate::policy::optional_predicate(refined_left.known_interval_with_policy(policy)?),
+                Ok
+            ) else {
                 continue;
             };
-            let Classification::Decided(right) =
-                refined_right.known_interval_with_policy(policy)?
-            else {
+            let Some(right) = decided!(
+                crate::policy::optional_predicate(
+                    refined_right.known_interval_with_policy(policy)?
+                ),
+                Ok
+            ) else {
                 continue;
             };
             if compare_reals(left.end(), right.start(), policy) == Some(Ordering::Less) {
@@ -2488,6 +2502,8 @@ impl BezierParameter2 {
     }
 }
 
+/// Form the ascending powers of `p(1−t)` by Horner substitution. The
+/// source polynomial must be nonempty. Preserve all coefficient slots.
 fn unit_complement_power_coefficients(coefficients: &[Real]) -> Vec<Real> {
     let mut transformed = vec![
         coefficients
@@ -2506,6 +2522,9 @@ fn unit_complement_power_coefficients(coefficients: &[Real]) -> Vec<Real> {
     transformed
 }
 
+/// Separate two strictly ordered parameters using the inner ends of their
+/// brackets. Progress by either owner can suffice. Stop on resource refusal
+/// or when neither owner can refine further.
 fn strict_scalar_between_known_order(
     left_parameter: &BezierParameter2,
     right_parameter: &BezierParameter2,
@@ -2514,6 +2533,7 @@ fn strict_scalar_between_known_order(
     let mut left = RefinedParameter::from_parameter(left_parameter);
     let mut right = RefinedParameter::from_parameter(right_parameter);
     loop {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let (_, left_end) = left.bounds();
         let (right_start, _) = right.bounds();
         if compare_reals(left_end, right_start, policy) == Some(Ordering::Less) {
@@ -2528,8 +2548,11 @@ fn strict_scalar_between_known_order(
         let mut progressed = false;
         let mut uncertainty = UncertaintyReason::Ordering;
         for parameter in [&mut left, &mut right] {
-            match parameter.refine_once(policy)? {
+            match crate::policy::classification_after_work(parameter.refine_once(policy)?) {
                 Classification::Decided(refined) => progressed |= refined,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => uncertainty = reason,
             }
         }
@@ -2701,6 +2724,7 @@ impl BezierParameter2 {
     ///
     /// Algebraic isolators certify that their endpoints are not roots, so two
     /// intervals that only share one endpoint still certify a strict order.
+    /// A refused work scope blocks even a structural equality proof.
     pub fn cmp_by_interval(&self, other: &Self) -> crate::ExactCurveResult<Ordering> {
         self.cmp_by_interval_with_policy(other, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -2720,33 +2744,35 @@ impl BezierParameter2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Ordering>> {
-        if self == other {
-            return Ok(Classification::Decided(Ordering::Equal));
-        }
-        if let (Some(left), Some(right)) = (self.scalar(), other.scalar())
-            && let Some(ordering) = compare_reals(left, right, policy)
-        {
-            return Ok(Classification::Decided(ordering));
-        }
-
-        let left = decided!(self.known_interval_with_policy(policy)?, Ok);
-        let right = decided!(other.known_interval_with_policy(policy)?, Ok);
-
-        if let Some(ordering) = parameter_interval_order(&left, &right, policy) {
-            return Ok(Classification::Decided(ordering));
-        }
-
-        match self.same_value(other, policy)? {
-            Classification::Decided(true) => {
+        crate::policy::classify_result_with_work(|| {
+            if self == other {
                 return Ok(Classification::Decided(Ordering::Equal));
             }
-            Classification::Decided(false) => {}
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
+            if let (Some(left), Some(right)) = (self.scalar(), other.scalar())
+                && let Some(ordering) = compare_reals(left, right, policy)
+            {
+                return Ok(Classification::Decided(ordering));
             }
-        }
 
-        Ok(Classification::Uncertain(UncertaintyReason::Ordering))
+            let left = decided!(self.known_interval_with_policy(policy)?, Ok);
+            let right = decided!(other.known_interval_with_policy(policy)?, Ok);
+
+            if let Some(ordering) = parameter_interval_order(&left, &right, policy) {
+                return Ok(Classification::Decided(ordering));
+            }
+
+            match self.same_value(other, policy)? {
+                Classification::Decided(true) => {
+                    return Ok(Classification::Decided(Ordering::Equal));
+                }
+                Classification::Decided(false) => {}
+                Classification::Uncertain(reason) => {
+                    return Ok(Classification::Uncertain(reason));
+                }
+            }
+
+            Ok(Classification::Uncertain(UncertaintyReason::Ordering))
+        })
     }
 
     /// Compares parameters by refining overlapping algebraic isolators as needed.
@@ -3813,6 +3839,9 @@ pub(crate) fn coefficients_value_interval_on_real_interval(
     coefficients_dyadic_convex_hull(&restricted, precision)
 }
 
+/// Enclose the polynomial on the unit interval by the outermost rational
+/// bounds of its Bernstein controls. Missing any control enclosure prevents
+/// this certificate. Propagate conversion errors.
 fn coefficients_dyadic_convex_hull(
     coefficients: &[Real],
     precision: i32,
@@ -3862,6 +3891,10 @@ pub(crate) fn univariate_unit_interval_strict_bernstein_sign(
     Ok(strict_sign)
 }
 
+/// Narrow a singleton with opposite nonzero endpoint signs. Each split
+/// charges a refinement. A proved midpoint root becomes a scalar, otherwise
+/// the smaller bracket keeps the original evidence. Missing signs or denied
+/// work decline this shortcut. The caller must check the work scope.
 fn refine_algebraic_sign_change(
     algebraic: &BezierAlgebraicParameter2,
     max_refinement_steps: usize,
@@ -4267,6 +4300,9 @@ fn compare_parameters_by_exact_difference(
     .flatten()
 }
 
+/// Describe the selected value for represented-root comparison. A refined
+/// scalar takes priority. A refined isolator replaces only the bounds and
+/// singleton metadata. Reject an invalid algebraic representation.
 fn parameter_algebraic_representation(
     parameter: &BezierParameter2,
     refined: Option<&RefinedParameter<'_>>,
@@ -4333,10 +4369,13 @@ impl BezierParameterRange2 {
         }
     }
 
+    /// Store caller-validated endpoints in traversal order, including descending
+    /// ranges. No unit-domain or distinctness test is repeated.
     pub(crate) const fn new_validated(start: BezierParameter2, end: BezierParameter2) -> Self {
         Self { start, end }
     }
 
+    /// Wrap two already admitted affine cuts directly, retaining their order.
     pub(crate) fn from_exact(start: Real, end: Real) -> Self {
         Self::new_validated(BezierParameter2::Exact(start), BezierParameter2::Exact(end))
     }
@@ -4428,18 +4467,23 @@ impl BezierParameterRange2 {
 }
 
 impl PartialEq<Real> for BezierParameter2 {
+    /// Match only a direct real parameter. A scalar witness in a root cache
+    /// does not change the parameter variant.
     fn eq(&self, other: &Real) -> bool {
         matches!(self, Self::Exact(value) if value == other)
     }
 }
 
 impl PartialEq<BezierParameter2> for Real {
+    /// Use the same direct-variant comparison with the operands reversed.
     fn eq(&self, other: &BezierParameter2) -> bool {
         other == self
     }
 }
 
 impl PartialEq<crate::ParamRange> for BezierParameterRange2 {
+    /// Compare both available scalar endpoints in traversal order. Missing
+    /// scalar evidence prevents a match with a scalar range.
     fn eq(&self, other: &crate::ParamRange) -> bool {
         self.scalar_endpoints()
             .is_some_and(|(start, end)| start == other.start() && end == other.end())
@@ -4658,6 +4702,9 @@ fn sturm_point_evidence(
     )
 }
 
+/// Divide ascending coefficients by the nonzero part of the divisor.
+/// A zero divisor is unsupported. An undecided degree blocks division and
+/// a zero remainder is represented by `None`.
 fn polynomial_remainder(
     mut remainder: Vec<Real>,
     divisor: &[Real],
@@ -4698,6 +4745,8 @@ fn polynomial_remainder(
     }
 }
 
+/// Discard certified high zeros. All zeros give `None`, while an unknown
+/// leading sign leaves the degree undecided.
 fn normalize_coefficients(
     mut coefficients: Vec<Real>,
     policy: &CurveContext,
@@ -4715,6 +4764,8 @@ fn normalize_coefficients(
     Ok(Classification::Decided(None))
 }
 
+/// Differentiate ascending powers by scaling each term by its original
+/// exponent. A constant has an empty derivative here.
 fn derivative_coefficients(coefficients: &[Real]) -> Vec<Real> {
     let mut derivative = Vec::with_capacity(coefficients.len().saturating_sub(1));
     for (degree, coefficient) in coefficients.iter().enumerate().skip(1) {
@@ -4724,24 +4775,59 @@ fn derivative_coefficients(coefficients: &[Real]) -> Vec<Real> {
     derivative
 }
 
+/// Outcome of one root search on a residual polynomial. Finding a direct
+/// root lets the caller deflate it and restart before merging the isolators.
 enum RootSearch {
-    Isolated(Vec<BezierParameter2>),
-    RepresentedRoot(Real),
+    /// The remaining roots were separated on this pass.
+    Isolated(
+        /// Selected parameters in increasing order for this residual polynomial.
+        Vec<BezierParameter2>,
+    ),
+    /// One exact value was found before completing the remaining partition.
+    RepresentedRoot(
+        /// Value to remove before isolating the other roots.
+        Real,
+    ),
 }
 
+/// One row of rational weights per Bernstein control, expressed against
+/// the original power coefficients even after subdivision.
 type RationalBernsteinBasis = Vec<Vec<HyperRational>>;
+/// Certified lower and upper rational bounds in source coefficient order.
 type CoefficientIntervals = Vec<[HyperRational; 2]>;
 
 // One shared enclosure keeps coefficient approximation work reusable across
 // every subdivided control. Inconclusive interval signs fall through to exact
 // `Real` refinement without changing the construction certificate.
+/// Shared precision for the initial coefficient enclosures. Ambiguous signs
+/// can still use the original real expression.
 const BERNSTEIN_COEFFICIENT_INTERVAL_PRECISION: i32 = -14;
 
+/// A degree-n Bernstein polynomial needs n + 1 addressable control slots.
+fn bernstein_control_count(degree: usize) -> CurveResult<usize> {
+    degree
+        .checked_add(1)
+        .ok_or(CurveError::UncertainFiniteCurveProjection {
+            reason: UncertaintyReason::StorageUnavailable,
+        })
+}
+
+/// Convert each power monomial to Bernstein form to obtain the columns
+/// of a square change-of-basis matrix. Reject unaddressable dimensions.
 fn power_to_rational_bernstein_basis(degree: usize) -> CurveResult<RationalBernsteinBasis> {
-    let coefficient_count = degree + 1;
-    let mut controls = vec![vec![HyperRational::zero(); coefficient_count]; coefficient_count];
+    let coefficient_count = bernstein_control_count(degree)?;
+    let mut controls =
+        crate::policy::require_projection(crate::storage::workspace(coefficient_count))?;
+    for _ in 0..coefficient_count {
+        let mut row =
+            crate::policy::require_projection(crate::storage::workspace(coefficient_count))?;
+        row.resize(coefficient_count, HyperRational::zero());
+        controls.push(row);
+    }
     for power in 0..coefficient_count {
-        let mut basis = vec![Real::zero(); coefficient_count];
+        let mut basis =
+            crate::policy::require_projection(crate::storage::workspace(coefficient_count))?;
+        basis.resize(coefficient_count, Real::zero());
         basis[power] = Real::one();
         for (control, value) in power_to_bernstein_coefficients(&basis, degree)?
             .into_iter()
@@ -4756,6 +4842,8 @@ fn power_to_rational_bernstein_basis(degree: usize) -> CurveResult<RationalBerns
     Ok(controls)
 }
 
+/// Materialize one control from its nonzero rational weights and the
+/// matching coefficient vector. This avoids nested midpoint expressions.
 fn rational_bernstein_basis_value(coefficients: &[Real], weights: &[HyperRational]) -> Real {
     debug_assert_eq!(coefficients.len(), weights.len());
     // Controls remain rational coordinates in the original power-coefficient
@@ -4770,6 +4858,8 @@ fn rational_bernstein_basis_value(coefficients: &[Real], weights: &[HyperRationa
     )
 }
 
+/// Enclose every coefficient at the same precision or decline the entire
+/// interval filter when any bound is missing.
 fn coefficient_intervals(coefficients: &[Real], precision: i32) -> Option<CoefficientIntervals> {
     coefficients
         .iter()
@@ -4777,6 +4867,9 @@ fn coefficient_intervals(coefficients: &[Real], precision: i32) -> Option<Coeffi
         .collect()
 }
 
+/// Use nonnegative weights to combine lower and upper bounds separately.
+/// Mixed weight signs or an inconclusive enclosure require the exact
+/// control expression and can leave the sign undecided.
 fn rational_bernstein_basis_sign(
     coefficients: &[Real],
     coefficient_intervals: &CoefficientIntervals,
@@ -4813,6 +4906,8 @@ fn rational_bernstein_basis_sign(
     )
 }
 
+/// Count sign changes between known nonzero endpoints, ignoring zero
+/// interior controls. An unknown sign prevents the count.
 fn rational_bernstein_sign_variations(
     coefficients: &[Real],
     coefficient_intervals: &CoefficientIntervals,
@@ -4836,6 +4931,7 @@ fn rational_bernstein_sign_variations(
     Some(variations + usize::from(previous != end_sign))
 }
 
+/// Average two equal-width rows coefficientwise for a half subdivision.
 fn midpoint_rational_bernstein_basis(
     first: &[HyperRational],
     second: &[HyperRational],
@@ -4847,6 +4943,8 @@ fn midpoint_rational_bernstein_basis(
         .collect()
 }
 
+/// Split the control rows at one half by de Casteljau averaging. Return
+/// both children in increasing local parameter order.
 fn subdivide_rational_bernstein_half(
     controls: &RationalBernsteinBasis,
 ) -> (RationalBernsteinBasis, RationalBernsteinBasis) {
@@ -5144,6 +5242,10 @@ fn exact_nonrational_bernstein_unit_roots(
     Ok(Some(isolated))
 }
 
+/// Try sign-variation isolation for a square-free rational polynomial of
+/// degree at least two. Clear denominators by one positive factor. Keep
+/// singletons off the original endpoints. A zero split value or ambiguous
+/// sign declines this pass. The caller checks for denied work before fallback.
 fn exact_rational_square_free_bernstein_unit_roots(
     polynomial: &BezierParameterPolynomial,
     policy: &CurveContext,
@@ -5474,21 +5576,33 @@ fn exact_nonrational_low_degree_unit_roots(
     })))
 }
 
+/// Order the collected roots without repetition and attach the isolation
+/// trace only after every required comparison succeeds.
 fn ordered_root_isolation_result(
     represented: Vec<BezierParameter2>,
     trace: BezierRootIsolationTrace2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierRootIsolationResult2>> {
-    let mut ordered = Vec::with_capacity(represented.len());
+    decided!(crate::policy::decided_after_work(()), Ok);
+    let mut ordered = decided!(crate::storage::workspace(represented.len()), Ok);
     for parameter in represented {
-        insert_parameter_ordered(&mut ordered, parameter, policy)?;
+        decided!(
+            insert_parameter_ordered(&mut ordered, parameter, policy)?,
+            Ok
+        );
     }
-    Ok(Classification::Decided(BezierRootIsolationResult2 {
-        roots: ordered,
-        trace,
-    }))
+    Ok(crate::policy::decided_after_work(
+        BezierRootIsolationResult2 {
+            roots: ordered,
+            trace,
+        },
+    ))
 }
 
+/// Partition a residual polynomial at previously removed roots. Reuse
+/// Sturm variations and the same sequence in certified singleton brackets.
+/// A represented root interrupts the pass for deflation. Invalid counts,
+/// refused refinement or uncertain predicates stop the search.
 fn search_interval_roots(
     polynomial: &BezierParameterPolynomial,
     represented_roots: &[Real],
@@ -5659,31 +5773,34 @@ fn search_interval_roots(
     Ok(Classification::Decided(RootSearch::Isolated(isolated)))
 }
 
+/// Insert into the reserved ascending list unless an equal selection is
+/// already present. Preserve an undecided comparison without changing the list.
 fn insert_parameter_ordered(
     parameters: &mut Vec<BezierParameter2>,
     parameter: BezierParameter2,
     policy: &CurveContext,
-) -> CurveResult<()> {
+) -> CurveResult<Classification<()>> {
     let mut insert_at = parameters.len();
     for (index, existing) in parameters.iter().enumerate() {
-        match existing.cmp_by_interval_with_policy(&parameter, policy)? {
-            Classification::Decided(Ordering::Equal) => return Ok(()),
-            Classification::Decided(Ordering::Greater) => {
+        match decided!(
+            existing.cmp_by_interval_with_policy(&parameter, policy)?,
+            Ok
+        ) {
+            Ordering::Equal => return Ok(Classification::Decided(())),
+            Ordering::Greater => {
                 insert_at = index;
                 break;
             }
-            Classification::Decided(Ordering::Less) => {}
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "isolated parameter ordering remained uncertain: {reason:?}; existing={existing:?}; candidate={parameter:?}"
-                )));
-            }
+            Ordering::Less => {}
         }
     }
     parameters.insert(insert_at, parameter);
-    Ok(())
+    Ok(Classification::Decided(()))
 }
 
+/// Convert a nonempty Bernstein net to ascending powers using scaled
+/// forward differences. Preserve trailing zeros and form large binomials
+/// as integers. A quadratic uses the direct three-term formula.
 pub(crate) fn bernstein_to_power_coefficients(values: Vec<Real>) -> CurveResult<Vec<Real>> {
     if let [start, control, end] = values.as_slice() {
         return Ok(quadratic_bernstein_to_power([start, control, end]).into());
@@ -5699,7 +5816,8 @@ pub(crate) fn bernstein_to_power_coefficients(values: Vec<Real>) -> CurveResult<
     // every inner-loop multiplication by one subtraction. `BigUint` keeps
     // the conversion exact beyond the former `u64` binomial ceiling.
     let mut differences = values;
-    let mut coefficients = Vec::with_capacity(degree + 1);
+    let mut coefficients =
+        crate::policy::require_projection(crate::storage::workspace(differences.len()))?;
     let mut degree_binomial = BigUint::one();
     for power in 0..=degree {
         if power != 0 {
@@ -5714,11 +5832,15 @@ pub(crate) fn bernstein_to_power_coefficients(values: Vec<Real>) -> CurveResult<
     Ok(coefficients)
 }
 
+/// Represent ascending powers on the unit interval at the requested degree.
+/// Pad absent high powers with zeros. A degree below the supplied coefficient
+/// count minus one is invalid. Unaddressable storage blocks conversion.
 pub(crate) fn power_to_bernstein_coefficients(
     coefficients: &[Real],
     degree: usize,
 ) -> CurveResult<Vec<Real>> {
-    if coefficients.len() > degree + 1 {
+    let count = bernstein_control_count(degree)?;
+    if coefficients.len() > count {
         return Err(CurveError::InvalidDegreeElevation);
     }
     // Selected-root predicates overwhelmingly transform affine and quadratic
@@ -5742,7 +5864,7 @@ pub(crate) fn power_to_bernstein_coefficients(
         let end = &constant + &linear + quadratic;
         return Ok(vec![constant, middle, end]);
     }
-    let mut degree_binomials = Vec::with_capacity(degree + 1);
+    let mut degree_binomials = crate::policy::require_projection(crate::storage::workspace(count))?;
     let mut binomial = BigUint::one();
     for index in 0..=degree {
         degree_binomials.push(exact_nonnegative_integer_real(&binomial)?);
@@ -5756,8 +5878,9 @@ pub(crate) fn power_to_bernstein_coefficients(
         .iter()
         .map(Real::exact_rational_ref)
         .collect::<Option<Vec<_>>>();
-    let mut bernstein = Vec::with_capacity(degree + 1);
-    let mut row = vec![BigUint::one()];
+    let mut bernstein = crate::policy::require_projection(crate::storage::workspace(count))?;
+    let mut row = crate::policy::require_projection(crate::storage::workspace(count))?;
+    row.push(BigUint::one());
     for index in 0..=degree {
         if index != 0 {
             row.push(BigUint::one());
@@ -5809,6 +5932,8 @@ pub(crate) fn power_to_bernstein_coefficients(
     Ok(bernstein)
 }
 
+/// Sum at most four rational products with positive multipliers. Operand
+/// signs remain part of each product. An empty chunk contributes zero.
 fn exact_rational_product_sum_chunk(terms: &[(&HyperRational, &HyperRational)]) -> HyperRational {
     match terms {
         [] => HyperRational::zero(),
@@ -5834,6 +5959,8 @@ fn exact_rational_product_sum_chunk(terms: &[(&HyperRational, &HyperRational)]) 
     }
 }
 
+/// Split a nonempty scalar Bernstein net at one half, returning both
+/// children in increasing parameter order with their shared midpoint.
 pub(crate) fn subdivide_scalar_bernstein_half(
     controls: &[Real],
 ) -> CurveResult<(Vec<Real>, Vec<Real>)> {
@@ -5842,9 +5969,9 @@ pub(crate) fn subdivide_scalar_bernstein_half(
     }
 
     let degree = controls.len() - 1;
-    let mut work = controls.to_vec();
-    let mut left = Vec::with_capacity(controls.len());
-    let mut right = Vec::with_capacity(controls.len());
+    let mut work = crate::policy::require_projection(crate::storage::copy(controls))?;
+    let mut left = crate::policy::require_projection(crate::storage::workspace(controls.len()))?;
+    let mut right = crate::policy::require_projection(crate::storage::workspace(controls.len()))?;
     left.push(work[0].clone());
     right.push(work[degree].clone());
     for level in 1..=degree {
@@ -5858,6 +5985,8 @@ pub(crate) fn subdivide_scalar_bernstein_half(
     Ok((left, right))
 }
 
+/// Embed an unsigned integer exactly, using a machine word when possible
+/// and an arbitrary-precision fraction with denominator one otherwise.
 pub(crate) fn exact_nonnegative_integer_real(value: &BigUint) -> CurveResult<Real> {
     if let Some(value) = value.to_u64() {
         return Ok(Real::from(value));
@@ -5970,6 +6099,7 @@ mod conversion_tests {
         }
     }
 
+    /// Check both incident directions and require the nearer root first on each ray.
     #[test]
     fn incident_ray_isolation_orders_exact_roots_away_from_the_anchor() {
         let policy = CurveContext::STRICT;
@@ -6010,6 +6140,8 @@ mod conversion_tests {
         );
     }
 
+    /// Keep the source equation for an exterior square root of two and verify its selected
+    /// side under both policies.
     #[test]
     fn incident_ray_isolation_retains_irrational_exterior_root_authority() {
         let source = polynomial(&[-2, 0, 1]);
@@ -6108,6 +6240,8 @@ mod conversion_tests {
         }
     }
 
+    /// Recognize independent nested brackets for one root and reject an identity chart for
+    /// the conjugate selection.
     #[test]
     fn independent_singleton_charts_reuse_nested_root_identity() {
         let source = algebraic_parameter(&polynomial(&[-1, 0, 2]));
@@ -6462,6 +6596,8 @@ mod conversion_tests {
         }
     }
 
+    /// Resolve the root three halves before using a shared isolator endpoint to infer strict
+    /// order.
     #[test]
     fn refinement_to_an_exact_root_precedes_touching_interval_order() {
         let defining = polynomial(&[-3, 2]);
@@ -6495,6 +6631,8 @@ mod conversion_tests {
         }
     }
 
+    /// Reflect the selected root of 2t² = 1 into the lower half of the unit chart and check
+    /// its new equation.
     #[test]
     fn algebraic_unit_complement_preserves_the_exact_singleton_root() {
         let policy = CurveContext::STRICT;
@@ -6516,6 +6654,7 @@ mod conversion_tests {
         ));
     }
 
+    /// Count 35 positive roots with a degree-70 Sturm chain that terminates in a constant.
     #[test]
     fn authoritative_sturm_sequence_has_no_historical_degree_cap() {
         let policy = CurveContext::STRICT;
@@ -6550,6 +6689,8 @@ mod conversion_tests {
         assert_eq!(start - end, 35);
     }
 
+    /// Compare carried variation counts with the two roots of (2t²−1)(3t²−1) inside one
+    /// partition.
     #[test]
     fn carried_sturm_variations_match_partition_root_counts() {
         let policy = CurveContext::STRICT;
@@ -6624,6 +6765,8 @@ mod conversion_tests {
         }
     }
 
+    /// Restrict the three known rational roots to the interior and then include both boundary
+    /// roots.
     #[test]
     fn interval_root_isolation_uses_original_polynomial_and_closed_boundaries() {
         let policy = CurveContext::STRICT;
@@ -6653,6 +6796,7 @@ mod conversion_tests {
         }
     }
 
+    /// Isolate a root with a separation of 2⁻⁶⁰⁰ under each policy.
     #[test]
     fn finite_interval_isolation_has_no_fixed_dyadic_depth_limit() {
         let epsilon = Real::new(
@@ -6686,6 +6830,8 @@ mod conversion_tests {
         }
     }
 
+    /// Verify that the retained simple-root witness answers multiplicity without populating
+    /// the Sturm cache.
     #[test]
     fn bernstein_simple_root_certificates_avoid_multiplicity_sturm_rebuilds() {
         let policy = CurveContext::STRICT;
@@ -6734,6 +6880,8 @@ mod conversion_tests {
         }
     }
 
+    /// Evaluate both halves of a quartic through their rational basis rows and compare with
+    /// scalar de Casteljau subdivision.
     #[test]
     fn rational_basis_subdivision_matches_the_shared_bernstein_kernel() {
         let coefficients = [
@@ -6796,6 +6944,8 @@ mod conversion_tests {
         }
     }
 
+    /// Check all six simple selections after multiplying the polynomial by a nonrational
+    /// scale.
     #[test]
     fn arbitrary_degree_nonrational_bernstein_isolates_every_simple_root() {
         let rational_coefficients = [3_i32, 5, 7, 9, 11, 13].into_iter().fold(
@@ -6856,6 +7006,8 @@ mod conversion_tests {
         }
     }
 
+    /// Require exactly one third and two thirds from a degree-128 polynomial with a positive
+    /// auxiliary factor.
     #[test]
     fn square_free_degree_128_bernstein_isolates_every_unit_root() {
         // (9t² - 9t + 2)(t^126 + 1) is square-free and has exactly the
@@ -6895,6 +7047,8 @@ mod conversion_tests {
         }
     }
 
+    /// Compare the trace and isolators of four simple roots across large changes of signed
+    /// common scale.
     #[test]
     fn square_free_bernstein_preserves_wide_signed_scale_certificates() {
         // (9t² - 9t + 2)(25t² - 30t + 8)(t^8 + 1) has four simple
@@ -6976,6 +7130,8 @@ mod conversion_tests {
         }
     }
 
+    /// Force a zero endpoint or midpoint under a small negative scale and check the complete
+    /// fallback roots.
     #[test]
     fn square_free_bernstein_scaled_endpoint_and_midpoint_roots_keep_fallback() {
         let scale = Real::new(
@@ -7029,6 +7185,7 @@ mod conversion_tests {
         }
     }
 
+    /// Distinguish a simple visit at one half from higher multiplicity at the same parameter.
     #[test]
     fn simple_root_certificate_distinguishes_exact_multiplicity() {
         let policy = CurveContext::STRICT;
@@ -7044,6 +7201,8 @@ mod conversion_tests {
         );
     }
 
+    /// Check multiplicity at the positive root of 2t² = 1 before and after introducing a
+    /// repeated factor.
     #[test]
     fn simple_root_certificate_distinguishes_algebraic_multiplicity() {
         let policy = CurveContext::STRICT;
@@ -7062,6 +7221,8 @@ mod conversion_tests {
         );
     }
 
+    /// Deflate the zero endpoint of t(2t²−1) and check the remaining carrier against the
+    /// original equation.
     #[test]
     fn simple_root_certificate_accepts_an_endpoint_deflated_algebraic_carrier() {
         let policy = CurveContext::STRICT;
@@ -7097,6 +7258,8 @@ mod conversion_tests {
         );
     }
 
+    /// Separate the simple and repeated roots of (2t²−1)²(8t²−1) with retained Sturm
+    /// evidence.
     #[test]
     fn retained_sturm_certificate_classifies_mixed_root_multiplicity() {
         let policy = CurveContext::STRICT;
@@ -7135,6 +7298,8 @@ mod conversion_tests {
         );
     }
 
+    /// Refine a selected interval without admitting a repeated root at its excluded lower
+    /// boundary.
     #[test]
     fn solver_owned_root_refinement_excludes_repeated_lower_endpoints() {
         let alpha = Real::from(2_i8).sqrt().unwrap();
@@ -7280,6 +7445,8 @@ mod conversion_tests {
         }
     }
 
+    /// Determine the side of a continued-fraction approximation requiring more than 256
+    /// bisections.
     #[test]
     fn algebraic_sign_filter_has_no_fixed_refinement_cap() {
         // The 104th continued-fraction convergent to sqrt(2) lies below the
@@ -7316,6 +7483,8 @@ mod conversion_tests {
         );
     }
 
+    /// Use the retained bracket for a decisive polynomial sign and verify that the Sturm
+    /// cache stays cold.
     #[test]
     fn polynomial_signs_use_the_retained_interval_before_algebraic_replay() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7364,6 +7533,7 @@ mod conversion_tests {
         }
     }
 
+    /// Use the complete coefficient list when the highest power has an undecidable sign.
     #[test]
     fn polynomial_sign_queries_do_not_require_a_known_degree() {
         let epsilon = Real::one() - Real::from(2_i8).powi_i64(-600).unwrap().cos();
@@ -7417,6 +7587,7 @@ mod conversion_tests {
         }
     }
 
+    /// Resolve a separation of 2⁻⁶⁰⁰ by using the original singleton relation.
     #[test]
     fn algebraic_sign_queries_reuse_the_singleton_for_tiny_separations() {
         let tiny = Real::from(2_i8).powi_i64(-600).unwrap();
@@ -7551,6 +7722,8 @@ mod conversion_tests {
         }
     }
 
+    /// Compare cumulative refinement targets with direct refinement and retain progress on
+    /// smaller later requests.
     #[test]
     fn progressive_refinement_matches_one_pass_proof_budget() {
         let policy = CurveContext::STRICT;
@@ -7567,6 +7740,8 @@ mod conversion_tests {
         }
     }
 
+    /// Check signs at the selected root even when a query factor vanishes on its isolator
+    /// boundary.
     #[test]
     fn algebraic_sign_filter_preserves_selected_root_and_boundary_ownership() {
         let filters = [
@@ -7636,6 +7811,8 @@ mod conversion_tests {
         }
     }
 
+    /// Find a strict interior scalar by separating overlapping isolators and verify both
+    /// inequalities.
     #[test]
     fn strict_gap_refines_both_overlapping_algebraic_parameters() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7665,6 +7842,8 @@ mod conversion_tests {
         }
     }
 
+    /// Bound an interior probe by the intended irrational roots under repeated factors and
+    /// changes of scale.
     #[test]
     fn strict_gap_preserves_irrational_and_repeated_root_ownership() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7780,6 +7959,7 @@ mod conversion_tests {
         }
     }
 
+    /// Keep a large rational parameter isolated until projection requests its scalar witness.
     #[test]
     fn isolation_retains_large_rational_roots_until_projection_is_requested() {
         let denominator = (BigUint::one() << 96_usize) + BigUint::one();
@@ -7835,6 +8015,8 @@ mod conversion_tests {
         }
     }
 
+    /// Follow rational reconstruction into either child and check the recorded refinement
+    /// counts.
     #[test]
     fn rational_reconstruction_reuses_sturm_ownership_across_both_children() {
         let cases = [
@@ -7914,6 +8096,7 @@ mod conversion_tests {
         }
     }
 
+    /// Reject reconstruction only when a modular reduction excludes all rational roots.
     #[test]
     fn modular_sieve_rejects_only_rootless_rational_reductions() {
         assert_eq!(
@@ -7932,6 +8115,8 @@ mod conversion_tests {
         );
     }
 
+    /// Compare small-modulus arithmetic with floor remainders for signed values including a
+    /// 200-bit input.
     #[test]
     fn native_small_modulus_matches_bigint_floor_remainder() {
         let wide = (BigInt::one() << 200_usize) + BigInt::from(123_456_789_u64);
@@ -7958,6 +8143,7 @@ mod conversion_tests {
         }
     }
 
+    /// Check endpoint values of a polynomial with transcendental and radical coefficients.
     #[test]
     fn nonrational_power_evaluation_uses_exact_endpoint_identities() {
         let coefficients = [
@@ -7978,6 +8164,8 @@ mod conversion_tests {
         );
     }
 
+    /// Recover low-degree scalar roots and verify that the Sturm construction count stays
+    /// zero.
     #[test]
     fn nonrational_low_degree_roots_materialize_without_sturm_work() {
         let alpha = r!(1 / 8).sqrt().unwrap();
@@ -8049,6 +8237,7 @@ mod conversion_tests {
         }
     }
 
+    /// Verify the represented unit root of t²+t−√(1/2) against its original equation.
     #[test]
     fn nested_nonrational_quadratic_root_materializes_exactly() {
         let alpha = r!(1 / 2).sqrt().unwrap();
@@ -8216,6 +8405,8 @@ mod conversion_tests {
             .collect()
     }
 
+    /// Compare imported selections against both included and excluded roots at partition
+    /// boundaries.
     #[test]
     fn imported_root_comparisons_preserve_owned_and_excluded_endpoints() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8302,6 +8493,8 @@ mod conversion_tests {
         }
     }
 
+    /// Reverse the chart and verify that the selected endpoint follows the source ownership
+    /// rule.
     #[test]
     fn decreasing_root_charts_preserve_owned_and_excluded_endpoints() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8423,6 +8616,8 @@ mod conversion_tests {
         }
     }
 
+    /// Attach a witness from a strict linear sign proof while retaining the source
+    /// coefficients for replay.
     #[test]
     fn strict_linear_queries_retain_witnesses_after_rational_reconstruction_declines() {
         let alpha = rational(1, 2).sqrt().unwrap();
@@ -8493,6 +8688,8 @@ mod conversion_tests {
         }
     }
 
+    /// Reuse certified equality witnesses for parameters including radicals and
+    /// transcendental expressions.
     #[test]
     fn strict_scalar_equalities_retain_arbitrary_real_parameter_witnesses() {
         let alpha = rational(1, 2).sqrt().unwrap();
@@ -8615,6 +8812,8 @@ mod conversion_tests {
         }
     }
 
+    /// Refine simple and repeated selections of √(1/2) without embedding unrelated irrational
+    /// bracket expressions.
     #[test]
     fn root_refinement_does_not_embed_irrational_isolator_bounds() {
         // Both the sign-change path and repeated-root Sturm path select
@@ -8681,6 +8880,8 @@ mod conversion_tests {
         }
     }
 
+    /// Require a rational interior probe even when the endpoint already has a nonrational
+    /// scalar witness.
     #[test]
     fn interior_probes_do_not_embed_endpoint_expressions() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8745,6 +8946,8 @@ mod conversion_tests {
         }
     }
 
+    /// Keep scalar evidence absent after a nonlinear zero or a policy-qualified linear
+    /// comparison.
     #[test]
     fn nonlinear_and_approximate_zeroes_do_not_create_scalar_witnesses() {
         let alpha = rational(1, 2).sqrt().unwrap();
@@ -8813,6 +9016,7 @@ mod conversion_tests {
         );
     }
 
+    /// Import a collapsed interval at 1/π as a direct value and verify the exact scalar.
     #[test]
     fn collapsed_exact_real_representation_imports_as_an_exact_parameter() {
         let value = (Real::one() / Real::pi()).unwrap();
@@ -8855,6 +9059,8 @@ mod conversion_tests {
         );
     }
 
+    /// Multiply several factors by known rational-root factors and require the reconstruction
+    /// sieve to retain them.
     #[test]
     fn modular_sieve_retains_polynomials_with_known_rational_roots() {
         for denominator in 1_i32..=8 {
@@ -8874,6 +9080,8 @@ mod conversion_tests {
         }
     }
 
+    /// Convert a degree-80 affine control sequence and check every coefficient above degree
+    /// one vanishes.
     #[test]
     fn bernstein_to_power_remains_exact_beyond_u64_binomials() {
         let degree = 80_usize;
@@ -8905,9 +9113,12 @@ mod conversion_tests {
 }
 
 #[cfg(test)]
+/// Finite-domain isolation with irrational coefficients, repeated roots
+/// and contacts near the original interval boundaries.
 mod finite_field_bernstein_regression {
     use super::*;
 
+    /// Require a finite isolation decision and report the blocker on failure.
     fn decided<T>(value: Classification<T>) -> T {
         match value {
             Classification::Decided(value) => value,
@@ -8917,6 +9128,8 @@ mod finite_field_bernstein_regression {
         }
     }
 
+    /// Check finite-interval simple selections against the original polynomial and inspect
+    /// their Sturm caches.
     #[test]
     fn finite_field_isolation_reuses_original_polynomial_and_simple_root_proof() {
         let integers = [-3, -2, -1, 1, 2, 3];
@@ -8990,6 +9203,7 @@ mod finite_field_bernstein_regression {
         }
     }
 
+    /// Include repeated roots and closed endpoints under irrational scaling.
     #[test]
     fn finite_field_isolation_keeps_repeated_roots_and_closed_boundaries() {
         let scale = Real::from(3).sqrt().unwrap();
@@ -9030,6 +9244,8 @@ mod finite_field_bernstein_regression {
         }
     }
 
+    /// Retain directly represented contacts near a finite interval boundary without
+    /// introducing an artificial root.
     #[test]
     fn finite_field_isolation_preserves_represented_contacts_near_domain_boundaries() {
         let gap = r!(1 / 4095);
@@ -9073,9 +9289,11 @@ mod finite_field_bernstein_regression {
 }
 
 #[cfg(test)]
+/// Compare imports on the entire affine chart with unit-segment admission.
 mod finite_interval_import_regression {
     use super::*;
 
+    /// Exercise direct scalar imports on both the restricted and extended parameter domains.
     #[test]
     fn represented_root_imports_admit_exact_values_in_the_requested_domain() {
         let quarter = r!(1 / 4);
@@ -9148,6 +9366,8 @@ mod finite_interval_import_regression {
         }
     }
 
+    /// Reject exterior solver intervals on the unit chart even after successful general
+    /// interval construction.
     #[test]
     fn unit_import_keeps_its_domain_after_generic_interval_construction() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -9190,9 +9410,12 @@ mod finite_interval_import_regression {
 }
 
 #[cfg(test)]
+/// Check the integer sign filter against direct rational basis conversion
+/// and interval Horner bounds on the same parameter bracket.
 mod rational_bernstein_sign_regression {
     use super::*;
 
+    /// Form an exact signed endpoint or coefficient with a nonzero denominator.
     fn fraction(numerator: i64, denominator: i64) -> Real {
         (Real::from(numerator) / Real::from(denominator)).unwrap()
     }
@@ -9237,6 +9460,8 @@ mod rational_bernstein_sign_regression {
         }
     }
 
+    /// Compare the integer sign filter with rational basis conversion over varied brackets
+    /// and check nonrational fallback.
     #[test]
     fn integer_bernstein_sign_decides_as_the_rational_basis_change() {
         // Small rational polynomials, including zero and vanishing leading
@@ -9332,6 +9557,94 @@ mod rational_bernstein_sign_regression {
                 &root
             ),
             None,
+        );
+    }
+}
+
+/// Resource refusals during root ordering and basis conversion must survive
+/// even when every coefficient has a cheap rational representation.
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use crate::UncertaintyReason::{BudgetExhausted, StorageUnavailable};
+    use crate::test_support::{after_denial, decided_ok, terminally_unresolved_zero};
+
+    /// No roots is a complete result and still needs a live operation.
+    #[test]
+    fn refused_empty_list() {
+        let query = || {
+            ordered_root_isolation_result(
+                vec![],
+                BezierRootIsolationTrace2::default(),
+                &CurveContext::STRICT,
+            )
+        };
+        after_denial(|| {
+            assert!(matches!(
+                query(),
+                Ok(Classification::Uncertain(BudgetExhausted))
+            ))
+        });
+        assert!(decided_ok(query()).roots.is_empty());
+    }
+
+    /// Distinct representations with unresolved order cannot be labelled invalid topology.
+    #[test]
+    fn unresolved_roots() {
+        let roots = vec![
+            BezierParameter2::Exact(terminally_unresolved_zero()),
+            BezierParameter2::Exact(r!(0)),
+        ];
+        let result = ordered_root_isolation_result(
+            roots,
+            BezierRootIsolationTrace2::default(),
+            &CurveContext::STRICT,
+        );
+        assert!(
+            matches!(
+                result,
+                Ok(Classification::Uncertain(UncertaintyReason::Ordering))
+            ),
+            "{result:?}"
+        );
+    }
+
+    /// The requested control count may exceed usize before the first row exists.
+    #[test]
+    fn bernstein_order() {
+        for degree in [usize::MAX, usize::MAX - 1] {
+            assert_eq!(
+                power_to_bernstein_coefficients(&[r!(2)], degree),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: StorageUnavailable
+                })
+            );
+        }
+        assert_eq!(
+            power_to_bernstein_coefficients(&[r!(2), r!(4)], 3).unwrap(),
+            vec![r!(2), r!(10 / 3), r!(14 / 3), r!(6)]
+        );
+        assert_eq!(
+            power_to_bernstein_coefficients(&[r!(1), r!(2)], 0),
+            Err(CurveError::InvalidDegreeElevation)
+        );
+    }
+
+    /// Reject unaddressable matrix dimensions before initializing any basis row.
+    #[test]
+    fn basis_order() {
+        for degree in [usize::MAX, usize::MAX - 1] {
+            assert_eq!(
+                power_to_rational_bernstein_basis(degree),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: StorageUnavailable
+                })
+            );
+        }
+        let rows = power_to_rational_bernstein_basis(2).unwrap();
+        assert_eq!(
+            rational_bernstein_basis_value(&[r!(1), r!(4), r!(7)], &rows[1]),
+            r!(3)
         );
     }
 }
