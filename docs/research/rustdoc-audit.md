@@ -52710,6 +52710,41 @@ Local evidence branch `rustdoc-hypercurve-registrations-20261217` at
 `d76a4c352e8bd5752247b1c75d1e5fb4fe62fa5e` retains `docs/evidence/2026-12-17-hypercurve-registrations`
 (27 files, 472,552 bytes, digest `7628a4a6ee03bdc86d854c002cacbcd335137c703f90c0744aa0ca26fbf3065a`).
 
+## Hypercurve incident ray brackets and Sturm work (17 December 2026)
+
+Base `bd8c36592da8be79e4606fe74a5d55da573260b5`. For P14, P15 and P17–P20, followed exact compact
+roots into the incident ray, the optional strict reconstruction of the
+source singleton and the Sturm endpoint checks in
+`crates/hypercurve/src/bezier_parameter.rs`.
+
+Six fixtures failed before the fix. A dyadic neighbor on the first
+trial bound for 1 + √2 invalidated both the direct transport and the
+two-root query. Tighten a trial bracket on an endpoint hit. Continue
+rejecting such a bracket supplied by a caller for a root count. Check
+both values in increasing distance order and the source polynomial
+of the transported compact root 1/√2. Document the six precision
+attempts, the optional scalar fallback and the result order.
+
+Denied work also escaped through direct transport, the public count,
+a retained sequence and closed-interval exclusion. Poll at the chain
+and sign boundaries, preserve resource failures through optional
+reconstruction and check the complete ray before publication. Retried
+after explicit denial. No asynchronous cancellation was injected.
+
+All six regressions passed unchanged in 68 default and 189 optimized
+all-feature tests, including downstream parameter transport, stationary
+fillets and repeated polynomial chamfers. Formatting, all-feature
+Hypercurve library and test Clippy with warnings denied, 10 doctests
+per configuration, private HTML, rendered descriptions, JSON,
+expanded tests and focused script checks passed. Both inventories
+retain zero missing named declarations, handwritten trait members,
+named exports and registered test descriptions. Full workflows remain
+waived. No whole-file or performance claim.
+
+Local evidence branch `rustdoc-incident-ray-brackets-20261217` at
+`4c88430a3850dccda984daa71e5ae503b39ff492` retains `docs/evidence/2026-12-17-incident-ray-brackets`
+(31 files, 285,100 bytes, digest `33cac331fff0d4b90e1b01c676f5f0e9c7a4f725259a5490fa6823ebcc3f28b8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52967,9 +53002,8 @@ an edit.
 Check scaling and bivariate pullback in the selected scalar derivative
 adapter. Trace optional exact point and scalar views after projection.
 Follow the Boolean-only injectivity shortcuts in rational overlap and
-lineage retention. Trace the optional reconstruction loop in
-`map_compact_incident_ray_root`, including the last root on the ray,
-and the final sign checks in optional Bernstein isolation. Check the
+lineage retention. Trace the final sign checks in optional Bernstein
+isolation. Check the
 remaining split denominator diagnostics for poles versus missing signs
 and the ordering of duplicate cuts that become comparable during sorting.
 In `crates/hypercurve/src/curve_region_boolean/regularization.rs`, trace

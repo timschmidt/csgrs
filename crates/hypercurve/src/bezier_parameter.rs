@@ -500,6 +500,7 @@ impl BezierParameterPolynomial {
     /// Use [`BezierParameter2::Exact`] for a known endpoint split. To select that
     /// root algebraically, supply a bracket that straddles it and excludes every
     /// other root. Curve consumers check the selected parameter's source domain.
+    /// Denied work blocks the count even when a Sturm chain is available.
     pub fn root_count_in_interval(
         &self,
         interval: &BezierParameterInterval,
@@ -534,18 +535,32 @@ impl BezierParameterPolynomial {
         interval: &BezierParameterInterval,
         policy: &CurveContext,
     ) -> CurveResult<Classification<bool>> {
+        Ok(self
+            .root_count_off_endpoints(interval, policy)?
+            .map(|count| count == Some(0)))
+    }
+
+    /// Count interior roots only when both bounds are nonroots. A root
+    /// at either bound gives a decided `None`, so a trial bracket can be
+    /// tightened without accepting it as a valid isolator. A failed sign
+    /// or denied Sturm evaluation remains uncertain.
+    fn root_count_off_endpoints(
+        &self,
+        interval: &BezierParameterInterval,
+        policy: &CurveContext,
+    ) -> CurveResult<Classification<Option<usize>>> {
         let sequence = decided!(sturm_sequence(&self.coefficients, policy)?, Ok);
         let variations = |bound| sturm_point_evidence(&sequence, bound, policy);
         let SturmPointEvidence::NonRoot(start) = decided!(variations(interval.start())?, Ok) else {
-            return Ok(Classification::Decided(false));
+            return Ok(Classification::Decided(None));
         };
         let SturmPointEvidence::NonRoot(end) = decided!(variations(interval.end())?, Ok) else {
-            return Ok(Classification::Decided(false));
+            return Ok(Classification::Decided(None));
         };
         let count = start
             .checked_sub(end)
             .ok_or(CurveError::InvalidBezierAlgebraicParameter)?;
-        Ok(Classification::Decided(count == 0))
+        Ok(Classification::Decided(Some(count)))
     }
 
     /// Subtracts the end variation count from the start count using the supplied
@@ -714,8 +729,11 @@ impl BezierParameterPolynomial {
     /// The compact chart `u in (0, 1)` uses
     /// `t = anchor +/- u/(1-u)`. Hypersolve performs the exact homogeneous
     /// polynomial composition, the established unit-interval isolator owns all
-    /// root finding, and each root is transported back to the original affine
-    /// parameter with the source polynomial retained as its authority.
+    /// root finding, and the results run from nearest to farthest. Isolated
+    /// roots retain the source polynomial. A directly represented nonrational
+    /// value also retains it when a strict singleton bracket can be recovered.
+    /// Otherwise the represented scalar is returned, as for rational values.
+    /// A denied work scope blocks the whole list, including an empty result.
     pub fn isolate_incident_ray_roots(
         &self,
         anchor: &Real,
@@ -770,6 +788,7 @@ impl BezierParameterPolynomial {
         square_free: bool,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         let signed_unit = match direction {
             BezierParameterRayDirection2::Decreasing => -Real::one(),
             BezierParameterRayDirection2::Increasing => Real::one(),
@@ -784,7 +803,11 @@ impl BezierParameterPolynomial {
             policy.predicate_policy(),
         ) {
             Some(transformed) => transformed,
-            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            None => {
+                return Ok(crate::policy::classification_after_work(
+                    Classification::Uncertain(UncertaintyReason::RealSign),
+                ));
+            }
         };
         let transformed = decided!(
             Self::try_new_power_basis_with_policy(transformed, policy)?,
@@ -813,7 +836,7 @@ impl BezierParameterPolynomial {
                 self, compact, anchor, direction,
             )?);
         }
-        Ok(Classification::Decided(roots))
+        Ok(crate::policy::decided_after_work(roots))
     }
 
     /// Returns whether this polynomial changes sign at a certified root.
@@ -1094,13 +1117,20 @@ impl BezierParameterPolynomial {
 /// Transport an interior compact root back to the incident polynomial.
 /// Map an isolator with its projective source, reversing bounds on a
 /// decreasing ray. For a direct nonrational value, try to retain a source
-/// singleton with that scalar witness. The chart pole cannot be divided out.
+/// singleton with that scalar witness. A neighboring root on a trial
+/// bound requires a finer bracket. If none of the six enclosures through
+/// 2⁻⁵¹² succeeds, keep the scalar. Work refusal blocks both outcomes.
+/// The chart pole cannot be divided out.
 fn map_compact_incident_ray_root(
     source: &BezierParameterPolynomial,
     compact: BezierParameter2,
     anchor: &Real,
     direction: BezierParameterRayDirection2,
 ) -> CurveResult<BezierParameter2> {
+    use crate::policy::{
+        check_curve_work, optional_predicate, optional_specialization, require_projection,
+    };
+    check_curve_work()?;
     let map = |parameter: &Real| -> CurveResult<Real> {
         let distance = (parameter / (Real::one() - parameter))?;
         Ok(match direction {
@@ -1121,23 +1151,23 @@ fn map_compact_incident_ray_root(
             // it with an unrelated scalar-only parameter.
             let strict = CurveContext::STRICT;
             for precision in [-16, -32, -64, -128, -256, -512] {
+                check_curve_work()?;
                 let Some([lower, upper]) = mapped.certified_rational_interval(precision) else {
                     break;
                 };
                 if lower == upper {
                     break;
                 }
-                let interval = match BezierParameterInterval::try_new_with_policy(
+                let trial = BezierParameterInterval::try_new_with_policy(
                     Real::new(lower),
                     Real::new(upper),
                     &strict,
-                )? {
-                    Classification::Decided(interval) => interval,
-                    Classification::Uncertain(_) => continue,
+                )?;
+                let Some(interval) = require_projection(optional_predicate(trial))? else {
+                    continue;
                 };
-                if source.root_count_in_interval_with_policy(&interval, &strict)?
-                    != Classification::Decided(1)
-                {
+                let count = source.root_count_off_endpoints(&interval, &strict)?;
+                if require_projection(optional_specialization(count))? != Some(1) {
                     continue;
                 }
                 let retained =
@@ -4656,17 +4686,17 @@ fn reconstruct_rational_root(
 }
 
 /// Builds the root-count sequence under the supplied predicate policy. A declined
-/// construction becomes a sign uncertainty at this boundary.
+/// construction becomes a sign uncertainty unless the work scope was denied.
 fn sturm_sequence(
     coefficients: &[Real],
     policy: &CurveContext,
 ) -> CurveResult<Classification<UnivariateSturmSequence>> {
-    Ok(
-        match UnivariateSturmSequence::new(coefficients, policy.predicate_policy()) {
+    Ok(crate::policy::classify_with_work(
+        || match UnivariateSturmSequence::new(coefficients, policy.predicate_policy()) {
             Some(sequence) => Classification::Decided(sequence),
             None => Classification::Uncertain(UncertaintyReason::RealSign),
         },
-    )
+    ))
 }
 
 /// Requires a non-root endpoint before returning its Sturm variation count.
@@ -4689,17 +4719,18 @@ fn sign_variations_at(
 
 /// Classifies the endpoint as a root or a non-root carrying its sign variation
 /// count. A declined point classification propagates as sign uncertainty.
+/// Check work even when the sequence was retained by an earlier query.
 fn sturm_point_evidence(
     sequence: &UnivariateSturmSequence,
     parameter: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<SturmPointEvidence>> {
-    Ok(
+    Ok(crate::policy::classify_with_work(|| {
         match sequence.classify_point(parameter, policy.predicate_policy()) {
             Some(evidence) => Classification::Decided(evidence),
             None => Classification::Uncertain(UncertaintyReason::RealSign),
-        },
-    )
+        }
+    }))
 }
 
 /// Divide ascending coefficients by the nonzero part of the divisor.
@@ -6094,6 +6125,179 @@ mod conversion_tests {
                         .is_rootless_on_closed_interval(&interval, &policy)
                         .unwrap(),
                     Classification::Decided(rootless)
+                );
+            }
+        }
+    }
+
+    /// A second root on the first enclosure boundary obstructs that bracket only.
+    /// The compact parameter 1/√2 maps to 1 + √2, strictly above the dyadic neighbor.
+    #[test]
+    fn incident_ray_retries_a_neighboring_root_on_the_trial_bracket() {
+        let compact = (Real::one() / Real::from(2).sqrt().unwrap()).unwrap();
+        let mapped = (&compact / (Real::one() - &compact)).unwrap();
+        let [lo, hi] = mapped
+            .certified_rational_interval(-16)
+            .unwrap()
+            .map(Real::new);
+        let source = BezierParameterPolynomial::try_new_power_basis(vec![
+            lo.clone(),
+            &lo * Real::from(2) - Real::one(),
+            -&lo - Real::from(2),
+            Real::one(),
+        ])
+        .unwrap();
+        let trial = BezierParameterInterval::try_new(lo.clone(), hi).unwrap();
+        assert!(matches!(
+            source.root_count_in_interval(&trial),
+            Err(crate::ExactCurveError::Invalid {
+                cause: CurveError::InvalidBezierAlgebraicParameter,
+                ..
+            })
+        ));
+        let root = map_compact_incident_ray_root(
+            &source,
+            BezierParameter2::Exact(compact),
+            &Real::zero(),
+            BezierParameterRayDirection2::Increasing,
+        )
+        .unwrap();
+        let BezierParameter2::Algebraic(root) = root else {
+            panic!("the finer enclosure must retain the source polynomial")
+        };
+        assert_eq!(root.polynomial(), &source);
+        assert_eq!(source.root_count_in_interval(root.interval()).unwrap(), 1);
+        let expected = Real::one() + Real::from(2).sqrt().unwrap();
+        let point = root.represented_exact_point().unwrap().unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert_eq!(
+                compare_reals(&point, &expected, &policy),
+                Some(Ordering::Equal)
+            );
+            assert_eq!(
+                compare_reals(root.interval().start(), &lo, &policy),
+                Some(Ordering::Greater)
+            );
+        }
+    }
+
+    /// Refusal during transport of the last compact root cannot publish a
+    /// scalar fallback. A fresh attempt recovers the exterior source singleton.
+    #[test]
+    fn incident_ray_transport_observes_refused_work() {
+        let source = polynomial(&[-1, -2, 1]);
+        let compact = (Real::one() / Real::from(2).sqrt().unwrap()).unwrap();
+        let query = || {
+            map_compact_incident_ray_root(
+                &source,
+                BezierParameter2::Exact(compact.clone()),
+                &Real::zero(),
+                BezierParameterRayDirection2::Increasing,
+            )
+        };
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                query(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
+        let BezierParameter2::Algebraic(root) = query().unwrap() else {
+            panic!("expected a retained source singleton")
+        };
+        assert_eq!(root.polynomial(), &source);
+        assert_eq!(source.root_count_in_interval(root.interval()).unwrap(), 1);
+    }
+
+    /// A denied Sturm query cannot count a rational root even when both
+    /// endpoint signs are cheap. The same interval remains valid for retry.
+    #[test]
+    fn refused_sturm_count_preserves_the_public_blocker() {
+        let line = polynomial(&[-1, 2]);
+        let interval = BezierParameterInterval::try_new(Real::zero(), Real::one()).unwrap();
+        crate::test_support::after_denial(|| {
+            assert!(matches!(line.root_count_in_interval(&interval),
+                Err(crate::ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::BudgetExhausted));
+        });
+        assert_eq!(line.root_count_in_interval(&interval).unwrap(), 1);
+    }
+
+    /// Closed-interval exclusion requires a live query for both a root
+    /// on the lower bound and a disjoint interval.
+    #[test]
+    fn refused_sturm_exclusion_does_not_classify_a_boundary() {
+        let line = polynomial(&[0, 1]);
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            for start in [0, 1] {
+                let interval =
+                    BezierParameterInterval::try_new(Real::from(start), Real::from(2)).unwrap();
+                let query = || line.is_rootless_on_closed_interval(&interval, &policy);
+                crate::test_support::after_denial(|| {
+                    assert_eq!(
+                        query(),
+                        Ok(Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        ))
+                    );
+                });
+                assert_eq!(query(), Ok(Classification::Decided(start == 1)));
+            }
+        }
+    }
+
+    /// Retaining the chain cannot turn denied point work into a complete count.
+    /// Retry with that same chain at two nonroot bounds.
+    #[test]
+    fn refused_sturm_count_with_a_retained_sequence() {
+        let source = polynomial(&[-2, 0, 1]);
+        let interval = BezierParameterInterval::try_new(Real::one(), Real::from(2)).unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let sequence =
+                crate::test_support::decided_ok(sturm_sequence(source.coefficients(), &policy));
+            let query =
+                || source.root_count_in_interval_with_sequence(&interval, &sequence, &policy);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                );
+            });
+            assert_eq!(query(), Ok(Classification::Decided(1)));
+        }
+    }
+
+    /// Isolate two close positive roots in increasing order. The lower
+    /// dyadic root coincides with a trial bound for the upper irrational root.
+    #[test]
+    fn incident_ray_keeps_both_neighbors_in_distance_order() {
+        let upper = Real::one() + Real::from(2).sqrt().unwrap();
+        let lower = Real::new(upper.certified_rational_interval(-16).unwrap()[0].clone());
+        let source = BezierParameterPolynomial::try_new_power_basis(vec![
+            &lower * &upper,
+            -(&lower + &upper),
+            Real::one(),
+        ])
+        .unwrap();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let roots =
+                crate::test_support::decided_ok(source.isolate_incident_ray_roots_with_policy(
+                    &Real::zero(),
+                    BezierParameterRayDirection2::Increasing,
+                    &policy,
+                ));
+            assert_eq!(roots.len(), 2);
+            for (root, value) in roots.iter().zip([&lower, &upper]) {
+                assert_eq!(
+                    root.cmp_by_refinement_with_policy(
+                        &BezierParameter2::Exact(value.clone()),
+                        &policy
+                    )
+                    .unwrap(),
+                    Classification::Decided(Ordering::Equal)
                 );
             }
         }
