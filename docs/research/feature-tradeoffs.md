@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercurve area and first moments (17 December 2026)
+
+Keep the [measurement repairs](rustdoc-audit.md#hypercurve-area-and-first-moments-17-december-2026)
+for finite chart admission, work refusal and exact large coefficients.
+Eight regressions reproduce on `af7ef5f0d`. Only compare costs where
+both revisions complete the same strict query. The previously rejected
+degree-23 and degree-72 integrals have no successful parent baseline.
+
+The Linux x86-64 `bezier_region` measurement benchmark ran on CPU 2
+with default features. After four warmup processes, six rounds each
+ran parent, repaired, repaired, parent. Each process completed 20,000
+calls per row. Medians include checking each cached square area.
+The cubic checks its final value outside the timer.
+
+| Strict query | Parent ns/call | Repaired ns/call | Change |
+| --- | ---: | ---: | ---: |
+| Cached square area | 85.024 | 88.685 | +4.31% |
+| Cubic area | 731.877 | 764.224 | +4.42% |
+| Cubic area and first moments | 31,917.817 | 32,187.207 | +0.84% |
+
+The development benchmark executable changed from 20,789,816 to
+20,704,016 bytes. Its text section fell by 46,528 bytes. The four Rust
+files grew by 500 lines including documentation and tests. The shared
+host timings do not isolate the cost of the checks. Shipped images,
+instruction counts and peak memory were unmeasured. See `dzwarm` and
+`dzstats` in the linked evidence. At the next coordinated release or
+phase close, reconsider repeated work checks while retaining the refusal,
+cache and retry witnesses.
+
 ### Cancellable rational arithmetic (16 December 2026)
 
 Keep the [protected-owner repair](rustdoc-audit.md#cancellable-rational-arithmetic-and-protected-owners-16-december-2026)

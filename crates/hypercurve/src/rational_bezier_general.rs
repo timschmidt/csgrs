@@ -2500,8 +2500,10 @@ impl RationalBezier2 {
     /// Classifies exact contacts with an infinite supporting line.
     ///
     /// The affine line predicate is represented by the homogeneous Bernstein
-    /// numerator `w_i orient(line, P_i)`. Same-sign weights certify that the
-    /// denominator has no affine pole. Every finite root remains a
+    /// numerator `w_i orient(line, P_i)`. Even if all affine controls lie
+    /// on the line, the unit chart needs a nonvanishing denominator. A pole
+    /// blocks the whole-span relation, and a resource refusal stops the
+    /// control-hull and circle shortcuts. Every finite root remains a
     /// [`BezierParameter2`], including isolated irrational roots, and contact
     /// kind is certified from exact root-multiplicity parity.
     pub(crate) fn relation_to_line_with_contacts(
@@ -2510,6 +2512,11 @@ impl RationalBezier2 {
         policy: &CurveContext,
     ) -> Classification<BezierLineContactRelation> {
         let weight_sign = self.denominator_sign(&crate::CurveParameterRange2::unit());
+        if let Classification::Uncertain(reason) = &weight_sign
+            && reason.is_resource_failure()
+        {
+            return Classification::Uncertain(*reason);
+        }
         let retained_regular_circle = if self.degree() == 2 {
             self.data
                 .lineage
@@ -2552,7 +2559,7 @@ impl RationalBezier2 {
                 .iter()
                 .all(|side| matches!(side, Classification::Decided(LineSide::On)))
         }) {
-            return Classification::Decided(BezierLineContactRelation::OnSupportingLine);
+            return weight_sign.map(|_| BezierLineContactRelation::OnSupportingLine);
         }
         'retained_circle: {
             let Some(circle) = retained_regular_circle else {
@@ -2676,6 +2683,10 @@ impl RationalBezier2 {
         exact_line_contact_relation_from_bernstein_distances(weighted_distances, policy)
     }
 
+    /// Form Bernstein coefficients for the oriented line test in homogeneous
+    /// coordinates. Normalize by the certified denominator sign so crossing
+    /// directions agree with the affine chart. Preserve known line endpoints
+    /// as zero coefficients even when their expressions differ.
     fn homogeneous_line_distances(
         &self,
         line: &LineSeg2,
@@ -2735,6 +2746,9 @@ impl RationalBezier2 {
         }
     }
 
+    /// Use a known parameter and crossing direction to factor a retained circular
+    /// quadratic's line equation after proving the unit denominator sign.
+    /// Other families use ordinary contact isolation without the extra witness.
     pub(crate) fn relation_to_line_with_certified_crossing(
         &self,
         line: &LineSeg2,

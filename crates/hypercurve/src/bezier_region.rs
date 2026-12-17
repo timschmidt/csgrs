@@ -690,6 +690,8 @@ impl BezierBoundaryLoop2 {
         self.fragments
     }
 
+    /// Integrate this materialized loop using a fresh cache for repeated rational
+    /// quadratic denominators.
     pub(crate) fn signed_area_raw(
         &self,
         policy: &CurveContext,
@@ -698,6 +700,9 @@ impl BezierBoundaryLoop2 {
         self.signed_area_with_cache(policy, &mut rational_quadratic_cache)
     }
 
+    /// Sum oriented contributions in traversal order and compact powers of π when
+    /// possible. Reject an empty loop and propagate the first missing integral or
+    /// undecided predicate.
     fn signed_area_with_cache(
         &self,
         policy: &CurveContext,
@@ -729,6 +734,9 @@ impl BezierBoundaryLoop2 {
     }
 }
 
+/// Accumulate signed area and both first moments, starting at zero. A retained fragment
+/// without a materialized curve or a missing contribution makes the entire triple
+/// unavailable. Propagate uncertainty separately.
 fn boundary_area_moments<'a>(
     fragments: impl Iterator<Item = Option<&'a BezierSubcurve2>>,
     policy: &CurveContext,
@@ -1011,8 +1019,9 @@ impl CurveRegionBoundaryLoop2 {
         classify_point_against_retained_loop(self, point, policy)
     }
 
-    /// Returns exact area and first moments when every fragment has an
-    /// implemented native symbolic integral; otherwise returns `Decided(None)`.
+    /// Return signed area and first moments for an entirely materialized loop.
+    /// A retained fragment or missing symbolic integral gives `Ok(None)`.
+    /// An undecided predicate or exhausted work scope blocks the query.
     pub fn area_moments(&self) -> crate::ExactCurveResult<Option<BezierAreaMoments2>> {
         self.area_moments_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -1035,13 +1044,15 @@ impl CurveRegionBoundaryLoop2 {
         policy: &CurveContext,
     ) -> CurveResult<CurveOutcome<Classification<Option<BezierAreaMoments2>>>> {
         resolve_certified_operation(policy, |attempt| {
-            boundary_area_moments(
-                self.fragments.iter().map(|fragment| match fragment {
-                    BezierSplitFragment2::Materialized { curve, .. } => Some(curve),
-                    _ => None,
-                }),
-                attempt,
-            )
+            crate::policy::classify_result_with_work(|| {
+                boundary_area_moments(
+                    self.fragments.iter().map(|fragment| match fragment {
+                        BezierSplitFragment2::Materialized { curve, .. } => Some(curve),
+                        _ => None,
+                    }),
+                    attempt,
+                )
+            })
         })
     }
 
@@ -1275,9 +1286,13 @@ impl CurveRegionBoundaryLoop2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<CurveOutcome<Classification<Option<Real>>>> {
-        resolve_certified_operation(policy, |attempt| self.signed_area_raw(attempt))
+        resolve_certified_operation(policy, |attempt| {
+            crate::policy::classify_result_with_work(|| self.signed_area_raw(attempt))
+        })
     }
 
+    /// Evaluate the retained loop with a fresh rational quadratic integral cache for this
+    /// attempt.
     pub(crate) fn signed_area_raw(
         &self,
         policy: &CurveContext,
@@ -1286,6 +1301,9 @@ impl CurveRegionBoundaryLoop2 {
         self.signed_area_with_cache(policy, &mut rational_quadratic_cache)
     }
 
+    /// Sum materialized curves and retained native lines or arcs in traversal order. If
+    /// segment recovery is inconclusive, try the represented subcurve while resources
+    /// permit. Reject empty loops and propagate missing integrals or uncertainty.
     fn signed_area_with_cache(
         &self,
         policy: &CurveContext,
@@ -1315,6 +1333,9 @@ impl CurveRegionBoundaryLoop2 {
             }
             let segment = match retained_native_fragment_segment(fragment, policy)? {
                 Classification::Decided(segment) => segment,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(_) => {
                     match represented_native_subcurve(fragment, policy)? {
                         Classification::Decided(Some(curve)) => match curve
@@ -5998,14 +6019,18 @@ impl CurveRegion2 {
         policy: &CurveContext,
     ) -> CurveResult<CurveOutcome<Classification<Option<Real>>>> {
         resolve_certified_operation(policy, |attempt| {
-            self.validate_regularized_topology_policy(attempt)?;
-            if let Some(area) = self.data.signed_area_cache.certified() {
-                return Ok(Classification::Decided(area.clone()));
-            }
-            self.signed_area_raw(attempt)
+            crate::policy::classify_result_with_work(|| {
+                self.validate_regularized_topology_policy(attempt)?;
+                if let Some(area) = self.data.signed_area_cache.certified() {
+                    return Ok(Classification::Decided(area.clone()));
+                }
+                self.signed_area_raw(attempt)
+            })
         })
     }
 
+    /// Require admissible topology evidence before resolving the policy-qualified signed
+    /// area cache. Clone the optional integral while preserving any uncertainty.
     pub(crate) fn signed_area_raw(
         &self,
         policy: &CurveContext,
@@ -6041,9 +6066,15 @@ impl CurveRegion2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<CurveOutcome<Classification<Option<Real>>>> {
-        resolve_certified_operation(policy, |attempt| self.filled_area_raw(attempt))
+        resolve_certified_operation(policy, |attempt| {
+            crate::policy::classify_result_with_work(|| self.filled_area_raw(attempt))
+        })
     }
 
+    /// Combine loop magnitudes by role, subtracting holes from material and returning
+    /// zero for an empty region. Use regularized orientation evidence or check the
+    /// authored fill rule. Reject inconsistent role or fill counts and propagate
+    /// unavailable or uncertain measurements.
     pub(crate) fn filled_area_raw(
         &self,
         policy: &CurveContext,
@@ -6141,6 +6172,9 @@ impl CurveRegion2 {
     }
 }
 
+/// Require a simple loop or a simple repeating unit. Even repetitions cancel under even-
+/// odd fill. Otherwise count the absolute area of the unit once. A proved non-simple unit
+/// has no reduction here.
 fn curve_region_loop_filled_area_magnitude(
     boundary_loop: &CurveRegionBoundaryLoop2,
     signed_area: Real,
@@ -6180,6 +6214,8 @@ fn curve_region_loop_filled_area_magnitude(
     }
 }
 
+/// Find the shortest fragment prefix repeated exactly two or more times by structural
+/// equality. Equivalent paths with different subdivisions may go unrecognized.
 fn repeated_boundary_fragment_period(fragments: &[BezierSplitFragment2]) -> Option<usize> {
     let len = fragments.len();
     (1..=len / 2).find(|period| {
@@ -6191,6 +6227,8 @@ fn repeated_boundary_fragment_period(fragments: &[BezierSplitFragment2]) -> Opti
     })
 }
 
+/// Take the magnitude only after deciding strict orientation. Zero leaves the boundary
+/// ambiguous and an undecided sign retains sign uncertainty.
 fn absolute_nonzero_area(area: Real, policy: &CurveContext) -> CurveResult<Classification<Real>> {
     Ok(match real_sign(&area, policy) {
         Some(RealSign::Negative) => Classification::Decided(Real::zero() - area),
@@ -6641,6 +6679,8 @@ fn affine_region_point(
     )
 }
 
+/// Material lies on the left for positive material loops and negative hole loops. Reject
+/// mismatched evidence counts, zero area or an undecided orientation as topology errors.
 fn filled_sides_from_roles_and_areas(
     roles: &[CurveRegionLoopRole],
     signed_areas: &[Real],
@@ -7148,6 +7188,8 @@ impl BezierSubcurve2 {
         })
     }
 
+    /// Integrate polynomial spans directly. For either rational family with no symbolic
+    /// triple, try the oriented chord after proving collinearity.
     pub(crate) fn area_moments_contribution_raw(
         &self,
         policy: &CurveContext,
@@ -7170,6 +7212,9 @@ impl BezierSubcurve2 {
         }
     }
 
+    /// Share denominator integrals across rational quadratics. Use direct polynomial
+    /// integration and allow a proved line fallback for a general rational span whose
+    /// area reduction is unavailable.
     fn signed_area_contribution_with_cache(
         &self,
         policy: &CurveContext,
@@ -7193,6 +7238,9 @@ impl BezierSubcurve2 {
     }
 }
 
+/// Use half the endpoint determinant when a valid chord supports the entire finite span.
+/// A missing chord or a different contact relation yields no area here. Preserve
+/// uncertainty about contact.
 fn rational_line_signed_area_contribution(
     curve: &RationalBezier2,
     policy: &CurveContext,
@@ -7211,6 +7259,9 @@ fn rational_line_signed_area_contribution(
     )))
 }
 
+/// Integrate the oriented chord only after proving the rational span lies on its
+/// supporting line. A missing chord or different contact relation yields no triple.
+/// Preserve uncertainty about the proof.
 fn rational_line_area_moments_contribution(
     curve: &BezierSubcurve2,
     policy: &CurveContext,

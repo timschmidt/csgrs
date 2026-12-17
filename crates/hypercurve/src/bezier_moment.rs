@@ -1,40 +1,36 @@
-//! Exact area and moment-style adapters for Bezier and conic segments.
+//! Signed area and first moments of oriented Bézier segments.
 //!
-//! A Bezier segment's signed area contribution is the Green's-theorem boundary
-//! integral `1/2 * integral(x dy - y dx)`. We evaluate that integral exactly by
-//! converting the Bezier coordinates from Bernstein to power form and
-//! integrating the resulting polynomial. Rational quadratic conics use the same
-//! Green integral in homogeneous coordinates: `x = Nx/W`, `y = Ny/W`, so
-//! `x dy - y dx = (Nx dNy - Ny dNx) / W^2`. The resulting rational integral is
-//! evaluated symbolically with exact `atan`/`ln`/`sqrt` branches after the
-//! Bernstein weights certify that `W` has no projective zero on `[0, 1]`.
-//! Rational-quadratic first moments similarly retain their homogeneous `W^4`
-//! integrands and use exact Hermite reduction to the same inverse-quadratic
-//! branches. Higher-degree rational carriers first attempt exact inverse
-//! Bernstein degree elevation in homogeneous space, so serialized or otherwise
-//! provenance-free degree-elevated conics reuse the same integral. Genuinely
-//! higher-degree images whose Bernstein weight polynomial certifiably reduces
-//! to degree two or less use polynomial division followed by the same Hermite
-//! kernel. Cubic weights extend that reduction with exact rational-root,
-//! Cardano, trigonometric, and repeated-factor partial-fraction branches.
-//! Arbitrary-degree rational weight polynomials use the same partial-fraction
-//! kernel when exact rational-root deflation leaves an exact power of one
-//! certified irreducible quadratic or a quartic product of two certified
-//! irreducible quadratics. Work remains bounded by the authored polynomial
-//! degree; unsupported residual factors stay explicit rather than sampled.
-//! This preserves the exact object structure required by exact-computation discipline, and supplies
-//! the area facts needed by fitting/simplification pipelines discussed by Raph
-//! Bezier approximation analysis. The polynomial and rational
-//! Bezier identities follow the Bernstein and de Casteljau curve model.
+//! Integrate the Green forms on the unit parameter interval. The area-only
+//! path uses direct control determinants for polynomial quadratics and cubics.
+//! Other polynomial integrals use ascending powers. For homogeneous coordinates
+//! `(Nx, Ny, W)`, the area integrand is `(Nx Ny′ − Ny Nx′)/(2 W²)`. The first
+//! moments use fourth powers of W. Equal weights cancel only with a nonzero
+//! witness. No method closes an open segment or chooses a region fill rule.
+//!
+//! Nonuniform rational nets first try a materialized conic, including inverse
+//! degree elevation. The general reduction needs a nonvanishing denominator,
+//! a decided weight degree and a supported symbolic primitive. Cubic weights
+//! can use Cardano or three real trigonometric roots. Higher degrees require
+//! successful factor recognition. An unavailable reduction gives `Ok(None)`.
+//! Arithmetic and resource errors can also propagate through `CurveResult`.
+//!
+//! Large Bernstein and shift coefficients use exact arithmetic. Work can still
+//! grow with the degree, the scalar expressions and coefficient sizes. Partial
+//! fractions build a dense system, and some exponents must fit i32. Checking
+//! an enclosing work refusal does not bound the cost of every integral.
 
 use std::ops::Range;
 
 use crate::bezier_metric::subdivide_controls_at;
+use crate::policy::{
+    classify_result_with_work, optional_predicate, optional_specialization, require_projection,
+};
+use crate::rational_bezier_general::exact_binomial;
 use hyperreal::Real;
 use hypersolve::bivariate_arithmetic::{polynomial_multiply, polynomial_power};
 use hypersolve::exact_factor::{checked_binomial, exact_rational_polynomial_root};
 
-use crate::classify::{compare_reals, in_closed_unit_interval};
+use crate::classify::{compare_reals, in_closed_unit_interval, is_zero};
 use crate::{
     Classification, CubicBezier2, CurveContext, CurveError, CurveResult, Point2, QuadraticBezier2,
     RationalBezier2, RationalQuadraticBezier2, UncertaintyReason,
@@ -152,24 +148,23 @@ impl RationalQuadraticAreaIntegralCache {
     }
 }
 
-/// Exact Green's-theorem area and first-moment boundary contributions.
+/// Three oriented boundary integrals from Green’s theorem.
 ///
-/// The `signed_area` component is `1/2 * integral(x dy - y dx)`. The
-/// `x_moment` component is `integral integral x dA = 1/2 * integral(x^2 dy)`,
-/// and the `y_moment` component is
-/// `integral integral y dA = -1/2 * integral(y^2 dx)`. These are boundary
-/// contributions for an oriented path segment; closed-region semantics come
-/// from summing all boundary segments with the chosen winding convention.
-///
-/// The formulas are the standard Green's-theorem moment identities used by
-/// exact geometric-computation pipelines; retaining them as symbolic
-/// polynomial integrals follows exact-computation discipline. The Bezier polynomial conversion
-/// follows the Bernstein and de Casteljau curve model, and the path simplification motivation follows Raph
-/// Bezier approximation analysis.
+/// For a closed, positively oriented boundary the components sum to area,
+/// the integral of x over the region and the integral of y over the region.
+/// Reversing traversal negates all three. A single segment contributes
+/// `∫(x dy − y dx)/2`, `∫x² dy/2` and `−∫y² dx/2` even when it is open.
+/// These are unnormalized moments. Computing a centroid additionally
+/// requires a nonzero total area.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierAreaMoments2 {
+    /// Half the oriented integral of `x dy − y dx`.
     signed_area: Real,
+    /// Half the integral of `x² dy`. On a closed boundary this sums to the integral of x
+    /// over the signed region.
     x_moment: Real,
+    /// Minus half the integral of `y² dx`. The minus sign makes both first moments follow
+    /// the area orientation.
     y_moment: Real,
 }
 
@@ -189,7 +184,7 @@ impl BezierAreaMoments2 {
     /// This is image geometry, independent of any nonuniform rational
     /// parameterization that may retain the same finite line.
     pub fn line_contribution(start: &Point2, end: &Point2) -> CurveResult<Self> {
-        area_moments_for_controls(&[start, end])
+        checked_measurement(|| area_moments_for_controls(&[start, end]))
     }
 
     /// Returns the exact signed-area boundary contribution.
@@ -207,6 +202,8 @@ impl BezierAreaMoments2 {
         &self.y_moment
     }
 
+    /// Sum the three integrals componentwise. The caller supplies the traversal and any
+    /// required boundary connectivity.
     pub(crate) fn plus(&self, other: &Self) -> Self {
         Self {
             signed_area: &self.signed_area + &other.signed_area,
@@ -215,6 +212,8 @@ impl BezierAreaMoments2 {
         }
     }
 
+    /// Subtract a preceding cumulative measurement to isolate the contribution between
+    /// two cuts.
     fn minus(&self, other: &Self) -> Self {
         Self {
             signed_area: &self.signed_area - &other.signed_area,
@@ -227,6 +226,8 @@ impl BezierAreaMoments2 {
 /// Exact prefix sums of Bezier signed-area boundary contributions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierAreaPrefixSums2 {
+    /// Entry `k` sums the first `k` segments. The initial zero makes an empty path and
+    /// empty subranges well-defined.
     prefixes: Vec<Real>,
 }
 
@@ -280,7 +281,9 @@ impl BezierAreaPrefixSums2 {
         &self.prefixes
     }
 
-    /// Returns the exact signed-area contribution over a segment range.
+    /// Subtract the two prefixes for the half-open segment range. Equal endpoints
+    /// give zero. A reversed range or an end beyond the segment count returns
+    /// `CurveError::InvalidBezierRange`.
     pub fn range_contribution(&self, range: Range<usize>) -> CurveResult<Real> {
         if range.start > range.end || range.end > self.segment_count() {
             return Err(CurveError::InvalidBezierRange);
@@ -292,6 +295,8 @@ impl BezierAreaPrefixSums2 {
 /// Exact prefix sums of Bezier area and first-moment boundary contributions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierAreaMomentPrefixSums2 {
+    /// Cumulative triples in traversal order, beginning with the zero triple even when
+    /// the input iterator is empty.
     prefixes: Vec<BezierAreaMoments2>,
 }
 
@@ -348,7 +353,9 @@ impl BezierAreaMomentPrefixSums2 {
         &self.prefixes
     }
 
-    /// Returns the exact area/moment contribution over a segment range.
+    /// Subtract the cumulative triples at the ends of a half-open segment range.
+    /// Equal endpoints give a zero triple. A reversed range or an end beyond the
+    /// segment count returns `CurveError::InvalidBezierRange`.
     pub fn range_contribution(&self, range: Range<usize>) -> CurveResult<BezierAreaMoments2> {
         if range.start > range.end || range.end > self.segment_count() {
             return Err(CurveError::InvalidBezierRange);
@@ -357,30 +364,30 @@ impl BezierAreaMomentPrefixSums2 {
     }
 }
 
+/// Check the enclosing work scope before a Green integral and again before
+/// returning its value, including an unavailable symbolic reduction. A refusal
+/// is a projection error for callers without a classification channel.
+fn checked_measurement<T>(measure: impl FnOnce() -> CurveResult<T>) -> CurveResult<T> {
+    require_projection(Classification::Decided(()))?;
+    require_projection(Classification::Decided(measure()?))
+}
+
 impl QuadraticBezier2 {
     /// Returns this quadratic's exact signed area boundary contribution.
     ///
-    /// This is the Green's-theorem integral over the oriented curve segment,
-    /// not an area of the control polygon and not a sampled approximation.
+    /// Use a weighted sum of the three control-point determinants.
     pub fn signed_area_contribution(&self) -> CurveResult<Real> {
-        signed_area_for_controls(&self.control_points())
+        checked_measurement(|| signed_area_for_controls(&self.control_points()))
     }
 
-    /// Returns this quadratic's exact signed area and first moment contributions.
-    ///
-    /// The moment formulas are evaluated as exact polynomial integrals after
-    /// Bernstein-to-power conversion, preserving exactness- object fact
-    /// rather than sampling or flattening the curve.
+    /// Integrate this oriented quadratic’s area and first moments in the power basis.
     pub fn area_moments_contribution(&self) -> CurveResult<BezierAreaMoments2> {
-        area_moments_for_controls(&self.control_points())
+        checked_measurement(|| area_moments_for_controls(&self.control_points()))
     }
 
-    /// Returns the exact signed area contribution over the prefix interval `[0, t]`.
-    ///
-    /// The parameter is certified against `[0, 1]` through `policy` before the
-    /// prefix curve is produced by exact de Casteljau subdivision. Ambiguous
-    /// parameter ordering remains explicit uncertainty, following the exactness model's EGC
-    /// predicate boundary.
+    /// Integrate over `[0,t]` after checking t under the active predicate policy. An
+    /// exterior parameter is invalid. Unresolved ordering or denied work blocks
+    /// evaluation. Use [`crate::evaluate_under`] to observe any approximate decision.
     pub fn prefix_signed_area_contribution(&self, t: Real) -> crate::ExactCurveResult<Real> {
         self.prefix_signed_area_contribution_with_policy(t, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -412,7 +419,8 @@ impl QuadraticBezier2 {
         )
     }
 
-    /// Returns exact area and first moments over the prefix interval `[0, t]`.
+    /// Integrate the left de Casteljau subcurve on `[0,t]`, with the same parameter
+    /// validation and blockers as [prefix area](Self::prefix_signed_area_contribution).
     pub fn prefix_area_moments_contribution(
         &self,
         t: Real,
@@ -449,17 +457,19 @@ impl QuadraticBezier2 {
 }
 
 impl CubicBezier2 {
-    /// Returns this cubic's exact signed area boundary contribution.
+    /// Use six control-point determinants for this cubic’s signed area contribution.
     pub fn signed_area_contribution(&self) -> CurveResult<Real> {
-        signed_area_for_controls(&self.control_points())
+        checked_measurement(|| signed_area_for_controls(&self.control_points()))
     }
 
-    /// Returns this cubic's exact signed area and first moment contributions.
+    /// Integrate the cubic’s signed area and first moments in the power basis.
     pub fn area_moments_contribution(&self) -> CurveResult<BezierAreaMoments2> {
-        area_moments_for_controls(&self.control_points())
+        checked_measurement(|| area_moments_for_controls(&self.control_points()))
     }
 
-    /// Returns the exact signed area contribution over the prefix interval `[0, t]`.
+    /// Integrate over `[0,t]` under the active predicate policy. An exterior t is
+    /// invalid. Unresolved ordering or denied work blocks evaluation. Use
+    /// [`crate::evaluate_under`] to observe any approximate decision.
     pub fn prefix_signed_area_contribution(&self, t: Real) -> crate::ExactCurveResult<Real> {
         self.prefix_signed_area_contribution_with_policy(t, &crate::policy::principal_context())
             .map_err(|cause| {
@@ -491,7 +501,8 @@ impl CubicBezier2 {
         )
     }
 
-    /// Returns exact area and first moments over the prefix interval `[0, t]`.
+    /// Integrate the left de Casteljau subcurve on `[0,t]`, with the same parameter
+    /// validation and blockers as [prefix area](Self::prefix_signed_area_contribution).
     pub fn prefix_area_moments_contribution(
         &self,
         t: Real,
@@ -528,171 +539,164 @@ impl CubicBezier2 {
 }
 
 impl RationalQuadraticBezier2 {
-    /// Returns this rational quadratic's exact signed-area boundary contribution.
-    ///
-    /// The contribution is the Green integral
-    /// `1/2 * integral((Nx dNy - Ny dNx) / W^2)`, where `Nx`, `Ny`, and `W`
-    /// are the weighted Bernstein numerator and denominator polynomials.  The
-    /// implementation keeps the conic in homogeneous form until the final exact
-    /// rational integral, following the exact-geometric-computation boundary
-    /// from exact-computation discipline.  The homogeneous
-    /// rational Bezier identities follow the Bernstein and de Casteljau curve model.
-    ///
-    /// `None` means the current exact object model cannot certify a finite
-    /// affine integral: this happens when the weights do not have one proven
-    /// nonzero sign, or when a symbolic transcendental branch evidence a domain
-    /// boundary.  It is deliberately not a sampled fallback.
+    /// Integrate the homogeneous area form over the conic. Require a common nonzero weight
+    /// sign under strict predicates. Mixed signs can prevent this proof even for a finite
+    /// image. Return `Ok(None)` if the sign or symbolic primitive is unavailable.
     pub fn signed_area_contribution(&self) -> CurveResult<Option<Real>> {
-        rational_quadratic_signed_area_contribution(self, None)
+        checked_measurement(|| rational_quadratic_signed_area_contribution(self, None))
     }
 
-    /// Returns exact area and first moments for a finite rational quadratic.
-    ///
-    /// The first moments are homogeneous Green integrals with denominator
-    /// `W^4`. Hypercurve reduces those rational functions symbolically to
-    /// endpoint rational terms plus the same exact inverse-quadratic
-    /// `atan`/`ln` branch used by signed area. `None` means weight-domain or
-    /// branch evidence was insufficient; no sampled or flattened fallback is
-    /// used.
+    /// Cancel equal weights with a nonzero witness. For other conics require a common
+    /// nonzero weight sign and reduce the first moments over `W⁴` to endpoint expressions
+    /// and a reciprocal integral. A missing proof or primitive yields `Ok(None)` for the
+    /// whole triple.
     pub fn area_moments_contribution(&self) -> CurveResult<Option<BezierAreaMoments2>> {
-        let weights = self.weights();
-        if weights.iter().all(|weight| *weight == weights[0]) {
-            return area_moments_for_controls(&self.control_points()).map(Some);
-        }
-        let policy = CurveContext::STRICT;
-        if self.common_nonzero_weight_sign(&policy).is_none() {
-            return Ok(None);
-        }
-        let controls = self.control_points();
-        let weighted_coordinate = |coordinate: fn(&Point2) -> &Real| {
-            quadratic_bernstein_power_coefficients([
-                weights[0] * coordinate(controls[0]),
-                weights[1] * coordinate(controls[1]),
-                weights[2] * coordinate(controls[2]),
-            ])
-        };
-        let nx = weighted_coordinate(Point2::x);
-        let ny = weighted_coordinate(Point2::y);
-        let w = quadratic_bernstein_power_coefficients([
-            weights[0].clone(),
-            weights[1].clone(),
-            weights[2].clone(),
-        ]);
-        let dnx = derivative_coefficients(&nx)?;
-        let dny = derivative_coefficients(&ny)?;
-        let dw = derivative_coefficients(&w)?;
-        let dx_numerator = polynomial_difference(
-            &polynomial_multiply(&dnx, &w),
-            &polynomial_multiply(&nx, &dw),
-        );
-        let dy_numerator = polynomial_difference(
-            &polynomial_multiply(&dny, &w),
-            &polynomial_multiply(&ny, &dw),
-        );
-        let x_numerator = polynomial_multiply(&polynomial_multiply(&nx, &nx), &dy_numerator);
-        let y_numerator = polynomial_multiply(&polynomial_multiply(&ny, &ny), &dx_numerator);
-        let mut cache = RationalQuadraticAreaIntegralCache::default();
-        let Some(signed_area) =
-            rational_quadratic_signed_area_contribution(self, Some(&mut cache))?
-        else {
-            return Ok(None);
-        };
-        let Some(x_integral) =
-            integrate_polynomial_over_quadratic_fourth(&x_numerator, &w, &policy, &mut cache)?
-        else {
-            return Ok(None);
-        };
-        let Some(y_integral) =
-            integrate_polynomial_over_quadratic_fourth(&y_numerator, &w, &policy, &mut cache)?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(BezierAreaMoments2 {
-            signed_area,
-            x_moment: (x_integral / Real::from(2_i8))?,
-            y_moment: (Real::zero() - (y_integral / Real::from(2_i8))?),
-        }))
+        checked_measurement(|| {
+            let weights = self.weights();
+            let policy = CurveContext::STRICT;
+            if weights.iter().all(|weight| *weight == weights[0]) {
+                if is_zero(weights[0], &policy) != Some(false)
+                    && self.common_nonzero_weight_sign(&policy).is_none()
+                {
+                    return Ok(None);
+                }
+                return area_moments_for_controls(&self.control_points()).map(Some);
+            }
+            if self.common_nonzero_weight_sign(&policy).is_none() {
+                return Ok(None);
+            }
+            let controls = self.control_points();
+            let weighted_coordinate = |coordinate: fn(&Point2) -> &Real| {
+                quadratic_bernstein_power_coefficients([
+                    weights[0] * coordinate(controls[0]),
+                    weights[1] * coordinate(controls[1]),
+                    weights[2] * coordinate(controls[2]),
+                ])
+            };
+            let nx = weighted_coordinate(Point2::x);
+            let ny = weighted_coordinate(Point2::y);
+            let w = quadratic_bernstein_power_coefficients([
+                weights[0].clone(),
+                weights[1].clone(),
+                weights[2].clone(),
+            ]);
+            let dnx = derivative_coefficients(&nx)?;
+            let dny = derivative_coefficients(&ny)?;
+            let dw = derivative_coefficients(&w)?;
+            let dx_numerator = polynomial_difference(
+                &polynomial_multiply(&dnx, &w),
+                &polynomial_multiply(&nx, &dw),
+            );
+            let dy_numerator = polynomial_difference(
+                &polynomial_multiply(&dny, &w),
+                &polynomial_multiply(&ny, &dw),
+            );
+            let x_numerator = polynomial_multiply(&polynomial_multiply(&nx, &nx), &dy_numerator);
+            let y_numerator = polynomial_multiply(&polynomial_multiply(&ny, &ny), &dx_numerator);
+            let mut cache = RationalQuadraticAreaIntegralCache::default();
+            let Some(signed_area) =
+                rational_quadratic_signed_area_contribution(self, Some(&mut cache))?
+            else {
+                return Ok(None);
+            };
+            let Some(x_integral) =
+                integrate_polynomial_over_quadratic_fourth(&x_numerator, &w, &policy, &mut cache)?
+            else {
+                return Ok(None);
+            };
+            let Some(y_integral) =
+                integrate_polynomial_over_quadratic_fourth(&y_numerator, &w, &policy, &mut cache)?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(BezierAreaMoments2 {
+                signed_area,
+                x_moment: (x_integral / Real::from(2_i8))?,
+                y_moment: (Real::zero() - (y_integral / Real::from(2_i8))?),
+            }))
+        })
     }
 
+    /// Evaluate the same strict conic area while sharing reciprocal integrals across
+    /// edges. Only denominators with equal coefficient triples share entries.
     pub(crate) fn signed_area_contribution_with_cache(
         &self,
         cache: &mut RationalQuadraticAreaIntegralCache,
     ) -> CurveResult<Option<Real>> {
-        rational_quadratic_signed_area_contribution(self, Some(cache))
+        checked_measurement(|| rational_quadratic_signed_area_contribution(self, Some(cache)))
     }
 }
 
 impl RationalBezier2 {
-    /// Returns the exact signed-area contribution for polynomial-equivalent,
-    /// conic, or supported low-degree-weight rational Béziers.
-    ///
-    /// Equal nonzero weights cancel from every homogeneous coordinate. The
-    /// affine controls can therefore use the arbitrary-degree polynomial
-    /// Green integral directly without changing the curve family or sampling.
-    /// Nonuniform degree-two carriers and exact degree elevations of them
-    /// specialize to the retained conic kernel. Other arbitrary-degree
-    /// carriers are integrated when exact Bernstein conversion certifies that
-    /// their weight polynomial has degree at most two, is a cubic with an
-    /// exactly classified discriminant, or exact rational-root deflation
-    /// leaves an exact power of one irreducible quadratic or a quartic product
-    /// of two irreducible quadratics. `None` means another genuinely rational
-    /// integral is not implemented; it does not approximate one.
+    /// Integrate the oriented span using its exact polynomial or rational representation.
+    /// Equal nonzero weights admit polynomial integration. A recovered conic uses the
+    /// stricter conic sign check. Other nets require a certified finite unit chart and a
+    /// supported reduction of the weight. Missing evidence or unsupported factors yield
+    /// `Ok(None)`, which does not imply zero area. Arithmetic errors and detected work
+    /// refusals propagate.
     pub fn signed_area_contribution(&self) -> CurveResult<Option<Real>> {
-        let Some(first_weight) = self.weights().first() else {
-            return Err(CurveError::InvalidRationalBezier);
-        };
-        if !self.weights().iter().all(|weight| weight == first_weight) {
-            return match rational_quadratic_specialization(self)? {
-                Some(curve) => curve.signed_area_contribution(),
-                None => rational_bezier_quadratic_weight_signed_area(self),
+        checked_measurement(|| {
+            let Some(first_weight) = self.weights().first() else {
+                return Err(CurveError::InvalidRationalBezier);
             };
-        }
-        let Some(points) = self.affine_control_points() else {
-            return Ok(None);
-        };
-        let controls = points.iter().collect::<Vec<_>>();
-        signed_area_for_controls(&controls).map(Some)
+            if !self.weights().iter().all(|weight| weight == first_weight) {
+                return match rational_quadratic_specialization(self)? {
+                    Some(curve) => curve.signed_area_contribution(),
+                    None => rational_bezier_weighted_signed_area(self),
+                };
+            }
+            if is_zero(first_weight, &CurveContext::STRICT) != Some(false) {
+                return Ok(None);
+            }
+            let Some(points) = self.affine_control_points() else {
+                return Ok(None);
+            };
+            let controls = points.iter().collect::<Vec<_>>();
+            signed_area_for_controls(&controls).map(Some)
+        })
     }
 
-    /// Returns exact area and first moments for polynomial-equivalent, conic,
-    /// or supported low-degree-weight rational Béziers.
-    ///
-    /// Cubic weight polynomials use exact Cardano or repeated-factor reduction.
-    /// Higher weight polynomials use exact multiplicity-aware partial
-    /// fractions when rational-root deflation leaves an exact power of one
-    /// irreducible quadratic or a quartic product of two. `None` is an explicit
-    /// unsupported symbolic integral for any remaining weight polynomial,
-    /// never a finite approximation.
+    /// Require all three oriented integrals under the domain checks of [signed
+    /// area](Self::signed_area_contribution). Higher-degree weights need a verified
+    /// decomposition into linear and irreducible quadratic factors. The bounded search may
+    /// miss such a decomposition. An unavailable first moment gives `Ok(None)` even if
+    /// area alone can be computed.
     pub fn area_moments_contribution(&self) -> CurveResult<Option<BezierAreaMoments2>> {
-        let Some(first_weight) = self.weights().first() else {
-            return Err(CurveError::InvalidRationalBezier);
-        };
-        if !self.weights().iter().all(|weight| weight == first_weight) {
-            return match rational_quadratic_specialization(self)? {
-                Some(curve) => curve.area_moments_contribution(),
-                None => rational_bezier_quadratic_weight_area_moments(self),
+        checked_measurement(|| {
+            let Some(first_weight) = self.weights().first() else {
+                return Err(CurveError::InvalidRationalBezier);
             };
-        }
-        let Some(points) = self.affine_control_points() else {
-            return Ok(None);
-        };
-        let controls = points.iter().collect::<Vec<_>>();
-        area_moments_for_controls(&controls).map(Some)
+            if !self.weights().iter().all(|weight| weight == first_weight) {
+                return match rational_quadratic_specialization(self)? {
+                    Some(curve) => curve.area_moments_contribution(),
+                    None => rational_bezier_weighted_area_moments(self),
+                };
+            }
+            if is_zero(first_weight, &CurveContext::STRICT) != Some(false) {
+                return Ok(None);
+            }
+            let Some(points) = self.affine_control_points() else {
+                return Ok(None);
+            };
+            let controls = points.iter().collect::<Vec<_>>();
+            area_moments_for_controls(&controls).map(Some)
+        })
     }
 }
 
+/// Try to recover a materialized conic under strict predicates. Ordinary uncertainty or
+/// absence lets the caller try the general homogeneous reduction.
 fn rational_quadratic_specialization(
     curve: &RationalBezier2,
 ) -> CurveResult<Option<RationalQuadraticBezier2>> {
-    match curve.materialized_quadratic_representative(&CurveContext::STRICT)? {
-        Classification::Decided(representative) => Ok(representative),
-        Classification::Uncertain(_) => Ok(None),
-    }
+    require_projection(optional_specialization(
+        curve.materialized_quadratic_representative(&CurveContext::STRICT)?,
+    ))
 }
 
-fn rational_bezier_quadratic_weight_signed_area(
-    curve: &RationalBezier2,
-) -> CurveResult<Option<Real>> {
+/// Integrate `(Nx Ny′ − Ny Nx′)/(2 W²)` after checking the unit denominator. A missing
+/// domain proof or symbolic reduction yields `None`.
+fn rational_bezier_weighted_signed_area(curve: &RationalBezier2) -> CurveResult<Option<Real>> {
     let policy = CurveContext::STRICT;
     let Some((nx, ny, w)) = rational_bezier_supported_weight_power_coordinates(curve, &policy)?
     else {
@@ -706,14 +710,16 @@ fn rational_bezier_quadratic_weight_signed_area(
     );
     let mut cache = RationalQuadraticAreaIntegralCache::default();
     let Some(integral) =
-        integrate_polynomial_over_low_degree_weight_power(&numerator, &w, 2, &policy, &mut cache)?
+        integrate_polynomial_over_weight_power(&numerator, &w, 2, &policy, &mut cache)?
     else {
         return Ok(None);
     };
     Ok(Some((integral / Real::from(2_i8))?))
 }
 
-fn rational_bezier_quadratic_weight_area_moments(
+/// Reduce area over `W²` and both first moments over `W⁴` with one local cache. Return a
+/// complete triple only if all three integrals are available.
+fn rational_bezier_weighted_area_moments(
     curve: &RationalBezier2,
 ) -> CurveResult<Option<BezierAreaMoments2>> {
     let policy = CurveContext::STRICT;
@@ -739,33 +745,18 @@ fn rational_bezier_quadratic_weight_area_moments(
     let x_numerator = polynomial_multiply(&polynomial_multiply(&nx, &nx), &dy_numerator);
     let y_numerator = polynomial_multiply(&polynomial_multiply(&ny, &ny), &dx_numerator);
     let mut cache = RationalQuadraticAreaIntegralCache::default();
-    let Some(area_integral) = integrate_polynomial_over_low_degree_weight_power(
-        &area_numerator,
-        &w,
-        2,
-        &policy,
-        &mut cache,
-    )?
+    let Some(area_integral) =
+        integrate_polynomial_over_weight_power(&area_numerator, &w, 2, &policy, &mut cache)?
     else {
         return Ok(None);
     };
-    let Some(x_integral) = integrate_polynomial_over_low_degree_weight_power(
-        &x_numerator,
-        &w,
-        4,
-        &policy,
-        &mut cache,
-    )?
+    let Some(x_integral) =
+        integrate_polynomial_over_weight_power(&x_numerator, &w, 4, &policy, &mut cache)?
     else {
         return Ok(None);
     };
-    let Some(y_integral) = integrate_polynomial_over_low_degree_weight_power(
-        &y_numerator,
-        &w,
-        4,
-        &policy,
-        &mut cache,
-    )?
+    let Some(y_integral) =
+        integrate_polynomial_over_weight_power(&y_numerator, &w, 4, &policy, &mut cache)?
     else {
         return Ok(None);
     };
@@ -776,14 +767,18 @@ fn rational_bezier_quadratic_weight_area_moments(
     }))
 }
 
+/// Require a certified nonvanishing unit denominator. Convert the three homogeneous
+/// coordinates to ascending powers, removing only proved leading zeros of W. An undecided
+/// degree prevents dispatch.
 fn rational_bezier_supported_weight_power_coordinates(
     curve: &RationalBezier2,
     policy: &CurveContext,
 ) -> CurveResult<Option<(Vec<Real>, Vec<Real>, Vec<Real>)>> {
-    if !matches!(
+    if require_projection(optional_predicate(
         curve.denominator_sign(&crate::CurveParameterRange2::unit()),
-        Classification::Decided(_)
-    ) {
+    ))?
+    .is_none()
+    {
         return Ok(None);
     }
     let nx = bernstein_to_power(
@@ -816,36 +811,47 @@ fn rational_bezier_supported_weight_power_coordinates(
     Ok(Some((nx, ny, weight_power)))
 }
 
+/// Validate the unit parameter before subdivision and integrate the left control net. An
+/// exterior cut is invalid. Unresolved membership retains an ordering blocker.
 fn prefix_signed_area_for_controls(
     controls: Vec<Point2>,
     t: Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Real>> {
-    match in_closed_unit_interval(&t, policy) {
-        Some(true) => {}
-        Some(false) => return Err(CurveError::InvalidBezierParameter),
-        None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-    }
-    let (prefix, _) = subdivide_controls_at(&controls, t)?;
-    let refs = prefix.iter().collect::<Vec<_>>();
-    signed_area_for_controls(&refs).map(Classification::Decided)
+    classify_result_with_work(|| {
+        match in_closed_unit_interval(&t, policy) {
+            Some(true) => {}
+            Some(false) => return Err(CurveError::InvalidBezierParameter),
+            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+        }
+        let (prefix, _) = subdivide_controls_at(&controls, t)?;
+        let refs = prefix.iter().collect::<Vec<_>>();
+        signed_area_for_controls(&refs).map(Classification::Decided)
+    })
 }
 
+/// Integrate the three Green contributions on the left de Casteljau subcurve after
+/// checking the cut. Preserve invalid parameters, undecided ordering and work refusal
+/// separately.
 fn prefix_area_moments_for_controls(
     controls: Vec<Point2>,
     t: Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAreaMoments2>> {
-    match in_closed_unit_interval(&t, policy) {
-        Some(true) => {}
-        Some(false) => return Err(CurveError::InvalidBezierParameter),
-        None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-    }
-    let (prefix, _) = subdivide_controls_at(&controls, t)?;
-    let refs = prefix.iter().collect::<Vec<_>>();
-    area_moments_for_controls(&refs).map(Classification::Decided)
+    classify_result_with_work(|| {
+        match in_closed_unit_interval(&t, policy) {
+            Some(true) => {}
+            Some(false) => return Err(CurveError::InvalidBezierParameter),
+            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+        }
+        let (prefix, _) = subdivide_controls_at(&controls, t)?;
+        let refs = prefix.iter().collect::<Vec<_>>();
+        area_moments_for_controls(&refs).map(Classification::Decided)
+    })
 }
 
+/// Integrate the polynomial Green forms for a nonempty control net. A single point has
+/// zero derivative and contributes zero to all three integrals.
 fn area_moments_for_controls(controls: &[&Point2]) -> CurveResult<BezierAreaMoments2> {
     let (x, y, dx, dy) = coordinate_power_derivatives(controls)?;
     let signed_area = signed_area_for_power_coordinates(&x, &y, &dx, &dy)?;
@@ -861,6 +867,8 @@ fn area_moments_for_controls(controls: &[&Point2]) -> CurveResult<BezierAreaMome
     })
 }
 
+/// Use direct weighted sums of control-point determinants for quadratic and cubic spans.
+/// Other nonempty nets use the coordinate power polynomials.
 fn signed_area_for_controls(controls: &[&Point2]) -> CurveResult<Real> {
     match controls {
         [first, middle, last] => {
@@ -885,10 +893,14 @@ fn signed_area_for_controls(controls: &[&Point2]) -> CurveResult<Real> {
     signed_area_for_power_coordinates(&x, &y, &dx, &dy)
 }
 
+/// Oriented determinant of two position vectors. Swapping the controls reverses its area
+/// contribution.
 fn point_cross_product(first: &Point2, second: &Point2) -> Real {
     first.cross_product(second)
 }
 
+/// Return `x, y, dx/dt, dy/dt` in ascending powers of the same parameter. Reject an empty
+/// control net.
 fn coordinate_power_derivatives(
     controls: &[&Point2],
 ) -> CurveResult<(Vec<Real>, Vec<Real>, Vec<Real>, Vec<Real>)> {
@@ -909,6 +921,8 @@ fn coordinate_power_derivatives(
     Ok((x, y, dx, dy))
 }
 
+/// Integrate `x y′ − y x′` coefficient by coefficient over `[0,1]` and halve the result.
+/// Both derivatives must correspond to the supplied coordinates.
 fn signed_area_for_power_coordinates(
     x: &[Real],
     y: &[Real],
@@ -921,6 +935,9 @@ fn signed_area_for_power_coordinates(
     Ok((signed_area_integral / Real::from(2_i8))?)
 }
 
+/// Require a common nonzero control-weight sign. Form the three numerator coefficients
+/// from weighted control determinants, with the area factor already included. A missing
+/// sign or reduction gives `None`.
 fn rational_quadratic_signed_area_contribution(
     curve: &RationalQuadraticBezier2,
     cache: Option<&mut RationalQuadraticAreaIntegralCache>,
@@ -954,6 +971,8 @@ fn rational_quadratic_signed_area_contribution(
     Ok(Some(integral))
 }
 
+/// Map the three quadratic Bernstein coefficients to constant, linear and quadratic
+/// powers without dropping zero terms.
 fn quadratic_bernstein_power_coefficients(values: [Real; 3]) -> [Real; 3] {
     let two = Real::from(2_i8);
     let c = values[0].clone();
@@ -962,6 +981,9 @@ fn quadratic_bernstein_power_coefficients(values: [Real; 3]) -> [Real; 3] {
     [c, b, a]
 }
 
+/// Integrate a numerator of degree at most two over `Q²` on a pole-free unit span.
+/// Separate linear and repeated-root denominators. Otherwise subtract the derivative of
+/// `(ut+v)/Q` and integrate the remaining `k/Q`. Failed reductions can yield `None`.
 fn integrate_quadratic_over_quadratic_square(
     numerator: &[Real],
     denominator: &[Real; 3],
@@ -1020,6 +1042,9 @@ fn integrate_quadratic_over_quadratic_square(
     Ok(Some(derivative_part + k * inverse_integral))
 }
 
+/// Substitute `u = bt+c` in a quadratic divided by `(bt+c)²`. Integrate the constant,
+/// logarithmic and reciprocal terms between the transformed endpoints. A constant
+/// denominator uses direct division. Failed divisions or logarithms yield `None`.
 fn integrate_quadratic_over_linear_square(
     m0: &Real,
     m1: &Real,
@@ -1080,6 +1105,8 @@ fn integrate_quadratic_over_linear_square(
     ))
 }
 
+/// For `Q = a(t−r)²`, shift the numerator to `t−r` and evaluate a primitive with powers
+/// −1 through −3 at the unit endpoints. Failed divisions yield `None`.
 fn integrate_quadratic_over_repeated_quadratic_square(
     m0: &Real,
     m1: &Real,
@@ -1126,7 +1153,10 @@ fn integrate_quadratic_over_repeated_quadratic_square(
     Ok(Some(upper - lower))
 }
 
-fn integrate_polynomial_over_low_degree_weight_power(
+/// Dispatch a trimmed, pole-free weight raised to power two or four by its actual degree.
+/// Higher degrees require a verified factorization. Return `None` when no supported
+/// reduction succeeds.
+fn integrate_polynomial_over_weight_power(
     numerator: &[Real],
     denominator: &[Real],
     power: usize,
@@ -1168,6 +1198,8 @@ fn integrate_polynomial_over_low_degree_weight_power(
     }
 }
 
+/// Reduce a general polynomial over `Q²` by degree and the sign of `4ac−b²` for `Q =
+/// c+bt+at²`. An undecided branch gives `None`.
 fn integrate_polynomial_over_quadratic_square(
     numerator: &[Real],
     denominator: &[Real; 3],
@@ -1200,6 +1232,9 @@ fn integrate_polynomial_over_quadratic_square(
     }
 }
 
+/// Divide by `Q²` and match the proper remainder to `(L/Q)′ + M/Q` with linear L and M.
+/// Solve four coefficient equations, then combine endpoint, logarithmic and reciprocal
+/// terms. A failed solve or unavailable primitive yields `None`.
 fn integrate_polynomial_over_square_free_quadratic_square(
     numerator: &[Real],
     denominator: &[Real; 3],
@@ -1271,6 +1306,9 @@ fn integrate_polynomial_over_square_free_quadratic_square(
     ))
 }
 
+/// Reduce a first-moment numerator over `Q⁴`. A vanished quadratic coefficient selects
+/// the linear substitution and a double root selects the shifted power integral.
+/// Unresolved degree or multiplicity yields `None`.
 fn integrate_polynomial_over_quadratic_fourth(
     numerator: &[Real],
     denominator: &[Real; 3],
@@ -1303,6 +1341,9 @@ fn integrate_polynomial_over_quadratic_fourth(
     }
 }
 
+/// Fit the proper fraction to derivatives of linear numerators over `Q³`, `Q²` and `Q`,
+/// plus a linear residual over Q. The eight equations require a square-free quadratic.
+/// Return `None` on an unavailable solve or endpoint reduction.
 fn integrate_polynomial_over_square_free_quadratic_fourth(
     numerator: &[Real],
     denominator: &[Real; 3],
@@ -1401,6 +1442,9 @@ fn integrate_polynomial_over_square_free_quadratic_fourth(
     ))
 }
 
+/// Integrate over a cubic squared or raised to the fourth power. Try verified factors
+/// first, then classify repeated roots. A square-free residual uses a Hermite system of
+/// dimension three times the power. An unresolved branch or solve gives `None`.
 fn integrate_polynomial_over_cubic_power(
     numerator: &[Real],
     denominator: &[Real],
@@ -1526,6 +1570,9 @@ fn integrate_polynomial_over_cubic_power(
     ))
 }
 
+/// Integrate a proper fraction over a square-free cubic. Split off the sole real root by
+/// rational search or Cardano, or sum three logarithmic residues at the trigonometric
+/// roots. An undecided or zero discriminant gives `None`.
 fn integrate_quadratic_over_cubic(
     numerator: &[Real],
     denominator: &[Real],
@@ -1579,6 +1626,9 @@ fn integrate_quadratic_over_cubic(
     }
 }
 
+/// For ascending cubic coefficients with nonzero leading term, return the depressed
+/// cubic’s p and q and `(q/2)² + (p/3)³`. A negative value selects three distinct real
+/// roots.
 fn cubic_cardano_data(denominator: &[Real]) -> CurveResult<(Real, Real, Real)> {
     if denominator.len() != 4 {
         return Err(CurveError::InvalidBezierPolynomial);
@@ -1599,6 +1649,8 @@ fn cubic_cardano_data(denominator: &[Real]) -> CurveResult<(Real, Real, Real)> {
     Ok((p, depressed_q, cardano_discriminant))
 }
 
+/// Use the multiplicities of a double and simple root or one triple root to integrate a
+/// repeated cubic by partial fractions. Unconfirmed factors yield `None`.
 fn integrate_polynomial_over_repeated_cubic_power(
     numerator: &[Real],
     denominator: &[Real],
@@ -1616,19 +1668,29 @@ fn integrate_polynomial_over_repeated_cubic_power(
     integrate_polynomial_over_factored_power(numerator, denominator, power, &factors, policy, cache)
 }
 
+/// A real monic factor and its multiplicity in the original weight. The division step
+/// retains the weight’s leading scalar.
 #[derive(Clone)]
 enum ExactPolynomialFactor {
+    /// A power of `t − root`.
     Linear {
+        /// Selected real zero outside the integration interval for a finite span.
         root: Real,
+        /// Number of copies before raising the weight to the requested power.
         multiplicity: usize,
     },
+    /// A power of a real quadratic with negative discriminant.
     IrreducibleQuadratic {
+        /// Constant, linear and unit leading coefficients of the factor.
         denominator: [Real; 3],
+        /// Number of copies of this quadratic in the unpowered weight.
         multiplicity: usize,
     },
 }
 
 impl ExactPolynomialFactor {
+    /// Count coefficient equations contributed by this factor before applying the
+    /// denominator power.
     fn degree_with_multiplicity(&self) -> usize {
         match self {
             Self::Linear { multiplicity, .. } => *multiplicity,
@@ -1637,21 +1699,36 @@ impl ExactPolynomialFactor {
     }
 }
 
+/// One unit-numerator or linear-numerator basis integral in the partial fraction system.
+/// Its solved coefficient is applied after integration.
 enum PartialFractionIntegral {
+    /// Integrate `1/(t−root)^power`.
     Linear {
+        /// Real root of the linear factor.
         root: Real,
+        /// Positive exponent up to the factor’s total multiplicity.
         power: usize,
     },
+    /// Integrate `1/Q^power`.
     QuadraticConstant {
+        /// Ascending coefficients of the irreducible quadratic Q.
         denominator: [Real; 3],
+        /// Positive exponent in the expanded denominator.
         power: usize,
     },
+    /// Integrate `t/Q^power`.
     QuadraticLinear {
+        /// Ascending coefficients shared with the constant-numerator term.
         denominator: [Real; 3],
+        /// Exponent paired with the constant-numerator basis at this order.
         power: usize,
     },
 }
 
+/// Divide out the polynomial part, verify each factor power divides the denominator power
+/// and solve for the proper fraction. The dense system has dimension `degree × power`.
+/// Inconsistent dimensions are invalid. Unproved division or unavailable integrals give
+/// `None`.
 fn integrate_polynomial_over_factored_power(
     numerator: &[Real],
     denominator: &[Real],
@@ -1789,12 +1866,17 @@ fn integrate_polynomial_over_factored_power(
     Ok(Some(integral))
 }
 
+/// Require every coefficient to compare equal to zero under the supplied policy. A failed
+/// comparison declines the proof. Factor recognition calls this under strict predicates.
 fn polynomial_is_certified_zero(polynomial: &[Real], policy: &CurveContext) -> bool {
     polynomial.iter().all(|coefficient| {
         compare_reals(coefficient, &Real::zero(), policy) == Some(std::cmp::Ordering::Equal)
     })
 }
 
+/// Recover the distinct real roots of a cubic with zero Cardano discriminant. Return one
+/// triple root or a double and a simple root after undoing the translation. Inconclusive
+/// multiplicities yield `None`.
 fn repeated_cubic_linear_factors(
     denominator: &[Real],
     policy: &CurveContext,
@@ -1824,6 +1906,9 @@ fn repeated_cubic_linear_factors(
     }
 }
 
+/// Integrate `(t−root)^(-power)` for a positive power and a root outside `[0,1]`. Use a
+/// log ratio for a simple pole. Reject detected endpoint poles and unresolved positivity
+/// of the log argument.
 fn integrate_inverse_linear_factor(
     root: &Real,
     power: usize,
@@ -1851,6 +1936,9 @@ fn integrate_inverse_linear_factor(
     Ok(Some(integral))
 }
 
+/// Express the linear numerator as `α Q′ + β` for an irreducible quadratic. Combine the
+/// log or power difference with the cached reciprocal integral. Require a strictly
+/// positive `4ac−b²`.
 fn integrate_linear_over_irreducible_quadratic_power(
     constant: &Real,
     linear: &Real,
@@ -1888,6 +1976,9 @@ fn integrate_linear_over_irreducible_quadratic_power(
     Ok(Some(alpha * derivative_integral + beta * inverse_integral))
 }
 
+/// Deflate each available exact rational root with its multiplicity. Accept the remainder
+/// only as a verified quadratic power or pair. The bounded rational-root search can miss
+/// factors, so `None` leaves reducibility open.
 fn exact_rational_polynomial_factors(
     polynomial: &[Real],
     policy: &CurveContext,
@@ -1942,6 +2033,9 @@ fn exact_rational_polynomial_factors(
     Ok(Some(factors))
 }
 
+/// Infer a monic quadratic from the two coefficients below the leading term of a degree
+/// `2m` weight. Verify its scaled m-th power coefficientwise and require negative
+/// discriminant. Return `None` on insufficient evidence.
 fn exact_repeated_irreducible_quadratic_factor(
     polynomial: &[Real],
     policy: &CurveContext,
@@ -1966,10 +2060,11 @@ fn exact_repeated_irreducible_quadratic_factor(
         Real::from(i32::try_from(multiplicity).map_err(|_| CurveError::InvalidBezierPolynomial)?);
     let linear = (polynomial[degree - 1].clone() / &(&multiplicity_real * leading))?;
     let normalized_next = (polynomial[degree - 2].clone() / leading)?;
-    let pair_count = Real::from(
-        i32::try_from(binomial(multiplicity, 2)?)
-            .map_err(|_| CurveError::InvalidBezierPolynomial)?,
-    );
+    let pair_count = if multiplicity == 1 {
+        Real::zero()
+    } else {
+        exact_binomial(multiplicity, 2).ok_or(CurveError::InvalidBezierPolynomial)?
+    };
     let constant = ((normalized_next - pair_count * &linear * &linear) / &multiplicity_real)?;
     let denominator = [constant, linear, Real::one()];
     let reconstructed = polynomial_scaled(&polynomial_power(&denominator, multiplicity), leading);
@@ -1986,6 +2081,9 @@ fn exact_repeated_irreducible_quadratic_factor(
     }))
 }
 
+/// Try rational roots of the monic quartic’s cubic resolvent as sums of the two constant
+/// terms. Deflate each rejected candidate only after a zero remainder check. Failure to
+/// find a pair yields `None`.
 fn exact_irreducible_quadratic_pair_factors(
     polynomial: &[Real],
     policy: &CurveContext,
@@ -2038,6 +2136,9 @@ fn exact_irreducible_quadratic_pair_factors(
     Ok(None)
 }
 
+/// Recover the differences of the two linear and constant coefficients from a resolvent
+/// root. Handle equal linear terms separately. Require both factors to have negative
+/// discriminant and their scaled product to recover the original polynomial.
 fn irreducible_quadratic_pair_from_resolvent_root(
     polynomial: &[Real],
     leading: &Real,
@@ -2101,6 +2202,9 @@ fn irreducible_quadratic_pair_from_resolvent_root(
     ]))
 }
 
+/// Divide the cubic by its sole real linear factor and split the numerator into a simple
+/// residue and a linear term over the quadratic. Combine two endpoint log ratios with the
+/// reciprocal integral. Require the quadratic to be irreducible.
 fn integrate_quadratic_over_linear_quadratic_factor(
     numerator: &[Real],
     denominator: &[Real],
@@ -2141,6 +2245,9 @@ fn integrate_quadratic_over_linear_quadratic_factor(
     ))
 }
 
+/// Integrate over `(bt+c)^power` for powers two and four. Substitute `u = bt+c` and
+/// include the Jacobian in each transformed coefficient. A constant denominator uses
+/// direct polynomial integration. Unresolved degree gives `None`.
 fn integrate_polynomial_over_linear_power(
     numerator: &[Real],
     b: &Real,
@@ -2162,10 +2269,8 @@ fn integrate_polynomial_over_linear_power(
     let mut transformed = vec![Real::zero(); numerator.len()];
     for (degree, source) in numerator.iter().enumerate() {
         for (target_degree, target) in transformed.iter_mut().enumerate().take(degree + 1) {
-            let binomial = Real::from(
-                i32::try_from(binomial(degree, target_degree)?)
-                    .map_err(|_| CurveError::InvalidBezierPolynomial)?,
-            );
+            let binomial =
+                exact_binomial(degree, target_degree).ok_or(CurveError::InvalidBezierPolynomial)?;
             let c_power = integer_power(
                 &(Real::zero() - c),
                 i32::try_from(degree - target_degree)
@@ -2186,6 +2291,9 @@ fn integrate_polynomial_over_linear_power(
     )
 }
 
+/// Shift the numerator by the double root r of `a(t−r)²`, integrate with exponent offset
+/// `−2 power` and divide by `a^power`. Detected endpoint poles or failed reduction yield
+/// `None`.
 fn integrate_polynomial_over_repeated_quadratic_power(
     numerator: &[Real],
     a: &Real,
@@ -2207,10 +2315,8 @@ fn integrate_polynomial_over_repeated_quadratic_power(
     let mut shifted = vec![Real::zero(); numerator.len()];
     for (degree, source) in numerator.iter().enumerate() {
         for (target_degree, target) in shifted.iter_mut().enumerate().take(degree + 1) {
-            let binomial = Real::from(
-                i32::try_from(binomial(degree, target_degree)?)
-                    .map_err(|_| CurveError::InvalidBezierPolynomial)?,
-            );
+            let binomial =
+                exact_binomial(degree, target_degree).ok_or(CurveError::InvalidBezierPolynomial)?;
             let shift_power = integer_power(
                 &r,
                 i32::try_from(degree - target_degree)
@@ -2237,6 +2343,9 @@ fn integrate_polynomial_over_repeated_quadratic_power(
     }
 }
 
+/// Integrate a Laurent polynomial between ordered traversal endpoints on one pole-free
+/// branch. Entry k has exponent `k + exponent_offset`. The inverse term uses the log of
+/// the endpoint ratio. Invalid log arguments yield `None`.
 fn integrate_laurent_polynomial(
     coefficients: &[Real],
     lower: &Real,
@@ -2266,6 +2375,9 @@ fn integrate_laurent_polynomial(
     Ok(Some(total))
 }
 
+/// Solve a square system stored with one appended right-hand side by Gauss–Jordan
+/// elimination. Use the first proved nonzero pivot in each column. Stop on an undecided
+/// pivot, singular column or failed normalization and return `None`.
 fn solve_exact_linear_system(
     mut augmented: Vec<Vec<Real>>,
     policy: &CurveContext,
@@ -2314,6 +2426,8 @@ fn solve_exact_linear_system(
     ))
 }
 
+/// Scale each coefficient of an ascending power polynomial, preserving the full stored
+/// length even for a zero scale.
 fn polynomial_scaled(coefficients: &[Real], scale: &Real) -> Vec<Real> {
     coefficients
         .iter()
@@ -2321,12 +2435,17 @@ fn polynomial_scaled(coefficients: &[Real], scale: &Real) -> Vec<Real> {
         .collect()
 }
 
+/// Subtract ascending powers with implicit zero padding to the longer input length. Keep
+/// trailing zeros for coefficient matching.
 fn polynomial_difference(first: &[Real], second: &[Real]) -> Vec<Real> {
     (0..first.len().max(second.len()))
         .map(|degree| coefficient(first, degree) - coefficient(second, degree))
         .collect()
 }
 
+/// Return ascending quotient and remainder by long division. The divisor must have a
+/// nonzero last coefficient. Empty or zero-leading divisors are invalid. An unresolved
+/// leading sign or failed division gives `None`.
 fn polynomial_division(
     numerator: &[Real],
     divisor: &[Real],
@@ -2364,10 +2483,13 @@ fn polynomial_division(
     Ok(Some((quotient, remainder)))
 }
 
+/// Evaluate the linear numerator in a rational primitive at a chosen endpoint.
 fn evaluate_linear(constant: &Real, linear: &Real, parameter: &Real) -> Real {
     constant + linear * parameter
 }
 
+/// Form an integer power by repeated multiplication and invert once for negative
+/// exponents. Exponent zero returns one. Failed inversion propagates.
 fn integer_power(base: &Real, exponent: i32) -> CurveResult<Real> {
     let magnitude = exponent.unsigned_abs();
     let mut value = Real::one();
@@ -2381,6 +2503,10 @@ fn integer_power(base: &Real, exponent: i32) -> CurveResult<Real> {
     }
 }
 
+/// Integrate `1/(at²+bt+c)` over a pole-free unit domain given `delta = 4ac−b²`.
+/// Positive, negative and zero values select arctangent, log ratio and rational
+/// primitives respectively. An unknown sign or unavailable endpoint expression yields
+/// `None`.
 fn integrate_inverse_quadratic(
     a: &Real,
     b: &Real,
@@ -2445,6 +2571,7 @@ fn integrate_inverse_quadratic(
     }
 }
 
+/// Evaluate `(ut+v)/(at²+bt+c)` at an integration limit and propagate division errors.
 fn rational_linear_over_quadratic_at(
     u: &Real,
     v: &Real,
@@ -2458,10 +2585,13 @@ fn rational_linear_over_quadratic_at(
     (numerator / denominator).map_err(CurveError::from)
 }
 
+/// Read a power coefficient, supplying zero beyond the stored degree for basis matching.
 fn coefficient(coefficients: &[Real], degree: usize) -> Real {
     coefficients.get(degree).cloned().unwrap_or_else(Real::zero)
 }
 
+/// Integrate the difference of two ascending power polynomials over `[0,1]` directly,
+/// treating absent high powers as zero.
 fn integrate_polynomial_difference(first: &[Real], second: &[Real]) -> CurveResult<Real> {
     let mut integral = Real::zero();
     for degree in 0..first.len().max(second.len()) {
@@ -2472,6 +2602,8 @@ fn integrate_polynomial_difference(first: &[Real], second: &[Real]) -> CurveResu
     Ok(integral)
 }
 
+/// Sum `c[k]/(k+1)` for the unit integral of an ascending power polynomial. The empty sum
+/// contributes zero.
 fn integrate_polynomial(coefficients: &[Real]) -> CurveResult<Real> {
     let mut integral = Real::zero();
     for (degree, coefficient) in coefficients.iter().enumerate() {
@@ -2480,6 +2612,8 @@ fn integrate_polynomial(coefficients: &[Real]) -> CurveResult<Real> {
     Ok(integral)
 }
 
+/// Convert a zero-based exponent to the positive divisor of its primitive. Overflow or a
+/// divisor outside i32 gives `InvalidBezierPolynomial`.
 fn positive_degree_denominator(zero_based_degree: usize) -> CurveResult<Real> {
     let denominator = zero_based_degree
         .checked_add(1)
@@ -2489,10 +2623,19 @@ fn positive_degree_denominator(zero_based_degree: usize) -> CurveResult<Real> {
     Ok(Real::from(denominator))
 }
 
+/// Convert a nonempty control vector to ascending powers without trimming. Preserve the
+/// direct Bernstein expansion on previously supported degrees and use exact forward
+/// differences beyond the signed multiplier range.
 fn bernstein_to_power(values: Vec<Real>) -> CurveResult<Vec<Real>> {
     let Some(degree) = values.len().checked_sub(1) else {
         return Err(CurveError::InvalidBezierRange);
     };
+    // The largest multiplier is a balanced trinomial coefficient. At degree 22
+    // it is 1,097,450,640, and at degree 23 it reaches 3,155,170,590. Keep the
+    // existing expression order for every net the signed-i32 path admitted.
+    if degree >= 23 {
+        return crate::bezier_parameter::bernstein_to_power_coefficients(values);
+    }
     let mut coeffs = vec![Real::zero(); values.len()];
     for (i, value) in values.into_iter().enumerate() {
         for (k, coefficient) in coeffs.iter_mut().enumerate().take(degree + 1).skip(i) {
@@ -2514,6 +2657,8 @@ fn bernstein_to_power(values: Vec<Real>) -> CurveResult<Vec<Real>> {
     Ok(coeffs)
 }
 
+/// Differentiate ascending powers, dropping the constant term. A constant or empty input
+/// gives an empty derivative. Exponents must fit i32.
 fn derivative_coefficients(coefficients: &[Real]) -> CurveResult<Vec<Real>> {
     coefficients
         .iter()
@@ -2555,7 +2700,9 @@ mod tests {
 
     /// Require strict agreement with signed area and an exact midpoint split. Compare the
     /// sum of symbolic moments under the approximate policy.
-    fn assert_rational_moment_split_agreement(curve: &RationalBezier2) {
+    fn assert_rational_moment_split_agreement(
+        curve: &RationalBezier2,
+    ) -> (BezierAreaMoments2, BezierAreaMoments2) {
         let whole = curve
             .area_moments_contribution()
             .unwrap()
@@ -2594,8 +2741,227 @@ mod tests {
             // approximate-512 equality; topology above remains strict.
             assert_approximate_equality(actual, expected);
         }
+        (whole, parts)
     }
 
+    /// Weights 2ⁱ give the polynomial net with parameter `2t/(1+t)`.
+    /// Independent integration of Bernstein products supplies the expected
+    /// rational triple. Check both the whole span and the sum after subdivision.
+    fn assert_polynomial_image_moments(curve: &RationalBezier2, expected: [Real; 3]) {
+        let (whole, parts) = assert_rational_moment_split_agreement(curve);
+        let [signed_area, x_moment, y_moment] = expected;
+        let expected = BezierAreaMoments2 {
+            signed_area,
+            x_moment,
+            y_moment,
+        };
+        assert_eq!(whole, expected);
+        assert_eq!(parts, expected);
+    }
+
+    /// Neither cubic has a rational root. Their Cardano discriminants have
+    /// opposite signs and both increase from 1 to 3 on the unit interval.
+    /// Integrating W′/W gives ln(3) in the radical and trigonometric branches.
+    #[test]
+    fn irreducible_cubic_log_derivatives_match_endpoint_ratio() {
+        let policy = &CurveContext::STRICT;
+        let expected = r!(3).ln().unwrap();
+        for (weight, derivative, sign) in [
+            (
+                [r!(1), r!(1), r!(0), r!(1)],
+                [r!(1), r!(0), r!(3)],
+                std::cmp::Ordering::Greater,
+            ),
+            (
+                [r!(1), r!(3), r!(0), r!(-1)],
+                [r!(3), r!(0), r!(-3)],
+                std::cmp::Ordering::Less,
+            ),
+        ] {
+            assert!(
+                exact_rational_polynomial_factors(&weight, policy)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(
+                compare_reals(
+                    &cubic_cardano_data(&weight).unwrap().2,
+                    &Real::zero(),
+                    policy
+                ),
+                Some(sign)
+            );
+            let actual = integrate_quadratic_over_cubic(
+                &derivative,
+                &weight,
+                policy,
+                &mut RationalQuadraticAreaIntegralCache::default(),
+            )
+            .unwrap()
+            .expect("the square-free cubic has no unit pole");
+            assert_approximate_equality(&actual, &expected);
+        }
+    }
+
+    /// The common weight is an angle-addition identity equal to zero. Affine controls
+    /// alone cannot justify cancelling it, even when the surrounding policy is provisional.
+    #[test]
+    fn uniform_weight_measurements_require_a_nonzero_denominator() {
+        let zero = crate::test_support::terminally_unresolved_zero();
+        let [a, b, c] = [point(1, 0), point(1, 2), point(3, 1)];
+        let quadratic = RationalQuadraticBezier2::try_new(
+            a.clone(),
+            b.clone(),
+            c.clone(),
+            zero.clone(),
+            zero.clone(),
+            zero.clone(),
+        )
+        .unwrap();
+        let general = RationalBezier2::try_new(vec![a, b, c], vec![zero; 3]).unwrap();
+        for policy in [
+            crate::PredicatePolicy::STRICT,
+            crate::PredicatePolicy::APPROXIMATE_512,
+        ] {
+            let outcome = crate::evaluate_under(policy, || {
+                (
+                    quadratic.signed_area_contribution(),
+                    quadratic.area_moments_contribution(),
+                    general.signed_area_contribution(),
+                    general.area_moments_contribution(),
+                )
+            });
+            assert_eq!(
+                outcome.certified(),
+                Some((Ok(None), Ok(None), Ok(None), Ok(None)))
+            );
+        }
+    }
+
+    /// For (t,tⁿ) the three Green integrands reduce to monomials. Check the first
+    /// overflowing signed Bernstein multiplier and a degree beyond u64 binomials.
+    #[test]
+    fn monomial_moments_survive_large_bernstein_coefficients() {
+        use crate::test_support::ratio;
+        for n in [23, 72] {
+            let controls = (0..=n)
+                .map(|i| Point2::new(ratio(i, n), Real::from(i32::from(i == n))))
+                .collect();
+            let curve =
+                RationalBezier2::try_new(controls, vec![Real::one(); n as usize + 1]).unwrap();
+            let expected = BezierAreaMoments2 {
+                signed_area: ratio(n - 1, 2 * (n + 1)),
+                x_moment: ratio(n, 2 * (n + 2)),
+                y_moment: ratio(-1, 2 * (2 * n + 1)),
+            };
+            assert_eq!(
+                curve.signed_area_contribution(),
+                Ok(Some(expected.signed_area.clone()))
+            );
+            assert_eq!(curve.area_moments_contribution(), Ok(Some(expected)));
+        }
+    }
+
+    /// The two degree-14 nets have W proportional to 1+t or (1+t)². Both trace
+    /// the segment (0,1) to (1,1). Shifting the moment numerator needs binomial
+    /// coefficients beyond i32 even though the source net fits.
+    #[test]
+    fn line_moments_survive_large_laurent_shift_coefficients() {
+        let n = 14;
+        for squared in [false, true] {
+            let mut controls = vec![point(0, 1); n as usize];
+            controls.push(point(1, 1));
+            let weights = (0..=n)
+                .map(|i| {
+                    Real::from(if squared {
+                        n * (n - 1) + 2 * i * (n - 1) + i * (i - 1)
+                    } else {
+                        n + i
+                    })
+                })
+                .collect();
+            let curve = RationalBezier2::try_new(controls, weights).unwrap();
+            let expected = BezierAreaMoments2 {
+                signed_area: -r!(1 / 2),
+                x_moment: Real::zero(),
+                y_moment: -r!(1 / 2),
+            };
+            assert_eq!(
+                curve.signed_area_contribution(),
+                Ok(Some(expected.signed_area.clone()))
+            );
+            assert_eq!(curve.area_moments_contribution(), Ok(Some(expected)));
+        }
+    }
+
+    /// An exhausted callback must not return a certified prefix, even at an
+    /// endpoint. A fresh evaluation still recovers the complete contribution.
+    #[test]
+    fn prefix_moments_preserve_work_refusal_and_retry() {
+        let quadratic = QuadraticBezier2::new(point(1, 0), point(1, 1), point(0, 1));
+        let cubic = CubicBezier2::new(point(1, 0), point(2, 0), point(2, 1), point(0, 1));
+        crate::test_support::after_denial(|| {
+            for result in [
+                quadratic.prefix_signed_area_contribution(Real::one()),
+                cubic.prefix_signed_area_contribution(Real::one()),
+                quadratic
+                    .prefix_area_moments_contribution(Real::one())
+                    .map(|m| m.signed_area),
+                cubic
+                    .prefix_area_moments_contribution(Real::one())
+                    .map(|m| m.signed_area),
+            ] {
+                assert!(
+                    matches!(result, Err(crate::ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::BudgetExhausted)
+                );
+            }
+        });
+        assert_eq!(
+            quadratic
+                .prefix_area_moments_contribution(Real::one())
+                .unwrap(),
+            quadratic.area_moments_contribution().unwrap()
+        );
+        assert_eq!(
+            cubic.prefix_area_moments_contribution(Real::one()).unwrap(),
+            cubic.area_moments_contribution().unwrap()
+        );
+    }
+
+    /// A failed scope cannot publish even a cached or uniform-weight result.
+    /// Reuse the same curves outside the scope to check recovery.
+    #[test]
+    fn full_measurements_preserve_work_refusal_and_retry() {
+        let [a, b, c] = [point(1, 0), point(1, 1), point(0, 1)];
+        let quadratic = QuadraticBezier2::new(a.clone(), b.clone(), c.clone());
+        let conic =
+            RationalQuadraticBezier2::try_new(a.clone(), b.clone(), c.clone(), r!(1), r!(2), r!(1))
+                .unwrap();
+        let general =
+            RationalBezier2::try_new(vec![a.clone(), b, c.clone()], vec![r!(-2); 3]).unwrap();
+        let moments = conic.area_moments_contribution().unwrap().unwrap();
+        let expected = quadratic.area_moments_contribution().unwrap();
+        crate::test_support::after_denial(|| {
+            let denied = CurveError::UncertainFiniteCurveProjection {
+                reason: UncertaintyReason::BudgetExhausted,
+            };
+            assert_eq!(
+                BezierAreaMoments2::line_contribution(&a, &c),
+                Err(denied.clone())
+            );
+            assert_eq!(quadratic.signed_area_contribution(), Err(denied.clone()));
+            assert_eq!(quadratic.area_moments_contribution(), Err(denied.clone()));
+            assert_eq!(conic.signed_area_contribution(), Err(denied.clone()));
+            assert_eq!(conic.area_moments_contribution(), Err(denied.clone()));
+            assert_eq!(general.signed_area_contribution(), Err(denied.clone()));
+            assert_eq!(general.area_moments_contribution(), Err(denied));
+        });
+        assert_eq!(conic.area_moments_contribution(), Ok(Some(moments)));
+        assert_eq!(general.area_moments_contribution(), Ok(Some(expected)));
+    }
+
+    /// An empty net has no prefix to integrate, including at the lower endpoint.
     #[test]
     fn moment_subdivision_rejects_empty_controls() {
         assert_eq!(
@@ -2604,6 +2970,7 @@ mod tests {
         );
     }
 
+    /// Reject an absent control net before forming either derivative.
     #[test]
     fn area_moments_reject_empty_controls() {
         let controls = Vec::<&Point2>::new();
@@ -2643,6 +3010,8 @@ mod tests {
         assert_eq!(binomial(100, 50), Err(CurveError::InvalidBezierPolynomial));
     }
 
+    /// A single control defines a constant path with zero signed area and zero first
+    /// moments.
     #[test]
     fn area_moments_accept_constant_control() {
         let control = point(3, 5);
@@ -2653,6 +3022,8 @@ mod tests {
         );
     }
 
+    /// Cross-check the quadratic and cubic determinant formulas against integration in
+    /// the power basis on asymmetric integer controls.
     #[test]
     fn specialized_signed_area_matches_full_moment_evaluation() {
         let quadratic = [point(-2, 3), point(5, 11), point(13, -7)];
@@ -2667,6 +3038,8 @@ mod tests {
         }
     }
 
+    /// Check equal-weight cancellation, strict area agreement for a linear weight and
+    /// explicit unavailability for a quartic outside the supported reduction.
     #[test]
     fn general_rational_bezier_uses_exact_polynomial_and_low_degree_weight_moments() {
         let controls = vec![point(-2, 3), point(5, 11), point(13, -7), point(17, 2)];
@@ -2716,8 +3089,10 @@ mod tests {
         assert_eq!(quartic_weight.area_moments_contribution().unwrap(), None);
     }
 
+    /// Use the rational root −1 and irreducible factor `t²+1` of the cubic weight.
+    /// Compare the midpoint pieces under the approximate policy.
     #[test]
-    fn cubic_weight_moments_with_one_real_root_are_exactly_additive() {
+    fn cubic_weight_moments_with_one_real_root_agree_after_midpoint_split() {
         assert_eq!(
             exact_rational_polynomial_root(&[Real::one(), Real::one(), Real::one(), Real::one(),]),
             Some(Real::from(-1_i8))
@@ -2733,45 +3108,13 @@ mod tests {
             ],
         )
         .unwrap();
-        let whole = curve
-            .area_moments_contribution()
-            .unwrap()
-            .expect("square-free cubic weight moments have an exact Cardano reduction");
-        let signed_area = curve
-            .signed_area_contribution()
-            .unwrap()
-            .expect("square-free cubic weight signed area has an exact Cardano reduction");
-        assert_eq!(
-            compare_reals(&signed_area, whole.signed_area(), &CurveContext::STRICT),
-            Some(std::cmp::Ordering::Equal)
-        );
-        let Classification::Decided((left, right)) = curve
-            .split_at_exact_with_policy(&(r!(1 / 2)), &CurveContext::STRICT)
-            .unwrap()
-        else {
-            panic!("represented midpoint split is exact");
-        };
-        let parts = left
-            .area_moments_contribution()
-            .unwrap()
-            .expect("left cubic-denominator moment is exact")
-            .plus(
-                &right
-                    .area_moments_contribution()
-                    .unwrap()
-                    .expect("right cubic-denominator moment is exact"),
-            );
-        for (actual, expected) in [
-            (parts.signed_area(), whole.signed_area()),
-            (parts.x_moment(), whole.x_moment()),
-            (parts.y_moment(), whole.y_moment()),
-        ] {
-            assert_approximate_equality(actual, expected);
-        }
+        assert_rational_moment_split_agreement(&curve);
     }
 
+    /// Use the split weight `(t+1)(t+2)(t+3)`. All roots lie outside the span. Compare
+    /// the midpoint pieces under the approximate policy.
     #[test]
-    fn cubic_weight_moments_with_three_real_roots_are_exactly_additive() {
+    fn cubic_weight_moments_with_three_real_roots_agree_after_midpoint_split() {
         let one_third = r!(1 / 3);
         let curve = RationalBezier2::try_new(
             vec![point(4, 0), point(6, 0), point(6, 2), point(4, 2)],
@@ -2783,45 +3126,13 @@ mod tests {
             ],
         )
         .unwrap();
-        let whole = curve
-            .area_moments_contribution()
-            .unwrap()
-            .expect("three-root cubic weight moments have an exact trigonometric reduction");
-        let signed_area = curve
-            .signed_area_contribution()
-            .unwrap()
-            .expect("three-root cubic weight signed area has an exact reduction");
-        assert_eq!(
-            compare_reals(&signed_area, whole.signed_area(), &CurveContext::STRICT),
-            Some(std::cmp::Ordering::Equal)
-        );
-        let Classification::Decided((left, right)) = curve
-            .split_at_exact_with_policy(&(r!(1 / 2)), &CurveContext::STRICT)
-            .unwrap()
-        else {
-            panic!("represented midpoint split is exact");
-        };
-        let parts = left
-            .area_moments_contribution()
-            .unwrap()
-            .expect("left three-root cubic-denominator moment is exact")
-            .plus(
-                &right
-                    .area_moments_contribution()
-                    .unwrap()
-                    .expect("right three-root cubic-denominator moment is exact"),
-            );
-        for (actual, expected) in [
-            (parts.signed_area(), whole.signed_area()),
-            (parts.x_moment(), whole.x_moment()),
-            (parts.y_moment(), whole.y_moment()),
-        ] {
-            assert_approximate_equality(actual, expected);
-        }
+        assert_rational_moment_split_agreement(&curve);
     }
 
+    /// Exercise the double root of `(1+t)²(2+t)` and compare the two-piece sum under the
+    /// approximate policy.
     #[test]
-    fn repeated_root_cubic_weight_moments_are_exactly_additive() {
+    fn repeated_root_cubic_weight_moments_agree_after_midpoint_split() {
         let one_third = r!(1 / 3);
         let curve = RationalBezier2::try_new(
             vec![point(4, 0), point(6, 0), point(6, 2), point(4, 2)],
@@ -2837,6 +3148,8 @@ mod tests {
         assert_rational_moment_split_agreement(&curve);
     }
 
+    /// The weights give `(1+t)³`. Verify the exact rational integrals using the
+    /// polynomial image under `u = 2t/(1+t)`.
     #[test]
     fn triple_root_cubic_weight_moments_are_exactly_additive() {
         let curve = RationalBezier2::try_new(
@@ -2850,9 +3163,11 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moment_split_agreement(&curve);
+        assert_polynomial_image_moments(&curve, [r!(32 / 5), r!(190 / 7), r!(12 / 5)]);
     }
 
+    /// The quartic weight has a single root of multiplicity four. Check the exact
+    /// integrals of the regular polynomial reparameterization.
     #[test]
     fn fully_split_quartic_weight_moments_are_exactly_additive() {
         let curve = RationalBezier2::try_new(
@@ -2873,11 +3188,13 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moment_split_agreement(&curve);
+        assert_polynomial_image_moments(&curve, [r!(48 / 7), r!(34184 / 1155), r!(20 / 7)]);
     }
 
+    /// Check a degree-nine denominator with one root of multiplicity nine. Compare the
+    /// full span and its two halves with independent rational expectations.
     #[test]
-    fn arbitrary_degree_split_weight_moments_are_exactly_additive() {
+    fn degree_nine_split_weight_moments_are_exactly_additive() {
         let curve = RationalBezier2::try_new(
             vec![
                 point(4, 0),
@@ -2906,11 +3223,20 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moment_split_agreement(&curve);
+        assert_polynomial_image_moments(
+            &curve,
+            [
+                r!(11637 / 2860),
+                r!(1948814937 / 106234700),
+                r!(122215851 / 26558675),
+            ],
+        );
     }
 
+    /// Deflate the linear factors of `(1+t)²(1+t²)` before reducing the irreducible
+    /// quadratic. Compare split values under the approximate policy.
     #[test]
-    fn mixed_linear_quadratic_quartic_weight_moments_are_exactly_additive() {
+    fn mixed_linear_quadratic_quartic_weight_moments_agree_after_midpoint_split() {
         let curve = RationalBezier2::try_new(
             vec![
                 point(4, 0),
@@ -2932,8 +3258,10 @@ mod tests {
         assert_rational_moment_split_agreement(&curve);
     }
 
+    /// Exercise the repeated factor `(1+t²)²` and the higher reciprocal powers in the
+    /// first moments. Compare split values under the approximate policy.
     #[test]
-    fn repeated_irreducible_quadratic_weight_moments_are_exactly_additive() {
+    fn repeated_irreducible_quadratic_weight_moments_agree_after_midpoint_split() {
         let curve = RationalBezier2::try_new(
             vec![
                 point(4, 0),
@@ -2955,8 +3283,10 @@ mod tests {
         assert_rational_moment_split_agreement(&curve);
     }
 
+    /// Use two distinct irreducible quadratics and compare the symbolic results of
+    /// splitting under the approximate policy.
     #[test]
-    fn distinct_irreducible_quadratic_weight_moments_are_exactly_additive() {
+    fn distinct_irreducible_quadratic_weight_moments_agree_after_midpoint_split() {
         let curve = RationalBezier2::try_new(
             vec![
                 point(4, 0),
@@ -2978,51 +3308,21 @@ mod tests {
         assert_rational_moment_split_agreement(&curve);
     }
 
+    /// Retain cubic coordinate numerators over `1−t+t²`. Require strict agreement of the
+    /// two area paths and compare split values under the approximate policy.
     #[test]
-    fn genuinely_cubic_rational_quadratic_weight_moments_are_exactly_additive() {
+    fn genuinely_cubic_rational_quadratic_weight_moments_agree_after_midpoint_split() {
         let two_thirds = r!(2 / 3);
         let curve = RationalBezier2::try_new(
             vec![point(4, 0), point(6, 0), point(6, 2), point(4, 2)],
             vec![Real::one(), two_thirds.clone(), two_thirds, Real::one()],
         )
         .unwrap();
-        let whole = curve
-            .area_moments_contribution()
-            .unwrap()
-            .expect("quadratic weight polynomial has an exact symbolic integral");
-        let signed_area = curve
-            .signed_area_contribution()
-            .unwrap()
-            .expect("quadratic weight polynomial signed area is exact");
-        assert_eq!(
-            compare_reals(&signed_area, whole.signed_area(), &CurveContext::STRICT),
-            Some(std::cmp::Ordering::Equal)
-        );
-        let Classification::Decided((left, right)) = curve
-            .split_at_exact_with_policy(&(r!(1 / 2)), &CurveContext::STRICT)
-            .unwrap()
-        else {
-            panic!("represented midpoint split is exact");
-        };
-        let parts = left
-            .area_moments_contribution()
-            .unwrap()
-            .expect("left quadratic-denominator moment is exact")
-            .plus(
-                &right
-                    .area_moments_contribution()
-                    .unwrap()
-                    .expect("right quadratic-denominator moment is exact"),
-            );
-        for (actual, expected) in [
-            (parts.signed_area(), whole.signed_area()),
-            (parts.x_moment(), whole.x_moment()),
-            (parts.y_moment(), whole.y_moment()),
-        ] {
-            assert_approximate_equality(actual, expected);
-        }
+        assert_rational_moment_split_agreement(&curve);
     }
 
+    /// Check positive and negative uniform weights against polynomial moments and require
+    /// a reduction for a nonuniform positive conic.
     #[test]
     fn uniform_weight_rational_beziers_use_exact_polynomial_moments() {
         let quadratic_controls = [point(1, 0), point(3, 4), point(5, 0)];
@@ -3071,8 +3371,11 @@ mod tests {
         assert!(nonuniform.area_moments_contribution().unwrap().is_some());
     }
 
+    /// Compare a unit quarter circle with `π/4, 1/3, 1/3` under the approximate policy.
+    /// Check the same expression after elevation and compare again after rebuilding the
+    /// homogeneous net.
     #[test]
-    fn rational_quadratic_quarter_circle_has_exact_green_first_moments() {
+    fn quarter_circle_moments_agree_after_elevation_and_reconstruction() {
         let half = r!(1 / 2);
         let diagonal_weight = half.sqrt().unwrap();
         let quarter_circle = RationalQuadraticBezier2::try_new(
@@ -3143,6 +3446,8 @@ mod tests {
         }
     }
 
+    /// Linear weights change the speed along a straight segment. Its oriented moments
+    /// must equal those of the endpoint chord.
     #[test]
     fn rational_quadratic_linear_weight_denominator_keeps_geometric_line_moments() {
         let half = r!(1 / 2);
@@ -3161,6 +3466,8 @@ mod tests {
         );
     }
 
+    /// Reverse the controls and weights of a conic with a double denominator root.
+    /// Require strict cancellation of all three contributions.
     #[test]
     fn repeated_quadratic_weight_denominator_moments_reverse_exactly() {
         let curve = RationalQuadraticBezier2::try_new(
@@ -3201,8 +3508,11 @@ mod tests {
         }
     }
 
+    /// Split conics with three different denominator discriminants exactly at the
+    /// midpoint. Compare the sums of the two symbolic readings under the approximate
+    /// policy.
     #[test]
-    fn rational_quadratic_first_moments_are_exactly_additive_under_subdivision() {
+    fn rational_quadratic_moments_agree_after_midpoint_split() {
         let half = r!(1 / 2);
         for weights in [
             [Real::one(), Real::from(2_i8), Real::one()],

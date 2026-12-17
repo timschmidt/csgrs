@@ -16936,3 +16936,128 @@ mod tangent_joins;
 
 /// Boundary side rays through retained straight segments.
 mod chord_winding;
+
+/// The controls lie on y = 1. With middle weight −1 the x coordinate
+/// 2t/(2t−1) has a pole at the midpoint. With −1/2 the denominator stays
+/// positive and the chord integral is valid even when the image retraces.
+#[test]
+fn rational_line_measures_require_a_finite_chart() {
+    let line = LineSeg2::try_new(p(0, 1), p(2, 1)).unwrap();
+    let chart = |middle| {
+        RationalBezier2::try_new(vec![p(0, 1), p(1, 1), p(2, 1)], vec![r!(1), middle, r!(1)])
+            .unwrap()
+    };
+    let pole = chart(r!(-1));
+    let finite = chart(-r!(1 / 2));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let blocked = Classification::Uncertain(UncertaintyReason::Boundary);
+        let actual = pole.relation_to_line_with_contacts(&line, &policy);
+        let curve = BezierSubcurve2::Rational(pole.clone());
+        let area = crate::test_support::certified(curve.signed_area_contribution(&policy).unwrap());
+        let moments =
+            crate::test_support::certified(curve.area_moments_contribution(&policy).unwrap());
+        assert_eq!(
+            (actual, area, moments),
+            (
+                blocked,
+                Classification::Uncertain(UncertaintyReason::Boundary),
+                Classification::Uncertain(UncertaintyReason::Boundary)
+            )
+        );
+        assert_eq!(
+            finite.relation_to_line_with_contacts(&line, &policy),
+            Classification::Decided(BezierLineContactRelation::OnSupportingLine)
+        );
+        let valid = BezierSubcurve2::Rational(finite.clone());
+        assert_eq!(
+            crate::test_support::certified(valid.signed_area_contribution(&policy).unwrap()),
+            Classification::Decided(Some(r!(-1)))
+        );
+        assert_eq!(
+            crate::test_support::certified(valid.area_moments_contribution(&policy).unwrap()),
+            Classification::Decided(Some(
+                BezierAreaMoments2::line_contribution(line.start(), line.end()).unwrap()
+            ))
+        );
+    }
+}
+
+/// Both the control hull and exact collinearity must preserve an existing
+/// work refusal. Reusing the same net after the refusal must still decide.
+#[test]
+fn rational_line_shortcuts_respect_work_refusal() {
+    let curve = RationalBezier2::try_new(vec![p(0, 1), p(1, 1), p(2, 1)], vec![r!(1); 3]).unwrap();
+    let axis = LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
+    let line = LineSeg2::try_new(p(0, 1), p(2, 1)).unwrap();
+    let policy = &CurveContext::STRICT;
+    crate::test_support::after_denial(|| {
+        for query in [&axis, &line] {
+            assert_eq!(
+                curve.relation_to_line_with_contacts(query, policy),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+            );
+        }
+    });
+    assert_eq!(
+        curve.relation_to_line_with_contacts(&line, policy),
+        Classification::Decided(BezierLineContactRelation::OnSupportingLine)
+    );
+    assert!(matches!(
+        curve.relation_to_line_with_contacts(&axis, policy),
+        Classification::Decided(BezierLineContactRelation::ControlHullDisjoint { .. })
+    ));
+}
+
+/// Check refusal before a warm signed-area cache or an empty-loop shortcut
+/// can publish a result. Reusing the same square must recover all three
+/// integrals and its material area after the work scope ends.
+#[test]
+fn cached_and_empty_region_measures_respect_work_refusal() {
+    let square = single_quadratic_loop_region(false);
+    let boundary = &square.boundary_loops()[0];
+    let empty = CurveRegion2::empty();
+    for policy in [
+        crate::PredicatePolicy::STRICT,
+        crate::PredicatePolicy::APPROXIMATE_512,
+    ] {
+        assert_eq!(
+            crate::evaluate_under(policy, || square.signed_area()).certified(),
+            Some(Ok(Some(r!(4))))
+        );
+        crate::test_support::after_denial(|| {
+            crate::evaluate_under(policy, || {
+                for result in [
+                    square.signed_area(),
+                    empty.signed_area(),
+                    empty.filled_area(),
+                    square.filled_area(),
+                    boundary.signed_area(),
+                    boundary
+                        .area_moments()
+                        .map(|m| m.map(|triple| triple.signed_area().clone())),
+                ] {
+                    assert!(
+                        matches!(result, Err(crate::ExactCurveError::Blocked(blocker))
+                        if blocker.reason() == UncertaintyReason::BudgetExhausted),
+                        "{result:?}"
+                    );
+                }
+            })
+            .certified()
+            .unwrap();
+        });
+        crate::evaluate_under(policy, || {
+            assert_eq!(square.signed_area(), Ok(Some(r!(4))));
+            assert_eq!(square.filled_area(), Ok(Some(r!(4))));
+            assert_eq!(empty.signed_area(), Ok(Some(r!(0))));
+            assert_eq!(empty.filled_area(), Ok(Some(r!(0))));
+            assert_eq!(boundary.signed_area(), Ok(Some(r!(4))));
+            let moments = boundary.area_moments().unwrap().unwrap();
+            assert_eq!(moments.signed_area(), &r!(4));
+            assert_eq!(moments.x_moment(), &r!(4));
+            assert_eq!(moments.y_moment(), &r!(4));
+        })
+        .certified()
+        .unwrap();
+    }
+}

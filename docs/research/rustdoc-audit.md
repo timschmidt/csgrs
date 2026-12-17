@@ -51800,6 +51800,88 @@ Local evidence branch `rustdoc-test-helpers-20261217` at
 `58626d068d470152cb324cc13d84781bed99856e` retains `docs/evidence/2026-12-17-test-helpers`
 (37 files, 658,348 bytes, digest `2f706bbbffbdf76899b7e94bafcc0f8b3b3debe9174fc4f12475f44a51d54a28`).
 
+## Hypercurve area and first moments (17 December 2026)
+
+Reviewed all of `crates/hypercurve/src/bezier_moment.rs`, including
+the integral cache, scalar and triple prefix sums, oriented Green
+forms, rational reductions, factor and root selection, polynomial
+arithmetic and every embedded test. Checked the two measurement paths
+in `crates/hypercurve/benches/bezier_region.rs`. In `bezier_region.rs`
+followed materialized and retained loop integration, role and winding
+adjustments, the signed area cache, chord fallback and public error
+mapping. In `rational_bezier_general.rs` followed the denominator
+witness into the supporting-line and crossing predicates. The latter
+reviews cover those paths only.
+
+Eight new tests failed on the unmodified implementation at
+`af7ef5f0d4fee25b629d52bad2d2ce4e4d83c465`. The owner is Hypercurve.
+The affected contracts are finite rational images, oriented integrals,
+filled-set semantics, policy evidence and resource refusal (P14, P17,
+P19 and P20). The tests in `bezier_moment.rs` and
+`bezier_region/tests.rs` now check the following outcomes.
+
+- A common weight equal to zero by angle addition escaped the constructor's
+  immediate zero test. Cancelling it yielded a conic area of `−5/6` in the
+  moment triple. Require nonzero evidence before polynomial reduction.
+  Both families now return unavailable measurements under both policies.
+- A collinear rational net with weights `[1,−1,1]` has
+  `x = 2t/(2t−1)` and `y = 1`. The old chart shortcut certified area `−1`.
+  The pole now blocks the whole-span relation and both integrations.
+  The finite control case with middle weight `−1/2` retains all three
+  chord integrals.
+- Check work before publishing full or prefix integrals, line classifications,
+  cached region area, empty-region results and boundary measurements.
+  Require the original values on retry. Keep an explicit resource failure
+  separate from a missing segment or declined specialization.
+- For `(t,tⁿ)` at degrees 23 and 72, check the exact triple
+  `((n−1)/(2(n+1)), n/(2(n+2)), −1/(2(2n+1)))`.
+  The largest trinomial multiplier first exceeds signed 32 bits at 23.
+  Retain the established evaluation order through 22 and use the shared
+  forward-difference conversion above it. Use exact binomials in the
+  shift and factor formulas. Two degree-14 horizontal spans with weights
+  proportional to `1+t` and `(1+t)²` recover `(−1/2,0,−1/2)`.
+
+For geometric control weights `2ⁱ`, substitution `u = 2t/(1+t)` gives
+an ordinary polynomial Bézier with the same controls. Independently
+integrated products of Bernstein polynomials with rational arithmetic.
+The degree 3, 4 and 9 cases require the resulting exact triples both
+whole and split. Renamed comparisons that allow an approximate terminal.
+A ninth new test exercises the two cubic discriminant signs with
+irreducible weights `1+t+t³` and `1+3t−t³`. The integral of `W′/W`
+is `ln(3)` for both. The comparison permits the approximate terminal.
+Earlier factorizable cubics alone could not establish branch coverage.
+
+The private inventories under default and all features dropped 95
+declaration gaps and 20 existing test gaps with no new ones. All 29
+moment tests are documented in each expansion. The moment file still has
+11 derived members without attached prose. Hypercurve has 922 nonpublic
+declaration gaps, 33 handwritten trait members, 1,636/1,673 derived
+members and 244/293 named re-exports without attached prose. Test builds
+add 43/48 derived members. Registered tests with descriptions reached
+1,906/2,731 and 1,971/2,796.
+
+The final selections covered 188 distinct test names. Default passed
+130 unit tests and the prefix-sum integration case. Optimized all-feature
+runs passed 107 unit tests, all 53 fitting and offset cases, three
+region-promotion cases and two exact-closure cases. The optimized unit
+build preceded five Rustdoc line edits. Verified identical executable
+source and unchanged regression bodies. Earlier selections also passed
+34 unit and 53 integration tests per configuration. Formatting,
+all-feature Hypercurve library and test Clippy, 25 Python tests, private
+HTML and JSON, policy links, both test expansions and the matching
+inventory checks passed. Full CI was waived for this session.
+
+The [measurement tradeoff](feature-tradeoffs.md#hypercurve-area-and-first-moments-17-december-2026)
+records higher warm medians on the three completed benchmarks.
+The first short series also showed higher medians with variable timings.
+These measurements cover neither the large-degree resource envelope
+nor total memory. The work guards check refusal at operation boundaries.
+They do not impose a total cost limit on dense symbolic integration.
+
+Local evidence branch `rustdoc-curve-moments-20261217` at
+`adb1819a940efe3d10d058a5ee1ad4b69a3df0b2` retains `docs/evidence/2026-12-17-curve-moments`
+(74 files, 874,134 bytes, digest `a4ed1479e81eb2d5d66c33de0a29adcc32e8947ee204e339a019bcd271a5a5b4`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52037,9 +52119,11 @@ reflection or reversal of a chart.
 Keep comparing private test and library inventories with matching features.
 The separate libtest inventory still needs 123 region and 400 conversion
 test descriptions in `crates/hypercurve/src/bezier_region/tests.rs` and
-`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Check the
-remaining rational moment comparisons for approximate decisions and
-review the corresponding test names and exact expectations.
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Trace
+late work refusal through the retained-circle line solver, including
+parameter recovery, the crossing derivative and contact ordering.
+Check growth in the rational factor search and the dense moment
+system, including exhaustion during construction of the coefficient rows.
 Trace allocation of the inputs to Bernstein conversion, its per-row
 rational product lists, the subdivision stack and other users of the
 optional `retained_coordinate_polynomials` view. Check the remaining
