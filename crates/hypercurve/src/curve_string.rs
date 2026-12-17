@@ -1898,6 +1898,8 @@ fn sampled_exact_rational_x_overlap_is_dense(first: &[&Aabb2], second: &[&Aabb2]
     overlap_count * 2 > sampled_pair_count
 }
 
+/// Verify that native line trims preserve the source support, signed offset and traversal
+/// through subsequent operations.
 #[cfg(test)]
 mod line_trim_provenance_tests {
     use super::*;

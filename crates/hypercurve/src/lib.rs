@@ -348,29 +348,17 @@ pub use hyperreal::ZeroKnowledge;
 /// Use the operation receipt to determine which decisions consumed approximation.
 pub use hyperlimit::PredicatePolicy;
 
+/// Check primitive construction, intersection and topology through the crate’s exported
+/// curve types.
 #[cfg(test)]
 mod tests {
-    pub(crate) fn decided<T>(value: crate::Classification<T>) -> T {
-        match value {
-            crate::Classification::Decided(value) => value,
-            crate::Classification::Uncertain(reason) => panic!("expected exact value: {reason:?}"),
-        }
-    }
-
     use super::*;
 
-    fn s(value: i32) -> Real {
-        value.into()
-    }
+    /// Extract decided values for sibling test modules using the crate fixture namespace.
+    pub(crate) use crate::test_support::decided;
+    use crate::test_support::{point as p, ratio as q, scalar as s};
 
-    fn q(numerator: i32, denominator: i32) -> Real {
-        (Real::from(numerator) / Real::from(denominator)).unwrap()
-    }
-
-    fn p(x: i32, y: i32) -> Point2 {
-        Point2::new(s(x), s(y))
-    }
-
+    /// Require strict topology decisions for the primitive fixtures.
     fn topology_policy() -> CurveContext {
         CurveContext::STRICT
     }

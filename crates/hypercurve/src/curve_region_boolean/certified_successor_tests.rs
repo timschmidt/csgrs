@@ -615,6 +615,8 @@ fn selected_general_overlap_clips_through_exact_projection() {
     }
 }
 
+/// Select `1/√3` on `[1/2,1]` under the caller’s predicates for an independent algebraic
+/// endpoint.
 fn sqrt_third_parameter(policy: &CurveContext) -> BezierAlgebraicParameter2 {
     let polynomial = decided(
         crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -637,6 +639,7 @@ fn sqrt_third_parameter(policy: &CurveContext) -> BezierAlgebraicParameter2 {
     )
 }
 
+/// Require `[1/4,1/2]` to isolate `1/√d` for the supplied quadratic coefficient `d`.
 fn sqrt_reciprocal_parameter(denominator: i8, policy: &CurveContext) -> BezierAlgebraicParameter2 {
     let polynomial = decided(
         crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -770,6 +773,8 @@ fn boundary_probe_reuses_endpoint_incidence_and_keeps_residual_contacts() {
     }
 }
 
+/// Use the chord’s own endpoint parameters for a forward line carrier with material on
+/// the left and empty proof caches.
 fn algebraic_chord_carrier(
     operand: CurveRegionBooleanOperand2,
     chord: crate::BezierAlgebraicChord2,
@@ -791,6 +796,8 @@ fn algebraic_chord_carrier(
     }
 }
 
+/// Link four selected images into a rectangle with vertical sides at `±1/√2` and heights
+/// 0 and 1. All corners use the same root.
 fn selected_field_algebraic_chord_rectangle(policy: &CurveContext) -> CurveRegion2 {
     let parameter = sqrt_half_parameter(policy);
     let point = |positive: bool, height: i32| {
@@ -1709,6 +1716,8 @@ fn exact_subfragment_of_algebraic_chord_retains_selected_field_witness() {
     }
 }
 
+/// Require strict identity with each expected endpoint both on the trim and after
+/// certified source evaluation at its retained parameter.
 fn assert_trim_endpoint_replay(
     source: &Curve2,
     trimmed: &crate::CurveRegionTrimFragment2,
@@ -5775,6 +5784,7 @@ fn adjacent_general_chord_fallback_excludes_the_authored_endpoint() {
     }
 }
 
+/// Select `shift + 1/√2` for shifts that keep this root alone in `[1/2,1]`.
 fn shifted_sqrt_half_parameter(shift: Real, policy: &CurveContext) -> BezierParameter2 {
     let half = (Real::one() / Real::from(2_i8)).expect("nonzero denominator");
     let polynomial = decided(
@@ -5802,6 +5812,8 @@ fn shifted_sqrt_half_parameter(shift: Real, policy: &CurveContext) -> BezierPara
     ))
 }
 
+/// Isolate the unit root of `z² + z = 1/√2` with `z = t − shift`. The translation must
+/// leave exactly one admissible `t`.
 fn shifted_nested_radical_parameter(shift: Real, policy: &CurveContext) -> BezierParameter2 {
     let half = (Real::one() / Real::from(2_i8)).expect("nonzero denominator");
     let alpha = half.sqrt().expect("positive square root");
@@ -5826,6 +5838,8 @@ fn shifted_nested_radical_parameter(shift: Real, policy: &CurveContext) -> Bezie
     ))
 }
 
+/// Form the exact separation `2^(-exponent)` with a positive arbitrary-precision
+/// denominator.
 fn dyadic_epsilon(exponent: usize) -> Real {
     Real::new(
         crate::Rational::from_bigint_fraction(BigInt::from(1_u8), BigUint::from(1_u8) << exponent)
@@ -6006,6 +6020,8 @@ fn surviving_polynomial_bezier_pair_prepares_both_operands() {
     }
 }
 
+/// Trace `x = 2t(1−t)` on the unit interval so two parameter halves traverse the same
+/// segment in opposite directions.
 fn noninjective_test_carrier() -> RegionCarrier {
     RegionCarrier {
         operand: CurveRegionBooleanOperand2::First,
@@ -6028,6 +6044,8 @@ fn noninjective_test_carrier() -> RegionCarrier {
     }
 }
 
+/// Select the first algebraic cusp of the cubic’s left half-unit offset and construct a
+/// counterclockwise semicircle of radius `1/2` there.
 fn cusp_test_semicircle(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2 {
     let half = (Real::one() / Real::from(2_i8)).expect("nonzero denominator");
     let parallel = CubicBezier2::new(pt!(0, 0), pt!(0, 4), pt!(4, -4), pt!(4, 0))
@@ -6049,6 +6067,8 @@ fn cusp_test_semicircle(policy: &CurveContext) -> BezierAlgebraicCuspSemicircle2
     .expect("the nonzero cusp radius must produce a semicircle")
 }
 
+/// Restrict the cusp semicircle to exact bounds for the chosen operand, starting with
+/// fresh bounds and injectivity caches.
 fn cusp_test_carrier(
     semicircle: BezierAlgebraicCuspSemicircle2,
     start: Real,
@@ -6772,6 +6792,9 @@ fn transitive_topology_merge_canonicalizes_deferred_injective_aliases() {
     assert!(contacts.iter().all(|contact| contact.topology_vertex == 1));
 }
 
+/// Check the loop’s material side and replay six omitted pairs with the complete solver
+/// under both policies. Disjoint ranges must have no retained contact and adjacent ranges
+/// may share only their junction.
 fn assert_monotone_parallel_pair_proofs_match_complete_solver(
     context: &CurveRegionBooleanContext,
     filled_side_is_left: bool,

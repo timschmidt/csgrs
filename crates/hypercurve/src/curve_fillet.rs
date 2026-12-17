@@ -2860,17 +2860,17 @@ fn fillet_corner_from_cuts(
     }
 }
 
+/// Check fixed-radius fillet selection, isolated and continuous solutions, and reuse of
+/// generated paths and regions.
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{assert_same_point as same, ratio as q};
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
-
+    /// Reverse the left parallels at distances `41/64` and `5/8` from `(3t/8,9t²/64)`.
+    /// They join at `(0,41/64)` and admit a continuous family at radius `1/128`. With
+    /// regular ends, trim the outer bounds close to `t = 5/9`.
     fn joined_parallel_path(policy: &CurveContext, regular_ends: bool) -> CurvePath2 {
-        // P(t)=(3t/8,9t²/64). These reversed offsets join exactly at
-        // (0,41/64), while radius 1/128 gives a continuous center family.
         let source = QuadraticBezier2::new(
             Point2::from_values(0, 0),
             Point2::new(q(3, 16), Real::zero()),
@@ -2916,17 +2916,13 @@ mod tests {
             .reversed()
             .into()
         });
-        CurvePath2::try_new_with_policy(curves.into(), policy)
-            .unwrap()
-            .value
+        crate::test_support::certified(
+            CurvePath2::try_new_with_policy(curves.into(), policy).unwrap(),
+        )
     }
 
-    fn same(actual: &CurvePoint2, expected: &CurvePoint2, policy: &CurveContext) {
-        let result = actual.coincides_with_with_policy(expected, policy);
-        assert_eq!(result.certainty, crate::CurveCertainty::Certified);
-        assert_eq!(result.value, Classification::Decided(true));
-    }
-
+    /// Close the joined path with a retained algebraic chord from end to start and
+    /// require certified even-odd region admission.
     fn closed_region(path: &CurvePath2, policy: &CurveContext) -> crate::CurveRegion2 {
         let mut curves = path.curves().to_vec();
         let Classification::Decided(closing) =
@@ -2937,13 +2933,14 @@ mod tests {
         curves.push(Curve2::from_retained_fragment(
             crate::BezierSplitFragment2::AlgebraicChord(closing),
         ));
-        crate::CurveRegion2::try_from_boundary_paths_with_policy(
-            &[CurvePath2::try_new(curves).unwrap()],
-            crate::FillRule::EvenOdd,
-            policy,
+        crate::test_support::certified(
+            crate::CurveRegion2::try_from_boundary_paths_with_policy(
+                &[CurvePath2::try_new(curves).unwrap()],
+                crate::FillRule::EvenOdd,
+                policy,
+            )
+            .unwrap(),
         )
-        .unwrap()
-        .value
     }
 
     #[test]
@@ -4242,6 +4239,8 @@ mod tests {
         }
     }
 
+    /// Extract the retained circle from the unique certified unit-radius trim between a
+    /// line and a quadratic. A materialized arc would miss the selected-support case.
     fn generated_selected_fillet_circle(policy: &CurveContext) -> Curve2 {
         let p = Point2::from_values;
         let source = CurvePath2::try_new(vec![
@@ -5557,14 +5556,15 @@ mod tests {
     }
 }
 
+/// Exercise continuous solutions when squaring the source parameter introduces a
+/// stationary endpoint.
 #[cfg(test)]
 mod stationary_continuous_family_regression {
     use super::*;
+    use crate::test_support::ratio as q;
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
-
+    /// Check that the stationary endpoint still admits constrained contacts on both
+    /// traversals under both policies.
     #[test]
     fn continuous_fillets_preserve_stationary_reparameterization() {
         // P(u)=(3u²/8,9u⁴/64) is the same parabola as the rational
@@ -5730,15 +5730,17 @@ mod stationary_continuous_family_regression {
     }
 }
 
+/// Check ownership of the interval between an algebraic endpoint and the regular
+/// continuation chart.
 #[cfg(test)]
 mod algebraic_bridge_fillet_regression {
     use super::*;
     use crate::bezier_split::{BezierSelectedFiberFragment2, BezierSelectedFiberSource2};
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
+    use crate::test_support::ratio as q;
 
+    /// Extend the parabola past `1/√2` to a contact at `23/32` before the incident chart
+    /// anchor. Verify the joins in both traversals.
     #[test]
     fn fillet_extension_owns_the_algebraic_endpoint_bridge() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5868,15 +5870,15 @@ mod algebraic_bridge_fillet_regression {
     }
 }
 
+/// Exercise a stationary family through region normalization and subsequent editing.
 #[cfg(test)]
 mod stationary_family_composition_regression {
     use super::*;
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
+    use crate::test_support::ratio as q;
+
+    /// Use the quartic `(3u²/8,9u⁴/64)` to reparameterize the joined offsets. Supply the
+    /// one-sided image at zero explicitly and trim the outer ends at `√(5/9 ± 1/10000)`.
     fn joined_parallel_path(policy: &CurveContext) -> CurvePath2 {
-        // P(u)=(3u²/8,9u⁴/64). These reversed offsets join exactly at
-        // (0,41/64), while radius 1/128 gives a continuous center family.
         let source = RationalBezier2::try_new(
             vec![
                 Point2::from_values(0, 0),
@@ -5927,11 +5929,13 @@ mod stationary_family_composition_regression {
             .reversed()
             .into()
         });
-        CurvePath2::try_new_with_policy(curves.into(), policy)
-            .unwrap()
-            .value
+        crate::test_support::certified(
+            CurvePath2::try_new_with_policy(curves.into(), policy).unwrap(),
+        )
     }
 
+    /// Require the normalized loop to retain the chosen fillet and its contacts across
+    /// reconstruction and reuse.
     #[test]
     fn normalized_region_selects_and_reuses_a_stationary_fillet_family() {
         let parameter = CurveParameter2::from(q(5, 9).sqrt().unwrap());
@@ -6102,16 +6106,14 @@ mod stationary_family_composition_regression {
     }
 }
 
+/// Constrain a stationary family with images from an independently selected quadratic.
 #[cfg(test)]
 mod stationary_retained_point_constraint_regression {
     use super::*;
+    use crate::test_support::{decided, ratio as q};
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
-
-    use crate::test_support::decided;
-
+    /// Evaluate `point + (2s² − 1)(1,2)` at `1/√2`. Require a retained image without
+    /// explicit coordinates and certified agreement with the target.
     fn retained_point(point: &Point2, policy: &CurveContext) -> CurvePoint2 {
         // Q(s) = point + (2s² - 1) * (1, 2), selected at 2s² - 1 = 0.
         // This independent curve retains the same exact point without storing
@@ -6145,6 +6147,8 @@ mod stationary_retained_point_constraint_regression {
         result.value
     }
 
+    /// Exercise selection in both traversal directions when the point constraint shares
+    /// no source identity with the offset.
     #[test]
     fn stationary_fillet_family_accepts_independent_retained_point_constraints() {
         let base = RationalBezier2::try_new(
@@ -6254,33 +6258,18 @@ mod stationary_retained_point_constraint_regression {
         );
     }
 }
+
+/// Exercise stationary fillet selection with a constraint defined by a displaced chord
+/// endpoint.
 #[cfg(test)]
 mod stationary_recursive_point_constraint_regression {
     use super::*;
+    use crate::test_support::ratio as q;
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
-
-    use crate::test_support::decided;
-
+    /// Require an independent normal displacement to represent the target without
+    /// coordinates and certify coincidence before selection.
     fn retained_point(point: &Point2, policy: &CurveContext) -> CurvePoint2 {
-        // A chord with direction (3,4) has left unit normal (-4/5,3/5).
-        // Its independently authored first endpoint plus that normal is
-        // exactly the requested point, retained as a procedural displacement.
-        let origin = Point2::new(point.x() + q(4, 5), point.y() - q(3, 5));
-        let end = Point2::new(origin.x() + Real::from(3), origin.y() + Real::from(4));
-        let source = decided(
-            crate::BezierAlgebraicChord2::try_new(origin.into(), end.into(), policy).unwrap(),
-        );
-        let (point_image, _) = crate::BezierAlgebraicChordParallelPoint2::new_pair(
-            source,
-            Real::one(),
-            Real::zero(),
-            Real::zero(),
-            policy,
-        );
-        let result = CurvePoint2::from(point_image);
+        let result = crate::test_support::displaced_point(point, policy);
         assert!(result.coordinates().is_none());
         let same = result.coincides_with_with_policy(&CurvePoint2::from(point.clone()), policy);
         assert_eq!(same.certainty, crate::CurveCertainty::Certified);
@@ -6288,6 +6277,8 @@ mod stationary_recursive_point_constraint_regression {
         result
     }
 
+    /// Check that a procedural point can constrain the continuous family in both
+    /// traversal directions.
     #[test]
     fn stationary_fillet_family_accepts_independent_recursive_point_constraints() {
         let base = RationalBezier2::try_new(
@@ -6398,21 +6389,18 @@ mod stationary_recursive_point_constraint_regression {
     }
 }
 
+/// Test a cusp reached only by extending an offset beyond its authored endpoint, with two
+/// representations of the incident line.
 #[cfg(test)]
 mod incident_parallel_cusp_fillet_regression {
     use super::*;
     use crate::bezier_split::{BezierSelectedFiberFragment2, BezierSelectedFiberSource2};
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
+    use crate::test_support::{assert_same_point as same, certified, ratio as q};
 
-    fn same(actual: &CurvePoint2, expected: &CurvePoint2, policy: &CurveContext) {
-        let result = actual.coincides_with_with_policy(expected, policy);
-        assert_eq!(result.certainty, crate::CurveCertainty::Certified);
-        assert_eq!(result.value, Classification::Decided(true));
-    }
-
+    /// Select the radius `49/400` solution by center, parameter or point. Check both
+    /// junctions in each traversal with the line represented natively or as an affine
+    /// quadratic.
     fn incident_cusp_case(polynomial_line: bool) {
         // P(t)=(t-t^3/3,t^2) has positive speed 1+t^2 on the entire real axis.
         // Its distance-2 left parallel has derivative
@@ -6485,12 +6473,11 @@ mod incident_parallel_cusp_fillet_regression {
                     .unwrap()
                     .into()
             };
-            let path = CurvePath2::try_new_with_policy(vec![previous, next], &policy)
-                .unwrap()
-                .value;
+            let path =
+                certified(CurvePath2::try_new_with_policy(vec![previous, next], &policy).unwrap());
             for reversed in [false, true] {
                 let path = if reversed {
-                    path.reversed_with_policy(&policy).unwrap().value
+                    certified(path.reversed_with_policy(&policy).unwrap())
                 } else {
                     path.clone()
                 };
@@ -6537,16 +6524,14 @@ mod incident_parallel_cusp_fillet_regression {
                         let expected = CurvePoint2::from(expected);
                         assert!(
                             solution.curves().windows(2).any(|pair| {
-                                pair[0]
-                                    .end()
-                                    .coincides_with_with_policy(&expected, &policy)
-                                    .value
-                                    == Classification::Decided(true)
-                                    && pair[1]
-                                        .start()
-                                        .coincides_with_with_policy(&expected, &policy)
-                                        .value
-                                        == Classification::Decided(true)
+                                certified(
+                                    pair[0].end().coincides_with_with_policy(&expected, &policy),
+                                ) == Classification::Decided(true)
+                                    && certified(
+                                        pair[1]
+                                            .start()
+                                            .coincides_with_with_policy(&expected, &policy),
+                                    ) == Classification::Decided(true)
                             }),
                             "the independently known contact must remain a path junction"
                         );
@@ -6556,32 +6541,32 @@ mod incident_parallel_cusp_fillet_regression {
         }
     }
 
+    /// Require the extended cusp and the native segment tangency to survive as separate
+    /// path junctions.
     #[test]
     fn incident_parallel_cusp_fillet_retains_native_line_contact() {
         incident_cusp_case(false);
     }
 
+    /// Use the same tangency oracle with a degree-two representation of the straight
+    /// segment.
     #[test]
     fn incident_parallel_cusp_fillet_retains_polynomial_line_contact() {
         incident_cusp_case(true);
     }
 }
 
+/// Exercise the extended offset cusp against a curved partner with a unique prescribed
+/// tangency.
 #[cfg(test)]
 mod incident_parallel_cusp_nonlinear_regression {
     use super::*;
     use crate::bezier_split::{BezierSelectedFiberFragment2, BezierSelectedFiberSource2};
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
+    use crate::test_support::{assert_same_point as same, certified, ratio as q};
 
-    fn same(actual: &CurvePoint2, expected: &CurvePoint2, policy: &CurveContext) {
-        let result = actual.coincides_with_with_policy(expected, policy);
-        assert_eq!(result.certainty, crate::CurveCertainty::Certified);
-        assert_eq!(result.value, Classification::Decided(true));
-    }
-
+    /// Meet the offset cusp at `t = 1` and the nonlinear cubic at `u = 1/2`. Require a
+    /// unique certified solution and both junctions under each constraint and traversal.
     fn incident_cusp_case() {
         // P(t)=(t-t^3/3,t^2) has positive speed 1+t^2 on the entire real axis.
         // Its distance-2 left parallel has derivative
@@ -6674,12 +6659,11 @@ mod incident_parallel_cusp_nonlinear_regression {
                 ),
             )
             .into();
-            let path = CurvePath2::try_new_with_policy(vec![previous, next], &policy)
-                .unwrap()
-                .value;
+            let path =
+                certified(CurvePath2::try_new_with_policy(vec![previous, next], &policy).unwrap());
             for reversed in [false, true] {
                 let path = if reversed {
-                    path.reversed_with_policy(&policy).unwrap().value
+                    certified(path.reversed_with_policy(&policy).unwrap())
                 } else {
                     path.clone()
                 };
@@ -6729,16 +6713,14 @@ mod incident_parallel_cusp_nonlinear_regression {
                         let expected = CurvePoint2::from(expected);
                         assert!(
                             solution.curves().windows(2).any(|pair| {
-                                pair[0]
-                                    .end()
-                                    .coincides_with_with_policy(&expected, &policy)
-                                    .value
-                                    == Classification::Decided(true)
-                                    && pair[1]
-                                        .start()
-                                        .coincides_with_with_policy(&expected, &policy)
-                                        .value
-                                        == Classification::Decided(true)
+                                certified(
+                                    pair[0].end().coincides_with_with_policy(&expected, &policy),
+                                ) == Classification::Decided(true)
+                                    && certified(
+                                        pair[1]
+                                            .start()
+                                            .coincides_with_with_policy(&expected, &policy),
+                                    ) == Classification::Decided(true)
                             }),
                             "the independently known contact must remain a path junction"
                         );
@@ -6748,20 +6730,23 @@ mod incident_parallel_cusp_nonlinear_regression {
         }
     }
 
+    /// Verify that the cubic’s normal perturbation preserves the prescribed contact on
+    /// the extended cusp fillet.
     #[test]
     fn incident_parallel_cusp_fillet_retains_nonlinear_partner_contact() {
         incident_cusp_case();
     }
 }
 
+/// Distinguish curve parameters that visit one regular crossing with different tangent
+/// directions.
 #[cfg(test)]
 mod constrained_regular_loop_fillet_regression {
     use super::*;
+    use crate::test_support::ratio as q;
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
-
+    /// Keep both contacts at `t = 1/4` and `3/4` when one center requires trimming and
+    /// the other requires extension.
     #[test]
     fn point_constraint_preserves_distinct_regular_loop_contacts() {
         // P(t)=(u^2-1/16,u^3-u/16), u=t-1/2. P(1/4)=P(3/4)=0,

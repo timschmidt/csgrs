@@ -1793,6 +1793,8 @@ fn insertion_index(
     Some(sorted.len())
 }
 
+/// Check connectivity and event certainty on replay and compare sweep candidates with
+/// exhaustive box filtering.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1849,6 +1851,8 @@ mod tests {
         );
     }
 
+    /// Use the given integer extrema directly. The caller must order both coordinate
+    /// ranges.
     fn bbox(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Aabb2 {
         Aabb2::new_unchecked(
             Point2::new(Real::from(min_x), Real::from(min_y)),
@@ -1856,6 +1860,8 @@ mod tests {
         )
     }
 
+    /// Connect the corners of a positive-width, positive-height box counterclockwise with
+    /// line segments.
     fn rectangle(min_x: i32, min_y: i32, max_x: i32, max_y: i32) -> Contour2 {
         let points = [
             Point2::new(min_x.into(), min_y.into()),
@@ -1878,6 +1884,8 @@ mod tests {
         .unwrap()
     }
 
+    /// Alternate radii at equally spaced angles. The contour uses exact conversions of
+    /// rounded floating-point vertices, so the analytic star is only a generator.
     fn star(vertex_count: usize, center: (f64, f64), radii: (f64, f64), rotation: f64) -> Contour2 {
         let points = (0..vertex_count)
             .map(|index| {
@@ -1971,6 +1979,8 @@ mod tests {
         assert_eq!(retained, unreserved);
     }
 
+    /// Enumerate pairs without an index, excluding only proved disjoint boxes. Missing
+    /// bounds or uncertain separation keep a candidate.
     fn flat_candidates(
         first: &[Option<Aabb2>],
         second: &[Option<Aabb2>],

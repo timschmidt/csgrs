@@ -4,6 +4,68 @@
 mod scalars;
 pub(crate) use scalars::terminally_unresolved_zero;
 
+/// Convert signed integer coordinates directly to an exact point.
+pub(crate) fn point(x: i32, y: i32) -> crate::Point2 {
+    crate::Point2::from_values(x, y)
+}
+
+/// Embed a signed integer exactly in scalar expressions.
+pub(crate) fn scalar(value: i32) -> crate::Real {
+    value.into()
+}
+
+/// Construct an exact signed ratio. A zero denominator fails the fixture.
+#[track_caller]
+pub(crate) fn ratio(numerator: i64, denominator: i64) -> crate::Real {
+    (crate::Real::from(numerator) / crate::Real::from(denominator)).unwrap()
+}
+
+/// Require certification before consuming the payload. The caller must still
+/// check any classification or optional value carried inside the outcome.
+#[track_caller]
+pub(crate) fn certified<T>(outcome: crate::CurveOutcome<T>) -> T {
+    assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
+    outcome.value
+}
+
+/// Require a certified positive coincidence decision, including for points
+/// defined by different constructions or without materialized coordinates.
+#[track_caller]
+pub(crate) fn assert_same_point(
+    first: &crate::CurvePoint2,
+    second: &crate::CurvePoint2,
+    policy: &crate::CurveContext,
+) {
+    assert_eq!(
+        certified(first.coincides_with_with_policy(second, policy)),
+        crate::Classification::Decided(true)
+    );
+}
+
+/// Shift the chord origin by (4/5, −3/5) so its unit left offset along
+/// direction (3,4) recovers the target as a procedural point.
+pub(crate) fn displaced_point(
+    point: &crate::Point2,
+    policy: &crate::CurveContext,
+) -> crate::CurvePoint2 {
+    use crate::{Point2, Real};
+    let start = Point2::new(point.x() + ratio(4, 5), point.y() - ratio(3, 5));
+    let end = Point2::new(start.x() + Real::from(3), start.y() + Real::from(4));
+    let chord = decided_ok(crate::BezierAlgebraicChord2::try_new(
+        start.into(),
+        end.into(),
+        policy,
+    ));
+    let (image, _) = crate::BezierAlgebraicChordParallelPoint2::new_pair(
+        chord,
+        Real::one(),
+        Real::zero(),
+        Real::zero(),
+        policy,
+    );
+    image.into()
+}
+
 /// The decided value of a test classification. Uncertainty fails the test at
 /// the caller, naming its reason.
 #[track_caller]

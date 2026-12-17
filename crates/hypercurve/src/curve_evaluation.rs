@@ -666,6 +666,8 @@ fn parallel_point(
     )
 }
 
+/// Exercise selected point and derivative evaluation across native charts, finite
+/// domains, singular endpoints and spline knots.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,6 +676,8 @@ mod tests {
         BezierParameterInterval, BezierParameterPolynomial, CurveCertainty,
     };
 
+    /// Select `1/√2` strictly on `[1/2,1]` and retain its polynomial chart for
+    /// evaluation.
     fn selected_half_root_two() -> CurveParameter2 {
         let policy = CurveContext::STRICT;
         let family = CurveFamily2::RationalBezier;
@@ -701,6 +705,8 @@ mod tests {
         ))
     }
 
+    /// Require certified coincidence with independently supplied coordinates even under
+    /// an approximate policy.
     fn assert_point(point: &CurvePoint2, expected: Point2, policy: &CurveContext) {
         let equality = point.coincides_with_with_policy(&CurvePoint2::from(expected), policy);
         assert_eq!(equality.certainty, CurveCertainty::Certified);

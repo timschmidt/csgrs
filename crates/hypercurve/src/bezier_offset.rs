@@ -2458,6 +2458,8 @@ impl PartialEq for BezierAlgebraicSelectedFiberParameter2 {
     }
 }
 
+/// Attach a known scalar to the selected fiber over the supplied algebraic root so replay
+/// exercises the retained dependency.
 #[cfg(test)]
 pub(crate) fn exact_selected_fiber_parameter_for_test(
     retained_parameter: BezierAlgebraicParameter2,
@@ -2467,6 +2469,9 @@ pub(crate) fn exact_selected_fiber_parameter_for_test(
     BezierAlgebraicSelectedFiberAuthority2::exact_parameter(retained_parameter, value, policy)
 }
 
+/// Isolate `α⁹ = retained_constant` on `[0,1]`, then require one strict unit root of
+/// `fiber_scale · u¹⁵ = α` with depth 512 and eight refinement steps. The global
+/// projection would have degree 135.
 #[cfg(test)]
 pub(crate) fn degree_nine_selected_fiber_parameter_for_test(
     retained_constant: Real,
@@ -2522,6 +2527,9 @@ pub(crate) fn degree_nine_selected_fiber_parameter_for_test(
     BezierAlgebraicSelectedFiberAuthority2::new(incidence, retained, policy).parameter(root.clone())
 }
 
+/// Select `α⁶⁵ = retained_constant` on `[0,1]` and retain `4u² = α`. The fixture supplies
+/// `[0,1/2]` as the isolator of the nonnegative fiber root without running a second
+/// isolation.
 #[cfg(test)]
 pub(crate) fn high_degree_quadratic_selected_fiber_parameter_for_test(
     retained_constant: Real,

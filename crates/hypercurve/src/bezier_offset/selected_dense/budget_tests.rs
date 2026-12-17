@@ -1,16 +1,15 @@
-use super::*;
-use crate::{WorkBudget, WorkKind, evaluate_with_budget};
+//! Check that selected-axis projection charges only required resultants, propagates work
+//! refusal through degree continuation and permits an exact retry.
 
-/// Construct an exact ratio for the nonzero denominators used by these fixtures.
-fn fraction(numerator: i32, denominator: i32) -> Real {
-    (Real::from(numerator) / Real::from(denominator)).unwrap()
-}
+use super::*;
+use crate::test_support::ratio as fraction;
+use crate::{WorkBudget, WorkKind, evaluate_with_budget};
 
 /// Select the root of x² = 1/d in the supplied positive rational bracket.
 fn source(square_denominator: i32, lower: Real, upper: Real) -> AlgebraicRootRepresentation {
     let parameter = BezierAlgebraicParameter2::try_isolate(
         BezierParameterPolynomial::try_new_power_basis(vec![
-            -fraction(1, square_denominator),
+            -fraction(1, i64::from(square_denominator)),
             Real::zero(),
             Real::one(),
         ])

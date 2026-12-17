@@ -2600,6 +2600,8 @@ fn line_point_at_for_policy(
     Ok(line.point_at(parameter))
 }
 
+/// Exercise segment intersection, domain rejection and certified endpoint reuse alongside
+/// exact reference kernels.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2779,6 +2781,8 @@ mod tests {
         }
     }
 
+    /// Hide the positive residual `2^(-3000)` behind two equal expressions involving `√2`
+    /// and `π` to exercise cancellation during sign decisions.
     fn exact_normal_positive() -> Real {
         let root_two = Real::from(2).sqrt().unwrap();
         let root_two_over_pi = (root_two.clone() / Real::pi()).unwrap();

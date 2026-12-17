@@ -16073,6 +16073,8 @@ fn native_query_bounds_use_exact_conservative_control_hulls() {
     }
 }
 
+/// Require left-side material for two independently constructed squares with
+/// rational quadratic edges and one shared integral after both strict decisions.
 #[test]
 fn independent_region_orientations_share_equal_conic_area_kernels() {
     let policy = CurveContext::STRICT;

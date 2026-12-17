@@ -7555,6 +7555,8 @@ fn algebraic_endpoint_tangent_at_vertex(
     crate::policy::decided_after_work(None)
 }
 
+/// Insert a noncontact event for topology tests. Propagate insertion errors and discard
+/// the deferred flag and canonical index.
 #[cfg(test)]
 fn push_carrier_event(
     events: &mut Vec<CarrierEvent>,

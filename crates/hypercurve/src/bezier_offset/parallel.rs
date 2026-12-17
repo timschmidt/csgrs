@@ -6000,6 +6000,10 @@ impl BezierParallel2 {
         })
     }
 
+    /// Build rational point and normal data at a selected offset cusp. Require positive
+    /// squared speed, negative signed curvature polynomial and zero squared residual.
+    /// Stationarity, the wrong sign or a nonroot gives `None`. Negative squared speed is
+    /// a topology error and unresolved signs propagate.
     #[cfg(test)]
     pub(super) fn algebraic_parallel_cusp_frame(
         &self,
@@ -6112,6 +6116,9 @@ impl BezierParallel2 {
         )
     }
 
+    /// Place an oriented semicircle on the certified cusp frame with the given signed
+    /// radial distance. Zero distance or an absent frame gives `None`. An undecided
+    /// distance sign reports `RealSign`.
     #[cfg(test)]
     pub(crate) fn algebraic_cusp_semicircle(
         &self,

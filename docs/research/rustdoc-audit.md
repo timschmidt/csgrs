@@ -51725,6 +51725,81 @@ Local evidence branch `rustdoc-curve-fixtures-20261217` at
 `d97a55d5e008f00f1008eba08b69f7be2e79051a` retains `docs/evidence/2026-12-17-curve-fixtures`
 (33 files, 715,871 bytes, digest `1b4b96e8a5dddcb062cc039727c221b46f316217fd553b9d7a26f0f9db8a47e0`).
 
+## Hypercurve test-only declarations and integral reuse (17 December 2026)
+
+Rebuilt private library and test Rustdoc on `9052256939c168a48d37b687e40ef54c9e00a4e6`.
+The default test build added 103 undocumented functions and 24 undocumented
+modules across 18 files. The two-file fixture checker passed on that build.
+The owning layers are Hypercurve’s unit-test support and the documentation
+inventory under P12–P20 and P35–P37. No production algorithm or public
+signature changed.
+
+Reviewed the 127 declarations and their uses, with these limits on scope
+under `crates/hypercurve/src/`.
+
+- In `curve_fillet.rs`, `curve_support_intersection.rs`, `curve.rs`
+  and `curve_evaluation.rs`, checked stationary reparameterization, cusp
+  extension, independent point constraints, chart selection, incident
+  and finite domains, spline replay and pair orientation. The circle
+  fixture's scale is a quadratic coefficient. Require certified path
+  admission for both joined parallel fixtures and for the incident cusp
+  cases. Also check the closing region, incident reversal and junction
+  receipts, and both shifted-knot spline constructors.
+- In `bezier_region.rs`, `native_region_tests.rs` and `lib.rs`, checked
+  measurement routing, winding and retained point oracles, strict native
+  query and arrangement helpers, and primitive setup. Require certification
+  before reading native region, location, area and arrangement successes.
+  Preserve explicit construction errors. Shared helpers in `test_support.rs`
+  cover exact integer points and scalars, ratios, certification, coincidence
+  and the displaced endpoint of a chord with direction (3,4). The independent
+  quadratic image and the stationary limit remain distinct constructions.
+- In `bezier_offset.rs`, `bezier_offset/parallel.rs` and
+  `bezier_offset/selected_dense/budget_tests.rs`, checked local fiber
+  degree and isolation assumptions, signed cusp frame admission and
+  projection refusal. In `curve_region_boolean.rs` and
+  `curve_region_boolean/certified_successor_tests.rs`, checked event insertion,
+  selected chord carriers, root shifts, cusp ranges and complete pair replay.
+- In `curve_string.rs`, `polynomial_curve.rs`, `events.rs`, `intersect.rs`
+  and `rational_bezier_general.rs`, checked the test modules and helpers for
+  source chart transport, offset provenance, candidate filtering, cancellation
+  and finite mixed-weight denominators.
+- In `bezier_moment.rs`, the split helper checks signed area strictly
+  and permits the approximate terminal in the aggregate comparison.
+  Renamed it to describe agreement. Reviewed the reciprocal quadratic
+  cache, both storage fields and both integration methods, including
+  the consumer in `bezier_region/tests.rs`. A new test checks the exact
+  integrals of `1/(t+1)²` and `1/(t+2)²` over the unit interval and
+  requires the stored count to progress through 0, 1, 1, 2 and 2.
+
+Reviewed `scripts/test-hypercurve-rustdoc.py` in full. Run
+`python3 -B scripts/test-hypercurve-rustdoc.py --test-helpers --library LIB.json TEST.json`
+with private inventories from the same revision and features. Match compiler
+locations, names, roles, kinds and visibility with multiplicity. The checker
+reported all 127 original gaps individually and rejected the test artifact
+as its own baseline. Both final configurations passed. Removing a helper or
+module description, duplicating a missing library function in the test
+inventory or changing the format version failed the corresponding check.
+
+Both test builds now add zero undocumented authored declarations to the
+library inventory. They add 43/48 derived members. The library still has
+1,017 nonpublic declaration gaps, 33 handwritten trait member gaps,
+1,636/1,673 derived members and 244/293 named re-exports without attached
+prose. The expanded test inventory gained descriptions for 13 existing
+tests and one new test, reaching 1,877/2,722 and 1,942/2,787. These are
+item counts. The source reviews above are partial.
+
+The same 248 release tests passed in each configuration, plus 31 more
+with all features. Those builds preceded the cache descriptions and new
+regression. All three cache tests passed on the final patch under both
+configurations. The combined runs covered 280 distinct names. Final
+formatting, all-feature Hypercurve library and test Clippy, 25 Python
+tests, both private HTML and JSON builds, both test expansions and
+inventory comparisons passed. The owner waived full CI for this session.
+
+Local evidence branch `rustdoc-test-helpers-20261217` at
+`58626d068d470152cb324cc13d84781bed99856e` retains `docs/evidence/2026-12-17-test-helpers`
+(37 files, 658,348 bytes, digest `2f706bbbffbdf76899b7e94bafcc0f8b3b3debe9174fc4f12475f44a51d54a28`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51959,13 +52034,12 @@ Check the same dependency when sharing an axis and when a retained
 point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
-Reconcile the additional declarations in the fixture audit's
-`harness-gaps.tsv` with the library and expanded tests on each revision.
-Start with the 29 in `crates/hypercurve/src/curve_fillet.rs` and the 22
-in `crates/hypercurve/src/curve_support_intersection.rs`. The two fixture
-files checked by `scripts/test-hypercurve-rustdoc.py --test-helpers`
-still need review of 124 region and 400 conversion test descriptions
-in the separate libtest inventory.
+Keep comparing private test and library inventories with matching features.
+The separate libtest inventory still needs 123 region and 400 conversion
+test descriptions in `crates/hypercurve/src/bezier_region/tests.rs` and
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Check the
+remaining rational moment comparisons for approximate decisions and
+review the corresponding test names and exact expectations.
 Trace allocation of the inputs to Bernstein conversion, its per-row
 rational product lists, the subdivision stack and other users of the
 optional `retained_coordinate_polynomials` view. Check the remaining

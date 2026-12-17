@@ -2,6 +2,7 @@
 """Check Hypercurve notation and documentation on private test fixtures."""
 
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -62,14 +63,53 @@ def check_fixture_docs(report):
         raise SystemExit("\n".join(failures))
 
 
+def check_test_only_docs(report, library):
+    """Compare private builds of the same revision and features, differing only by cfg(test).
+
+    A module can mix library and test helpers. Match by compiler location and
+    item identity, preserving multiplicity when a macro shares a source span.
+    Registered tests and derived members have separate inventories.
+    """
+    def gaps(artifact):
+        coverage = item_coverage(artifact, set())
+        if coverage["crate"] != "hypercurve":
+            raise SystemExit("expected private Hypercurve JSON")
+        return [row for row in coverage["missing"] if row["role"] != "derived trait member"]
+
+    def identity(row):
+        return tuple(row[key] for key in ("source", "line", "role", "visibility", "kind", "name"))
+
+    if report["format_version"] != library["format_version"]:
+        raise SystemExit("Rustdoc formats differ between test and library builds")
+    if any(item["crate_id"] == 0 and item["name"] == "test_support" and "module" in item["inner"]
+           for item in library["index"].values()):
+        raise SystemExit("build the library baseline without cfg(test)")
+    baseline = Counter(map(identity, gaps(library)))
+    missing = []
+    for row in gaps(report):
+        key = identity(row)
+        if baseline[key]:
+            baseline[key] -= 1
+        else:
+            missing.append(row)
+    if missing:
+        raise SystemExit("\n".join(diagnostics({"missing": missing, "absent_sources": []})))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifact", type=Path, help="Hypercurve HTML directory or private test JSON")
     parser.add_argument("--test-helpers", action="store_true", help="check JSON built with --cfg test")
+    parser.add_argument("--library", type=Path,
+                        help="also check all test-only helpers against matching private library JSON")
     args = parser.parse_args()
+    if args.library and not args.test_helpers:
+        parser.error("--library requires --test-helpers")
     if args.test_helpers:
         report = json.loads(args.artifact.read_text())
         check_helper_intervals(report)
         check_fixture_docs(report)
+        if args.library:
+            check_test_only_docs(report, json.loads(args.library.read_text()))
     else:
         check_diameter_projection(args.artifact)

@@ -2520,6 +2520,8 @@ impl Evidence {
     }
 }
 
+/// Check selected and rational circle intersections through public pair dispatch and
+/// replay in both source charts.
 #[cfg(test)]
 mod circle_dispatch_tests {
     use super::*;
@@ -2528,22 +2530,16 @@ mod circle_dispatch_tests {
     };
     use crate::{CurveCertainty, LineSeg2, QuadraticBezier2};
 
-    fn p(x: i32, y: i32) -> Point2 {
-        Point2::from_values(x, y)
-    }
-    fn q(n: i32, d: i32) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
-    pub(super) fn exact<T: std::fmt::Debug>(value: Classification<T>) -> T {
-        match value {
-            Classification::Decided(value) => value,
-            Classification::Uncertain(reason) => panic!("exact fixture: {reason:?}"),
-        }
-    }
-    fn circle(y: i32, root_degree: i32, policy: &CurveContext) -> Curve2 {
+    use crate::test_support::{
+        assert_same_point as same, decided as exact, point as p, ratio as q,
+    };
+
+    /// Select `t = 1/√d` on `[1/2,3/4]` along `(d t² − 1,y)`. The selected center `(0,y)`
+    /// and upward normal define a counterclockwise unit semicircle.
+    fn circle(y: i32, scale: i32, policy: &CurveContext) -> Curve2 {
         let polynomial = exact(
             crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
-                vec![Real::from(-1), Real::zero(), Real::from(root_degree)],
+                vec![Real::from(-1), Real::zero(), Real::from(scale)],
                 policy,
             )
             .unwrap(),
@@ -2555,7 +2551,7 @@ mod circle_dispatch_tests {
             crate::BezierAlgebraicParameter2::try_isolate_with_policy(polynomial, interval, policy)
                 .unwrap(),
         );
-        let support = QuadraticBezier2::new(p(-1, y), p(-1, y), p(root_degree - 1, y))
+        let support = QuadraticBezier2::new(p(-1, y), p(-1, y), p(scale - 1, y))
             .parallel_left(Real::zero())
             .unwrap();
         let circle = exact(
@@ -2573,6 +2569,9 @@ mod circle_dispatch_tests {
             BezierAlgebraicCuspSemicircleFragment2::full(circle, policy),
         ))
     }
+
+    /// Clone the authored curve or require a certified reversal before testing traversal
+    /// dependence.
     pub(super) fn oriented(curve: &Curve2, reversed: bool, policy: &CurveContext) -> Curve2 {
         if reversed {
             let out = curve.reversed_with_policy(policy).unwrap();
@@ -2582,11 +2581,8 @@ mod circle_dispatch_tests {
             curve.clone()
         }
     }
-    pub(super) fn same(first: &CurvePoint2, second: &CurvePoint2, policy: &CurveContext) {
-        let equal = first.coincides_with_with_policy(second, policy);
-        assert_eq!(equal.certainty, CurveCertainty::Certified);
-        assert_eq!(equal.value, Classification::Decided(true));
-    }
+    /// Evaluate both authored parameters of each contact. Map overlap endpoints through
+    /// their span charts and require certified coincidence at each paired end.
     fn replay(
         first: &Curve2,
         second: &Curve2,
@@ -2641,6 +2637,9 @@ mod circle_dispatch_tests {
             }
         }
     }
+
+    /// Require certified complete intersections and replay the resulting points and
+    /// overlap boundaries on both operands.
     #[track_caller]
     pub(super) fn query(
         first: &Curve2,
@@ -3224,6 +3223,8 @@ mod circle_dispatch_tests {
         }
     }
 
+    /// Trace the left unit semicircle from top to bottom with homogeneous middle control
+    /// `(−1,0,0)`. Its zero weight leaves the denominator positive.
     fn rational_semicircle(policy: &CurveContext) -> Curve2 {
         use crate::HomogeneousControl2;
         exact(
@@ -3589,25 +3590,20 @@ mod circle_dispatch_tests {
     }
 }
 
+/// Exercise finite support restrictions, contact ordering and correspondence on analytic
+/// parallels and rational curves.
 #[cfg(test)]
 mod analytic_dispatch_tests {
-    use super::circle_dispatch_tests::{exact, oriented, query, same};
+    use super::circle_dispatch_tests::{oriented, query};
     use super::*;
-    use crate::{
-        BezierParallel2, BezierParallelFragment2, CurveCertainty, CurvePath2, LineSeg2,
-        QuadraticBezier2,
+    use crate::{BezierParallel2, BezierParallelFragment2, CurvePath2, LineSeg2, QuadraticBezier2};
+
+    use crate::test_support::{
+        assert_same_point as same, certified, decided as exact, point as p, ratio as q,
     };
 
-    fn p(x: i32, y: i32) -> Point2 {
-        Point2::from_values(x, y)
-    }
-    fn q(n: i32, d: i32) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
-    fn certified<T>(outcome: CurveOutcome<T>) -> T {
-        assert_eq!(outcome.certainty, CurveCertainty::Certified);
-        outcome.value
-    }
+    /// Require the analytic parallel to admit the full unit interval as a retained
+    /// fragment.
     fn curve(parallel: BezierParallel2, policy: &CurveContext) -> Curve2 {
         let fragment = exact(
             BezierParallelFragment2::try_new(
@@ -3619,6 +3615,8 @@ mod analytic_dispatch_tests {
         );
         Curve2::from_retained_fragment(BezierSplitFragment2::AnalyticParallel(fragment))
     }
+
+    /// Offset `(2t,t²)` one unit to the left and keep its original unit parameter domain.
     fn parabola(policy: &CurveContext) -> Curve2 {
         curve(
             QuadraticBezier2::new(p(0, 0), p(1, 0), p(2, 1))
@@ -3627,6 +3625,8 @@ mod analytic_dispatch_tests {
             policy,
         )
     }
+
+    /// Require certified restriction to the supplied bounds in the curve’s own chart.
     fn trim(curve: &Curve2, start: Real, end: Real, policy: &CurveContext) -> Curve2 {
         certified(
             curve
@@ -3635,6 +3635,8 @@ mod analytic_dispatch_tests {
         )
     }
 
+    /// Restrict a quadratic’s signed left offset directly to the given finite bounds so
+    /// excluded singularities stay outside the query.
     fn finite_parallel(
         source: QuadraticBezier2,
         distance: Real,
@@ -4215,6 +4217,9 @@ mod analytic_dispatch_tests {
             }
         }
     }
+
+    /// Encode a known scalar as a fiber value over the positive root of `2t² − 1`
+    /// isolated on `[1/2,3/4]`.
     fn selected(value: Real, policy: &CurveContext) -> CurveParameter2 {
         let polynomial = exact(
             crate::BezierParameterPolynomial::try_new_power_basis_with_policy(
@@ -4235,6 +4240,8 @@ mod analytic_dispatch_tests {
         )
     }
 
+    /// Restrict a rational source to finite affine bounds. For selected bounds, also
+    /// supply the endpoint images computed in the original chart.
     fn finite_rational(
         source: RationalBezier2,
         bounds: [Real; 2],
@@ -4265,6 +4272,8 @@ mod analytic_dispatch_tests {
         )
     }
 
+    /// Retain the line through two distinct points as an algebraic chord with its own
+    /// parameter chart.
     fn retained_chord(start: Point2, end: Point2, policy: &CurveContext) -> Curve2 {
         Curve2::from_retained_fragment(BezierSplitFragment2::AlgebraicChord(exact(
             crate::BezierAlgebraicChord2::try_new(start.into(), end.into(), policy).unwrap(),
@@ -4594,16 +4603,23 @@ mod analytic_dispatch_tests {
         }
     }
 
+    /// Replay exterior and stationary rational contacts using a native line as the
+    /// cutter.
     #[test]
     fn finite_rational_pairs_replay_all_roots_and_stationary_points() {
         finite_rational_contact_cases(false);
     }
 
+    /// Check the same rational contact parameters and images when the cutter retains an
+    /// algebraic chord chart.
     #[test]
     fn finite_chord_rational_contacts_replay_all_roots_and_stationary_points() {
         finite_rational_contact_cases(true);
     }
 
+    /// Test finite domains with scalar and selected bounds in both operand orders and
+    /// traversals. Include a parabola, cubic roots at 2, 3 and 4, and a stationary cusp
+    /// at 2.
     fn finite_rational_contact_cases(retained_line: bool) {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
             let cutter = |a: Point2, b: Point2| {

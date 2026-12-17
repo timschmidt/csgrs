@@ -40,13 +40,23 @@ use crate::{
     RationalBezier2, RationalQuadraticBezier2, UncertaintyReason,
 };
 
+/// Reuse unit-interval integrals when several boundary contributions have
+/// the same quadratic denominator. Keys compare the three coefficients in
+/// ascending power order. The caller supplies a consistent discriminant and
+/// predicate context throughout the cache's lifetime.
 #[derive(Default)]
 pub(crate) struct RationalQuadraticAreaIntegralCache {
+    /// One successfully reduced integral of `1/Q` per stored denominator.
     inverse_quadratic_integrals: Vec<([Real; 3], Real)>,
+    /// For each requested denominator, slot `k − 1` holds the integral of
+    /// `1/Q^k`. The first slot reuses the base integral.
     inverse_quadratic_power_integrals: Vec<([Real; 3], Vec<Real>)>,
 }
 
 impl RationalQuadraticAreaIntegralCache {
+    /// Look up or integrate the reciprocal of `Q(t) = c + bt + at²` on
+    /// `[0,1]`. The caller excludes poles and supplies `delta = 4ac − b²`.
+    /// An unavailable reduction returns `None` without adding an entry.
     fn inverse_quadratic_integral(
         &mut self,
         denominator: &[Real; 3],
@@ -70,6 +80,11 @@ impl RationalQuadraticAreaIntegralCache {
         Ok(Some(integral))
     }
 
+    /// Extend the sequence for an irreducible quadratic with `delta = 4ac − b² > 0`
+    /// through the requested positive power. Each step uses the preceding integral
+    /// and the two endpoint values. Zero power or an unrepresentable exponent is
+    /// invalid. An unavailable base integral yields `None` and arithmetic errors
+    /// propagate without appending the failed step.
     fn inverse_quadratic_power_integral(
         &mut self,
         denominator: &[Real; 3],
@@ -129,6 +144,8 @@ impl RationalQuadraticAreaIntegralCache {
         Ok(Some(integrals[power - 1].clone()))
     }
 
+    /// Count stored base integrals. Reusing a denominator or extending its power
+    /// sequence leaves this count unchanged.
     #[cfg(test)]
     pub(crate) fn retained_integral_count(&self) -> usize {
         self.inverse_quadratic_integrals.len()
@@ -2521,20 +2538,24 @@ fn binomial(n: usize, k: usize) -> CurveResult<usize> {
         .ok_or(CurveError::InvalidBezierPolynomial)
 }
 
+/// Check closed polynomial formulas and symbolic rational moments against splits and
+/// independent integrals.
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn point(x: i32, y: i32) -> Point2 {
-        Point2::new(Real::from(x), Real::from(y))
-    }
+    use crate::test_support::point;
 
+    /// Allow the approximate terminal when comparing independently reduced expressions.
+    /// Equality here carries no strict proof.
     fn assert_approximate_equality(actual: &Real, expected: &Real) {
         let ordering = compare_reals(actual, expected, &CurveContext::APPROXIMATE_512);
         assert_eq!(ordering, Some(std::cmp::Ordering::Equal));
     }
 
-    fn assert_rational_moments_are_exactly_additive(curve: &RationalBezier2) {
+    /// Require strict agreement with signed area and an exact midpoint split. Compare the
+    /// sum of symbolic moments under the approximate policy.
+    fn assert_rational_moment_split_agreement(curve: &RationalBezier2) {
         let whole = curve
             .area_moments_contribution()
             .unwrap()
@@ -2813,7 +2834,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moments_are_exactly_additive(&curve);
+        assert_rational_moment_split_agreement(&curve);
     }
 
     #[test]
@@ -2829,7 +2850,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moments_are_exactly_additive(&curve);
+        assert_rational_moment_split_agreement(&curve);
     }
 
     #[test]
@@ -2852,7 +2873,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moments_are_exactly_additive(&curve);
+        assert_rational_moment_split_agreement(&curve);
     }
 
     #[test]
@@ -2885,7 +2906,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moments_are_exactly_additive(&curve);
+        assert_rational_moment_split_agreement(&curve);
     }
 
     #[test]
@@ -2908,7 +2929,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moments_are_exactly_additive(&curve);
+        assert_rational_moment_split_agreement(&curve);
     }
 
     #[test]
@@ -2931,7 +2952,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moments_are_exactly_additive(&curve);
+        assert_rational_moment_split_agreement(&curve);
     }
 
     #[test]
@@ -2954,7 +2975,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_rational_moments_are_exactly_additive(&curve);
+        assert_rational_moment_split_agreement(&curve);
     }
 
     #[test]
@@ -3230,6 +3251,33 @@ mod tests {
         }
     }
 
+    /// The antiderivative of `1/(t+k)²` is `−1/(t+k)`. Repeated queries for
+    /// k = 1 and 2 must recover the respective exact integrals from two entries.
+    #[test]
+    fn integral_cache_counts_denominators_across_repeated_requests() {
+        let policy = &CurveContext::STRICT;
+        let mut cache = RationalQuadraticAreaIntegralCache::default();
+        let first = [r!(1), r!(2), r!(1)];
+        let second = [r!(4), r!(4), r!(1)];
+        assert_eq!(cache.retained_integral_count(), 0);
+        for (denominator, expected, count) in [
+            (&first, r!(1 / 2), 1),
+            (&first, r!(1 / 2), 1),
+            (&second, r!(1 / 6), 2),
+            (&first, r!(1 / 2), 2),
+        ] {
+            assert_eq!(
+                cache
+                    .inverse_quadratic_integral(denominator, &Real::zero(), policy)
+                    .unwrap(),
+                Some(expected)
+            );
+            assert_eq!(cache.retained_integral_count(), count);
+        }
+    }
+
+    /// Two arcs with different control points share one weight polynomial.
+    /// Compare each cached area with its independent uncached evaluation.
     #[test]
     fn rational_quadratic_area_cache_reuses_equal_weight_integrals() {
         let half = r!(1 / 2);

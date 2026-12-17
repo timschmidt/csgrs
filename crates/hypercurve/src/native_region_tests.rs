@@ -1,3 +1,6 @@
+//! Exercise native contour admission, unordered arrangements, point location and
+//! measurements, including empty regions and open boundaries.
+
 use crate::CurveCertainty;
 use crate::{
     BulgeVertex2, CircularArc2, Classification, Contour2, CurveContext, CurveError, CurveRegion2,
@@ -8,18 +11,14 @@ use crate::{
 };
 use proptest::prelude::*;
 
-fn s(value: i32) -> Real {
-    value.into()
-}
+use crate::test_support::{certified, point as p, scalar as s};
 
-fn p(x: i32, y: i32) -> crate::Point2 {
-    crate::Point2::new(s(x), s(y))
-}
-
+/// Make an integer vertex with zero bulge so the outgoing edge is straight.
 fn vertex(x: i32, y: i32) -> BulgeVertex2 {
     BulgeVertex2::new(p(x, y), s(0))
 }
 
+/// Build a counterclockwise rectangle from strictly ordered integer extrema.
 fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(xmin, ymin),
@@ -30,6 +29,7 @@ fn rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Traverse the same rectangle clockwise to reverse its winding contribution.
 fn reversed_rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(xmin, ymin),
@@ -40,38 +40,50 @@ fn reversed_rectangle(xmin: i32, ymin: i32, xmax: i32, ymax: i32) -> Contour2 {
     .unwrap()
 }
 
+/// Require distinct integer endpoints and construct the oriented segment between them.
 fn line(start_x: i32, start_y: i32, end_x: i32, end_y: i32) -> crate::LineSeg2 {
     crate::LineSeg2::try_new(p(start_x, start_y), p(end_x, end_y)).unwrap()
 }
 
+/// Interpret a nonzero integer bulge on an ordered pair of distinct endpoints. Invalid
+/// arc data fails the fixture.
 fn arc_bulge(start_x: i32, start_y: i32, end_x: i32, end_y: i32, bulge: i32) -> CircularArc2 {
     CircularArc2::from_bulge(p(start_x, start_y), p(end_x, end_y), s(bulge)).unwrap()
 }
 
+/// Require strict predicates for native region construction and queries.
 fn policy() -> CurveContext {
     CurveContext::STRICT
 }
 
+/// Admit the supplied material and hole contours under strict predicates and require a
+/// certified region.
 fn region(material: Vec<Contour2>, holes: Vec<Contour2>) -> CurveRegion2 {
     CurveRegion2::try_from_native_contours_with_policy(material, holes, &policy())
+        .map(certified)
         .unwrap()
-        .into_value()
 }
 
+/// Check the strict location receipt while leaving boundary, interior, exterior and
+/// uncertainty visible to the caller.
 fn classify(region: &CurveRegion2, point: &crate::Point2) -> Classification<RegionPointLocation> {
     region
         .classify_point_with_policy(&point.clone().into(), &policy())
+        .map(certified)
         .unwrap()
-        .into_value()
 }
 
+/// Require certified area evaluation, preserving the distinction between an unavailable
+/// measure and an undecided predicate.
 fn filled_area(region: &CurveRegion2) -> Classification<Option<Real>> {
     region
         .filled_area_with_policy(&policy())
+        .map(certified)
         .unwrap()
-        .into_value()
 }
 
+/// Promote directed lines to segments without changing order or orientation and arrange
+/// them with the requested fill rule.
 fn arrange_lines(
     segments: Vec<crate::LineSeg2>,
     fill_rule: FillRule,
@@ -82,14 +94,18 @@ fn arrange_lines(
     )
 }
 
+/// Arrange unordered edges strictly. Require certification on success and return
+/// construction errors intact for negative cases.
 fn arrange_segments(
     segments: Vec<Segment2>,
     fill_rule: FillRule,
 ) -> ExactCurveResult<CurveRegion2> {
     CurveRegion2::arrange_unordered_segments_with_policy(&segments, fill_rule, &policy())
-        .map(|outcome| outcome.into_value())
+        .map(certified)
 }
 
+/// Require an open endpoint graph to block construction specifically because the boundary
+/// is incomplete.
 fn assert_boundary_blocked(result: ExactCurveResult<CurveRegion2>) {
     let Err(ExactCurveError::Blocked(blocker)) = result else {
         panic!("an open endpoint graph must retain its boundary blocker");

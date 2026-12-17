@@ -6872,6 +6872,8 @@ fn from_homogeneous(
 #[cfg(test)]
 mod circle_incidence_tests;
 
+/// Check rational evaluation, parameter images, implicit conics, contact orientation and
+/// denominator guards across different weight signs.
 #[cfg(test)]
 mod tests {
     /// The replayed point is the origin. Altering its stored x interval must
@@ -7135,6 +7137,8 @@ mod tests {
 
     use crate::bezier_parameter::BezierParameterRay2;
 
+    /// Use the exact binary value of a finite floating-point input. Nonfinite fixture
+    /// data fails conversion.
     fn exact_f64(value: f64) -> Real {
         Real::try_from(value).expect("finite binary rational")
     }
@@ -7506,6 +7510,8 @@ mod tests {
         }
     }
 
+    /// Use weights `1, −1/2, 1`. The denominator `1 − 3t + 3t²` has minimum `1/4` despite
+    /// the negative middle weight.
     fn finite_mixed_weight_quadratic() -> RationalBezier2 {
         RationalBezier2::try_new(
             vec![

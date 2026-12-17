@@ -2443,6 +2443,8 @@ mod policy_tests {
     }
 }
 
+/// Rebuild endpoints in the source polynomial chart after another defining equation has
+/// certified their positions.
 #[cfg(test)]
 mod source_chart_tests {
     use super::*;

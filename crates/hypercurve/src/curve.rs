@@ -5693,6 +5693,8 @@ enum FilletLinearSource2<'a> {
     ),
 }
 
+/// Exercise authored parameter domains, exact corner selection, trimming and
+/// transformation of generated geometry.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6518,6 +6520,8 @@ mod tests {
         }
     }
 
+    /// Build the same clamped quadratic as a polynomial B-spline and a unit-weight NURBS
+    /// on `[3,7]` so unit-chart leakage changes the cut.
     fn corner_splines_in_shifted_knot_domain(policy: &CurveContext) -> [Curve2; 2] {
         let controls = vec![
             Point2::from_values(0, 0),
@@ -6529,15 +6533,24 @@ mod tests {
             .map(Real::from)
             .collect::<Vec<_>>();
         [
-            Curve2::try_polynomial_bspline_with_policy(2, controls.clone(), knots.clone(), policy)
-                .unwrap()
-                .value,
-            Curve2::try_nurbs_with_policy(2, controls, vec![Real::one(); 3], knots, policy)
-                .unwrap()
-                .value,
+            crate::test_support::certified(
+                Curve2::try_polynomial_bspline_with_policy(
+                    2,
+                    controls.clone(),
+                    knots.clone(),
+                    policy,
+                )
+                .unwrap(),
+            ),
+            crate::test_support::certified(
+                Curve2::try_nurbs_with_policy(2, controls, vec![Real::one(); 3], knots, policy)
+                    .unwrap(),
+            ),
         ]
     }
 
+    /// Require a nonscalar cut parameter in the original knot chart and certified
+    /// coincidence between its evaluated image and the retained cut.
     fn assert_spline_cut_replays_in_authored_chart(
         curve: &Curve2,
         cut: &CornerCut2,
@@ -6766,6 +6779,8 @@ mod tests {
         }
     }
 
+    /// Isolate the positive root of `d t² = 1` in the unit interval. The fixture requires
+    /// a single root there.
     fn selected_inverse_square_parameter(
         denominator: i8,
         policy: &CurveContext,
@@ -7334,6 +7349,8 @@ mod tests {
         }
     }
 
+    /// Retain the center `(1/2,0)` via a quadratic image at `1/√2` to exercise rational
+    /// recovery for a clockwise unit semicircle.
     fn rationalizable_selected_semicircle(
         policy: &CurveContext,
     ) -> crate::bezier_offset::BezierAlgebraicCuspSemicircle2 {

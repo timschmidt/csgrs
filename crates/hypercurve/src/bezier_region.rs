@@ -7082,6 +7082,9 @@ fn retained_native_loop_to_contour(
 }
 
 impl BezierSubcurve2 {
+    /// Return a certified polynomial area directly. Resolve rational area under the
+    /// requested policy, keeping the receipt, missing reductions and uncertainty
+    /// distinct.
     #[cfg(test)]
     pub(crate) fn signed_area_contribution(
         &self,
@@ -7099,6 +7102,9 @@ impl BezierSubcurve2 {
         resolve_certified_operation(policy, |attempt| self.signed_area_contribution_raw(attempt))
     }
 
+    /// Compute one area attempt without a receipt. For a general rational span with no
+    /// closed reduction, try proving it traces a line before returning an unavailable
+    /// area.
     #[cfg(test)]
     pub(crate) fn signed_area_contribution_raw(
         &self,
@@ -7121,6 +7127,8 @@ impl BezierSubcurve2 {
         }
     }
 
+    /// Certify polynomial moments directly and let the policy resolve rational reductions
+    /// and line cases. Preserve unavailable moments and undecided predicates separately.
     #[cfg(test)]
     pub(crate) fn area_moments_contribution(
         &self,
@@ -7226,6 +7234,8 @@ mod ray_filter_tests;
 #[cfg(test)]
 mod tests;
 
+/// Exercise corner publication when a selected edit must survive normalization into a
+/// single boundary loop.
 #[cfg(test)]
 mod single_loop_corner_publication_tests {
     use super::*;
@@ -7304,33 +7314,17 @@ mod single_loop_corner_publication_tests {
     }
 }
 
+/// Compare retained point queries against exact coordinate bounds for nested square
+/// boundaries.
 #[cfg(test)]
 mod retained_point_classification_tests {
     use super::*;
 
-    fn q(n: i64, d: i64) -> Real {
-        (Real::from(n) / Real::from(d)).unwrap()
-    }
+    use crate::test_support::{displaced_point, ratio as q};
 
-    use crate::test_support::decided;
-
-    fn displaced_point(point: &Point2, policy: &CurveContext) -> CurvePoint2 {
-        // Direction (3,4) gives the exact left unit normal (-4/5,3/5).
-        let start = Point2::new(point.x() + q(4, 5), point.y() - q(3, 5));
-        let end = Point2::new(start.x() + Real::from(3), start.y() + Real::from(4));
-        let chord = decided(
-            crate::BezierAlgebraicChord2::try_new(start.into(), end.into(), policy).unwrap(),
-        );
-        let (image, _) = crate::BezierAlgebraicChordParallelPoint2::new_pair(
-            chord,
-            Real::one(),
-            Real::zero(),
-            Real::zero(),
-            policy,
-        );
-        image.into()
-    }
-
+    /// Represent the same coordinates as a displaced chord endpoint (0), analytic
+    /// parallel image (1), translated displacement (2) or quadratic fragment start (3).
+    /// Other indices are invalid.
     fn image(point: &Point2, kind: usize, policy: &CurveContext) -> CurvePoint2 {
         match kind {
             0 => displaced_point(point, policy),
@@ -7382,6 +7376,9 @@ mod retained_point_classification_tests {
         }
     }
 
+    /// Check fifteen locations against three nested squares under both policies. Compare
+    /// individual queries, uniform and mixed batches, and local winding with the
+    /// coordinate oracle.
     fn check(kind: usize) {
         let coordinates = [
             (-1, 5),
@@ -7513,6 +7510,8 @@ mod retained_point_classification_tests {
         check(3);
     }
 
+    /// Traverse the square `[low,high]²` counterclockwise with straight edges. The
+    /// fixture requires `low < high`.
     fn rectangle_path(low: i32, high: i32) -> CurvePath2 {
         let vertices = [(low, low), (high, low), (high, high), (low, high)]
             .map(|(x, y)| Point2::from_values(x, y));
@@ -7681,6 +7680,8 @@ mod retained_point_classification_tests {
     }
 }
 
+/// Publish a known polynomial measurement as present and decided with a certified
+/// receipt.
 #[cfg(test)]
 fn certified_measurement<T>(value: T) -> CurveOutcome<Classification<Option<T>>> {
     CurveOutcome::new(
