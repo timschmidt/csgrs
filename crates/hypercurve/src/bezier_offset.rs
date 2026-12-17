@@ -6325,6 +6325,9 @@ enum BezierAlgebraicChordPairPointLocation2 {
 }
 
 impl PartialEq for BezierAlgebraicChordPairPoint2 {
+    /// Match the two defining chords in either order under the same policy. Clones can
+    /// bypass structural comparison. This does not compare independently derived
+    /// Cartesian images.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.policy == other.data.policy
@@ -6541,6 +6544,9 @@ enum BezierAlgebraicChordSupportPredicate2 {
 }
 
 impl PartialEq for BezierAlgebraicChord2 {
+    /// Compare the stored endpoint pair and reversal flag. Require policy equality
+    /// unless both endpoints already have exact Cartesian coordinates. Ignore derived
+    /// line and tangent caches.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.start == other.data.start
@@ -6558,6 +6564,8 @@ impl PartialEq for BezierAlgebraicChord2 {
 }
 
 impl PartialEq for BezierAlgebraicChordParallelPoint2 {
+    /// Match the endpoint selector and displacement construction, including the source,
+    /// optional point, distance, translation, direction and predicate policy.
     fn eq(&self, other: &Self) -> bool {
         self.at_end == other.at_end
             && (Arc::ptr_eq(&self.data, &other.data)
@@ -6615,6 +6623,10 @@ fn strict_common_retained_line_coefficients(
     Some(first)
 }
 
+/// Recover an oriented unit tangent from shared displacements, an axis certificate,
+/// exact endpoints or proportional retained line coefficients. Use the selected
+/// parameter axis to orient support evidence and decline if the direction cannot be
+/// proved.
 fn strict_common_retained_line_unit_tangent(
     start: &CurvePoint2,
     end: &CurvePoint2,
@@ -6783,6 +6795,9 @@ struct BezierAlgebraicChordData2 {
 }
 
 impl PartialEq for BezierAlgebraicChordParameter2 {
+    /// Compare endpoint selectors on a shared chord or reuse identical interior
+    /// evidence. Otherwise compare the parameter axis and the stored point
+    /// representation.
     fn eq(&self, other: &Self) -> bool {
         match (&self.data, &other.data) {
             (
@@ -6805,6 +6820,9 @@ impl PartialEq for BezierAlgebraicChordParameter2 {
 }
 
 impl PartialEq for BezierAlgebraicCuspSemicircleFragment2 {
+    /// Compare the supporting semicircle, endpoint evidence, reversal and policy. Lazy
+    /// point images and tangent annotations do not participate in this structural
+    /// comparison.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.semicircle == other.data.semicircle
@@ -6815,6 +6833,8 @@ impl PartialEq for BezierAlgebraicCuspSemicircleFragment2 {
     }
 }
 
+/// Share the selected semicircle and its increasing cut interval across clones. Keep
+/// traversal, tangent ownership and predicate policy alongside optional endpoint images.
 #[derive(Clone, Debug)]
 struct BezierAlgebraicCuspSemicircleFragmentData2 {
     /// Supporting selected semicircle before trimming.
@@ -7266,6 +7286,8 @@ impl PartialEq for BezierAlgebraicCuspChordDerivedPoint2 {
     }
 }
 
+/// Embed a Cartesian point as constant numerators over weight one in the selected cusp
+/// parameter’s field, retaining the root authority for subsequent joint predicates.
 fn algebraic_constant_point_image(
     point: &Point2,
     parameter: &BezierAlgebraicParameter2,
@@ -7294,23 +7316,30 @@ fn cusp_semicircle_parameter_bracket_bounds(
     }
 }
 
+/// Compute the affine denominator `1 + q(1 − 2v)` of the chamfer transport from chart
+/// coordinate `v` and signed half-angle tangent `q`.
 fn cusp_chamfer_parameter_denominator(source: &Real, half_angle: &Real) -> Real {
     Real::one() + half_angle * (Real::one() - Real::from(2_i8) * source)
 }
 
+/// Evaluate `(v + q(1 − v))/(1 + q(1 − 2v))` on the chosen half-circle chart. A zero
+/// denominator invalidates this chart. Propagate an undecided sign or denied work
+/// separately.
 fn cusp_chamfer_parameter_value(
     source: &Real,
     half_angle: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Real>> {
-    let denominator = cusp_chamfer_parameter_denominator(source, half_angle);
-    match real_sign(&denominator, policy) {
-        Some(RealSign::Positive | RealSign::Negative) => {}
-        Some(RealSign::Zero) => return Err(CurveError::InvalidBezierRange),
-        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-    }
-    let numerator = source + half_angle * (Real::one() - source);
-    Ok(Classification::Decided((numerator / denominator)?))
+    crate::policy::classify_result_with_work(|| {
+        let denominator = cusp_chamfer_parameter_denominator(source, half_angle);
+        match real_sign(&denominator, policy) {
+            Some(RealSign::Positive | RealSign::Negative) => {}
+            Some(RealSign::Zero) => return Err(CurveError::InvalidBezierRange),
+            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+        }
+        let numerator = source + half_angle * (Real::one() - source);
+        Ok(Classification::Decided((numerator / denominator)?))
+    })
 }
 
 /// Chooses the finite half-circle chart for one physical angular transport.
@@ -7365,105 +7394,118 @@ fn cusp_chamfer_parameter_uses_complement(
     ))
 }
 
+/// Map a refined source bracket only when its denominator keeps one strict sign.
+/// Intersect the increasing image with the certified target chart and preserve exact
+/// singletons. A possible pole leaves order undecided.
 fn cusp_chamfer_parameter_bracket(
     source: &BezierAlgebraicCuspSemicircleParameter2,
     half_angle: &Real,
     refinement_steps: usize,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParameterBracket2>> {
-    let source = decided!(source.parameter_bracket(refinement_steps, policy)?, Ok);
-    let (start, end) = cusp_semicircle_parameter_bracket_bounds(&source);
-    let strict = &CurveContext::STRICT;
-    let start_denominator = cusp_chamfer_parameter_denominator(start, half_angle);
-    let end_denominator = cusp_chamfer_parameter_denominator(end, half_angle);
-    let (Some(start_sign), Some(end_sign)) = (
-        real_sign(&start_denominator, strict),
-        real_sign(&end_denominator, strict),
-    ) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-    };
-    if start_sign == RealSign::Zero || start_sign != end_sign {
-        return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
-    }
-    let start = decided!(cusp_chamfer_parameter_value(start, half_angle, strict)?, Ok);
-    let end = decided!(cusp_chamfer_parameter_value(end, half_angle, strict)?, Ok);
-    // A coarse source bracket may extend past the subset on which this
-    // authored angular transport remains in the half-circle chart.  The
-    // retained target itself was certified strictly inside [0, 1] when the
-    // cut was created, so intersecting its monotone image with that chart is
-    // an exact enclosure operation.  This matters for nested chamfers: at
-    // refinement zero the outer transport commonly maps source endpoint 1
-    // past 1 even though the selected source root and its image are interior.
-    let zero = Real::zero();
-    let one = Real::one();
-    let start = match compare_reals(&start, &zero, strict) {
-        Some(std::cmp::Ordering::Less) => zero,
-        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => start,
-        None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-    };
-    let end = match compare_reals(&end, &one, strict) {
-        Some(std::cmp::Ordering::Greater) => one,
-        Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Less) => end,
-        None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
-    };
-    if start == end {
-        return Ok(Classification::Decided(
-            BezierAlgebraicCuspSemicircleParameterBracket2::Exact(start),
-        ));
-    }
-    Ok(
-        match BezierParameterInterval::try_new_with_policy(start, end, policy)? {
-            Classification::Decided(interval) => Classification::Decided(
-                BezierAlgebraicCuspSemicircleParameterBracket2::Interval(interval),
-            ),
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
-        },
-    )
+    crate::policy::classify_result_with_work(|| {
+        let source = decided!(source.parameter_bracket(refinement_steps, policy)?, Ok);
+        let (start, end) = cusp_semicircle_parameter_bracket_bounds(&source);
+        let strict = &CurveContext::STRICT;
+        let start_denominator = cusp_chamfer_parameter_denominator(start, half_angle);
+        let end_denominator = cusp_chamfer_parameter_denominator(end, half_angle);
+        let (Some(start_sign), Some(end_sign)) = (
+            real_sign(&start_denominator, strict),
+            real_sign(&end_denominator, strict),
+        ) else {
+            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+        };
+        if start_sign == RealSign::Zero || start_sign != end_sign {
+            return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+        }
+        let start = decided!(cusp_chamfer_parameter_value(start, half_angle, strict)?, Ok);
+        let end = decided!(cusp_chamfer_parameter_value(end, half_angle, strict)?, Ok);
+        // A coarse source bracket may extend past the subset on which this
+        // authored angular transport remains in the half-circle chart.  The
+        // retained target itself was certified strictly inside [0, 1] when the
+        // cut was created, so intersecting its monotone image with that chart is
+        // an exact enclosure operation.  This matters for nested chamfers: at
+        // refinement zero the outer transport commonly maps source endpoint 1
+        // past 1 even though the selected source root and its image are interior.
+        let zero = Real::zero();
+        let one = Real::one();
+        let start = match compare_reals(&start, &zero, strict) {
+            Some(std::cmp::Ordering::Less) => zero,
+            Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater) => start,
+            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+        };
+        let end = match compare_reals(&end, &one, strict) {
+            Some(std::cmp::Ordering::Greater) => one,
+            Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Less) => end,
+            None => return Ok(Classification::Uncertain(UncertaintyReason::Ordering)),
+        };
+        if start == end {
+            return Ok(Classification::Decided(
+                BezierAlgebraicCuspSemicircleParameterBracket2::Exact(start),
+            ));
+        }
+        Ok(
+            match BezierParameterInterval::try_new_with_policy(start, end, policy)? {
+                Classification::Decided(interval) => Classification::Decided(
+                    BezierAlgebraicCuspSemicircleParameterBracket2::Interval(interval),
+                ),
+                Classification::Uncertain(reason) => Classification::Uncertain(reason),
+            },
+        )
+    })
 }
 
+/// Sign `a v + b` on the unit semicircle chart. Handle constants directly and otherwise
+/// compare the retained parameter with `−b/a`, reversing the sign for a negative
+/// coefficient.
 fn cusp_parameter_affine_expression_sign(
     parameter: &BezierAlgebraicCuspSemicircleParameter2,
     coefficient: &Real,
     constant: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<RealSign>> {
-    let coefficient_sign = match real_sign(coefficient, policy) {
-        Some(sign) => sign,
-        None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-    };
-    if coefficient_sign == RealSign::Zero {
-        return Ok(real_sign(constant, policy).map_or(
-            Classification::Uncertain(UncertaintyReason::RealSign),
-            Classification::Decided,
-        ));
-    }
-    let root = ((-constant.clone()) / coefficient.clone())?;
-    let parameter_order =
-        if compare_reals(&root, &Real::zero(), policy) == Some(std::cmp::Ordering::Less) {
+    crate::policy::classify_result_with_work(|| {
+        let coefficient_sign = match real_sign(coefficient, policy) {
+            Some(sign) => sign,
+            None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+        };
+        if coefficient_sign == RealSign::Zero {
+            return Ok(real_sign(constant, policy).map_or(
+                Classification::Uncertain(UncertaintyReason::RealSign),
+                Classification::Decided,
+            ));
+        }
+        let root = ((-constant.clone()) / coefficient.clone())?;
+        let parameter_order = if compare_reals(&root, &Real::zero(), policy)
+            == Some(std::cmp::Ordering::Less)
+        {
             Classification::Decided(std::cmp::Ordering::Greater)
         } else if compare_reals(&root, &Real::one(), policy) == Some(std::cmp::Ordering::Greater) {
             Classification::Decided(std::cmp::Ordering::Less)
         } else {
             parameter.order_to_real(&root, policy)?
         };
-    Ok(parameter_order.map(|order| {
-        let sign = match order {
-            std::cmp::Ordering::Less => RealSign::Negative,
-            std::cmp::Ordering::Equal => RealSign::Zero,
-            std::cmp::Ordering::Greater => RealSign::Positive,
-        };
-        if coefficient_sign == RealSign::Negative {
-            match sign {
-                RealSign::Negative => RealSign::Positive,
-                RealSign::Zero => RealSign::Zero,
-                RealSign::Positive => RealSign::Negative,
+        Ok(parameter_order.map(|order| {
+            let sign = match order {
+                std::cmp::Ordering::Less => RealSign::Negative,
+                std::cmp::Ordering::Equal => RealSign::Zero,
+                std::cmp::Ordering::Greater => RealSign::Positive,
+            };
+            if coefficient_sign == RealSign::Negative {
+                match sign {
+                    RealSign::Negative => RealSign::Positive,
+                    RealSign::Zero => RealSign::Zero,
+                    RealSign::Positive => RealSign::Negative,
+                }
+            } else {
+                sign
             }
-        } else {
-            sign
-        }
-    }))
+        }))
+    })
 }
 
+/// Order a mapped cut against a scalar by signing the affine numerator of the difference
+/// and the Möbius denominator separately. A pole invalidates this chosen chart.
 fn cusp_chamfer_parameter_order_to_real(
     source: &BezierAlgebraicCuspSemicircleParameter2,
     half_angle: &Real,
@@ -7516,11 +7558,13 @@ fn cusp_chamfer_parameter_order_to_real(
     }))
 }
 
+/// Reflect the bracket by `v ↦ 1 − v` and exchange interval ends. Preserve an exact
+/// singleton and propagate interval validation failures or work refusal.
 fn complement_cusp_parameter_bracket(
     bracket: BezierAlgebraicCuspSemicircleParameterBracket2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierAlgebraicCuspSemicircleParameterBracket2>> {
-    match bracket {
+    crate::policy::classify_result_with_work(|| match bracket {
         BezierAlgebraicCuspSemicircleParameterBracket2::Exact(parameter) => {
             Ok(Classification::Decided(
                 BezierAlgebraicCuspSemicircleParameterBracket2::Exact(Real::one() - parameter),
@@ -7538,7 +7582,7 @@ fn complement_cusp_parameter_bracket(
                 },
             )
         }
-    }
+    })
 }
 
 /// Normalize both coordinate numerators and the weight by the same sign at the selected point.
@@ -7697,6 +7741,9 @@ fn selected_pair_square_root_expression_third_axis_parameters(
     )
 }
 
+/// Isolate third-axis candidates from the projection and test the original radical
+/// expression at the selected pair and branch. Projection membership alone also admits
+/// conjugate roots.
 #[allow(clippy::too_many_arguments)]
 fn selected_pair_square_root_expression_third_axis_parameters_from_projection(
     expression: &SquareRootExpression<TrivariatePolynomial>,
@@ -8081,6 +8128,9 @@ fn selected_trivariate_third_axis_constraint(
     ))
 }
 
+/// Lift the second parameter’s defining polynomial, or its linear equation for an exact
+/// value, onto the second axis. The two selectors still choose the intended pair
+/// independently.
 fn independent_parameter_pair_incidence(second: &BezierParameter2) -> BivariatePolynomial {
     let coefficients = match second {
         BezierParameter2::Exact(parameter) => vec![-parameter.clone(), Real::one()],
@@ -8116,6 +8166,9 @@ fn projected_selected_trivariate_candidate_has_subresultant_root(
     )
 }
 
+/// Trim leading terms that vanish on the selected pair and use the resultant to exclude
+/// disjoint fibers. Correlate the candidate with the first surviving subresultant. Retry
+/// a degree limit without the initial cap and propagate unresolved predicates.
 fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_limit(
     projected_incidence: &TrivariatePolynomial,
     first_parameter: &BezierParameter2,
@@ -8326,6 +8379,8 @@ fn projected_selected_trivariate_candidate_has_subresultant_root_with_resultant_
     ))
 }
 
+/// Supply an exact scalar or a strictly certified isolated root to predicates that must
+/// preserve the parameter selection.
 fn bezier_parameter_root_representation(
     parameter: &BezierParameter2,
 ) -> AlgebraicRootRepresentation {
@@ -9430,6 +9485,10 @@ fn retained_offset_chord_nested_expression_sign(
     )
 }
 
+/// Test endpoint coincidence before refining the determinant of three independently
+/// selected point images. Restore the end and query weight signs after clearing the
+/// squared start weight. Unavailable determinant evidence can leave the side
+/// unsupported.
 fn algebraic_point_oriented_line_side_distinct_fields(
     start: &RationalBezierAlgebraicPointPredicate2<'_>,
     end: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -9483,6 +9542,9 @@ fn algebraic_point_oriented_line_side_distinct_fields(
     .map(|sign| crate::classify::LineSide::from_real_sign(product_sign(sign, denominator_sign))))
 }
 
+/// Orient the query against a directed line through selected images. Use a bivariate
+/// determinant when the endpoints share a selected root and the independent three-field
+/// path otherwise.
 fn algebraic_point_oriented_line_side(
     start: &RationalBezierAlgebraicPointPredicate2<'_>,
     end: &RationalBezierAlgebraicPointPredicate2<'_>,
@@ -15900,6 +15962,9 @@ fn represented_point_evidence_oriented_side(
     })
 }
 
+/// Orient a point against the endpoint chord of a validated positive semicircle
+/// fragment. Try recursive or represented point evidence for supported cases before
+/// constructing the chord with distinctness supplied by the injective chart.
 fn selected_circle_endpoint_chord_side(
     start: &CurvePoint2,
     end: &CurvePoint2,
@@ -15958,6 +16023,8 @@ fn selected_circle_endpoint_chord_side(
     support.oriented_side(point, policy)
 }
 
+/// Reduce the first axis modulo an algebraic selection’s defining polynomial. Leave a
+/// scalar selection for subsequent evaluation.
 fn reduce_bivariate_in_selected_parameter(
     polynomial: BivariatePolynomial,
     parameter: &BezierParameter2,
@@ -15971,6 +16038,8 @@ fn reduce_bivariate_in_selected_parameter(
     }
 }
 
+/// Reduce both coefficients of the radical expression when the retained parameter is
+/// algebraic. Preserve the original expression for an exact scalar.
 fn reduce_radical_expression_in_selected_parameter(
     expression: BezierAlgebraicCuspTwoTermExpression2,
     parameter: &BezierParameter2,
@@ -15984,6 +16053,8 @@ fn reduce_radical_expression_in_selected_parameter(
     }
 }
 
+/// Reduce the product, center, candidate and rational coefficients in the same retained
+/// field. Stop at the first undecided reduction.
 fn reduce_two_normal_expression_in_selected_parameter(
     expression: BezierParallelTwoNormalExpression2,
     parameter: &BezierParameter2,
@@ -16079,6 +16150,8 @@ fn algebraic_selected_square_root_polynomial_is_identically_zero(
     Ok(Classification::Decided(true))
 }
 
+/// Scale only the radical coefficient by the selected branch sign. A zero branch removes
+/// the radical at a coalesced solution.
 fn algebraic_cusp_branched_expression(
     expression: &BezierAlgebraicCuspTwoTermExpression2,
     branch: i8,
@@ -16136,6 +16209,9 @@ fn algebraic_cusp_selected_square_root_sum_sign(
     )
 }
 
+/// Sign the rational and radical terms using the correlated pair. Reuse a certified
+/// incidence as zero and compare squared magnitudes only for opposing signs, reducing in
+/// both fields when available.
 #[allow(clippy::too_many_arguments)]
 fn algebraic_cusp_correlated_square_root_sum_sign_impl(
     incidence: &BivariatePolynomial,
@@ -16560,6 +16636,9 @@ fn algebraic_cusp_trivariate_square_root_components_sign_internal(
     })
 }
 
+/// Check a projected candidate on the chosen pair branch with its projection evidence
+/// and optional precomputed norm. Distinguish certified projection membership from a
+/// root still requiring verification.
 #[allow(clippy::too_many_arguments)]
 fn algebraic_cusp_projected_trivariate_two_square_root_sum_sign(
     expression: &TwoSquareRootExpression<TrivariatePolynomial>,
@@ -16589,6 +16668,8 @@ fn algebraic_cusp_projected_trivariate_two_square_root_sum_sign(
     )
 }
 
+/// Sign the two-radical expression at three selected parameters without assuming a
+/// projection relation or a vanishing norm.
 #[allow(clippy::too_many_arguments)]
 fn algebraic_cusp_trivariate_two_square_root_sum_sign(
     expression: &TwoSquareRootExpression<TrivariatePolynomial>,
@@ -16615,6 +16696,9 @@ fn algebraic_cusp_trivariate_two_square_root_sum_sign(
     )
 }
 
+/// Group terms by the candidate speed radical. For projected roots inspect the retained
+/// pair norm first to reject conjugate sheets. Resolve opposite signs by exact squared
+/// magnitudes, preserving uncertainty when a required norm cannot be formed.
 #[allow(clippy::too_many_arguments)]
 fn algebraic_cusp_trivariate_two_square_root_sum_sign_internal(
     expression: &TwoSquareRootExpression<TrivariatePolynomial>,
@@ -16736,6 +16820,8 @@ fn algebraic_cusp_trivariate_two_square_root_sum_sign_internal(
     })
 }
 
+/// Take the remainder in the first coordinate modulo the cusp polynomial, retaining the
+/// free second coordinate and forwarding reduction failures.
 fn reduce_algebraic_cusp_bivariate(
     polynomial: BivariatePolynomial,
     cusp: &BezierAlgebraicParameter2,
@@ -16749,6 +16835,8 @@ fn reduce_algebraic_cusp_bivariate(
     )
 }
 
+/// Reduce the rational coefficient and then the radical multiplier modulo the same cusp
+/// polynomial. Both reductions must succeed before returning a new expression.
 fn reduce_algebraic_cusp_radical_expression(
     expression: BezierAlgebraicCuspTwoTermExpression2,
     cusp: &BezierAlgebraicParameter2,
@@ -16773,16 +16861,24 @@ pub(crate) enum BezierParallelIncidence2 {
     /// Every defined parameter satisfies the incidence query.
     EntireCurve,
     /// The complete ordered set of represented or isolated algebraic parameters.
-    Parameters(Vec<BezierParameter2>),
+    Parameters(
+        /// All isolated parameters in the source chart. An empty list certifies absence
+        /// of a contact.
+        Vec<BezierParameter2>,
+    ),
 }
 
 impl PartialEq for BezierParallel2 {
+    /// Match the structural source and signed distance, with shared allocation as a
+    /// shortcut. Different parameterizations of one image can compare unequal.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.source() == other.source() && self.data.distance == other.data.distance)
     }
 }
 
+/// Bound the degree on a retained resultant axis before interpolating parallel contact
+/// and common-factor projections.
 const MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE: usize = 128;
 
 /// Resultant settings for exact common-factor removal inside parallel-pair
@@ -16792,15 +16888,34 @@ const PARALLEL_FACTOR_RESULTANT_CONFIG: CurveIntersectionResultantConfig =
         min_precision: PARALLEL_INTERSECTION_RESULTANT_PRECISION,
         max_resultant_degree: MAX_PARALLEL_INTERSECTION_RESULTANT_DEGREE,
     };
+/// Cap retained-axis interpolation degree in the fixed-distance resultant path. Larger
+/// projections need another representation or an explicit blocker.
 const MAX_FIXED_DISTANCE_RESULTANT_DEGREE: usize = 256;
+/// Degree threshold for the bounded selected-fiber quotient calculation before other
+/// projection strategies are considered.
 const MAX_SELECTED_FIBER_QUOTIENT_DEGREE: usize = 8;
+/// Set the quotient threshold for fixed-distance centers. Higher-degree selected centers
+/// use local fiber isolation to avoid forming a global norm.
 const MAX_FIXED_DISTANCE_QUOTIENT_DEGREE: usize = 10;
+/// Initial limit on the fiber degree in selected polynomial-image projection. A degree
+/// decline may trigger the larger continuation.
 const MAX_SELECTED_FIBER_POLYNOMIAL_IMAGE_FIBER_DEGREE: usize = 16;
+/// Limit the retained variable degree for the initial selected-fiber image calculation.
 const MAX_SELECTED_FIBER_POLYNOMIAL_IMAGE_RETAINED_DEGREE: usize = 9;
+/// Bound the projected image degree estimate in the initial polynomial-image projection
+/// configuration.
 const MAX_SELECTED_FIBER_POLYNOMIAL_IMAGE_DEGREE: usize = 32;
+/// Build a global image schedule only when the product of the local image and retained
+/// root degrees fits this threshold. Otherwise request the local relation.
 const MAX_SELECTED_FIBER_GLOBAL_IMAGE_SCHEDULE_DEGREE: usize = 64;
+/// Use direct norm isolation up to this degree. Larger projected polynomials use the
+/// selected-parameter path to restrict the root search.
 const MAX_DIRECT_SELECTED_NORM_ISOLATION_DEGREE: usize = 64;
+/// For unit-range pair projection with an independent first axis and an algebraic second
+/// parameter, switch to selected norm isolation above this degree.
 const MAX_DIRECT_SELECTED_PAIR_NORM_ISOLATION_DEGREE: usize = 16;
+/// Fast coefficient-refinement precision for parallel resultants before unresolved
+/// predicates enter the strict decision sequence.
 const PARALLEL_INTERSECTION_RESULTANT_PRECISION: i32 = -128;
 
 /// Certifies finiteness or regularity on the actual closed scalar range.
@@ -16811,40 +16926,42 @@ pub(crate) fn polynomial_is_nonzero_on_parameter_range(
     range: &CurveParameterRange2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<bool>> {
-    // Constant weights need no endpoint envelope or root reconstruction.
-    if coefficients
-        .iter()
-        .skip(1)
-        .all(|coefficient| coefficient.zero_status() == hyperreal::ZeroKnowledge::Zero)
-    {
-        match coefficients
-            .first()
-            .map(|value| real_sign(value, &policy.strict_counterpart()))
+    crate::policy::classify_result_with_work(|| {
+        // Constant weights need no endpoint envelope or root reconstruction.
+        if coefficients
+            .iter()
+            .skip(1)
+            .all(|coefficient| coefficient.zero_status() == hyperreal::ZeroKnowledge::Zero)
         {
-            None | Some(Some(RealSign::Zero)) => return Ok(Classification::Decided(false)),
-            Some(Some(RealSign::Positive | RealSign::Negative)) => {
-                return Ok(Classification::Decided(true));
+            match coefficients
+                .first()
+                .map(|value| real_sign(value, &policy.strict_counterpart()))
+            {
+                None | Some(Some(RealSign::Zero)) => return Ok(Classification::Decided(false)),
+                Some(Some(RealSign::Positive | RealSign::Negative)) => {
+                    return Ok(Classification::Decided(true));
+                }
+                Some(None) => {}
             }
-            Some(None) => {}
         }
-    }
-    if decided!(
-        strict_polynomial_sign_on_curve_region_range(coefficients, range, policy)?,
-        Ok
-    )
-    .is_some()
-    {
-        return Ok(Classification::Decided(true));
-    }
-    policy.strict_predicate_pass(|| {
-        let polynomial = match polynomial_from_coefficients(coefficients.to_vec(), policy)? {
-            Classification::Decided(Some(polynomial)) => polynomial,
-            Classification::Decided(None) => return Ok(Classification::Decided(false)),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        };
-        Ok(CurveParameterDomain2::new(range, None)
-            .finite_roots(&polynomial, policy)?
-            .map(|roots| roots.is_empty()))
+        if decided!(
+            strict_polynomial_sign_on_curve_region_range(coefficients, range, policy)?,
+            Ok
+        )
+        .is_some()
+        {
+            return Ok(Classification::Decided(true));
+        }
+        policy.strict_predicate_pass(|| {
+            let polynomial = match polynomial_from_coefficients(coefficients.to_vec(), policy)? {
+                Classification::Decided(Some(polynomial)) => polynomial,
+                Classification::Decided(None) => return Ok(Classification::Decided(false)),
+                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+            };
+            Ok(CurveParameterDomain2::new(range, None)
+                .finite_roots(&polynomial, policy)?
+                .map(|roots| roots.is_empty()))
+        })
     })
 }
 
@@ -16966,47 +17083,48 @@ fn common_polynomial_roots(
     domain: CurveParameterDomain2<'_>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierParallelIncidence2>> {
-    let first = polynomial_trim_structural_zeros(first);
-    let second = polynomial_trim_structural_zeros(second);
-    if [first.as_slice(), second.as_slice()]
-        .into_iter()
-        .any(|row| matches!(row, [constant] if constant.zero_status() == ZeroKnowledge::NonZero))
-    {
-        return Ok(Classification::Decided(
-            BezierParallelIncidence2::Parameters(Vec::new()),
-        ));
-    }
-    let first = decided!(polynomial_from_coefficients(first, policy)?, Ok);
-    let second = decided!(polynomial_from_coefficients(second, policy)?, Ok);
-    let polynomial = match (first, second) {
-        (None, None) => {
+    crate::policy::classify_result_with_work(|| {
+        let first = polynomial_trim_structural_zeros(first);
+        let second = polynomial_trim_structural_zeros(second);
+        if [first.as_slice(), second.as_slice()].into_iter().any(
+            |row| matches!(row, [constant] if constant.zero_status() == ZeroKnowledge::NonZero),
+        ) {
             return Ok(Classification::Decided(
-                BezierParallelIncidence2::EntireCurve,
+                BezierParallelIncidence2::Parameters(Vec::new()),
             ));
         }
-        (Some(polynomial), None) | (None, Some(polynomial)) => polynomial,
-        (Some(first), Some(second)) => {
-            match first.greatest_common_divisor_with_policy(&second, policy)? {
-                Classification::Decided(Some(polynomial)) => polynomial,
-                Classification::Decided(None) => {
-                    return Ok(Classification::Decided(
-                        BezierParallelIncidence2::Parameters(Vec::new()),
-                    ));
-                }
-                Classification::Uncertain(reason) => {
-                    return Ok(Classification::Uncertain(reason));
+        let first = decided!(polynomial_from_coefficients(first, policy)?, Ok);
+        let second = decided!(polynomial_from_coefficients(second, policy)?, Ok);
+        let polynomial = match (first, second) {
+            (None, None) => {
+                return Ok(Classification::Decided(
+                    BezierParallelIncidence2::EntireCurve,
+                ));
+            }
+            (Some(polynomial), None) | (None, Some(polynomial)) => polynomial,
+            (Some(first), Some(second)) => {
+                match first.greatest_common_divisor_with_policy(&second, policy)? {
+                    Classification::Decided(Some(polynomial)) => polynomial,
+                    Classification::Decided(None) => {
+                        return Ok(Classification::Decided(
+                            BezierParallelIncidence2::Parameters(Vec::new()),
+                        ));
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                 }
             }
-        }
-    };
-    Ok(
-        match polynomial_roots_in_parameter_domain(&polynomial, domain, policy)? {
-            Classification::Decided(parameters) => {
-                Classification::Decided(BezierParallelIncidence2::Parameters(parameters))
-            }
-            Classification::Uncertain(reason) => Classification::Uncertain(reason),
-        },
-    )
+        };
+        Ok(
+            match polynomial_roots_in_parameter_domain(&polynomial, domain, policy)? {
+                Classification::Decided(parameters) => {
+                    Classification::Decided(BezierParallelIncidence2::Parameters(parameters))
+                }
+                Classification::Uncertain(reason) => Classification::Uncertain(reason),
+            },
+        )
+    })
 }
 
 /// Select the nearest barrier strictly beyond the anchor in the given direction.
@@ -17018,32 +17136,34 @@ fn first_incident_ray_polynomial_root(
     direction: BezierParameterRayDirection2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierParameter2>>> {
-    let mut first: Option<BezierParameter2> = None;
-    for polynomial in polynomials {
-        let roots = decided!(
-            polynomial.isolate_incident_ray_roots_with_policy(anchor, direction, policy)?,
-            Ok
-        );
-        let Some(candidate) = roots.into_iter().next() else {
-            continue;
-        };
-        let Some(retained) = first.as_ref() else {
-            first = Some(candidate);
-            continue;
-        };
-        let ordering = decided!(
-            candidate.cmp_by_refinement_with_policy(retained, policy)?,
-            Ok
-        );
-        let candidate_is_nearer = match direction {
-            BezierParameterRayDirection2::Decreasing => ordering == std::cmp::Ordering::Greater,
-            BezierParameterRayDirection2::Increasing => ordering == std::cmp::Ordering::Less,
-        };
-        if candidate_is_nearer {
-            first = Some(candidate);
+    crate::policy::classify_result_with_work(|| {
+        let mut first: Option<BezierParameter2> = None;
+        for polynomial in polynomials {
+            let roots = decided!(
+                polynomial.isolate_incident_ray_roots_with_policy(anchor, direction, policy)?,
+                Ok
+            );
+            let Some(candidate) = roots.into_iter().next() else {
+                continue;
+            };
+            let Some(retained) = first.as_ref() else {
+                first = Some(candidate);
+                continue;
+            };
+            let ordering = decided!(
+                candidate.cmp_by_refinement_with_policy(retained, policy)?,
+                Ok
+            );
+            let candidate_is_nearer = match direction {
+                BezierParameterRayDirection2::Decreasing => ordering == std::cmp::Ordering::Greater,
+                BezierParameterRayDirection2::Increasing => ordering == std::cmp::Ordering::Less,
+            };
+            if candidate_is_nearer {
+                first = Some(candidate);
+            }
         }
-    }
-    Ok(Classification::Decided(first))
+        Ok(Classification::Decided(first))
+    })
 }
 
 /// Prepare the optional source weight and required squared tangent speed for
@@ -17356,71 +17476,87 @@ fn regular_incident_ray_barrier_from_polynomials(
     first_incident_ray_polynomial_root(&polynomials, anchor, direction, policy)
 }
 
+/// Keep the initial run of ray-ordered roots strictly before the first barrier,
+/// excluding the barrier itself. With no barrier keep the entire list. Return no partial
+/// prefix on refusal.
 fn retain_parameters_before_incident_barrier(
-    parameters: Vec<BezierParameter2>,
+    mut parameters: Vec<BezierParameter2>,
     barrier: Option<&BezierParameter2>,
     direction: BezierParameterRayDirection2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<BezierParameter2>>> {
-    let Some(barrier) = barrier else {
-        return Ok(Classification::Decided(parameters));
-    };
-    let mut retained = Vec::with_capacity(parameters.len());
-    for parameter in parameters {
-        let ordering = decided!(
-            parameter.cmp_by_refinement_with_policy(barrier, policy)?,
-            Ok
-        );
-        let before = match direction {
-            BezierParameterRayDirection2::Decreasing => ordering == std::cmp::Ordering::Greater,
-            BezierParameterRayDirection2::Increasing => ordering == std::cmp::Ordering::Less,
+    crate::policy::classify_result_with_work(|| {
+        let Some(barrier) = barrier else {
+            return Ok(Classification::Decided(parameters));
         };
-        if !before {
-            break;
+        let mut count = 0;
+        for parameter in &parameters {
+            decided!(crate::policy::decided_after_work(()), Ok);
+            let ordering = decided!(
+                parameter.cmp_by_refinement_with_policy(barrier, policy)?,
+                Ok
+            );
+            let before = match direction {
+                BezierParameterRayDirection2::Decreasing => ordering == std::cmp::Ordering::Greater,
+                BezierParameterRayDirection2::Increasing => ordering == std::cmp::Ordering::Less,
+            };
+            if !before {
+                break;
+            }
+            count += 1;
         }
-        retained.push(parameter);
-    }
-    Ok(Classification::Decided(retained))
+        parameters.truncate(count);
+        Ok(Classification::Decided(parameters))
+    })
 }
 
+/// Use the first nonzero derivative of a nonzero polynomial at the anchor. Reverse
+/// odd-order signs on a decreasing ray and stop if work or the coefficient sign is
+/// unresolved.
 fn polynomial_incident_anchor_sign(
     polynomial: &BezierParameterPolynomial,
     anchor: &Real,
     direction: BezierParameterRayDirection2,
     policy: &CurveContext,
 ) -> Classification<RealSign> {
-    let mut coefficients = polynomial.coefficients().to_vec();
-    let direction_sign = match direction {
-        BezierParameterRayDirection2::Decreasing => RealSign::Negative,
-        BezierParameterRayDirection2::Increasing => RealSign::Positive,
-    };
-    let mut derivative_order = 0_usize;
-    loop {
-        match real_sign(&Real::eval_poly(&coefficients, anchor), policy) {
-            Some(RealSign::Zero) => {}
-            Some(sign @ (RealSign::Positive | RealSign::Negative)) => {
-                return Classification::Decided(
-                    if direction_sign == RealSign::Negative && !derivative_order.is_multiple_of(2) {
-                        match sign {
-                            RealSign::Positive => RealSign::Negative,
-                            RealSign::Negative => RealSign::Positive,
-                            RealSign::Zero => unreachable!("the incident germ sign is nonzero"),
-                        }
-                    } else {
-                        sign
-                    },
-                );
+    crate::policy::classify_with_work(|| {
+        let mut coefficients = Cow::Borrowed(polynomial.coefficients());
+        let direction_sign = match direction {
+            BezierParameterRayDirection2::Decreasing => RealSign::Negative,
+            BezierParameterRayDirection2::Increasing => RealSign::Positive,
+        };
+        let mut derivative_order = 0_usize;
+        loop {
+            decided!(crate::policy::decided_after_work(()));
+            match real_sign(&Real::eval_poly(&coefficients, anchor), policy) {
+                Some(RealSign::Zero) => {}
+                Some(sign @ (RealSign::Positive | RealSign::Negative)) => {
+                    return Classification::Decided(
+                        if direction_sign == RealSign::Negative
+                            && !derivative_order.is_multiple_of(2)
+                        {
+                            match sign {
+                                RealSign::Positive => RealSign::Negative,
+                                RealSign::Negative => RealSign::Positive,
+                                RealSign::Zero => unreachable!("the incident germ sign is nonzero"),
+                            }
+                        } else {
+                            sign
+                        },
+                    );
+                }
+                None => return Classification::Uncertain(UncertaintyReason::RealSign),
             }
-            None => return Classification::Uncertain(UncertaintyReason::RealSign),
+            if coefficients.len() == 1 {
+                unreachable!("a normalized parameter polynomial is nonzero");
+            }
+            coefficients = Cow::Owned(polynomial_derivative(&coefficients));
+            derivative_order += 1;
         }
-        if coefficients.len() == 1 {
-            unreachable!("a normalized parameter polynomial is nonzero");
-        }
-        coefficients = polynomial_derivative(&coefficients);
-        derivative_order += 1;
-    }
+    })
 }
 
+/// Recognize a strict sign change. A zero endpoint alone cannot certify a crossing.
 const fn real_signs_are_opposite(first: RealSign, second: RealSign) -> bool {
     matches!(
         (first, second),

@@ -55,6 +55,9 @@ fn bivariate_bilinear_factorizations(
     )
 }
 
+/// Select a unique constrained fillet on an oblique chord with independent endpoint
+/// fields. Check the filled result and subsequent offset by certified symmetric
+/// difference against the constructed reference.
 #[test]
 fn independent_oblique_chords_support_constrained_fillet_families() {
     use crate::{Curve2, CurveFillet2, CurveFilletContact2, CurvePath2};
@@ -438,6 +441,9 @@ fn retained_incident_bridge_reports_denied_refinement_at_a_stationary_bound() {
     }
 }
 
+/// Compare both translated endpoint coordinates with independently constructed values.
+/// Check exact equality and nearby separation under either traversal of the oblique
+/// chord.
 #[test]
 fn independent_oblique_offset_coordinates_replay_exact_equalities_and_separation() {
     let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
@@ -554,6 +560,8 @@ fn independent_chord_linear_forms_replay_exact_coefficient_relations() {
     }
 }
 
+/// Compose translation, reflection and their joint inverse for 64 cycles. Check
+/// intermediate images in order and preserve sharing of the original selected source.
 #[test]
 fn repeated_point_similarities_keep_one_original_selected_field() {
     let affine = |entries: [i8; 6]| {
@@ -682,6 +690,8 @@ fn point_similarity_composition_preserves_retained_policy_barriers() {
     ));
 }
 
+/// Multiply sparse zero shapes on either side through ordinary and fallible bivariate
+/// products. Require canonical empty coefficients even when a parameter factor is empty.
 #[test]
 fn bivariate_products_accept_empty_zero_coefficients() {
     let nonzero = BivariatePolynomial::new(vec![
@@ -717,6 +727,8 @@ fn bivariate_products_accept_empty_zero_coefficients() {
     );
 }
 
+/// Intersect center traces related by `s = 2t` in either operand order. Each original
+/// normal constraint must follow its own parameter through rational conversion.
 #[test]
 fn domain_component_normal_constraints_follow_swapped_operands() {
     let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
@@ -947,6 +959,8 @@ fn region_parameter(parameter: BezierParameter2) -> CurveParameter2 {
     CurveParameter2::from(parameter)
 }
 
+/// Recover two independently selected cubic roots from the two branches of a quadratic
+/// formula. Compare each with both originals inside the shared coefficient field.
 #[test]
 fn formula_roots_compare_in_their_existing_native_coefficient_field() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -1718,6 +1732,8 @@ fn conic_owned_endpoint_degree_guard_preserves_cubic_crossings() {
     }
 }
 
+/// Keep the pole at `3/4` visible on `[0,2]` even with a known endpoint hit. A side test
+/// alone would miss the second contact.
 #[test]
 fn conic_owned_endpoint_still_requires_a_pole_free_range() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -1759,6 +1775,8 @@ fn conic_owned_endpoint_still_requires_a_pole_free_range() {
     }
 }
 
+/// Select a contact of `(t,(2t−1)²)` with a horizontal chord directly in the retained
+/// field. Check residual contact ownership after reversal and homogeneous rescaling.
 #[test]
 fn chord_rational_contact_ownership_preserves_selected_fiber_parameters() {
     let half = r!(1 / 2);
@@ -2002,6 +2020,8 @@ fn regularized_vector_tangent_owns_selected_stationary_endpoints() {
     }
 }
 
+/// Import `(u,0)` with `4u²=α` and `α⁶⁵=1/2`. Preserve the local coordinate relation
+/// even with a degree-130 projection available.
 #[test]
 fn bounded_point_import_preserves_a_cached_local_field() {
     let half = r!(1 / 2);
@@ -2074,6 +2094,9 @@ fn bounded_point_import_preserves_a_cached_local_field() {
     }
 }
 
+/// Import a selected parallel point at `√(1/2)` through three parameter representations.
+/// Compare the homogeneous coordinates with direct evaluation at zero and positive
+/// distances.
 #[test]
 fn bounded_point_import_reuses_certified_native_fiber_parameters() {
     let half = r!(1 / 2);
@@ -2294,6 +2317,8 @@ fn selected_fiber_points_reuse_projective_roots_without_global_promotion() {
     }
 }
 
+/// Decline to express a cubic fiber through a quadratic tower. Leave the alternate
+/// representation caches empty and prove zero directly from the defining incidence.
 #[test]
 fn nonquadratic_selected_fiber_keeps_its_defining_authority() {
     let half = r!(1 / 2);
@@ -2353,6 +2378,8 @@ fn clip_aligned_overlap_for_test(
     }
 }
 
+/// Specialize every coefficient row on both quadratic branches. Each resulting zero must
+/// retain its scalar certificate across the tested axis layouts.
 #[test]
 fn fiber_specialization_retains_native_quadratic_root_certificates() {
     let half = r!(1 / 2);
@@ -2388,6 +2415,8 @@ fn fiber_specialization_retains_native_quadratic_root_certificates() {
     }
 }
 
+/// Substitute four signed values into ragged coefficient rows. Check surviving zero
+/// rows, axis order and the dense coefficients of the specialized fiber.
 #[test]
 fn fiber_specialization_preserves_axis_order_and_ragged_zero_rows() {
     let rows = vec![
@@ -2436,6 +2465,8 @@ fn fiber_specialization_preserves_axis_order_and_ragged_zero_rows() {
     }
 }
 
+/// Require exact equality across native, selected and recursive encodings before
+/// approximation. Equal cuts in either order must fail range construction.
 #[test]
 fn recursive_scalar_comparison_replays_exact_equality_before_approximation() {
     let half = r!(1 / 2);
@@ -2491,6 +2522,9 @@ fn recursive_scalar_comparison_replays_exact_equality_before_approximation() {
     }
 }
 
+/// Compare small shifts of a local root with a separately stored copy of the same
+/// generator. Preserve exact order under a negative gauge without building a projected
+/// parameter.
 #[test]
 fn recursive_local_root_orders_against_close_coefficient_generators() {
     let half = r!(1 / 2);
@@ -3092,6 +3126,8 @@ fn exterior_chord_contact_deflation_preserves_other_contacts() {
     }
 }
 
+/// Recover endpoints zero and one in the original field after rational, radical and
+/// negative transcendental rescaling of the quadratic.
 #[test]
 fn recursive_quadratic_endpoint_roots_keep_the_original_field() {
     let one = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
@@ -3125,6 +3161,9 @@ fn recursive_quadratic_endpoint_roots_keep_the_original_field() {
     }
 }
 
+/// Factor a certified unit-circle endpoint from a chord contact equation. Verify contact
+/// count, retained field, parameters and tangent cross signs through reversal and
+/// tangency.
 #[test]
 fn certified_circle_chord_endpoint_factor_preserves_roots_and_field() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -3258,6 +3297,9 @@ fn certified_circle_chord_endpoint_factor_preserves_roots_and_field() {
     }
 }
 
+/// Bound coordinates with a certified positive weight of `2⁻³⁰⁰⁰` hidden by a
+/// trigonometric identity. The scalar zero classifier alone cannot verify the
+/// denominator.
 #[test]
 fn recursive_projective_bounds_reuse_positive_denominator_certificate() {
     let one = DenseTensorPolynomial::try_new(vec![], vec![Real::one()]).unwrap();
@@ -3313,6 +3355,8 @@ fn recursive_projective_bounds_reuse_positive_denominator_certificate() {
     );
 }
 
+/// Enclose both sums and differences of nested radicals under rescaling. Check
+/// containment at refinement depths from zero through 1024.
 #[test]
 fn recursive_projective_bounds_enclose_scaled_nested_radicals() {
     let half = r!(1 / 2);
@@ -3395,6 +3439,8 @@ fn recursive_projective_bounds_enclose_scaled_nested_radicals() {
     }
 }
 
+/// Enclose the selected cube root of one half without a scalar witness. Check the
+/// interval against its defining cubic and unit range at each refinement.
 #[test]
 fn recursive_projective_bounds_keep_unwitnessed_source_fallback() {
     let half = r!(1 / 2);
@@ -3442,6 +3488,8 @@ fn recursive_projective_bounds_keep_unwitnessed_source_fallback() {
     ));
 }
 
+/// Replay a radical expression with and without a retained root. Even a witnessed but
+/// unused root must keep the scalar on the selected publication path.
 #[test]
 fn recursive_scalar_native_replay_preserves_selected_source_authority() {
     let half = r!(1 / 2);
@@ -3497,6 +3545,9 @@ fn recursive_scalar_native_replay_preserves_selected_source_authority() {
     }
 }
 
+/// Remove shared projective content while preserving orientation, field identity and
+/// cached witnesses. Check shared subexpressions and unchanged entries by allocation
+/// identity.
 #[test]
 fn recursive_projective_content_normalization_preserves_selected_fields() {
     fn assert_witnesses_scaled(
@@ -3621,6 +3672,8 @@ fn recursive_projective_content_normalization_preserves_selected_fields() {
     }
 }
 
+/// Publish `π + √(1/2) + √3` through a linear defining equation with a nonrational
+/// coefficient. Keep the source selection and check the exact residual.
 #[test]
 fn recursive_scalar_publication_accepts_general_exact_witnesses() {
     let half = r!(1 / 2);
@@ -3677,6 +3730,8 @@ fn recursive_scalar_publication_accepts_general_exact_witnesses() {
     );
 }
 
+/// Nest positive radicals over `α⁶⁵=1/2` with repeated references to each previous
+/// value. Check containment and trace source refinement as depth increases.
 #[test]
 fn recursive_bounds_refine_each_shared_source_once() {
     let half = r!(1 / 2);
@@ -3774,6 +3829,8 @@ fn recursive_bounds_refine_each_shared_source_once() {
     );
 }
 
+/// Discover `65/128` by bisection and retain the degree-65 source equation even after
+/// the isolator acquires an exact root.
 #[test]
 fn recursive_source_refinement_keeps_its_equation_after_an_exact_midpoint() {
     let policy = CurveContext::STRICT;
@@ -3815,6 +3872,8 @@ fn recursive_source_refinement_keeps_its_equation_after_an_exact_midpoint() {
     );
 }
 
+/// Resolve cancellation against `√(1/2)` and perturbations of `2⁻²⁵⁶` using the
+/// correlated witness when short interval refinement cannot determine the sign.
 #[test]
 fn recursive_sign_replays_correlated_real_witness_before_deep_intervals() {
     let half = r!(1 / 2);
@@ -3877,6 +3936,8 @@ fn recursive_sign_replays_correlated_real_witness_before_deep_intervals() {
     }
 }
 
+/// Recover and cache a scalar witness independently of inactive generators in base and
+/// extended fields. An active unwitnessed generator still needs a sign proof.
 #[test]
 fn recursive_real_witnesses_do_not_require_unused_selected_generators() {
     let parameter = algebraic_parameter(vec![
@@ -3943,6 +4004,8 @@ fn recursive_real_witnesses_do_not_require_unused_selected_generators() {
     }
 }
 
+/// Require a coefficient with a retained real witness to produce a singleton enclosure
+/// even when its source has an isolating interval.
 #[test]
 fn retained_real_witnesses_collapse_recursive_source_box_coefficients() {
     let half = r!(1 / 2);
@@ -3974,6 +4037,8 @@ fn retained_real_witnesses_collapse_recursive_source_box_coefficients() {
     assert_eq!(interval.upper, exact);
 }
 
+/// Keep unused radical extensions from obstructing exact bounds. An active unresolved
+/// radical must still prevent publication of an enclosure.
 #[test]
 fn unused_positive_radicals_do_not_block_recursive_enclosures() {
     // 0 < 2^-600 < 1, so 1-cos(2^-600) is strictly positive, but
@@ -4157,6 +4222,8 @@ fn coefficient_precision_uses_certified_dyadic_bounds_for_signed_surds() {
     }
 }
 
+/// Order a selected zero-offset point against an ordinary cut on the same source. Check
+/// strict horizontal separation, equal height and dispatch through the correlated field.
 #[test]
 fn selected_zero_distance_source_axis_order_stays_in_its_correlated_field() {
     let source =
@@ -4220,6 +4287,8 @@ fn selected_zero_distance_source_axis_order_stays_in_its_correlated_field() {
     }
 }
 
+/// Exercise the affine sign rules for quadratic branches, including a negative
+/// discriminant, a double root and changes of sign between distinct roots.
 #[test]
 fn quadratic_affine_root_signs_cover_exact_branch_configurations() {
     use RealSign::{Negative, Positive, Zero};
@@ -4270,6 +4339,8 @@ fn quadratic_affine_root_signs_cover_exact_branch_configurations() {
     );
 }
 
+/// Check how root order and orientation set the tangent cross sign at a circle contact.
+/// A double root must give zero.
 #[test]
 fn recursive_circle_contact_tangent_sign_follows_root_branch() {
     use RealSign::{Negative, Positive, Zero};
@@ -4520,6 +4591,9 @@ fn exact_radial_chord_replays_a_retained_circle_endpoint_contact() {
     }
 }
 
+/// Require a complete intersection between a nonuniform rational cusp parallel and a
+/// quarter-circle join. Repeat the query with the circle carried by a zero-distance
+/// parallel in either operand order.
 #[test]
 fn nonuniform_rational_cusp_parallel_intersects_round_join_quarter() {
     let third = r!(1 / 3);
@@ -4645,6 +4719,8 @@ fn nonuniform_rational_cusp_parallel_intersects_round_join_quarter() {
     }
 }
 
+/// Check that a finite chart ending at a stationary source retains the contacts of its
+/// regular one-sided branch. Require complete isolated contact evidence.
 #[test]
 fn finite_domain_admits_one_sided_source_cusp_contacts() {
     let third = r!(1 / 3);
@@ -4811,6 +4887,8 @@ fn finite_domain_admits_one_sided_source_cusp_contacts() {
     }
 }
 
+/// Use the two sides of the semicubical cusp with opposite normal sheets. Reject a
+/// spurious source diagonal and retain the isolated off-diagonal contacts.
 #[test]
 fn odd_source_cusp_branches_do_not_saturate_a_false_source_diagonal() {
     // P(u)=((2u-1)^2,(2u-1)^3) has opposite one-sided normal sheets at
@@ -4875,6 +4953,8 @@ fn odd_source_cusp_branches_do_not_saturate_a_false_source_diagonal() {
     }
 }
 
+/// Certify the endpoint crossing from transverse rational tangents without requiring an
+/// exterior continuation of the parallel.
 #[test]
 fn rational_parallel_endpoint_uses_transverse_tangent_before_exterior_germs() {
     let policy = CurveContext::STRICT;
@@ -5172,6 +5252,8 @@ fn selected_fiber_rational_quarter_overlap(
     (circle, quarter, overlap.clone())
 }
 
+/// Import a translated contact with only the selected source needed for its coordinates.
+/// Check the exact homogeneous residuals with and without a translation by π.
 #[test]
 fn translated_selected_contact_import_omits_the_unused_center() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5416,6 +5498,8 @@ fn selected_overlap_rejects_the_opposite_half_before_diameter_inversion() {
     }
 }
 
+/// Order `1/4` and `1/2` on coincident supports. A point on the shared circle inside a
+/// broad isolator need not satisfy the selected parameter equation.
 #[test]
 fn selected_fiber_circle_overlap_does_not_prove_source_parameter_identity() {
     let quarter = r!(1 / 4);
@@ -5613,6 +5697,8 @@ fn selected_fiber_rational_component_publishes_its_isolated_endpoint() {
     }
 }
 
+/// Compare quarter circles from centers on opposite normal sheets. Distinguish the
+/// authored overlap from a conjugate tangency or disjoint component under reversal.
 #[test]
 fn selected_fiber_rational_component_rejects_the_conjugate_circle() {
     let half = r!(1 / 2);
@@ -6591,6 +6677,8 @@ fn mapped_overlap_angle_queries_observe_requested_policy() {
     );
 }
 
+/// Recover the mapped midpoint with an approximate terminal at several refinements. A
+/// cached singleton must never turn a subsequent strict query into a certified decision.
 #[test]
 fn mapped_parallel_bracket_cache_does_not_launder_a_terminal() {
     let (_, _, overlap) = general_analytic_circle_overlap(&CurveContext::STRICT);
@@ -6962,6 +7050,8 @@ fn selected_fiber_quartile_parameters(
     (first, second, half.sqrt().unwrap())
 }
 
+/// Partition six simple roots among a closed finite chart and incident extensions. Check
+/// endpoint ownership, shifts, reversal and both square-free settings.
 #[test]
 fn selected_axis_projection_owns_finite_ranges_and_incident_roots() {
     use crate::bezier_parameter::BezierParameterRay2;
@@ -7299,6 +7389,9 @@ fn selected_projection_replays_selected_boundaries_under_the_original_policy() {
     }
 }
 
+/// Restrict monotonicity and control-hull pruning to the certified range. Exterior
+/// continuation reveals a second visit to a node and two crossings missed by the native
+/// hull.
 #[test]
 fn native_pruning_certificates_require_the_consumed_parameter_range() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -7444,6 +7537,8 @@ fn finite_parallel_regularity_clips_against_selected_endpoint_authorities() {
     }
 }
 
+/// Check the shared chord and parameter handle sizes, endpoint order and storage
+/// identity. Reversal must exchange the exact endpoints.
 #[test]
 fn algebraic_chord_is_one_word_and_reverses_without_rounding() {
     let policy = CurveContext::STRICT;
@@ -7483,6 +7578,8 @@ fn algebraic_chord_is_one_word_and_reverses_without_rounding() {
     assert_eq!(reversed.reversed(), chord);
 }
 
+/// Remove the normalized tangent shortcut and repeatedly split the retained chord.
+/// Compare tangent signs against the original support in either direction.
 #[test]
 fn split_chord_linear_tangents_reuse_the_oriented_support() {
     let half = r!(1 / 2);
@@ -7551,6 +7648,8 @@ fn split_chord_linear_tangents_reuse_the_oriented_support() {
     }
 }
 
+/// Reverse nested retained chords on axes and oblique lines. Check direction, side and
+/// winding against exact queries on either side of the support.
 #[test]
 fn nested_procedural_chord_reversals_match_exact_side_and_winding() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7815,6 +7914,8 @@ fn coordinate_refinement_requires_valid_terminal_bounds() {
     }
 }
 
+/// Vary traversal, signed displacement and endpoint limits of axial and oblique chords.
+/// Compare the retained parallel endpoints with exact finite-domain coordinates.
 #[test]
 fn retained_parallel_preserves_reversed_finite_chord_domains() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -8052,6 +8153,9 @@ fn provenance_support_represents_a_chord_between_correlated_cuts() {
     }
 }
 
+/// Try five enclosure operations on fresh expressions that resist a 512-bit sign
+/// decision. Require certified evaluation and containment of each known witness whenever
+/// bounds are supplied.
 #[test]
 fn real_interval_enclosures_do_not_consume_topology_approximation() {
     for policy in [CurveContext::APPROXIMATE_512, CurveContext::STRICT] {
@@ -8120,6 +8224,8 @@ fn real_interval_enclosures_do_not_consume_topology_approximation() {
     }
 }
 
+/// Separate chord envelopes with gaps of `2⁻⁸⁰` and `2⁻⁶⁰⁰` around `√2` and π. Check
+/// refinement and containment across axes and traversal directions.
 #[test]
 fn conservative_chord_envelopes_preserve_requested_refinement() {
     for coordinate in [Real::from(2_i8).sqrt().unwrap(), Real::pi()] {
@@ -8213,6 +8319,8 @@ fn conservative_chord_envelopes_preserve_requested_refinement() {
     }
 }
 
+/// Construct a chord from two copies of one selected point. Certified coincidence must
+/// report a zero-length line.
 #[test]
 fn algebraic_chord_rejects_a_certified_zero_length() {
     let point = CurvePoint2::from(pt!(3, -4));
@@ -8631,6 +8739,8 @@ fn independent_algebraic_point_oblique_projections_compare_exactly() {
     }
 }
 
+/// Locate a transverse interior chord crossing at rational parameter `1/2` under both
+/// policies with independently selected chord endpoints.
 #[test]
 fn independent_field_algebraic_chord_intersects_rational_curve_under_both_policies() {
     let half = r!(1 / 2);
@@ -8908,6 +9018,8 @@ fn independent_field_algebraic_chord_intersects_rational_curve_under_both_polici
     }
 }
 
+/// Intersect a retained displaced chord with rational curves. Check crossing signs and
+/// overlap orientation on the physical offset support through reversal.
 #[test]
 fn retained_offset_chord_rational_intersections_select_the_physical_support() {
     let third = r!(1 / 3);
@@ -9313,6 +9425,8 @@ fn retained_offset_chord_rational_intersections_select_the_physical_support() {
     }
 }
 
+/// Keep both parameter visits to a single chord endpoint on a noninjective rational
+/// curve. Their tangent crosses must have opposite signs.
 #[test]
 fn independent_field_chord_retains_both_noninjective_endpoint_preimages() {
     let third = r!(1 / 3);
@@ -9931,6 +10045,9 @@ fn mixed_chord_pair_axis_order_keeps_oblique_supports_in_the_retained_field() {
     }
 }
 
+/// Project a vertical parallel onto the source height and compare independent replays on
+/// the same support. Reversal changes the signed distance and a larger shift separates
+/// the carriers.
 #[test]
 fn cardinal_algebraic_parallel_projects_source_coordinates_exactly() {
     for requested in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -62807,6 +62924,221 @@ fn parallel_identity_proof_requires_live_work() {
         assert_eq!(
             parallel.strict_distance_is_zero(),
             Classification::Decided(d == 0)
+        );
+    }
+}
+
+/// The constant weight shortcut and root isolation share the same work
+/// requirement. Retry against a constant and a polynomial vanishing at 1/2.
+#[test]
+fn finite_polynomial_guard_requires_live_work() {
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let checks = || {
+            [
+                vec![],
+                vec![Real::zero()],
+                vec![Real::one(), Real::zero()],
+                vec![Real::one(), Real::from(-2)],
+            ]
+            .map(|p| polynomial_is_nonzero_on_parameter_range(&p, &range, &policy).unwrap())
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                checks(),
+                [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 4]
+            )
+        });
+        assert_eq!(
+            checks(),
+            [false, false, true, false].map(Classification::Decided)
+        );
+    }
+}
+
+/// The simultaneous equations 0=0 and 1=0 have no common root.
+/// A denied query cannot publish that empty list or a full component.
+#[test]
+fn constant_incidence_preserves_work_refusal() {
+    let range = CurveParameterRange2::unit();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let solve = |k| {
+            common_polynomial_roots(
+                vec![Real::zero()],
+                vec![Real::from(k)],
+                CurveParameterDomain2::new(&range, None),
+                &policy,
+            )
+            .unwrap()
+        };
+        crate::test_support::after_denial(|| {
+            for k in [1, 0] {
+                assert_eq!(
+                    solve(k),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
+            }
+        });
+        assert_eq!(
+            solve(1),
+            Classification::Decided(BezierParallelIncidence2::Parameters(vec![]))
+        );
+        assert_eq!(
+            solve(0),
+            Classification::Decided(BezierParallelIncidence2::EntireCurve)
+        );
+    }
+}
+
+/// An empty barrier search cannot release the requested ray under
+/// denial. With fresh work, a barrier excludes itself and the far side.
+#[test]
+fn incident_polynomial_filter_requires_live_work() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for direction in [
+            BezierParameterRayDirection2::Increasing,
+            BezierParameterRayDirection2::Decreasing,
+        ] {
+            let parameters = if direction == BezierParameterRayDirection2::Increasing {
+                [1, 2, 3]
+            } else {
+                [-1, -2, -3]
+            };
+            let values = parameters.map(|t| BezierParameter2::Exact(Real::from(t)));
+            let filter = |barrier| {
+                retain_parameters_before_incident_barrier(
+                    values.to_vec(),
+                    barrier,
+                    direction,
+                    &policy,
+                )
+                .unwrap()
+            };
+            let first = || {
+                first_incident_ray_polynomial_root(&[], &Real::zero(), direction, &policy).unwrap()
+            };
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    [
+                        first().map(drop),
+                        filter(None).map(drop),
+                        filter(Some(&values[1])).map(drop)
+                    ],
+                    [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 3]
+                );
+            });
+            assert_eq!(first(), Classification::Decided(None));
+            assert_eq!(filter(None), Classification::Decided(values.to_vec()));
+            assert_eq!(
+                filter(Some(&values[1])),
+                Classification::Decided(vec![values[0].clone()])
+            );
+        }
+    }
+}
+
+/// At the origin the first nonzero term of t³ changes sign across
+/// the anchor. A denied Taylor sign must remain a resource refusal.
+#[test]
+fn incident_polynomial_anchor_sign_preserves_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let cubic = crate::tests::decided(
+            polynomial_from_coefficients(
+                vec![Real::zero(), Real::zero(), Real::zero(), Real::one()],
+                &policy,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let signs = || {
+            [
+                BezierParameterRayDirection2::Decreasing,
+                BezierParameterRayDirection2::Increasing,
+            ]
+            .map(|direction| {
+                polynomial_incident_anchor_sign(&cubic, &Real::zero(), direction, &policy)
+            })
+        };
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                signs(),
+                [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 2]
+            )
+        });
+        assert_eq!(
+            signs(),
+            [RealSign::Negative, RealSign::Positive].map(Classification::Decided)
+        );
+    }
+}
+
+/// Half-angle transport sends the chart midpoint to 3/4 for q=1/2.
+/// Check scalar, comparison, bracket and reflected-bracket decisions
+/// under refusal and again with fresh work.
+#[test]
+fn chamfer_transport_requires_live_work() {
+    use BezierAlgebraicCuspSemicircleParameterBracket2::Exact;
+    let half = r!(1 / 2);
+    let three_quarters = r!(3 / 4);
+    let source = BezierAlgebraicCuspSemicircleParameter2::Exact(half.clone());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let value = || cusp_chamfer_parameter_value(&half, &half, &policy).unwrap();
+        let complement =
+            || cusp_chamfer_parameter_uses_complement(&source, &half, &policy).unwrap();
+        let order = || {
+            cusp_chamfer_parameter_order_to_real(&source, &half, &three_quarters, &policy).unwrap()
+        };
+        let bracket = || cusp_chamfer_parameter_bracket(&source, &half, 0, &policy).unwrap();
+        let reflect =
+            || complement_cusp_parameter_bracket(Exact(three_quarters.clone()), &policy).unwrap();
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                [
+                    value().map(drop),
+                    complement().map(drop),
+                    order().map(drop),
+                    bracket().map(drop),
+                    reflect().map(drop)
+                ],
+                [Classification::Uncertain(UncertaintyReason::BudgetExhausted); 5]
+            );
+        });
+        assert_eq!(value(), Classification::Decided(three_quarters.clone()));
+        assert_eq!(complement(), Classification::Decided(false));
+        assert_eq!(order(), Classification::Decided(std::cmp::Ordering::Equal));
+        assert!(matches!(bracket(),Classification::Decided(Exact(t)) if t==three_quarters));
+        assert!(matches!(reflect(),Classification::Decided(Exact(t)) if t==r!(1 / 4)));
+    }
+}
+
+/// At v=q=1 the original coordinate has a pole. The complementary
+/// chart uses q=−1 and owns the finite parameter 1/2. Neither outcome
+/// may be inferred from a refused comparison.
+#[test]
+fn chamfer_chart_pole_distinguishes_denial_from_invalid_range() {
+    let source = BezierAlgebraicCuspSemicircleParameter2::Exact(Real::one());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let choose = || cusp_chamfer_parameter_uses_complement(&source, &Real::one(), &policy);
+        let raw = || cusp_chamfer_parameter_value(&Real::one(), &Real::one(), &policy);
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                raw(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+            assert!(matches!(
+                choose(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        assert!(matches!(raw(), Err(CurveError::InvalidBezierRange)));
+        assert_eq!(choose().unwrap(), Classification::Decided(true));
+        assert_eq!(
+            cusp_chamfer_parameter_value(&Real::one(), &-Real::one(), &policy).unwrap(),
+            Classification::Decided(r!(1 / 2))
         );
     }
 }

@@ -93,6 +93,7 @@ def check_reviewed_sources(report):
         "bezier_region/tests.rs",
         "bezier_offset/conversion_tests.rs",
         "bezier_offset/parallel.rs",
+        "bezier_offset.rs",
         "curve.rs",
         "curve_corner_cuts.rs",
         "curve_evaluation.rs",

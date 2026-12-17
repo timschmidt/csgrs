@@ -52562,6 +52562,43 @@ Local evidence branch `rustdoc-parallel-evaluation-20261217` at
 `472799512dc1e7a7b8f7769adfffd0511e71f8eb` retains `docs/evidence/2026-12-17-parallel-evaluation`
 (40 files, 640,006 bytes, digest `0322a08306ca2d2f7420a0ec25a99d356bcb355905d2dcf60a8a9d946827916b`).
 
+## Hypercurve polynomial guards and chamfer transport (17 December 2026)
+
+Base `4a8b69528c594be2567e4a4066be4776dd21deac`. For P14, P17–P20 and P37, checked polynomial
+range guards, shared roots, incident extensions and cusp chart transport
+in `crates/hypercurve/src/bezier_offset.rs`. Traced selected-root and
+radical signs, chord orientation, equality, projection limits and callers.
+Documented 41 declarations including the incidence payload and six
+handwritten equality methods. The source checker now guards the module.
+Checked 53 additional registered fixtures in
+`crates/hypercurve/src/bezier_offset/conversion_tests.rs` against their
+assertions. These are scoped reviews.
+
+Six new tests reproduced publication after work refusal. Constant
+polynomials, empty incidence and barrier lists, one-sided signs, scalar
+chamfer transport and exact reflected cuts now pass through the shared
+work checks. A fresh query distinguishes an invalid chart from denial and
+recovers the complementary cut. Truncate the owned ray roots in place and
+borrow the initial polynomial until differentiation is necessary. The
+shared polynomial derivative still allocates. The checks do not establish
+a total allocation bound.
+
+Both configurations rejected three deliberate omissions. Library and
+test-build comparisons removed 100 gaps each with no new omissions.
+The inventories still show ten nonpublic declarations and 286 registered
+tests without descriptions, plus generated members and named exports.
+
+Passed 103 default and 349 optimized all-feature tests including the
+59 new or newly documented fixtures in the latter selection. Formatting,
+Hypercurve all-feature library and test Clippy with warnings denied,
+10 doctests per configuration, both private HTML and JSON builds, compiler
+test expansions and focused script checks passed. Full workflows remain
+waived. No performance or repository-wide coverage claim.
+
+Local evidence branch `rustdoc-chamfer-transport-20261217` at
+`dfa31f6c7d42a6ebb26eb62f29491ad535bbd234` retains `docs/evidence/2026-12-17-chamfer-transport`
+(37 files, 561,502 bytes, digest `78ea9c9142f3b18c8ca3b57c4e3b9b6dc82c954529e90d57fe4050b3c2d76d67`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52798,7 +52835,7 @@ point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
 Keep comparing private test and library inventories with matching features.
-The separate libtest inventory still needs 339 conversion test descriptions in
+The separate libtest inventory still needs 286 conversion test descriptions in
 `crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Exercise
 denial during retained-circle parameter recovery, crossing derivative
 evaluation and contact ordering after earlier successful roots.
