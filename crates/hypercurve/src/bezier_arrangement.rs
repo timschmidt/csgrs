@@ -849,17 +849,21 @@ fn retained_endpoint_data(
         }
         BezierSplitFragment2::AlgebraicChord(chord) => {
             let endpoint_key = |endpoint: &crate::CurvePoint2| match endpoint {
-                crate::CurvePoint2(CurvePointData2::Exact(point)) => {
-                    Some(RetainedEndpointKey::Exact(Box::new(point.clone())))
-                }
+                crate::CurvePoint2(CurvePointData2::Exact(point)) => Classification::Decided(Some(
+                    RetainedEndpointKey::Exact(Box::new(point.clone())),
+                )),
                 crate::CurvePoint2(CurvePointData2::Algebraic(point)) => {
-                    let point = point.resolved(policy)?;
-                    Some(RetainedEndpointKey::Algebraic {
-                        x: Box::new(point.x()?.representation()?.clone()),
-                        y: Box::new(point.y()?.representation()?.clone()),
+                    point.resolved(policy).map(|image| {
+                        let (x, y) = retained_algebraic_coordinate_roots(image?)?;
+                        Some(RetainedEndpointKey::Algebraic {
+                            x: Box::new(x.clone()),
+                            y: Box::new(y.clone()),
+                        })
                     })
                 }
-                crate::CurvePoint2(CurvePointData2::AlgebraicChordPair(_)) => None,
+                crate::CurvePoint2(CurvePointData2::AlgebraicChordPair(_)) => {
+                    Classification::Decided(None)
+                }
                 crate::CurvePoint2(CurvePointData2::AlgebraicCuspChord(_))
                 | crate::CurvePoint2(CurvePointData2::AlgebraicCuspChordDerived(_))
                 | crate::CurvePoint2(CurvePointData2::AlgebraicChordParallel(_))
@@ -869,11 +873,11 @@ fn retained_endpoint_data(
                     | CurvePointData2::Endpoint(_)
                     | CurvePointData2::Polynomial(_)
                     | CurvePointData2::RationalImage(_),
-                ) => None,
+                ) => Classification::Decided(None),
             };
             let mut data = retained_topology_endpoint_data(arrangement_fragment);
-            data.start = endpoint_key(chord.start());
-            data.end = endpoint_key(chord.end());
+            data.start = decided!(endpoint_key(chord.start()), Some);
+            data.end = decided!(endpoint_key(chord.end()), Some);
             Some(Classification::Decided(data))
         }
         BezierSplitFragment2::AlgebraicCuspSemicircle(_) => Some(Classification::Decided(

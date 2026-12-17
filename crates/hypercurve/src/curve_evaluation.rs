@@ -1031,7 +1031,9 @@ mod tests {
                 .point_at_with_policy(&parameter, &policy)
                 .unwrap()
                 .value;
-            let image = point.as_algebraic().unwrap().resolved(&policy).unwrap();
+            let image =
+                crate::test_support::decided(point.as_algebraic().unwrap().resolved(&policy))
+                    .unwrap();
             assert!(image.shares_storage(&cached));
         }
     }

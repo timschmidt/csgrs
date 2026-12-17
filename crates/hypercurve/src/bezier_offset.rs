@@ -13296,7 +13296,7 @@ fn algebraic_chord_endpoint_bounds_refined_impl(
     if local_only {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     }
-    let Some(image) = image.resolved(policy) else {
+    let Some(image) = decided!(image.resolved(policy)) else {
         return Classification::Uncertain(UncertaintyReason::Unsupported);
     };
     let (Some(x), Some(y)) = (

@@ -113,15 +113,23 @@ pub struct BezierParameterInterval {
 /// code can assert that the object was validated as a singleton isolator.
 #[derive(Clone, Debug)]
 pub struct BezierAlgebraicParameter2 {
+    /// Shared definition, isolator and evidence for this selected real root.
     data: Arc<BezierAlgebraicParameterData>,
 }
 
 #[derive(Debug)]
+/// Immutable view of one root selection. Refinement can replace the
+/// interval while retaining the same witnesses and source chart.
 struct BezierAlgebraicParameterData {
+    /// Power polynomial whose real root is selected by the interval.
     polynomial: BezierParameterPolynomial,
+    /// Current isolating bounds, possibly tighter than another handle’s.
     interval: BezierParameterInterval,
+    /// Certified number of distinct selected roots, one for a singleton.
     root_count: usize,
+    /// Scalar witnesses, isolation evidence and projected images shared across refinements.
     shared: Arc<BezierAlgebraicParameterSharedData>,
+    /// Composed source map for a projective image, absent for an original selection.
     projective_source: Option<Arc<BezierAlgebraicParameterProjectiveSource>>,
 }
 
@@ -130,11 +138,17 @@ struct BezierAlgebraicParameterData {
 /// of transformed roots.
 #[derive(Debug)]
 struct BezierAlgebraicParameterProjectiveSource {
+    /// Original selected root before the sequence of chart changes.
     root: BezierAlgebraicParameter2,
+    /// Constant and linear coefficients above the fraction bar.
     numerator: [Real; 2],
+    /// Constant and linear coefficients of the denominator, which must be nonzero at the selection.
     denominator: [Real; 2],
 }
 
+/// Divide both rows by the first stored nonzero rational scale, searching
+/// the denominator first. Leave the chart untouched if no such scale is
+/// available. This limits common factors without changing the pole set.
 pub(crate) fn normalized_projective_chart(
     mut numerator: [Real; 2],
     mut denominator: [Real; 2],
@@ -157,28 +171,52 @@ pub(crate) fn normalized_projective_chart(
 }
 
 #[derive(Debug, Default)]
+/// Evidence reusable by handles selecting the same algebraic value.
+/// A projective change of value starts a fresh set of caches.
 struct BezierAlgebraicParameterSharedData {
+    /// A certified exact scalar for this selection, including a witness learned after reconstruction.
     represented_exact_point: OnceLock<Real>,
+    /// A completed optional reconstruction found no scalar. An undecided
+    /// attempt leaves this flag clear and a later witness takes precedence.
     point_reconstruction_exhausted: AtomicBool,
+    /// Sturm chain shared when interval refinement needs root counts.
     sturm_sequence: OnceLock<Arc<UnivariateSturmSequence>>,
+    /// A multiplicity certificate when available. A singleton can still be a multiple root.
     simple_root: OnceLock<bool>,
+    /// Projected point and derivative prefixes keyed by curve and representation.
     rational_images: Mutex<Vec<RetainedRationalBezierAlgebraicImages>>,
 }
 
 #[derive(Debug)]
+/// Completed coordinate projections for one curve at this selection.
+/// Retained expressions would refer back to the parameter and form a cycle.
 struct RetainedRationalBezierAlgebraicImages {
+    /// Curve whose local parameter is interpreted by the enclosing selection.
     curve: RetainedRationalBezierAlgebraicImageCurve,
+    /// Projected point when known. A derivative request need not compute it.
     point: Option<crate::RationalBezierAlgebraicPointImage2>,
-    derivatives: Arc<[crate::RationalBezierAlgebraicTangentImage2]>,
+    /// Longest stored sequence starting at order one. Shorter requests copy a prefix.
+    derivatives: Box<[crate::RationalBezierAlgebraicTangentImage2]>,
 }
 
 #[derive(Debug)]
+/// Separate conic and general rational cache keys, even for equal images.
 enum RetainedRationalBezierAlgebraicImageCurve {
-    Rational(crate::RationalBezier2),
-    RationalQuadratic(crate::RationalQuadraticBezier2),
+    /// General homogeneous control net in the evaluation chart.
+    Rational(
+        /// Source span used for general rational projection.
+        crate::RationalBezier2,
+    ),
+    /// Specialized weighted quadratic in the evaluation chart.
+    RationalQuadratic(
+        /// Conic whose specialized projection supplied the images.
+        crate::RationalQuadraticBezier2,
+    ),
 }
 
 impl PartialEq for BezierAlgebraicParameter2 {
+    /// Compare shared definitions or the polynomial, bracket and root count.
+    /// Different brackets can still select the same scalar value.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || (self.data.polynomial == other.data.polynomial
@@ -195,9 +233,15 @@ impl PartialEq for BezierAlgebraicParameter2 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BezierParameter2 {
     /// A parameter represented directly by `Real`.
-    Exact(Real),
+    Exact(
+        /// Directly represented parameter, including nonrational real expressions.
+        Real,
+    ),
     /// A parameter represented as one isolated algebraic root.
-    Algebraic(BezierAlgebraicParameter2),
+    Algebraic(
+        /// Defining polynomial and the interval selecting one of its real roots.
+        BezierAlgebraicParameter2,
+    ),
 }
 
 /// Incremental exact isolator refinement for increasing proof budgets.
@@ -1416,6 +1460,8 @@ impl BezierAlgebraicParameter2 {
         ))
     }
 
+    /// Record the caller’s singleton and simple-root certificates together,
+    /// allowing later multiplicity checks to reuse the latter.
     fn from_certified_simple_singleton(
         polynomial: BezierParameterPolynomial,
         interval: BezierParameterInterval,
@@ -1448,6 +1494,7 @@ impl BezierAlgebraicParameter2 {
         })
     }
 
+    /// Attach the Sturm sequence that established this singleton for later refinement.
     fn from_certified_singleton_with_sturm_sequence(
         polynomial: BezierParameterPolynomial,
         interval: BezierParameterInterval,
@@ -1458,6 +1505,8 @@ impl BezierAlgebraicParameter2 {
         parameter
     }
 
+    /// Replace the bracket with a certified isolator for the same root.
+    /// Keep shared witnesses and the original projective chart.
     fn with_certified_interval(&self, interval: BezierParameterInterval) -> Self {
         Self {
             data: Arc::new(BezierAlgebraicParameterData {
@@ -1485,6 +1534,8 @@ impl BezierAlgebraicParameter2 {
         self.data.root_count
     }
 
+    /// Reuse a stored chain or compute it from the defining polynomial.
+    /// A failed or uncertain construction leaves the slot open for retry.
     fn retained_sturm_sequence(
         &self,
         policy: &CurveContext,
@@ -1508,6 +1559,8 @@ impl BezierAlgebraicParameter2 {
         ))
     }
 
+    /// Borrow the general rational curve’s projected point by cloning its
+    /// shared image handle. A miss leaves evaluation to the caller.
     pub(crate) fn cached_rational_bezier_point_image(
         &self,
         curve: &crate::RationalBezier2,
@@ -1528,11 +1581,13 @@ impl BezierAlgebraicParameter2 {
             .and_then(|images| images.point.clone())
     }
 
+    /// Publish a projected point under its general rational curve, preserving
+    /// any derivative prefix. Report refused storage before inserting a new key.
     pub(crate) fn retain_rational_bezier_point_image(
         &self,
         curve: &crate::RationalBezier2,
         image: crate::RationalBezierAlgebraicPointImage2,
-    ) {
+    ) -> Classification<()> {
         let mut cache = self
             .data
             .shared
@@ -1547,20 +1602,26 @@ impl BezierAlgebraicParameter2 {
             )
         }) {
             images.point = Some(image);
-            return;
+            return Classification::Decided(());
+        }
+        if cache.try_reserve(1).is_err() {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         }
         cache.push(RetainedRationalBezierAlgebraicImages {
             curve: RetainedRationalBezierAlgebraicImageCurve::Rational(curve.clone()),
             point: Some(image),
-            derivatives: Arc::from([]),
+            derivatives: Box::default(),
         });
+        Classification::Decided(())
     }
 
+    /// Copy the requested general rational derivative prefix only when complete.
+    /// A miss permits computation. A failed reservation blocks the request.
     pub(crate) fn cached_rational_bezier_derivative_images(
         &self,
         curve: &crate::RationalBezier2,
         max_order: usize,
-    ) -> Option<Vec<crate::RationalBezierAlgebraicTangentImage2>> {
+    ) -> Classification<Option<Vec<crate::RationalBezierAlgebraicTangentImage2>>> {
         self.data
             .shared
             .rational_images
@@ -1574,14 +1635,19 @@ impl BezierAlgebraicParameter2 {
                         if cached == curve
                 ) && images.derivatives.len() >= max_order
             })
-            .map(|images| images.derivatives[..max_order].to_vec())
+            .map_or(Classification::Decided(None), |images| {
+                crate::bezier_algebraic_image::quotient::copy(&images.derivatives[..max_order])
+                    .map(Some)
+            })
     }
 
+    /// Keep the longer general rational derivative sequence, preserving any
+    /// point image. Refused key storage leaves prior entries unchanged.
     pub(crate) fn retain_rational_bezier_derivative_images(
         &self,
         curve: &crate::RationalBezier2,
         images: Vec<crate::RationalBezierAlgebraicTangentImage2>,
-    ) {
+    ) -> Classification<()> {
         let mut cache = self
             .data
             .shared
@@ -1596,17 +1662,22 @@ impl BezierAlgebraicParameter2 {
             )
         }) {
             if cached.derivatives.len() < images.len() {
-                cached.derivatives = Arc::from(images);
+                cached.derivatives = images.into_boxed_slice();
             }
-            return;
+            return Classification::Decided(());
+        }
+        if cache.try_reserve(1).is_err() {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         }
         cache.push(RetainedRationalBezierAlgebraicImages {
             curve: RetainedRationalBezierAlgebraicImageCurve::Rational(curve.clone()),
             point: None,
-            derivatives: Arc::from(images),
+            derivatives: images.into_boxed_slice(),
         });
+        Classification::Decided(())
     }
 
+    /// Clone the projected image handle only for a matching conic cache key.
     pub(crate) fn cached_rational_quadratic_point_image(
         &self,
         curve: &crate::RationalQuadraticBezier2,
@@ -1627,11 +1698,13 @@ impl BezierAlgebraicParameter2 {
             .and_then(|images| images.point.clone())
     }
 
+    /// Attach a conic point without replacing its derivative sequence.
+    /// An unavailable new entry is a storage refusal.
     pub(crate) fn retain_rational_quadratic_point_image(
         &self,
         curve: &crate::RationalQuadraticBezier2,
         image: crate::RationalBezierAlgebraicPointImage2,
-    ) {
+    ) -> Classification<()> {
         let mut cache = self
             .data
             .shared
@@ -1646,20 +1719,26 @@ impl BezierAlgebraicParameter2 {
             )
         }) {
             images.point = Some(image);
-            return;
+            return Classification::Decided(());
+        }
+        if cache.try_reserve(1).is_err() {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         }
         cache.push(RetainedRationalBezierAlgebraicImages {
             curve: RetainedRationalBezierAlgebraicImageCurve::RationalQuadratic(curve.clone()),
             point: Some(image),
-            derivatives: Arc::from([]),
+            derivatives: Box::default(),
         });
+        Classification::Decided(())
     }
 
+    /// Read a complete prefix for the specialized conic. Distinguish an absent
+    /// order from a failed reservation when copying the prefix.
     pub(crate) fn cached_rational_quadratic_derivative_images(
         &self,
         curve: &crate::RationalQuadraticBezier2,
         max_order: usize,
-    ) -> Option<Vec<crate::RationalBezierAlgebraicTangentImage2>> {
+    ) -> Classification<Option<Vec<crate::RationalBezierAlgebraicTangentImage2>>> {
         self.data
             .shared
             .rational_images
@@ -1673,14 +1752,19 @@ impl BezierAlgebraicParameter2 {
                         if cached == curve
                 ) && images.derivatives.len() >= max_order
             })
-            .map(|images| images.derivatives[..max_order].to_vec())
+            .map_or(Classification::Decided(None), |images| {
+                crate::bezier_algebraic_image::quotient::copy(&images.derivatives[..max_order])
+                    .map(Some)
+            })
     }
 
+    /// Store the conic sequence only if it extends existing evidence. A failed
+    /// reservation leaves the cache available to a later request.
     pub(crate) fn retain_rational_quadratic_derivative_images(
         &self,
         curve: &crate::RationalQuadraticBezier2,
         images: Vec<crate::RationalBezierAlgebraicTangentImage2>,
-    ) {
+    ) -> Classification<()> {
         let mut cache = self
             .data
             .shared
@@ -1695,15 +1779,19 @@ impl BezierAlgebraicParameter2 {
             )
         }) {
             if cached.derivatives.len() < images.len() {
-                cached.derivatives = Arc::from(images);
+                cached.derivatives = images.into_boxed_slice();
             }
-            return;
+            return Classification::Decided(());
+        }
+        if cache.try_reserve(1).is_err() {
+            return Classification::Uncertain(UncertaintyReason::StorageUnavailable);
         }
         cache.push(RetainedRationalBezierAlgebraicImages {
             curve: RetainedRationalBezierAlgebraicImageCurve::RationalQuadratic(curve.clone()),
             point: None,
-            derivatives: Arc::from(images),
+            derivatives: images.into_boxed_slice(),
         });
+        Classification::Decided(())
     }
 
     /// Returns the represented root when this isolator can materialize an exact scalar value.
@@ -5951,6 +6039,8 @@ mod conversion_tests {
         }
     }
 
+    /// Repeat inverse chart pairs and check the normalized identity rows,
+    /// original selection and separation from its conjugate.
     #[test]
     fn composed_projective_charts_share_one_root_without_growing_history_or_scale() {
         let source = algebraic_parameter(&polynomial(&[-1, 0, 2]));
@@ -6070,6 +6160,8 @@ mod conversion_tests {
         assert!(conjugate.projective_map_from(original).is_none());
     }
 
+    /// Map the positive square root of two across charts whose poles can
+    /// lie inside its bracket. Compare with direct evaluation under both policies.
     #[test]
     fn projective_images_preserve_exterior_singletons_across_unused_poles() {
         let root = Real::from(2).sqrt().unwrap();
@@ -7128,6 +7220,8 @@ mod conversion_tests {
         }
     }
 
+    /// Match refined endpoints against the solver and check when the
+    /// original and narrowed brackets must share a Sturm sequence.
     #[test]
     fn retained_refinement_matches_square_free_reference_and_shares_sturm_work() {
         let policy = CurveContext::STRICT;
@@ -8464,6 +8558,8 @@ mod conversion_tests {
         }
     }
 
+    /// Refine the witnessed positive root of 2t² = 1 without losing
+    /// the shared root identity or replacing its definition.
     #[test]
     fn cached_scalar_refinement_preserves_the_selected_root_authority() {
         let half = rational(1, 2);

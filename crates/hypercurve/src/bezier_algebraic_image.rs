@@ -7,9 +7,8 @@
 //! represented-root ordering and arithmetic require certified predicates.
 
 use hyperreal::{Real, RealSign};
-use hypersolve::bivariate_arithmetic::{
-    polynomial_derivative, polynomial_multiply, polynomial_subtract,
-};
+use hypersolve::bivariate_arithmetic::polynomial_derivative;
+pub(crate) mod quotient;
 use hypersolve::{
     AlgebraicRootArithmeticOp, AlgebraicRootArithmeticReport, AlgebraicRootArithmeticStatus,
     AlgebraicRootRationalImageReport, AlgebraicRootRepresentation, AlgebraicRootValidationReport,
@@ -24,6 +23,8 @@ use hypersolve::{
     AlgebraicRootRationalImageStatus, transform_algebraic_root_rational_image,
     transform_algebraic_root_rational_images, validate_algebraic_root_representation,
 };
+/// Project derivative sequences for the conic, general and selected-field evaluators.
+pub(crate) use quotient::map_rational_derivatives_from_power_basis;
 
 use crate::bezier_parameter::signed_coefficients_at_parameter;
 use crate::classify::{compare_reals, real_sign};
@@ -164,6 +165,9 @@ impl BezierAlgebraicRationalCoordinateImage {
 #[cfg(test)]
 #[path = "bezier_algebraic_image/budget_tests.rs"]
 mod budget_tests;
+
+#[cfg(test)]
+mod quotient_tests;
 
 #[cfg(test)]
 /// Check exact point and interval ownership, scalar availability and operation certainty at the image adapter.
@@ -1034,14 +1038,12 @@ impl RationalBezierAlgebraicPointImage2 {
         }
     }
 
-    /// Resolve a native curve evaluation on demand and cache its first successful image. An
-    /// unsuccessful evaluation can be retried.
+    /// Borrow an optional image for a coordinate proof. A failed geometric
+    /// projection can decline. Refused work or storage stops the caller even
+    /// on a cache hit. Only a completed image can be shared with later queries.
     #[inline(never)]
-    pub(crate) fn resolved(&self, policy: &CurveContext) -> Option<&Self> {
-        match self.resolve_image(policy) {
-            Ok(Classification::Decided(image)) => Some(image),
-            _ => None,
-        }
+    pub(crate) fn resolved(&self, policy: &CurveContext) -> Classification<Option<&Self>> {
+        crate::policy::optional_coordinate_proof(self.resolve_image(policy))
     }
 
     /// Resolve the deferred map for a classified consumer. Publish only a
@@ -1453,29 +1455,27 @@ impl RationalBezierAlgebraicPointImage2 {
         };
         let parameter = BezierParameter2::Algebraic(parameter.clone());
         for (first, second) in [(first_x, second_x), (first_y, second_y)] {
-            let first_length = first
-                .len()
-                .checked_add(second_denominator.len())
-                .and_then(|length| length.checked_sub(1))
-                .unwrap_or(0);
-            let second_length = second
-                .len()
-                .checked_add(first_denominator.len())
-                .and_then(|length| length.checked_sub(1))
-                .unwrap_or(0);
-            let mut cross_difference = vec![Real::zero(); first_length.max(second_length)];
-            for (power, coefficient) in first.iter().enumerate() {
-                for (denominator_power, denominator) in second_denominator.iter().enumerate() {
-                    let index = power + denominator_power;
-                    cross_difference[index] = &cross_difference[index] + coefficient * denominator;
+            let mut cross_difference = match quotient::product_buffer(&[
+                (first.len(), second_denominator.len()),
+                (second.len(), first_denominator.len()),
+            ]) {
+                Classification::Decided(buffer) => buffer,
+                Classification::Uncertain(reason) => {
+                    return Ok(Some(Classification::Uncertain(reason)));
                 }
-            }
-            for (power, coefficient) in second.iter().enumerate() {
-                for (denominator_power, denominator) in first_denominator.iter().enumerate() {
-                    let index = power + denominator_power;
-                    cross_difference[index] = &cross_difference[index] - coefficient * denominator;
-                }
-            }
+            };
+            crate::rational_bezier_general::accumulate_power_product(
+                &mut cross_difference,
+                first,
+                second_denominator,
+                false,
+            );
+            crate::rational_bezier_general::accumulate_power_product(
+                &mut cross_difference,
+                second,
+                first_denominator,
+                true,
+            );
             match crate::policy::classification_after_work(signed_coefficients_at_parameter(
                 &cross_difference,
                 &parameter,
@@ -1509,56 +1509,57 @@ impl RationalBezierAlgebraicPointImage2 {
         value: &Real,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Ordering>> {
-        if let Some(coordinate) = if use_x { self.x() } else { self.y() } {
-            return Ok(coordinate.compare_to_real(value, policy));
-        }
+        classify_result_with_work(|| {
+            if let Some(coordinate) = if use_x { self.x() } else { self.y() } {
+                return Ok(coordinate.compare_to_real(value, policy));
+            }
 
-        if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
-            self.retained_parameter(),
-            self.retained_coordinate_polynomials(),
-        ) {
-            let parameter = BezierParameter2::Algebraic(parameter.clone());
-            let denominator_sign =
-                match signed_coefficients_at_parameter(denominator, &parameter, policy)? {
-                    Classification::Decided(RealSign::Zero) => {
-                        return Err(CurveError::InvalidBezierAlgebraicParameter);
-                    }
-                    Classification::Decided(sign) => sign,
-                    Classification::Uncertain(reason) => {
-                        return Ok(Classification::Uncertain(reason));
-                    }
-                };
-            let numerator = if use_x { x_numerator } else { y_numerator };
-            let difference_length = numerator.len().max(denominator.len());
-            let difference: Vec<_> = (0..difference_length)
-                .map(|index| {
+            if let (Some(parameter), Some((x_numerator, y_numerator, denominator))) = (
+                self.retained_parameter(),
+                self.retained_coordinate_polynomials(),
+            ) {
+                let parameter = BezierParameter2::Algebraic(parameter.clone());
+                let denominator_sign =
+                    match signed_coefficients_at_parameter(denominator, &parameter, policy)? {
+                        Classification::Decided(RealSign::Zero) => {
+                            return Err(CurveError::InvalidBezierAlgebraicParameter);
+                        }
+                        Classification::Decided(sign) => sign,
+                        Classification::Uncertain(reason) => {
+                            return Ok(Classification::Uncertain(reason));
+                        }
+                    };
+                let numerator = if use_x { x_numerator } else { y_numerator };
+                let difference_length = numerator.len().max(denominator.len());
+                let mut difference = decided!(quotient::workspace(difference_length), Ok);
+                difference.extend((0..difference_length).map(|index| {
                     numerator.get(index).cloned().unwrap_or_else(Real::zero)
                         - value * denominator.get(index).cloned().unwrap_or_else(Real::zero)
-                })
-                .collect();
-            return Ok(
-                match signed_coefficients_at_parameter(&difference, &parameter, policy)? {
-                    Classification::Decided(RealSign::Zero) => {
-                        Classification::Decided(Ordering::Equal)
-                    }
-                    Classification::Decided(numerator_sign) => {
-                        Classification::Decided(if numerator_sign == denominator_sign {
-                            Ordering::Greater
-                        } else {
-                            Ordering::Less
-                        })
-                    }
-                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
-                },
-            );
-        }
+                }));
+                return Ok(
+                    match signed_coefficients_at_parameter(&difference, &parameter, policy)? {
+                        Classification::Decided(RealSign::Zero) => {
+                            Classification::Decided(Ordering::Equal)
+                        }
+                        Classification::Decided(numerator_sign) => {
+                            Classification::Decided(if numerator_sign == denominator_sign {
+                                Ordering::Greater
+                            } else {
+                                Ordering::Less
+                            })
+                        }
+                        Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                    },
+                );
+            }
 
-        if let Some(resolved) = self.resolved(policy)
-            && !Arc::ptr_eq(&self.data, &resolved.data)
-        {
-            return resolved.coordinate_order_to_real(use_x, value, policy);
-        }
-        Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+            if let Some(resolved) = decided!(self.resolved(policy), Ok)
+                && !Arc::ptr_eq(&self.data, &resolved.data)
+            {
+                return resolved.coordinate_order_to_real(use_x, value, policy);
+            }
+            Ok(Classification::Uncertain(UncertaintyReason::Unsupported))
+        })
     }
 
     /// Returns a point when both coordinates can be materialized as exact
@@ -2264,24 +2265,18 @@ impl RationalBezierAlgebraicTangentImage2 {
                 }
             }
         }
-        let determinant = reduce_algebraic_image_polynomial(
-            parameter,
-            if dot {
-                let mut product = polynomial_multiply(first_x, second_x);
-                let other = polynomial_multiply(first_y, second_y);
-                product.resize(product.len().max(other.len()), Real::zero());
-                for (coefficient, term) in product.iter_mut().zip(other) {
-                    *coefficient = &*coefficient + term;
-                }
-                product
-            } else {
-                polynomial_subtract(
-                    &polynomial_multiply(first_x, second_y),
-                    &polynomial_multiply(first_y, second_x),
-                )
-            },
-            &strict,
-        )?;
+        let product = match quotient::bilinear(first_x, first_y, second_x, second_y, dot) {
+            Classification::Decided(product) => product,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        };
+        let determinant = match reduce_algebraic_image_polynomial(parameter, product, &strict)? {
+            Classification::Decided(value) => value,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        };
         Ok(Some(
             signed_coefficients_at_parameter(&determinant, &selected, &strict)?.map(|sign| match (
                 sign,
@@ -2318,17 +2313,30 @@ impl RationalBezierAlgebraicTangentImage2 {
                 }
             };
         let zero = Real::zero();
-        let numerator = (0..expression
+        let len = expression
             .dx_numerator
             .len()
-            .max(expression.dy_numerator.len()))
-            .map(|i| {
-                x * expression.dx_numerator.get(i).unwrap_or(&zero)
-                    + y * expression.dy_numerator.get(i).unwrap_or(&zero)
-            })
-            .collect();
-        let numerator =
-            reduce_algebraic_image_polynomial(&expression.parameter, numerator, &strict)?;
+            .max(expression.dy_numerator.len());
+        let mut coefficients = match quotient::workspace(len) {
+            Classification::Decided(buffer) => buffer,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        };
+        coefficients.extend((0..len).map(|i| {
+            x * expression.dx_numerator.get(i).unwrap_or(&zero)
+                + y * expression.dy_numerator.get(i).unwrap_or(&zero)
+        }));
+        let numerator = match reduce_algebraic_image_polynomial(
+            &expression.parameter,
+            coefficients,
+            &strict,
+        )? {
+            Classification::Decided(value) => value,
+            Classification::Uncertain(reason) => {
+                return Ok(Some(Classification::Uncertain(reason)));
+            }
+        };
         Ok(Some(
             signed_coefficients_at_parameter(&numerator, &selected, &strict)?.map(|sign| {
                 match (sign, denominator) {
@@ -2567,18 +2575,23 @@ impl RationalQuadraticBezier2 {
         parameter: &BezierAlgebraicParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(image) = parameter.cached_rational_quadratic_point_image(self) {
-            return Ok(Classification::Decided(image));
+            return Ok(crate::policy::decided_after_work(image));
         }
         let image = rational_point_image(parameter, rational_point_coefficients(self), policy)?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Decided(image) = &image
             && image.status() == crate::BezierAlgebraicImageStatus::Transformed
         {
             // Retained expressions own this parameter, so storing them here
             // would create a strong ownership cycle.
-            parameter.retain_rational_quadratic_point_image(self, image.clone());
+            decided!(
+                parameter.retain_rational_quadratic_point_image(self, image.clone()),
+                Ok
+            );
         }
-        Ok(image)
+        Ok(crate::policy::classification_after_work(image))
     }
 
     /// Evaluates exact affine derivative images through `max_order` in one
@@ -2592,9 +2605,12 @@ impl RationalQuadraticBezier2 {
         max_order: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<RationalBezierAlgebraicTangentImage2>>> {
-        if let Some(images) = parameter.cached_rational_quadratic_derivative_images(self, max_order)
-        {
-            return Ok(Classification::Decided(images));
+        decided!(crate::policy::decided_after_work(()), Ok);
+        if let Some(images) = decided!(
+            parameter.cached_rational_quadratic_derivative_images(self, max_order),
+            Ok
+        ) {
+            return Ok(crate::policy::decided_after_work(images));
         }
         let point = rational_point_coefficients(self);
         let images = rational_derivative_images_from_power_basis(
@@ -2605,14 +2621,19 @@ impl RationalQuadraticBezier2 {
             policy,
             max_order,
         )?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Decided(images) = &images
             && images
                 .iter()
                 .all(|image| image.status() == BezierAlgebraicImageStatus::Transformed)
         {
-            parameter.retain_rational_quadratic_derivative_images(self, images.clone());
+            let retained = decided!(crate::bezier_algebraic_image::quotient::copy(images), Ok);
+            decided!(
+                parameter.retain_rational_quadratic_derivative_images(self, retained),
+                Ok
+            );
         }
-        Ok(images)
+        Ok(crate::policy::classification_after_work(images))
     }
 }
 /// Project polynomial point coordinates using the constant denominator one.
@@ -2700,12 +2721,22 @@ pub(crate) fn rational_point_image_from_power_basis(
 ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
     let strict = policy.strict_counterpart();
     let mut parameter_root = parameter_representation(parameter, &strict);
-    let x_numerator = reduce_algebraic_image_polynomial(parameter, x_numerator, &strict)?;
-    let y_numerator = reduce_algebraic_image_polynomial(parameter, y_numerator, &strict)?;
-    let denominator = reduce_algebraic_image_polynomial(parameter, denominator, &strict)?;
-    if let Classification::Decided(Some(exact_root)) =
-        parameter.represented_exact_point_with_policy(&strict)?
-    {
+    let x_numerator = decided!(
+        reduce_algebraic_image_polynomial(parameter, x_numerator, &strict)?,
+        Ok
+    );
+    let y_numerator = decided!(
+        reduce_algebraic_image_polynomial(parameter, y_numerator, &strict)?,
+        Ok
+    );
+    let denominator = decided!(
+        reduce_algebraic_image_polynomial(parameter, denominator, &strict)?,
+        Ok
+    );
+    if let Some(exact_root) = decided!(
+        optional_specialization(parameter.represented_exact_point_with_policy(&strict)?),
+        Ok
+    ) {
         parameter_root.interval = IsolatedRootInterval {
             lower: exact_root.clone(),
             upper: exact_root.clone(),
@@ -2747,124 +2778,20 @@ pub(crate) fn rational_derivative_images_from_power_basis(
     )
 }
 
-/// Differentiates the original rational chart, then maps each derivative into
-/// its consuming field. Reduction applies only to values, never to the source
-/// polynomials being differentiated. Consumers share the same Leibniz recurrence
-/// while retaining their own joint field, guards, and policy evidence.
-pub(crate) fn map_rational_derivatives_from_power_basis<T, E>(
-    mut x_numerator: Vec<Real>,
-    mut y_numerator: Vec<Real>,
-    mut denominator: Vec<Real>,
-    max_order: usize,
-    mut reduce: impl FnMut(Vec<Real>) -> Result<Vec<Real>, E>,
-    mut image: impl FnMut(RationalTangentPolynomials) -> Result<Classification<T>, E>,
-) -> Result<Classification<Vec<T>>, E> {
-    if max_order == 0 {
-        return Ok(Classification::Decided(Vec::new()));
-    }
-    let Some(value_count) = max_order.checked_add(1) else {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::StorageUnavailable,
-        ));
-    };
-    let mut images = Vec::new();
-    let mut numerators = Vec::new();
-    if images.try_reserve_exact(max_order).is_err()
-        || numerators.try_reserve_exact(value_count).is_err()
-    {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::StorageUnavailable,
-        ));
-    }
-    let denominator_degree = denominator
-        .iter()
-        .rposition(|coefficient| !coefficient.definitely_zero())
-        .unwrap_or(0);
-    let denominator_image = reduce(denominator.clone())?;
-    let mut previous_denominator_power = vec![Real::one()];
-    let mut denominator_power = denominator_image.clone();
-    let mut denominator_derivatives = Vec::new();
-    numerators.push((reduce(x_numerator.clone())?, reduce(y_numerator.clone())?));
-    for order in 1..=max_order {
-        // Differentiate only the original source polynomials. Congruence at
-        // the selected root does not preserve their derivatives.
-        x_numerator = polynomial_derivative(&x_numerator);
-        y_numerator = polynomial_derivative(&y_numerator);
-        if order <= denominator_degree {
-            denominator = polynomial_derivative(&denominator);
-            let derivative = reduce(denominator.clone())?;
-            denominator_derivatives.push(reduce(polynomial_multiply(
-                &derivative,
-                &previous_denominator_power,
-            ))?);
-        }
-        let mut dx_numerator =
-            polynomial_multiply(&reduce(x_numerator.clone())?, &denominator_power);
-        let mut dy_numerator =
-            polynomial_multiply(&reduce(y_numerator.clone())?, &denominator_power);
-        // Write N_k and D_j for the original source derivatives. Leibniz
-        // applied to N = D*C gives C^(k) = A_k / D^(k+1), where
-        // A_k = N_k*D^k - sum_j binomial(k,j)*D_j*D^(j-1)*A_(k-j).
-        // These products only use values at the selected root,
-        // so every retained A_k and D derivative/power may stay reduced.
-        // No inverse modulo the whole source polynomial is required.
-        for (index, derivative) in denominator_derivatives.iter().enumerate() {
-            if derivative.iter().all(Real::definitely_zero) {
-                continue;
-            }
-            let denominator_order = index + 1;
-            let Some(coefficient) =
-                crate::rational_bezier_general::exact_binomial(order, denominator_order)
-            else {
-                return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-            };
-            let (previous_x, previous_y) = &numerators[order - denominator_order];
-            dx_numerator = polynomial_subtract(
-                &dx_numerator,
-                &scale_polynomial(
-                    &polynomial_multiply(derivative, previous_x),
-                    coefficient.clone(),
-                ),
-            );
-            dy_numerator = polynomial_subtract(
-                &dy_numerator,
-                &scale_polynomial(&polynomial_multiply(derivative, previous_y), coefficient),
-            );
-        }
-        let dx_numerator = reduce(dx_numerator)?;
-        let dy_numerator = reduce(dy_numerator)?;
-        numerators.push((dx_numerator.clone(), dy_numerator.clone()));
-        previous_denominator_power = denominator_power;
-        denominator_power = reduce(polynomial_multiply(
-            &previous_denominator_power,
-            &denominator_image,
-        ))?;
-        match image(RationalTangentPolynomials {
-            dx_numerator,
-            dy_numerator,
-            denominator: denominator_power.clone(),
-        })? {
-            Classification::Decided(image) => images.push(image),
-            Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
-        }
-    }
-    Ok(Classification::Decided(images))
-}
-
-/// Return the remainder modulo the selected parameter polynomial when certified. Keep the original
-/// coefficients if reduction is undecided.
+/// Reduce only a value at the selected root. If the geometric division
+/// is undecided, the original coefficients still define the value. Refused
+/// work or storage cannot be recovered by falling back to that expression.
 fn reduce_algebraic_image_polynomial(
     parameter: &BezierAlgebraicParameter2,
     coefficients: Vec<Real>,
     policy: &CurveContext,
-) -> CurveResult<Vec<Real>> {
-    match parameter
-        .polynomial()
-        .reduce_power_basis(coefficients.clone(), policy)?
-    {
-        crate::Classification::Decided(remainder) => Ok(remainder),
-        crate::Classification::Uncertain(_) => Ok(coefficients),
-    }
+) -> CurveResult<Classification<Vec<Real>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
+    let input = decided!(quotient::copy(&coefficients), Ok);
+    Ok(
+        optional_predicate(parameter.polynomial().reduce_power_basis(input, policy)?)
+            .map(|remainder| remainder.unwrap_or(coefficients)),
+    )
 }
 
 /// Project a polynomial tangent vector with a unit denominator for both components.
@@ -2932,9 +2859,18 @@ pub(crate) fn rational_tangent_image_from_power_basis(
     policy: &CurveContext,
 ) -> CurveResult<Classification<RationalBezierAlgebraicTangentImage2>> {
     let strict = policy.strict_counterpart();
-    let dx_numerator = reduce_algebraic_image_polynomial(parameter, dx_numerator, &strict)?;
-    let dy_numerator = reduce_algebraic_image_polynomial(parameter, dy_numerator, &strict)?;
-    let denominator = reduce_algebraic_image_polynomial(parameter, denominator, &strict)?;
+    let dx_numerator = decided!(
+        reduce_algebraic_image_polynomial(parameter, dx_numerator, &strict)?,
+        Ok
+    );
+    let dy_numerator = decided!(
+        reduce_algebraic_image_polynomial(parameter, dy_numerator, &strict)?,
+        Ok
+    );
+    let denominator = decided!(
+        reduce_algebraic_image_polynomial(parameter, denominator, &strict)?,
+        Ok
+    );
     rational_tangent_image(
         parameter,
         RationalTangentPolynomials {
@@ -3185,14 +3121,6 @@ fn derivative_polynomials(polynomials: CoordinatePolynomials) -> CoordinatePolyn
         x: polynomial_derivative(&polynomials.x),
         y: polynomial_derivative(&polynomials.y),
     }
-}
-
-/// Multiply every power coefficient by the supplied exact scalar, retaining degree slots.
-fn scale_polynomial(coefficients: &[Real], scale: Real) -> Vec<Real> {
-    coefficients
-        .iter()
-        .map(|coefficient| coefficient * &scale)
-        .collect()
 }
 
 /// Power-basis coordinates of a polynomial point or derivative vector.

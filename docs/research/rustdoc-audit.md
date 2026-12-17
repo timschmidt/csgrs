@@ -51468,6 +51468,84 @@ Local evidence branch `rustdoc-arrangement-work-20261217` at
 `52e4ad832745b156f8b1551fdda887d4090249ba` retains `docs/evidence/2026-12-17-arrangement-work`
 (51 files, 953,409 bytes, digest `062937437882c5545aee51d6494a2c2bf189880d955fa23ad4a69e3dd7411ae1`).
 
+## Retained rational point and derivative evidence (17 December 2026)
+
+At `6c58731a0407b7685c1e8d9294c7d6cbbd834aa2` the Hypercurve audit
+reproduced eight failures under P6, P8–P11, P14, P17–P20 and P35–P37.
+A denied work scope could still return a cached point, derivative
+sequence or axis comparison. Optional resolution could lose the reason
+for refusal. A reducer could reach the next image callback after denial,
+and an image callback could leave a completed sequence in that scope.
+
+Reviewed the full new
+`crates/hypercurve/src/bezier_algebraic_image/quotient.rs` and
+`crates/hypercurve/src/bezier_algebraic_image/quotient_tests.rs`.
+The former owns checked coefficient buffers and the shared quotient
+recurrence. For each order, differentiate the original chart before
+reducing values at the selected root. Keep the lower numerators needed
+by Leibniz's rule. Refused work, cancellation or unavailable workspace
+withholds the sequence. The product dimension uses the larger of the
+required coefficient counts for a shared accumulator. A product with
+an empty factor contributes no terms. Tests exercise impossible lengths
+without manufacturing invalid slices, check signs for unequal degrees
+and verify derivatives of `1/(1+t)` at zero.
+
+Partial source review under `crates/hypercurve/src/` covered the following.
+
+- `bezier_algebraic_image.rs` and `bezier_algebraic_image/budget_tests.rs`
+  cover cross multiplication, shared-field tangent products, axis
+  comparison, lazy resolution, reduction and cache replay. An ordinary
+  decline still permits fallback. The classified optional projection
+  now carries resource failures to point comparison in `curve_point.rs`,
+  retained chords in `bezier_arrangement.rs` and
+  `bezier_offset/algebraic_chord/points.rs`, and bounds in
+  `bezier_offset.rs`. Checked the resolution assertions in
+  `curve_evaluation.rs` and derivative consumers in
+  `bezier_offset/cusp_semicircle/differentials.rs` and
+  `selected_query_scalar.rs`.
+- `bezier_parameter.rs` covers the selected root, composed chart,
+  refinement witnesses, separate conic and general keys, and four
+  refinement and chart tests. A shared parameter owns the cache.
+  The cache owns each derivative slice. Clones can copy a checked
+  prefix. Extending a sequence preserves the point and a refused
+  extension leaves prior evidence reusable.
+- `rational_bezier_general.rs` covers the homogeneous span, lineage
+  access, polynomial graph data, axis monotonicity, incidence polynomial,
+  power arithmetic, algebraic parameter evaluation and nine tests.
+  The three Bernstein conversions each retain one slot per control.
+  Hypersolve's `RationalParametricCurve2::new` preserves those lengths,
+  so the paired axis and weight iteration includes all powers.
+
+These checks cover the specified vectors and the propagation of reported
+refusals. Scalar storage, upstream basis creation and consumer allocations
+remain separate. Public signatures are unchanged.
+
+Private Rustdoc with warnings denied, 13 rendered pages, nine test
+helpers and six test modules passed per build. Checked 16 generated
+methods against ten types in both expansions. The item comparison
+closed 80 default and 81 all-feature declaration gaps. The additional
+one is `cached_homogeneous_power_basis` under `interval-ranges`. Both
+builds have 1,065 declaration gaps left, none public. Three handwritten
+member gaps closed, leaving 36. Thirteen existing tests and 13 new
+tests have coverage, bringing the documented totals to 1,745/2,699
+and 1,810/2,764. The inventory separately retains 1,636/1,673 derived
+members and 244/293 named re-exports.
+
+Formatting, Hypercurve all-feature library and test Clippy with warnings
+denied and 25 Rustdoc tooling tests passed. Debug passed 93 cases under
+each feature selection. Release passed 545 selected units,
+140 cases in 14 integration targets and 44 operation-chain tests. Downstream release
+passed 30 Hyperbrep and three Hyperdrc cases. Both tangent benchmarks
+completed 200 iterations and both capsule Boolean workloads completed
+three iterations under each policy. Twelve fresh optimized test processes
+peaked at 12,892 KiB RSS including the harness. These measurements do
+not establish relative performance. The owner waived the full workflow
+matrix for this session.
+
+Local evidence branch `rustdoc-rational-images-20261217` at
+`e83a6a6caebbed2348f005ffe5f525e679d2ca9d` retains `docs/evidence/2026-12-17-rational-images`
+(41 files, 889,355 bytes, digest `80b74aa39087f47f40a1a32f3bd0c21b7a7a2e13c0db13d14e48464daae4deb7`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -51702,11 +51780,12 @@ Check the same dependency when sharing an axis and when a retained
 point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
-Check length overflow and allocation in
-`same_retained_rational_point` and its quotient arithmetic in
-`crates/hypercurve/src/bezier_algebraic_image.rs`. Follow the optional
-`resolved()` result for algebraic branches in
-`crates/hypercurve/src/curve_point.rs` when storage is refused.
+Trace allocation through the original Bernstein conversion and the
+optional `retained_coordinate_polynomials` view. Check the remaining
+power products in `PolynomialGraph2::contains_curve` and implicit conic
+substitution, where length failure can look like unavailable geometry.
+Check scaling and bivariate pullback in the selected scalar derivative
+adapter. Trace optional exact point and scalar views after projection.
 In `crates/hypercurve/src/bezier_split.rs`, check the second axis
 after a resource refusal in `rational_curve_has_injective_axis`.
 Trace uncertain membership through `validate_parameter` and duplicate

@@ -65,23 +65,44 @@ use crate::{BezierAlgebraicParameter2, BezierParameterInterval};
 /// evaluation, splitting and degree elevation use the homogeneous geometry.
 #[derive(Clone, Debug)]
 pub struct RationalBezier2 {
+    /// Shared control net, parameter lineage and lazily derived evidence.
     data: Arc<RationalBezierData>,
 }
 
 #[derive(Debug)]
+/// One immutable homogeneous span. Clones share computed forms and
+/// proofs, while restrictions can retain the root chart through lineage.
 struct RationalBezierData {
+    /// Weighted Bernstein coordinates in parameter order. Interior controls
+    /// can have zero weight even when every curve point is finite.
     homogeneous_controls: Vec<HomogeneousControl2>,
+    /// Finite control points when dehomogenization succeeds. A control
+    /// at infinity can prevent this view without invalidating the span.
     affine_control_points: OnceLock<Vec<Point2>>,
+    /// Denominator controls in the same order as the weighted coordinates.
     weights: OnceLock<Vec<Real>>,
+    /// Finite affine values at parameters zero and one, in traversal order.
     endpoints: [Point2; 2],
+    /// Supplied straight image, when the construction already certified it.
     exact_line_image: Option<LineSeg2>,
+    /// Oriented parameter range and evidence inherited from the source curve.
     lineage: RationalBezierLineage,
+    /// First successful conversion of both numerators and the common weight.
     homogeneous_power_basis: OnceLock<RationalParametricCurve2>,
+    /// Bernstein coefficients for the horizontal derivative numerator.
+    /// An initialized `None` means construction was unavailable.
     x_derivative_numerator_bernstein: OnceLock<Option<Vec<Real>>>,
+    /// Vertical derivative numerator, computed independently of the horizontal one.
+    /// An initialized `None` records an unavailable construction.
     y_derivative_numerator_bernstein: OnceLock<Option<Vec<Real>>>,
+    /// Horizontal monotonicity on the unit span, subject to policy compatibility.
     x_axis_monotonicity: PolicyClassificationCache<bool>,
+    /// Vertical monotonicity on the unit span, subject to policy compatibility.
     y_axis_monotonicity: PolicyClassificationCache<bool>,
+    /// Certified denominator sign on the unit interval only.
     unit_weight_sign: OnceLock<RealSign>,
+    /// Successive degree elevations serialized across clones. Slot `k - 1`
+    /// records the result, including an error, of raising the degree by `k`.
     degree_elevations: OnceLock<Mutex<Vec<ExactCurveResult<RationalBezier2>>>>,
 }
 
@@ -122,10 +143,16 @@ pub struct HomogeneousControl2 {
 }
 
 #[derive(Clone, Debug)]
+/// Polynomial description of one coordinate in terms of the other.
+/// Evaluate the dependent powers at `(axis_value - origin) / scale`.
 struct PolynomialGraph2 {
+    /// Independent coordinate used to recover the graph parameter.
     axis: Axis2,
+    /// Independent coordinate corresponding to parameter zero.
     origin: Real,
+    /// Signed change in the independent coordinate per parameter unit.
     scale: Real,
+    /// Other coordinate in ascending powers of the normalized parameter.
     dependent: Vec<Real>,
 }
 
@@ -150,7 +177,10 @@ pub(crate) enum RationalBezierPointIncidence2 {
     /// Every parameter maps to the query point.
     EntireCurve,
     /// The complete ordered set of represented or isolated algebraic parameters.
-    Parameters(Vec<BezierParameter2>),
+    Parameters(
+        /// Isolated visits in source order, including repeated visits to the same point.
+        Vec<BezierParameter2>,
+    ),
 }
 
 /// One exactly replayed parameter pair shared by two rational Bezier images.
@@ -1262,6 +1292,8 @@ fn rational_pair_tangent_cross_polynomial(
     Some(BivariatePolynomial::new(coefficients))
 }
 
+/// Form `N′W − NW′` for the coordinate `N/W`. The sign determines
+/// direction wherever the weight is nonzero. Propagate dimension failure.
 fn rational_coordinate_tangent_numerator(numerator: &[Real], weight: &[Real]) -> Option<Vec<Real>> {
     let numerator_derivative = derivative_power_polynomial(numerator)?;
     let weight_derivative = derivative_power_polynomial(weight)?;
@@ -1270,6 +1302,8 @@ fn rational_coordinate_tangent_numerator(numerator: &[Real], weight: &[Real]) ->
     Some(subtract_power_polynomials(&first, &second))
 }
 
+/// Differentiate ascending powers, returning a single zero for a constant
+/// or empty input. Each exponent must fit in `u64` for exact scaling.
 fn derivative_power_polynomial(coefficients: &[Real]) -> Option<Vec<Real>> {
     if coefficients.len() <= 1 {
         return Some(vec![Real::zero()]);
@@ -1400,6 +1434,8 @@ fn append_complete_rational_contacts(
 }
 
 impl PartialEq for RationalBezier2 {
+    /// Compare shared storage or the full ordered homogeneous net. Equivalent
+    /// images can differ under rescaling or parameter reversal.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
             || self.homogeneous_controls() == other.homogeneous_controls()
@@ -1407,6 +1443,8 @@ impl PartialEq for RationalBezier2 {
 }
 
 impl From<RationalQuadraticBezier2> for RationalBezier2 {
+    /// Promote validated weighted controls and carry any retained implicit
+    /// conic with its accompanying circle evidence into the general span.
     fn from(curve: RationalQuadraticBezier2) -> Self {
         let control_points = curve.control_points().into_iter().cloned().collect();
         let weights = curve.weights().into_iter().cloned().collect();
@@ -1431,14 +1469,17 @@ pub(crate) use parameter_images::{
 };
 
 impl RationalBezier2 {
+    /// Test whether both handles use the very same control and cache storage.
     pub(crate) fn shares_retained_data(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data)
     }
 
+    /// Borrow the source conic equation if already established for this lineage.
     pub(crate) fn retained_implicit_quadratic_conic(&self) -> Option<&Arc<[Real; 6]>> {
         self.data.lineage.root.implicit_quadratic_conic.get()
     }
 
+    /// Borrow the original circle certificate without trying to recognize a new one.
     pub(crate) fn retained_circular_conic(
         &self,
     ) -> Option<&Arc<crate::rational_bezier::RationalQuadraticCircle2>> {
@@ -1547,6 +1588,8 @@ impl RationalBezier2 {
         )
     }
 
+    /// Validate the controls and weights in a fresh unit chart, taking the
+    /// caller’s exact segment as evidence of the straight image.
     pub(crate) fn try_new_with_exact_line_image(
         control_points: Vec<Point2>,
         weights: Vec<Real>,
@@ -2135,25 +2178,39 @@ impl RationalBezier2 {
         parameter: &crate::BezierAlgebraicParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RationalBezierAlgebraicPointImage2>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(image) = parameter.cached_rational_bezier_point_image(self) {
-            return Ok(Classification::Decided(image));
+            return Ok(crate::policy::decided_after_work(image));
         }
         let power_basis = self.homogeneous_power_basis()?;
         let image = rational_point_image_from_power_basis(
             parameter,
-            power_basis.x_numerator.clone(),
-            power_basis.y_numerator.clone(),
-            power_basis.weight.clone(),
+            decided!(
+                crate::bezier_algebraic_image::quotient::copy(&power_basis.x_numerator),
+                Ok
+            ),
+            decided!(
+                crate::bezier_algebraic_image::quotient::copy(&power_basis.y_numerator),
+                Ok
+            ),
+            decided!(
+                crate::bezier_algebraic_image::quotient::copy(&power_basis.weight),
+                Ok
+            ),
             policy,
         )?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Decided(image) = &image
             && image.status() == crate::BezierAlgebraicImageStatus::Transformed
         {
             // Retained expressions own this parameter, so storing them here
             // would create a strong ownership cycle.
-            parameter.retain_rational_bezier_point_image(self, image.clone());
+            decided!(
+                parameter.retain_rational_bezier_point_image(self, image.clone()),
+                Ok
+            );
         }
-        Ok(image)
+        Ok(crate::policy::classification_after_work(image))
     }
 
     /// Evaluates exact affine derivative images through `max_order` at an
@@ -2169,27 +2226,45 @@ impl RationalBezier2 {
         max_order: usize,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Vec<RationalBezierAlgebraicTangentImage2>>> {
-        if let Some(images) = parameter.cached_rational_bezier_derivative_images(self, max_order) {
-            return Ok(Classification::Decided(images));
+        decided!(crate::policy::decided_after_work(()), Ok);
+        if let Some(images) = decided!(
+            parameter.cached_rational_bezier_derivative_images(self, max_order),
+            Ok
+        ) {
+            return Ok(crate::policy::decided_after_work(images));
         }
         let power_basis = self.homogeneous_power_basis()?;
         let images = rational_derivative_images_from_power_basis(
             parameter,
-            power_basis.x_numerator.clone(),
-            power_basis.y_numerator.clone(),
-            power_basis.weight.clone(),
+            decided!(
+                crate::bezier_algebraic_image::quotient::copy(&power_basis.x_numerator),
+                Ok
+            ),
+            decided!(
+                crate::bezier_algebraic_image::quotient::copy(&power_basis.y_numerator),
+                Ok
+            ),
+            decided!(
+                crate::bezier_algebraic_image::quotient::copy(&power_basis.weight),
+                Ok
+            ),
             policy,
             max_order,
         )?;
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Classification::Decided(images) = &images
             && images
                 .iter()
                 .all(|image| image.status() == crate::BezierAlgebraicImageStatus::Transformed)
         {
             // Retained expressions own this parameter and must not form a cache cycle.
-            parameter.retain_rational_bezier_derivative_images(self, images.clone());
+            let retained = decided!(crate::bezier_algebraic_image::quotient::copy(images), Ok);
+            decided!(
+                parameter.retain_rational_bezier_derivative_images(self, retained),
+                Ok
+            );
         }
-        Ok(images)
+        Ok(crate::policy::classification_after_work(images))
     }
 
     /// Returns a conservative exact bound, subdividing homogeneous controls when needed.
@@ -2288,6 +2363,8 @@ impl RationalBezier2 {
         }
     }
 
+    /// Resolve monotonicity on the unit span for one axis, reusing compatible
+    /// policy evidence and preserving uncertainty from the deciding attempt.
     pub(crate) fn axis_monotonicity_classified(
         &self,
         axis: Axis2,
@@ -2347,6 +2424,9 @@ impl RationalBezier2 {
         polynomial.isolate_unit_interval_roots_with_policy(policy)
     }
 
+    /// Require a denominator sign, then try the control polygon and derivative
+    /// coefficient signs. For mixed signs with matching end behavior, check
+    /// interior stationary roots for a change in direction.
     fn compute_axis_is_monotone(
         &self,
         axis: Axis2,
@@ -3328,10 +3408,13 @@ impl RationalBezier2 {
     }
 
     #[cfg(feature = "interval-ranges")]
+    /// Borrow a previously converted homogeneous map without triggering conversion.
     pub(crate) fn cached_homogeneous_power_basis(&self) -> Option<&RationalParametricCurve2> {
         self.data.homogeneous_power_basis.get()
     }
 
+    /// Convert both weighted coordinates and the weight to ascending powers.
+    /// Share the first complete map across clones. Conversion errors leave it retryable.
     pub(crate) fn homogeneous_power_basis(&self) -> CurveResult<&RationalParametricCurve2> {
         if let Some(power_basis) = self.data.homogeneous_power_basis.get() {
             return Ok(power_basis);
@@ -3360,6 +3443,8 @@ impl RationalBezier2 {
             .expect("homogeneous power basis was initialized"))
     }
 
+    /// Compute only the requested axis and retain its coefficients or the
+    /// absence of a representable derivative construction.
     fn axis_derivative_numerator_bernstein(&self, axis: Axis2) -> Option<&[Real]> {
         let cache = match axis {
             Axis2::X => &self.data.x_derivative_numerator_bernstein,
@@ -3370,6 +3455,8 @@ impl RationalBezier2 {
             .as_deref()
     }
 
+    /// Combine first differences with the original controls in Bernstein form
+    /// at degree `2n - 1`. Return `None` if degree or factor arithmetic fails.
     fn compute_axis_derivative_numerator_bernstein(&self, axis: Axis2) -> Option<Vec<Real>> {
         let degree = self.degree();
         let derivative_degree = degree.checked_sub(1)?;
@@ -3424,6 +3511,9 @@ impl RationalBezier2 {
         Some(coefficients)
     }
 
+    /// Clear the weight in one coordinate equation for point incidence.
+    /// A certified identity imposes no restriction. Otherwise construction of
+    /// the root polynomial can fail or leave its degree undecided.
     fn point_axis_polynomial(
         &self,
         target: &Real,
@@ -5774,6 +5864,8 @@ const fn negated_real_sign(sign: RealSign) -> RealSign {
     }
 }
 
+/// Remove certified zero leading terms, retaining a zero constant for
+/// the zero polynomial. An undecided leading sign stops the reduction.
 fn trim_power_polynomial(
     mut coefficients: Vec<Real>,
     policy: &CurveContext,
@@ -5793,6 +5885,7 @@ fn trim_power_polynomial(
     Classification::Decided(coefficients)
 }
 
+/// Multiply every coefficient by the same scalar, retaining the degree slots.
 fn scale_power_polynomial(coefficients: &[Real], scale: &Real) -> Vec<Real> {
     coefficients
         .iter()
@@ -5800,6 +5893,7 @@ fn scale_power_polynomial(coefficients: &[Real], scale: &Real) -> Vec<Real> {
         .collect()
 }
 
+/// Subtract ascending coefficients, padding the shorter input with zeros.
 fn subtract_power_polynomials(left: &[Real], right: &[Real]) -> Vec<Real> {
     let coefficient_count = left.len().max(right.len());
     (0..coefficient_count)
@@ -5810,6 +5904,8 @@ fn subtract_power_polynomials(left: &[Real], right: &[Real]) -> Vec<Real> {
         .collect()
 }
 
+/// Accumulate a scaled polynomial in place, extending the target with
+/// zero high powers when the source is longer.
 fn add_scaled_power_polynomial(target: &mut Vec<Real>, source: &[Real], scale: &Real) {
     if target.len() < source.len() {
         target.resize_with(source.len(), Real::zero);
@@ -5819,17 +5915,39 @@ fn add_scaled_power_polynomial(target: &mut Vec<Real>, source: &[Real], scale: &
     }
 }
 
+/// Convolve nonempty power series without trimming. A failed length
+/// calculation returns `None`. Allocation uses the ordinary vector allocator.
 fn multiply_power_polynomials(left: &[Real], right: &[Real]) -> Option<Vec<Real>> {
     let coefficient_count = left.len().checked_add(right.len())?.checked_sub(1)?;
     let mut product = vec![Real::zero(); coefficient_count];
-    for (left_index, left) in left.iter().enumerate() {
-        for (right_index, right) in right.iter().enumerate() {
-            product[left_index + right_index] += left * right;
-        }
-    }
+    accumulate_power_product(&mut product, left, right, false);
     Some(product)
 }
 
+/// Accumulate a signed convolution in ascending power order. The caller
+/// supplies enough slots for every coefficient pair. Subtraction acts
+/// on each term in turn to preserve the selected point proof order.
+pub(crate) fn accumulate_power_product(
+    product: &mut [Real],
+    left: &[Real],
+    right: &[Real],
+    subtract: bool,
+) {
+    for (left_index, left) in left.iter().enumerate() {
+        for (right_index, right) in right.iter().enumerate() {
+            let slot = &mut product[left_index + right_index];
+            let term = left * right;
+            *slot = if subtract {
+                &*slot - term
+            } else {
+                &*slot + term
+            };
+        }
+    }
+}
+
+/// Build powers from one through the requested exponent by successive
+/// multiplication. The outer reservation and product lengths can fail.
 fn power_polynomial_sequence(base: &[Real], max_power: usize) -> Option<Vec<Vec<Real>>> {
     let mut powers = Vec::new();
     powers.try_reserve_exact(max_power.checked_add(1)?).ok()?;
@@ -6240,6 +6358,8 @@ fn evaluate_power_polynomial_endpoint_derivatives(
     Some(derivatives)
 }
 
+/// Horner evaluation of the value and first derivative in one reverse
+/// pass. Each derivative step uses the preceding partial value.
 fn evaluate_power_polynomial_value_and_derivative(
     coefficients: &[Real],
     parameter: &Real,
@@ -7431,6 +7551,7 @@ mod tests {
         }
     }
 
+    /// Race eight readers of the elevation cache and check each requested degree.
     #[test]
     fn concurrent_degree_elevations_preserve_the_requested_degree() {
         let curve = finite_mixed_weight_quadratic();
@@ -7456,6 +7577,8 @@ mod tests {
         }
     }
 
+    /// Elevate a cubic with two zero interior weights and verify finite
+    /// positions and tangents without requiring an affine control polygon.
     #[test]
     fn homogeneous_representation_preserves_exact_degree_elevation() {
         // W=1-3t+3t^2 is strictly positive on [0,1]. Its degree-three
@@ -7498,6 +7621,8 @@ mod tests {
         }
     }
 
+    /// Split a mixed-weight conic at two thirds and compare both local charts
+    /// with the corresponding original parameters.
     #[test]
     fn homogeneous_representation_preserves_exact_split() {
         let source = finite_mixed_weight_quadratic();
@@ -7780,6 +7905,8 @@ mod tests {
         }
     }
 
+    /// At the positive root of 2t² = 1, compare the retained map with
+    /// its resolved point using exact equality.
     #[test]
     fn deferred_parametric_point_reuses_source_polynomials_for_exact_equality() {
         let policy = CurveContext::STRICT;
@@ -7833,6 +7960,7 @@ mod tests {
         );
     }
 
+    /// Keep the selected root of 2t⁴¹ = 1 in the contact expression.
     #[test]
     fn exact_contact_evidence_reuses_a_retained_high_degree_image() {
         let policy = CurveContext::STRICT;
@@ -8691,6 +8819,8 @@ mod tests {
         assert_eq!(contacts.len(), 1);
     }
 
+    /// Check that clones share the horizontal coefficients and leave the
+    /// vertical cache untouched.
     #[test]
     fn clones_share_retained_axis_derivative_numerators() {
         let curve = RationalBezier2::try_new(
@@ -8719,6 +8849,8 @@ mod tests {
         assert!(curve.data.y_axis_monotonicity.is_empty());
     }
 
+    /// Check exact factorial scaling beyond machine integers and the zero
+    /// derivatives above the polynomial degree.
     #[test]
     fn endpoint_derivatives_preserve_large_factorials_and_zero_tails() {
         let short = vec![Real::from(7), Real::from(3)];
@@ -8763,6 +8895,7 @@ mod tests {
         );
     }
 
+    /// Compare the endpoint shortcut with simultaneous Horner derivatives.
     #[test]
     fn endpoint_derivative_specialization_matches_general_horner_recurrence() {
         let curve = RationalBezier2::try_new(
@@ -9618,6 +9751,8 @@ mod tests {
         }
     }
 
+    /// Keep the source parameter image through conic contact construction
+    /// and check the transformed coordinates after resolution.
     #[test]
     fn implicit_conic_contacts_retain_source_parameter_point_image_first() {
         let half = r!(1 / 2);
@@ -9682,8 +9817,7 @@ mod tests {
         assert_eq!(point_image.retained_parameter(), Some(source_parameter));
         assert!(point_image.parameter().is_valid());
         let unresolved_clone = point_image.clone();
-        let resolved = point_image
-            .resolved(&policy)
+        let resolved = crate::test_support::decided(point_image.resolved(&policy))
             .expect("retained exact point source must resolve");
         assert_eq!(
             resolved.status(),

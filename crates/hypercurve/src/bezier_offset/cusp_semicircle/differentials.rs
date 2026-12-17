@@ -114,11 +114,15 @@ impl BezierAlgebraicCuspSemicircleFragment2 {
         .map_err(invalid)?;
         let chart = source.homogeneous_power_basis().map_err(invalid)?;
         decided(map_rational_derivatives_from_power_basis(
-            chart.x_numerator.clone(),
-            chart.y_numerator.clone(),
-            chart.weight.clone(),
+            decided(crate::bezier_algebraic_image::quotient::copy(
+                &chart.x_numerator,
+            ))?,
+            decided(crate::bezier_algebraic_image::quotient::copy(
+                &chart.y_numerator,
+            ))?,
+            decided(crate::bezier_algebraic_image::quotient::copy(&chart.weight))?,
             max_order,
-            Ok,
+            |values| Ok(Classification::Decided(values)),
             |derivative| {
                 let point = angular_point
                     .rational_image(&crate::RationalMap2::new(

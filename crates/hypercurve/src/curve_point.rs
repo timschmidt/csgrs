@@ -547,8 +547,10 @@ impl CurvePoint2 {
                 {
                     return classification;
                 }
-                let (Some(first), Some(second)) = (first.resolved(policy), second.resolved(policy))
-                else {
+                let (Some(first), Some(second)) = (
+                    decided!(first.resolved(policy)),
+                    decided!(second.resolved(policy)),
+                ) else {
                     return Classification::Uncertain(UncertaintyReason::Unsupported);
                 };
                 let (Some(first_x), Some(first_y), Some(second_x), Some(second_y)) = (
@@ -581,7 +583,7 @@ impl CurvePoint2 {
                 )) {
                     return Classification::Decided(equal);
                 }
-                let Some(algebraic) = algebraic.resolved(policy) else {
+                let Some(algebraic) = decided!(algebraic.resolved(policy)) else {
                     return Classification::Uncertain(UncertaintyReason::Unsupported);
                 };
                 let (Some(x), Some(y)) = (

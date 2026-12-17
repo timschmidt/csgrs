@@ -7176,7 +7176,7 @@ impl BezierAlgebraicCuspChordDerivedPoint2 {
         let Some(parameter) = point.retained_parameter().cloned() else {
             return Ok(None);
         };
-        let Some(point) = point.resolved(policy) else {
+        let Some(point) = crate::bezier_offset::require_projection(point.resolved(policy))? else {
             return Ok(None);
         };
         let Some((point_x, point_y, denominator)) = point.retained_coordinate_polynomials() else {

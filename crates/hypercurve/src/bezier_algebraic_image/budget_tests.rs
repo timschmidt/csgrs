@@ -99,7 +99,10 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
                         .unwrap(),
                     Classification::Uncertain(UncertaintyReason::BudgetExhausted),
                 );
-                assert!(source.resolved(&policy).is_none());
+                assert_eq!(
+                    source.resolved(&policy),
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                );
                 for result in [
                     source.scalar_point_witness(&policy),
                     source.exact_native_point(&policy),
@@ -123,7 +126,7 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
                 refinements: 4096,
                 promotions: 1,
             },
-            || source.resolved(&policy).cloned(),
+            || crate::test_support::decided(source.resolved(&policy)).cloned(),
         );
         assert_eq!(retry.usage.promotions, 1);
         let retry = retry.result.unwrap();
@@ -131,7 +134,7 @@ fn coordinate_promotion_exhaustion_preserves_typed_failure_and_lazy_point_retrie
         assert_eq!(retry.certified().unwrap().unwrap(), expected);
 
         let cached = evaluate_with_budget(policy.predicate_policy(), WorkBudget::ZERO, || {
-            source.resolved(&policy).cloned()
+            crate::test_support::decided(source.resolved(&policy)).cloned()
         });
         assert_eq!(
             cached.result.unwrap().certified().unwrap().unwrap(),

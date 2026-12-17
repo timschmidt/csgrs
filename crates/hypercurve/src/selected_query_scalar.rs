@@ -262,11 +262,20 @@ impl SelectedQueryScalar2 {
         })?;
         let mut factor = Real::one();
         let images = crate::bezier_algebraic_image::map_rational_derivatives_from_power_basis(
-            basis.x_numerator.clone(),
-            basis.y_numerator.clone(),
-            basis.weight.clone(),
+            crate::ExactCurveError::decided(
+                crate::CurveOperation2::Evaluation,
+                crate::bezier_algebraic_image::quotient::copy(&basis.x_numerator),
+            )?,
+            crate::ExactCurveError::decided(
+                crate::CurveOperation2::Evaluation,
+                crate::bezier_algebraic_image::quotient::copy(&basis.y_numerator),
+            )?,
+            crate::ExactCurveError::decided(
+                crate::CurveOperation2::Evaluation,
+                crate::bezier_algebraic_image::quotient::copy(&basis.weight),
+            )?,
             max_order,
-            Ok,
+            |values| Ok(Classification::Decided(values)),
             |image| {
                 factor = &factor * chart_scale;
                 let scale = |coefficients: &[Real]| {
