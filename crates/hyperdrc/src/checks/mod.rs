@@ -69,6 +69,24 @@ pub mod stencil;
 mod surface_finish;
 pub mod thermal;
 
+/// Read a package filename without its final extension. Ignore either
+/// style of parent separator, even when reviewing a foreign path.
+fn artifact_stem(path: &str) -> &str {
+    let name = crate::io::artwork_name(path);
+    std::path::Path::new(name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(name)
+}
+
+/// Exclude common lowercase words beginning with rev from revision hints.
+fn is_revision_prose(token: &str) -> bool {
+    matches!(
+        token,
+        "review" | "reviews" | "revise" | "revised" | "reverse" | "revert"
+    )
+}
+
 /// Match a whole ASCII alphanumeric token at the caller's chosen case.
 /// Punctuation separates layer-side abbreviations and package process codes.
 fn has_ascii_token(text: &str, tokens: &[&str]) -> bool {

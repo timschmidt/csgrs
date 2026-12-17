@@ -334,6 +334,31 @@ fn repeated_placement_does_not_invent_another_reference() {
     assert!(overlaps[0].ends_with("R2, R3"));
 }
 
+/// A stored Windows path must not import a second revision or date
+/// when the package is reviewed on a Unix host.
+#[test]
+fn manifest_tags_sidecar_release_ignores_backslash_parents() {
+    let bom = artifact(
+        r"revZ_20250101\board_revA_20240229_bom.csv",
+        "Ref,Qty,MPN\nR1,1,P\n",
+    );
+    let findings = messages(&production_artifact_readiness(
+        &[bom],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    ));
+    assert!(
+        !findings
+            .iter()
+            .any(|s| s.contains("release artifacts mention multiple")),
+        "{findings:?}"
+    );
+}
+
 /// File markers come from the basename and only real Gregorian dates count.
 #[test]
 fn release_markers_ignore_directories_review_prose_and_invalid_dates() {

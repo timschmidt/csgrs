@@ -36,6 +36,7 @@ use super::artifact_handoff::{
     mentions_reflow_profile_handoff, mentions_thermal_validation_handoff,
     mentions_wire_bond_handoff,
 };
+use super::artifact_stem;
 use super::artifact_table::{cell, find_column, parse_table};
 use super::surface_finish::readme_surface_finish_compatibility;
 use crate::Scalar;

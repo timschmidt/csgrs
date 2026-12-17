@@ -1073,6 +1073,22 @@ fn valid_attribute_delete_target(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
+/// Select the function and its side candidate for package review and
+/// automatic layer selection. Copper uses field three when present, leaving
+/// the layer number as a legacy hint for two-field input. Companion roles
+/// use field two. Reject gaps before selection so qualifiers cannot fill
+/// missing slots. Each consumer handles its own aliases and spelling rules.
+pub(crate) fn file_function_role_fields(value: &str) -> Option<(&str, Option<&str>)> {
+    let fields = non_empty_fields(value);
+    let function = *fields.first()?;
+    let side = if fields.len() >= 3 && normalized_token(function) == "copper" {
+        Some(fields[2])
+    } else {
+        fields.get(1).copied()
+    };
+    Some((function, side))
+}
+
 /// Check copper layer and side positions and the side of common companion layers. Leave
 /// populated profile qualifiers and unfamiliar roles uninterpreted.
 fn valid_file_function_value(value: &str) -> bool {
@@ -1131,7 +1147,7 @@ fn valid_part_value(value: &str) -> bool {
 
 /// Fold ASCII case and remove embedded ASCII spacing, hyphens and underscores for role
 /// comparisons only.
-fn normalized_token(value: &str) -> String {
+pub(crate) fn normalized_token(value: &str) -> String {
     value
         .trim()
         .chars()
@@ -1142,7 +1158,7 @@ fn normalized_token(value: &str) -> String {
 
 /// Check the calendar day and require end of input or T after it. The time and zone suffix
 /// are unchecked.
-fn valid_creation_date_value(value: &str) -> bool {
+pub(crate) fn valid_creation_date_value(value: &str) -> bool {
     let value = value.trim();
     let Some(date) = value.get(0..10) else {
         return false;

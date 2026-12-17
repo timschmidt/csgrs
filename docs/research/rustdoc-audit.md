@@ -53162,6 +53162,55 @@ Local evidence branch `rustdoc-mechanical-outline-20261217` at
 `d980101440acfe956be2f600f04f0611c98eb8bd` retains `docs/evidence/2026-12-17-mechanical-outline`
 (44 files, 285,337 bytes, digest `a4912714a91c5ede760edadafd7683c79ffe0ccc4eb5f3072ca65a555fc54fa0`).
 
+## HyperDRC package filenames and X2 evidence (17 December 2026)
+
+Base `c3f4f2f8571e1c409dfbcf9bc24db82c2194ccbf`. P6, P30 and P37.
+Read all of `crates/hyperdrc/src/checks/manifest.rs` including the
+48 original tests. Traced affected inputs, report paths and selection
+in `crates/hyperdrc/src/app.rs`, the shared checks module, sidecar
+release checks, date helpers and Gerber metadata parser. Those reads
+were partial. These are package heuristics with no geometry predicates.
+
+Seven failures and one control reproduced in the first probe. A
+cached binary selected zero tests in a follow-up, so the rebuild
+explicitly refreshed the source timestamps. Both additional cases
+then failed on the base. All ten witnesses pass unchanged. Directory
+names no longer supply conflicting sides, revisions, dates, layer
+counts, project or archival tokens. Both slash styles are recognized.
+The source paths remain in diagnostics. The word `review` no longer
+denotes a revision. X2 side selection respects the field position
+before layer hints or qualifiers, comparisons preserve empty fields
+and freshness uses one UTC day. Unrelated digits cannot supply a date.
+
+Added a further application regression. The CLI on a single bottom
+copper file produced the same 12 missing-deliverable findings in
+neutral and top directories. A top marker on the file itself added
+one conflict with its full path. Initial CLI probes expecting reports
+for malformed copper instead observed import failures. Verified both
+direct and comment declarations fail before publication. The metadata
+projection alone retains the invalid text and warning. Documented
+these boundaries and waiver review in `docs/MIGRATIONS.md`.
+
+The original file lacked 53 library declarations and three test
+support descriptions. One original test had prose. Two redundant
+local functions disappeared in the fixes. The final private inventory
+has 120 documented authored library items in the file, 124 with
+test support and 56 of 56 described registrations. Both default
+and docs.rs builds checked 13 rendered fragments each and verified
+715 derived method links across HyperDRC, including 15 on six manifest
+pages. Hidden JSON additionally lists two compiler-generated Eq
+assertions here. HyperDRC now has 2,051 described registrations out of
+2,214 and 344 direct library declaration gaps, all in the application.
+
+Workspace formatting, HyperDRC all-feature library and test Clippy,
+228 selected debug tests, five doctests and 250 selected release tests
+passed, including the timed Gerber package fixture. Full workflows
+remain waived. No repository-wide completion or speed claim.
+
+Local evidence branch `rustdoc-manifest-review-20261217` at
+`dc16596ee34f66ddc3d5155575e8f01e1bd0c9db` retains `docs/evidence/2026-12-17-manifest-review`
+(51 files, 437,590 bytes, digest `127a9106587eafd28eb66797690ef1935bc226e90baa76d22f06779e6f2d7508`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

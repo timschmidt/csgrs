@@ -138,10 +138,7 @@ pub(super) fn extract_revision_markers(text: &str) -> BTreeSet<String> {
                 revisions.insert(format!("rev{}", next.to_ascii_uppercase()));
             }
         } else if let Some(suffix) = token.strip_prefix("rev")
-            && !matches!(
-                token.as_str(),
-                "review" | "reviews" | "revise" | "revised" | "reverse" | "revert"
-            )
+            && !super::super::is_revision_prose(token)
             && looks_like_compact_revision_suffix(suffix)
         {
             revisions.insert(format!("rev{}", suffix.to_ascii_uppercase()));
@@ -244,19 +241,11 @@ pub(super) fn analyze_text_artifact_path(
 
 /// Return the final suffix in ASCII lowercase or an empty string without one.
 fn path_extension(path: &str) -> String {
-    std::path::Path::new(path)
+    std::path::Path::new(crate::io::artwork_name(path))
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
-}
-
-/// Restrict filename and release marker evidence to the final component without its extension.
-pub(super) fn artifact_stem(path: &str) -> &str {
-    std::path::Path::new(path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(path)
 }
 
 /// Look for a role substring in the lowercase file stem, ignoring the parent path.

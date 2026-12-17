@@ -3947,11 +3947,14 @@ fn infer_gerber_role(layer: &Layer) -> InferredGerberRole {
     infer_path_role(&layer.source.path).unwrap_or(InferredGerberRole::Other)
 }
 
-/// Interpret the first X2 function token and optional side. Unsided copper remains
-/// selectable while ambiguous surface roles fall through to path inference.
+/// Use the declared side position for comma-separated X2 functions.
+/// Empty fields defer to the filename. Free-form labels retain token
+/// inference, and unsided copper remains selectable without a partner.
 fn infer_file_function_role(file_function: &str) -> Option<InferredGerberRole> {
-    let tokens = file_function
-        .split([',', '.', '-', '_', ' ', '\t'])
+    let (function, side) = crate::gerber_metadata::file_function_role_fields(file_function)?;
+    let tokens = std::iter::once(function)
+        .chain(side)
+        .flat_map(|field| field.split(['.', '-', '_', ' ', '\t']))
         .map(|token| token.trim().to_ascii_lowercase())
         .filter(|token| !token.is_empty())
         .collect::<Vec<_>>();
@@ -4334,6 +4337,10 @@ fn input_manifest(
     inputs
 }
 
+/// Project the resolved policy, discovered paths and parsed metadata into
+/// package checks. Count distinct copper feature layer names across boards,
+/// omitting zero and unknown counts. A drill file or a board drill supplies
+/// drill evidence. A board outline can satisfy the profile requirement.
 fn manifest_input(
     cli: &Cli,
     rules: &EffectiveRules,
@@ -4410,6 +4417,7 @@ fn manifest_input(
     }
 }
 
+/// Use distinct report labels for the two declared Gerber unit systems.
 fn gerber_units_label(units: GerberUnits) -> String {
     match units {
         GerberUnits::Millimeters => "millimeters".to_string(),
@@ -4417,6 +4425,7 @@ fn gerber_units_label(units: GerberUnits) -> String {
     }
 }
 
+/// Encode integer and fractional digit counts separately for format comparison.
 fn gerber_coordinate_format_label(format: GerberCoordinateFormat) -> String {
     format!("{}:{}", format.integer_digits, format.decimal_digits)
 }
@@ -8977,6 +8986,60 @@ pub(crate) mod tests {
         );
     }
 
+    /// Load real Gerber files through the application. Only a conflicting
+    /// filename adds a warning. Malformed copper syntax fails during import.
+    #[test]
+    fn manifest_review_distinguishes_import_failure_from_package_warnings() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("top");
+        fs::create_dir(&parent).unwrap();
+        let mut cli = Cli::parse_from(["hyperdrc"]);
+        cli.checks = vec![Check::FileManifestReadiness];
+        for (name, conflict) in [("order.gbr", false), ("order_top.gbr", true)] {
+            let path = parent.join(name);
+            fs::write(
+                &path,
+                format!("%TF.FileFunction,Copper,L1,Bot*%\n{VALID_GERBER}"),
+            )
+            .unwrap();
+            cli.files = vec![path];
+            let report = run(cli.clone()).unwrap().report;
+            let has = |slug: &str| report.violations.iter().any(|v| v.layers == [slug]);
+            assert_eq!(has("package:layer-side-name-conflict"), conflict);
+            assert!(has("package:missing-bottom-mask"));
+            assert!(!has("package:missing-top-mask"));
+        }
+        for declaration in [
+            "%TF.FileFunction,Copper,,L1,Top*%",
+            "G04 #@! TF.FileFunction,Copper,,L1,Top*",
+        ] {
+            fs::write(&cli.files[0], format!("{declaration}\n{VALID_GERBER}")).unwrap();
+            let error = run(cli.clone()).unwrap_err();
+            assert!(format!("{error:#}").contains("Invalid layer parameter"));
+        }
+    }
+
+    /// Never infer a layer from shifted X2 fields. Valid side fields
+    /// take precedence over qualifier text in copper declarations.
+    #[test]
+    fn manifest_review_selection_respects_x2_field_positions() {
+        use super::InferredGerberRole::*;
+        for (function, expected) in [
+            ("Copper,,L1,Top", Other),
+            ("Legend,,Bot", Other),
+            ("Copper,L1,Bot", BottomCopper),
+            ("Copper,L2,Bot,Top", BottomCopper),
+            ("Copper,L2,Inr,Top", InnerCopper),
+        ] {
+            let mut layer = make_layer("opaque.gbr");
+            layer.gerber_metadata.file_function = Some(function.into());
+            assert_eq!(super::infer_gerber_role(&layer), expected, "{function}");
+        }
+        let mut layer = make_layer("order.gbs");
+        layer.gerber_metadata.file_function = Some("Legend,,Top".into());
+        assert_eq!(super::infer_gerber_role(&layer), BottomMask);
+    }
+
     /// Directory labels must not assign artwork. Recognized metadata
     /// still takes precedence over an explicit filename suffix.
     #[test]
@@ -11639,6 +11702,7 @@ pub(crate) mod tests {
             .replace('"', "&quot;")
     }
 
+    /// Keep all sidecar counts and policy flags while counting repeated board copper names once.
     #[test]
     fn manifest_input_collects_declared_counts_and_kicad_metadata() {
         let cli = Cli::parse_from([
@@ -11692,6 +11756,7 @@ pub(crate) mod tests {
         assert!(manifest.has_drill_data);
     }
 
+    /// An empty board and a zero declaration supply no copper count or outline evidence.
     #[test]
     fn manifest_input_discards_non_positive_optional_counts_when_no_readiness_context() {
         let cli = Cli::parse_from(["hyperdrc", "--declared-copper-layer-count", "0", "top.gbr"]);
@@ -11708,6 +11773,7 @@ pub(crate) mod tests {
         assert!(!manifest.has_drill_data);
     }
 
+    /// Discovered files contribute both to manifest counts and to directory provenance.
     #[test]
     fn gerber_directory_sidecars_feed_manifest_and_provenance() {
         let dir =

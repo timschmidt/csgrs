@@ -19,6 +19,9 @@ mod tests;
 
 use crate::geometry::SourceGridFacts;
 use crate::scalar::Scalar;
+pub(crate) use declarations::{
+    file_function_role_fields, normalized_token, valid_creation_date_value,
+};
 
 /// Gerber file units declared by the `%MO...*%` mode command.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]

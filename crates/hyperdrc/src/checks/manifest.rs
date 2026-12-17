@@ -4,11 +4,21 @@
 //! review also needs the uploaded file set to be coherent. This module catches
 //! missing or duplicated manufacturing deliverables using conservative filename
 //! role inference and Gerber X2 metadata. The goal is to catch file-set
-//! mismatches before geometry and electrical checks begin.
+//! mismatches independently of geometry and electrical results.
+//!
+//! Names and supplied metadata are review hints. Input counts need not
+//! correspond to distinct paths. Read parser diagnostics alongside these
+//! findings, since the first supplied X2 value can carry a syntax warning.
+//! This pass reads no files and makes no geometric decisions.
 
-use crate::date::{current_day_number, parse_compact_day, parse_iso_day};
+use super::artifact_stem;
+use crate::date::{current_day_number, parse_compact_day};
+use crate::gerber_metadata::{
+    file_function_role_fields, normalized_token, valid_creation_date_value,
+};
 use crate::report::{Severity, Violation};
 
+/// Fallback age limit for both filename tags and Gerber creation dates, in whole days.
 const DEFAULT_GENERATED_DATE_STALE_DAYS: i64 = 90;
 
 #[derive(Clone, Debug)]
@@ -38,7 +48,8 @@ pub struct ManifestGerberLayer {
     pub generation_software: Option<String>,
     /// Optional Gerber X2 `.ProjectId` value.
     pub project_id: Option<String>,
-    /// Optional Gerber X2 `.MD5` file signature/checksum value.
+    /// Optional Gerber X2 `.MD5` checksum declaration. This check only
+    /// compares presence across layers and does not verify the digest.
     pub md5: Option<String>,
     /// Optional Gerber `%MO...*%` image units, normalized for report output.
     pub units: Option<String>,
@@ -108,7 +119,8 @@ pub struct ManifestRequirements {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 /// Layer policy supplied by [`crate::package_policy::LayerRequirements`].
-/// A side-specific check requires recognized copper on that side.
+/// A missing companion warning requires recognized copper on that side.
+/// Orphan and duplicate checks still run when the corresponding flags are off.
 pub struct ManifestLayerRequirements {
     /// Warn when neither Gerber nor board data supplies an outline.
     pub board_outline: bool,
@@ -189,7 +201,10 @@ enum GerberRole {
 
 /// Compare the supplied package inventory, names and parsed metadata with
 /// the requested deliverables. Missing copper is an error even when all
-/// optional requirements are disabled. Date-age checks require a current day.
+/// optional requirements are disabled. Other findings are warnings.
+/// Filename checks use the final component with either path separator.
+/// Compare filename and X2 days independently against one UTC run day.
+/// Without that day, consistency checks still run but age checks do not.
 /// An empty finding list does not verify the contents or geometry of the files.
 pub fn file_manifest_readiness(input: &ManifestInput) -> Vec<Violation> {
     let classified = input
@@ -499,24 +514,18 @@ pub fn file_manifest_readiness(input: &ManifestInput) -> Vec<Violation> {
     check_revision_consistency(input, &mut violations);
     check_generated_date_consistency(input, &mut violations);
     check_x2_creation_date_consistency(input, &mut violations);
-    check_generated_date_age(
-        input,
-        current_day_number(),
-        generated_date_stale_days(input),
-        &mut violations,
-    );
-    check_x2_creation_date_age(
-        input,
-        current_day_number(),
-        generated_date_stale_days(input),
-        &mut violations,
-    );
+    let today = current_day_number();
+    let stale_days = generated_date_stale_days(input);
+    check_generated_date_age(input, today, stale_days, &mut violations);
+    check_x2_creation_date_age(input, today, stale_days, &mut violations);
     check_project_name_consistency(input, &mut violations);
     check_stale_artifact_names(input, &mut violations);
 
     violations
 }
 
+/// With a UTC day available, list filename dates strictly older than the window and
+/// dates after today in separate warnings. Retain paths in package order.
 fn check_generated_date_age(
     input: &ManifestInput,
     today: Option<i64>,
@@ -573,6 +582,8 @@ fn check_generated_date_age(
     }
 }
 
+/// Compare the written X2 day on each layer with the run day. Skip age checks without
+/// a clock reading and group stale and future paths separately.
 fn check_x2_creation_date_age(
     input: &ManifestInput,
     today: Option<i64>,
@@ -626,6 +637,7 @@ fn check_x2_creation_date_age(
     }
 }
 
+/// Use a positive day count representable as an i64, otherwise the package default.
 fn generated_date_stale_days(input: &ManifestInput) -> i64 {
     input
         .generated_date_stale_days
@@ -634,6 +646,8 @@ fn generated_date_stale_days(input: &ManifestInput) -> i64 {
         .unwrap_or(DEFAULT_GENERATED_DATE_STALE_DAYS)
 }
 
+/// When a board count exists, warn if it differs from the number of recognized copper
+/// files, including duplicates.
 fn verify_kicad_copper_layer_count(
     expected: Option<usize>,
     observed: usize,
@@ -658,6 +672,8 @@ fn verify_kicad_copper_layer_count(
     }
 }
 
+/// Report a mismatch with the optional release declaration even if no copper was
+/// recognized.
 fn verify_declared_copper_layer_count(
     expected: Option<usize>,
     observed: usize,
@@ -682,6 +698,8 @@ fn verify_declared_copper_layer_count(
     }
 }
 
+/// Report competing filename counts together. Compare a unique tag independently with
+/// nonzero observed copper and each available declared or board count.
 fn check_filename_layer_count_consistency(
     input: &ManifestInput,
     observed_copper_count: usize,
@@ -769,6 +787,8 @@ fn check_filename_layer_count_consistency(
     }
 }
 
+/// Group full source paths by the count inferred from each filename, ordered by count
+/// and then by input position.
 fn filename_layer_count_tags(
     input: &ManifestInput,
 ) -> std::collections::BTreeMap<usize, Vec<String>> {
@@ -781,11 +801,10 @@ fn filename_layer_count_tags(
     counts
 }
 
+/// Prefer the first attached count such as 4L or 4layer over separated forms such as
+/// 4-lyr. Ignore case, directories and the last extension.
 fn filename_layer_count_tag(path: &str) -> Option<usize> {
-    let stem = std::path::Path::new(path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(path);
+    let stem = artifact_stem(path);
     let tokens = stem
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -818,6 +837,8 @@ fn filename_layer_count_tag(path: &str) -> Option<usize> {
     None
 }
 
+/// Restrict filename hints to ASCII decimal counts from 1 through 64. This heuristic
+/// places no limit on actual board size.
 fn parse_filename_layer_count_number(value: &str) -> Option<usize> {
     if value.is_empty() || !value.chars().all(|ch| ch.is_ascii_digit()) {
         return None;
@@ -826,6 +847,8 @@ fn parse_filename_layer_count_number(value: &str) -> Option<usize> {
     (1..=64).contains(&count).then_some(count)
 }
 
+/// Warn for an absent required sidecar or for multiple copies regardless of policy.
+/// One copy always satisfies this count check.
 fn check_single_file(
     count: usize,
     required: bool,
@@ -852,6 +875,9 @@ fn check_single_file(
     }
 }
 
+/// Flag inner layers missing outer partners, odd stacks above two, orphan artwork,
+/// opposite-side outputs on single copper and paste without mask. These checks also
+/// apply to optional layers.
 #[allow(clippy::too_many_arguments)]
 fn check_layer_role_coherence(
     top_copper: usize,
@@ -957,6 +983,7 @@ fn check_layer_role_coherence(
     }
 }
 
+/// Warn once for an output role present without copper on its own side.
 fn check_orphan_side_layer(
     copper_count: usize,
     side_output_count: usize,
@@ -969,6 +996,8 @@ fn check_orphan_side_layer(
     }
 }
 
+/// Group tagged files by inferred revision and list all groups when at least two
+/// disagree. Untagged files supply no vote.
 fn check_revision_consistency(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let mut revisions = std::collections::BTreeMap::<String, Vec<String>>::new();
     for path in manifest_paths(input) {
@@ -999,6 +1028,8 @@ fn check_revision_consistency(input: &ManifestInput, violations: &mut Vec<Violat
     ));
 }
 
+/// Warn about multiple distinct calendar days inferred from filenames, independently
+/// of age and clock availability.
 fn check_generated_date_consistency(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let mut dates = std::collections::BTreeMap::<String, Vec<String>>::new();
     for path in manifest_paths(input) {
@@ -1029,6 +1060,8 @@ fn check_generated_date_consistency(input: &ManifestInput, violations: &mut Vec<
     ));
 }
 
+/// List distinct declared Gerber days and their paths if layers disagree. Ignore time
+/// of day and layers without a usable date.
 fn check_x2_creation_date_consistency(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let mut dates = std::collections::BTreeMap::<String, Vec<String>>::new();
     for (path, date) in x2_creation_date_tags(input) {
@@ -1061,6 +1094,8 @@ fn check_x2_creation_date_consistency(input: &ManifestInput, violations: &mut Ve
     ));
 }
 
+/// List conflicting project hints from artwork and sidecar names. A common token
+/// cannot establish a shared project identity.
 fn check_project_name_consistency(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let mut names = std::collections::BTreeMap::<String, Vec<String>>::new();
     for path in manifest_paths(input) {
@@ -1091,6 +1126,8 @@ fn check_project_name_consistency(input: &ManifestInput, violations: &mut Vec<Vi
     ));
 }
 
+/// Combine files bearing archival name tokens into one warning, regardless of their
+/// actual age.
 fn check_stale_artifact_names(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let stale_paths = manifest_paths(input)
         .into_iter()
@@ -1115,6 +1152,8 @@ fn check_stale_artifact_names(input: &ManifestInput, violations: &mut Vec<Violat
     ));
 }
 
+/// Copy Gerber source paths followed by additional artifact paths, preserving
+/// duplicates and order for diagnostics.
 fn manifest_paths(input: &ManifestInput) -> Vec<String> {
     input
         .gerber_layers
@@ -1124,6 +1163,7 @@ fn manifest_paths(input: &ManifestInput) -> Vec<String> {
         .collect()
 }
 
+/// Pair each usable creation day with its original Gerber path, in layer order.
 fn x2_creation_date_tags(input: &ManifestInput) -> Vec<(String, String)> {
     input
         .gerber_layers
@@ -1138,27 +1178,21 @@ fn x2_creation_date_tags(input: &ManifestInput) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Read a validated ISO day before an optional T suffix, without inspecting the time
+/// or adjusting the zone. Also accept a standalone compact day from 2000 through 2099.
 fn normalize_x2_creation_date(value: &str) -> Option<String> {
     let trimmed = value.trim();
-    if let Some(date) = trimmed.get(0..10)
-        && parse_iso_day(date).is_some()
-    {
+    if valid_creation_date_value(trimmed) {
+        let date = &trimmed[..10];
         return Some(format!("{}{}{}", &date[0..4], &date[5..7], &date[8..10]));
     }
 
-    let digits = trimmed
-        .chars()
-        .filter(|ch| ch.is_ascii_digit())
-        .take(8)
-        .collect::<String>();
-    normalize_date_token(&digits)
+    normalize_date_token(trimmed)
 }
 
+/// Match whole archival words in the filename stem so that solder does not match old.
 fn has_stale_name_token(path: &str) -> bool {
-    let stem = std::path::Path::new(path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(path);
+    let stem = artifact_stem(path);
     stem.split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
         .any(|token| {
@@ -1169,11 +1203,10 @@ fn has_stale_name_token(path: &str) -> bool {
         })
 }
 
+/// Take the first REV suffix or labeled revision, folding ASCII case. Retain a
+/// digit-led V tag as a distinct spelling. Punctuation delimits tokens.
 fn revision_tag(path: &str) -> Option<String> {
-    let stem = std::path::Path::new(path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(path);
+    let stem = artifact_stem(path);
     let tokens = stem
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -1181,14 +1214,16 @@ fn revision_tag(path: &str) -> Option<String> {
 
     for (index, token) in tokens.iter().enumerate() {
         let normalized = token.to_ascii_uppercase();
-        if normalized == "REV" {
+        if matches!(normalized.as_str(), "REV" | "REVISION") {
             if let Some(next) = tokens.get(index + 1)
                 && looks_revision_value(next)
             {
                 return Some(format!("REV{}", next.to_ascii_uppercase()));
             }
         } else if let Some(suffix) = normalized.strip_prefix("REV") {
-            if looks_revision_value(suffix) {
+            if !super::is_revision_prose(&normalized.to_ascii_lowercase())
+                && looks_revision_value(suffix)
+            {
                 return Some(normalized);
             }
         } else if let Some(suffix) = normalized.strip_prefix('V')
@@ -1201,11 +1236,10 @@ fn revision_tag(path: &str) -> Option<String> {
     None
 }
 
+/// Prefer the first compact calendar day over separated year, month and day tokens.
+/// Pad single-digit months and days before validation.
 fn generated_date_tag(path: &str) -> Option<String> {
-    let stem = std::path::Path::new(path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(path);
+    let stem = artifact_stem(path);
     let tokens = stem
         .split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -1236,11 +1270,10 @@ fn generated_date_tag(path: &str) -> Option<String> {
     None
 }
 
+/// Use the first lowercase ASCII word in the stem surviving the noise and compact-date
+/// filters. A match is only a naming hint.
 fn project_name_tag(path: &str) -> Option<String> {
-    let stem = std::path::Path::new(path)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(path);
+    let stem = artifact_stem(path);
     stem.split(|ch: char| !ch.is_ascii_alphanumeric())
         .filter(|token| !token.is_empty())
         .find_map(|token| {
@@ -1250,6 +1283,8 @@ fn project_name_tag(path: &str) -> Option<String> {
         })
 }
 
+/// Exclude short tokens, layer and deliverable labels and revision prefixes from
+/// lowercase project candidates.
 fn is_manifest_noise_token(token: &str) -> bool {
     token.len() <= 2
         || token.contains("copper")
@@ -1308,6 +1343,8 @@ fn is_manifest_noise_token(token: &str) -> bool {
         || token.starts_with("rev")
 }
 
+/// Retain exactly eight ASCII digits denoting a Gregorian day in 2000 through 2099.
+/// The year range limits accidental filename matches.
 fn normalize_date_token(token: &str) -> Option<String> {
     if token.len() != 8 || !token.chars().all(|ch| ch.is_ascii_digit()) {
         return None;
@@ -1319,6 +1356,8 @@ fn normalize_date_token(token: &str) -> Option<String> {
     Some(token.to_string())
 }
 
+/// Accept one to eight ASCII letters, digits or dots. The filename tokenizer already
+/// splits dotted revisions into separate words.
 fn looks_revision_value(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 8
@@ -1457,28 +1496,31 @@ fn classify_gerber_role(layer: &ManifestGerberLayer) -> GerberRole {
     }
 }
 
-/// Map X2 function and side to a package role. Unsided copper counts as inner copper. Other unsided surface functions need filename hints.
+/// Map a function and its positional side to a package role. Copper without
+/// an outer side or L1 hint counts as inner. Unsided surface functions and
+/// declarations with empty fields fall through to filename inference.
 fn classify_file_function(file_function: &str) -> Option<GerberRole> {
-    let tokens = file_function_tokens(file_function);
-    let function = tokens.first()?;
+    let (function, side) = file_function_role_fields(file_function)?;
+    let function = normalized_token(function);
+    let side = side.and_then(file_function_side);
 
     match function.as_str() {
-        "copper" => match file_function_side(&tokens) {
+        "copper" => match side {
             Some(GerberSide::Top) => Some(GerberRole::TopCopper),
             Some(GerberSide::Bottom) => Some(GerberRole::BottomCopper),
             None => Some(GerberRole::InnerCopper),
         },
-        "soldermask" | "mask" => match file_function_side(&tokens) {
+        "soldermask" | "mask" => match side {
             Some(GerberSide::Top) => Some(GerberRole::TopMask),
             Some(GerberSide::Bottom) => Some(GerberRole::BottomMask),
             None => None,
         },
-        "paste" | "solderpaste" => match file_function_side(&tokens) {
+        "paste" | "solderpaste" => match side {
             Some(GerberSide::Top) => Some(GerberRole::TopPaste),
             Some(GerberSide::Bottom) => Some(GerberRole::BottomPaste),
             None => None,
         },
-        "legend" | "silk" | "silkscreen" => match file_function_side(&tokens) {
+        "legend" | "silk" | "silkscreen" => match side {
             Some(GerberSide::Top) => Some(GerberRole::TopSilk),
             Some(GerberSide::Bottom) => Some(GerberRole::BottomSilk),
             None => None,
@@ -1488,36 +1530,13 @@ fn classify_file_function(file_function: &str) -> Option<GerberRole> {
     }
 }
 
-/// Normalize nonempty comma fields to ASCII lowercase, dropping whitespace, hyphens and underscores.
-fn file_function_tokens(file_function: &str) -> Vec<String> {
-    file_function
-        .split(',')
-        .map(|field| {
-            field
-                .trim()
-                .chars()
-                .filter(|ch| !ch.is_ascii_whitespace() && *ch != '-' && *ch != '_')
-                .collect::<String>()
-                .to_ascii_lowercase()
-        })
-        .filter(|field| !field.is_empty())
-        .collect()
-}
-
-/// Prefer front or L1 when present, then check for explicit back tokens.
-fn file_function_side(tokens: &[String]) -> Option<GerberSide> {
-    if tokens
-        .iter()
-        .any(|token| matches!(token.as_str(), "top" | "front" | "l1"))
-    {
-        Some(GerberSide::Top)
-    } else if tokens
-        .iter()
-        .any(|token| matches!(token.as_str(), "bot" | "bottom" | "back"))
-    {
-        Some(GerberSide::Bottom)
-    } else {
-        None
+/// Interpret the selected side field. L1 hints at the front only
+/// when there is no explicit copper side. An inner layer has no outer side.
+fn file_function_side(value: &str) -> Option<GerberSide> {
+    match normalized_token(value).as_str() {
+        "top" | "front" | "l1" => Some(GerberSide::Top),
+        "bot" | "bottom" | "back" => Some(GerberSide::Bottom),
+        _ => None,
     }
 }
 
@@ -1534,6 +1553,8 @@ fn role_count(classified: &[(&ManifestGerberLayer, GerberRole)], role: GerberRol
         .count()
 }
 
+/// List every path in input order when a single-file role occurs more than once. Inner
+/// copper may repeat and is checked separately as part of the stack.
 fn duplicate_role_warning(
     classified: &[(&ManifestGerberLayer, GerberRole)],
     role: GerberRole,
@@ -1563,6 +1584,8 @@ fn duplicate_role_warning(
     }
 }
 
+/// Warn per sided role when either the filename or the label carries an opposite-side
+/// marker. Keep the full source path in the finding.
 fn check_layer_name_side_conflicts(
     classified: &[(&ManifestGerberLayer, GerberRole)],
     violations: &mut Vec<Violation>,
@@ -1571,7 +1594,12 @@ fn check_layer_name_side_conflicts(
         let Some(expected_side) = gerber_role_side(*role) else {
             continue;
         };
-        let text = format!("{} {}", layer.source_path, layer.name).to_ascii_lowercase();
+        let text = format!(
+            "{} {}",
+            crate::io::artwork_name(&layer.source_path),
+            crate::io::artwork_name(&layer.name)
+        )
+        .to_ascii_lowercase();
         let has_wrong_side = match expected_side {
             GerberSide::Top => has_bottom_side_marker(&text),
             GerberSide::Bottom => has_top_side_marker(&text),
@@ -1599,6 +1627,8 @@ fn check_layer_name_side_conflicts(
     }
 }
 
+/// List negative copper images for CAM review without inverting any geometry. Mask
+/// polarity is independent.
 fn check_negative_copper_file_polarity(
     classified: &[(&ManifestGerberLayer, GerberRole)],
     violations: &mut Vec<Violation>,
@@ -1637,6 +1667,7 @@ fn check_negative_copper_file_polarity(
     ));
 }
 
+/// Include both outer and all inner copper in polarity checks.
 fn is_copper_role(role: GerberRole) -> bool {
     matches!(
         role,
@@ -1644,10 +1675,13 @@ fn is_copper_role(role: GerberRole) -> bool {
     )
 }
 
+/// Recognize only the trimmed word Negative, ignoring ASCII case.
 fn is_negative_file_polarity(file_polarity: &str) -> bool {
     file_polarity.trim().eq_ignore_ascii_case("negative")
 }
 
+/// Check declaration coverage across all layers. Compare nonempty normalized values
+/// only within copper because mask polarity can legitimately differ.
 fn check_file_polarity_evidence(
     input: &ManifestInput,
     classified: &[(&ManifestGerberLayer, GerberRole)],
@@ -1728,6 +1762,8 @@ fn check_file_polarity_evidence(
     ));
 }
 
+/// Canonicalize Positive and Negative ignoring ASCII case. Keep other trimmed
+/// spellings distinct for diagnostics.
 fn normalize_file_polarity(value: &str) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "positive" => "Positive".to_string(),
@@ -1736,6 +1772,8 @@ fn normalize_file_polarity(value: &str) -> String {
     }
 }
 
+/// List missing function declarations when some layers supply them. Presence counts
+/// independently of parser warnings and role recognition.
 fn check_file_function_evidence(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let attested_layers = input
         .gerber_layers
@@ -1771,6 +1809,8 @@ fn check_file_function_evidence(input: &ManifestInput, violations: &mut Vec<Viol
     ));
 }
 
+/// Compare supplied unit and coordinate format labels verbatim. For each, warn
+/// independently about mixed values and partial coverage.
 fn check_image_setup_consistency(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let mut units = std::collections::BTreeMap::<String, Vec<String>>::new();
     let mut formats = std::collections::BTreeMap::<String, Vec<String>>::new();
@@ -1855,6 +1895,8 @@ fn check_image_setup_consistency(input: &ManifestInput, violations: &mut Vec<Vio
     }
 }
 
+/// Render labels in sorted order with their original path lists for a single review
+/// message.
 fn format_evidence_groups(groups: &std::collections::BTreeMap<String, Vec<String>>) -> String {
     groups
         .iter()
@@ -1863,6 +1905,8 @@ fn format_evidence_groups(groups: &std::collections::BTreeMap<String, Vec<String
         .join("; ")
 }
 
+/// Report partial part declarations and disagreement among nonempty normalized part
+/// descriptions independently.
 fn check_part_evidence(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let attested_layers = input
         .gerber_layers
@@ -1936,16 +1980,14 @@ fn check_part_evidence(input: &ManifestInput, violations: &mut Vec<Violation>) {
     ));
 }
 
+/// Canonicalize familiar part names and panel aliases. Preserve Other details,
+/// unfamiliar fields and malformed field positions for comparison.
 fn normalize_part(value: &str) -> String {
-    let fields = value
-        .split(',')
-        .map(str::trim)
-        .filter(|field| !field.is_empty())
-        .collect::<Vec<_>>();
-    let Some(kind) = fields.first() else {
-        return String::new();
-    };
-    let kind = kind.to_ascii_lowercase();
+    let fields = value.split(',').map(str::trim).collect::<Vec<_>>();
+    if fields.contains(&"") {
+        return fields.join(",");
+    }
+    let kind = fields[0].to_ascii_lowercase();
     match kind.as_str() {
         "single" => "Single".to_string(),
         "array" => "Array".to_string(),
@@ -1964,6 +2006,8 @@ fn normalize_part(value: &str) -> String {
     }
 }
 
+/// Count an empty identifier as a declaration. Report missing declarations and
+/// conflicting nonempty trimmed identifiers separately. No alignment is measured.
 fn check_same_coordinates_evidence(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let attested_layers = input
         .gerber_layers
@@ -2035,6 +2079,8 @@ fn check_same_coordinates_evidence(input: &ManifestInput, violations: &mut Vec<V
     ));
 }
 
+/// Report partial tool provenance and differences in the trimmed vendor, application
+/// and version fields, including gaps.
 fn check_generation_software_evidence(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let attested_layers = input
         .gerber_layers
@@ -2071,7 +2117,7 @@ fn check_generation_software_evidence(input: &ManifestInput, violations: &mut Ve
         let Some(value) = layer.generation_software.as_deref() else {
             continue;
         };
-        let normalized = normalize_generation_software(value);
+        let normalized = normalize_provenance_fields(value);
         if normalized.is_empty() {
             continue;
         }
@@ -2107,15 +2153,18 @@ fn check_generation_software_evidence(input: &ManifestInput, violations: &mut Ve
     ));
 }
 
-fn normalize_generation_software(value: &str) -> String {
+/// Trim each software or project field while retaining empty slots,
+/// so later values cannot silently change their meaning.
+fn normalize_provenance_fields(value: &str) -> String {
     value
         .split(',')
         .map(str::trim)
-        .filter(|field| !field.is_empty())
         .collect::<Vec<_>>()
         .join(",")
 }
 
+/// Compare supplied project, identifier and revision fields and list missing
+/// declarations separately. Syntax checks belong to the metadata parser.
 fn check_project_id_evidence(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let attested_layers = input
         .gerber_layers
@@ -2152,7 +2201,7 @@ fn check_project_id_evidence(input: &ManifestInput, violations: &mut Vec<Violati
         let Some(value) = layer.project_id.as_deref() else {
             continue;
         };
-        let normalized = normalize_project_id(value);
+        let normalized = normalize_provenance_fields(value);
         if normalized.is_empty() {
             continue;
         }
@@ -2189,15 +2238,8 @@ fn check_project_id_evidence(input: &ManifestInput, violations: &mut Vec<Violati
     ));
 }
 
-fn normalize_project_id(value: &str) -> String {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|field| !field.is_empty())
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
+/// List missing checksum declarations if some layers provide them. No digest is
+/// recomputed and no integrity claim follows from full coverage.
 fn check_md5_evidence(input: &ManifestInput, violations: &mut Vec<Violation>) {
     let attested_layers = input
         .gerber_layers
@@ -2233,12 +2275,17 @@ fn check_md5_evidence(input: &ManifestInput, violations: &mut Vec<Violation>) {
     ));
 }
 
+/// Outer surface used to interpret artwork labels and detect opposite-side markers.
 #[derive(Copy, Clone)]
 enum GerberSide {
+    /// Front surface, including front copper and its companion artwork.
     Top,
+    /// Back surface, including back copper and its companion artwork.
     Bottom,
 }
 
+/// Return the outer surface for copper or companion artwork. Inner copper, outlines
+/// and unknown roles have no side to check.
 fn gerber_role_side(role: GerberRole) -> Option<GerberSide> {
     match role {
         GerberRole::TopCopper
@@ -2253,14 +2300,18 @@ fn gerber_role_side(role: GerberRole) -> Option<GerberSide> {
     }
 }
 
+/// Look for whole front-side tokens or the f.cu substring in lowercase artwork names.
 fn has_top_side_marker(text: &str) -> bool {
     super::has_ascii_token(text, &["top", "front", "f"]) || text.contains("f.cu")
 }
 
+/// Look for whole back-side tokens or the b.cu substring in lowercase artwork names.
 fn has_bottom_side_marker(text: &str) -> bool {
     super::has_ascii_token(text, &["bottom", "bot", "back", "b"]) || text.contains("b.cu")
 }
 
+/// Attach one package slug and message to the manifest check without a location,
+/// polygon or geometric measurement.
 fn package_violation(slug: &str, severity: Severity, message: &str) -> Violation {
     Violation::new(
         "file-manifest-readiness",
@@ -2273,6 +2324,8 @@ fn package_violation(slug: &str, severity: Severity, message: &str) -> Violation
     )
 }
 
+/// Exercise package policy, role inference, source attribution, X2 comparisons and
+/// calendar boundaries using in-memory manifests.
 #[cfg(test)]
 mod tests {
     use crate::date::parse_iso_day;
@@ -2283,6 +2336,189 @@ mod tests {
         check_x2_creation_date_consistency, classify_file_function, classify_gerber_role,
         file_manifest_readiness, normalize_date_token,
     };
+
+    /// Opposite-side directory names cannot contradict a role, even
+    /// when source and label use different path separators.
+    #[test]
+    fn manifest_review_side_markers_belong_to_the_filename() {
+        let mut top = layer("bottom/order.gtl");
+        top.name = r"back\order".into();
+        let mut bottom = layer(r"top\order.gbl");
+        bottom.name = "front/order".into();
+        let input = ManifestInput {
+            gerber_layers: vec![top, bottom],
+            ..Default::default()
+        };
+        assert!(
+            !violation_slugs(&file_manifest_readiness(&input))
+                .iter()
+                .any(|slug| slug == "package:layer-side-name-conflict")
+        );
+    }
+
+    /// A real conflict in the label still identifies the complete source path.
+    #[test]
+    fn manifest_review_retains_source_paths_in_conflicts() {
+        let mut top = layer("orders/subset/order.gtl");
+        top.name = r"front\order_bottom".into();
+        let reports = file_manifest_readiness(&ManifestInput {
+            gerber_layers: vec![top],
+            ..Default::default()
+        });
+        let conflict = reports
+            .iter()
+            .find(|v| v.layers == ["package:layer-side-name-conflict"])
+            .unwrap();
+        assert!(
+            conflict
+                .message
+                .as_deref()
+                .unwrap()
+                .contains("orders/subset/order.gtl")
+        );
+    }
+
+    /// Release tags in enclosing directories cannot supply dates, layer
+    /// counts or revisions, mark a file stale or rename the project.
+    #[test]
+    fn manifest_review_tags_ignore_packaging_directories() {
+        for separator in ["/", r"\"] {
+            let path =
+                format!("Archive_1999_old_6L_revD_20240229{separator}Widget_2L_revA_20260301.gtl");
+            assert_eq!(super::filename_layer_count_tag(&path), Some(2));
+            assert_eq!(super::revision_tag(&path).as_deref(), Some("REVA"));
+            assert_eq!(
+                super::generated_date_tag(&path).as_deref(),
+                Some("20260301")
+            );
+            assert_eq!(super::project_name_tag(&path).as_deref(), Some("widget"));
+            assert!(!super::has_stale_name_token(&path));
+            let input = ManifestInput {
+                gerber_layers: vec![layer("Widget.gtl")],
+                artifact_paths: vec![format!("old_4L{separator}Widget_bom.csv")],
+                ..Default::default()
+            };
+            assert!(
+                !violation_slugs(&file_manifest_readiness(&input))
+                    .iter()
+                    .any(|slug| matches!(
+                        slug.as_str(),
+                        "package:filename-copper-layer-parity"
+                            | "package:mixed-project-names"
+                            | "package:stale-artifact-name"
+                    ))
+            );
+        }
+    }
+
+    /// An explicit copper side wins over the layer number and any
+    /// extra qualifier. Keep the legacy L1 hint for unsided copper.
+    #[test]
+    fn manifest_review_respects_the_declared_copper_side() {
+        for (function, role) in [
+            ("Copper,L1,Bot", GerberRole::BottomCopper),
+            ("Copper,L1,Inr", GerberRole::InnerCopper),
+            ("Copper,L2,Inr,Top", GerberRole::InnerCopper),
+            ("Copper,L2,Bot,Top", GerberRole::BottomCopper),
+            ("Copper,L1", GerberRole::TopCopper),
+        ] {
+            assert_eq!(classify_file_function(function), Some(role), "{function}");
+        }
+    }
+
+    /// Malformed X2 declarations cannot move a later field into an
+    /// earlier slot and suppress the missing-copper error.
+    #[test]
+    fn manifest_review_empty_function_fields_cannot_supply_roles() {
+        for value in ["Copper,,L1,Top", ",Copper,L1,Top", "Legend,,Top"] {
+            let report = crate::gerber_metadata::parse_gerber_metadata_report(
+                format!("%TF.FileFunction,{value}*%").as_bytes(),
+            );
+            assert_eq!(report.issues.len(), 1);
+            let mut artwork = layer("opaque.gbr");
+            artwork.file_function = report.metadata.file_function;
+            assert_eq!(classify_gerber_role(&artwork), GerberRole::Other);
+            let input = ManifestInput {
+                gerber_layers: vec![artwork],
+                ..Default::default()
+            };
+            assert!(
+                file_manifest_readiness(&input)
+                    .iter()
+                    .any(|v| v.layers == ["package:missing-copper"]
+                        && v.severity == crate::report::Severity::Error)
+            );
+        }
+    }
+
+    /// Preserve empty positions when comparing software, project and
+    /// part evidence. Whitespace around a field remains insignificant.
+    #[test]
+    fn manifest_review_distinguishes_gaps_in_provenance() {
+        let mut top = layer("top.gtl");
+        let mut bottom = layer("bottom.gbl");
+        top.generation_software = Some("Exporter, ,App,1".into());
+        bottom.generation_software = Some("Exporter,App,1".into());
+        top.part = Some("Other,,panel".into());
+        bottom.part = Some("Other,panel".into());
+        top.project_id = Some("Widget,,id,A".into());
+        bottom.project_id = Some("Widget,id,A".into());
+        let mut input = ManifestInput {
+            gerber_layers: vec![top, bottom],
+            ..Default::default()
+        };
+        let slugs = violation_slugs(&file_manifest_readiness(&input));
+        let expected = [
+            "package:mixed-x2-generation-software",
+            "package:mixed-x2-parts",
+            "package:mixed-x2-project-ids",
+        ];
+        for slug in expected {
+            assert!(slugs.iter().any(|s| s == slug), "{slug}");
+        }
+        input.gerber_layers[0].generation_software = Some("Exporter, App, 1".into());
+        input.gerber_layers[0].project_id = Some("Widget, id, A".into());
+        input.gerber_layers[0].part = Some("Other, panel".into());
+        assert!(
+            violation_slugs(&file_manifest_readiness(&input))
+                .iter()
+                .all(|s| !expected.contains(&s.as_str()))
+        );
+    }
+
+    /// Unrelated digits cannot manufacture a calendar day. Retain
+    /// compact days and compare ISO dates before timezone conversion.
+    #[test]
+    fn manifest_review_rejects_spurious_creation_dates() {
+        for value in [
+            "bad20240229",
+            "2024-02-290",
+            "2024-02-29extra",
+            "2024-0x2-29",
+        ] {
+            assert_eq!(super::normalize_x2_creation_date(value), None, "{value}");
+        }
+        for value in ["20240229", "2024-02-29T23:00:00-08:00"] {
+            assert_eq!(
+                super::normalize_x2_creation_date(value).as_deref(),
+                Some("20240229")
+            );
+        }
+    }
+
+    /// Ignore prose beginning with rev and read the value after the
+    /// full revision label. A long compact revision remains usable.
+    #[test]
+    fn manifest_tags_review_words_do_not_override_revision_labels() {
+        for word in [
+            "review", "reviews", "revise", "revised", "reverse", "revert",
+        ] {
+            assert_eq!(super::revision_tag(&format!("Widget_{word}.csv")), None);
+        }
+        for path in ["Widget_Revision_ABCD1234.gbr", "Widget_revABCD1234.csv"] {
+            assert_eq!(super::revision_tag(path).as_deref(), Some("REVABCD1234"));
+        }
+    }
 
     /// Ignore both styles of parent directory for layer labels and
     /// paths. Preserve X2 metadata precedence and the filename itself.
@@ -2302,6 +2538,8 @@ mod tests {
         }
     }
 
+    /// A full two-sided handoff with a Gerber outline satisfies the default
+    /// requirements.
     #[test]
     fn complete_gerber_package_with_full_manufacturing_roles_has_no_manifest_gaps() {
         let input = ManifestInput {
@@ -2332,6 +2570,8 @@ mod tests {
         assert!(violations.is_empty(), "{violations:#?}");
     }
 
+    /// One top copper layer exposes each missing top companion, outline and drill
+    /// independently.
     #[test]
     fn missing_production_deliverables_are_reported_independently() {
         let input = ManifestInput {
@@ -2354,6 +2594,7 @@ mod tests {
         assert!(layers.contains(&"package:missing-top-paste".to_string()));
     }
 
+    /// Duplicate copper and paste roles must both survive aggregation.
     #[test]
     fn duplicate_role_detection_lists_conflicting_files() {
         let input = ManifestInput {
@@ -2393,6 +2634,7 @@ mod tests {
         }));
     }
 
+    /// Two inner copper files may coexist with all outer artwork and a profile.
     #[test]
     fn complete_multi_role_package_with_mixed_layers_has_no_delivery_gaps() {
         let input = ManifestInput {
@@ -2425,6 +2667,8 @@ mod tests {
         assert!(violations.is_empty(), "{violations:#?}");
     }
 
+    /// Report absent BOM and assembly files alongside excess centroid, netlist and
+    /// routing files.
     #[test]
     fn production_readiness_files_require_exactly_one_input_each() {
         let input = ManifestInput {
@@ -2451,6 +2695,7 @@ mod tests {
         assert!(slugs.contains(&"package:duplicate-rout-drawing".to_string()));
     }
 
+    /// Disabling four sidecar requirements permits their omission individually.
     #[test]
     fn optional_production_artifacts_do_not_report_missing_inputs() {
         let input = ManifestInput {
@@ -2479,6 +2724,7 @@ mod tests {
         assert!(!slugs.contains(&"package:missing-rout-drawing".to_string()));
     }
 
+    /// Optional placement files remain subject to the single-copy rule.
     #[test]
     fn optional_production_artifacts_still_report_duplicate_inputs() {
         let input = ManifestInput {
@@ -2503,6 +2749,7 @@ mod tests {
         assert!(slugs.contains(&"package:duplicate-centroid".to_string()));
     }
 
+    /// Disabling top, outline and drill requirements permits a bare top layer.
     #[test]
     fn optional_layer_roles_do_not_report_missing_layers() {
         let input = ManifestInput {
@@ -2535,6 +2782,7 @@ mod tests {
         assert!(!slugs.contains(&"package:missing-top-silkscreen".to_string()));
     }
 
+    /// An optional top paste role can still conflict with its backup copy.
     #[test]
     fn optional_layer_roles_still_report_duplicate_layers() {
         let input = ManifestInput {
@@ -2563,6 +2811,7 @@ mod tests {
         assert!(slugs.contains(&"package:duplicate-top-paste".to_string()));
     }
 
+    /// Check three observed copper layers against a four-layer declaration.
     #[test]
     fn declared_copper_layer_count_is_checked_against_manifest() {
         let input = ManifestInput {
@@ -2591,6 +2840,7 @@ mod tests {
         assert!(slugs.contains(&"package:declared-copper-layer-parity".to_string()));
     }
 
+    /// The KiCad mismatch message must include the observed two-layer count.
     #[test]
     fn kicad_and_gerber_copper_layer_counts_are_compared() {
         let input = ManifestInput {
@@ -2614,6 +2864,7 @@ mod tests {
         }));
     }
 
+    /// Report the four-layer filename claim alongside a two-layer stack.
     #[test]
     fn filename_layer_count_tags_are_checked_against_manifest_stack() {
         let input = ManifestInput {
@@ -2650,6 +2901,7 @@ mod tests {
         }));
     }
 
+    /// Conflicting four- and six-layer names preclude a unique filename comparison.
     #[test]
     fn conflicting_filename_layer_count_tags_are_reported() {
         let input = ManifestInput {
@@ -2682,6 +2934,8 @@ mod tests {
         assert!(!slugs.contains(&"package:filename-copper-layer-parity".to_string()));
     }
 
+    /// With top copper only, report all orphan back outputs and the single-sided
+    /// ambiguity.
     #[test]
     fn orphan_side_outputs_are_reported_without_matching_copper() {
         let input = ManifestInput {
@@ -2710,6 +2964,8 @@ mod tests {
         assert!(slugs.contains(&"package:ambiguous-single-copper-with-bottom-outputs".to_string()));
     }
 
+    /// With back copper only, report all orphan front outputs and the single-sided
+    /// ambiguity.
     #[test]
     fn bottom_single_copper_with_top_outputs_is_reported() {
         let input = ManifestInput {
@@ -2738,6 +2994,7 @@ mod tests {
         assert!(slugs.contains(&"package:ambiguous-single-copper-with-top-outputs".to_string()));
     }
 
+    /// Paste needs a mask review even when the missing-mask requirement is disabled.
     #[test]
     fn paste_without_matching_mask_is_reported_even_when_mask_is_optional() {
         let input = ManifestInput {
@@ -2764,6 +3021,7 @@ mod tests {
         assert!(!slugs.contains(&"package:missing-top-mask".to_string()));
     }
 
+    /// Detect contradictory side markers independently on copper and mask.
     #[test]
     fn layer_name_side_conflicts_are_reported() {
         let input = ManifestInput {
@@ -2794,6 +3052,8 @@ mod tests {
         );
     }
 
+    /// An inner layer alone supports neither outer mask and lacks both outer
+    /// conductors.
     #[test]
     fn inner_copper_without_outer_stack_is_reported() {
         let input = ManifestInput {
@@ -2820,6 +3080,7 @@ mod tests {
         assert!(slugs.contains(&"package:orphan-bottom-mask".to_string()));
     }
 
+    /// Count both outer layers and one inner layer when warning about odd stacks.
     #[test]
     fn odd_copper_layer_stack_is_reported() {
         let input = ManifestInput {
@@ -2844,6 +3105,8 @@ mod tests {
         assert!(slugs.contains(&"package:odd-copper-layer-stack".to_string()));
     }
 
+    /// Exercise keyword, extension, label and unknown fallback paths across all
+    /// artwork roles.
     #[test]
     fn role_classification_handles_multiple_naming_patterns_across_keywords_and_extensions() {
         let samples = [
@@ -2874,6 +3137,8 @@ mod tests {
         }
     }
 
+    /// X2 declarations alone can describe a complete four-layer package with opaque
+    /// names.
     #[test]
     fn x2_file_function_attributes_classify_opaque_layer_names() {
         let input = ManifestInput {
@@ -2906,6 +3171,7 @@ mod tests {
         assert!(violations.is_empty(), "{violations:#?}");
     }
 
+    /// List missing role evidence when only one layer declares its function.
     #[test]
     fn partial_x2_file_function_role_evidence_is_reported() {
         let input = ManifestInput {
@@ -2929,6 +3195,7 @@ mod tests {
         assert!(slugs.contains(&"package:partial-x2-file-function-evidence".to_string()));
     }
 
+    /// Negative inner copper needs CAM review with the plane path in the report.
     #[test]
     fn negative_x2_copper_file_polarity_is_reported() {
         let input = ManifestInput {
@@ -2971,6 +3238,8 @@ mod tests {
         }));
     }
 
+    /// A missing declaration and mixed copper polarities must produce independent
+    /// warnings.
     #[test]
     fn partial_and_mixed_x2_file_polarity_evidence_is_reported() {
         let input = ManifestInput {
@@ -3012,6 +3281,7 @@ mod tests {
         }));
     }
 
+    /// Identify the back file lacking the front layer’s coordinate declaration.
     #[test]
     fn partial_x2_same_coordinates_evidence_is_reported() {
         let mut top = x2_layer("Widget_top.gbr", "Copper,L1,Top", "Positive");
@@ -3053,6 +3323,7 @@ mod tests {
         }));
     }
 
+    /// Distinct coordinate identifiers disagree despite complete declaration coverage.
     #[test]
     fn mixed_x2_same_coordinates_identifiers_are_reported() {
         let mut top = x2_layer("Widget_top.gbr", "Copper,L1,Top", "Positive");
@@ -3087,6 +3358,8 @@ mod tests {
         assert!(!slugs.contains(&"package:partial-same-coordinates-evidence".to_string()));
     }
 
+    /// Check outer and inner copper, sided companions, profile and unknown X2
+    /// functions.
     #[test]
     fn file_function_parser_maps_standard_fabrication_roles() {
         let cases = [
@@ -3105,6 +3378,7 @@ mod tests {
         }
     }
 
+    /// Keep the ordered list of all conflicting top copper paths in one warning.
     #[test]
     fn duplicate_role_message_lists_all_conflicting_paths() {
         let input = ManifestInput {
@@ -3147,6 +3421,8 @@ mod tests {
         assert!(message.contains(&source_paths));
     }
 
+    /// Unrecognized inputs leave copper missing without inventing top mask
+    /// requirements.
     #[test]
     fn manifest_allows_other_layers_without_manifest_gap_when_non_required_roles_are_unavailable() {
         let input = ManifestInput {
@@ -3188,6 +3464,7 @@ mod tests {
         );
     }
 
+    /// A BOM at revision B conflicts with revision A artwork and placement data.
     #[test]
     fn mixed_revision_tags_are_reported_across_layers_and_artifacts() {
         let input = ManifestInput {
@@ -3216,6 +3493,7 @@ mod tests {
         }));
     }
 
+    /// Report both normalized days when a placement date differs from the artwork.
     #[test]
     fn mixed_generated_date_tags_are_reported_across_layers_and_artifacts() {
         let input = ManifestInput {
@@ -3253,6 +3531,7 @@ mod tests {
         }));
     }
 
+    /// Compact, hyphenated and underscored spellings of the same day agree.
     #[test]
     fn matching_generated_date_tags_do_not_warn() {
         let input = ManifestInput {
@@ -3277,6 +3556,7 @@ mod tests {
         assert!(!slugs.contains(&"package:mixed-generated-dates".to_string()));
     }
 
+    /// Reject February 29 in an ordinary year and retain it in a leap year.
     #[test]
     fn impossible_generated_date_tags_are_ignored_as_dates() {
         assert_eq!(normalize_date_token("20260229"), None);
@@ -3286,6 +3566,7 @@ mod tests {
         );
     }
 
+    /// At a fixed reference day, report old and future filenames separately.
     #[test]
     fn stale_and_future_generated_dates_are_reported() {
         let input = ManifestInput {
@@ -3320,6 +3601,7 @@ mod tests {
         }));
     }
 
+    /// A seven-day window flags a twelve-day-old filename.
     #[test]
     fn configured_generated_date_freshness_window_is_applied() {
         let input = ManifestInput {
@@ -3343,6 +3625,7 @@ mod tests {
         assert!(slugs.contains(&"package:stale-generated-date".to_string()));
     }
 
+    /// Opaque names still admit independent mixed, stale and future X2 day findings.
     #[test]
     fn x2_creation_dates_are_checked_for_mixed_stale_and_future_outputs() {
         let mut old_top = layer("opaque-top.gbr");
@@ -3375,6 +3658,7 @@ mod tests {
         assert!(slugs.contains(&"package:future-x2-creation-date".to_string()));
     }
 
+    /// Mixed Single and Array intent can coexist with missing part evidence.
     #[test]
     fn x2_part_intent_gaps_are_reported() {
         let mut top = layer("top.gbr");
@@ -3400,6 +3684,7 @@ mod tests {
         assert!(slugs.contains(&"package:mixed-x2-parts".to_string()));
     }
 
+    /// Trimming whitespace around an Other description preserves agreement.
     #[test]
     fn x2_part_normalization_allows_consistent_other_values() {
         let mut top = layer("top.gbr");
@@ -3424,6 +3709,7 @@ mod tests {
         assert!(!slugs.contains(&"package:mixed-x2-parts".to_string()));
     }
 
+    /// Two tool versions disagree even when a third layer omits the declaration.
     #[test]
     fn x2_generation_software_provenance_gaps_are_reported() {
         let mut top = layer("top.gbr");
@@ -3449,6 +3735,7 @@ mod tests {
         assert!(slugs.contains(&"package:mixed-x2-generation-software".to_string()));
     }
 
+    /// A changed revision matters even with identical project name and identifier.
     #[test]
     fn x2_project_id_revision_gaps_are_reported() {
         let mut top = layer("top.gbr");
@@ -3474,6 +3761,7 @@ mod tests {
         assert!(slugs.contains(&"package:mixed-x2-project-ids".to_string()));
     }
 
+    /// A single declared digest leaves the other file without checksum evidence.
     #[test]
     fn x2_md5_integrity_evidence_gaps_are_reported() {
         let mut top = layer("top.gbr");
@@ -3496,6 +3784,8 @@ mod tests {
         assert!(slugs.contains(&"package:partial-x2-md5-evidence".to_string()));
     }
 
+    /// Different per-file digests satisfy the presence check without validating the
+    /// bytes.
     #[test]
     fn x2_md5_integrity_evidence_is_clean_when_all_layers_have_checksums() {
         let mut top = layer("top.gbr");
@@ -3520,6 +3810,7 @@ mod tests {
         assert!(!slugs.contains(&"package:partial-x2-md5-evidence".to_string()));
     }
 
+    /// Name both project hints when a BOM appears to belong to another job.
     #[test]
     fn mixed_project_name_tags_are_reported_across_layers_and_artifacts() {
         let input = ManifestInput {
@@ -3557,6 +3848,7 @@ mod tests {
         }));
     }
 
+    /// A common project name survives distinct artwork and sidecar suffixes.
     #[test]
     fn matching_project_name_tags_do_not_warn() {
         let input = ManifestInput {
@@ -3581,6 +3873,7 @@ mod tests {
         assert!(!slugs.contains(&"package:mixed-project-names".to_string()));
     }
 
+    /// Report a backup BOM while leaving the solder mask filename unflagged.
     #[test]
     fn stale_artifact_name_tokens_are_reported_without_matching_solder_substrings() {
         let input = ManifestInput {
@@ -3615,6 +3908,7 @@ mod tests {
         }));
     }
 
+    /// Different unit labels and coordinate formats need independent review.
     #[test]
     fn mixed_gerber_image_setup_is_reported() {
         let mut top = layer("Widget_F_Cu.gtl");
@@ -3642,6 +3936,7 @@ mod tests {
         assert!(slugs.contains(&"package:mixed-gerber-coordinate-format".to_string()));
     }
 
+    /// One undeclared layer can leave both image setup attributes incomplete.
     #[test]
     fn partial_gerber_image_setup_evidence_is_reported() {
         let mut top = layer("Widget_F_Cu.gtl");
@@ -3684,6 +3979,8 @@ mod tests {
         }
     }
 
+    /// Build an artwork fixture with just the supplied X2 role and polarity
+    /// declarations.
     fn x2_layer(path: &str, file_function: &str, file_polarity: &str) -> ManifestGerberLayer {
         ManifestGerberLayer {
             name: path.to_string(),
@@ -3701,6 +3998,8 @@ mod tests {
         }
     }
 
+    /// Collect every layer tag in report order, retaining repeated warnings for count
+    /// assertions.
     fn violation_slugs(violations: &[crate::report::Violation]) -> Vec<String> {
         violations
             .iter()

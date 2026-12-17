@@ -5,6 +5,28 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC package names and Gerber metadata (2026-12-17)
+
+Regenerate file manifest and production artifact reports and review
+waivers tied to changed findings. Recheck automatic Gerber layer
+selection. Explicit CLI selections and public signatures are unchanged.
+
+- Only the last path component supplies filename evidence. Both slash
+  styles delimit components. Full paths still identify sources. Words
+  such as `review` no longer imply a revision, and `Revision_A` and
+  `revA` agree.
+- An explicit copper side takes precedence over the layer number and
+  subsequent qualifiers. When supplied to role inference, a function
+  with an empty comma field falls back to the name. The geometry
+  importer can reject malformed files before these checks run. Correct
+  import errors first. Review parser warnings and supply an explicit
+  role if a filename cannot identify the intended layer.
+- Empty positions in software, project and part declarations remain
+  visible in comparisons. A declared date must have an ISO day followed
+  by end of input or `T`, or a standalone compact day in 2000–2099.
+  The manifest compares written days without time zone conversion.
+  A parser warning can still accompany a compact day.
+
 ## HyperDRC mechanical outline checks (2026-12-17)
 
 Regenerate mounting-hole edge, panel-feature outline and edge-plating
