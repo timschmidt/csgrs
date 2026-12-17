@@ -61,8 +61,8 @@ Run `python3 scripts/test-rustdoc-scope.py` after changing the inventory tool.
 Its isolated Git fixtures preserve regressions without changing this checkout's
 index. This file inventory is separate from the still-required public/private
 Rust item inventory, rendered-document checks and line-by-line semantic review.
-The [primary workspace inventory](#compiler-documentation-inventory-for-the-primary-workspace-29-november-2026)
-records the current host library counts for default and all-feature builds.
+The [library inventory](#private-rustdoc-for-all-library-targets-17-december-2026)
+records default and all-feature counts for the primary and nested workspaces.
 
 ### Checking private field documentation
 
@@ -52917,6 +52917,127 @@ are unchanged. Full workflows remain waived. No performance claim.
 Local evidence branch `rustdoc-range-equality-20261217` at
 `f1ed2d1b71d091ac721f88e50ca946330358ef7d` retains `docs/evidence/2026-12-17-range-equality`
 (28 files, 267,976 bytes, digest `1bcb178804e48ba0c6680fc8881b5be27e971ad7a05f79934436757ff278b980`).
+
+## Private Rustdoc for all library targets (17 December 2026)
+
+Base `4f730e74c1aecc7e9050f7f6cf5b0c29b981b336`. P37. Frozen metadata for 76
+tracked manifests identified 1,487 targets in 44 workspaces. The 45
+libraries include 25 in the primary workspace. The remaining 885 test,
+231 binary, 173 example, 152 bench and one build script targets have
+separate coverage obligations. All target roots were tracked. The
+saved source delta lists the only differences between the input tree
+and this base, all in the audit and evidence records.
+
+Built all 45 libraries under default and all features with Rust 1.100.0,
+locked dependencies, private items, no dependency docs and Rustdoc
+warnings denied. The eight standalone cdylibs used
+`wasm32-unknown-unknown`. Other builds used the Linux x86-64 host.
+The 180 JSON reports cover ordinary and hidden-inclusive private items
+in both selections. The 90 HTML checks use ordinary private pages.
+Four Alumina targets initially failed dependency resolution until the
+temporary sibling checkout had the expected `csgrs` directory name.
+All four then built in both selections. Existing Voxelis manifest
+warnings and an external Alumina atomic deprecation remain in the logs.
+
+Each fraction counts documented items over items present. A dash means
+the compiler reported none. Declarations include fields, variants,
+inherent methods and private items. Named re-exports and non-derived
+trait members are separate. These columns count direct prose. The
+last column checks rendered derived methods on their local type pages,
+including descriptions supplied by the trait. The last three columns
+use all features.
+
+| Library target | Default declarations | All declarations | Named re-exports | Trait members | Derived methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `centered_interval_wasm` | 8/8 | 8/8 | — | — | — |
+| `csgrs` | 1648/1648 | 1928/1928 | 2/102 | 122/122 | 477/541 |
+| `csgrs_ffi` | 444/444 | 444/444 | — | 102/102 | 88/88 |
+| `csgrs_fuzz` | 20/20 | 20/20 | — | — | — |
+| `exactcore_hyper_comparison` | 281/281 | 344/344 | 5/5 | 2/2 | 22/22 |
+| `hyperbrep` | 4714/4714 | 4822/4822 | 147/147 | 172/172 | 804/804 |
+| `hyperbrep_io` | 849/849 | 849/849 | 0/64 | 15/15 | 134/134 |
+| `hypercircuit` | 3241/3241 | 9488/9488 | 788/788 | 217/217 | 3079/3079 |
+| `hypercurve` | 12816/12816 | 12848/12848 | 315/315 | 175/175 | 1673/1673 |
+| `hyperdrc` | 3870/4286 | 3870/4286 | 181/181 | 30/31 | 715/715 |
+| `hyperdynamics` | 1/1 | 1129/1129 | 11/11 | 136/136 | 282/282 |
+| `hyperevolution` | 299/299 | 299/299 | 0/56 | 1/1 | 140/140 |
+| `hypergraphics` | 274/274 | 274/274 | 0/38 | 10/10 | 46/46 |
+| `hyperinterval` | 91/91 | 926/926 | 0/27 | 71/71 | 93/93 |
+| `hyperlattice` | 1028/1028 | 1031/1031 | 1/99 | 370/370 | 121/121 |
+| `hyperlattice_interval` | 205/205 | 218/218 | 0/16 | 163/163 | 33/33 |
+| `hyperlimit` | 1428/1428 | 1441/1441 | 3/391 | 8/8 | 328/328 |
+| `hypermesh` | 1320/1696 | 1320/1696 | 4/83 | 40/41 | 316/316 |
+| `hyperpack` | 1163/1163 | 1163/1163 | 205/205 | 7/7 | 456/456 |
+| `hyperparts` | 950/950 | 950/950 | 0/143 | — | 456/456 |
+| `hyperpath` | 3363/3363 | 3363/3363 | 558/558 | 5/5 | 1089/1089 |
+| `hyperphysics` | 834/834 | 880/880 | 3/113 | 9/9 | 336/336 |
+| `hyperreal` | 2849/2849 | 3119/3119 | 1/62 | 191/191 | 305/305 |
+| `hyperreal_verification_dependencies` | 1/1 | 1/1 | — | — | — |
+| `hypersdf` | 920/920 | 1044/1044 | 0/95 | 21/21 | 257/257 |
+| `hypersolve` | 6100/6100 | 6767/6767 | 9/677 | 204/204 | 1499/1499 |
+| `hyperspatial` | 397/397 | 397/397 | 0/40 | 19/19 | 83/83 |
+| `hypertri` | 347/501 | 626/780 | 60/60 | 5/7 | 261/261 |
+| `hypervoxel` | 1384/1384 | 1409/1409 | 0/176 | 8/8 | 501/501 |
+| `interval_dyadic_wasm_conformance` | 4/4 | 4/4 | — | — | — |
+| `interval_fixed_lattice_wasm` | 9/9 | 9/9 | — | — | — |
+| `interval_float_wasm_conformance` | 11/11 | 11/11 | — | — | — |
+| `interval_foc_conformance` | 42/42 | 42/42 | — | — | 6/6 |
+| `interval_foc_wasm_consumer` | 5/5 | 5/5 | — | — | — |
+| `interval_layout_conformance` | 24/24 | 24/24 | — | 16/16 | 1/1 |
+| `interval_layout_wasm` | 6/6 | 6/6 | — | — | — |
+| `interval_measurement_conformance` | 2/2 | 2/2 | — | — | — |
+| `interval_measurement_wasm` | 2/2 | 2/2 | — | — | — |
+| `interval_real_bridge_wasm_conformance` | 8/8 | 8/8 | — | — | — |
+| `perf_atlas` | 167/167 | 304/304 | 13/13 | 37/37 | 39/39 |
+| `voxelis` | 548/549 | 563/564 | 7/39 | 130/148 | 37/37 |
+| `voxelis_bevy` | 1/1 | 1/1 | — | — | — |
+| `voxelis_math` | 9/9 | 9/9 | — | — | — |
+| `voxelis_memory` | 32/32 | 42/42 | 3/3 | — | 2/2 |
+| `voxelis_voxelize` | 27/27 | 27/27 | — | 1/1 | — |
+| **Total** | **51,742/52,689** | **62,037/62,984** | **2,316/4,507** | **2,287/2,309** | **13,679/13,743** |
+
+The same 947 declaration gaps by crate appear in both builds. Rustdoc
+marks none public. Visibility alone does not establish reachability.
+HyperDRC has 416, Hypermesh 376, Hypertri 154 and Voxelis one. The 22
+missing non-derived trait descriptions are split 1, 1, 2 and 18 in
+the same order. Default features have 1,658/1,680 such members and
+1,785/3,818 named re-exports documented directly. Of 2,033 default and
+2,191 all-feature re-exports lacking local prose, 1,952 and 2,095
+respectively point to items with prose in the index. The other 81 and
+96 targets are absent from that index. The inventories separately list
+38 and 39 glob imports and record anonymous items without treating them
+as named declarations.
+
+All 10,781 default derived methods on 3,963 pages had rendered prose.
+All features exposed 13,743 methods on 4,726 pages. The 64 gaps are
+four generated methods per WASM type across 16 types in `csgrs`.
+An independent check of the binding signatures found 116 of 148
+associated types with prose. The other 32 are vector conversion ABI
+types. Generated methods and associated types lack direct descriptions.
+Including hidden items added 828 and 1,075 missing derived members
+respectively, all named `assert_fields_are_eq`. This batch did not
+verify hidden HTML. No generated gaps have been excluded from the
+direct inventories.
+
+The first check could not locate `From<Local> for JsValue` or verify
+17 unlinked Clap methods in each HyperDRC build. Updated
+`scripts/check_rustdoc_derived.py` to locate the local argument's
+page and match both type paths inside the enclosing implementation.
+A failing fixture in `scripts/test-rustdoc-fields.py` now passes and
+rejects mismatched types, detached methods and different source spans.
+Verified all 16 foreign conversions. Setting the external documentation
+root for the locked `clap_builder` dependency let the checker verify
+the CLI descriptions without relaxing the link check. The independent
+binding check initially counted a type reference inside another
+signature. Restricting it to the defining link reconciled all 364
+binding and conversion records. Eleven field and method tests and
+three expansion tests passed. This inventory leaves semantic review,
+other targets and additional configurations open. Full workflows
+remain waived.
+
+Local evidence branch `rustdoc-library-inventory-20261217` at
+`2f6b9e463a3d74d7ddf84db4ec75b872d5f75286` retains `docs/evidence/2026-12-17-library-inventory`
+(47 files, 1,887,344 bytes, digest `96a69c17410a6af61c3285dc2ae8a182a03ee56b1fef86de5dbbba119efaa9cd`).
 
 ## Next work
 

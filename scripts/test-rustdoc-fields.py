@@ -86,6 +86,41 @@ class DerivedMethodTests(unittest.TestCase):
                     page.write_text(broken + other)
                     self.assertEqual(len(check_pages(pages, directory)), 1)
 
+    def test_foreign_from_uses_local_argument_page(self):
+        """A derived conversion to an external type belongs on its local input's page."""
+        impl = self.report["index"]["2"]["inner"]["impl"]
+        self.report["paths"]["7"]["path"] = ["core", "convert", "From"]
+        self.report["paths"]["9"] = {"kind": "struct", "crate_id": 3, "path": ["js", "Value"]}
+        impl["trait"]["args"] = {"angle_bracketed": {"args": [{"type": impl["for"]}]}}
+        impl["for"] = {"resolved_path": {"id": 9}}
+        self.report["index"]["3"]["name"] = "from"
+        pages = derived_methods(self.report)
+        method = self.method.replace("cmp/trait.PartialEq", "convert/trait.From").replace(
+            "tymethod.eq", "tymethod.from").replace(">eq<", ">from<")
+        heading = (
+            '<details class="toggle implementors-toggle"><summary><section class="impl">'
+            'impl From&lt;<a title="enum geometry::root::Root">Root</a>&gt; for '
+            '<a title="struct js::Value">Value</a></section></summary>'
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            page = directory / "root/enum.Root.html"
+            page.parent.mkdir()
+            page.write_text(heading + method + "</details>")
+            self.assertEqual(check_pages(pages, directory), [])
+            for broken in [
+                heading.replace("js::Value", "other::Value") + method + "</details>",
+                heading.replace("geometry::root::Root", "geometry::other::Root") + method + "</details>",
+                heading + "</details>" + method,
+                heading + method.replace("root.rs", "other.rs") + "</details>",
+            ]:
+                with self.subTest(broken=broken):
+                    page.write_text(broken)
+                    self.assertEqual(len(check_pages(pages, directory)), 1)
+        impl["trait"]["args"]["angle_bracketed"]["args"][0]["type"] = impl["for"]
+        with self.assertRaisesRegex(ValueError, "unresolved type"):
+            derived_methods(self.report)
+
     def test_private_derivations_required(self):
         """An empty selection or public-only report cannot certify private coverage."""
         self.report["includes_private"] = False

@@ -3,6 +3,8 @@
 
 Pass the JSON file and its crate's HTML directory. Check the defining type
 page, including private modules, for each automatically derived method.
+For From<Local> on an external type, check the local argument's page
+and require both type paths in the enclosing implementation header.
 Match the source location and the external trait link before counting
 rendered prose. This does not change the direct-doc counts in check_rustdoc_items.py
 or assess whether the type explains the semantics of the derived operation.
@@ -25,12 +27,19 @@ class MethodDocs(HTMLParser):
         super().__init__()
         self.methods = Counter()
         self.depth = 0
+        self.impl_depth = 0
+        self.heading = False
+        self.types = []
 
     def handle_starttag(self, tag, attrs):
         """Bind the signature link and docblock to the same method."""
         attrs = dict(attrs)
         classes = attrs.get("class", "").split()
         if tag == "details":
+            if self.impl_depth:
+                self.impl_depth += 1
+            elif "implementors-toggle" in classes:
+                self.impl_depth = 1
             if self.depth:
                 self.depth += 1
             elif "method-toggle" in classes:
@@ -39,6 +48,14 @@ class MethodDocs(HTMLParser):
                 self.signature = False
                 self.block = 0
                 self.text = []
+        if self.impl_depth == 1:
+            if tag == "section" and "impl" in classes:
+                self.heading = True
+                self.types = []
+            if self.heading and tag == "a" and "title" in attrs:
+                title = attrs["title"]
+                if title.startswith(("struct ", "enum ", "union ")):
+                    self.types.append(title)
         if self.depth != 1:
             return
         if tag == "section" and "trait-impl" in classes and "method" in classes:
@@ -58,6 +75,12 @@ class MethodDocs(HTMLParser):
 
     def handle_endtag(self, tag):
         """Only complete methods with nonempty documentation count."""
+        if tag == "section":
+            self.heading = False
+        if tag == "details" and self.impl_depth:
+            self.impl_depth -= 1
+            if not self.impl_depth:
+                self.types = []
         if tag == "section" and self.depth == 1:
             self.signature = False
         if tag == "div" and self.depth == 1 and self.block:
@@ -65,7 +88,7 @@ class MethodDocs(HTMLParser):
         if tag == "details" and self.depth:
             self.depth -= 1
             if not self.depth and self.link and self.source and self.text and not self.block:
-                self.methods[self.source, self.link] += 1
+                self.methods[self.source, self.link, tuple(self.types)] += 1
 
 
 def derived_methods(report):
@@ -88,6 +111,13 @@ def derived_methods(report):
                 continue
             owner = report["paths"][str(impl["for"]["resolved_path"]["id"])]
             trait = report["paths"][str(impl["trait"]["id"])]
+            types = ()
+            if owner["crate_id"] != root["crate_id"] and trait["path"] == ["core", "convert", "From"]:
+                # Rustdoc places the foreign impl alongside the local argument.
+                argument, = impl["trait"]["args"]["angle_bracketed"]["args"]
+                local = report["paths"][str(argument["type"]["resolved_path"]["id"])]
+                types = tuple(t["kind"] + " " + "::".join(t["path"]) for t in (local, owner))
+                owner = local
             if owner["crate_id"] != root["crate_id"] or trait["kind"] != "trait":
                 raise ValueError(f"unresolved type or trait for method {key}")
             crate, *modules, name = owner["path"]
@@ -99,7 +129,7 @@ def derived_methods(report):
             start, end = span["begin"][0], span["end"][0]
             lines = str(start) if start == end else f"{start}-{end}"
             source = f"/src/{crate}/{file}.html#{lines}"
-            pages[page][source, "::".join(trait["path"]), member["name"]] += 1
+            pages[page][source, "::".join(trait["path"]), member["name"], types] += 1
     if not pages:
         raise ValueError("no automatically derived methods in this build")
     return pages
@@ -116,12 +146,13 @@ def check_pages(pages, directory):
         parser = MethodDocs()
         parser.feed(path.read_text(encoding="utf-8"))
         parser.close()
-        for (source, trait, method), count in sorted(expected.items()):
+        for (source, trait, method, types), count in sorted(expected.items()):
             *modules, name = trait.split("::")
             target = "/".join([*modules, f"trait.{name}.html"])
             suffixes = tuple(f"/{target}#{kind}.{method}" for kind in ("tymethod", "method"))
-            found = sum(n for (location, link), n in parser.methods.items()
-                        if location.endswith(source) and link.endswith(suffixes))
+            found = sum(n for (location, link, header), n in parser.methods.items()
+                        if location.endswith(source) and link.endswith(suffixes)
+                        and (not types or types == header))
             if found != count:
                 errors.append(f"{page} {trait}::{method} at {source} expected {count} documented, found {found}")
     return errors
