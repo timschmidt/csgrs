@@ -399,3 +399,85 @@ fn unresolved_collapsed_circle_keeps_policy_qualification() {
         }
     }
 }
+
+/// A retained line and the proof obtained from its controls must both stop
+/// after work refusal. The same segment is available on an independent retry.
+#[test]
+fn primitive_image_fits_respect_work_refusal() {
+    use crate::{CurveFamily2, CurveOperation2, ExactCurveError};
+    let line = LineSeg2::try_new(pt!(0, 0), pt!(2, 0)).unwrap();
+    let quadratic = QuadraticBezier2::from_line_segment(line.clone());
+    let cubic = CubicBezier2::new(pt!(0, 0), pt!(0, 0), pt!(2, 0), pt!(2, 0));
+    let conic =
+        RationalQuadraticBezier2::try_new(pt!(0, 0), pt!(1, 0), pt!(2, 0), r!(1), r!(2), r!(1))
+            .unwrap();
+    let rational = RationalBezier2::try_from_quadratic(&quadratic).unwrap();
+    let polyline = quadratic
+        .flatten_certified(&crate::BezierFlatteningOptions::try_new(r!(1), 4).unwrap())
+        .unwrap();
+    let check = || {
+        for relation in [
+            quadratic.fit_exact_line_image(),
+            cubic.fit_exact_line_image(),
+            conic.fit_exact_line_image(),
+            rational.fit_exact_line_image(),
+        ] {
+            let BezierLineImageFitRelation::Fit(fit) = relation.unwrap() else {
+                panic!("missing line")
+            };
+            assert_eq!(fit.line(), &line);
+        }
+        for relation in [
+            quadratic.fit_exact_point_image(),
+            cubic.fit_exact_point_image(),
+            conic.fit_exact_point_image(),
+        ] {
+            assert_eq!(relation.unwrap(), BezierPointImageFitRelation::NotPoint);
+        }
+        let BezierLineFitRelation::Fit(fit) = polyline.fit_exact_line().unwrap() else {
+            panic!("missing vertex fit")
+        };
+        assert_eq!(fit.line(), &line);
+        assert_eq!(fit.source_certificate(), polyline.certificate());
+        assert_eq!(
+            polyline.fit_exact_point().unwrap(),
+            BezierPointFitRelation::NotPoint
+        );
+    };
+    check();
+    crate::test_support::after_denial(|| {
+        use CurveFamily2::{CubicBezier, QuadraticBezier, RationalBezier, RationalQuadraticBezier};
+        let refused = |error, family| {
+            matches!(error,Some(ExactCurveError::Blocked(b))
+            if b.reason()==UncertaintyReason::BudgetExhausted &&
+            b.family()==family && b.operation()==CurveOperation2::Classification)
+        };
+        assert_eq!(
+            [
+                refused(
+                    quadratic.fit_exact_line_image().err(),
+                    Some(QuadraticBezier)
+                ),
+                refused(cubic.fit_exact_line_image().err(), Some(CubicBezier)),
+                refused(
+                    conic.fit_exact_line_image().err(),
+                    Some(RationalQuadraticBezier)
+                ),
+                refused(rational.fit_exact_line_image().err(), Some(RationalBezier)),
+                refused(
+                    quadratic.fit_exact_point_image().err(),
+                    Some(QuadraticBezier)
+                ),
+                refused(cubic.fit_exact_point_image().err(), Some(CubicBezier)),
+                refused(
+                    conic.fit_exact_point_image().err(),
+                    Some(RationalQuadraticBezier)
+                ),
+                refused(polyline.fit_exact_line().err(), None),
+                refused(polyline.fit_exact_point().err(), None)
+            ],
+            [true; 9]
+        );
+    });
+    check();
+}

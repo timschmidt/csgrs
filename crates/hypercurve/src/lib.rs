@@ -380,6 +380,8 @@ mod tests {
         CurveContext::STRICT
     }
 
+    /// Reject identical endpoints as a zero-length line before the segment can
+    /// participate in intersection tests.
     #[test]
     fn line_segment_rejects_zero_length() {
         let err = LineSeg2::try_new(p(1, 2), p(1, 2))
@@ -387,6 +389,8 @@ mod tests {
         assert_eq!(err, CurveError::ZeroLengthLine);
     }
 
+    /// The exactly representable binary half maps the segment from (0, 0) to (2, 4) to
+    /// its midpoint (1, 2).
     #[test]
     fn line_segment_interpolates_midpoint() {
         let line = LineSeg2::try_new(p(0, 0), p(2, 4)).unwrap();
@@ -394,12 +398,15 @@ mod tests {
         assert_eq!(midpoint, p(1, 2));
     }
 
+    /// A zero bulge selects the straight chord between distinct vertices.
     #[test]
     fn bulge_zero_constructs_line_segment() {
         let segment = Segment2::from_bulge(p(0, 0), p(2, 0), s(0)).unwrap();
         assert!(matches!(segment, Segment2::Line(_)));
     }
 
+    /// A unit bulge over a diameter of length two retains counterclockwise traversal,
+    /// center (1, 0), unit squared radius and its original bulge.
     #[test]
     fn positive_semicircle_bulge_constructs_arc() {
         let segment = Segment2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap();
@@ -413,6 +420,8 @@ mod tests {
         assert_eq!(arc.bulge(), Some(&s(1)));
     }
 
+    /// Negating the unit bulge keeps the diameter midpoint and records clockwise
+    /// traversal with a negative bulge.
     #[test]
     fn negative_semicircle_bulge_constructs_clockwise_arc() {
         let segment = Segment2::from_bulge(p(0, 0), p(2, 0), s(-1)).unwrap();
@@ -425,6 +434,8 @@ mod tests {
         assert_eq!(arc.bulge(), Some(&s(-1)));
     }
 
+    /// Split a quarter turn at 30°, then bisect the remaining sweep. Check both joins
+    /// against the exact 30° and 60° coordinates.
     #[test]
     fn angular_arc_splits_retain_root_lineage_across_nested_edits() {
         let arc = CircularArc2::try_from_center(p(1, 0), p(0, 1), p(0, 0), false).unwrap();
@@ -462,6 +473,8 @@ mod tests {
         assert_eq!(nested_first.end(), nested_second.start());
     }
 
+    /// At 45° on a radius-two quarter circle the point is (√2, √2), while the rational
+    /// chart parameter is √2 − 1.
     #[test]
     fn angular_fraction_maps_directly_to_native_rational_arc_parameter() {
         let arc = CircularArc2::try_from_center(p(2, 0), p(0, 2), p(0, 0), false).unwrap();
@@ -493,6 +506,8 @@ mod tests {
         );
     }
 
+    /// The departing vertex supplies the nonzero bulge even when the next vertex carries
+    /// zero.
     #[test]
     fn bulge_vertex_builds_segment_to_next_vertex() {
         let a = BulgeVertex2::new(p(0, 0), s(1));
@@ -501,6 +516,8 @@ mod tests {
         assert!(matches!(segment, Segment2::Arc(_)));
     }
 
+    /// Require a first segment for checked string construction and preserve the
+    /// empty-string error.
     #[test]
     fn curve_string_rejects_empty_segment_list() {
         let err = CurveString2::try_new(Vec::new())
@@ -508,6 +525,8 @@ mod tests {
         assert_eq!(err, CurveError::EmptyCurveString);
     }
 
+    /// Reject a gap of one unit between consecutive horizontal segments without
+    /// inserting a connector.
     #[test]
     fn curve_string_rejects_disconnected_segments() {
         let first = Segment2::Line(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap());
@@ -517,6 +536,8 @@ mod tests {
         assert_eq!(err, CurveError::DisconnectedCurveString);
     }
 
+    /// Build an open line followed by a semicircle and check the segment order and the
+    /// two outer endpoints.
     #[test]
     fn curve_string_builds_from_bulge_vertices() {
         let vertices = [
@@ -533,6 +554,7 @@ mod tests {
         assert!(matches!(curve.segments()[1], Segment2::Arc(_)));
     }
 
+    /// Closing a counterclockwise two-by-three rectangle gives signed area six.
     #[test]
     fn contour_signed_area_accumulates_line_segments_exactly() {
         let contour = Contour2::from_bulge_vertices(&[
@@ -546,6 +568,7 @@ mod tests {
         assert_eq!(contour.signed_area().unwrap(), Some(Real::from(6_i8)));
     }
 
+    /// A unit semicircle closed by its diameter contributes positive signed area π/2.
     #[test]
     fn contour_signed_area_accumulates_bulge_arc_segments() {
         let contour = Contour2::from_bulge_vertices(&[
@@ -560,6 +583,8 @@ mod tests {
         );
     }
 
+    /// Subtract the clockwise two-by-two hole from the four-by-four material contour to
+    /// retain area twelve.
     #[test]
     fn region_filled_area_uses_material_minus_hole_roles() {
         let material = Contour2::from_bulge_vertices(&[
@@ -593,6 +618,7 @@ mod tests {
         );
     }
 
+    /// Report insufficient vertices when one bulge vertex supplies no outgoing span.
     #[test]
     fn curve_string_rejects_too_few_bulge_vertices() {
         let vertices = [BulgeVertex2::new(p(0, 0), s(0))];
@@ -601,6 +627,8 @@ mod tests {
         assert_eq!(err, CurveError::InsufficientVertices);
     }
 
+    /// A single line crossing at (1, 0) must retain index zero in each of the two input
+    /// strings.
     #[test]
     fn curve_string_intersections_collect_line_line_event() {
         let a = CurveString2::try_new(vec![Segment2::Line(
@@ -628,6 +656,8 @@ mod tests {
         assert_eq!(*kind, IntersectionKind::Crossing);
     }
 
+    /// A line visits the lower semicircle at (1, −1). Keep just that event and record
+    /// the line as the first operand.
     #[test]
     fn curve_string_intersections_collect_line_arc_event() {
         let line_curve = CurveString2::try_new(vec![Segment2::Line(
@@ -655,6 +685,7 @@ mod tests {
         assert_eq!(hit.point, p(1, -1));
     }
 
+    /// A pair with no geometric contact contributes no string intersection record.
     #[test]
     fn curve_string_intersections_drop_empty_segment_pairs() {
         let a = CurveString2::try_new(vec![Segment2::Line(
@@ -672,6 +703,8 @@ mod tests {
         assert!(intersections.is_empty());
     }
 
+    /// Use an eastward segment to distinguish the left and right half-planes from points
+    /// on its supporting line.
     #[test]
     fn line_side_classifies_left_right_and_on() {
         let line = LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap();
@@ -689,6 +722,8 @@ mod tests {
         );
     }
 
+    /// The diagonals meet at (1, 1), halfway along both segments, with crossing
+    /// classification.
     #[test]
     fn line_line_intersection_crosses_at_point() {
         let a = LineSeg2::try_new(p(0, 0), p(2, 2)).unwrap();
@@ -714,6 +749,8 @@ mod tests {
         assert_eq!(kind, IntersectionKind::Crossing);
     }
 
+    /// A right-angle join at (1, 0) is an endpoint contact even though the supporting
+    /// lines cross.
     #[test]
     fn line_line_intersection_detects_endpoint_touch() {
         let a = LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap();
@@ -730,6 +767,8 @@ mod tests {
         assert_eq!(kind, IntersectionKind::Endpoint);
     }
 
+    /// Keep the exact shared point (π, 1) and its endpoint parameters one and zero on
+    /// the two segments.
     #[test]
     fn line_line_intersection_retains_symbolic_shared_endpoint_parameters() {
         let shared = Point2::new(Real::pi(), Real::one());
@@ -755,6 +794,8 @@ mod tests {
         assert_eq!(kind, IntersectionKind::Endpoint);
     }
 
+    /// The overlap from x = 2 to x = 4 occupies the second half of the first segment and
+    /// the first half of the second.
     #[test]
     fn line_line_intersection_detects_collinear_overlap() {
         let a = LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap();
@@ -780,6 +821,7 @@ mod tests {
         assert_eq!(b_range.end(), &Real::try_from(0.5_f64).unwrap());
     }
 
+    /// Parallel horizontal segments on distinct supporting lines have no contact.
     #[test]
     fn line_line_intersection_detects_parallel_disjoint() {
         let a = LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap();
@@ -791,6 +833,8 @@ mod tests {
         );
     }
 
+    /// Independent offsets at signed distances +1 and −1 from a trigonometric chord must
+    /// remain disjoint.
     #[test]
     fn independently_constructed_exact_offsets_retain_parallel_relation() {
         let angle = (Real::pi() / Real::from(20_u8)).unwrap();
@@ -812,6 +856,8 @@ mod tests {
         );
     }
 
+    /// The positive bulge selects the lower half of this circle and includes the
+    /// starting endpoint.
     #[test]
     fn arc_sweep_classifies_positive_bulge_semicircle() {
         let arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap();
@@ -829,6 +875,7 @@ mod tests {
         );
     }
 
+    /// The negative bulge selects the upper half and includes the terminal endpoint.
     #[test]
     fn arc_sweep_classifies_negative_bulge_semicircle() {
         let arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(-1)).unwrap();
@@ -846,6 +893,8 @@ mod tests {
         );
     }
 
+    /// The lower semicircle keeps the crossing one quarter along the vertical line and
+    /// halfway along the sweep.
     #[test]
     fn line_arc_intersection_keeps_only_points_inside_sweep() {
         let arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap();
@@ -864,6 +913,8 @@ mod tests {
         assert_eq!(hit.kind, IntersectionKind::Crossing);
     }
 
+    /// Clockwise traversal selects the upper crossing at line parameter 3/4 and sweep
+    /// fraction 1/2.
     #[test]
     fn line_arc_intersection_keeps_clockwise_sweep() {
         let arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(-1)).unwrap();
@@ -882,6 +933,7 @@ mod tests {
         assert_eq!(hit.kind, IntersectionKind::Crossing);
     }
 
+    /// At y = −1 the line and semicircle touch once at both parameter midpoints.
     #[test]
     fn line_arc_intersection_detects_tangent() {
         let arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap();
@@ -900,6 +952,8 @@ mod tests {
         assert_eq!(hit.kind, IntersectionKind::Tangent);
     }
 
+    /// Reject the supporting circle's upper tangent contact because the selected sweep
+    /// is below the diameter.
     #[test]
     fn line_arc_intersection_rejects_circle_hit_outside_sweep() {
         let arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap();
@@ -911,6 +965,8 @@ mod tests {
         );
     }
 
+    /// The extended diameter meets the arc twice. Retain both endpoint classifications
+    /// and the ordered arc parameters zero and one.
     #[test]
     fn line_arc_intersection_detects_two_endpoint_hits() {
         let arc = CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap();
@@ -931,6 +987,8 @@ mod tests {
         assert_eq!(second.kind, IntersectionKind::Endpoint);
     }
 
+    /// Two radius-five circles cross twice, but the selected sweeps share only (4, 3).
+    /// Both sweep fractions equal atan(3/4)/π.
     #[test]
     fn arc_arc_intersection_detects_one_filtered_crossing() {
         let a = CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap();
@@ -948,6 +1006,8 @@ mod tests {
         assert_eq!(hit.kind, IntersectionKind::Crossing);
     }
 
+    /// Externally tangent radius-five semicircles meet at (5, 0), halfway along each
+    /// sweep.
     #[test]
     fn arc_arc_intersection_detects_tangent() {
         let a = CircularArc2::try_from_center(p(0, -5), p(0, 5), p(0, 0), false).unwrap();
@@ -964,6 +1024,8 @@ mod tests {
         assert_eq!(hit.kind, IntersectionKind::Tangent);
     }
 
+    /// For two shared endpoints, order the contacts along the first arc and retain the
+    /// complementary parameters on the second.
     #[test]
     fn arc_arc_intersection_detects_two_endpoint_hits() {
         let a = CircularArc2::try_from_center(p(4, 3), p(4, -3), p(0, 0), true).unwrap();
@@ -984,6 +1046,7 @@ mod tests {
         assert_eq!(second.kind, IntersectionKind::Endpoint);
     }
 
+    /// Centers twelve units apart put two radius-five supports strictly out of contact.
     #[test]
     fn arc_arc_intersection_detects_disjoint_circles() {
         let a = CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap();
@@ -995,6 +1058,8 @@ mod tests {
         );
     }
 
+    /// The shared quarter circle runs from (0, 5) to (−5, 0) and occupies opposite
+    /// halves of the two parameter intervals.
     #[test]
     fn arc_arc_intersection_evidence_same_circle_overlap() {
         let a = CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap();
@@ -1018,6 +1083,8 @@ mod tests {
         assert_eq!(b_range.end(), &Real::try_from(0.5_f64).unwrap());
     }
 
+    /// Reversing the second semicircle preserves the common image and reverses its
+    /// overlap correspondence from one to zero.
     #[test]
     fn arc_arc_intersection_evidence_reversed_same_circle_overlap() {
         let a = CircularArc2::try_from_center(p(0, 0), p(2, 0), p(1, 0), false).unwrap();
@@ -1041,6 +1108,8 @@ mod tests {
         assert_eq!(b_range.end(), &s(0));
     }
 
+    /// Complementary semicircles on the same support share two endpoint contacts and no
+    /// arc of positive length.
     #[test]
     fn arc_arc_intersection_evidence_same_circle_endpoint_only_pair() {
         let a = CircularArc2::try_from_center(p(5, 0), p(-5, 0), p(0, 0), false).unwrap();
@@ -1057,6 +1126,7 @@ mod tests {
         assert_eq!(second.kind, IntersectionKind::Endpoint);
     }
 
+    /// Segment dispatch preserves the diagonal line crossing at (1, 1).
     #[test]
     fn segment_intersection_dispatches_line_line() {
         let a = Segment2::Line(LineSeg2::try_new(p(0, 0), p(2, 2)).unwrap());
@@ -1075,6 +1145,8 @@ mod tests {
         assert_eq!(kind, IntersectionKind::Crossing);
     }
 
+    /// Keep line-first operand order when dispatch finds the lower semicircle crossing
+    /// at (1, −1).
     #[test]
     fn segment_intersection_dispatches_line_arc_with_order() {
         let line = Segment2::Line(LineSeg2::try_new(p(1, -2), p(1, 2)).unwrap());
@@ -1095,6 +1167,7 @@ mod tests {
         assert_eq!(hit.point, p(1, -1));
     }
 
+    /// Swapping the operands retains the lower crossing while recording the arc first.
     #[test]
     fn segment_intersection_dispatches_arc_line_with_order() {
         let arc = Segment2::Arc(CircularArc2::from_bulge(p(0, 0), p(2, 0), s(1)).unwrap());
@@ -1115,6 +1188,7 @@ mod tests {
         assert_eq!(hit.point, p(1, -1));
     }
 
+    /// Arc-pair dispatch returns the sole crossing (4, 3) retained by both sweeps.
     #[test]
     fn segment_intersection_dispatches_arc_arc() {
         let a = Segment2::Arc(

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from check_rustdoc_html import Introduction, check_introduction
 from check_rustdoc_items import diagnostics, item_coverage
+from check_rustdoc_tests import test_coverage
 
 
 REVIEWED_EXPORTS = {
@@ -86,6 +87,8 @@ def check_reviewed_sources(report):
     sources = set()
     items = report["index"].values()
     for suffix in (
+        "bezier_fit.rs",
+        "bezier_fit/tests.rs",
         "bezier_region/tests.rs",
         "bezier_offset/conversion_tests.rs",
         "curve.rs",
@@ -111,6 +114,25 @@ def check_reviewed_sources(report):
     failures = list(diagnostics(coverage))
     if failures:
         raise SystemExit("\n".join(failures))
+
+
+def check_registered_tests(expanded):
+    """Check test functions omitted by Rustdoc using the compiler's libtest inventory."""
+    sources = {
+        "lib.rs", "bezier_fit/tests.rs", "curve_corner_cuts.rs", "curve_fillet.rs",
+        "polynomial_curve.rs", "rational_map/tests.rs",
+    }
+    seen = set()
+    errors = []
+    for name, source, line, documented in test_coverage(expanded):
+        path = Path(source).as_posix().rsplit("crates/hypercurve/src/", 1)[-1]
+        if path in sources:
+            seen.add(path)
+            if not documented:
+                errors.append(f"{source}:{line}: missing test documentation for {name}")
+    errors.extend(f"missing test source {path}" for path in sorted(sources - seen))
+    if errors:
+        raise SystemExit("\n".join(errors))
 
 
 def check_test_only_docs(report, library):
@@ -152,7 +174,13 @@ if __name__ == "__main__":
     parser.add_argument("--test-helpers", action="store_true", help="check JSON built with --cfg test")
     parser.add_argument("--library", type=Path,
                         help="also check all test-only helpers against matching private library JSON")
+    parser.add_argument("--expansion", type=Path,
+                        help="also check registered tests in a matching libtest expansion")
     args = parser.parse_args()
+    if args.expansion:
+        if not args.test_helpers:
+            parser.error("--expansion requires --test-helpers")
+        check_registered_tests(args.expansion.read_text(encoding="utf-8"))
     if args.library and not args.test_helpers:
         parser.error("--library requires --test-helpers")
     if args.test_helpers:

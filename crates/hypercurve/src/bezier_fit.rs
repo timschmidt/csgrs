@@ -7,6 +7,9 @@
 //! objects for primitive-image decisions. A polyline fit retains the original
 //! flattening bound separately. Under a provisional policy, consult the receipt
 //! from [`crate::evaluate_under`] for the certainty of the predicates used.
+//! A denied work scope blocks positive and negative fit decisions, including
+//! reuse of a retained line image. The entry and publication checks do not
+//! set a limit on control count or temporary storage.
 
 use hyperreal::{Real, RealSign};
 
@@ -129,7 +132,11 @@ pub struct CertifiedBezierLineOffset2 {
 #[allow(clippy::large_enum_variant)]
 pub enum BezierLineFitRelation {
     /// Every retained source vertex is certified on the fitted line segment.
-    Fit(CertifiedBezierLineFit2),
+    Fit(
+        /// Endpoint chord with the original flattening certificate and the zero
+        /// vertex-fit bound.
+        CertifiedBezierLineFit2,
+    ),
     /// At least one retained source vertex is certified off the fitted segment.
     NotLine,
 }
@@ -139,7 +146,11 @@ pub enum BezierLineFitRelation {
 #[allow(clippy::large_enum_variant)]
 pub enum BezierPointFitRelation {
     /// Every retained source vertex is certified equal to one point.
-    Fit(CertifiedBezierPointFit2),
+    Fit(
+        /// Common vertex with the flattening error kept separate from the exact point
+        /// fit.
+        CertifiedBezierPointFit2,
+    ),
     /// At least one retained source vertex is certified different from the point.
     NotPoint,
 }
@@ -149,7 +160,11 @@ pub enum BezierPointFitRelation {
 #[allow(clippy::large_enum_variant)]
 pub enum BezierLineImageFitRelation {
     /// The curve covers the endpoint segment. Traversal multiplicity is unconstrained.
-    Fit(CertifiedBezierLineImage2),
+    Fit(
+        /// Directed endpoint chord and the control-count and policy evidence for its
+        /// image.
+        CertifiedBezierLineImage2,
+    ),
     /// No nondegenerate endpoint-segment fit was established.
     ///
     /// This includes coincident endpoints, so it does not certify a nonlinear
@@ -162,7 +177,11 @@ pub enum BezierLineImageFitRelation {
 #[allow(clippy::large_enum_variant)]
 pub enum BezierPointImageFitRelation {
     /// Every control point is certified equal to the endpoint point.
-    Fit(CertifiedBezierPointImage2),
+    Fit(
+        /// Common control point and its exact image certificate, independent of any
+        /// flattening.
+        CertifiedBezierPointImage2,
+    ),
     /// At least one control point is certified different from the endpoint point.
     NotPoint,
 }
@@ -407,7 +426,9 @@ impl QuadraticBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierPointImageFitRelation>> {
-        fit_control_polygon_point_image(&self.control_points(), policy)
+        crate::policy::classify_result_with_work(|| {
+            fit_control_polygon_point_image(&self.control_points(), policy)
+        })
     }
 
     /// Fits this quadratic Bezier to its exact endpoint line image when possible.
@@ -434,16 +455,20 @@ impl QuadraticBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierLineImageFitRelation>> {
-        if let Some(line) = self.retained_exact_line_image() {
-            return Ok(Classification::Decided(BezierLineImageFitRelation::Fit(
-                CertifiedBezierLineImage2 {
-                    line: line.clone(),
-                    control_point_count: 3,
-                    fit_certificate: BezierFitCertificate::proven_exact(0, 3, None, None, policy),
-                },
-            )));
-        }
-        fit_control_polygon_line_image(&self.control_points(), policy)
+        crate::policy::classify_result_with_work(|| {
+            if let Some(line) = self.retained_exact_line_image() {
+                return Ok(Classification::Decided(BezierLineImageFitRelation::Fit(
+                    CertifiedBezierLineImage2 {
+                        line: line.clone(),
+                        control_point_count: 3,
+                        fit_certificate: BezierFitCertificate::proven_exact(
+                            0, 3, None, None, policy,
+                        ),
+                    },
+                )));
+            }
+            fit_control_polygon_line_image(&self.control_points(), policy)
+        })
     }
 }
 
@@ -472,7 +497,9 @@ impl CubicBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierPointImageFitRelation>> {
-        fit_control_polygon_point_image(&self.control_points(), policy)
+        crate::policy::classify_result_with_work(|| {
+            fit_control_polygon_point_image(&self.control_points(), policy)
+        })
     }
 
     /// Fits this cubic Bezier to its exact endpoint line image when possible.
@@ -499,7 +526,9 @@ impl CubicBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierLineImageFitRelation>> {
-        fit_control_polygon_line_image(&self.control_points(), policy)
+        crate::policy::classify_result_with_work(|| {
+            fit_control_polygon_line_image(&self.control_points(), policy)
+        })
     }
 }
 
@@ -528,11 +557,13 @@ impl RationalQuadraticBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierPointImageFitRelation>> {
-        match weights_known_same_nonzero_sign(self.weights().as_slice(), policy) {
-            Some(true) => fit_control_polygon_point_image(&self.control_points(), policy),
-            Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
-            None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
+        crate::policy::classify_result_with_work(|| {
+            match weights_known_same_nonzero_sign(self.weights().as_slice(), policy) {
+                Some(true) => fit_control_polygon_point_image(&self.control_points(), policy),
+                Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            }
+        })
     }
 
     /// Fits this rational quadratic conic to its exact endpoint line image when possible.
@@ -559,11 +590,13 @@ impl RationalQuadraticBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierLineImageFitRelation>> {
-        match weights_known_same_nonzero_sign(self.weights().as_slice(), policy) {
-            Some(true) => fit_control_polygon_line_image(&self.control_points(), policy),
-            Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
-            None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
+        crate::policy::classify_result_with_work(|| {
+            match weights_known_same_nonzero_sign(self.weights().as_slice(), policy) {
+                Some(true) => fit_control_polygon_line_image(&self.control_points(), policy),
+                Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            }
+        })
     }
 }
 
@@ -592,33 +625,35 @@ impl RationalBezier2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierLineImageFitRelation>> {
-        if let Some(line) = self.retained_exact_line_image() {
-            return Ok(Classification::Decided(BezierLineImageFitRelation::Fit(
-                CertifiedBezierLineImage2 {
-                    line: line.clone(),
-                    control_point_count: self.degree() + 1,
-                    fit_certificate: BezierFitCertificate::proven_exact(
-                        0,
-                        self.degree() + 1,
-                        None,
-                        None,
-                        policy,
-                    ),
-                },
-            )));
-        }
-        let weights = self.weights().iter().collect::<Vec<_>>();
-        match weights_known_same_nonzero_sign(&weights, policy) {
-            Some(true) => {
-                let Some(points) = self.affine_control_points() else {
-                    return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
-                };
-                let controls = points.iter().collect::<Vec<_>>();
-                fit_control_polygon_line_image(&controls, policy)
+        crate::policy::classify_result_with_work(|| {
+            if let Some(line) = self.retained_exact_line_image() {
+                return Ok(Classification::Decided(BezierLineImageFitRelation::Fit(
+                    CertifiedBezierLineImage2 {
+                        line: line.clone(),
+                        control_point_count: self.degree() + 1,
+                        fit_certificate: BezierFitCertificate::proven_exact(
+                            0,
+                            self.degree() + 1,
+                            None,
+                            None,
+                            policy,
+                        ),
+                    },
+                )));
             }
-            Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
-            None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
-        }
+            let weights = self.weights().iter().collect::<Vec<_>>();
+            match weights_known_same_nonzero_sign(&weights, policy) {
+                Some(true) => {
+                    let Some(points) = self.affine_control_points() else {
+                        return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+                    };
+                    let controls = points.iter().collect::<Vec<_>>();
+                    fit_control_polygon_line_image(&controls, policy)
+                }
+                Some(false) => Ok(Classification::Uncertain(UncertaintyReason::Unsupported)),
+                None => Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
+            }
+        })
     }
 }
 
@@ -642,32 +677,34 @@ impl CertifiedBezierPolyline2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierPointFitRelation>> {
-        let Some(point) = self.points().first() else {
-            return Err(CurveError::InsufficientVertices);
-        };
-        for vertex in self.points().iter().skip(1) {
-            match is_zero(&point.distance_squared(vertex), policy) {
-                Some(true) => {}
-                Some(false) => {
-                    return Ok(Classification::Decided(BezierPointFitRelation::NotPoint));
+        crate::policy::classify_result_with_work(|| {
+            let Some(point) = self.points().first() else {
+                return Err(CurveError::InsufficientVertices);
+            };
+            for vertex in self.points().iter().skip(1) {
+                match is_zero(&point.distance_squared(vertex), policy) {
+                    Some(true) => {}
+                    Some(false) => {
+                        return Ok(Classification::Decided(BezierPointFitRelation::NotPoint));
+                    }
+                    None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
                 }
-                None => return Ok(Classification::Uncertain(UncertaintyReason::RealSign)),
             }
-        }
 
-        Ok(Classification::Decided(BezierPointFitRelation::Fit(
-            CertifiedBezierPointFit2 {
-                point: point.clone(),
-                source_certificate: self.certificate().clone(),
-                fit_certificate: BezierFitCertificate::proven_exact(
-                    0,
-                    self.points().len(),
-                    Some(self.certificate().max_error().clone()),
-                    Some(self.certificate().max_depth()),
-                    policy,
-                ),
-            },
-        )))
+            Ok(Classification::Decided(BezierPointFitRelation::Fit(
+                CertifiedBezierPointFit2 {
+                    point: point.clone(),
+                    source_certificate: self.certificate().clone(),
+                    fit_certificate: BezierFitCertificate::proven_exact(
+                        0,
+                        self.points().len(),
+                        Some(self.certificate().max_error().clone()),
+                        Some(self.certificate().max_depth()),
+                        policy,
+                    ),
+                },
+            )))
+        })
     }
 
     /// Fits this certified polyline to one exact line when the fit has zero error.
@@ -689,46 +726,50 @@ impl CertifiedBezierPolyline2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<BezierLineFitRelation>> {
-        let Some(start) = self.points().first() else {
-            return Err(CurveError::InsufficientVertices);
-        };
-        let Some(end) = self.points().last() else {
-            return Err(CurveError::InsufficientVertices);
-        };
-        if is_zero(&start.distance_squared(end), policy) == Some(true) {
-            return Err(CurveError::ZeroLengthLine);
-        }
-        let line = LineSeg2::try_new(start.clone(), end.clone())?;
-        let envelope = decided!(Aabb2::from_points([start, end]), Ok);
-
-        for point in self
-            .points()
-            .iter()
-            .skip(1)
-            .take(self.points().len().saturating_sub(2))
-        {
-            match point_on_line_interval(start, end, &envelope, point, policy) {
-                Classification::Decided(true) => {}
-                Classification::Decided(false) => {
-                    return Ok(Classification::Decided(BezierLineFitRelation::NotLine));
-                }
-                Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
+        crate::policy::classify_result_with_work(|| {
+            let Some(start) = self.points().first() else {
+                return Err(CurveError::InsufficientVertices);
+            };
+            let Some(end) = self.points().last() else {
+                return Err(CurveError::InsufficientVertices);
+            };
+            if is_zero(&start.distance_squared(end), policy) == Some(true) {
+                return Err(CurveError::ZeroLengthLine);
             }
-        }
+            let line = LineSeg2::try_new(start.clone(), end.clone())?;
+            let envelope = decided!(Aabb2::from_points([start, end]), Ok);
 
-        Ok(Classification::Decided(BezierLineFitRelation::Fit(
-            CertifiedBezierLineFit2 {
-                line,
-                source_certificate: self.certificate().clone(),
-                fit_certificate: BezierFitCertificate::proven_exact(
-                    0,
-                    self.points().len(),
-                    Some(self.certificate().max_error().clone()),
-                    Some(self.certificate().max_depth()),
-                    policy,
-                ),
-            },
-        )))
+            for point in self
+                .points()
+                .iter()
+                .skip(1)
+                .take(self.points().len().saturating_sub(2))
+            {
+                match point_on_line_interval(start, end, &envelope, point, policy) {
+                    Classification::Decided(true) => {}
+                    Classification::Decided(false) => {
+                        return Ok(Classification::Decided(BezierLineFitRelation::NotLine));
+                    }
+                    Classification::Uncertain(reason) => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                }
+            }
+
+            Ok(Classification::Decided(BezierLineFitRelation::Fit(
+                CertifiedBezierLineFit2 {
+                    line,
+                    source_certificate: self.certificate().clone(),
+                    fit_certificate: BezierFitCertificate::proven_exact(
+                        0,
+                        self.points().len(),
+                        Some(self.certificate().max_error().clone()),
+                        Some(self.certificate().max_depth()),
+                        policy,
+                    ),
+                },
+            )))
+        })
     }
 }
 

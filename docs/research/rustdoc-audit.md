@@ -52342,6 +52342,61 @@ Local evidence branch `rustdoc-polynomial-images-20261217` at
 `f2400fe9c24a0f29ecd318e1b9cf3f8fc935ee5d` retains `docs/evidence/2026-12-17-polynomial-images`
 (56 files, 576,643 bytes, digest `18ee4c28243a39d760ee2cacf75d0d159e60c0493db3faad9923c3ab1ec5dda6`).
 
+## Hypercurve primitive fits and root unit tests (17 December 2026)
+
+Base `85a115bdd8f089a83ebbda623af6f6c8eec2e1d2`. The fit layer owns the distinction between a
+primitive image and a fit to flattened vertices (P14, P17–P20). A line
+through all retained vertices can have zero vertex-fit error even when
+flattening the original curve introduced error. Reviewed the fit relations,
+predicate order, same-sign weight checks, retained line shortcuts,
+control polygon proofs and polyline certificates in
+`crates/hypercurve/src/bezier_fit.rs`. Checked their consumers in
+`crates/hypercurve/src/bezier_fit/tests.rs` and the line image queries in
+`crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`.
+
+An already refused work scope did not reliably stop a primitive decision.
+The regression supplies the same segment with polynomial and rational
+controls and as a certified polyline. Of nine calls, the retained quadratic
+and general rational line images, all three control point-image queries
+and the polyline point test failed the refusal check. The cubic and conic
+line proofs and the polyline line test were passing controls. All nine
+now use the existing fallible classification guard under the supplied
+policy. The probe checks operation, applicable family, reason and retry,
+including the flattening certificate. No new limit on coefficient or
+temporary storage growth is claimed.
+
+For P37, documented four fit payloads and the 43 missing registered tests
+in `crates/hypercurve/src/lib.rs`. Reviewed the primitive fixtures for
+sweep fractions, nested angular splits, contour area, overlap orientation,
+endpoint visits and segment dispatch. Both render paths for each enum
+expose the payload description. In `scripts/test-hypercurve-rustdoc.py`
+the paired JSON checks now cover the fit module and its test helpers.
+The optional `--expansion` argument with `--test-helpers` also checks
+registered functions from six reviewed files using the shared libtest
+reader. Removing a field description from both reports or the zero-length
+test description from the expansion now fails. No registered test was
+removed or relaxed.
+
+The default expansion documents 2,148 of 2,770 tests and the all-feature
+expansion 2,213 of 2,835. Both retain 622 test gaps, 184 non-public
+declaration gaps and 12 handwritten trait member gaps. The 226 or 275
+named re-exports, 1,636 or 1,673 derived members and 43 or 48 additional
+test-only derived members still need separate consideration. No new
+missing descriptions appeared.
+
+The focused default run passed 59 unit and 73 integration tests. The
+optimized all-feature run passed 59 unit and 241 integration tests,
+including downstream offsets, polynomial sections and dispatch. The 51
+registered tests in the root and fit sources ran in both. Both builds
+passed ten doctests and the private HTML, JSON, harness and expanded
+test checks. Workspace formatting, Hypercurve all-feature library and
+test Clippy with warnings denied and eleven tool tests passed under
+the owner's full workflow waiver.
+
+Local evidence branch `rustdoc-primitive-fits-20261217` at
+`4ff46915514c7fba830cf71ab434f90e58f08f17` retains `docs/evidence/2026-12-17-primitive-fits`
+(36 files, 504,084 bytes, digest `7e58d95ad69e9f9c5c94d3214ecb0dd22b2431be5ee32bb83635740e7a563bca`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
