@@ -71,10 +71,12 @@ pub(super) fn exact_low_degree_root_candidates(
 impl BezierAlgebraicParameter2 {
     /// Explicit optional projection for a native line/arc endpoint.
     /// General field kernels keep their existing compact projection behavior.
+    /// A refused operation cannot reuse even an already known scalar.
     pub(crate) fn represented_quadratic_point_with_policy(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(root) = self.scalar() {
             return Ok(Classification::Decided(Some(root.clone())));
         }
@@ -109,17 +111,22 @@ impl BezierAlgebraicParameter2 {
 /// Require strict interior membership at both ends of this native chart,
 /// followed by polynomial replay. Native endpoint roots are handled separately.
 /// If candidate ordering or incidence remains undecided, return its blocker.
+/// Work refusal blocks both a selected scalar and a completed miss.
 pub(crate) fn selected_quadratic_scalar(
     coefficients: &[Real],
     lower: &Real,
     upper: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<Real>>> {
+    use crate::policy::{classification_after_work, decided_after_work};
+    decided!(decided_after_work(()), Ok);
     if coefficients.len() != 3 {
         return Ok(Classification::Decided(None));
     }
     let Some(candidates) = exact_low_degree_root_candidates(coefficients)? else {
-        return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
+        return Ok(classification_after_work(Classification::Uncertain(
+            UncertaintyReason::RealSign,
+        )));
     };
     let mut unresolved = None;
     for root in candidates {
@@ -138,14 +145,14 @@ pub(crate) fn selected_quadratic_scalar(
         if real_sign(&Real::eval_poly(coefficients, &root), policy) == Some(RealSign::Zero) {
             // The retained interval owns exactly one root. No decision
             // about the other quadratic branch is needed after this proof.
-            return Ok(Classification::Decided(Some(root)));
+            return Ok(decided_after_work(Some(root)));
         }
         unresolved = Some(UncertaintyReason::RealSign);
     }
-    Ok(match unresolved {
+    Ok(classification_after_work(match unresolved {
         Some(reason) => Classification::Uncertain(reason),
         None => Classification::Decided(None),
-    })
+    }))
 }
 
 /// Scalar reconstruction, shared-root identity and downstream chord regressions.

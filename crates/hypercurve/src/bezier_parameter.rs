@@ -229,6 +229,11 @@ impl PartialEq for BezierAlgebraicParameter2 {
 ///
 /// Operations validate this value against their source domain; the carrier
 /// itself does not impose the authored unit interval.
+///
+/// Equality compares matching variants by representation. An isolated
+/// root and its directly represented scalar remain unequal even after a
+/// clone learns that scalar. Use [`Self::cmp_by_refinement`] to compare
+/// parameter values and propagate any unresolved ordering.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum BezierParameter2 {
@@ -264,6 +269,10 @@ pub(crate) struct BezierParameterRefinement2<'a> {
 /// Endpoints retain their exact representation, including isolated algebraic
 /// roots. A descending range records reversed traversal; callers do not need
 /// to demote algebraic split boundaries merely to express orientation.
+/// Equality between two such ranges compares both parameter representations
+/// in order. Comparison to a [`crate::ParamRange`] uses the currently
+/// available [`Self::scalar_endpoints`] and can change as a shared root
+/// gains a scalar witness.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParameterRange2 {
     /// First parameter in traversal order, possibly the larger endpoint.
@@ -1573,12 +1582,13 @@ impl BezierAlgebraicParameter2 {
 
     /// Reuse a stored chain or compute it from the defining polynomial.
     /// A failed or uncertain construction leaves the slot open for retry.
+    /// A denied lookup leaves an existing chain available to later queries.
     fn retained_sturm_sequence(
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Arc<UnivariateSturmSequence>>> {
         if let Some(sequence) = self.data.shared.sturm_sequence.get() {
-            return Ok(Classification::Decided(Arc::clone(sequence)));
+            return Ok(crate::policy::decided_after_work(Arc::clone(sequence)));
         }
         let sequence = match sturm_sequence(self.polynomial().coefficients(), policy)? {
             Classification::Decided(sequence) => Arc::new(sequence),
@@ -1844,7 +1854,9 @@ impl BezierAlgebraicParameter2 {
     /// learned from another query takes precedence over this optional search,
     /// including for irrational and non-rational-coefficient roots. An
     /// unsuccessful search returns `None` without demoting the carrier or
-    /// preventing a later query from supplying a witness.
+    /// preventing a later query from supplying a witness. Clones share both
+    /// the completed search and any learned scalar. A denied operation
+    /// blocks even a cache hit and cannot publish a new search result.
     #[inline]
     pub fn represented_exact_point(&self) -> crate::ExactCurveResult<Option<Real>> {
         self.represented_exact_point_with_policy(&crate::policy::principal_context())
@@ -1864,6 +1876,7 @@ impl BezierAlgebraicParameter2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Real>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(root) = self.scalar() {
             return Ok(Classification::Decided(Some(root.clone())));
         }
@@ -1966,7 +1979,8 @@ impl BezierAlgebraicParameter2 {
     /// can demand hundreds of extra Sturm bisections after isolation is done.
     /// Keep that root in its exact algebraic carrier and leave complete
     /// reconstruction to `represented_exact_point`; a skipped attempt must
-    /// not populate its negative-result cache.
+    /// not populate its negative-result cache. Work refusal blocks both
+    /// the lookup and publication of a completed search.
     fn represented_exact_point_during_isolation(
         &self,
         policy: &CurveContext,
@@ -1974,6 +1988,7 @@ impl BezierAlgebraicParameter2 {
         sequence: &Arc<UnivariateSturmSequence>,
         trace: Option<&mut BezierRootIsolationTrace2>,
     ) -> CurveResult<Classification<Option<Real>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if let Some(root) = self.scalar() {
             return Ok(Classification::Decided(Some(root.clone())));
         }
@@ -2006,11 +2021,13 @@ impl BezierAlgebraicParameter2 {
     }
 
     /// Shares a proved scalar or records a completed optional search on the selection.
-    /// Uncertainty leaves both caches open. A later certified scalar takes precedence.
+    /// Check work before either write. Uncertainty leaves both caches open.
+    /// A later certified scalar takes precedence over a completed miss.
     fn cache_decided_represented_exact_point(
         &self,
         result: Classification<Option<Real>>,
     ) -> CurveResult<Classification<Option<Real>>> {
+        let result = crate::policy::classification_after_work(result);
         match &result {
             Classification::Decided(Some(root)) => {
                 let _ = self.data.shared.represented_exact_point.set(root.clone());
@@ -2384,7 +2401,8 @@ impl BezierParameter2 {
     ///
     /// Linear exact-`Real` quotients and reconstructed rational roots are
     /// promoted only after exact polynomial replay. Other roots whose exact
-    /// value is not materialized remain algebraic.
+    /// value is not materialized remain algebraic. Shared work refusal
+    /// also blocks promotion of a directly represented parameter.
     pub fn promote_represented_exact_point(self) -> crate::ExactCurveResult<Self> {
         self.promote_represented_exact_point_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -2404,7 +2422,7 @@ impl BezierParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<Self>> {
         match self {
-            Self::Exact(_) => Ok(Classification::Decided(self)),
+            Self::Exact(_) => Ok(crate::policy::decided_after_work(self)),
             Self::Algebraic(parameter) => {
                 match parameter.represented_exact_point_with_policy(policy)? {
                     Classification::Decided(Some(root)) => {
@@ -4453,7 +4471,8 @@ impl BezierParameterRange2 {
     ///
     /// An endpoint whose exact value is not materialized remains algebraic.
     /// Each successful reconstruction is replayed against its defining
-    /// polynomial before the endpoint representation changes.
+    /// polynomial before the endpoint representation changes. A work
+    /// refusal at either endpoint blocks publication of the range.
     pub fn promote_represented_exact_endpoints(&self) -> crate::ExactCurveResult<Self> {
         self.promote_represented_exact_endpoints_with_policy(&crate::policy::principal_context())
             .map_err(|cause| {
@@ -4484,7 +4503,9 @@ impl BezierParameterRange2 {
                 .promote_represented_exact_point_with_policy(policy)?,
             Ok
         );
-        Ok(Classification::Decided(Self::new_validated(start, end)))
+        Ok(crate::policy::decided_after_work(Self::new_validated(
+            start, end,
+        )))
     }
 
     /// Returns the same range with traversal reversed.
@@ -6128,6 +6149,220 @@ mod conversion_tests {
                 );
             }
         }
+    }
+
+    /// A rejected scalar query cannot populate the singleton's shared cache.
+    /// A live retry may recover 1/2 and share it with a clone.
+    #[test]
+    fn scalar_witness_refusal_leaves_the_linear_cache_cold() {
+        let root = crate::test_support::strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
+        let other = root.clone();
+        crate::test_support::after_denial(|| {
+            let result = root.represented_exact_point();
+            assert_eq!(other.scalar(), None);
+            assert!(
+                matches!(result, Err(crate::ExactCurveError::Blocked(blocker))
+                if blocker.reason() == UncertaintyReason::BudgetExhausted)
+            );
+        });
+        assert_eq!(root.represented_exact_point().unwrap(), Some(r!(1 / 2)));
+        assert_eq!(other.scalar(), Some(&r!(1 / 2)));
+    }
+
+    /// A cached witness permits a zero-charge query in a live scope.
+    /// It cannot override a refusal recorded by an enclosing operation.
+    #[test]
+    fn scalar_witness_refusal_blocks_a_warm_linear_hit() {
+        use hypersolve::work_budget::{WorkBudget, with_budget};
+        let root = crate::test_support::strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1));
+        assert_eq!(root.represented_exact_point().unwrap(), Some(r!(1 / 2)));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || root.represented_exact_point_with_policy(&policy);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                );
+            });
+            assert_eq!(
+                with_budget(WorkBudget::ZERO, query).result.unwrap(),
+                Ok(Classification::Decided(Some(r!(1 / 2))))
+            );
+        }
+    }
+
+    /// Failure to find a rational witness for √(1/2) is a cacheable search
+    /// result only for work that completed. Neither search rules out an exact radical.
+    #[test]
+    fn scalar_witness_refusal_preserves_optional_search_state() {
+        let root = crate::test_support::sqrt_half_parameter();
+        let exhausted = || {
+            root.data
+                .shared
+                .point_reconstruction_exhausted
+                .load(AtomicOrdering::Relaxed)
+        };
+        for complete in [false, true] {
+            assert_eq!(exhausted(), complete);
+            crate::test_support::after_denial(|| {
+                let result = root.represented_exact_point();
+                assert_eq!(exhausted(), complete);
+                assert!(
+                    matches!(result, Err(crate::ExactCurveError::Blocked(blocker))
+                    if blocker.reason() == UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert_eq!(root.represented_exact_point().unwrap(), None);
+        }
+        assert_eq!(root.scalar(), None);
+    }
+
+    /// The optional isolation shortcut must leave a skipped rational search
+    /// retryable, including after refusal with an available Sturm chain.
+    #[test]
+    fn scalar_witness_refusal_during_isolation_cannot_cache_a_miss() {
+        let root = crate::test_support::sqrt_half_parameter();
+        let policy = CurveContext::STRICT;
+        let chain = crate::test_support::decided_ok(root.retained_sturm_sequence(&policy));
+        let query = || root.represented_exact_point_during_isolation(&policy, None, &chain, None);
+        crate::test_support::after_denial(|| {
+            let result = query();
+            assert!(
+                !root
+                    .data
+                    .shared
+                    .point_reconstruction_exhausted
+                    .load(AtomicOrdering::Relaxed)
+            );
+            assert_eq!(
+                result,
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            );
+        });
+        assert_eq!(query(), Ok(Classification::Decided(None)));
+        assert!(
+            root.data
+                .shared
+                .point_reconstruction_exhausted
+                .load(AtomicOrdering::Relaxed)
+        );
+    }
+
+    /// A native projection may recover the positive radical after a denied
+    /// attempt. It must leave the general selected-field carrier unchanged.
+    #[test]
+    fn scalar_witness_refusal_blocks_native_quadratic_projection() {
+        let root = crate::test_support::sqrt_half_parameter();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let query = || root.represented_quadratic_point_with_policy(&policy);
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    query(),
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                );
+            });
+            let point = crate::test_support::decided_ok(query()).unwrap();
+            assert_eq!(real_sign(&point, &policy), Some(RealSign::Positive));
+            assert_eq!(
+                compare_reals(&(&point * &point), &r!(1 / 2), &policy),
+                Some(Ordering::Equal)
+            );
+            assert_eq!(root.scalar(), None);
+        }
+    }
+
+    /// Direct parameters need no reconstruction. Promoting a range with two
+    /// such endpoints still requires the shared operation to be live.
+    #[test]
+    fn scalar_witness_refusal_blocks_an_already_represented_range() {
+        let range = BezierParameterRange2::try_new(
+            BezierParameter2::Exact(r!(1)),
+            BezierParameter2::Exact(r!(0)),
+        )
+        .unwrap();
+        crate::test_support::after_denial(|| {
+            assert!(matches!(range.promote_represented_exact_endpoints(),
+                Err(crate::ExactCurveError::Blocked(blocker)) if blocker.reason() == UncertaintyReason::BudgetExhausted));
+        });
+        assert_eq!(range.promote_represented_exact_endpoints().unwrap(), range);
+    }
+
+    /// Even after exact evaluation finishes, refusal before cache publication
+    /// must leave both the positive and negative entries open for retry.
+    #[test]
+    fn scalar_witness_refusal_precedes_shared_publication() {
+        for (root, value) in [
+            (crate::test_support::sqrt_half_parameter(), None),
+            (
+                crate::test_support::strict_parameter(vec![r!(-1), r!(2)], r!(0), r!(1)),
+                Some(r!(1 / 2)),
+            ),
+        ] {
+            crate::test_support::after_denial(|| {
+                let result = root
+                    .cache_decided_represented_exact_point(Classification::Decided(value.clone()));
+                assert_eq!(root.scalar(), None);
+                assert!(
+                    !root
+                        .data
+                        .shared
+                        .point_reconstruction_exhausted
+                        .load(AtomicOrdering::Relaxed)
+                );
+                assert_eq!(
+                    result,
+                    Ok(Classification::Uncertain(
+                        UncertaintyReason::BudgetExhausted
+                    ))
+                );
+            });
+            assert_eq!(root.represented_exact_point().unwrap(), value);
+        }
+    }
+
+    /// The coordinate-image path supplies coefficients and bounds directly.
+    /// Retry on the negative branch of 4t² − 1 without a parameter cache.
+    #[test]
+    fn scalar_witness_refusal_blocks_a_standalone_quadratic() {
+        let coefficients = [r!(-1), r!(0), r!(4)];
+        let query =
+            || selected_quadratic_scalar(&coefficients, &r!(-1), &r!(0), &CurveContext::STRICT);
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                query(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            );
+        });
+        assert_eq!(query(), Ok(Classification::Decided(Some(r!(-1 / 2)))));
+    }
+
+    /// Cache reuse alone cannot serve a Sturm request in an already denied scope.
+    /// A subsequent live lookup still shares the original sequence.
+    #[test]
+    fn scalar_witness_refusal_blocks_a_warm_sturm_chain() {
+        let root = crate::test_support::sqrt_half_parameter();
+        let query = || root.retained_sturm_sequence(&CurveContext::STRICT);
+        let original = crate::test_support::decided_ok(query());
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                query(),
+                Ok(Classification::Uncertain(
+                    UncertaintyReason::BudgetExhausted
+                ))
+            ));
+        });
+        assert!(Arc::ptr_eq(
+            &original,
+            &crate::test_support::decided_ok(query())
+        ));
     }
 
     /// A second root on the first enclosure boundary obstructs that bracket only.

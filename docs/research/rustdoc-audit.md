@@ -52805,6 +52805,44 @@ Local evidence branch `rustdoc-derived-methods-20261217` at
 `e81cf92c680d0507b7b513741f825b6a75135f67` retains `docs/evidence/2026-12-17-derived-methods`
 (21 files, 53,812 bytes, digest `766ca82e6f94725d84311cfb57fd2bc975299e422b7eededf751ccbb84d7a4e8`).
 
+## Hypercurve scalar witness cache boundaries (17 December 2026)
+
+Base `af1c43a2a56d119b644c38dcc384b9e3349a417e`. For P14 and P18–P20, checked the retained Sturm
+chain, linear and rational scalar searches, publication into shared
+state and endpoint promotion in `crates/hypercurve/src/bezier_parameter.rs`.
+Followed native quadratic selection in
+`crates/hypercurve/src/bezier_parameter/represented_roots.rs` into
+the coordinate-image call in `crates/hypercurve/src/bezier_algebraic_image.rs`.
+Documented the different representation and stored-scalar comparisons
+of parameters and ranges. Cross-type comparison of a selected range
+with a scalar range can depend on an already learned scalar view.
+Review that behavior against transitivity and existing consumers before
+any change to comparison semantics.
+
+Nine tests failed before the fix. Work refusal could expose a warm
+scalar or Sturm chain, publish a newly recovered value or completed
+miss, satisfy an optional isolation search, project a quadratic through
+either native path, or complete a represented range. Check work on
+lookup, before publishing the optional search and through projection
+and promotion. Retry the linear half, positive √(1/2), negative half,
+cached sequence and descending range. Reuse a prior witness at zero
+cost in a live scope. The tests induce refusal at the boundary and do
+not cover arbitrary asynchronous cancellation.
+
+All nine passed unchanged within 83 default and 217 optimized
+all-feature tests. These include selected coefficients, native images,
+polynomial projection, chords and SVG replay. Formatting, Hypercurve
+all-feature library and test Clippy with warnings denied, 10 doctests
+per build, private HTML, rendered derivations and descriptions, JSON
+inventories, compiler expansions and focused scripts passed. All
+2,832 default and 2,898 all-feature test registrations have prose.
+The compiler-owned hidden Eq gaps remain. Full workflows remain waived.
+No whole-file or performance claim.
+
+Local evidence branch `rustdoc-scalar-witnesses-20261217` at
+`edfe189c189de32c15ae0a3b46451eed48f33efa` retains `docs/evidence/2026-12-17-scalar-witnesses`
+(31 files, 302,017 bytes, digest `558cd78de573e55ba2a71728d80178c06bbb199164086e33d25fef511cbfda77`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
