@@ -47,6 +47,9 @@ pub(super) fn line_derivatives(
 }
 
 impl Curve2 {
+    /// Evaluate a native, restricted, implicit or generated curve in its public chart.
+    /// Validate retained ranges and chord incidence, reuse exact endpoint witnesses
+    /// across reversal and preserve unresolved predicates as evaluation blockers.
     pub(super) fn point_at_parameter_with_policy(
         &self,
         parameter: &CurveParameter2,
@@ -394,6 +397,9 @@ impl Curve2 {
         Ok(None)
     }
 
+    /// Locate a selected parameter in the native span sequence. Reuse proven line
+    /// images, defer knot-side decisions to the authored curve and map interior
+    /// parameters to the local unit evaluator. Reject out-of-domain selections.
     fn point_at_selected_native_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -452,6 +458,9 @@ impl Curve2 {
     }
 }
 
+/// Require a nonzero rational denominator. A common weight sign suffices only on the
+/// certified unit interval. Otherwise evaluate the original weight polynomial, rejecting
+/// zero and blocking an undecided sign.
 pub(super) fn validate_rational_point(
     source: &RationalBezier2,
     parameter: &CurveParameter2,
@@ -489,6 +498,9 @@ pub(super) fn validate_rational_point(
     }
 }
 
+/// Evaluate a rational source after the caller checks the retained interval. Verify the
+/// denominator even for extensions, preserve shared point images and use a zero-distance
+/// parallel for supported local selections without a direct scalar chart.
 pub(crate) fn rational_point(
     source: &RationalBezier2,
     parameter: &CurveParameter2,
@@ -607,6 +619,9 @@ fn selected_parallel_derivative(
     )])
 }
 
+/// Compute derivatives through the requested order in source units after guarding the
+/// denominator. Preserve the selected parameter field and report unsupported for
+/// selections with no derivative evaluator.
 fn rational_derivatives(
     source: &RationalBezier2,
     parameter: &CurveParameter2,
@@ -648,6 +663,8 @@ fn rational_derivatives(
         .collect())
 }
 
+/// Recover exact point evidence on the supplied regular interval, checking any rational
+/// source denominator before consulting the parallel's branch and endpoint rules.
 fn parallel_point(
     parallel: &BezierParallel2,
     parameter: &CurveParameter2,
@@ -713,6 +730,8 @@ mod tests {
         assert_eq!(equality.value, Classification::Decided(true));
     }
 
+    /// Reject the exterior pole at −1 despite positive Bernstein weights. Exercise a
+    /// separate regular exterior interval in both traversal directions.
     #[test]
     fn positive_weights_do_not_authorize_an_exterior_rational_pole() {
         let source = RationalBezier2::try_new(
@@ -786,6 +805,8 @@ mod tests {
         }
     }
 
+    /// At the selected root 1/√2 certify the parabola point with ordinate 1/2 and reject
+    /// the same root on a rational chart with vanishing denominator.
     #[test]
     fn selected_native_evaluation_preserves_exact_curve_images_and_rejects_poles() {
         let parameter = selected_half_root_two();
@@ -826,6 +847,8 @@ mod tests {
         }
     }
 
+    /// Check the selected major-arc point against its local homogeneous evaluator and
+    /// independently replay it with a represented public parameter.
     #[test]
     fn selected_major_arc_evaluation_keeps_the_full_authored_chart() {
         let parameter = selected_half_root_two();
@@ -894,6 +917,8 @@ mod tests {
         }
     }
 
+    /// Certify the cusp endpoint (0, 1/4) on its one-sided parallel branch and verify
+    /// reuse of the retained witness after reversal.
     #[test]
     fn rational_cusp_endpoint_evaluation_retains_its_regular_branch_frame() {
         let third = r!(1 / 3);
@@ -1012,6 +1037,8 @@ mod tests {
         }
     }
 
+    /// Require repeated evaluation at the same algebraic root to share the cached image
+    /// of the native rational evaluator.
     #[test]
     fn repeated_unit_chart_evaluation_reuses_selected_root_images() {
         let parameter = selected_half_root_two();
@@ -1044,6 +1071,8 @@ mod tests {
         }
     }
 
+    /// Certify both strict coordinate inequalities for a selected point inside the unit
+    /// segment while retaining the local field.
     #[test]
     fn selected_fiber_evaluation_keeps_a_local_field_beyond_global_projection_budget() {
         let policy = CurveContext::STRICT;
@@ -1119,6 +1148,8 @@ mod tests {
         }
     }
 
+    /// At a selected jump knot require a boundary blocker without a side and certify
+    /// abscissas 2 and 10 from the left and right respectively.
     #[test]
     fn selected_knot_evaluation_preserves_discontinuous_spline_side_rules() {
         let policy = CurveContext::STRICT;

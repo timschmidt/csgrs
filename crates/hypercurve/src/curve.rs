@@ -2,6 +2,7 @@
 
 #[path = "polynomial_curve.rs"]
 mod polynomial_curve;
+/// Expose implicit polynomial zero sets and their individually selected real branches.
 pub use polynomial_curve::{PolynomialCurveBranch2, PolynomialCurveSet2};
 pub(crate) use polynomial_curve::{
     PolynomialLineSection2, PolynomialLineSections2, polynomial_is_zero,
@@ -16,6 +17,7 @@ mod curve_fidelity;
 mod curve_injectivity;
 #[path = "curve_subdivision.rs"]
 mod curve_subdivision;
+/// Expose the source correspondence and metric used to qualify transformed parallels.
 pub use curve_fidelity::{
     CurveParallelFidelity2, CurveParallelFidelityMetric2, CurveParallelFidelityTransform2,
 };
@@ -45,6 +47,7 @@ mod curve_fillet;
 #[path = "curve_fillet_centers.rs"]
 mod curve_fillet_centers;
 pub(crate) use curve_corner_cuts::*;
+/// Expose circular corner solutions and their exact incident contact records.
 pub use curve_fillet::{CurveFillet2, CurveFilletContact2};
 pub(crate) use curve_fillet::{FilletConstraintBinding2, FilletContactChart2};
 use curve_fillet::{FilletCornerSelection2, fillet_corner_from_center};
@@ -116,30 +119,55 @@ pub struct CurveDerivative2 {
 /// callers that need two represented reals.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurveVector2 {
+    /// Shared selection or represented components used by both sign and coordinate
+    /// queries.
     data: CurveVectorData2,
 }
 
+/// Keep the derivative in the field of its source until a consumer needs individual
+/// coordinates.
 #[derive(Clone, Debug, PartialEq)]
 enum CurveVectorData2 {
-    Represented(CurveDerivative2),
+    /// Both components already have scalar representations.
+    Represented(
+        /// Ordered Cartesian components of the derivative in the requested chart.
+        CurveDerivative2,
+    ),
     /// Both coordinates are rational images of one joint selected source.
-    Joint(Box<CurvePoint2>),
+    Joint(
+        /// Point carrier used for its correlated coordinate images, interpreted here as
+        /// a displacement.
+        Box<CurvePoint2>,
+    ),
     /// A selected-field vector times an exact positive chart factor.
     Selected {
+        /// Two tangent components evaluated at the same selected parameter.
         vector: crate::BezierAlgebraicTangentVector2,
+        /// Positive inverse chart width raised to the derivative order.
         chart_factor: Real,
     },
     /// A selected source velocity `v` times its parallel's speed ratio
     /// `1 - d cross(v, a) / |v|^3` at distance `d`, whose nonzero sign is
     /// certified at construction.
-    SelectedParallel(Box<SelectedParallelVector2>),
+    SelectedParallel(
+        /// Source derivatives and orientation proof retained for the nonzero parallel
+        /// velocity.
+        Box<SelectedParallelVector2>,
+    ),
 }
 
+/// Evidence for a regular normal offset velocity without adjoining the speed radical to
+/// the selected field.
 #[derive(Clone, Debug, PartialEq)]
 struct SelectedParallelVector2 {
+    /// First derivative in the source chart, fixing the direction before offsetting.
     velocity: crate::BezierAlgebraicTangentVector2,
+    /// Second derivative used with the velocity to compute signed curvature.
     acceleration: crate::BezierAlgebraicTangentVector2,
+    /// Signed displacement along the unit left normal.
     distance: Real,
+    /// Certified sign of the parallel speed ratio, distinguishing preserved and reversed
+    /// orientation.
     ratio_sign: RealSign,
 }
 
@@ -167,58 +195,63 @@ impl CurveVector2 {
         axis: crate::Axis2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Classification<RealSign>> {
-        let use_x = axis == crate::Axis2::X;
-        match &self.data {
-            CurveVectorData2::Joint(point) => {
-                crate::bezier_offset::point_affine_form_order_to_real(
-                    point,
-                    &Real::from(i32::from(use_x)),
-                    &Real::from(i32::from(!use_x)),
-                    &Real::zero(),
-                    policy,
-                )
-                .map(|order| order.map(curve_vector::order_sign))
-                .map_err(|cause| {
-                    ExactCurveError::invalid_unattributed(CurveOperation2::Classification, cause)
-                })
-            }
-            CurveVectorData2::Represented(derivative) => {
-                let value = if use_x {
-                    derivative.dx()
-                } else {
-                    derivative.dy()
-                };
-                Ok(match crate::classify::real_sign(value, policy) {
-                    Some(sign) => Classification::Decided(sign),
-                    None => Classification::Uncertain(crate::UncertaintyReason::RealSign),
-                })
-            }
-            // The chart factor is a positive power of 1/width.
-            CurveVectorData2::Selected { vector, .. } => {
-                vector.coordinate_sign(use_x, policy).map_err(|cause| {
-                    ExactCurveError::invalid(
-                        CurveOperation2::Evaluation,
-                        CurveFamily2::RationalBezier,
-                        cause,
+        crate::policy::classify_result_with_work(|| {
+            let use_x = axis == crate::Axis2::X;
+            match &self.data {
+                CurveVectorData2::Joint(point) => {
+                    crate::bezier_offset::point_affine_form_order_to_real(
+                        point,
+                        &Real::from(i32::from(use_x)),
+                        &Real::from(i32::from(!use_x)),
+                        &Real::zero(),
+                        policy,
                     )
-                })
+                    .map(|order| order.map(curve_vector::order_sign))
+                    .map_err(|cause| {
+                        ExactCurveError::invalid_unattributed(
+                            CurveOperation2::Classification,
+                            cause,
+                        )
+                    })
+                }
+                CurveVectorData2::Represented(derivative) => {
+                    let value = if use_x {
+                        derivative.dx()
+                    } else {
+                        derivative.dy()
+                    };
+                    Ok(match crate::classify::real_sign(value, policy) {
+                        Some(sign) => Classification::Decided(sign),
+                        None => Classification::Uncertain(crate::UncertaintyReason::RealSign),
+                    })
+                }
+                // The chart factor is a positive power of 1/width.
+                CurveVectorData2::Selected { vector, .. } => {
+                    vector.coordinate_sign(use_x, policy).map_err(|cause| {
+                        ExactCurveError::invalid(
+                            CurveOperation2::Evaluation,
+                            CurveFamily2::RationalBezier,
+                            cause,
+                        )
+                    })
+                }
+                CurveVectorData2::SelectedParallel(parallel) => Ok(parallel
+                    .velocity
+                    .coordinate_sign(use_x, policy)
+                    .map_err(|cause| {
+                        ExactCurveError::invalid(
+                            CurveOperation2::Classification,
+                            CurveFamily2::AnalyticParallel,
+                            cause,
+                        )
+                    })?
+                    .map(|sign| match (sign, parallel.ratio_sign) {
+                        (RealSign::Zero, _) | (_, RealSign::Positive) => sign,
+                        (RealSign::Positive, _) => RealSign::Negative,
+                        (RealSign::Negative, _) => RealSign::Positive,
+                    })),
             }
-            CurveVectorData2::SelectedParallel(parallel) => Ok(parallel
-                .velocity
-                .coordinate_sign(use_x, policy)
-                .map_err(|cause| {
-                    ExactCurveError::invalid(
-                        CurveOperation2::Classification,
-                        CurveFamily2::AnalyticParallel,
-                        cause,
-                    )
-                })?
-                .map(|sign| match (sign, parallel.ratio_sign) {
-                    (RealSign::Zero, _) | (_, RealSign::Positive) => sign,
-                    (RealSign::Positive, _) => RealSign::Negative,
-                    (RealSign::Negative, _) => RealSign::Positive,
-                })),
-        }
+        })
     }
 
     /// Scales a selected source velocity into its parallel's derivative.
@@ -242,6 +275,7 @@ impl CurveVector2 {
         }
     }
 
+    /// Retain the selected derivative in its original chart with unit scale.
     fn selected(vector: crate::BezierAlgebraicTangentVector2) -> Self {
         Self {
             data: CurveVectorData2::Selected {
@@ -251,6 +285,7 @@ impl CurveVector2 {
         }
     }
 
+    /// Store a pair of represented components without projecting a selected point.
     fn represented(derivative: CurveDerivative2) -> Self {
         Self {
             data: CurveVectorData2::Represented(derivative),
@@ -259,6 +294,7 @@ impl CurveVector2 {
 }
 
 impl From<CurveDerivative2> for CurveVector2 {
+    /// Wrap a Cartesian derivative without changing its scale or coordinate order.
     fn from(derivative: CurveDerivative2) -> Self {
         Self::represented(derivative)
     }
@@ -310,11 +346,20 @@ pub enum CurveCornerNoSolution2 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveCornerSolutions2<T> {
     /// The supported exact system has no admissible solution.
-    NoSolution(CurveCornerNoSolution2),
+    NoSolution(
+        /// Geometric exclusion established by the solver for these constraints.
+        CurveCornerNoSolution2,
+    ),
     /// Exactly one admissible solution exists.
-    Unique(T),
+    Unique(
+        /// The sole candidate left after applying the contact domains.
+        T,
+    ),
     /// More than one exact solution exists and the caller must select one.
-    Multiple(Vec<T>),
+    Multiple(
+        /// All surviving candidates in solver order, before caller selection.
+        Vec<T>,
+    ),
 }
 
 impl<T> CurveCornerSolutions2<T> {
@@ -392,21 +437,45 @@ impl CurveDerivative2 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveGeometry2 {
     /// Finite straight line segment.
-    Line(LineSeg2),
+    Line(
+        /// Ordered endpoints, with affine interpolation on the unit interval.
+        LineSeg2,
+    ),
     /// Finite circular arc.
-    CircularArc(CircularArc2),
+    CircularArc(
+        /// Circle support, sweep endpoints and traversal sense.
+        CircularArc2,
+    ),
     /// Polynomial quadratic Bezier curve.
-    QuadraticBezier(QuadraticBezier2),
+    QuadraticBezier(
+        /// Three polynomial controls in traversal order.
+        QuadraticBezier2,
+    ),
     /// Polynomial cubic Bezier curve.
-    CubicBezier(CubicBezier2),
+    CubicBezier(
+        /// Four polynomial controls in traversal order.
+        CubicBezier2,
+    ),
     /// Rational quadratic Bezier/conic curve.
-    RationalQuadraticBezier(RationalQuadraticBezier2),
+    RationalQuadraticBezier(
+        /// Weighted conic controls with any retained support evidence.
+        RationalQuadraticBezier2,
+    ),
     /// General rational Bezier curve.
-    RationalBezier(RationalBezier2),
+    RationalBezier(
+        /// Finite rational control sequence with its denominator data.
+        RationalBezier2,
+    ),
     /// Polynomial B-spline curve.
-    PolynomialBSpline(PolynomialSplineCurve2),
+    PolynomialBSpline(
+        /// Polynomial controls and the authored knot chart.
+        PolynomialSplineCurve2,
+    ),
     /// Rational B-spline/NURBS curve.
-    Nurbs(NurbsCurve2),
+    Nurbs(
+        /// Weighted spline with its native knot domain and periodicity.
+        NurbsCurve2,
+    ),
 }
 
 /// Immutable curve definition and reusable evidence shared by clones of the curve.
@@ -542,12 +611,16 @@ impl CurveParameterLineage2 {
 /// this value, retaining their source domains and selected endpoint evidence.
 #[derive(Clone, Debug)]
 pub struct Curve2 {
+    /// Shared carrier, parameter lineage and reusable calculations for this immutable
+    /// curve.
     data: Arc<CurveData2>,
 }
 
 /// Ordered connected sequence of exact curves.
 #[derive(Clone, Debug)]
 pub struct CurvePath2 {
+    /// Share the ordered curves, junction proofs and policy-sensitive path calculations
+    /// across clones.
     data: Arc<CurvePathData2>,
 }
 
@@ -560,13 +633,21 @@ pub enum CurveLoopOrientation2 {
     Clockwise,
 }
 
+/// Immutable path contents with separate evidence for internal joins and the optional
+/// closing seam.
 #[derive(Debug)]
 struct CurvePathData2 {
+    /// Traversal order used for endpoint adjacency and concatenation of native spans.
     curves: Vec<Curve2>,
+    /// Policy that established successive endpoint matches, if available for replay.
     connectivity_policy: Option<CurveContext>,
+    /// Policy that established the final-to-initial match when closure was certified.
     closure_policy: Option<CurveContext>,
+    /// Complete concatenation of promoted spans retained for compatible callers.
     native_bezier_fragments: PolicyEvaluationCache<Vec<NativeBezierFragment2>>,
+    /// Reusable arrangement input after validating the path as a closed boundary.
     boundary_loop: PolicyEvaluationCache<CurveRegionBoundaryLoop2>,
+    /// Enclosure of the entire path with the qualification used to compute it.
     bounds: PolicyEvaluationCache<Aabb2>,
 }
 
@@ -585,12 +666,17 @@ pub struct CurveSpanRange2 {
 /// Exact native Bezier/conic fragment and its public parameter interval.
 #[derive(Clone, Debug)]
 pub struct NativeBezierFragment2 {
+    /// Exact polynomial or rational piece evaluated in a local unit chart.
     curve: BezierSubcurve2,
+    /// Public parameter images of the piece's two ends in traversal order.
     span_range: CurveSpanRange2,
+    /// Source identity and chart correspondence used to recognize related restrictions.
     lineage: CurveParameterLineage2,
 }
 
 impl PartialEq for NativeBezierFragment2 {
+    /// Compare span geometry and public chart independently of the proof used to obtain
+    /// them.
     fn eq(&self, other: &Self) -> bool {
         self.curve == other.curve && self.span_range == other.span_range
     }
@@ -1065,6 +1151,8 @@ impl Curve2 {
         }
     }
 
+    /// Return the native unit or knot interval. Generated and implicit charts require
+    /// their own evaluation path and report unsupported here.
     pub(crate) fn native_parameter_domain(&self) -> ExactCurveResult<ParamRange> {
         self.geometry()
             .map(geometry_parameter_range)
@@ -1162,9 +1250,16 @@ impl Curve2 {
         &self,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| self.reversed_raw(attempt))
+        resolve_curve_operation(
+            CurveOperation2::Reversal,
+            Some(self.family()),
+            policy,
+            |attempt| self.reversed_raw(attempt),
+        )
     }
 
+    /// Reverse traversal while preserving selected source domains on retained carriers.
+    /// Propagate failures to reverse a native chart or its lineage.
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
         if let Some(branch) = self.polynomial_branch() {
             return Ok(Self::from_polynomial_branch(branch.reversed()));
@@ -1248,6 +1343,10 @@ impl Curve2 {
     }
 
     /// Applies an exact planar similarity while preserving curve family and source.
+    ///
+    /// For a native rational quadratic, preserve the weights and map any
+    /// retained circle and tangent contacts. A standalone implicit equation
+    /// is discarded. Failure to map a retained contact fails the transform.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -1259,11 +1358,16 @@ impl Curve2 {
         transform: &Similarity2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| {
-            self.transform_similarity_raw(transform, attempt)
-        })
+        resolve_curve_operation(
+            CurveOperation2::Transformation,
+            Some(self.family()),
+            policy,
+            |attempt| self.transform_similarity_raw(transform, attempt),
+        )
     }
 
+    /// Map the carrier by the supplied similarity, retaining weights on rational
+    /// controls and delegating branch and fragment transport to their own authorities.
     pub(crate) fn transform_similarity_raw(
         &self,
         transform: &Similarity2,
@@ -1314,19 +1418,10 @@ impl Curve2 {
                 ))
             }
             Some(CurveGeometry2::RationalQuadraticBezier(curve)) => {
-                let points = curve
-                    .control_points()
-                    .map(|point| transform.transform_point(point));
                 CurveGeometry2::RationalQuadraticBezier(
-                    RationalQuadraticBezier2::try_new(
-                        points[0].clone(),
-                        points[1].clone(),
-                        points[2].clone(),
-                        curve.start_weight().clone(),
-                        curve.control_weight().clone(),
-                        curve.end_weight().clone(),
-                    )
-                    .map_err(|cause| self.transform_error(cause))?,
+                    curve
+                        .transform_similarity_with_retained_provenance(transform)
+                        .map_err(|cause| self.transform_error(cause))?,
                 )
             }
             Some(CurveGeometry2::RationalBezier(curve)) => {
@@ -1372,11 +1467,16 @@ impl Curve2 {
         parameter: CurveParameter2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<(Self, Self)>> {
-        resolve_certified_operation(policy, |attempt| {
-            self.split_at_parameter(parameter, attempt)
-        })
+        resolve_curve_operation(
+            CurveOperation2::Subdivision,
+            Some(self.family()),
+            policy,
+            |attempt| self.split_at_parameter(parameter, attempt),
+        )
     }
 
+    /// Require a strictly interior cut and return both traversals in order. Use the
+    /// native knot splitter for splines and exact restrictions elsewhere.
     pub(crate) fn split_at_raw(
         &self,
         parameter: Real,
@@ -1446,18 +1546,23 @@ impl Curve2 {
         end: CurveParameter2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        let domain = self.parameter_domain();
-        if &start == domain.start() && &end == domain.end() {
-            return Ok(CurveOutcome::new(
-                self.clone(),
-                crate::CurveCertainty::Certified,
-            ));
-        }
-        resolve_certified_operation(policy, |attempt| {
-            self.subcurve_at_parameters(start, end, attempt)
-        })
+        resolve_curve_operation(
+            CurveOperation2::Subdivision,
+            Some(self.family()),
+            policy,
+            |attempt| {
+                let domain = self.parameter_domain();
+                if &start == domain.start() && &end == domain.end() {
+                    return Ok(self.clone());
+                }
+                self.subcurve_at_parameters(start, end, attempt)
+            },
+        )
     }
 
+    /// Restrict within the carrier's parameter domain, sharing a whole-domain result and
+    /// preserving source correspondence where established. Unresolved endpoint order
+    /// blocks the cut.
     pub(crate) fn subcurve_raw(
         &self,
         start: Real,
@@ -1712,10 +1817,13 @@ impl Curve2 {
         }
     }
 
+    /// Attach this curve's family and the subdivision operation to a construction
+    /// failure.
     fn subdivision_error(&self, cause: CurveError) -> ExactCurveError {
         ExactCurveError::invalid(CurveOperation2::Subdivision, self.family(), cause)
     }
 
+    /// Identify a failed similarity construction by operation and original curve family.
     fn transform_error(&self, cause: CurveError) -> ExactCurveError {
         ExactCurveError::invalid(CurveOperation2::Transformation, self.family(), cause)
     }
@@ -1759,11 +1867,16 @@ impl Curve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<CurvePoint2>> {
-        resolve_certified_operation(policy, |attempt| {
-            self.point_at_parameter_with_policy(parameter, side, attempt)
-        })
+        resolve_curve_operation(
+            CurveOperation2::Evaluation,
+            Some(self.family()),
+            policy,
+            |attempt| self.point_at_parameter_with_policy(parameter, side, attempt),
+        )
     }
 
+    /// Evaluate in the carrier's chart. Honor one-sided knot choices on splines and
+    /// retain selected point evidence when scalar coordinates are unavailable.
     pub(crate) fn point_at_side_raw(
         &self,
         parameter: &Real,
@@ -1862,11 +1975,16 @@ impl Curve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Point2>> {
-        resolve_certified_operation(policy, |attempt| {
-            self.point_at_wrapped_side_raw(parameter, side, attempt)
-        })
+        resolve_curve_operation(
+            CurveOperation2::Evaluation,
+            Some(self.family()),
+            policy,
+            |attempt| self.point_at_wrapped_side_raw(parameter, side, attempt),
+        )
     }
 
+    /// Apply periodic parameter wrapping and a knot-side choice through the spline
+    /// evaluator. Other families lack this periodic chart.
     pub(crate) fn point_at_wrapped_side_raw(
         &self,
         parameter: &Real,
@@ -1930,10 +2048,16 @@ impl Curve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<CurveVector2>> {
-        resolve_certified_operation(policy, |attempt| {
-            let mut derivatives = self.general_derivatives_at_side(parameter, 1, side, attempt)?;
-            Ok(derivatives.pop().expect("one derivative requested"))
-        })
+        resolve_curve_operation(
+            CurveOperation2::Evaluation,
+            Some(self.family()),
+            policy,
+            |attempt| {
+                let mut derivatives =
+                    self.general_derivatives_at_side(parameter, 1, side, attempt)?;
+                Ok(derivatives.pop().expect("one derivative requested"))
+            },
+        )
     }
 
     /// Evaluates the first periodic derivative at any wrappable parameter.
@@ -1976,13 +2100,18 @@ impl Curve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<CurveVector2>> {
-        resolve_certified_operation(policy, |attempt| {
-            let mut derivatives =
-                self.derivatives_at_wrapped_side_raw(parameter, 1, side, attempt)?;
-            Ok(CurveVector2::represented(
-                derivatives.pop().expect("one derivative requested"),
-            ))
-        })
+        resolve_curve_operation(
+            CurveOperation2::Evaluation,
+            Some(self.family()),
+            policy,
+            |attempt| {
+                let mut derivatives =
+                    self.derivatives_at_wrapped_side_raw(parameter, 1, side, attempt)?;
+                Ok(CurveVector2::represented(
+                    derivatives.pop().expect("one derivative requested"),
+                ))
+            },
+        )
     }
 
     /// Evaluates exact derivatives through `max_order` in the public parameter.
@@ -2053,9 +2182,12 @@ impl Curve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Vec<CurveVector2>>> {
-        resolve_certified_operation(policy, |attempt| {
-            self.general_derivatives_at_side(parameter, max_order, side, attempt)
-        })
+        resolve_curve_operation(
+            CurveOperation2::Evaluation,
+            Some(self.family()),
+            policy,
+            |attempt| self.general_derivatives_at_side(parameter, max_order, side, attempt),
+        )
     }
 
     /// Dispatches represented parameters to the scalar kernel and selected
@@ -2204,6 +2336,9 @@ impl Curve2 {
         Err(invalid(CurveError::InvalidBezierParameter))
     }
 
+    /// Resolve derivatives in public parameter units. At a shared span endpoint require
+    /// matching derivatives unless a side was chosen, and propagate unresolved
+    /// comparisons.
     pub(crate) fn derivatives_at_side_raw(
         &self,
         parameter: &Real,
@@ -2297,15 +2432,22 @@ impl Curve2 {
         side: CurveParameterSide2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Vec<CurveVector2>>> {
-        resolve_certified_operation(policy, |attempt| {
-            Ok(self
-                .derivatives_at_wrapped_side_raw(parameter, max_order, side, attempt)?
-                .into_iter()
-                .map(CurveVector2::represented)
-                .collect())
-        })
+        resolve_curve_operation(
+            CurveOperation2::Evaluation,
+            Some(self.family()),
+            policy,
+            |attempt| {
+                Ok(self
+                    .derivatives_at_wrapped_side_raw(parameter, max_order, side, attempt)?
+                    .into_iter()
+                    .map(CurveVector2::represented)
+                    .collect())
+            },
+        )
     }
 
+    /// Request one-sided or common derivatives after periodic wrapping on a spline.
+    /// Reject families without a wrapped evaluator.
     pub(crate) fn derivatives_at_wrapped_side_raw(
         &self,
         parameter: &Real,
@@ -2328,6 +2470,8 @@ impl Curve2 {
         }
     }
 
+    /// Evaluate a native unit span and scale its order-k derivative by the inverse kth
+    /// power of the public chart width.
     fn derivatives_on_native_fragment(
         &self,
         fragment_index: usize,
@@ -2426,6 +2570,8 @@ impl Curve2 {
         })
     }
 
+    /// Borrow the complete native span decomposition under a compatible policy,
+    /// preserving undecided promotion and construction errors separately.
     #[inline]
     pub(crate) fn native_bezier_fragments_raw(
         &self,
@@ -2443,6 +2589,8 @@ impl Curve2 {
         )
     }
 
+    /// Require decided native spans and attribute promotion failures and blockers to the
+    /// consuming operation.
     #[inline]
     pub(crate) fn native_bezier_fragments_for_operation(
         &self,
@@ -2460,6 +2608,8 @@ impl Curve2 {
         }
     }
 
+    /// Rationalize the native spans in order and cache the complete evaluator slice
+    /// under the promotion policy. Forward uncertainty before building evaluators.
     pub(crate) fn rational_evaluators_with_policy(
         &self,
         policy: &CurveContext,
@@ -2481,6 +2631,8 @@ impl Curve2 {
         )
     }
 
+    /// Require rational evaluators for a consuming operation, retaining the underlying
+    /// cause or uncertainty reason.
     pub(crate) fn rational_evaluators_for_operation(
         &self,
         policy: &CurveContext,
@@ -2499,6 +2651,8 @@ impl Curve2 {
 }
 
 impl PartialEq for Curve2 {
+    /// Use shared storage as a fast path and compare carrier values independently of
+    /// cached calculations.
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.data, &other.data) || self.data.carrier == other.data.carrier
     }
@@ -2663,7 +2817,23 @@ impl CurvePath2 {
             .end()
     }
 
+    /// A transported path still promises all original junctions. Consume
+    /// their qualification in this operation or recheck them under the
+    /// requested policy. An open path has no closing seam to prove.
+    fn require_transport_connectivity(
+        &self,
+        operation: CurveOperation2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<()> {
+        let proof = validate_curve_path_connectivity(self, policy)
+            .map_err(|error| error.with_operation(operation))?;
+        ExactCurveError::decided(operation, proof)
+    }
+
     /// Returns the same connected path with traversal direction reversed.
+    ///
+    /// Reuses compatible internal join evidence. If the current policy requires
+    /// stronger evidence, a junction that cannot be reestablished blocks reversal.
     pub fn reversed(&self) -> crate::ExactCurveResult<Self> {
         self.reversed_with_policy(&crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -2674,10 +2844,15 @@ impl CurvePath2 {
         &self,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| self.reversed_raw(attempt))
+        resolve_curve_operation(CurveOperation2::Reversal, None, policy, |attempt| {
+            self.reversed_raw(attempt)
+        })
     }
 
+    /// Recheck or replay the internal joins before reversing both the path order and
+    /// each individual traversal.
     pub(crate) fn reversed_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
+        self.require_transport_connectivity(CurveOperation2::Reversal, policy)?;
         let curves = self
             .curves()
             .iter()
@@ -2692,6 +2867,9 @@ impl CurvePath2 {
     }
 
     /// Applies an exact planar similarity to every curve in the connected path.
+    ///
+    /// Requires the original joins to hold under the current policy. A qualified
+    /// input may require fresh endpoint comparisons before the map can proceed.
     pub fn transform_similarity(&self, transform: &Similarity2) -> crate::ExactCurveResult<Self> {
         self.transform_similarity_with_policy(transform, &crate::policy::principal_context())
             .map(crate::CurveOutcome::into_value)
@@ -2703,16 +2881,19 @@ impl CurvePath2 {
         transform: &Similarity2,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveOutcome<Self>> {
-        resolve_certified_operation(policy, |attempt| {
+        resolve_curve_operation(CurveOperation2::Transformation, None, policy, |attempt| {
             self.transform_similarity_raw(transform, attempt)
         })
     }
 
+    /// Require the input connectivity evidence before transporting the ordered curves
+    /// through a common similarity.
     pub(crate) fn transform_similarity_raw(
         &self,
         transform: &Similarity2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
+        self.require_transport_connectivity(CurveOperation2::Transformation, policy)?;
         let curves = self
             .curves()
             .iter()
@@ -3102,6 +3283,8 @@ impl CurvePath2 {
         Ok((vertex_index - 1, vertex_index))
     }
 
+    /// At a single-curve seam, place the new connector first and follow it with the
+    /// surviving interval of the original traversal.
     fn with_single_curve_corner_replaced(
         &self,
         curve_index: usize,
@@ -3124,6 +3307,8 @@ impl CurvePath2 {
         Self::try_new_raw(curves, policy).map_err(|error| remap_operation(error, operation))
     }
 
+    /// Splice the connector between the cut neighbors in traversal order, starting with
+    /// the connector when editing the closing seam.
     #[allow(clippy::too_many_arguments)]
     fn with_corner_replaced(
         &self,
@@ -3239,50 +3424,63 @@ impl CurvePath2 {
         })
     }
 
+    /// Classify against a closed path using native disk or arc-and-chord predicates
+    /// where applicable and the validated boundary otherwise. Preserve join
+    /// qualification on shortcut results.
     pub(crate) fn classify_point_raw(
         &self,
         point: &Point2,
         policy: &CurveContext,
     ) -> ExactCurveResult<Classification<ContourPointLocation>> {
-        if let [curve] = self.curves()
-            && let Some(CurveGeometry2::CircularArc(arc)) = curve.geometry()
-            && crate::classify::is_zero(&arc.start().distance_squared(arc.end()), policy)
-                == Some(true)
-        {
-            let radial_delta = point.distance_squared(arc.center()) - arc.radius_squared_ref();
-            return Ok(match crate::classify::real_sign(&radial_delta, policy) {
-                Some(hyperreal::RealSign::Negative) => {
-                    Classification::Decided(ContourPointLocation::Inside)
-                }
-                Some(hyperreal::RealSign::Zero) => {
-                    Classification::Decided(ContourPointLocation::Boundary)
-                }
-                Some(hyperreal::RealSign::Positive) => {
-                    Classification::Decided(ContourPointLocation::Outside)
-                }
-                None => Classification::Uncertain(crate::UncertaintyReason::RealSign),
-            });
-        }
-        if let Some((arc_curve, arc, chord)) = native_arc_chord_path(self) {
-            match classify_native_arc_chord_path(arc_curve, arc, chord, point, policy)? {
-                Classification::Decided(location) => {
-                    return Ok(Classification::Decided(location));
-                }
-                Classification::Uncertain(_) => {}
+        crate::policy::classify_result_with_work(|| {
+            if let [curve] = self.curves()
+                && let Some(CurveGeometry2::CircularArc(arc)) = curve.geometry()
+                && crate::classify::is_zero(&arc.start().distance_squared(arc.end()), policy)
+                    == Some(true)
+            {
+                let radial_delta = point.distance_squared(arc.center()) - arc.radius_squared_ref();
+                return Ok(match crate::classify::real_sign(&radial_delta, policy) {
+                    Some(hyperreal::RealSign::Negative) => {
+                        Classification::Decided(ContourPointLocation::Inside)
+                    }
+                    Some(hyperreal::RealSign::Zero) => {
+                        Classification::Decided(ContourPointLocation::Boundary)
+                    }
+                    Some(hyperreal::RealSign::Positive) => {
+                        Classification::Decided(ContourPointLocation::Outside)
+                    }
+                    None => Classification::Uncertain(crate::UncertaintyReason::RealSign),
+                });
             }
-        }
+            if let Some((arc_curve, arc, chord)) = native_arc_chord_path(self) {
+                decided!(
+                    validate_curve_path_connectivity(self, policy)
+                        .map_err(|error| error.with_operation(CurveOperation2::Classification))?,
+                    Ok
+                );
+                match classify_native_arc_chord_path(arc_curve, arc, chord, point, policy)? {
+                    Classification::Decided(location) => {
+                        return Ok(Classification::Decided(location));
+                    }
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
+                    Classification::Uncertain(_) => {}
+                }
+            }
 
-        let boundary = decided!(
-            self.boundary_loop_raw(policy)
-                .map_err(|error| remap_operation(error, CurveOperation2::Classification))?,
-            Ok
-        );
-        boundary.classify_point_raw(point, policy).map_err(|cause| {
-            ExactCurveError::invalid(
-                CurveOperation2::Classification,
-                self.curves()[0].family(),
-                cause,
-            )
+            let boundary = decided!(
+                self.boundary_loop_raw(policy)
+                    .map_err(|error| remap_operation(error, CurveOperation2::Classification))?,
+                Ok
+            );
+            boundary.classify_point_raw(point, policy).map_err(|cause| {
+                ExactCurveError::invalid(
+                    CurveOperation2::Classification,
+                    self.curves()[0].family(),
+                    cause,
+                )
+            })
         })
     }
 
@@ -3310,11 +3508,28 @@ impl CurvePath2 {
         })
     }
 
+    /// Cache the complete sequence of native fragments in path order. A refused lookup
+    /// during either pass prevents publication.
     #[inline]
     pub(crate) fn native_bezier_fragments_raw(
         &self,
         policy: &CurveContext,
     ) -> ExactCurveResult<Classification<&[NativeBezierFragment2]>> {
+        self.collect_native_fragments(policy, Curve2::native_bezier_fragments_raw)
+    }
+
+    /// Size the flattened path and then copy the same immutable spans.
+    /// The lookup must return stable spans for each curve, but a later read
+    /// can still fail under cancellation or work denial. Cache only a
+    /// complete traversal, with no partially copied prefix on refusal.
+    fn collect_native_fragments<'a>(
+        &'a self,
+        policy: &CurveContext,
+        mut lookup: impl FnMut(
+            &'a Curve2,
+            &CurveContext,
+        ) -> ExactCurveResult<Classification<&'a [NativeBezierFragment2]>>,
+    ) -> ExactCurveResult<Classification<&'a [NativeBezierFragment2]>> {
         Ok(
             match resolve_cached_evaluation(
                 &self.data.native_bezier_fragments,
@@ -3322,16 +3537,17 @@ impl CurvePath2 {
                 |attempt| {
                     let mut capacity = 0_usize;
                     for curve in &self.data.curves {
-                        let native = decided!(curve.native_bezier_fragments_raw(attempt)?, Ok);
-                        capacity += native.len();
-                    }
-                    let mut fragments = Vec::with_capacity(capacity);
-                    for curve in &self.data.curves {
-                        let Classification::Decided(native) =
-                            curve.native_bezier_fragments_raw(attempt)?
-                        else {
-                            unreachable!("the capacity pass decided every shared curve promotion");
+                        let native = decided!(lookup(curve, attempt)?, Ok);
+                        let Some(total) = capacity.checked_add(native.len()) else {
+                            return Ok(Classification::Uncertain(
+                                crate::UncertaintyReason::StorageUnavailable,
+                            ));
                         };
+                        capacity = total;
+                    }
+                    let mut fragments = decided!(crate::storage::workspace(capacity), Ok);
+                    for curve in &self.data.curves {
+                        let native = decided!(lookup(curve, attempt)?, Ok);
                         fragments.extend_from_slice(native);
                     }
                     Ok(Classification::Decided(fragments))
@@ -3368,6 +3584,8 @@ impl CurvePath2 {
         })
     }
 
+    /// Borrow or construct the policy-qualified closed boundary and report construction
+    /// failures as arrangement errors.
     pub(crate) fn boundary_loop_raw(
         &self,
         policy: &CurveContext,
@@ -3456,6 +3674,8 @@ pub(crate) fn curve_path_is_closed(
     })
 }
 
+/// Recognize an arc and a line in either order when the closing seam matches
+/// structurally. The caller checks their internal join.
 fn native_arc_chord_path(path: &CurvePath2) -> Option<(&Curve2, &CircularArc2, &LineSeg2)> {
     if path.start() != path.end() {
         return None;
@@ -3474,6 +3694,8 @@ fn native_arc_chord_path(path: &CurvePath2) -> Option<(&Curve2, &CircularArc2, &
     }
 }
 
+/// Reject points beyond the disk, check the swept rim and distinguish the chord sides
+/// using a point on the arc. Preserve undecided geometric comparisons.
 fn classify_native_arc_chord_path(
     arc_curve: &Curve2,
     arc: &CircularArc2,
@@ -3540,90 +3762,107 @@ fn classify_native_arc_chord_path(
 }
 
 impl PartialEq for CurvePath2 {
+    /// Compare the ordered curve sequence independently of path proofs and cached
+    /// results.
     fn eq(&self, other: &Self) -> bool {
         self.data.curves == other.data.curves
     }
 }
 
 impl From<LineSeg2> for Curve2 {
+    /// Keep the directed segment in the native affine line chart.
     fn from(value: LineSeg2) -> Self {
         Self::new(CurveGeometry2::Line(value))
     }
 }
 
 impl From<CircularArc2> for Curve2 {
+    /// Retain the original circle and sweep for native arc predicates.
     fn from(value: CircularArc2) -> Self {
         Self::new(CurveGeometry2::CircularArc(value))
     }
 }
 
 impl From<QuadraticBezier2> for Curve2 {
+    /// Keep the polynomial quadratic and its available support evidence.
     fn from(value: QuadraticBezier2) -> Self {
         Self::new(CurveGeometry2::QuadraticBezier(value))
     }
 }
 
 impl From<CubicBezier2> for Curve2 {
+    /// Keep the cubic in its native polynomial basis.
     fn from(value: CubicBezier2) -> Self {
         Self::new(CurveGeometry2::CubicBezier(value))
     }
 }
 
 impl From<RationalQuadraticBezier2> for Curve2 {
+    /// Preserve the weighted quadratic and its conic representation.
     fn from(value: RationalQuadraticBezier2) -> Self {
         Self::new(CurveGeometry2::RationalQuadraticBezier(value))
     }
 }
 
 impl From<CurveGeometry2> for Curve2 {
+    /// Install the supplied native geometry with fresh calculation storage.
     fn from(value: CurveGeometry2) -> Self {
         Self::new(value)
     }
 }
 
 impl From<BezierSubcurve2> for Curve2 {
+    /// Select the native geometry variant matching the supplied Bézier piece.
     fn from(value: BezierSubcurve2) -> Self {
         Self::new(CurveGeometry2::from_bezier(value))
     }
 }
 
 impl From<RationalBezier2> for Curve2 {
+    /// Keep a general rational span without reducing its degree.
     fn from(value: RationalBezier2) -> Self {
         Self::new(CurveGeometry2::RationalBezier(value))
     }
 }
 
 impl From<PolynomialSplineCurve2> for Curve2 {
+    /// Keep the polynomial spline intact for evaluation in its knot chart.
     fn from(value: PolynomialSplineCurve2) -> Self {
         Self::new(CurveGeometry2::PolynomialBSpline(value))
     }
 }
 
 impl From<NurbsCurve2> for Curve2 {
+    /// Preserve rational spline weights and the native knot domain.
     fn from(value: NurbsCurve2) -> Self {
         Self::new(CurveGeometry2::Nurbs(value))
     }
 }
 
 impl From<crate::BezierAlgebraicChord2> for Curve2 {
+    /// Retain the exact selected endpoints of a generated straight chord.
     fn from(value: crate::BezierAlgebraicChord2) -> Self {
         Self::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicChord(value))
     }
 }
 
 impl From<crate::BezierParallelFragment2> for Curve2 {
+    /// Retain the signed normal construction and its selected source interval.
     fn from(value: crate::BezierParallelFragment2) -> Self {
         Self::from_retained_fragment(crate::BezierSplitFragment2::AnalyticParallel(value))
     }
 }
 
 impl From<crate::BezierAlgebraicCuspSemicircleFragment2> for Curve2 {
+    /// Keep the cusp semicircle's algebraic frame and restricted traversal.
     fn from(value: crate::BezierAlgebraicCuspSemicircleFragment2) -> Self {
         Self::from_retained_fragment(crate::BezierSplitFragment2::AlgebraicCuspSemicircle(value))
     }
 }
 
 impl From<crate::bezier_split::BezierSelectedFiberFragment2> for Curve2 {
+    /// Keep the shared selected fiber and its endpoint dependencies available to
+    /// subsequent operations.
     fn from(value: crate::bezier_split::BezierSelectedFiberFragment2) -> Self {
         Self::from_retained_fragment(crate::BezierSplitFragment2::SelectedFiber(value))
     }
@@ -3655,6 +3894,8 @@ impl NativeBezierFragment2 {
         CurveGeometry2::from_bezier(self.curve.clone())
     }
 
+    /// Borrow the local Bézier piece without cloning the geometry or changing the public
+    /// chart.
     pub(crate) const fn native_curve(&self) -> &BezierSubcurve2 {
         &self.curve
     }
@@ -3700,6 +3941,8 @@ impl NativeBezierFragment2 {
     }
 }
 
+/// Choose a conservative enclosure from the actual carrier, combining native span boxes
+/// where necessary. Propagate a blocked bound instead of omitting that span.
 fn compute_curve_bounds(curve: &Curve2) -> ExactCurveResult<Aabb2> {
     if let Some(branch) = curve.polynomial_branch() {
         return branch.bounds();
@@ -3747,6 +3990,8 @@ fn compute_curve_bounds(curve: &Curve2) -> ExactCurveResult<Aabb2> {
     }
 }
 
+/// Use control hulls for polynomial pieces and certified rational bounds for weighted
+/// pieces, requiring a decided box.
 fn decided_subcurve_bounds(
     curve: &BezierSubcurve2,
     family: CurveFamily2,
@@ -3760,6 +4005,7 @@ fn decided_subcurve_bounds(
     decided_bounds(bounds, family)
 }
 
+/// Turn an undecided enclosure into a native topology blocker for the original family.
 fn decided_bounds<T>(bounds: Classification<T>, family: CurveFamily2) -> ExactCurveResult<T> {
     match bounds {
         Classification::Decided(bounds) => Ok(bounds),
@@ -3771,6 +4017,8 @@ fn decided_bounds<T>(bounds: Classification<T>, family: CurveFamily2) -> ExactCu
     }
 }
 
+/// Locate the first and last closed spans containing the parameter. An unorderable
+/// comparison blocks selection and a missing span rejects the parameter.
 fn select_native_fragments(
     fragments: &[NativeBezierFragment2],
     parameter: &Real,
@@ -3811,6 +4059,8 @@ fn select_native_fragments(
     })
 }
 
+/// Compare both derivative lists componentwise, distinguishing a genuine one-sided
+/// difference from an undecidable scalar comparison.
 fn certify_matching_derivatives(
     first: Vec<CurveDerivative2>,
     second: Vec<CurveDerivative2>,
@@ -3843,10 +4093,14 @@ fn certify_matching_derivatives(
     Ok(first)
 }
 
+/// Reattribute a lower-level error to the public operation while retaining its
+/// diagnostic.
 fn remap_operation(error: ExactCurveError, operation: CurveOperation2) -> ExactCurveError {
     error.with_operation(operation)
 }
 
+/// Use the authored knot interval for either spline family and the unit chart for other
+/// native geometry.
 fn geometry_parameter_range(geometry: &CurveGeometry2) -> ParamRange {
     let (start, end) = match geometry {
         CurveGeometry2::PolynomialBSpline(curve) => curve.parameter_domain(),
@@ -3856,6 +4110,8 @@ fn geometry_parameter_range(geometry: &CurveGeometry2) -> ParamRange {
     ParamRange::new(start.clone(), end.clone())
 }
 
+/// Build the rational evaluator for one polynomial or weighted piece, tagging invalid
+/// conversion with the source family.
 fn rationalize_subcurve(
     curve: &BezierSubcurve2,
     family: CurveFamily2,
@@ -3993,6 +4249,8 @@ fn promote_native_bezier_fragments(
     }
 }
 
+/// Find the first covering rational quadratic span and evaluate it in local units.
+/// Preserve comparison, chart division and rational evaluation failures.
 fn evaluate_promoted_arc(
     fragments: &[NativeBezierFragment2],
     parameter: &Real,
@@ -4049,6 +4307,8 @@ fn evaluate_promoted_arc(
     ))
 }
 
+/// Require a scalar in the closed unit interval, distinguishing an undecided endpoint
+/// comparison from an out-of-range value.
 fn validate_unit_parameter(
     parameter: &Real,
     family: CurveFamily2,
@@ -4071,6 +4331,8 @@ fn validate_unit_parameter(
     }
 }
 
+/// Recover an available native endpoint directly, guarding weighted endpoint access
+/// against a vanishing denominator.
 fn retained_native_endpoint(
     geometry: &CurveGeometry2,
     location: crate::classify::ClosedUnitIntervalLocation,
@@ -4104,28 +4366,41 @@ fn retained_native_endpoint(
     }
 }
 
+/// Location of a contact relative to the finite incident traversal, used to choose how
+/// to rebuild its end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CornerPlacement2 {
+    /// Keep a restricted portion up to the selected cut.
     Trim,
+    /// Use the existing junction without moving this contact.
     Corner,
+    /// Continue the supporting curve past the finite traversal.
     Extension,
 }
 
+/// Supply a present scalar parameter for a cut whose chart is already known.
 fn exact_corner_parameter(parameter: Real) -> Option<CurveParameter2> {
     Some(CurveParameter2::from(BezierParameter2::Exact(parameter)))
 }
 
+/// One incident contact selected by the solver, before construction of the surviving
+/// span.
 #[derive(Clone, Debug)]
 pub(crate) struct CornerCut2 {
     /// Canonical carrier-local parameter when the consuming representation
     /// needs it. Native fillet arcs may defer their sweep parameter because
     /// exact Cartesian incidence is sufficient for reconstruction.
     parameter: Option<CurveParameter2>,
+    /// Exact incidence witness, possibly sharing a selected solution with the center.
     point: CurvePoint2,
+    /// How the incident curve must change to reach the contact.
     placement: CornerPlacement2,
 }
 
 impl CornerCut2 {
+    /// Apply an optional affine chart to an available cut parameter, including
+    /// extensions outside the unit span. Preserve deferred parameters and report a
+    /// blocked image.
     fn map_source_parameter(
         &mut self,
         chart: Option<(&Real, &Real)>,
@@ -4149,10 +4424,14 @@ impl CornerCut2 {
         Ok(())
     }
 
+    /// Borrow the Cartesian contact only when its coordinates already have scalar
+    /// representations.
     fn exact_point(&self) -> Option<&Point2> {
         self.point.coordinates()
     }
 
+    /// Transfer a parameterized contact to reconstruction with no replacement yet. A
+    /// deferred arc cut needs its chart recovered first.
     pub(crate) fn into_retained_evidence(self) -> Option<CornerTrimCut2> {
         let parameter = self.parameter?;
         Some(CornerTrimCut2 {
@@ -4163,21 +4442,29 @@ impl CornerCut2 {
         })
     }
 
+    /// Borrow an available scalar parameter without projecting a selected solution.
     fn exact_parameter(&self) -> Option<&Real> {
         self.parameter.as_ref()?.scalar()
     }
 }
 
+/// Parameterized contact carried from corner selection into boundary reconstruction.
 #[derive(Clone, Debug)]
 pub(crate) struct CornerTrimCut2 {
+    /// Cut value in the chart used to reconstruct the incident piece.
     pub(crate) parameter: CurveParameter2,
+    /// Incidence evidence retained even when evaluating the parameter independently
+    /// would require projection.
     pub(crate) point: CurvePoint2,
+    /// Whether reconstruction trims, preserves the junction or extends the support.
     pub(crate) placement: CornerPlacement2,
     /// The exact replacement span, in the same chart as this cut.
     pub(crate) replacement: Option<Arc<crate::BezierSplitFragment2>>,
 }
 
 impl CornerTrimCut2 {
+    /// Expose a replacement as a Bézier piece only when it has already been
+    /// materialized.
     pub(crate) fn replacement_curve(&self) -> Option<&BezierSubcurve2> {
         match self.replacement.as_deref()? {
             crate::BezierSplitFragment2::Materialized { curve, .. } => Some(curve),
@@ -4186,13 +4473,18 @@ impl CornerTrimCut2 {
     }
 }
 
+/// Pair of incident cuts defining the directed straight connector.
 #[derive(Clone, Debug)]
 pub(crate) struct ChamferCorner2 {
+    /// Departure from the incoming traversal at its chord setback.
     previous: CornerCut2,
+    /// Arrival on the outgoing traversal at its chord setback.
     next: CornerCut2,
 }
 
 impl ChamferCorner2 {
+    /// Return both parameterized chamfer contacts in traversal order if neither cut is
+    /// deferred.
     pub(crate) fn into_retained_cut_evidence(self) -> Option<(CornerTrimCut2, CornerTrimCut2)> {
         Some((
             self.previous.into_retained_evidence()?,
@@ -4201,36 +4493,67 @@ impl ChamferCorner2 {
     }
 }
 
+/// Selected circular connector and the two incidences needed to trim its neighbors.
 #[derive(Clone, Debug)]
 pub(crate) struct FilletCorner2 {
+    /// Tangency contact on the incoming support.
     previous: CornerCut2,
+    /// Tangency contact on the outgoing support.
     next: CornerCut2,
+    /// Common solution of the center constraints, retaining correlated algebraic
+    /// coordinates.
     center: CurvePoint2,
+    /// Whether traversal from the previous contact to the next follows the clockwise
+    /// sweep.
     clockwise: bool,
+    /// Optional construction evidence for recovering the arc without independently
+    /// materializing its radials.
     retained_frame: Option<RetainedFilletFrame2>,
 }
 
+/// A radial construction anchored at one contact of a retained circular fillet.
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedFilletFrame2 {
+    /// Select the incoming contact as anchor when true and the outgoing contact
+    /// otherwise.
     pub(crate) anchor_is_previous: bool,
+    /// Source of the exact direction used to recover the anchor from the center.
     pub(crate) radial_frame: RetainedFilletRadialFrame2,
+    /// Signed multiple of the unit direction locating the contact relative to the
+    /// center.
     pub(crate) radial_distance: Real,
+    /// Additional relations supplied by the center solve when available for
+    /// reconstruction.
     pub(crate) anchor_evidence: Option<RetainedFilletAnchorEvidence2>,
 }
 
+/// Alternative constructions of a fillet radial that keep the required source or
+/// selected field intact.
 #[derive(Clone, Debug)]
 pub(crate) enum RetainedFilletRadialFrame2 {
-    RepresentedUnitNormal((Real, Real)),
+    /// A unit direction whose two scalar coordinates are directly available.
+    RepresentedUnitNormal(
+        /// Cartesian components of the exact normal before applying the signed radial
+        /// distance.
+        (Real, Real),
+    ),
     /// The fillet center is arbitrary retained evidence and the local radial
     /// is one algebraic chord's exact unit left normal. This is the general
     /// projective line/line frame when neither direction is a represented
     /// `Real` vector.
     ChordNormal {
+        /// Directed chord whose left normal supplies the radial.
         anchor: crate::BezierAlgebraicChord2,
+        /// Predicate context retained for recovering the selected chord direction.
         policy: CurveContext,
     },
+    /// Construct the radial from two concentric circles using a represented support
+    /// center.
     ConcentricArc {
+        /// Common center of the incident circle and the fillet center locus.
         support_center: Point2,
+        /// Signed divisor converting the center displacement to the required unit
+        /// direction.
         normal_denominator: Real,
     },
     /// The fillet center is a retained contact on `support`; its start radial
@@ -4238,22 +4561,30 @@ pub(crate) enum RetainedFilletRadialFrame2 {
     /// `normal_denominator`. This keeps an independent two-field circle-pair
     /// contact compact instead of adjoining or flattening its coordinates.
     SelectedConcentric {
+        /// Algebraic circle carrying the selected fillet center.
         support: crate::bezier_offset::BezierAlgebraicCuspSemicircle2,
+        /// Exact choice of center on that circle, retaining its field dependencies.
         center_parameter: crate::bezier_offset::BezierAlgebraicCuspSemicircleParameter2,
+        /// Signed scale dividing the support radius vector to produce a unit radial.
         normal_denominator: Real,
     },
     /// The center lies on `center_support` at `center_parameter`; its source
     /// unit left normal is the fillet's start radial direction. This retains a
     /// general non-PH frame without adjoining the selected speed square root.
     ParallelNormal {
+        /// Analytic center locus with the source tangent needed for the normal.
         center_support: BezierParallel2,
+        /// Parameter identifying the selected center on its parallel.
         center_parameter: CurveParameter2,
+        /// Context for deciding the normal in the retained source field.
         policy: CurveContext,
     },
 }
 
+/// Center locus and available parameter from the analytic parallel intersection.
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedFilletCenterParallel2 {
+    /// Signed normal parallel used to construct this candidate center.
     pub(crate) support: BezierParallel2,
     /// The exact construction parameter on the analytic center support.
     /// Selected fibers remain local here; reconstruction must never require
@@ -4262,9 +4593,15 @@ pub(crate) struct RetainedFilletCenterParallel2 {
     pub(crate) parameter: Option<CurveParameter2>,
 }
 
+/// Tangent relations and optional source charts retained across center solving and
+/// fillet publication.
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedFilletAnchorEvidence2 {
+    /// Known cross-product sign of the incident tangent directions, distinguishing the
+    /// turn and parallel case.
     pub(crate) cross: Option<RealSign>,
+    /// Known dot-product sign of the incident tangents, distinguishing alignment from
+    /// opposition when collinear.
     pub(crate) dot: Option<RealSign>,
     /// Optional analytic center frame supplied by a represented carrier that
     /// deliberately entered the shared analytic intersection authority.
@@ -4272,17 +4609,25 @@ pub(crate) struct RetainedFilletAnchorEvidence2 {
     /// Traversal orientation of a selected analytic anchor relative to its
     /// homogeneous source tangent.
     pub(crate) source_direction: Option<RealSign>,
+    /// Optional rational anchor evaluator used in place of reconstructing one from the
+    /// incident span.
     pub(crate) canonical_anchor_curve: Option<RationalBezier2>,
     /// A direct arc/Bezier center whose circular cut must be recovered in the
     /// selected center fiber after the retained fillet circle is built.
     pub(crate) deferred_arc_contact: Option<RetainedDeferredArcFilletContact2>,
 }
 
+/// Information needed to recover the circular contact after selecting the center on an
+/// offset support.
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedDeferredArcFilletContact2 {
+    /// Incident sweep and any selected rational restriction owning the contact.
     pub(crate) source: ExactCornerArc2,
+    /// Radius of the original incident circle before applying the center offset.
     pub(crate) source_radius: Real,
+    /// Oriented radius of the center locus used to invert the radial offset map.
     pub(crate) signed_center_radius: Real,
+    /// Whether this arc supplies the incoming contact of the fillet.
     pub(crate) arc_is_previous: bool,
     /// Owns extension permission and whether the cut already names an
     /// authored source chart rather than a deferred canonical circle cell.
@@ -4299,21 +4644,33 @@ pub(crate) struct RetainedDeferredArcFilletContact2 {
     pub(crate) contact_seed: Option<RetainedArcFilletContactSeed2>,
 }
 
+/// A known inverse image of the circular contact in a projective chart.
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedArcFilletContactSeed2 {
+    /// Identifies the particular swept or complementary cell containing the contact.
     pub(crate) cell: RetainedArcFilletContactCell2,
+    /// Exact local parameter of the contact in that cell.
     pub(crate) parameter: CurveParameter2,
 }
 
+/// Distinguish cells of the original arc from cells available only for extension.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RetainedArcFilletContactCell2 {
     /// One canonical projective cell of the authored circular sweep.
-    Authored(usize),
+    Authored(
+        /// Cell index in the decomposition of the source sweep.
+        usize,
+    ),
     /// One canonical projective cell of the complementary sweep.
-    Complement(usize),
+    Complement(
+        /// Cell index in the decomposition used to search beyond the source sweep.
+        usize,
+    ),
 }
 
 impl FilletCorner2 {
+    /// Move both parameterized contacts, center, orientation and optional frame
+    /// together. Return no record if either parameter still needs recovery.
     pub(crate) fn into_retained_cut_evidence(
         self,
     ) -> Option<(
@@ -4333,13 +4690,26 @@ impl FilletCorner2 {
     }
 }
 
+/// Collect candidates in solve order without allocating a vector for the empty or unique
+/// case.
 enum CornerSolutionAccumulator<T> {
+    /// No candidate has survived the domain filters so far.
     Empty,
-    One(T),
-    Multiple(Vec<T>),
+    /// A single result can still be published directly.
+    One(
+        /// First admissible candidate, held inline until a second arrives.
+        T,
+    ),
+    /// A choice among several surviving candidates is required.
+    Multiple(
+        /// Candidates in order of discovery across all contributing systems.
+        Vec<T>,
+    ),
 }
 
 impl<T> CornerSolutionAccumulator<T> {
+    /// Append in discovery order, moving the first candidate into a vector only on the
+    /// second insertion.
     fn push(&mut self, candidate: T) {
         *self = match std::mem::replace(self, Self::Empty) {
             Self::Empty => Self::One(candidate),
@@ -4351,6 +4721,8 @@ impl<T> CornerSolutionAccumulator<T> {
         };
     }
 
+    /// Expose the accumulated multiplicity, using the supplied exclusion reason only for
+    /// an empty collection.
     fn finish(self, empty_reason: CurveCornerNoSolution2) -> CurveCornerSolutions2<T> {
         match self {
             Self::Empty => CurveCornerSolutions2::NoSolution(empty_reason),
@@ -4359,6 +4731,8 @@ impl<T> CornerSolutionAccumulator<T> {
         }
     }
 
+    /// Append all candidates from one solve or return its exclusion reason without
+    /// changing existing candidates.
     fn append(&mut self, solutions: CurveCornerSolutions2<T>) -> Option<CurveCornerNoSolution2> {
         match solutions {
             CurveCornerSolutions2::NoSolution(reason) => return Some(reason),
@@ -4373,14 +4747,19 @@ impl<T> CornerSolutionAccumulator<T> {
     }
 }
 
+/// Ordered incident contacts with inline storage for the first two roots.
 #[derive(Default)]
 struct CornerCuts2 {
+    /// First admissible cut in solver order, if any.
     first: Option<CornerCut2>,
+    /// Second admissible cut before overflow storage is needed.
     second: Option<CornerCut2>,
+    /// Additional contacts of higher multiplicity in discovery order.
     overflow: Vec<CornerCut2>,
 }
 
 impl CornerCuts2 {
+    /// Fill the two inline slots in sequence before appending to overflow.
     fn push(&mut self, cut: CornerCut2) {
         if self.first.is_none() {
             self.first = Some(cut);
@@ -4391,6 +4770,7 @@ impl CornerCuts2 {
         }
     }
 
+    /// Visit all cuts in insertion order regardless of storage location.
     fn iter(&self) -> impl Iterator<Item = &CornerCut2> {
         self.first
             .iter()
@@ -4398,6 +4778,8 @@ impl CornerCuts2 {
             .chain(self.overflow.iter())
     }
 
+    /// Visit every cut mutably in solver order for operations such as parameter
+    /// remapping.
     fn iter_mut(&mut self) -> impl Iterator<Item = &mut CornerCut2> {
         self.first
             .iter_mut()
@@ -4405,11 +4787,14 @@ impl CornerCuts2 {
             .chain(self.overflow.iter_mut())
     }
 
+    /// Report whether this incident side excludes every contact pair by having no cuts.
     fn is_empty(&self) -> bool {
         self.first.is_none() && self.second.is_none() && self.overflow.is_empty()
     }
 }
 
+/// Borrow a native segment or a quadratic's retained exact line image. Other carriers
+/// require their own incidence predicates.
 fn exact_linear_corner_line(curve: &Curve2) -> Option<&LineSeg2> {
     match curve.geometry() {
         None => None,
@@ -4424,30 +4809,95 @@ fn exact_linear_corner_line(curve: &Curve2) -> Option<&LineSeg2> {
     }
 }
 
+/// Prepared incident support with enough source information to return cuts in the
+/// original curve's chart.
 pub(crate) enum ExactCornerCarrier2<'a> {
-    Polynomial(&'a crate::PolynomialCurveBranch2),
-    Line(&'a LineSeg2),
-    PromotedLine(&'a QuadraticBezier2),
-    Arc(&'a CircularArc2),
-    RetainedRationalArc(Arc<RetainedRationalCornerArc2>),
-    Bezier(&'a Curve2),
-    NativeBezierSpan(&'a NativeBezierFragment2),
-    AlgebraicChord(&'a crate::BezierAlgebraicChord2),
-    AnalyticParallel(&'a crate::BezierParallelFragment2),
-    SelectedFiber(&'a crate::bezier_split::BezierSelectedFiberFragment2),
-    AlgebraicCusp(&'a crate::BezierAlgebraicCuspSemicircleFragment2),
+    /// Selected branch of an implicit polynomial.
+    Polynomial(
+        /// Branch with its chart, selection and finite bounds.
+        &'a crate::PolynomialCurveBranch2,
+    ),
+    /// Native affine segment with a directly usable parameterization.
+    Line(
+        /// Directed endpoints supplying the line and its finite extent.
+        &'a LineSeg2,
+    ),
+    /// A certified straight image whose quadratic parameterization still owns the cut.
+    PromotedLine(
+        /// Quadratic carrying proof of its exact segment image.
+        &'a QuadraticBezier2,
+    ),
+    /// Authored circle with its finite sweep.
+    Arc(
+        /// Native incident arc in traversal order.
+        &'a CircularArc2,
+    ),
+    /// Recognized circular support with an independently restricted rational chart.
+    RetainedRationalArc(
+        /// Shared parent, selected interval and affine parameter map.
+        Arc<RetainedRationalCornerArc2>,
+    ),
+    /// Direct polynomial or weighted Bézier piece.
+    Bezier(
+        /// Curve owning the original controls and reusable evaluators.
+        &'a Curve2,
+    ),
+    /// End span chosen from a spline according to the incident side.
+    NativeBezierSpan(
+        /// Promoted geometry with the interval of the original spline.
+        &'a NativeBezierFragment2,
+    ),
+    /// Generated straight connector with retained algebraic incidence.
+    AlgebraicChord(
+        /// Chord with its selected endpoints and supporting direction.
+        &'a crate::BezierAlgebraicChord2,
+    ),
+    /// Normal parallel retaining the source and its regular interval.
+    AnalyticParallel(
+        /// Parallel construction and its restricted source chart.
+        &'a crate::BezierParallelFragment2,
+    ),
+    /// Jointly selected support and exact source restriction.
+    SelectedFiber(
+        /// Source evaluator with jointly selected parameters and endpoint evidence.
+        &'a crate::bezier_split::BezierSelectedFiberFragment2,
+    ),
+    /// Circular cusp connector with an algebraic construction frame.
+    AlgebraicCusp(
+        /// Selected portion of the cusp semicircle in traversal order.
+        &'a crate::BezierAlgebraicCuspSemicircleFragment2,
+    ),
 }
 
+/// Source of a polynomial or rational corner evaluator and its public parameter map.
 #[derive(Clone, Copy, Debug)]
 enum ExactCornerBezier2<'a> {
-    Direct(&'a Curve2),
-    NativeSpan(&'a NativeBezierFragment2),
+    /// A single native piece already using the unit chart.
+    Direct(
+        /// Owner of the direct Bézier controls.
+        &'a Curve2,
+    ),
+    /// A local unit piece promoted from an authored interval.
+    NativeSpan(
+        /// Promoted span with its public parameter interval.
+        &'a NativeBezierFragment2,
+    ),
 }
 
+/// Circular incidence authority paired with any chart needed to reconstruct rational
+/// cuts.
 #[derive(Clone, Debug)]
 pub(crate) enum ExactCornerArc2 {
-    Native(CircularArc2),
-    RetainedRational(Arc<RetainedRationalCornerArc2>),
+    /// Use the sweep's native endpoint conventions.
+    Native(
+        /// Directed native arc defining the contact domain.
+        CircularArc2,
+    ),
+    /// Consult the retained restriction and parameter map for contact ownership.
+    RetainedRational(
+        /// Shared circular chart preserving the selected source interval.
+        Arc<RetainedRationalCornerArc2>,
+    ),
 }
 
 /// A certified circular parent together with its actual exact interval.
@@ -4455,12 +4905,19 @@ pub(crate) enum ExactCornerArc2 {
 /// restricting a circle never changes its full circular continuation.
 #[derive(Clone, Debug)]
 pub(crate) struct RetainedRationalCornerArc2 {
+    /// Exact finite subset of the rational evaluator, including selected endpoints and
+    /// traversal.
     pub(crate) fragment: crate::bezier_split::BezierSelectedFiberFragment2,
+    /// Certified parent arc used for circular predicates and continuation.
     support: CircularArc2,
+    /// Scale and offset mapping evaluator parameters back to the source curve.
     parameter_map: (Real, Real),
 }
 
 impl RetainedRationalCornerArc2 {
+    /// Attach needed circular provenance and try to undo degree elevation once for
+    /// subsequent inversions. Keep the original degree when no reduction applies and
+    /// propagate undecided reduction.
     fn prepare_evaluator(
         evaluator: RationalBezier2,
         support: &CircularArc2,
@@ -4492,6 +4949,8 @@ impl RetainedRationalCornerArc2 {
         }
     }
 
+    /// Construct a circular chart from a single direct evaluator or one promoted span,
+    /// retaining the affine map back to its public interval.
     fn from_source(
         source: ExactCornerBezier2<'_>,
         support: CircularArc2,
@@ -4533,6 +4992,9 @@ impl RetainedRationalCornerArc2 {
         })
     }
 
+    /// Try the selected rational or strictly recognized circular parallel
+    /// representation. Preserve parallel endpoint evidence and traversal, declining
+    /// specialization when recognition is inconclusive.
     pub(crate) fn from_fragment(
         fragment: &crate::BezierSplitFragment2,
         operation: CurveOperation2,
@@ -4590,6 +5052,9 @@ impl RetainedRationalCornerArc2 {
         }
     }
 
+    /// Recognize a selected circular source and enclose exterior parameters in a finite
+    /// parent chart when needed. Keep the actual selected limits, orientation and
+    /// inverse chart map.
     fn from_selected(
         fragment: &crate::bezier_split::BezierSelectedFiberFragment2,
         operation: CurveOperation2,
@@ -4721,10 +5186,14 @@ impl RetainedRationalCornerArc2 {
         })))
     }
 
+    /// Borrow the circular parent for predicates that also need to consider
+    /// continuation.
     pub(crate) fn support(&self) -> &CircularArc2 {
         &self.support
     }
 
+    /// Choose the incoming end or outgoing start in the retained chart, accounting for
+    /// reversed traversal.
     fn corner_parameter(&self, previous: bool) -> &CurveParameter2 {
         if previous != self.fragment.is_reversed() {
             self.fragment.range().end()
@@ -4733,6 +5202,8 @@ impl RetainedRationalCornerArc2 {
         }
     }
 
+    /// Map a rational chart parameter back to its original interval, preserving selected
+    /// parameters through an unbounded affine image.
     fn curve_parameter(
         &self,
         parameter: &CurveParameter2,
@@ -4758,6 +5229,9 @@ impl RetainedRationalCornerArc2 {
         }
     }
 
+    /// Invert incidence on a rational circle in the available coordinate field. Return
+    /// no preimage when absent and block ambiguous represented roots or undecided
+    /// inversion.
     pub(crate) fn parameter_at_incident_point(
         source: &RationalBezier2,
         point: &CurvePoint2,
@@ -4798,6 +5272,9 @@ impl RetainedRationalCornerArc2 {
         }
     }
 
+    /// Filter a known incident point by selected range, corner ownership and extension
+    /// permission. For continuation beyond the chart retain the point and the junction
+    /// parameter.
     fn cut_at_incident_point(
         &self,
         point: CurvePoint2,
@@ -5114,6 +5591,7 @@ fn retained_arc_fillet_contact_seed(
 }
 
 impl ExactCornerArc2 {
+    /// Borrow the circle and sweep from either native or retained storage.
     pub(crate) fn support(&self) -> &CircularArc2 {
         match self {
             Self::Native(arc) => arc,
@@ -5121,6 +5599,7 @@ impl ExactCornerArc2 {
         }
     }
 
+    /// Return the additional rational chart only when the sweep has one.
     pub(crate) fn retained_rational_arc(&self) -> Option<&Arc<RetainedRationalCornerArc2>> {
         match self {
             Self::Native(_) => None,
@@ -5128,6 +5607,8 @@ impl ExactCornerArc2 {
         }
     }
 
+    /// Recover the incident endpoint in public units using native zero or one, or the
+    /// retained chart and traversal.
     fn corner_parameter(
         &self,
         previous: bool,
@@ -5175,6 +5656,8 @@ impl ExactCornerArc2 {
 }
 
 impl<'a> ExactCornerCarrier2<'a> {
+    /// Borrow the segment used by the line solver for native and certified quadratic
+    /// line images.
     fn line_source(&self) -> Option<&'a LineSeg2> {
         match self {
             Self::Line(source) => Some(source),
@@ -5183,6 +5666,7 @@ impl<'a> ExactCornerCarrier2<'a> {
         }
     }
 
+    /// Borrow the rational circle chart only for a carrier prepared with that evidence.
     pub(crate) fn retained_rational_arc(&self) -> Option<&Arc<RetainedRationalCornerArc2>> {
         match self {
             Self::RetainedRationalArc(arc) => Some(arc),
@@ -5191,6 +5675,8 @@ impl<'a> ExactCornerCarrier2<'a> {
     }
 }
 
+/// Probe a direct weighted span for circular support. An inconclusive recognition leaves
+/// the general Bézier solver available.
 fn retained_rational_arc_support(
     curve: &Curve2,
     operation: CurveOperation2,
@@ -5212,6 +5698,8 @@ fn retained_rational_arc_support(
     })
 }
 
+/// Test a promoted weighted span for circular support, propagating an inconclusive
+/// decision to the caller.
 fn native_span_circular_arc(
     fragment: &NativeBezierFragment2,
     operation: CurveOperation2,
@@ -5232,6 +5720,9 @@ fn native_span_circular_arc(
     }
 }
 
+/// Prepare the side of a curve incident at the junction. Select the appropriate terminal
+/// spline span and preserve specialized line, circle and generated support evidence when
+/// available.
 pub(crate) fn exact_corner_carrier<'a>(
     curve: &'a Curve2,
     previous: bool,
@@ -5350,6 +5841,8 @@ pub(crate) fn exact_corner_carrier<'a>(
     })
 }
 
+/// Construct the signed left parallel of a direct or promoted corner span, attaching the
+/// consuming operation and original family to invalid geometry.
 fn exact_corner_bezier_parallel(
     source: ExactCornerBezier2<'_>,
     distance: Real,
@@ -5381,6 +5874,8 @@ fn exact_corner_bezier_parallel(
 }
 
 impl<'a> ExactCornerBezier2<'a> {
+    /// Borrow the parameter images of local zero and one for mapping contacts back to
+    /// the source.
     fn parameter_range(self) -> (&'a Real, &'a Real) {
         match self {
             Self::Direct(source) => source
@@ -5391,6 +5886,8 @@ impl<'a> ExactCornerBezier2<'a> {
         }
     }
 
+    /// Borrow the terminal point of the incoming piece or the initial point of the
+    /// outgoing piece.
     fn corner(self, previous: bool) -> &'a Point2 {
         match self {
             Self::Direct(source) => {
@@ -5411,6 +5908,8 @@ impl<'a> ExactCornerBezier2<'a> {
         }
     }
 
+    /// Lift a scalar or selected local contact into the public parameter interval,
+    /// allowing extension outside its endpoints.
     fn curve_parameter(
         self,
         parameter: &CurveParameter2,
@@ -5438,6 +5937,8 @@ impl<'a> ExactCornerBezier2<'a> {
     }
 }
 
+/// Remove excluded candidates in order and recompute multiplicity. Preserve an existing
+/// exclusion and report an empty filtered set as outside the trim domain.
 pub(crate) fn compact_optional_corner_solutions<T>(
     solutions: CurveCornerSolutions2<Option<T>>,
 ) -> CurveCornerSolutions2<T> {
@@ -5468,6 +5969,8 @@ pub(crate) fn compact_optional_corner_solutions<T>(
     }
 }
 
+/// Transform every surviving solution in order, preserving multiplicity and no-solution
+/// reasons. Stop on the first error without returning partial candidates.
 pub(crate) fn try_map_corner_solutions<T, U>(
     solutions: CurveCornerSolutions2<T>,
     mut map: impl FnMut(T) -> ExactCurveResult<U>,
@@ -5485,6 +5988,30 @@ pub(crate) fn try_map_corner_solutions<T, U>(
     }
 }
 
+/// Poll shared work on entry and before publishing a curve operation,
+/// including a cache hit or a full-domain clone. Retain the affected family
+/// for single-curve queries and preserve the callback's own diagnostics.
+#[inline]
+fn resolve_curve_operation<T>(
+    operation: CurveOperation2,
+    family: Option<CurveFamily2>,
+    policy: &CurveContext,
+    evaluate: impl FnOnce(&CurveContext) -> ExactCurveResult<T>,
+) -> ExactCurveResult<CurveOutcome<T>> {
+    let check = || match family {
+        Some(family) => {
+            ExactCurveError::decided_for(operation, family, crate::policy::decided_after_work(()))
+        }
+        None => ExactCurveError::decided(operation, crate::policy::decided_after_work(())),
+    };
+    resolve_certified_operation(policy, |attempt| {
+        check()?;
+        let value = evaluate(attempt)?;
+        check()?;
+        Ok(value)
+    })
+}
+
 /// Run a path or region edit under its predicate policy. Poll before solving
 /// and before releasing any completed candidate set, including an empty one.
 /// Preserve diagnostics from a failed solve and charge no units for polling.
@@ -5493,11 +6020,7 @@ pub(crate) fn resolve_corner_edit<T>(
     policy: &CurveContext,
     solve: impl FnOnce(&CurveContext) -> ExactCurveResult<CurveCornerSolutions2<T>>,
 ) -> ExactCurveResult<CurveOutcome<CurveCornerSolutions2<T>>> {
-    resolve_certified_operation(policy, |attempt| {
-        ExactCurveError::decided(operation, crate::policy::decided_after_work(()))?;
-        let solutions = solve(attempt)?;
-        ExactCurveError::decided(operation, crate::policy::decided_after_work(solutions))
-    })
+    resolve_curve_operation(operation, None, policy, solve)
 }
 
 /// Require a certified or policy-qualified nonnegative radius or setback.
@@ -5625,6 +6148,9 @@ fn combine_chamfer_cuts(
     Ok(candidates.finish(CurveCornerNoSolution2::DegenerateCandidate))
 }
 
+/// Solve a validated nonnegative radius against two incident carriers under the
+/// requested domain and constraints. Zero excludes an edit and a pair of line images
+/// uses the line solver.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_exact_fillet_corner(
     previous: ExactCornerCarrier2<'_>,
@@ -5698,6 +6224,214 @@ enum FilletLinearSource2<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Translate in both axes so transformed junctions require the original
+    /// connectivity claim even though the matrix has no rounding error.
+    fn translation() -> Similarity2 {
+        Similarity2::try_from_real_affine(
+            1.into(),
+            0.into(),
+            0.into(),
+            1.into(),
+            3.into(),
+            4.into(),
+        )
+        .unwrap()
+    }
+
+    /// Reversal and similarity transport every internal join. They must
+    /// consume its original qualification, or prove it again in strict mode.
+    #[test]
+    fn curve_path_transport_replays_qualified_connectivity() {
+        use crate::test_support::{point as p, terminally_unresolved_zero};
+        use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
+        let right = Real::one() + terminally_unresolved_zero();
+        let path = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+            CurvePath2::try_new(vec![
+                LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap().into(),
+                LineSeg2::try_new(Point2::new(right, Real::zero()), p(2, 1))
+                    .unwrap()
+                    .into(),
+            ])
+            .unwrap()
+        });
+        assert_eq!(path.certainty(), CurveCertainty::Approximate512Consumed);
+        let source = path.into_unverified();
+        let transform = translation();
+        let run = |path: &CurvePath2, reverse| {
+            if reverse {
+                path.reversed()
+            } else {
+                path.transform_similarity(&transform)
+            }
+        };
+        for reverse in [true, false] {
+            let result = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+                run(&source, reverse).unwrap()
+            });
+            assert_eq!(result.certainty(), CurveCertainty::Approximate512Consumed);
+            let derived = result.into_unverified();
+            let endpoints = if reverse {
+                (p(2, 1), p(0, 0))
+            } else {
+                (p(3, 4), p(5, 5))
+            };
+            assert_eq!(derived.start().coordinates(), Some(&endpoints.0));
+            assert_eq!(derived.end().coordinates(), Some(&endpoints.1));
+            for input in [&source, &derived] {
+                let operation = if reverse {
+                    CurveOperation2::Reversal
+                } else {
+                    CurveOperation2::Transformation
+                };
+                assert!(
+                    matches!(run(input,reverse), Err(ExactCurveError::Blocked(b)) if b.operation()==operation && b.reason()==crate::UncertaintyReason::RealSign)
+                );
+            }
+        }
+    }
+
+    /// Endpoint reuse, full restrictions and represented arithmetic must
+    /// observe denied work just like warm promotion and derivative caches.
+    #[test]
+    fn curve_dispatch_after_work_denial() {
+        use crate::test_support::point as p;
+        use CurveOperation2::*;
+        let line = Curve2::from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap());
+        let path = CurvePath2::try_new(vec![line.clone()]).unwrap();
+        let circle = CurvePath2::try_new(vec![
+            CircularArc2::try_from_center(p(1, 0), p(1, 0), p(0, 0), false)
+                .unwrap()
+                .into(),
+        ])
+        .unwrap();
+        let transform = translation();
+        let t = CurveParameter2::from(r!(1 / 2));
+        let start = CurveParameter2::from(Real::zero());
+        let end = CurveParameter2::from(Real::one());
+        let vector = line.derivative_at(&t).unwrap();
+        let origin = CurvePoint2::from(p(0, 0));
+        assert_eq!(path.native_bezier_fragments().unwrap().len(), 1);
+        crate::test_support::after_denial(|| {
+            let blocked = |op, err| matches!(err,Some(ExactCurveError::Blocked(b)) if b.operation()==op && b.reason()==crate::UncertaintyReason::BudgetExhausted);
+            assert_eq!(
+                [
+                    blocked(Reversal, line.reversed().err()),
+                    blocked(Transformation, line.transform_similarity(&transform).err()),
+                    blocked(Subdivision, line.subcurve(start.clone(), end.clone()).err()),
+                    blocked(Subdivision, line.split_at(t.clone()).err()),
+                    blocked(Evaluation, line.point_at(&start).err()),
+                    blocked(Evaluation, line.point_at(&t).err()),
+                    blocked(Evaluation, line.derivative_at(&t).err()),
+                    blocked(
+                        Classification,
+                        vector.coordinate_sign(crate::Axis2::X).err()
+                    ),
+                    blocked(Evaluation, vector.coordinate_image().err()),
+                    blocked(Reversal, path.reversed().err()),
+                    blocked(Transformation, path.transform_similarity(&transform).err()),
+                    blocked(Classification, circle.classify_point(&origin).err()),
+                    blocked(NativeTopology, path.native_bezier_fragments().err()),
+                ],
+                [true; 13]
+            );
+        });
+        let reversed = line.subcurve(start, end).unwrap().reversed().unwrap();
+        let (left, right) = reversed.split_at(t.clone()).unwrap();
+        assert_eq!(left.end().coordinates(), Some(&p(1, 0)));
+        assert_eq!(left.end(), right.start());
+        assert_eq!(
+            reversed
+                .derivative_at(&t)
+                .unwrap()
+                .coordinate_sign(crate::Axis2::X)
+                .unwrap(),
+            RealSign::Negative
+        );
+        assert_eq!(
+            path.transform_similarity(&transform)
+                .unwrap()
+                .end()
+                .coordinates(),
+            Some(&p(5, 4))
+        );
+        assert_eq!(path.native_bezier_fragments().unwrap().len(), 1);
+        assert_eq!(
+            circle.classify_point(&origin).unwrap(),
+            ContourPointLocation::Inside
+        );
+    }
+
+    /// A closed seam alone cannot validate the other junction of a
+    /// circular segment, even for a point outside the supporting disk.
+    #[test]
+    fn arc_chord_classification_replays_qualified_join() {
+        use crate::test_support::{point as p, terminally_unresolved_zero};
+        use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
+        let arc = CircularArc2::try_from_center(p(1, 0), p(-1, 0), p(0, 0), false).unwrap();
+        let start = Point2::new(terminally_unresolved_zero() - Real::one(), Real::zero());
+        let chord = LineSeg2::try_new(start, p(1, 0)).unwrap();
+        let path = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+            CurvePath2::try_new(vec![arc.into(), chord.into()]).unwrap()
+        });
+        assert_eq!(path.certainty(), CurveCertainty::Approximate512Consumed);
+        let path = path.into_unverified();
+        let outside = CurvePoint2::from(p(0, 2));
+        let locate = || path.classify_point(&outside);
+        let provisional = evaluate_under(PredicatePolicy::APPROXIMATE_512, locate);
+        assert_eq!(
+            provisional.certainty(),
+            CurveCertainty::Approximate512Consumed
+        );
+        assert_eq!(
+            provisional.into_unverified().unwrap(),
+            ContourPointLocation::Outside
+        );
+        assert!(matches!(locate(),Err(ExactCurveError::Blocked(b))
+            if b.operation()==CurveOperation2::Classification && b.reason()==crate::UncertaintyReason::RealSign));
+    }
+
+    /// Deny the first or second copy after sizing two cached spans.
+    /// No panic or partial cache entry may survive the refusal.
+    #[test]
+    fn path_fragment_second_pass_denial() {
+        use crate::test_support::point as p;
+        use hypersolve::work_budget::{WorkBudget, WorkKind, consume, with_budget};
+        for refused_read in [3, 4] {
+            let curves = vec![
+                Curve2::from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap()),
+                Curve2::from(LineSeg2::try_new(p(2, 0), p(2, 3)).unwrap()),
+            ];
+            let path = CurvePath2::try_new(curves).unwrap();
+            for curve in path.curves() {
+                assert_eq!(curve.native_bezier_fragments().unwrap().len(), 1);
+            }
+            let mut reads = 0;
+            let run = with_budget(WorkBudget::ZERO, || {
+                let result = path
+                    .collect_native_fragments(&CurveContext::STRICT, |curve, policy| {
+                        reads += 1;
+                        if reads == refused_read {
+                            consume(WorkKind::RootRefinement, 1).unwrap_err();
+                        }
+                        curve.native_bezier_fragments_raw(policy)
+                    })
+                    .unwrap();
+                assert!(matches!(
+                    result,
+                    Classification::Uncertain(crate::UncertaintyReason::BudgetExhausted)
+                ));
+            });
+            assert_eq!(run.result.unwrap_err().kind(), WorkKind::RootRefinement);
+            assert_eq!(reads, refused_read);
+            let spans = path.native_bezier_fragments().unwrap();
+            assert_eq!(spans.len(), 2);
+            assert_eq!(spans[0].curve().start(), &p(0, 0));
+            assert_eq!(spans[0].curve().end(), &p(2, 0));
+            assert_eq!(spans[1].curve().start(), &p(2, 0));
+            assert_eq!(spans[1].curve().end(), &p(2, 3));
+        }
+    }
 
     /// The solver can finish constructing a candidate after cancellation or
     /// denied work. Neither that candidate nor an empty result may escape.
@@ -5773,6 +6507,8 @@ mod tests {
         }
     }
 
+    /// Cut a native offset line in both directions and check endpoint images, shared
+    /// support and the signed distance of a second offset.
     #[test]
     fn native_line_subcurves_keep_support_offset_and_traversal() {
         let policy = CurveContext::STRICT;
@@ -5823,6 +6559,8 @@ mod tests {
         }
     }
 
+    /// Require a shared center component at offset 81/128 and reject coincident centers
+    /// outside the compatible tangent band.
     #[test]
     fn distinct_parallel_sources_keep_a_shared_fillet_center_family() {
         let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
@@ -6013,6 +6751,8 @@ mod tests {
         }
     }
 
+    /// Recover the exact trim at u = 7/9 beyond a parabola offset cusp and verify sweep
+    /// orientation under reversal.
     #[test]
     fn selected_parallel_fillet_keeps_contacts_beyond_interior_cusps() {
         let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
@@ -6105,6 +6845,8 @@ mod tests {
         }
     }
 
+    /// Allow both extensions across a source cusp and require the tangency at u = 7/9
+    /// and v = −43/320.
     #[test]
     fn parallel_fillet_extension_keeps_contacts_across_source_cusps() {
         let q = |n: i64, d: i64| (Real::from(n) / Real::from(d)).unwrap();
@@ -6224,6 +6966,8 @@ mod tests {
         }
     }
 
+    /// Check dot and cross signs at both outer contacts against the source derivative,
+    /// including reversed traversal.
     #[test]
     fn fillet_center_contacts_keep_source_orientation_across_support_cusps() {
         let p = Point2::from_values;
@@ -6343,6 +7087,8 @@ mod tests {
             }
         }
     }
+    /// Require opposite local orientations for degree-135 selected roots on opposite
+    /// sides of a cusp despite blocked projection.
     #[test]
     fn parallel_derivative_orientation_replays_unprojectable_selected_fibers() {
         let p = Point2::from_values;
@@ -6374,6 +7120,8 @@ mod tests {
         }
     }
 
+    /// Vary the two circular extension permissions independently and check which center
+    /// contacts survive publication.
     #[test]
     fn fillet_domains_control_each_circular_contact_independently() {
         let line =
@@ -6432,6 +7180,8 @@ mod tests {
         }
     }
 
+    /// Check that admitting continuation of one analytic parallel leaves the opposite
+    /// contact restricted to its finite source.
     #[test]
     fn fillet_parallel_domains_expand_only_the_authorized_source() {
         let half = r!(1 / 2);
@@ -6573,6 +7323,8 @@ mod tests {
         assert_eq!(equal.value, Classification::Decided(true));
     }
 
+    /// Reevaluate selected chamfer cuts on both spline families in their shifted knot
+    /// chart and certify incidence.
     #[test]
     fn selected_spline_chamfer_cuts_reenter_the_authored_parameter_domain() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6603,6 +7355,8 @@ mod tests {
         }
     }
 
+    /// Require selected fillet tangencies to replay on the original spline over `[3,7]`
+    /// with certified coincidence.
     #[test]
     fn selected_spline_fillet_cuts_reenter_the_authored_parameter_domain() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6641,6 +7395,8 @@ mod tests {
         }
     }
 
+    /// Check reuse of distinct endpoint projections, release of the owning curve and
+    /// certified bounds after release.
     #[test]
     fn retained_endpoints_share_projections_without_retaining_the_curve_owner() {
         let parallel = QuadraticBezier2::new(
@@ -6679,6 +7435,8 @@ mod tests {
         }
     }
 
+    /// Restrict a polynomial from an exterior parameter to zero and check the original
+    /// start as the new end.
     #[test]
     fn polynomial_exterior_subcurve_can_end_at_parameter_zero() {
         let source = CubicBezier2::new(
@@ -6702,6 +7460,8 @@ mod tests {
         }
     }
 
+    /// Check the endpoints and midpoint of a seam edit's direct cubic body for both
+    /// interior cuts and two-sided extension.
     #[test]
     fn represented_single_curve_seam_materializes_one_direct_bezier_interval() {
         let cubic = CubicBezier2::new(
@@ -6811,6 +7571,8 @@ mod tests {
         parameter.clone()
     }
 
+    /// Exercise a chord lacking a represented support or tangent and require additional
+    /// extension solutions with recursive parameter evidence.
     #[test]
     fn native_arc_and_nonrepresented_chord_share_extension_projection() {
         let radius = r!(1 / 100);
@@ -6931,6 +7693,8 @@ mod tests {
         }
     }
 
+    /// Materialize the rational extension to t = 3/2 before the pole at two and check
+    /// the endpoint (3, 9).
     #[test]
     fn represented_rational_corner_extension_materializes_before_its_pole() {
         let half = r!(1 / 2);
@@ -6971,6 +7735,8 @@ mod tests {
         }
     }
 
+    /// Require the setback √68 to select exactly the pre-pole contact (3, 9) at t = 3/2
+    /// under both policies.
     #[test]
     fn rational_chamfer_solver_retains_pre_pole_extension() {
         let half = r!(1 / 2);
@@ -7029,6 +7795,8 @@ mod tests {
         }
     }
 
+    /// Check that the normal frame retains its center support, selected parameter,
+    /// strict policy and signed distance −2.
     #[test]
     fn parallel_fillet_frame_retains_selected_normal_and_radial_distance() {
         let source = QuadraticBezier2::new(
@@ -7083,6 +7851,8 @@ mod tests {
         }
     }
 
+    /// Keep a degree-135 contact in its local field for fillet reconstruction when
+    /// direct global promotion is blocked.
     #[test]
     fn resource_blocked_selected_parallel_parameter_retains_local_fillet_frame() {
         let half = r!(1 / 2);
@@ -7163,6 +7933,8 @@ mod tests {
         }
     }
 
+    /// Clip a continuous family of fillet centers in the selected field and require a
+    /// component without isolated centers.
     #[test]
     fn selected_parallel_fillet_clips_a_positive_dimensional_center_component_locally() {
         let line = |height: i8| {
@@ -7245,6 +8017,8 @@ mod tests {
         }
     }
 
+    /// Require a mapped contact on an algebraic cusp circle to retain its local
+    /// selection and collapse its bounds to the exact point.
     #[test]
     fn selected_cusp_rational_contact_retains_mapped_point() {
         let half = r!(1 / 2);
@@ -7323,6 +8097,8 @@ mod tests {
         }
     }
 
+    /// Check that complete resultant promotion recovers the same root after the
+    /// scheduled promotion declines it.
     #[test]
     fn resource_blocked_selected_parameter_has_exact_cold_promotion() {
         let half = r!(1 / 2);
@@ -7403,6 +8179,8 @@ mod tests {
         support
     }
 
+    /// Compare trim and projective extension candidates for a retained parallel and a
+    /// direct Bézier representation.
     #[test]
     fn retained_parallel_and_direct_bezier_share_projective_fillet_extension() {
         let first = QuadraticBezier2::new(
@@ -7497,6 +8275,8 @@ mod tests {
         }
     }
 
+    /// Compare fillet candidates on a selected circle and its direct rational
+    /// representation, requiring a nonempty extension solve.
     #[test]
     fn selected_circle_and_direct_bezier_share_projective_fillet_extension() {
         let source = QuadraticBezier2::new(
@@ -7605,6 +8385,8 @@ mod tests {
         }
     }
 
+    /// Compare native line and Bézier contact counts on a selected circle and require
+    /// additional solutions when extension is allowed.
     #[test]
     fn selected_circle_and_native_line_share_projective_fillet_extension() {
         let start = Point2::new((-Real::one() / Real::from(2_i8)).unwrap(), Real::zero());
@@ -7720,6 +8502,8 @@ mod tests {
         }
     }
 
+    /// Guard the eight-byte path handle and sixteen-byte borrowed corner carrier against
+    /// inline storage growth.
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn curve_path_carrier_keeps_compact_policy_aware_boundary_storage() {
@@ -7727,6 +8511,8 @@ mod tests {
         assert_eq!(core::mem::size_of::<ExactCornerCarrier2<'_>>(), 16);
     }
 
+    /// Distinguish disjoint restrictions from positive overlap on the same selected
+    /// circular support.
     #[test]
     fn selected_circular_fillet_overlap_is_clipped_to_the_finite_fragment() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7787,6 +8573,8 @@ mod tests {
         }
     }
 
+    /// Accept a shared authored sweep and reject its complementary sweep after clipping
+    /// against the selected circle fragment.
     #[test]
     fn retained_arc_selected_circle_overlap_clips_both_authored_sweeps() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7852,6 +8640,8 @@ mod tests {
         }
     }
 
+    /// Require a single diameter endpoint with a concentric frame and no spurious
+    /// selected center on the deferred arc.
     #[test]
     fn retained_arc_selected_circle_endpoint_contact_uses_exact_fallback_frame() {
         for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7944,6 +8734,8 @@ mod tests {
         }
     }
 
+    /// Warm a boundary through a qualified internal join, then check strict refusal and
+    /// qualified reuse for regions and point queries in two coordinate representations.
     #[test]
     fn boundary_cache_revalidates_approximate_internal_path_joins() {
         let sine = Real::e().sin();

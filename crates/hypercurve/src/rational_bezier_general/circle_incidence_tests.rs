@@ -279,8 +279,8 @@ fn native_arc_reconstruction_preserves_circle_tangent_contacts() {
 }
 
 /// Check transformed incidence, orthogonality, signed parallel distance and
-/// root multiplicity for both circle carriers. Shearing clears their metric
-/// evidence on the general rational image.
+/// root multiplicity for both circle carriers and through top-level curve
+/// dispatch. Shearing clears metric evidence on the general rational image.
 #[test]
 fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric() {
     use crate::rational_bezier::{
@@ -345,7 +345,22 @@ fn similarity_transports_circle_tangent_relations_and_invalidates_affine_metric(
             .transform_similarity_with_retained_provenance(&transform)
             .unwrap();
         let rational_image = rational.transform_similarity(&transform);
+        let mapped = crate::Curve2::from(conic.clone())
+            .transform_similarity(&transform)
+            .unwrap();
+        let Some(crate::CurveGeometry2::RationalQuadraticBezier(mapped)) = mapped.geometry() else {
+            panic!("a native rational quadratic must retain its chart");
+        };
+        assert_eq!(mapped, &conic_image);
+        let retained = mapped
+            .retained_circular_conic()
+            .expect("curve dispatch must transport circular contact evidence");
+        assert_eq!(
+            mapped.retained_implicit_quadratic_conic(),
+            Some(&retained.implicit_coefficients())
+        );
         for circle in [
+            retained,
             conic_image.retained_circular_conic().unwrap(),
             rational_image.retained_circular_conic().unwrap(),
         ] {

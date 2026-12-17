@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Hypercurve notation and documentation on private test fixtures."""
+"""Check Hypercurve notation, curve dispatch documentation and private test fixtures."""
 
 import argparse
 from collections import Counter
@@ -40,20 +40,29 @@ def check_helper_intervals(report):
                 raise SystemExit(f"{source}::{name} must mark {interval} as inline code")
 
 
-def check_fixture_docs(report):
-    """Check authored items in both fixture files, including modules and tuple fields.
+def check_reviewed_sources(report):
+    """Require authored items in reviewed sources, including modules and tuple fields.
 
+    A missing description shared by both library and test builds is invisible
+    to the test-only comparison. Check these files directly in the test build.
     Rustdoc omits registered test functions here. Their descriptions and the
     compiler-generated trait members are reviewed in separate inventories.
     """
     sources = set()
     items = report["index"].values()
-    for suffix in ("bezier_region/tests.rs", "bezier_offset/conversion_tests.rs"):
+    for suffix in (
+        "bezier_region/tests.rs",
+        "bezier_offset/conversion_tests.rs",
+        "curve.rs",
+        "curve_evaluation.rs",
+        "curve_vector.rs",
+        "rational_bezier_general/circle_incidence_tests.rs",
+    ):
         paths = {item["span"]["filename"] for item in items
                  if item["crate_id"] == 0 and item["span"] and "module" in item["inner"]
                  and Path(item["span"]["filename"]).as_posix().endswith("/" + suffix)}
         if len(paths) != 1:
-            raise SystemExit(f"expected one local fixture module in {suffix}")
+            raise SystemExit(f"expected one local module source for {suffix}")
         sources.update(paths)
     coverage = item_coverage(report, sources)
     coverage["missing"] = [row for row in coverage["missing"]
@@ -108,7 +117,7 @@ if __name__ == "__main__":
     if args.test_helpers:
         report = json.loads(args.artifact.read_text())
         check_helper_intervals(report)
-        check_fixture_docs(report)
+        check_reviewed_sources(report)
         if args.library:
             check_test_only_docs(report, json.loads(args.library.read_text()))
     else:

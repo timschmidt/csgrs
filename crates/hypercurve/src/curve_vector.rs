@@ -45,31 +45,38 @@ impl CurveVector2 {
     /// A selected parallel with a radical speed ratio reports an evaluation
     /// blocker attributed to the analytic parallel. Its direction remains queryable.
     pub fn coordinate_image(&self) -> ExactCurveResult<CurvePoint2> {
-        match &self.data {
-            CurveVectorData2::Represented(value) => {
-                Ok(Point2::new(value.dx().clone(), value.dy().clone()).into())
-            }
-            CurveVectorData2::Joint(point) => Ok(point.as_ref().clone()),
-            CurveVectorData2::Selected {
-                vector,
-                chart_factor,
-            } => {
-                let result =
-                    resolve_certified_operation(&crate::policy::principal_context(), |policy| {
-                        vector.coordinate_image(chart_factor, policy)
-                    })
-                    .map(crate::CurveOutcome::into_value)
-                    .map_err(|cause| {
-                        ExactCurveError::invalid_unattributed(CurveOperation2::Evaluation, cause)
-                    })?;
-                ExactCurveError::decided(CurveOperation2::Evaluation, result)
-            }
-            CurveVectorData2::SelectedParallel(_) => Err(ExactCurveError::blocked(
-                CurveOperation2::Evaluation,
-                CurveFamily2::AnalyticParallel,
-                crate::UncertaintyReason::Unsupported,
-            )),
-        }
+        resolve_curve_operation(
+            CurveOperation2::Evaluation,
+            None,
+            &crate::policy::principal_context(),
+            |policy| match &self.data {
+                CurveVectorData2::Represented(value) => {
+                    Ok(Point2::new(value.dx().clone(), value.dy().clone()).into())
+                }
+                CurveVectorData2::Joint(point) => Ok(point.as_ref().clone()),
+                CurveVectorData2::Selected {
+                    vector,
+                    chart_factor,
+                } => {
+                    let result =
+                        vector
+                            .coordinate_image(chart_factor, policy)
+                            .map_err(|cause| {
+                                ExactCurveError::invalid_unattributed(
+                                    CurveOperation2::Evaluation,
+                                    cause,
+                                )
+                            })?;
+                    ExactCurveError::decided(CurveOperation2::Evaluation, result)
+                }
+                CurveVectorData2::SelectedParallel(_) => Err(ExactCurveError::blocked(
+                    CurveOperation2::Evaluation,
+                    CurveFamily2::AnalyticParallel,
+                    crate::UncertaintyReason::Unsupported,
+                )),
+            },
+        )
+        .map(CurveOutcome::into_value)
     }
 
     /// Compares `a*dx + b*dy` with an exact authored value.

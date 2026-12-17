@@ -52153,6 +52153,78 @@ Local evidence branch `rustdoc-string-full-turn-20261217` at
 `185cada32e854e4b470be9b1ba8373be0f87ab1d` retains `docs/evidence/2026-12-17-string-full-turn`
 (40 files, 598,467 bytes, digest `cada06f88a01f8d0853223836548c0cfa7c16ffcdc2ad2d1ca891e54342c0f3d`).
 
+## Hypercurve dispatch and selected evaluation (17 December 2026)
+
+Reviewed the carrier and path dispatch in
+`crates/hypercurve/src/curve.rs`, including native promotion, selected
+corner charts, parameter maps and the associated tests. Followed point
+and derivative evaluation in `crates/hypercurve/src/curve_evaluation.rs`
+and the vector coordinate path in `crates/hypercurve/src/curve_vector.rs`.
+The review included how these paths use policy receipts, regularity,
+denominator guards, spline sides and retained contact evidence.
+
+The parent `d891206cc` reproduced five failures under P14 and P17–P20.
+
+- Eleven of thirteen calls missed their operation-specific work blocker
+  after refusal. Curve evaluation, reversal, similarity, subdivision,
+  vector queries and path classification now poll shared work around
+  successful results. A retry checks midpoint continuity, direction,
+  endpoints, a warmed promotion and full-circle membership.
+- Reversing a path admitted through a qualified internal join reported
+  certified connectivity. Reversal and similarity now consume compatible
+  evidence or recheck the original junctions. Tests require the expected
+  transformed endpoints and strict refusal on the original and both
+  transported paths when the join remains unresolved.
+- An arc and chord with a matching seam lost the internal join receipt
+  on an exterior query. The shortcut now checks that join before using
+  the disk test. The regression requires the 512-bit qualification.
+- A denied read after sizing a promoted path reached an unreachable
+  branch. The parent probe injected the refusal between passes. The
+  permanent test denies either copy read after warming both curves.
+  Collection checks capacity and storage, preserves a later refusal and
+  returns both spans in order on a fresh attempt.
+- A native rational quadratic lost circle tangencies through the
+  top-level similarity. The existing transform for that carrier now
+  transports the circle and weight evidence. Extended
+  `crates/hypercurve/src/rational_bezier_general/circle_incidence_tests.rs`
+  to check the implicit equation, line and parallel tangencies, signed
+  distance and root multiplicity through both orientations at scale five.
+  The helper still discards a standalone implicit equation without a
+  retained circle. These checks establish neither general conic evidence
+  transport nor a total work or memory bound.
+
+The final default selection passed 63 unit and 48 integration tests.
+Optimized all-feature runs passed 89 unit and 155 integration tests,
+including path closure, dispatch traces, stationary fillets and work
+budgets. Both configurations also exercised selected query derivatives,
+high orders and strict similarity replay. The SVG derivative replay ran
+with all features. Only Rustdoc changed in the Rust sources after the
+optimized unit build.
+Formatting, Hypercurve all-feature library and test Clippy with warnings
+denied, and 25 documentation-tool tests passed. The owner waived the full
+workflows.
+
+Default and all-feature private HTML, JSON, test harness and expansion
+checks removed 223 declaration gaps, 18 handwritten trait members,
+seven named re-exports and 36 existing test gaps in each configuration.
+All four new tests have descriptions. The function-local evaluation
+helper was checked in both expansions. Documented library tests reached
+2,075/2,762 and 2,140/2,827. Remaining Hypercurve gaps include 371
+nonpublic declarations, 12 handwritten trait members, 687 tests,
+1,636/1,673 derived members and 237/286 named re-exports. Test builds
+add 43/48 derived members.
+
+Extended `scripts/test-hypercurve-rustdoc.py` to require the authored
+items of these four sources in private test JSON. Deleting the
+description of `validate_rational_point` in both input reports passed
+the previous fixture and test-only comparisons. The new source check
+rejected this deletion and passed both unmodified pairs. Registered
+test bodies still require the separate compiler expansion check.
+
+Local evidence branch `rustdoc-curve-dispatch-20261217` at
+`fb8303600ab040742dbb6489ee35d2db77095193` retains `docs/evidence/2026-12-17-curve-dispatch`
+(80 files, 1,037,278 bytes, digest `ba5e2d27023452cd1ccaf29292256d4bcfe7272efa87f8b7ad484565ddf932d3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
