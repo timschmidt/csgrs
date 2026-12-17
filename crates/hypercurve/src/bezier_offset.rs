@@ -5867,18 +5867,30 @@ impl BezierAlgebraicChordAxisDirection2 {
 /// primitive element merely to materialize the normalized scalar in `[0, 1]`.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordParameter2 {
+    /// Inline traversal endpoint or shared point and order certificate.
     data: BezierAlgebraicChordParameterStorage2,
 }
 
+/// Distinguish a known endpoint from a position on the supporting
+/// line. The latter may be outside the finite chord.
 #[derive(Clone, Debug)]
 enum BezierAlgebraicChordParameterStorage2 {
+    /// Name a traversal endpoint without projecting its coordinates.
     Endpoint {
+        /// Finite segment defining the local domain.
         chord: BezierAlgebraicChord2,
+        /// Select the end when true and the start otherwise.
         at_end: bool,
     },
-    Interior(Arc<BezierAlgebraicChordParameterData2>),
+    /// Store an incident point with its monotone coordinate.
+    Interior(
+        /// Shared point, chart and any strict containment proof.
+        Arc<BezierAlgebraicChordParameterData2>,
+    ),
 }
 
+/// An isolated meeting of a chord and a rational curve. The two
+/// parameters keep their native representations for subsequent cuts.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordRationalContact2 {
     /// Selected location in the finite chord traversal.
@@ -5902,31 +5914,58 @@ pub(crate) struct BezierAlgebraicChordRationalContact2 {
 /// CurveRegion carrier clips the overlap to an authored subrange.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordRationalOverlap2 {
+    /// Finite chord owning the injective coordinate.
     chord: BezierAlgebraicChord2,
+    /// Rational map restricted to one monotone piece.
     source: RationalBezier2,
+    /// Earlier and later overlap cuts in chord traversal.
     chord_range: [BezierAlgebraicChordParameter2; 2],
+    /// Corresponding source parameters, possibly descending.
     source_range: CurveParameterRange2,
+    /// Whether the increasing source direction agrees with the chord.
     orientation: CurveOverlapOrientation2,
 }
 
+/// Outcome of a rational intersection kernel. A degenerate projection
+/// or failed source relation can require a different exact solver.
 #[derive(Clone, Debug)]
 pub(crate) enum BezierAlgebraicChordRationalIntersections2 {
-    Contacts(Vec<BezierAlgebraicChordRationalContact2>),
-    Overlaps(Vec<BezierAlgebraicChordRationalOverlap2>),
+    /// Isolated contacts, possibly empty.
+    Contacts(
+        /// One parameter pair per retained isolated visit.
+        Vec<BezierAlgebraicChordRationalContact2>,
+    ),
+    /// Positive-length common intervals without separate isolated contacts.
+    Overlaps(
+        /// Exact correspondences on the retained monotone branches.
+        Vec<BezierAlgebraicChordRationalOverlap2>,
+    ),
+    /// Disjoint types of contact on different parts of the parameter domain.
     ContactsAndOverlaps {
+        /// Isolated visits outside the common intervals.
         contacts: Vec<BezierAlgebraicChordRationalContact2>,
+        /// Paired monotone pieces of the common image.
         overlaps: Vec<BezierAlgebraicChordRationalOverlap2>,
     },
+    /// The projection does not isolate a finite set of candidates.
     DegenerateProjection,
+    /// The specialized solve could not use the assumed source incidence.
     NotSourceRelated,
 }
 
+/// An isolated chord intersection with the selected sheet of an
+/// analytic parallel. Tangent signs refer to the offset traversal.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordParallelContact2 {
+    /// Retained position along the supporting chord.
     chord_parameter: BezierAlgebraicChordParameter2,
+    /// Parameter on the parallel's source chart.
     parallel_parameter: CurveParameter2,
+    /// Point shared by both constructions.
     point: CurvePoint2,
+    /// Chord tangent crossed with the parallel tangent, by sign.
     tangent_cross_sign: RealSign,
+    /// Sign of the tangent dot product, zero at orthogonality.
     tangent_dot_sign: RealSign,
 }
 
@@ -5934,22 +5973,35 @@ pub(crate) struct BezierAlgebraicChordParallelContact2 {
 /// certificate without projecting its recursive coefficient tower.
 #[derive(Clone, Debug)]
 pub(crate) struct BezierAlgebraicChordRetainedParallelContact2 {
+    /// Location of the unique crossing in chord traversal.
     chord_parameter: BezierAlgebraicChordParameter2,
+    /// Selected source parameter in the monotonicity interval.
     parallel_parameter: CurveParameter2,
+    /// Correlated image retained for downstream incidence.
     point: CurvePoint2,
+    /// Oriented crossing sign with the chord tangent first.
     tangent_cross_sign: RealSign,
 }
 
+/// Separate isolated hits from a coincident sheet and an unresolved
+/// projection. Only an empty contact list certifies no isolated hits
+/// without requiring further treatment of a common component.
 #[derive(Clone, Debug)]
 pub(crate) enum BezierAlgebraicChordParallelIntersections2 {
-    Contacts(Vec<BezierAlgebraicChordParallelContact2>),
+    /// Isolated chord and parallel contacts, possibly empty.
+    Contacts(
+        /// Selected visits with chord and offset tangent signs.
+        Vec<BezierAlgebraicChordParallelContact2>,
+    ),
     /// The analytic carrier follows the chord's complete supporting line on
     /// the selected regular parameter cell. Retain the exact sheet-selection
     /// sample so consumers can recover its affine support without rebuilding
     /// the chord's independent endpoint fields.
     CoincidentSupportComponent {
+        /// Parameter witnessing the chosen sheet on the regular cell.
         sample: Real,
     },
+    /// The projection alone cannot decide contact ownership.
     DegenerateProjection,
 }
 
@@ -6083,10 +6135,14 @@ enum BezierAlgebraicChordPairSides2 {
     ),
 }
 
+/// One boundary of a collinear image, located in both charts.
 #[derive(Debug)]
 struct BezierAlgebraicChordRationalBoundary2 {
+    /// Position in the chord's injective coordinate.
     chord_parameter: BezierAlgebraicChordParameter2,
+    /// Corresponding input to the rational map.
     source_parameter: CurveParameter2,
+    /// Common point retained for comparisons and restriction.
     point: CurvePoint2,
 }
 
@@ -6098,20 +6154,30 @@ struct BezierAlgebraicChordRationalBoundary2 {
 /// fiber projection has already proved.
 #[derive(Debug)]
 struct BezierAlgebraicChordRationalPartitionBoundary2 {
+    /// A source cut where monotonicity or finite membership may change.
     source_parameter: CurveParameter2,
+    /// Known chord endpoint, with true for the end, or no endpoint proof.
     chord_endpoint_at_end: Option<bool>,
 }
 
+/// A coordinate proved strictly monotone along a finite chord.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct BezierAlgebraicChordParameterAxis2 {
+    /// Cartesian component used to compare positions.
     axis: Axis2,
+    /// Whether greater coordinate values occur later in traversal.
     coordinate_increases: bool,
 }
 
+/// Shared evidence for a point on the affine support, including
+/// positions not yet clipped to the finite traversal.
 #[derive(Debug)]
 struct BezierAlgebraicChordParameterData2 {
+    /// Chord whose chart owns the parameter.
     chord: BezierAlgebraicChord2,
+    /// Incident image, which can retain several algebraic dependencies.
     point: CurvePoint2,
+    /// Injective coordinate and traversal sense copied from the chord.
     axis: BezierAlgebraicChordParameterAxis2,
     /// The constructing kernel proved both strict finite-domain inequalities.
     /// Support-only parameters deliberately leave this false: the represented
@@ -9251,6 +9317,14 @@ impl BezierAlgebraicChordParameter2 {
         }
     }
 
+    /// Replay both the directed chart and the selected image. Even
+    /// endpoint and interior certificates depend on their construction.
+    fn consume_policy(&self, policy: &CurveContext) -> CurveResult<Classification<()>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(policy.consume_retained_policy(self.chord().policy()), Ok);
+        self.point().validate_image(policy)
+    }
+
     /// Publishes this local chord coordinate as the source parameter of an
     /// exact affine-line parameterization.
     ///
@@ -9265,6 +9339,7 @@ impl BezierAlgebraicChordParameter2 {
         policy: &CurveContext,
     ) -> CurveResult<Classification<CurveParameter2>> {
         self.chord().validate_policy(policy)?;
+        decided!(self.consume_policy(policy)?, Ok);
         let Some(line) = self.chord().exact_line() else {
             return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
         };
@@ -9303,20 +9378,9 @@ impl BezierAlgebraicChordParameter2 {
         other: &Self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<std::cmp::Ordering>> {
-        use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
-        decided!(decided_after_work(()), Ok);
-        // A certified interior tag describes a position on this finite
-        // chart. It still depends on the selected point and its construction.
-        for cut in [self, other] {
-            decided!(policy.consume_retained_policy(cut.chord().policy()), Ok);
-            if matches!(
-                cut.point().0,
-                CurvePointData2::AlgebraicCuspChord(_)
-                    | CurvePointData2::AlgebraicCuspChordDerived(_)
-            ) {
-                decided!(cut.point().validate_image(policy)?, Ok);
-            }
-        }
+        use crate::policy::{classification_after_work, optional_predicate};
+        decided!(self.consume_policy(policy)?, Ok);
+        decided!(other.consume_policy(policy)?, Ok);
         if let (
             BezierAlgebraicChordParameterStorage2::Endpoint {
                 chord: first,
@@ -9436,15 +9500,23 @@ impl BezierAlgebraicChordParameter2 {
     }
 }
 
+/// Evaluate a rational contact with caller-proved finite domain.
+/// An algebraic root may keep its original map when coordinate
+/// projection declines. A boundary or resource refusal stops replay.
 fn rational_point_evidence_at_parameter(
     source: &RationalBezier2,
     parameter: &BezierParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurvePoint2>> {
-    match exact_contact_point_evidence(source, parameter, policy)? {
+    decided!(crate::policy::decided_after_work(()), Ok);
+    match crate::policy::classification_after_work(exact_contact_point_evidence(
+        source, parameter, policy,
+    )?) {
         Classification::Decided(point) => Ok(Classification::Decided(point)),
-        Classification::Uncertain(UncertaintyReason::Boundary) => {
-            Ok(Classification::Uncertain(UncertaintyReason::Boundary))
+        Classification::Uncertain(reason)
+            if reason == UncertaintyReason::Boundary || reason.is_resource_failure() =>
+        {
+            Ok(Classification::Uncertain(reason))
         }
         Classification::Uncertain(reason) => match parameter {
             BezierParameter2::Algebraic(parameter) => {
@@ -9464,13 +9536,8 @@ fn rational_point_evidence_at_parameter(
     }
 }
 
-/// Evaluates a rational source at its native retained parameter carrier.
-/// Recursive and selected-fiber parameters remain zero-distance analytic
-/// points so their defining field, branch, and parameter identity survive
-/// later finite-chord and Boolean predicates.
-/// Point evidence for a retained contact parameter. Bezier and exact scalar
-/// parameters keep exact coordinate evidence; other field values keep their
-/// zero-distance analytic source map instead of a global promotion.
+/// Evaluate scalar contacts directly. Other fields keep the source
+/// and selected parameter together in a zero-distance analytic image.
 fn contact_point_evidence_at_region_parameter(
     source: &RationalBezier2,
     parameter: &CurveParameter2,
@@ -9489,11 +9556,15 @@ fn contact_point_evidence_at_region_parameter(
     rational_point_evidence_at_region_parameter(source, parameter, policy)
 }
 
+/// Keep an algebraic root in its own image. For other parameters
+/// retain the zero-distance analytic parallel to preserve source
+/// relations. An unavailable native chart leaves the point uncertain.
 fn rational_point_evidence_at_region_parameter(
     source: &RationalBezier2,
     parameter: &CurveParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurvePoint2>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     if let Some(parameter @ BezierParameter2::Algebraic(_)) = parameter.as_bezier_parameter() {
         return rational_point_evidence_at_parameter(source, parameter, policy);
     }
@@ -9515,10 +9586,15 @@ fn rational_point_evidence_at_region_parameter(
     )
 }
 
+/// Sort a collinear partition by exact source order and combine
+/// duplicate cuts, keeping their endpoint evidence. Conflicting
+/// endpoint identities are a topology error. An unresolved comparison
+/// or a work refusal blocks publication.
 fn sort_and_dedup_collinear_partition_boundaries(
     mut boundaries: Vec<BezierAlgebraicChordRationalPartitionBoundary2>,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Vec<BezierAlgebraicChordRationalPartitionBoundary2>>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     for index in 1..boundaries.len() {
         let mut cursor = index;
         while cursor > 0 {
@@ -9575,62 +9651,75 @@ fn sort_and_dedup_collinear_partition_boundaries(
             }
         }
     }
-    Ok(Classification::Decided(unique))
+    Ok(crate::policy::decided_after_work(unique))
 }
 
 impl BezierAlgebraicChordRationalContact2 {
+    /// Borrow the chord chart at this isolated hit.
     pub(crate) fn chord_parameter(&self) -> &BezierAlgebraicChordParameter2 {
         &self.chord_parameter
     }
 
+    /// Borrow the rational source cut without converting its root.
     pub(crate) fn other_parameter(&self) -> &CurveParameter2 {
         &self.other_parameter
     }
 
+    /// Borrow the common image used to split either operand.
     pub(crate) fn point(&self) -> &CurvePoint2 {
         &self.point
     }
 
+    /// Return the crossing sign with the chord traversal first.
     pub(crate) const fn tangent_cross_sign(&self) -> RealSign {
         self.tangent_cross_sign
     }
 }
 
 impl BezierAlgebraicChordParallelContact2 {
+    /// Borrow the position in the chord chart.
     pub(crate) fn chord_parameter(&self) -> &BezierAlgebraicChordParameter2 {
         &self.chord_parameter
     }
 
+    /// Borrow the offset's retained source parameter.
     pub(crate) fn parallel_parameter(&self) -> &CurveParameter2 {
         &self.parallel_parameter
     }
 
+    /// Borrow the selected parallel image on the chord.
     pub(crate) fn point(&self) -> &CurvePoint2 {
         &self.point
     }
 
+    /// Return the oriented crossing sign after offset direction correction.
     pub(crate) const fn tangent_cross_sign(&self) -> RealSign {
         self.tangent_cross_sign
     }
 
+    /// Return the sign distinguishing acute, right and obtuse tangent angles.
     pub(crate) const fn tangent_dot_sign(&self) -> RealSign {
         self.tangent_dot_sign
     }
 }
 
 impl BezierAlgebraicChordRetainedParallelContact2 {
+    /// Borrow the chord position of the monotone crossing.
     pub(crate) fn chord_parameter(&self) -> &BezierAlgebraicChordParameter2 {
         &self.chord_parameter
     }
 
+    /// Borrow its uniquely selected parallel parameter.
     pub(crate) fn parallel_parameter(&self) -> &CurveParameter2 {
         &self.parallel_parameter
     }
 
+    /// Borrow the incident point without expanding its recursive field.
     pub(crate) fn point(&self) -> &CurvePoint2 {
         &self.point
     }
 
+    /// Return the chord-first orientation of the selected crossing.
     pub(crate) const fn tangent_cross_sign(&self) -> RealSign {
         self.tangent_cross_sign
     }
@@ -9727,6 +9816,9 @@ impl BezierAlgebraicChordRationalOverlap2 {
         )
     }
 
+    /// Map a chord cut onto this monotone rational branch. Reuse paired
+    /// boundaries or an incident source parameter before solving on the
+    /// restricted interval. Cuts outside the overlap yield no parameter.
     pub(crate) fn source_parameter_at_chord_parameter(
         &self,
         parameter: &BezierAlgebraicChordParameter2,
@@ -9783,14 +9875,17 @@ impl BezierAlgebraicChordRationalOverlap2 {
                 Classification::Uncertain(reason) => return Ok(Classification::Uncertain(reason)),
             }
         }
-        if let Classification::Decided(parameters) =
-            self.chord.collinear_source_parameters_at_chord_endpoint(
-                &self.source,
-                parameter.point(),
-                &self.source_range,
-                policy,
-            )?
-        {
+        if let Some(parameters) = decided!(
+            crate::policy::optional_predicate(
+                self.chord.collinear_source_parameters_at_chord_endpoint(
+                    &self.source,
+                    parameter.point(),
+                    &self.source_range,
+                    policy,
+                )?
+            ),
+            Ok
+        ) {
             for candidate in parameters {
                 match domain.contains_finite_parameter(&candidate, policy)? {
                     Classification::Decided(true) => {
@@ -9821,23 +9916,34 @@ impl BezierAlgebraicChordRationalOverlap2 {
             )
     }
 
+    /// Borrow the two cuts in forward chord order.
     pub(crate) fn chord_range(&self) -> [&BezierAlgebraicChordParameter2; 2] {
         [&self.chord_range[0], &self.chord_range[1]]
     }
 
+    /// Borrow their matching source interval in the same geometric order.
     pub(crate) const fn source_range(&self) -> &CurveParameterRange2 {
         &self.source_range
     }
 
+    /// Report how increasing source parameters traverse the chord.
     pub(crate) const fn orientation(&self) -> CurveOverlapOrientation2 {
         self.orientation
     }
 
+    /// Map a rational cut back to the chord after admitting the paired
+    /// boundaries. Outside cuts yield no image. Strictly intervening
+    /// parameters inherit the overlap's finite interior proof.
     pub(crate) fn chord_parameter_at_source_parameter(
         &self,
         parameter: &CurveParameter2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierAlgebraicChordParameter2>>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
+        decided!(policy.consume_retained_policy(self.chord.policy()), Ok);
+        for boundary in &self.chord_range {
+            decided!(boundary.consume_policy(policy)?, Ok);
+        }
         let mut orders = [std::cmp::Ordering::Equal; 2];
         for (index, (source_boundary, chord_boundary)) in [
             (self.source_range.start(), &self.chord_range[0]),
@@ -9874,8 +9980,8 @@ impl BezierAlgebraicChordRationalOverlap2 {
     }
 }
 
-/// Extracts the affine parameter of a point whose incidence on this line
-/// is already certified. Its coordinates stay in their existing shared field.
+/// Pick the first Cartesian component with a strictly signed line
+/// delta. Neither axis may be usable within the current proof scope.
 fn incident_line_axis(line: &LineSeg2, policy: &CurveContext) -> Option<(Axis2, RealSign)> {
     let (dx, dy) = line.delta();
     [(Axis2::X, dx), (Axis2::Y, dy)]
@@ -9890,11 +9996,17 @@ fn incident_line_axis(line: &LineSeg2, policy: &CurveContext) -> Option<(Axis2, 
         )
 }
 
+/// Recover the affine coordinate of a point already proved incident
+/// on a nondegenerate line. Prefer direct scalar arithmetic or the
+/// point's own field. The parameter may be exterior. A failed axis
+/// sign or unavailable field can leave the result uncertain.
 pub(crate) fn affine_line_parameter_at_incident_point(
     line: &LineSeg2,
     point: &CurvePoint2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<CurveParameter2>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
+    decided!(point.validate_image(policy)?, Ok);
     let Some((axis, direction)) = incident_line_axis(line, policy) else {
         return Ok(Classification::Uncertain(UncertaintyReason::RealSign));
     };
@@ -9923,10 +10035,14 @@ pub(crate) fn affine_line_parameter_at_incident_point(
         // root can settle at the 512-bit terminal although the recursive
         // projective form decides them exactly, so prefer that form there.
         if *policy != CurveContext::STRICT
-            && let recursive @ Classification::Decided(_) =
-                recursive_line_parameter_at_incident_point(line, point, axis, direction, policy)?
+            && let Some(recursive) = decided!(
+                crate::policy::optional_predicate(recursive_line_parameter_at_incident_point(
+                    line, point, axis, direction, policy
+                )?),
+                Ok
+            )
         {
-            return Ok(recursive);
+            return Ok(Classification::Decided(recursive));
         }
         let (start, delta) = match axis {
             Axis2::X => (line.start().x(), line.end().x() - line.start().x()),
@@ -9941,15 +10057,20 @@ pub(crate) fn affine_line_parameter_at_incident_point(
         // Try the source root under strict predicates only, so this form
         // never consumes approximate evidence; otherwise use the recursive
         // projective parameter below.
-        if let Classification::Decided(parameter) =
-            point_affine_form_parameter(point, &[a, b, offset], &policy.strict_counterpart())?
-        {
+        if let Some(parameter) = decided!(
+            crate::policy::optional_predicate(point_affine_form_parameter(
+                point,
+                &[a, b, offset],
+                &policy.strict_counterpart()
+            )?),
+            Ok
+        ) {
             return Ok(Classification::Decided(parameter));
         }
     }
     let recursive =
         recursive_line_parameter_at_incident_point(line, point, axis, direction, policy)?;
-    if matches!(recursive, Classification::Uncertain(reason) if reason != UncertaintyReason::BudgetExhausted)
+    if matches!(recursive, Classification::Uncertain(reason) if !reason.is_resource_failure())
         && point_retains_joint_field(point)
     {
         let (start, delta) = match axis {
@@ -9987,6 +10108,9 @@ pub(crate) fn recursive_affine_line_parameter_at_incident_point(
     recursive_line_parameter_at_incident_point(line, point, axis, direction, policy)
 }
 
+/// Normalize the selected coordinate difference by the directed line
+/// delta in a common projective field. Keep the denominator positive
+/// and attach the original affine identity for later equality tests.
 fn recursive_line_parameter_at_incident_point(
     line: &LineSeg2,
     point: &CurvePoint2,
@@ -10071,6 +10195,10 @@ fn recursive_line_parameter_at_incident_point(
     }))
 }
 
+/// Select a monotone component for two distinct endpoints. Rounded
+/// midpoints schedule the axes only. Strict box separation or a
+/// coordinate comparison must establish traversal. Return uncertainty
+/// when neither component supplies an order.
 fn algebraic_chord_parameter_axis(
     start: &CurvePoint2,
     end: &CurvePoint2,

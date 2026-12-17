@@ -7878,6 +7878,8 @@ fn independent_represented_unit_tangents_keep_exact_forward_and_reverse_relation
     }
 }
 
+/// Order a crossing at x=2 beyond the witness [0,1] against
+/// points on either side, then reverse the chord.
 #[test]
 fn chord_pair_orders_support_intersections_beyond_a_finite_witness() {
     use crate::classify::LineSide::Left;
@@ -7933,6 +7935,8 @@ fn chord_pair_orders_support_intersections_beyond_a_finite_witness() {
     }
 }
 
+/// Trimming a horizontal support to the crossings at x=1 and x=3
+/// must retain the represented midpoint at x=2.
 #[test]
 fn provenance_support_represents_a_chord_between_correlated_cuts() {
     use crate::classify::LineSide::{Left, Right};
@@ -9639,6 +9643,8 @@ fn algebraic_chord_pair_handles_endpoint_disjoint_and_collinear_fast_paths() {
     }
 }
 
+/// Cardinal supports recover the analytic coordinate in bounded
+/// passes without populating the projective point cache.
 #[test]
 fn chord_pair_axis_order_reuses_analytic_support_coordinates() {
     let half = r!(1 / 2);
@@ -9732,6 +9738,8 @@ fn chord_pair_axis_order_reuses_analytic_support_coordinates() {
     }
 }
 
+/// Two oblique supports meet at the analytic point. Compare tiny
+/// shifts along both axes without independent scalar projection.
 #[test]
 fn mixed_chord_pair_axis_order_keeps_oblique_supports_in_the_retained_field() {
     let half = r!(1 / 2);
@@ -29868,6 +29876,8 @@ fn zero_distance_retained_point_membership_keeps_stationary_sources() {
     }
 }
 
+/// Locate a correlated center on translated line charts, respecting
+/// the finite range and its regular incident extension.
 #[test]
 fn analytic_parallel_classifies_correlated_chord_pair_points() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -29942,6 +29952,8 @@ fn analytic_parallel_classifies_correlated_chord_pair_points() {
     }
 }
 
+/// Check finite ownership at s=2 and a decreasing continuation
+/// on the same side of the pole, in either traversal.
 #[test]
 fn correlated_point_membership_replays_exterior_rational_domains() {
     // P(s)=(t,t²), t=(s-2)/(2s-1). The native chart has a pole at
@@ -61968,3 +61980,6 @@ mod normal_replay;
 
 /// Exact displacement queries across policy, cache and work boundaries.
 mod displacement_replay;
+
+/// Correlated line intersections, orientation transport and retained evidence.
+mod chord_pair_replay;

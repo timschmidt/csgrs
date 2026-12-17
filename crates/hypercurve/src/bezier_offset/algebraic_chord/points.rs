@@ -1,14 +1,27 @@
 //! Chord-pair, chord-parallel and cusp-chord-derived points.
 
 use super::*;
+use crate::policy::optional_predicate;
 
 impl BezierAlgebraicChordPairPoint2 {
     /// Admit the construction and its supporting chords in the current predicate pass.
     /// A permitted qualified dependency contributes to the caller's certainty receipt.
     pub(crate) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
+        decided!(crate::policy::decided_after_work(()));
         decided!(policy.consume_retained_policy(self.data.policy));
         decided!(policy.consume_retained_policy(self.data.first.policy()));
         policy.consume_retained_policy(self.data.second.policy())
+    }
+
+    /// Admit both the intersection and the line used to order or
+    /// classify it, even if the two share an authored support.
+    fn consume_with_chord(
+        &self,
+        chord: &BezierAlgebraicChord2,
+        policy: &CurveContext,
+    ) -> Classification<()> {
+        decided!(self.consume_policy(policy));
+        policy.consume_retained_policy(chord.policy())
     }
 
     /// Check policy compatibility without consuming the construction in a predicate.
@@ -27,7 +40,7 @@ impl BezierAlgebraicChordPairPoint2 {
         bounds: &Aabb2,
         policy: &CurveContext,
     ) -> CurveResult<Option<(BezierAlgebraicChord2, bool)>> {
-        if !self.accepts_policy(policy) {
+        if !admit_optional_projection(self.consume_with_chord(boundary, policy))? {
             return Ok(None);
         }
         let supports = [&self.data.first, &self.data.second];
@@ -78,6 +91,9 @@ impl BezierAlgebraicChordPairPoint2 {
             let source_cross_is_positive = match probe.tangent_cross_sign(boundary, policy)? {
                 Classification::Decided(RealSign::Positive) => true,
                 Classification::Decided(RealSign::Negative) => false,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
+                }
                 Classification::Decided(RealSign::Zero) | Classification::Uncertain(_) => {
                     continue;
                 }
@@ -144,6 +160,9 @@ impl BezierAlgebraicChordPairPoint2 {
         }
     }
 
+    /// Record an intersection from the two endpoint-side pairs and the
+    /// ordered tangent cross. The caller certifies nonparallel supports.
+    /// The point may lie beyond one or both finite segments.
     pub(in crate::bezier_offset) fn new(
         first: BezierAlgebraicChord2,
         second: BezierAlgebraicChord2,
@@ -164,6 +183,9 @@ impl BezierAlgebraicChordPairPoint2 {
         )
     }
 
+    /// Record a miter intersection from signed traversal orders at the
+    /// two anchors. The caller supplies the nonzero cross sign and the
+    /// order of the crossing relative to each named endpoint.
     pub(in crate::bezier_offset) fn new_with_anchor_orders(
         first: BezierAlgebraicChord2,
         second: BezierAlgebraicChord2,
@@ -188,18 +210,23 @@ impl BezierAlgebraicChordPairPoint2 {
         )
     }
 
+    /// Share a caller-proved support intersection and start with empty
+    /// projection caches. Retain the policy of both supporting chords
+    /// alongside any decisions consumed during construction.
     pub(in crate::bezier_offset) fn new_with_location(
         first: BezierAlgebraicChord2,
         second: BezierAlgebraicChord2,
         location: BezierAlgebraicChordPairPointLocation2,
         policy: &CurveContext,
     ) -> Self {
+        let policy =
+            policy.retained_object_policy_with_dependencies([first.policy(), second.policy()]);
         Self {
             data: Arc::new(BezierAlgebraicChordPairPointData2 {
                 first,
                 second,
                 location,
-                policy: policy.retained_object_policy(),
+                policy,
                 recursive_support_lines: OnceLock::new(),
                 recursive_point: OnceLock::new(),
                 selected_field_hint: OnceLock::new(),
@@ -231,7 +258,11 @@ impl BezierAlgebraicChordPairPoint2 {
                 "correlated chord point entered parallel incidence under a different policy".into(),
             ));
         }
-        if let Classification::Decided(Some(point)) = self.exact_represented_point(policy)? {
+        decided!(self.consume_policy(policy), Ok);
+        if let Some(point) = decided!(
+            crate::policy::optional_specialization(self.exact_represented_point(policy)?),
+            Ok
+        ) {
             return parallel.visit_point_incidence_evidence(
                 &point.into(),
                 range,
@@ -271,24 +302,30 @@ impl BezierAlgebraicChordPairPoint2 {
         // An affine image can reuse the point's retained field and inverse
         // parameter directly. The line is an infinite support witness; only
         // the actual finite range and regular incident continuation clip it.
-        if let Classification::Decided(Some(component)) =
-            parallel.exact_rational_parallel_component_on_regular_range(finite, policy)?
-            && let Some(line) = component.curve().exact_linear_parameterization_line()
+        if let Some(component) = decided!(
+            crate::policy::optional_specialization(
+                parallel.exact_rational_parallel_component_on_regular_range(finite, policy)?
+            ),
+            Ok
+        ) && let Some(line) = component.curve().exact_linear_parameterization_line()
         {
             let support = BezierAlgebraicChord2::try_new(
                 line.start().clone().into(),
                 line.end().clone().into(),
                 policy,
             )?;
-            if let Classification::Decided(support) = support {
+            if let Some(support) = decided!(optional_predicate(support), Ok) {
                 match support.oriented_support_side(&query, policy)? {
                     Classification::Decided(
                         crate::classify::LineSide::Left | crate::classify::LineSide::Right,
                     ) => return Ok(Classification::Decided(ControlFlow::Continue(()))),
                     Classification::Decided(crate::classify::LineSide::On) => {
-                        if let Classification::Decided(parameter) =
-                            affine_line_parameter_at_incident_point(&line, &query, policy)?
-                        {
+                        if let Some(parameter) = decided!(
+                            optional_predicate(affine_line_parameter_at_incident_point(
+                                &line, &query, policy
+                            )?),
+                            Ok
+                        ) {
                             let contains =
                                 policy.strict_predicate_pass(
                                     || match CurveParameterDomain2::new(finite, None)
@@ -302,7 +339,7 @@ impl BezierAlgebraicChordPairPoint2 {
                                         result => Ok(result),
                                     },
                                 )?;
-                            if let Classification::Decided(contains) = contains {
+                            if let Some(contains) = decided!(optional_predicate(contains), Ok) {
                                 return Ok(Classification::Decided(if contains {
                                     visitor(Some(&parameter))
                                 } else {
@@ -310,6 +347,9 @@ impl BezierAlgebraicChordPairPoint2 {
                                 }));
                             }
                         }
+                    }
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
                     }
                     Classification::Uncertain(_) => {}
                 }
@@ -330,6 +370,9 @@ impl BezierAlgebraicChordPairPoint2 {
                     continue;
                 }
                 Classification::Uncertain(reason) => {
+                    if reason.is_resource_failure() {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     uncertainty.get_or_insert(reason);
                     continue;
                 }
@@ -356,6 +399,9 @@ impl BezierAlgebraicChordPairPoint2 {
                     )? {
                     Classification::Decided(intersections) => intersections,
                     Classification::Uncertain(reason) => {
+                        if reason.is_resource_failure() {
+                            return Ok(Classification::Uncertain(reason));
+                        }
                         contact_uncertainty.get_or_insert(reason);
                         continue;
                     }
@@ -376,6 +422,9 @@ impl BezierAlgebraicChordPairPoint2 {
                         }
                         Classification::Decided(false) => {}
                         Classification::Uncertain(reason) => {
+                            if reason.is_resource_failure() {
+                                return Ok(Classification::Uncertain(reason));
+                            }
                             contact_uncertainty.get_or_insert(reason);
                         }
                     }
@@ -514,6 +563,9 @@ impl BezierAlgebraicChordPairPoint2 {
         )))
     }
 
+    /// Find a cardinal support fixing this coordinate. Prefer an
+    /// endpoint outside the chord-pair representation to avoid recursive
+    /// projection. No usable support leaves the ordering uncertain.
     pub(in crate::bezier_offset) fn constant_axis_support_point(
         &self,
         axis: Axis2,
@@ -524,6 +576,7 @@ impl BezierAlgebraicChordPairPoint2 {
                 "correlated chord point was replayed under a different predicate policy".into(),
             ));
         }
+        decided!(self.consume_policy(policy), Ok);
         let mut uncertainty = None;
         for chord in [&self.data.first, &self.data.second] {
             let constant_coordinate = match chord.certified_axis_direction() {
@@ -562,6 +615,8 @@ impl BezierAlgebraicChordPairPoint2 {
         ))
     }
 
+    /// Read the fixed coordinate of a cardinal support when its endpoint
+    /// provides a scalar. Other images may require a joint field.
     pub(in crate::bezier_offset) fn exact_axis_coordinate(
         &self,
         axis: Axis2,
@@ -602,9 +657,7 @@ impl BezierAlgebraicChordPairPoint2 {
         &self,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<Point2>>> {
-        if !self.accepts_policy(policy) {
-            return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
-        }
+        decided!(self.consume_policy(policy), Ok);
         let x = self.exact_axis_coordinate(Axis2::X, policy)?;
         let y = self.exact_axis_coordinate(Axis2::Y, policy)?;
         if let (Classification::Decided(Some(x)), Classification::Decided(Some(y))) = (&x, &y) {
@@ -645,6 +698,7 @@ impl BezierAlgebraicChordPairPoint2 {
                     .into(),
             ));
         }
+        decided!(self.consume_policy(policy), Ok);
         if let Some(point) = self.data.recursive_point.get() {
             return Ok(Classification::Decided(Some(point.clone())));
         }
@@ -808,6 +862,7 @@ impl BezierAlgebraicChordPairPoint2 {
                 "correlated chord point was represented under a different predicate policy".into(),
             ));
         }
+        decided!(self.consume_policy(policy), Ok);
         let first = self.data.first.retained_support();
         let second = self.data.second.retained_support();
         let represented_first = represented_parallel_chord_support(first, policy)?;
@@ -953,10 +1008,12 @@ impl BezierAlgebraicChordPairPoint2 {
         ))
     }
 
+    /// Test identity or incidence on both nonparallel supports, then
+    /// try to separate the boxes. A terminal equality requires the last
+    /// refinement level and explicit permission for approximation.
     pub(crate) fn same_point(&self, other: &Self, policy: &CurveContext) -> Classification<bool> {
-        if !self.accepts_policy(policy) || !other.accepts_policy(policy) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
+        decided!(self.consume_policy(policy));
+        decided!(other.consume_policy(policy));
         if self == other {
             return Classification::Decided(true);
         }
@@ -968,7 +1025,11 @@ impl BezierAlgebraicChordPairPoint2 {
                 Ok(Classification::Decided(
                     crate::classify::LineSide::Left | crate::classify::LineSide::Right,
                 )) => return Classification::Decided(false),
-                Ok(Classification::Uncertain(reason)) => {
+                Ok(Classification::Uncertain(reason))
+                | Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                    if reason.is_resource_failure() {
+                        return Classification::Uncertain(reason);
+                    }
                     incidence_uncertainty.get_or_insert(reason);
                     incident_with_both = false;
                 }
@@ -983,12 +1044,19 @@ impl BezierAlgebraicChordPairPoint2 {
         }
         let mut terminal_refined = false;
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            if let (Classification::Decided(first), Classification::Decided(second)) = (
-                self.conservative_bounds_refined(refinement_steps, policy),
-                other.conservative_bounds_refined(refinement_steps, policy),
+            if let (Some(first), Some(second)) = (
+                decided!(optional_predicate(
+                    self.conservative_bounds_refined(refinement_steps, policy)
+                )),
+                decided!(optional_predicate(
+                    other.conservative_bounds_refined(refinement_steps, policy)
+                )),
             ) {
                 terminal_refined |= refinement_steps == 512;
-                if first.overlaps_with_policy(&second, policy) == Classification::Decided(false) {
+                if decided!(optional_predicate(
+                    first.overlaps_with_policy(&second, policy)
+                )) == Some(false)
+                {
                     return Classification::Decided(false);
                 }
             }
@@ -1021,6 +1089,9 @@ impl BezierAlgebraicChordPairPoint2 {
             // descendant endpoint's complete recursive tower. This authority
             // is therefore wholly outside speculative bounded dispatch; the
             // full STRICT pass (or APPROXIMATE_512 terminal pass) re-enters it.
+            return Ok(None);
+        }
+        if !admit_optional_projection(self.consume_with_chord(chord, policy))? {
             return Ok(None);
         }
         let first = self.data.first.retained_support();
@@ -1396,6 +1467,9 @@ impl BezierAlgebraicChordPairPoint2 {
         else {
             return Ok(None);
         };
+        if !admit_optional_projection(self.consume_with_chord(chord, policy))? {
+            return Ok(None);
+        }
         let endpoints = [chord.start(), chord.end()];
         let side_sign = |support: &BezierAlgebraicChord2,
                          point: &CurvePoint2|
@@ -1428,11 +1502,21 @@ impl BezierAlgebraicChordPairPoint2 {
                         "algebraic-chord-pair-side-kernel",
                         "nested-endpoint-incidence-pluecker-sign",
                     );
-                    return Ok(Some(match side {
+                    // The nested determinant used the root line. Both endpoint
+                    // signs must refer to the same finite traversal as the
+                    // stored tangent cross, including on reversed subchords.
+                    let sign = match side {
                         crate::classify::LineSide::Left => RealSign::Positive,
                         crate::classify::LineSide::On => RealSign::Zero,
                         crate::classify::LineSide::Right => RealSign::Negative,
-                    }));
+                    };
+                    return Ok(Some(
+                        if support.retained_support_orientation_is_reversed() {
+                            product_sign(sign, RealSign::Negative)
+                        } else {
+                            sign
+                        },
+                    ));
                 }
             }
             let classify = || -> CurveResult<Classification<crate::classify::LineSide>> {
@@ -1475,6 +1559,9 @@ impl BezierAlgebraicChordPairPoint2 {
                 Classification::Decided(crate::classify::LineSide::On) => Some(RealSign::Zero),
                 Classification::Decided(crate::classify::LineSide::Right) => {
                     Some(RealSign::Negative)
+                }
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Err(CurveError::UncertainFiniteCurveProjection { reason });
                 }
                 Classification::Uncertain(_) => None,
             })
@@ -1528,6 +1615,10 @@ impl BezierAlgebraicChordPairPoint2 {
         )))
     }
 
+    /// Classify the intersection against a directed supporting line.
+    /// Try bounded evidence before full incidence and determinant work.
+    /// Carry reversal through nested endpoint signs. Only a permitted
+    /// terminal can treat unresolved final boxes as incidence.
     pub(in crate::bezier_offset) fn oriented_side_to_chord(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -1538,10 +1629,11 @@ impl BezierAlgebraicChordPairPoint2 {
                 "correlated chord point was replayed under a different predicate policy".into(),
             ));
         }
+        decided!(self.consume_with_chord(chord, policy), Ok);
         if !policy.has_bounded_exact_predicate_budget() {
             let bounded = policy
                 .bounded_exact_predicate_pass(|| self.oriented_side_to_chord(chord, policy))?;
-            if matches!(bounded, Classification::Decided(_)) {
+            if bounded.is_decided() || bounded.is_resource_failure() {
                 return Ok(bounded);
             }
         }
@@ -1557,7 +1649,7 @@ impl BezierAlgebraicChordPairPoint2 {
         // falling back to coordinate refinement.
         for support in [&self.data.first, &self.data.second] {
             let collinearity = chord.support_collinearity(support, policy)?;
-            if collinearity == Classification::Decided(true) {
+            if decided!(optional_predicate(collinearity), Ok) == Some(true) {
                 return Ok(Classification::Decided(crate::classify::LineSide::On));
             }
         }
@@ -1659,14 +1751,16 @@ impl BezierAlgebraicChordPairPoint2 {
                 BezierAlgebraicChordUnitDisplacement2::Tangent => (Real::one(), Real::zero()),
                 BezierAlgebraicChordUnitDisplacement2::LeftNormal => (Real::zero(), Real::one()),
             };
-            let relation = match chord.tangent_cross_dot_linear_combination_sign(
-                &endpoint.data.source,
-                &cross_scale,
-                &dot_scale,
-                policy,
-            )? {
-                Classification::Decided(sign) => sign,
-                Classification::Uncertain(_) => continue,
+            let Some(relation) = decided!(
+                optional_predicate(chord.tangent_cross_dot_linear_combination_sign(
+                    &endpoint.data.source,
+                    &cross_scale,
+                    &dot_scale,
+                    policy,
+                )?),
+                Ok
+            ) else {
+                continue;
             };
             let side = crate::classify::LineSide::from_real_sign(product_sign(
                 product_sign(relation, distance_sign),
@@ -1723,17 +1817,24 @@ impl BezierAlgebraicChordPairPoint2 {
                 // This is a sufficient accelerator, not the complete side
                 // predicate. Keep it on bounded boxes and leave an unresolved
                 // anchor to the exact determinant fallback below.
-                let anchor_side = match chord
-                    .oriented_side_by_refinement_with_limit(anchor, policy, 8, false, true)?
-                {
-                    Classification::Decided(side) => side,
-                    Classification::Uncertain(_) => continue,
+                let Some(anchor_side) =
+                    decided!(
+                        optional_predicate(chord.oriented_side_by_refinement_with_limit(
+                            anchor, policy, 8, false, true
+                        )?),
+                        Ok
+                    )
+                else {
+                    continue;
                 };
-                let cross = match policy
-                    .strict_predicate_pass(|| chord.tangent_cross_sign(support, policy))?
-                {
-                    Classification::Decided(sign) => sign,
-                    Classification::Uncertain(_) => continue,
+                let Some(cross) = decided!(
+                    optional_predicate(
+                        policy
+                            .strict_predicate_pass(|| chord.tangent_cross_sign(support, policy))?
+                    ),
+                    Ok
+                ) else {
+                    continue;
                 };
                 let displacement_sign = match order {
                     std::cmp::Ordering::Less => RealSign::Negative,
@@ -1814,19 +1915,30 @@ impl BezierAlgebraicChordPairPoint2 {
             if policy.has_bounded_exact_predicate_budget() && refinement_steps > 8 {
                 break;
             }
-            let Classification::Decided(point) =
-                self.conservative_bounds_refined(refinement_steps, policy)
-            else {
+            let Some(point) = decided!(
+                optional_predicate(self.conservative_bounds_refined(refinement_steps, policy)),
+                Ok
+            ) else {
                 continue;
             };
-            let Classification::Decided(start) =
-                algebraic_chord_endpoint_bounds_refined(support.start(), refinement_steps, policy)
-            else {
+            let Some(start) = decided!(
+                optional_predicate(algebraic_chord_endpoint_bounds_refined(
+                    support.start(),
+                    refinement_steps,
+                    policy
+                )),
+                Ok
+            ) else {
                 continue;
             };
-            let Classification::Decided(end) =
-                algebraic_chord_endpoint_bounds_refined(support.end(), refinement_steps, policy)
-            else {
+            let Some(end) = decided!(
+                optional_predicate(algebraic_chord_endpoint_bounds_refined(
+                    support.end(),
+                    refinement_steps,
+                    policy
+                )),
+                Ok
+            ) else {
                 continue;
             };
             terminal_refined |= refinement_steps == 512;
@@ -1894,42 +2006,45 @@ impl BezierAlgebraicChordPairPoint2 {
         Ok(Classification::Uncertain(UncertaintyReason::Predicate))
     }
 
+    /// Admit the point before requiring strict signs for its enclosure.
+    /// The returned box retains the construction qualification. Work
+    /// exhaustion prevents publication even after a successful bound.
     pub(crate) fn conservative_bounds_refined(
         &self,
         refinement_steps: usize,
         policy: &CurveContext,
     ) -> Classification<Aabb2> {
-        if !self.accepts_policy(policy) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
-        }
+        decided!(self.consume_policy(policy));
         // A conservative enclosure is construction evidence even when the
         // caller permits a terminal approximate topology decision. Preserve
         // its retained policy identity while requiring exact interval signs.
-        policy
-            .strict_predicate_pass(|| self.intersection_bounds_refined(refinement_steps, policy))
-            .map_or(
-                Classification::Uncertain(UncertaintyReason::Ordering),
-                Classification::Decided,
-            )
+        crate::policy::classification_after_work(
+            policy.strict_predicate_pass(|| {
+                self.intersection_bounds_refined(refinement_steps, policy)
+            }),
+        )
     }
 
-    pub(in crate::bezier_offset) fn intersection_bounds_refined(
+    /// Combine independent fixed coordinates for perpendicular cardinal
+    /// lines. Otherwise enclose the affine intersection by interval cross
+    /// products. A denominator interval containing zero can block division.
+    fn intersection_bounds_refined(
         &self,
         refinement_steps: usize,
         policy: &CurveContext,
-    ) -> Option<Aabb2> {
+    ) -> Classification<Aabb2> {
         let first = self.data.first.retained_support();
         let second = self.data.second.retained_support();
         let endpoint_bounds = |point: &CurvePoint2| {
-            let Classification::Decided(bounds) =
-                algebraic_chord_endpoint_local_bounds_refined(point, refinement_steps, policy)
-            else {
-                return None;
-            };
+            let bounds = decided!(algebraic_chord_endpoint_local_bounds_refined(
+                point,
+                refinement_steps,
+                policy
+            ));
             // Only an outer enclosure is needed by the support determinant.
             // Rational endpoints avoid replaying unrelated scalar expressions
             // during interval arithmetic and continue tightening on demand.
-            Some(
+            Classification::Decided(
                 bounds
                     .certified_rational_outer_envelope(refinement_steps)
                     .unwrap_or(bounds),
@@ -1941,8 +2056,7 @@ impl BezierAlgebraicChordPairPoint2 {
         ) && first_direction.axis() != second_direction.axis()
         {
             let constant_coordinate = |chord: &BezierAlgebraicChord2, axis: Axis2| {
-                let bounds = endpoint_bounds(chord.start())?;
-                Some(real_interval_from_axis(&bounds, axis))
+                endpoint_bounds(chord.start()).map(|bounds| real_interval_from_axis(&bounds, axis))
             };
             let vertical = if first_direction.axis() == Axis2::Y {
                 first
@@ -1954,72 +2068,87 @@ impl BezierAlgebraicChordPairPoint2 {
             } else {
                 second
             };
-            let x = constant_coordinate(vertical, Axis2::X)?;
-            let y = constant_coordinate(horizontal, Axis2::Y)?;
-            return Some(Aabb2::new_unchecked(
+            let x = decided!(constant_coordinate(vertical, Axis2::X));
+            let y = decided!(constant_coordinate(horizontal, Axis2::Y));
+            return Classification::Decided(Aabb2::new_unchecked(
                 Point2::new(x.lower, y.lower),
                 Point2::new(x.upper, y.upper),
             ));
         }
-        let first_start = endpoint_bounds(first.start())?;
-        let first_end = endpoint_bounds(first.end())?;
-        let second_start = endpoint_bounds(second.start())?;
-        let second_end = endpoint_bounds(second.end())?;
-        let coordinate = |bounds: &Aabb2, axis| real_interval_from_axis(bounds, axis);
-        let first_start_x = coordinate(&first_start, Axis2::X);
-        let first_start_y = coordinate(&first_start, Axis2::Y);
-        let first_delta_x = coordinate(&first_end, Axis2::X).subtract(&first_start_x);
-        let first_delta_y = coordinate(&first_end, Axis2::Y).subtract(&first_start_y);
-        let second_start_x = coordinate(&second_start, Axis2::X);
-        let second_start_y = coordinate(&second_start, Axis2::Y);
-        let second_delta_x = coordinate(&second_end, Axis2::X).subtract(&second_start_x);
-        let second_delta_y = coordinate(&second_end, Axis2::Y).subtract(&second_start_y);
-        let cross = |first_x: &RealInterval,
-                     first_y: &RealInterval,
-                     second_x: &RealInterval,
-                     second_y: &RealInterval| {
-            Some(
-                first_x
-                    .multiply(second_y)?
-                    .subtract(&first_y.multiply(second_x)?),
-            )
-        };
-        let denominator = cross(
-            &first_delta_x,
-            &first_delta_y,
-            &second_delta_x,
-            &second_delta_y,
-        )?;
-        let origin_delta_x = second_start_x.subtract(&first_start_x);
-        let origin_delta_y = second_start_y.subtract(&first_start_y);
-        let numerator = cross(
-            &origin_delta_x,
-            &origin_delta_y,
-            &second_delta_x,
-            &second_delta_y,
-        )?;
-        let parameter = numerator.divide(&denominator)?;
-        let x = first_start_x.add(&parameter.multiply(&first_delta_x)?);
-        let y = first_start_y.add(&parameter.multiply(&first_delta_y)?);
-        if compare_reals(&x.lower, &x.upper, &CurveContext::STRICT)? == std::cmp::Ordering::Greater
-            || compare_reals(&y.lower, &y.upper, &CurveContext::STRICT)?
+        let first_start = decided!(endpoint_bounds(first.start()));
+        let first_end = decided!(endpoint_bounds(first.end()));
+        let second_start = decided!(endpoint_bounds(second.start()));
+        let second_end = decided!(endpoint_bounds(second.end()));
+        let enclose = || {
+            let coordinate = |bounds: &Aabb2, axis| real_interval_from_axis(bounds, axis);
+            let first_start_x = coordinate(&first_start, Axis2::X);
+            let first_start_y = coordinate(&first_start, Axis2::Y);
+            let first_delta_x = coordinate(&first_end, Axis2::X).subtract(&first_start_x);
+            let first_delta_y = coordinate(&first_end, Axis2::Y).subtract(&first_start_y);
+            let second_start_x = coordinate(&second_start, Axis2::X);
+            let second_start_y = coordinate(&second_start, Axis2::Y);
+            let second_delta_x = coordinate(&second_end, Axis2::X).subtract(&second_start_x);
+            let second_delta_y = coordinate(&second_end, Axis2::Y).subtract(&second_start_y);
+            let cross = |first_x: &RealInterval,
+                         first_y: &RealInterval,
+                         second_x: &RealInterval,
+                         second_y: &RealInterval| {
+                Some(
+                    first_x
+                        .multiply(second_y)?
+                        .subtract(&first_y.multiply(second_x)?),
+                )
+            };
+            let denominator = cross(
+                &first_delta_x,
+                &first_delta_y,
+                &second_delta_x,
+                &second_delta_y,
+            )?;
+            let origin_delta_x = second_start_x.subtract(&first_start_x);
+            let origin_delta_y = second_start_y.subtract(&first_start_y);
+            let numerator = cross(
+                &origin_delta_x,
+                &origin_delta_y,
+                &second_delta_x,
+                &second_delta_y,
+            )?;
+            let parameter = numerator.divide(&denominator)?;
+            let x = first_start_x.add(&parameter.multiply(&first_delta_x)?);
+            let y = first_start_y.add(&parameter.multiply(&first_delta_y)?);
+            if compare_reals(&x.lower, &x.upper, &CurveContext::STRICT)?
                 == std::cmp::Ordering::Greater
-        {
-            return None;
-        }
-        Some(Aabb2::new_unchecked(
-            Point2::new(x.lower, y.lower),
-            Point2::new(x.upper, y.upper),
-        ))
+                || compare_reals(&y.lower, &y.upper, &CurveContext::STRICT)?
+                    == std::cmp::Ordering::Greater
+            {
+                return None;
+            }
+            Some(Aabb2::new_unchecked(
+                Point2::new(x.lower, y.lower),
+                Point2::new(x.upper, y.upper),
+            ))
+        };
+        enclose().map_or(
+            Classification::Uncertain(UncertaintyReason::Ordering),
+            Classification::Decided,
+        )
     }
 
+    /// Separate disjoint boxes or opposite anchor orders before testing
+    /// both support incidences. Bounded passes may decline. Unrelated
+    /// representations can still separate by later refinement.
     pub(crate) fn same_point_evidence(
         &self,
         other: &CurvePoint2,
         policy: &CurveContext,
     ) -> Classification<bool> {
-        if !self.accepts_policy(policy) {
-            return Classification::Uncertain(UncertaintyReason::Unsupported);
+        decided!(self.consume_policy(policy));
+        match other.validate_image(policy) {
+            Ok(admission) => decided!(admission),
+            Err(CurveError::UncertainFiniteCurveProjection { reason }) => {
+                return Classification::Uncertain(reason);
+            }
+            Err(_) => return Classification::Uncertain(UncertaintyReason::Unsupported),
         }
         // Contact reconciliation compares every newly discovered point with
         // earlier vertices.  Most pairs are unrelated, and their retained
@@ -2028,9 +2157,13 @@ impl BezierAlgebraicChordPairPoint2 {
         // is evidence here; overlapping boxes continue to exact incidence.
         let pair = CurvePoint2::from(self.clone());
         for refinement_steps in [0, 2, 4, 8] {
-            let (Classification::Decided(pair_bounds), Classification::Decided(other_bounds)) = (
-                algebraic_chord_endpoint_local_bounds_refined(&pair, refinement_steps, policy),
-                algebraic_chord_endpoint_local_bounds_refined(other, refinement_steps, policy),
+            let (Some(pair_bounds), Some(other_bounds)) = (
+                decided!(optional_predicate(
+                    algebraic_chord_endpoint_local_bounds_refined(&pair, refinement_steps, policy)
+                )),
+                decided!(optional_predicate(
+                    algebraic_chord_endpoint_local_bounds_refined(other, refinement_steps, policy)
+                )),
             ) else {
                 continue;
             };
@@ -2104,6 +2237,12 @@ impl BezierAlgebraicChordPairPoint2 {
             }
         };
         let incidence = match (classify(&self.data.first), classify(&self.data.second)) {
+            (Classification::Uncertain(reason), _) if reason.is_resource_failure() => {
+                return Classification::Uncertain(reason);
+            }
+            (_, Classification::Uncertain(reason)) if reason.is_resource_failure() => {
+                return Classification::Uncertain(reason);
+            }
             (
                 Classification::Decided(crate::classify::LineSide::On),
                 Classification::Decided(crate::classify::LineSide::On),
@@ -2126,11 +2265,15 @@ impl BezierAlgebraicChordPairPoint2 {
         // inequality without flattening either point into coordinates.
         let point = CurvePoint2::from(self.clone());
         match retained_point_evidence_equality_by_refinement(&point, other, policy) {
-            decided @ Classification::Decided(_) => decided,
-            Classification::Uncertain(_) => incidence,
+            Classification::Uncertain(reason) if !reason.is_resource_failure() => incidence,
+            result => result,
         }
     }
 
+    /// Compare the intersection to a point on the same directed line.
+    /// Use retained anchor order, box separation and opposite-support
+    /// incidence when available. A crossing beyond a finite witness
+    /// needs the tangent cross to interpret equal endpoint sides.
     pub(in crate::bezier_offset) fn cmp_on_chord_to_evidence(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -2142,6 +2285,8 @@ impl BezierAlgebraicChordPairPoint2 {
                 "correlated chord point was replayed under a different predicate policy".into(),
             ));
         }
+        decided!(self.consume_with_chord(chord, policy), Ok);
+        decided!(other.validate_image(policy)?, Ok);
         if matches!(
             other,
             CurvePoint2(CurvePointData2::AlgebraicChordPair(point))
@@ -2165,11 +2310,15 @@ impl BezierAlgebraicChordPairPoint2 {
             ) => None,
         };
         let shares_first_support = chord.shares_retained_support(&self.data.first)
-            || chord.support_collinearity(&self.data.first, policy)?
-                == Classification::Decided(true);
+            || decided!(
+                optional_predicate(chord.support_collinearity(&self.data.first, policy)?),
+                Ok
+            ) == Some(true);
         let shares_second_support = chord.shares_retained_support(&self.data.second)
-            || chord.support_collinearity(&self.data.second, policy)?
-                == Classification::Decided(true);
+            || decided!(
+                optional_predicate(chord.support_collinearity(&self.data.second, policy)?),
+                Ok
+            ) == Some(true);
         let (first_sides, second_sides, first_anchor, second_anchor, retained_pair_cross) =
             match self.data.location {
                 BezierAlgebraicChordPairPointLocation2::EndpointSides {
@@ -2397,6 +2546,9 @@ impl BezierAlgebraicChordPairPoint2 {
             let opposite =
                 match BezierAlgebraicChordSupportPredicate2::try_new(opposite_chord, policy)? {
                     Classification::Decided(predicate) => predicate,
+                    Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                        return Ok(Classification::Uncertain(reason));
+                    }
                     Classification::Uncertain(reason) => {
                         return match compare_coordinates()? {
                             decided @ Classification::Decided(_) => Ok(decided),
@@ -2406,6 +2558,9 @@ impl BezierAlgebraicChordPairPoint2 {
                 };
             match opposite.oriented_side(other, policy)? {
                 Classification::Decided(side) => side,
+                Classification::Uncertain(reason) if reason.is_resource_failure() => {
+                    return Ok(Classification::Uncertain(reason));
+                }
                 Classification::Uncertain(reason) => {
                     if let Some(other) = correlated_other {
                         return self.cmp_on_common_chord(chord, other, policy);
@@ -2481,6 +2636,10 @@ impl BezierAlgebraicChordPairPoint2 {
             .map(|reversed| if reversed { order.reverse() } else { order }))
     }
 
+    /// Order two support intersections on the chord's injective axis.
+    /// Reverse the order for decreasing traversal. Unseparated boxes
+    /// leave strict order uncertain unless the records match. A terminal
+    /// tie requires permission and completed final bounds.
     pub(in crate::bezier_offset) fn cmp_on_common_chord(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -2492,15 +2651,23 @@ impl BezierAlgebraicChordPairPoint2 {
                 "correlated chord points were compared under a different predicate policy".into(),
             ));
         }
+        decided!(self.consume_with_chord(chord, policy), Ok);
+        decided!(other.consume_policy(policy), Ok);
         if self == other {
             return Ok(Classification::Decided(std::cmp::Ordering::Equal));
         }
         let axis = chord.data.parameter_axis;
         let mut terminal_refined = false;
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let (Classification::Decided(first), Classification::Decided(second)) = (
-                self.conservative_bounds_refined(refinement_steps, policy),
-                other.conservative_bounds_refined(refinement_steps, policy),
+            let (Some(first), Some(second)) = (
+                decided!(
+                    optional_predicate(self.conservative_bounds_refined(refinement_steps, policy)),
+                    Ok
+                ),
+                decided!(
+                    optional_predicate(other.conservative_bounds_refined(refinement_steps, policy)),
+                    Ok
+                ),
             ) else {
                 continue;
             };

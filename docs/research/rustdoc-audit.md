@@ -50063,6 +50063,95 @@ Local evidence branch `rustdoc-normal-replay-20261216` at
 `da569371abd56c1447f00351f9f24ff1d658e2b0` retains `docs/evidence/2026-12-16-normal-replay`
 (78 files, 1,486,694 bytes, digest `a0df827d4f4483de8b6b841640fa38b184ebea474aae465cc0ce21c56a1abb3d`).
 
+## Chord-pair orientation and parameter replay (16 December 2026)
+
+Starting at `3b774c4a5e7b2342f7dfc12f12b7c2754f37754d`, checked P8–P11,
+P14, P19 and P35–P37 for intersections of two directed nonparallel
+supports, including crossings outside their finite chords, and for
+conversion between chord, rational and affine parameters.
+
+- In `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`
+  reviewed construction from anchor orders and endpoint sides, cardinal
+  coordinates, recursive and scalar projections, parallel incidence,
+  identity, probes, common-axis and anchor order, nested determinants
+  and interval refinement. The nested sign shortcut used a forward
+  root for one endpoint and the finite traversal for the other.
+  Transport the root sign through reversal before using the stored
+  tangent cross. For the origin and a query (0,h) to (2,h), the signed
+  area is −2h. The first endpoint is itself a support intersection.
+  Reversing a defining chord preserves the answer. Reversing the
+  query negates it. Exercise h = ±1 and both policies.
+- Pair construction retains both chord dependencies. Check them and
+  the query before reading cached coordinates or using a shared
+  support, identity or order certificate. The general point wrapper
+  already checked the intersection in image validation. These direct
+  paths can also run independently. The private intersection enclosure
+  now returns a classification so a failed refinement can retain
+  `BudgetExhausted`. For 2u^195 = 1 and 0 < u < 1, the selected
+  diagonal (2u²,u) + t(1,1) meets y = 3/2 at x = 2u²−u+3/2 > 1.
+  Exercise cold denial and successful retry on the same pair for
+  both the bound and the comparison against x = 1.
+- In `crates/hypercurve/src/bezier_offset.rs` checked the parameter,
+  contact, partition, overlap and pair records, accessors, parameter
+  comparison, rational point evidence, line inversion and axis choice.
+  Check the chart and the selected image before endpoint or interior
+  shortcuts. Preserve resource refusals in optional conversions.
+  Exercise a denied singleton partition, duplicate endpoints in either
+  insertion order and incompatible endpoint identities.
+- Reviewed the selected-fiber and contact fixtures in
+  `crates/hypercurve/src/bezier_offset/conversion_tests.rs` and added
+  `crates/hypercurve/src/bezier_offset/conversion_tests/chord_pair_replay.rs`.
+  All 27 tests failed on the parent. Two gave the wrong side, seventeen
+  lost the observation receipt, one lost the support policy and one
+  failed to reject a qualified vertex in a strict pass. Five missed an
+  existing work refusal. The cold bound gave ordering uncertainty
+  after the first charge was denied.
+
+Default and all-feature private Rustdoc passed with warnings denied.
+Checked eleven rendered pages and 33 generated methods per build,
+including enum payloads, debug fields, clone order, copying and axis
+equality. Pair equality uses shared storage or the same policy and
+the same two chords in either order. It does not decide general
+geometric equality. The inventories removed 75 declaration gaps
+in the offset root, twelve in the point file and six existing test
+gaps. No missing identities were added. The default and all-feature
+Hypercurve library inventories retain 1,815 and 1,816 declaration gaps
+respectively, none public. The offset root accounts for 277 and the
+point file has none. Expanded tests have prose on 1,274/2,350 and
+1,339/2,415 cases. Derived members, re-exports, other configurations
+and remaining source reviews are separate obligations.
+
+Workspace formatting, all-feature Hypercurve library and test Clippy
+with warnings denied and 25 inventory tool tests passed. Debug passed
+210 focused cases in each configuration. All-feature release passed
+236 library cases, 65 intersections, 57 SVG replays, 15 selected
+point-incidence cases and 14 polynomial charts. HyperBREP passed
+30 extrusion and parameter cases and HyperDRC passed three board
+and outline cases. The rational overlap benchmark completed 250
+iterations and four retained corner edits completed ten each. Nine
+fresh processes ran the nested side, rational overlap and selected
+refinement cases with a maximum peak of 13,156 KiB including the
+harness. This measures fixture completion only. The owner waived
+full workflow checks.
+
+Trace remaining optional side and projection failures through the
+axis and parallel specializations. Check attachment of support and
+endpoint policies by certified chord builders, ordered restrictions,
+merges and affine maps. A separate probe in a temporary checkout of this patch
+reproduced a further orientation failure. Two upper unit circle
+contacts on 2x+y = 21/10 traverse increasing x and decreasing y.
+The contact chord chose y and its support used x. Comparing those
+direction bits mislabeled the chord as reversed. See the follow-up
+for the permanent witness and correction. Recursive scaling can lose the
+reason for a failed tensor reservation or coefficient reduction.
+Check the topology errors in negative projective normalization and
+affine translation against an independently reproduced refusal.
+This pass does not establish general resource accounting or closure.
+
+Local evidence branch `rustdoc-chord-pair-replay-20261216` at
+`8da2173853171b33df25f7e2902bf8dfbb96f0f1` retains `docs/evidence/2026-12-16-chord-pair-replay`
+(63 files, 1,798,365 bytes, digest `45e14d86bd6389abf41ae8953e92f909b3e0b6b4da2146b853563f392c5d3e9a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
