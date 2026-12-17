@@ -202,15 +202,13 @@ impl<'a> CurveRegionBooleanContext<'a> {
                     let Some((first_overlap, second_overlap)) = ranges else {
                         continue;
                     };
-                    if !range_contains_fragment(
+                    if !self.data.carriers[first_carrier_index].range_contains_fragment(
                         first_overlap,
-                        first_range.start(),
-                        first_range.end(),
+                        &first_range,
                         &self.data.policy,
-                    )? || !range_contains_fragment(
+                    )? || !self.data.carriers[second_carrier_index].range_contains_fragment(
                         second_overlap,
-                        second_range.start(),
-                        second_range.end(),
+                        &second_range,
                         &self.data.policy,
                     )? {
                         continue;
@@ -462,10 +460,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         let contains = match carrier_overlap_split_interval(overlap, second, splits)
                         {
                             Some(interval) => interval.contains(&split_index),
-                            None => range_contains_fragment(
+                            None => self.data.carriers[carrier_index].range_contains_fragment(
                                 own_range,
-                                range.start(),
-                                range.end(),
+                                &range,
                                 &self.data.policy,
                             )?,
                         };
@@ -504,10 +501,9 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         &topology.split_fragments[carrier_index],
                     ) {
                         Some(interval) => interval.contains(&split_index),
-                        None => range_contains_fragment(
+                        None => self.data.carriers[carrier_index].range_contains_fragment(
                             overlap_range,
-                            range.start(),
-                            range.end(),
+                            &range,
                             &self.data.policy,
                         )?,
                     };
@@ -933,11 +929,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
         if !exact_local_seeds_cover_arrangement {
             let mut retained_bounds = Vec::with_capacity(self.data.carriers.len());
             for carrier in &self.data.carriers {
-                let cached = carrier.bounds.get_or_init(|| {
-                    carrier
-                        .geometry
-                        .certified_outer_bounds(&carrier.range(), 0, &self.data.policy)
-                });
+                let cached = carrier.coarse_bounds(&self.data.policy);
                 let bounds = match cached {
                     Classification::Decided(bounds) => Some(bounds.clone()),
                     Classification::Uncertain(_) => None,

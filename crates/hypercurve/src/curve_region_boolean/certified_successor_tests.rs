@@ -675,6 +675,9 @@ fn rational_line(start_x: i32, end_x: i32) -> RationalBezier2 {
         .expect("valid rational line")
 }
 
+/// End a horizontal probe at an already selected cubic root. Moving its start past the
+/// first crossing must drop only that crossing, including when the known endpoint is
+/// irrational and traversal reverses.
 #[test]
 fn boundary_probe_reuses_endpoint_incidence_and_keeps_residual_contacts() {
     let fraction = |n: i8, d: i8| (Real::from(n) / Real::from(d)).unwrap();
@@ -848,6 +851,8 @@ fn selected_field_algebraic_chord_rectangle(policy: &CurveContext) -> CurveRegio
     .expect("valid selected-field region")
 }
 
+/// A radius difference needs a tangency witness before it can isolate a contact. Equal
+/// supporting circles must retain the possibility of an overlap.
 #[test]
 fn rational_circle_contact_certificate_keeps_coincident_supports_in_general_replay() {
     let half = r!(1 / 2);
@@ -894,6 +899,8 @@ fn rational_circle_contact_certificate_keeps_coincident_supports_in_general_repl
     }
 }
 
+/// Clip complementary and matching half charts in both traversal directions. A shared
+/// tangent contributes one zero-cross contact exactly when the finite charts own it.
 #[test]
 fn sibling_circle_tangency_preserves_half_chart_and_finite_range_ownership() {
     let half = r!(1 / 2);
@@ -1084,6 +1091,9 @@ fn sibling_circle_tangency_preserves_half_chart_and_finite_range_ownership() {
     }
 }
 
+/// Use the signed cross product of a circular tangent and a radial chord at their
+/// endpoint. The support turn and chord direction control the sign independently of arc
+/// traversal.
 #[test]
 fn isolated_circle_endpoint_contacts_retain_transverse_signs() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1148,6 +1158,9 @@ fn isolated_circle_endpoint_contacts_retain_transverse_signs() {
     }
 }
 
+/// Cross a selected semicircle with a vertical chord through its center. Require a
+/// negative tangent cross, an interior chord parameter and one retained cusp–chord point
+/// in the intersection evidence.
 #[test]
 fn cusp_chord_pair_retains_an_interior_axis_contact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1261,6 +1274,9 @@ fn cusp_chord_pair_retains_an_interior_axis_contact() {
     }
 }
 
+/// Intersect a selected semicircle with an exact oblique segment. Check incidence
+/// against both supports, negative transverse sign and strict membership between the
+/// chord endpoints.
 #[test]
 fn cusp_chord_pair_retains_an_interior_exact_oblique_contact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1379,6 +1395,9 @@ fn cusp_chord_pair_retains_an_interior_exact_oblique_contact() {
     }
 }
 
+/// Give the oblique chord and the circle center independent algebraic fields. Recover a
+/// single negative transverse crossing inside the chord without a Cartesian line
+/// witness.
 #[test]
 fn cusp_chord_pair_retains_an_independent_field_oblique_contact() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1496,6 +1515,8 @@ fn cusp_chord_pair_retains_an_independent_field_oblique_contact() {
     }
 }
 
+/// Sort two pairs of contacts from independently selected circles on one chord. Check
+/// the five consecutive vertex pairs after splitting the combined event list.
 #[test]
 fn shared_chord_splits_contacts_from_independent_selected_circles_in_order() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1583,6 +1604,8 @@ fn shared_chord_splits_contacts_from_independent_selected_circles_in_order() {
     }
 }
 
+/// Supply cuts at 4, 1, 0 and 3 on the horizontal segment. Keep three algebraic chords
+/// with vertex intervals running from 0 through 1 and 3 to 4.
 #[test]
 fn algebraic_chord_carrier_retains_ordered_interior_splits() {
     let policy = CurveContext::STRICT;
@@ -1640,6 +1663,8 @@ fn algebraic_chord_carrier_retains_ordered_interior_splits() {
     }
 }
 
+/// Confirm that preparing an exact retained chord keeps the line support available to
+/// unary regularization.
 #[test]
 fn exact_retained_chord_uses_the_canonical_boolean_carrier() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1685,6 +1710,8 @@ fn exact_retained_chord_uses_the_canonical_boolean_carrier() {
     }
 }
 
+/// Cut a Cartesian segment out of a chord with selected endpoints. The side classifier
+/// must still have access to its parent field evidence.
 #[test]
 fn exact_subfragment_of_algebraic_chord_retains_selected_field_witness() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1757,6 +1784,9 @@ fn assert_trim_endpoint_replay(
     }
 }
 
+/// Trim across a selected rectangle at half height. Replay the two endpoints at the
+/// exact side coordinates and check which vertical chord and parameter own each boundary
+/// contact.
 #[test]
 fn curve_trim_retains_selected_field_algebraic_chord_boundaries() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1814,6 +1844,8 @@ fn curve_trim_retains_selected_field_algebraic_chord_boundaries() {
     }
 }
 
+/// Trim along the rectangle’s lower side in both directions. Replay the selected chord
+/// parameters in source traversal order with certified certainty.
 #[test]
 fn curve_trim_retains_selected_field_algebraic_chord_overlaps() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -1888,6 +1920,8 @@ fn curve_trim_retains_selected_field_algebraic_chord_overlaps() {
     }
 }
 
+/// Carry a transverse contact between a cubic and a related chord into split topology.
+/// Keep the chord parameter and both pieces on either side of the cut.
 #[test]
 fn source_related_algebraic_chord_contact_enters_split_topology() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2038,6 +2072,8 @@ fn source_related_algebraic_chord_contact_enters_split_topology() {
     }
 }
 
+/// Keep both an endpoint crossing and the residual transverse crossing when a source
+/// cubic and related chord are nonadjacent.
 #[test]
 fn nonadjacent_source_chord_pair_replays_endpoint_and_residual_contacts() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2163,6 +2199,8 @@ fn nonadjacent_source_chord_pair_replays_endpoint_and_residual_contacts() {
     }
 }
 
+/// Cross a chord selected in an independent field with a nonadjacent source. Require a
+/// single transverse contact and replay it through topology and the full Boolean batch.
 #[test]
 fn independent_field_algebraic_chord_uses_general_boolean_pair_engine() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2316,6 +2354,9 @@ fn independent_field_algebraic_chord_uses_general_boolean_pair_engine() {
     }
 }
 
+/// Clip a collinear overlap across independent fields. Keep the reversed correspondence
+/// and require empty regularized intersection but nonempty union, difference and
+/// symmetric difference.
 #[test]
 fn independent_field_collinear_chord_overlap_enters_all_boolean_topology() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2546,6 +2587,8 @@ fn independent_field_collinear_chord_overlap_enters_all_boolean_topology() {
     }
 }
 
+/// Publish a same-direction chord overlap as one correspondence with no isolated
+/// contacts. Check both endpoint images and replay the clipped ranges repeatedly.
 #[test]
 fn algebraic_chord_pair_overlap_enters_region_intersection_evidence() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2710,6 +2753,9 @@ fn algebraic_chord_pair_overlap_enters_region_intersection_evidence() {
     }
 }
 
+/// Pair a chord with linear Béziers in both overlap directions, at a positive transverse
+/// crossing and on a disjoint line. Preserve chord parameters separately from scalar
+/// cuts.
 #[test]
 fn algebraic_chord_exact_linear_bezier_pair_replays_all_line_relations() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -2823,6 +2869,8 @@ fn algebraic_chord_exact_linear_bezier_pair_replays_all_line_relations() {
     }
 }
 
+/// Restrict the parallel to three intervals. Only `[2,4]` owns the transverse contact.
+/// Reversal flips its sign while preserving both chart parameters.
 #[test]
 fn parallel_arc_contacts_use_the_requested_exterior_range() {
     let quarter = r!(1 / 4);
@@ -2893,6 +2941,8 @@ fn parallel_arc_contacts_use_the_requested_exterior_range() {
     }
 }
 
+/// Reverse the chart and exchange operands at a represented tangency. Keep both selected
+/// parameters and a zero tangent cross without reporting an overlap.
 #[test]
 fn represented_parallel_arc_tangencies_retain_certified_crossing_evidence() {
     let parallel =
@@ -2961,6 +3011,9 @@ fn represented_parallel_arc_tangencies_retain_certified_crossing_evidence() {
     }
 }
 
+/// Intersect the inner parallel of `(2t,t²)` with the first quadrant of the unit circle.
+/// Preserve the selected crossing and its signed orientation under degree elevation,
+/// chart reversal and operand exchange.
 #[test]
 fn parallel_arc_contacts_retain_conic_parameters_across_elevation_and_reversal() {
     // The inner parallel of (2t,t^2) starts inside the unit circle and
@@ -3077,6 +3130,9 @@ fn parallel_arc_contacts_retain_conic_parameters_across_elevation_and_reversal()
     }
 }
 
+/// Extend the circular chart so its former start moves to parameter `1/3`. Keep the
+/// quartic’s touch at `(0,−1)` as an interior tangency alongside algebraic incidence
+/// evidence.
 #[test]
 fn extended_conic_retains_certified_tangency_in_its_interior() {
     // x = 4t-2, y = -1+x^2+x^4 touches the unit circle at (0,-1)
@@ -3191,6 +3247,8 @@ fn extended_conic_retains_certified_tangency_in_its_interior() {
     }
 }
 
+/// Compare a perpendicular join and a tangent join at the same parallel endpoint. Expect
+/// negative and zero tangent crosses respectively at parameter one.
 #[test]
 fn authored_parallel_support_contact_classifies_perpendicular_and_tangent_joins() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -3784,6 +3842,9 @@ fn evidence_carrier_point(
     point.value
 }
 
+/// Clip chord–parallel intersections to selected and exterior domains, including
+/// reversed traversal. Check both operand orders against the retained contact and
+/// overlap evidence.
 #[test]
 fn algebraic_chord_parallel_boolean_keeps_exterior_and_selected_ranges() {
     let quarter = r!(1 / 4);
@@ -3914,6 +3975,9 @@ fn algebraic_chord_parallel_boolean_keeps_exterior_and_selected_ranges() {
     }
 }
 
+/// Exercise transverse cuts, a vanishing conjugate norm and overlaps on individual
+/// regular branches. Check that the pair kernel keeps the chosen roots, correlated
+/// images and authored chart across these cases.
 #[test]
 fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4532,6 +4596,8 @@ fn algebraic_chord_analytic_parallel_pair_replays_contacts_and_overlap() {
     }
 }
 
+/// Intersect the strict interiors of two selected chords. Use one shared point and
+/// topology vertex for both cuts, retaining two chord fragments per support.
 #[test]
 fn strict_interior_algebraic_chord_pair_contact_splits_both_carriers() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -4860,6 +4926,9 @@ fn strict_interior_algebraic_chord_pair_contact_splits_both_carriers() {
     }
 }
 
+/// Query both visits to a retraced chord before regularization. Preserve the separate
+/// preimages in curve evidence, then check the remaining four-piece loop and empty
+/// region intersection.
 #[test]
 fn noninjective_preimages_survive_curve_queries_and_cancel_from_regions() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5030,6 +5099,8 @@ fn noninjective_preimages_survive_curve_queries_and_cancel_from_regions() {
     }
 }
 
+/// Recover a transverse self-contact on the active parallel range even where the unit
+/// chart reports disjointness. Compare both selected parameters with the expected cuts.
 #[test]
 fn finite_parallel_self_contacts_retain_active_domain() {
     let p = Point2::from_values;
@@ -5103,6 +5174,9 @@ fn finite_parallel_self_contacts_retain_active_domain() {
     }
 }
 
+/// Reenter the regularized self-crossing cubic with finite and elevated representations
+/// in both directions. Check point classifications and material ownership at a regular
+/// boundary point on successive generations.
 #[test]
 fn finite_self_crossing_regions_retain_boundary_ownership_on_reentry() {
     fn certified<T>(outcome: CurveOutcome<T>) -> T {
@@ -5275,6 +5349,9 @@ fn finite_self_crossing_regions_retain_boundary_ownership_on_reentry() {
     }
 }
 
+/// Order four incident rays from three carriers at the origin of a continued parabola.
+/// Compare an independent interior-side ray with propagated faces and check repeated
+/// difference and symmetric difference.
 #[test]
 fn regularization_orders_all_branches_at_a_pinched_algebraic_corner() {
     use crate::RegionPointLocation::{Boundary, Inside, Outside};
@@ -5428,6 +5505,9 @@ fn regularization_orders_all_branches_at_a_pinched_algebraic_corner() {
     }
 }
 
+/// Use signed depth from integer circle equations to check half-integer probes away from
+/// every boundary. Include crossings, tangencies, overlaps and four levels of nesting in
+/// both orientations.
 #[test]
 fn curved_face_windings_preserve_crossings_tangencies_overlaps_and_nested_holes() {
     use crate::CurveRegionLoopRole::{Hole, Material};
@@ -5526,6 +5606,8 @@ fn curved_face_windings_preserve_crossings_tangencies_overlaps_and_nested_holes(
     }
 }
 
+/// Reverse along the same curved image using palindromic control data. Polynomial and
+/// rational retracing must cancel to an empty regularized region.
 #[test]
 fn regularization_removes_symmetric_polynomial_and_rational_retracing() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5590,6 +5672,8 @@ fn regularization_removes_symmetric_polynomial_and_rational_retracing() {
     }
 }
 
+/// Keep the isolated double-root touch at `1/4` separate from the same-direction overlap
+/// after the next zero at `5/8` on a collinear cubic.
 #[test]
 fn noninjective_collinear_chord_dispatch_retains_contacts_and_overlaps() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5693,6 +5777,8 @@ fn noninjective_collinear_chord_dispatch_retains_contacts_and_overlaps() {
     }
 }
 
+/// Let authored adjacency own the endpoint common to a quadratic and its chord. The
+/// general pair query must add no isolated contact there.
 #[test]
 fn adjacent_general_chord_fallback_excludes_the_authored_endpoint() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -5964,6 +6050,7 @@ fn selected_bezier_carrier_preparation_precedes_pair_scheduling() {
 
 /// A selected graph crossing an ordinary Bézier line needs both pair operands
 /// in either order. The polynomial restriction carries its original root selector.
+/// Check that a refused split reports this branch family and can be retried.
 #[test]
 fn surviving_polynomial_bezier_pair_prepares_both_operands() {
     use hypersolve::bivariate_topology::{
@@ -5996,6 +6083,16 @@ fn surviving_polynomial_bezier_pair_prepares_both_operands() {
         true,
     );
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let events = [&polynomial.start, &polynomial.end].map(|p| CarrierEvent {
+            parameter: p.clone(),
+            topology_vertex: None,
+        });
+        let split = || split_polynomial_carrier(&polynomial, branch, &events, &[], &policy);
+        crate::test_support::after_denial(|| {
+            assert!(matches!(split(),Err(ExactCurveError::Blocked(blocker))
+                if blocker.operation()==CurveOperation2::Boolean && blocker.family()==Some(polynomial.family) && blocker.reason()==UncertaintyReason::BudgetExhausted));
+        });
+        assert_eq!(split().unwrap().len(), 1);
         for poly_index in [0, 1] {
             let mut carriers = [polynomial.clone(), injective_test_carrier()];
             carriers.swap(0, poly_index);
@@ -6111,6 +6208,8 @@ fn cusp_test_carrier(
     }
 }
 
+/// Close two complementary cusp semicircles in their selected field. Keep both pieces
+/// when material is on the left and reverse both when material is on the right.
 #[test]
 fn unary_cusp_regularization_samples_sides_in_the_selected_field() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6170,6 +6269,8 @@ fn unary_cusp_regularization_samples_sides_in_the_selected_field() {
     }
 }
 
+/// Use one classification to seed an exterior run next to an algebraic cusp. Check that
+/// every split receives the outside location.
 #[test]
 fn boolean_topology_seeds_a_general_cusp_run_from_an_adjacent_carrier() {
     let local_start = r!(3 / 4);
@@ -6267,6 +6368,8 @@ fn boolean_topology_seeds_a_general_cusp_run_from_an_adjacent_carrier() {
     }
 }
 
+/// Locate a correlated cusp image against squares, curved caps and a parabola in its
+/// source field. Distinguish boundary incidence, ray crossing and tangency.
 #[test]
 fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6487,6 +6590,8 @@ fn affine_region_classifies_a_general_algebraic_cusp_point_in_its_source_field()
     }
 }
 
+/// Clip a shared semicircle to partial carrier domains. Check the exact endpoint
+/// correspondence in both matching and opposite directions.
 #[test]
 fn cusp_overlap_clipping_maps_partial_carriers_in_both_orientations() {
     let quarter = r!(1 / 4);
@@ -6560,6 +6665,9 @@ fn cusp_overlap_clipping_maps_partial_carriers_in_both_orientations() {
     }
 }
 
+/// Allow a proved shared vertex on an injective image to identify cuts whose scalar
+/// order is unresolved. A different vertex still requires an order proof under strict
+/// predicates.
 #[test]
 fn injective_carrier_topology_vertex_canonicalizes_unorderable_parameter_aliases() {
     let policy = CurveContext::STRICT;
@@ -6628,6 +6736,8 @@ fn injective_carrier_topology_vertex_canonicalizes_unorderable_parameter_aliases
     assert_eq!(events.len(), 1);
 }
 
+/// Separate translations of `√(1/2)` by `2⁻⁶⁰⁰` using the exact relation. The policy
+/// permitting approximation must also return certified strict order.
 #[test]
 fn parameter_order_uses_exact_translation_before_approximate_512_terminal() {
     let strict = CurveContext::STRICT;
@@ -6651,6 +6761,9 @@ fn parameter_order_uses_exact_translation_before_approximate_512_terminal() {
     assert_eq!(outcome.certainty, crate::CurveCertainty::Certified);
 }
 
+/// Compare closely translated nested radicals without a supported order proof. Strict
+/// comparison must remain undecided and terminal equality must carry its approximation
+/// receipt.
 #[test]
 fn unsupported_parameter_order_obeys_strict_and_approximate_512_policies() {
     let strict = CurveContext::STRICT;
@@ -6677,6 +6790,8 @@ fn unsupported_parameter_order_obeys_strict_and_approximate_512_policies() {
     );
 }
 
+/// Retain two distinct parameters of a retraced quadratic at one vertex through
+/// insertion and subsequent canonicalization.
 #[test]
 fn noninjective_carrier_retains_distinct_branches_at_one_topology_vertex() {
     let policy = CurveContext::STRICT;
@@ -6713,6 +6828,8 @@ fn noninjective_carrier_retains_distinct_branches_at_one_topology_vertex() {
     assert_eq!(all_events[0].len(), 2);
 }
 
+/// Certify an increasing x coordinate on a quadratic arch and withhold the same
+/// injectivity proof from a segment that doubles back.
 #[test]
 fn polynomial_control_polygon_certifies_only_monotone_injective_axis() {
     let monotone =
@@ -6731,6 +6848,8 @@ fn polynomial_control_polygon_certifies_only_monotone_injective_axis() {
     }
 }
 
+/// Reconcile deferred cuts after a transitive vertex merge. Only the injective carrier
+/// may coalesce aliases and contact records must refer to the surviving vertex.
 #[test]
 fn transitive_topology_merge_canonicalizes_deferred_injective_aliases() {
     let policy = CurveContext::STRICT;
@@ -6898,6 +7017,8 @@ fn assert_monotone_parallel_pair_proofs_match_complete_solver(
     }
 }
 
+/// Split a regular source’s parallel at both interior cusps in either direction. Require
+/// four endpoint visits and nonempty results from normalization and further expansion.
 #[test]
 fn selected_parallel_arrangement_splits_interior_cusps() {
     let parallel = QuadraticBezier2::new(pt!(-1, 1), pt!(0, -1), pt!(1, 1))
@@ -6988,6 +7109,8 @@ fn selected_parallel_arrangement_splits_interior_cusps() {
     }
 }
 
+/// Recover both visits to `(0,5/4)` on a parabolic parallel. Separate injectivity proofs
+/// on the outer thirds cannot exclude equality across the intervening cusps.
 #[test]
 fn cusp_separated_parallel_contacts_are_not_declared_distinct() {
     let q = |n, d| (Real::from(n) / Real::from(d)).unwrap();
@@ -7077,6 +7200,8 @@ fn cusp_separated_parallel_contacts_are_not_declared_distinct() {
     }
 }
 
+/// Compare unary pair pruning on monotone parallel intervals with the full solver,
+/// including a reversed construction where the proof may decline.
 #[test]
 fn monotone_parallel_ranges_remove_only_proven_unary_pairs() {
     let policy = CurveContext::STRICT;
@@ -7258,6 +7383,9 @@ fn half_point(x: i8, y: i8) -> Point2 {
     Point2::new(Real::from(x) * &half, Real::from(y) * &half)
 }
 
+/// Check overlapping squares for two seam-free exclusive-or loops, identical operands
+/// for empty output and nested operands for hole ownership. Compare point
+/// classifications on the public and fallback paths.
 #[test]
 fn xor_composition_fallback_removes_coincident_seams() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7341,6 +7469,9 @@ fn xor_composition_fallback_removes_coincident_seams() {
     }
 }
 
+/// Inspect lazy operand bounds before and after carrier rejection. Check sharing,
+/// skipped finer levels and retry at a different refinement when the first enclosure is
+/// unavailable.
 #[test]
 fn operand_bounds_are_lazy_shared_and_policy_neutral() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -7415,6 +7546,8 @@ fn operand_bounds_are_lazy_shared_and_policy_neutral() {
     }
 }
 
+/// Compare indexed candidates with a Cartesian pass over 4,096 authored pairs. Unknown
+/// boxes on either side must preserve every surviving pair in source order.
 #[test]
 fn retained_aabb_candidates_match_cartesian_pairs_in_authored_order() {
     let region = |offset, policy: &CurveContext| {
@@ -7518,6 +7651,8 @@ fn retained_aabb_candidates_match_cartesian_pairs_in_authored_order() {
     }
 }
 
+/// Compare signed areas and a grid of point classifications for all four operations on
+/// overlapping squares, forcing the general arrangement alongside the native path.
 #[test]
 fn native_region_fast_path_matches_forced_general_arrangement() {
     let first = square_region(0, 0, 4, 4);
@@ -7993,6 +8128,9 @@ fn certified_branch_order_matches_exact_vector_order() {
     }
 }
 
+/// Test a tangent circle and a transverse line at the same selected affine trim. Move
+/// each by a positive gap and verify finite ownership under operand exchange and
+/// reversal.
 #[test]
 fn native_affine_parallel_pairs_retain_selected_trim_parameters() {
     let policy = CurveContext::STRICT;
@@ -8219,6 +8357,8 @@ fn native_affine_parallel_pairs_retain_selected_trim_parameters() {
     }
 }
 
+/// Deny work during a circular parallel trim and retry with fresh resources. Exclude the
+/// tangent before `√(1/2)` without leaving contacts, overlaps or blockers.
 #[test]
 fn native_circular_parallel_pair_retries_an_exhausted_trim() {
     let policy = CurveContext::STRICT;
@@ -8512,5 +8652,434 @@ fn prepared_xor_preserves_work_refusal() {
                 location
             );
         }
+    }
+}
+
+/// No carrier has been selected at entry. Preserve the operation and
+/// resource reason without attributing the refusal to a particular curve.
+fn denied_before_carrier<T>(result: ExactCurveResult<T>, operation: CurveOperation2) -> bool {
+    matches!(result, Err(ExactCurveError::Blocked(blocker))
+        if blocker.operation()==operation && blocker.family().is_none()
+        && blocker.reason()==UncertaintyReason::BudgetExhausted)
+}
+
+/// Empty and equal operands skip the arrangement, but a denied scope
+/// must still prevent publication. Retry each identity in both orders.
+#[test]
+fn boolean_identities_observe_work_refusal() {
+    let empty = CurveRegion2::empty();
+    let square = square_region(0, 0, 2, 2).regularized_region().unwrap();
+    let ops = [
+        BooleanOp::Union,
+        BooleanOp::Intersection,
+        BooleanOp::Difference,
+        BooleanOp::Xor,
+    ];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for (left, right, expected) in [
+            (&empty, &empty, [&empty; 4]),
+            (&empty, &square, [&square, &empty, &empty, &square]),
+            (&square, &empty, [&square, &empty, &square, &square]),
+            (&square, &square, [&square, &square, &empty, &empty]),
+        ] {
+            let single = |op| left.boolean_region_with_policy(right, op, &policy);
+            let batch = || left.boolean_regions_with_policy(right, &policy);
+            crate::test_support::after_denial(|| {
+                let individual =
+                    ops.map(|op| denied_before_carrier(single(op), CurveOperation2::Boolean));
+                assert_eq!(
+                    (
+                        individual,
+                        denied_before_carrier(batch(), CurveOperation2::Boolean)
+                    ),
+                    ([true; 4], true)
+                );
+            });
+            for (op, want) in ops.into_iter().zip(expected) {
+                let result = single(op).unwrap();
+                assert_eq!(result.certainty, crate::CurveCertainty::Certified);
+                assert_eq!(&result.value, want);
+            }
+            let result = batch().unwrap();
+            assert_eq!(result.certainty, crate::CurveCertainty::Certified);
+            let b = result.value;
+            assert_eq!(
+                [b.union(), b.intersection(), b.difference(), b.xor()],
+                expected
+            );
+            assert_eq!(b.candidate_carrier_pair_count(), 0);
+            assert_eq!(b.topology_fragment_count(), 0);
+        }
+    }
+}
+
+/// Normalization reuse and an empty contact search both require live
+/// work. The same inputs must remain valid for a subsequent query.
+#[test]
+fn normalized_and_empty_region_queries_observe_work_refusal() {
+    let empty = CurveRegion2::empty();
+    let square = square_region(0, 0, 2, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for region in [&empty, &square] {
+            let normalize = || region.regularized_region_with_policy(&policy);
+            let contacts = || region.intersect_region_with_policy(&empty, &policy);
+            let warm = normalize().unwrap();
+            assert!(contacts().unwrap().value.is_disjoint());
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    [
+                        denied_before_carrier(normalize(), CurveOperation2::Arrangement),
+                        denied_before_carrier(contacts(), CurveOperation2::Intersection),
+                    ],
+                    [true; 2]
+                );
+            });
+            let retry = normalize().unwrap();
+            assert_eq!(retry.certainty, crate::CurveCertainty::Certified);
+            assert_eq!(retry.value, warm.value);
+            let evidence = contacts().unwrap();
+            assert_eq!(evidence.certainty, crate::CurveCertainty::Certified);
+            assert!(evidence.value.is_disjoint());
+            assert_eq!(evidence.value.authored_carrier_pair_count(), 0);
+        }
+    }
+}
+
+/// Internal replay under a caller's active policy must honor the same
+/// refusal as the public wrappers. Reuse a normalized square on retry.
+#[test]
+fn raw_boolean_and_normalization_replay_respect_work_refusal() {
+    let empty = CurveRegion2::empty();
+    let square = square_region(0, 0, 2, 2).regularized_region().unwrap();
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let regularize = || square.regularized_region_raw(&policy);
+        let single = || square.boolean_region_raw(&empty, BooleanOp::Union, &policy);
+        let batch = || square.boolean_regions_raw(&square, &policy);
+        let evidence = || square.intersect_region_raw(&empty, &policy);
+        crate::test_support::after_denial(|| {
+            assert_eq!(
+                [
+                    denied_before_carrier(regularize(), CurveOperation2::Arrangement),
+                    denied_before_carrier(single(), CurveOperation2::Boolean),
+                    denied_before_carrier(batch(), CurveOperation2::Boolean),
+                    denied_before_carrier(evidence(), CurveOperation2::Intersection),
+                ],
+                [true; 4]
+            );
+        });
+        assert_eq!(regularize().unwrap(), square);
+        assert_eq!(single().unwrap(), square);
+        let results = batch().unwrap();
+        assert_eq!(results.union(), &square);
+        assert!(results.xor().is_empty());
+        assert!(evidence().unwrap().is_disjoint());
+    }
+}
+
+/// Neither the initial box nor a refinement can authorize rejection
+/// after a refusal. A failed attempt must leave both cache slots reusable.
+#[test]
+fn carrier_bounds_preserve_refusal_and_do_not_cache_it() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let carrier = injective_test_carrier();
+        let boxes =
+            || [0, 2].map(|steps| carrier_optional_outer_bounds_refined(&carrier, steps, &policy));
+        let denied = || {
+            assert_eq!(
+                boxes().map(|b| matches!(
+                    b,
+                    Classification::Uncertain(UncertaintyReason::BudgetExhausted)
+                )),
+                [true; 2]
+            );
+        };
+        crate::test_support::after_denial(denied);
+        assert!(carrier.bounds.get().is_none());
+        assert!(
+            carrier
+                .refined_bounds
+                .iter()
+                .all(|entry| entry.get().is_none())
+        );
+        for _ in 0..2 {
+            for result in boxes() {
+                let bounds = decided(result);
+                assert_eq!(bounds.min_x(), &r!(0));
+                assert_eq!(bounds.max_x(), &r!(1));
+                assert_eq!(bounds.min_y(), &r!(0));
+                assert_eq!(bounds.max_y(), &r!(0));
+            }
+            crate::test_support::after_denial(denied);
+        }
+    }
+}
+
+/// A denied optional injectivity proof must leave self-pair discovery
+/// enabled and cannot memoize a miss for the next arrangement.
+#[test]
+fn carrier_injectivity_retries_after_denial() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let carrier = injective_test_carrier();
+        let proof = || carrier_has_certified_injective_image(&carrier, &policy);
+        crate::test_support::after_denial(|| {
+            assert!(!proof());
+            assert_eq!(carrier.image_is_injective.get(), None);
+        });
+        assert!(proof());
+        crate::test_support::after_denial(|| assert!(!proof()));
+        assert!(proof());
+    }
+}
+/// A denied line recognizer cannot permanently disable line reconstruction
+/// in a prepared arrangement or authorize it from a warm cache.
+#[test]
+fn prepared_line_recognition_retries_after_denial() {
+    let left = square_region(0, 0, 2, 2);
+    let right = square_region(1, 1, 3, 3);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let context = CurveRegionBooleanContext::try_new(&left, &right, &policy).unwrap();
+        crate::test_support::after_denial(|| {
+            assert!(!context.strict_line_image_only());
+            assert_eq!(context.data.strict_line_image_only.get(), None);
+        });
+        assert!(context.strict_line_image_only());
+        crate::test_support::after_denial(|| assert!(!context.strict_line_image_only()));
+        assert!(context.strict_line_image_only());
+    }
+}
+
+/// With only the two authored cuts, both specialized splitters must still
+/// honor a denied scope. Retry with the event list opposite to source order
+/// and verify both vertex assignments in each direction of traversal.
+#[test]
+fn endpoint_only_boolean_splits_preserve_work_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let first = CurveRegionBooleanOperand2::First;
+        let chord = decided(
+            crate::BezierAlgebraicChord2::try_new(pt!(0, 0).into(), pt!(4, 0).into(), &policy)
+                .unwrap(),
+        );
+        let line = algebraic_chord_carrier(first, chord);
+        let arc = cusp_test_carrier(
+            cusp_test_semicircle(&policy),
+            Real::zero(),
+            Real::one(),
+            first,
+            &policy,
+        );
+        for mut carrier in [arc, line] {
+            for reversed in [false, true] {
+                carrier.reversed = reversed;
+                if reversed && let CurveSupport2::Circle(arc) = &mut carrier.geometry {
+                    *arc = arc.reversed();
+                }
+                let events = [(&carrier.end, 7), (&carrier.start, 3)].map(|(p, v)| CarrierEvent {
+                    parameter: p.clone(),
+                    topology_vertex: Some(v),
+                });
+                let split = || split_carrier(&carrier, &events, &[], &[], &policy);
+                crate::test_support::after_denial(|| {
+                    assert!(
+                        matches!(
+                            split(),
+                            Err(CurveError::UncertainFiniteCurveProjection {
+                                reason: UncertaintyReason::BudgetExhausted
+                            })
+                        ),
+                        "{:?}",
+                        carrier.family
+                    );
+                });
+                let pieces = split().unwrap();
+                assert_eq!(pieces.len(), 1);
+                let one = &pieces[0];
+                assert_eq!(
+                    (one.start_topology_vertex, one.end_topology_vertex),
+                    if reversed {
+                        (Some(7), Some(3))
+                    } else {
+                        (Some(3), Some(7))
+                    }
+                );
+            }
+        }
+    }
+}
+
+/// An interior cut with no cached point must be evaluated on its chart.
+/// Denied evaluation must not become invalid boundary topology.
+#[test]
+fn selected_event_evaluation_preserves_work_refusal() {
+    let half = (Real::one() / Real::from(2)).unwrap();
+    let event = CarrierEvent {
+        parameter: half.clone().into(),
+        topology_vertex: None,
+    };
+    let carrier = injective_test_carrier();
+    let source = BezierSelectedFiberSource2::Rational(rational_line(0, 1));
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let image = || selected_fiber_event_point(&event, &carrier, &source, &[], &policy);
+        crate::test_support::after_denial(|| {
+            assert!(matches!(
+                image(),
+                Err(CurveError::UncertainFiniteCurveProjection {
+                    reason: UncertaintyReason::BudgetExhausted
+                })
+            ));
+        });
+        assert_eq!(
+            image().unwrap().coordinates(),
+            Some(&Point2::new(half.clone(), Real::zero()))
+        );
+    }
+}
+
+/// Side determination concerns the whole operand. No single fragment
+/// owns refusal before enumeration, including on a previously visited loop.
+#[test]
+fn carrier_enumeration_preserves_region_work_refusal() {
+    let square = square_region(0, 0, 2, 2);
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let build = || {
+            build_region_carriers(
+                &square,
+                CurveRegionBooleanOperand2::First,
+                &policy,
+                &mut RationalQuadraticAreaIntegralCache::default(),
+                true,
+            )
+        };
+        for _ in 0..2 {
+            crate::test_support::after_denial(|| {
+                assert!(matches!(build(), Err(ExactCurveError::Blocked(blocker))
+                    if blocker.operation()==CurveOperation2::Boolean && blocker.family().is_none() && blocker.reason()==UncertaintyReason::BudgetExhausted));
+            });
+            assert_eq!(build().unwrap().len(), 4);
+        }
+    }
+}
+
+/// A collapsed overlap belongs to its actual carrier, even when the
+/// parameter type can also describe a rational Bézier curve.
+#[test]
+fn overlap_order_preserves_the_carrier_family() {
+    let carrier = noninjective_test_carrier();
+    let point = CurveParameterRange2::new_validated(carrier.start.clone(), carrier.start.clone());
+    let reversed = CurveParameterRange2::new_validated(carrier.end.clone(), carrier.start.clone());
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for query in [ranges_intersect, range_inside_carrier] {
+            assert!(matches!(
+                query(&point, &carrier, &policy),
+                Err(ExactCurveError::Invalid {
+                    operation: CurveOperation2::Boolean,
+                    family: Some(CurveFamily2::QuadraticBezier),
+                    cause: CurveError::DegenerateOverlapRange
+                })
+            ));
+            crate::test_support::after_denial(|| {
+                assert!(
+                    matches!(query(&reversed,&carrier,&policy),Err(ExactCurveError::Blocked(b)) if b.family()==Some(carrier.family) && b.operation()==CurveOperation2::Boolean && b.reason()==UncertaintyReason::BudgetExhausted)
+                );
+            });
+            assert!(query(&reversed, &carrier, &policy).unwrap());
+        }
+    }
+}
+
+/// An empty event list and an exact structural match can both avoid
+/// refinement. Neither case permits mutation after work has been refused.
+#[test]
+fn carrier_event_insertion_preserves_work_refusal() {
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        let carrier = injective_test_carrier();
+        for contact in [false, true] {
+            let mut events = Vec::new();
+            for n in 0..=1 {
+                let mut push = || {
+                    push_carrier_event_internal(
+                        &mut events,
+                        carrier.start.clone(),
+                        Some(7),
+                        &carrier,
+                        contact,
+                        &policy,
+                    )
+                };
+                crate::test_support::after_denial(|| {
+                    assert!(
+                        matches!(push(),Err(ExactCurveError::Blocked(b)) if b.family()==Some(carrier.family)&&b.operation()==CurveOperation2::Boolean && b.reason()==UncertaintyReason::BudgetExhausted)
+                    );
+                });
+                assert_eq!(events.len(), n);
+                assert_eq!(
+                    push_carrier_event_internal(
+                        &mut events,
+                        carrier.start.clone(),
+                        Some(7),
+                        &carrier,
+                        contact,
+                        &policy
+                    )
+                    .unwrap(),
+                    (false, 0)
+                );
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].topology_vertex, Some(7));
+                assert_eq!(events[0].parameter, carrier.start);
+            }
+        }
+    }
+}
+
+/// Optional contact lookup and mandatory split ownership both need live
+/// work, even if the query supplies the very same parameter.
+#[test]
+fn event_ownership_preserves_work_refusal() {
+    let carrier = injective_test_carrier();
+    let p = &carrier.start;
+    let events = [CarrierEvent {
+        parameter: p.clone(),
+        topology_vertex: Some(9),
+    }];
+    for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+        for query in [
+            event_vertex,
+            existing_event_vertex_if_decided,
+            existing_contact_event_vertex_if_decided,
+        ] {
+            crate::test_support::after_denial(|| {
+                assert!(matches!(
+                    query(&events, p, &policy),
+                    Err(CurveError::UncertainFiniteCurveProjection {
+                        reason: UncertaintyReason::BudgetExhausted
+                    })
+                ));
+            });
+            assert_eq!(query(&events, p, &policy).unwrap(), Some(9));
+        }
+    }
+}
+
+/// Constructing an empty intersection or cancelling identical inputs
+/// consumes no individual line. Refusal must keep the operation alone.
+#[test]
+fn empty_result_construction_does_not_invent_a_line() {
+    let square = square_region(0, 0, 2, 2);
+    let empty = CurveRegion2::empty();
+    let results = || {
+        [
+            empty_operand_result(&square, &empty, BooleanOp::Intersection),
+            identical_operand_result(&square, BooleanOp::Difference),
+            identical_operand_result(&square, BooleanOp::Xor),
+        ]
+    };
+    crate::test_support::after_denial(|| {
+        assert_eq!(
+            results().map(|r| denied_before_carrier(r, CurveOperation2::Boolean)),
+            [true; 3]
+        );
+    });
+    for result in results() {
+        assert_eq!(result.unwrap(), empty);
     }
 }

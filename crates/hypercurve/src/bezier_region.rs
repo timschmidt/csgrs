@@ -1468,7 +1468,7 @@ fn validate_retained_boundary_loop(
 /// Keep work and storage failures on the projection error channel so the
 /// enclosing operation can report its blocker. Preserve the caller's topology
 /// diagnostic when required evidence is unavailable for geometric reasons.
-fn require_retained_proof<T>(
+pub(crate) fn require_retained_proof<T>(
     proof: Classification<T>,
     diagnostic: impl FnOnce(UncertaintyReason) -> String,
 ) -> CurveResult<T> {

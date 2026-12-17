@@ -21,6 +21,7 @@ use crate::bezier_offset::{
     BezierAlgebraicCuspSemicircleParallelIntersections2,
     BezierAlgebraicCuspSemicircleRationalIntersections2, BezierParameterComponentOverlap2,
 };
+use crate::bezier_region::require_retained_proof;
 use crate::bezier_split::{BezierSelectedFiberSource2, CurveParameterDomain2};
 use crate::bezier_tangent_order::algebraic_endpoint_tangent_cross_sign;
 use crate::classify::{compare_reals, real_sign};
@@ -84,6 +85,8 @@ struct CurveRegionCarrierData2 {
 }
 
 impl std::fmt::Debug for CurveRegionCarrier2 {
+    /// Identify the operand, boundary position and family without recursively formatting
+    /// the support or proof caches.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("CurveRegionCarrier2")
@@ -288,9 +291,69 @@ struct RegionCarrier {
 }
 
 impl RegionCarrier {
+    /// Borrow the unrefined support box. A geometric decline can be reused
+    /// during this arrangement. A denied attempt leaves the cell available.
+    fn coarse_bounds(&self, policy: &CurveContext) -> Classification<&Aabb2> {
+        cached_carrier_bounds(&self.bounds, || {
+            self.geometry
+                .certified_outer_bounds(&self.range(), 0, policy)
+        })
+    }
+
     /// Reassembles the increasing chart interval independently of boundary traversal.
     fn range(&self) -> CurveParameterRange2 {
         CurveParameterRange2::new_validated(self.start.clone(), self.end.clone())
+    }
+
+    /// Compare cuts in this carrier's chart. Attribute an undecided order or
+    /// an invalid parameter to the actual support, including on denied work.
+    fn compare_parameters(
+        &self,
+        first: &CurveParameter2,
+        second: &CurveParameter2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<Ordering> {
+        crate::curve::curve_operation_with_work(CurveOperation2::Boolean, Some(self.family), || {
+            let order = first.cmp_by_refinement(second, policy).map_err(|cause| {
+                ExactCurveError::invalid(CurveOperation2::Boolean, self.family, cause)
+            })?;
+            ExactCurveError::decided_for(CurveOperation2::Boolean, self.family, order)
+        })
+    }
+
+    /// Borrow overlap bounds in increasing order regardless of traversal.
+    /// A single parameter is a contact and cannot certify positive extent.
+    fn ascending_range<'a>(
+        &self,
+        range: &'a CurveParameterRange2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<(&'a CurveParameter2, &'a CurveParameter2)> {
+        match self.compare_parameters(range.start(), range.end(), policy)? {
+            Ordering::Less => Ok((range.start(), range.end())),
+            Ordering::Greater => Ok((range.end(), range.start())),
+            Ordering::Equal => Err(ExactCurveError::invalid(
+                CurveOperation2::Boolean,
+                self.family,
+                CurveError::DegenerateOverlapRange,
+            )),
+        }
+    }
+
+    /// Test both increasing fragment bounds against the closed extremes of
+    /// an overlap on this carrier. Propagate an uncertain order as a blocker.
+    fn range_contains_fragment(
+        &self,
+        range: &CurveParameterRange2,
+        fragment: &CurveParameterRange2,
+        policy: &CurveContext,
+    ) -> ExactCurveResult<bool> {
+        let (lower, upper) = self.ascending_range(range, policy)?;
+        Ok(!self
+            .compare_parameters(fragment.start(), lower, policy)?
+            .is_lt()
+            && !self
+                .compare_parameters(fragment.end(), upper, policy)?
+                .is_gt())
     }
 }
 
@@ -1817,18 +1880,20 @@ impl CurveRegion2 {
         operation: BooleanOp,
         policy: &CurveContext,
     ) -> ExactCurveResult<Self> {
-        if let Some(region) = boolean_trivial_region(self, other, operation, policy)? {
-            return region
-                .regularized_region_raw(policy)
-                .map(|region| region.with_consumed_topology_policy(policy))
-                .map_err(|error| error.with_operation(CurveOperation2::Boolean));
-        }
-        let (first, second) = self.regularized_pair(other, policy)?;
-        if let Some(region) = boolean_trivial_region(&first, &second, operation, policy)? {
-            return Ok(region);
-        }
-        CurveRegionBooleanContext::try_new(&first, &second, policy)?
-            .build_boolean_region(operation, None)
+        crate::curve::curve_operation_with_work(CurveOperation2::Boolean, None, || {
+            if let Some(region) = boolean_trivial_region(self, other, operation, policy)? {
+                return region
+                    .regularized_region_raw(policy)
+                    .map(|region| region.with_consumed_topology_policy(policy))
+                    .map_err(|error| error.with_operation(CurveOperation2::Boolean));
+            }
+            let (first, second) = self.regularized_pair(other, policy)?;
+            if let Some(region) = boolean_trivial_region(&first, &second, operation, policy)? {
+                return Ok(region);
+            }
+            CurveRegionBooleanContext::try_new(&first, &second, policy)?
+                .build_boolean_region(operation, None)
+        })
     }
 
     /// Compute union, intersection, first-minus-second difference and symmetric
@@ -1859,38 +1924,41 @@ impl CurveRegion2 {
         other: &Self,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveRegionBooleanResults2> {
-        let (first, second) = self.regularized_pair(other, policy)?;
-        let operations = [
-            BooleanOp::Union,
-            BooleanOp::Intersection,
-            BooleanOp::Difference,
-            BooleanOp::Xor,
-        ];
-        // Every nontrivial batch builds one authoritative arrangement. Pair
-        // dispatch retains the affine, circular-conic, and general-curve fast
-        // paths inside that topology instead of rebuilding a native region
-        // Boolean four times. Empty and structurally identical operands need
-        // no arrangement at all.
-        if first.is_empty() || second.is_empty() || first == second {
-            let immediate = [
-                boolean_trivial_region(&first, &second, operations[0], policy)?,
-                boolean_trivial_region(&first, &second, operations[1], policy)?,
-                boolean_trivial_region(&first, &second, operations[2], policy)?,
-                boolean_trivial_region(&first, &second, operations[3], policy)?,
+        crate::curve::curve_operation_with_work(CurveOperation2::Boolean, None, || {
+            let (first, second) = self.regularized_pair(other, policy)?;
+            let operations = [
+                BooleanOp::Union,
+                BooleanOp::Intersection,
+                BooleanOp::Difference,
+                BooleanOp::Xor,
             ];
-            return Ok(CurveRegionBooleanResults2 {
-                regions: Box::new(
-                    immediate
-                        .map(|region| region.expect("all immediate Boolean results were checked")),
-                ),
-                authored_carrier_pair_count: region_carrier_count(self)
-                    .saturating_mul(region_carrier_count(other)),
-                candidate_carrier_pair_count: 0,
-                topology_fragment_count: 0,
-                topology_point_classification_count: 0,
-            });
-        }
-        CurveRegionBooleanContext::try_new(&first, &second, policy)?.build_boolean_regions()
+            // Every nontrivial batch builds one authoritative arrangement. Pair
+            // dispatch retains the affine, circular-conic, and general-curve fast
+            // paths inside that topology instead of rebuilding a native region
+            // Boolean four times. Empty and structurally identical operands need
+            // no arrangement at all.
+            if first.is_empty() || second.is_empty() || first == second {
+                let immediate = [
+                    boolean_trivial_region(&first, &second, operations[0], policy)?,
+                    boolean_trivial_region(&first, &second, operations[1], policy)?,
+                    boolean_trivial_region(&first, &second, operations[2], policy)?,
+                    boolean_trivial_region(&first, &second, operations[3], policy)?,
+                ];
+                return Ok(CurveRegionBooleanResults2 {
+                    regions: Box::new(
+                        immediate.map(|region| {
+                            region.expect("all immediate Boolean results were checked")
+                        }),
+                    ),
+                    authored_carrier_pair_count: region_carrier_count(self)
+                        .saturating_mul(region_carrier_count(other)),
+                    candidate_carrier_pair_count: 0,
+                    topology_fragment_count: 0,
+                    topology_point_classification_count: 0,
+                });
+            }
+            CurveRegionBooleanContext::try_new(&first, &second, policy)?.build_boolean_regions()
+        })
     }
 
     /// Establishes filled-side ownership once per operand. Authored loops
@@ -1937,23 +2005,25 @@ impl CurveRegion2 {
     /// Replay the topology policy before reusing an empty or certified region.
     /// Otherwise resolve the unary arrangement through the regularization cache.
     pub(crate) fn regularized_region_raw(&self, policy: &CurveContext) -> ExactCurveResult<Self> {
-        self.validate_regularized_topology_replay(CurveOperation2::Arrangement, policy)?;
-        if self.is_empty() {
-            return Ok(self.clone());
-        }
-        // An authoritative filled-left face walk or an independent exact
-        // convex-boundary certificate is already a canonical regularization
-        // proof. Rebuilding its arrangement wastes work and, for compact
-        // correlated chord cuts, would throw away the topology evidence that
-        // deliberately replaces coordinate materialization.
-        if self.has_regularized_filled_left_topology(policy) {
-            return Ok(self.clone());
-        }
-        self.resolve_regularization(policy, || {
-            let context = CurveRegionBooleanContext::try_new_unary(self, policy)?;
-            context
-                .build_regularized_region()
-                .map_err(|error| error.with_operation(CurveOperation2::Arrangement))
+        crate::curve::curve_operation_with_work(CurveOperation2::Arrangement, None, || {
+            self.validate_regularized_topology_replay(CurveOperation2::Arrangement, policy)?;
+            if self.is_empty() {
+                return Ok(self.clone());
+            }
+            // An authoritative filled-left face walk or an independent exact
+            // convex-boundary certificate is already a canonical regularization
+            // proof. Rebuilding its arrangement wastes work and, for compact
+            // correlated chord cuts, would throw away the topology evidence that
+            // deliberately replaces coordinate materialization.
+            if self.has_regularized_filled_left_topology(policy) {
+                return Ok(self.clone());
+            }
+            self.resolve_regularization(policy, || {
+                let context = CurveRegionBooleanContext::try_new_unary(self, policy)?;
+                context
+                    .build_regularized_region()
+                    .map_err(|error| error.with_operation(CurveOperation2::Arrangement))
+            })
         })
     }
 
@@ -1990,13 +2060,18 @@ impl CurveRegion2 {
         resolve_certified_operation(policy, |attempt| self.intersect_region_raw(other, attempt))
     }
 
+    /// Regularize both operands, then collect boundary contacts, overlaps
+    /// and pair blockers. A refused search cannot certify disjointness.
     pub(crate) fn intersect_region_raw(
         &self,
         other: &Self,
         policy: &CurveContext,
     ) -> ExactCurveResult<CurveRegionIntersectionResult2> {
-        let (first, second) = self.regularized_pair(other, policy)?;
-        CurveRegionBooleanContext::try_new(&first, &second, policy)?.build_intersection_evidence()
+        crate::curve::curve_operation_with_work(CurveOperation2::Intersection, None, || {
+            let (first, second) = self.regularized_pair(other, policy)?;
+            CurveRegionBooleanContext::try_new(&first, &second, policy)?
+                .build_intersection_evidence()
+        })
     }
 }
 
@@ -3409,7 +3484,6 @@ impl<'a> CurveRegionBooleanContext<'a> {
         for (carrier_index, fragments) in classified_split_fragments.iter_mut().enumerate() {
             for classified in fragments {
                 let range = classified.split.fragment.curve_region_parameter_range();
-                let (start, end) = (range.start(), range.end());
                 for overlap in &overlaps {
                     let overlap_range = if overlap.first_carrier_index == carrier_index {
                         Some(&overlap.first_range)
@@ -3419,7 +3493,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         None
                     };
                     if let Some(overlap_range) = overlap_range
-                        && range_contains_fragment(overlap_range, start, end, &self.data.policy)?
+                        && self.data.carriers[carrier_index].range_contains_fragment(
+                            overlap_range,
+                            &range,
+                            &self.data.policy,
+                        )?
                     {
                         classified.location = Some(RegionPointLocation::Boundary);
                         break;
@@ -4193,7 +4271,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
     /// Cache whether every carrier is a represented chord or a Bézier span with a
     /// strict line-image certificate. Other supports use general reconstruction.
     fn strict_line_image_only(&self) -> bool {
-        *self.data.strict_line_image_only.get_or_init(|| {
+        cached_carrier_certificate(&self.data.strict_line_image_only, || {
             self.data
                 .carriers
                 .iter()
@@ -4948,6 +5026,8 @@ fn build_candidate_carrier_pair(
     }))
 }
 
+/// Check consecutive positions within one operand loop, including its closing pair. The
+/// slice must include the last fragment to recognize wraparound.
 fn authored_carriers_are_adjacent_in_set(
     carriers: &[RegionCarrier],
     first: &RegionCarrier,
@@ -5021,6 +5101,8 @@ fn carrier_is_symmetric_zero_chain(carrier: &RegionCarrier, policy: &CurveContex
     }
 }
 
+/// Accept an exact chord segment or a materialized subcurve whose complete image fits a
+/// line under strict predicates. Other retained charts stay on the general path.
 fn split_fragment_is_affine_line(fragment: &BezierSplitFragment2) -> bool {
     match fragment {
         BezierSplitFragment2::Materialized { curve, .. } => subcurve_is_strict_line_image(curve),
@@ -5029,6 +5111,8 @@ fn split_fragment_is_affine_line(fragment: &BezierSplitFragment2) -> bool {
     }
 }
 
+/// Require a positive strict line-image fit for the whole subcurve. A failed or
+/// uncertain fit supplies no certificate.
 fn subcurve_is_strict_line_image(curve: &BezierSubcurve2) -> bool {
     let fit = match curve {
         BezierSubcurve2::Quadratic(curve) => {
@@ -5050,6 +5134,8 @@ fn subcurve_is_strict_line_image(curve: &BezierSubcurve2) -> bool {
     )
 }
 
+/// Read the signed direction of a nondegenerate horizontal or vertical segment. Decline
+/// oblique lines, coincident endpoints and unresolved comparisons.
 fn exact_axis_aligned_line_direction(
     line: &LineSeg2,
 ) -> Option<BezierAlgebraicChordAxisDirection2> {
@@ -5065,6 +5151,8 @@ fn exact_axis_aligned_line_direction(
     }
 }
 
+/// Recover a chord only from a quadratic with a retained line witness and a strictly
+/// certified axis direction. Preserve the two exact endpoints.
 fn retained_axis_aligned_line_chord(
     curve: &BezierSubcurve2,
     policy: &CurveContext,
@@ -5084,6 +5172,8 @@ fn retained_axis_aligned_line_chord(
     )
 }
 
+/// Replay both operands before applying empty or identical operand identities. Return
+/// the consumed topology policy with the result, or no shortcut for a general pair.
 fn boolean_trivial_region(
     first: &CurveRegion2,
     second: &CurveRegion2,
@@ -5102,6 +5192,8 @@ fn boolean_trivial_region(
     Ok(Some(region.with_consumed_topology_policy(policy)))
 }
 
+/// Try coarse and twice-refined strict enclosures. Reject the pair only on decided
+/// separation, leaving inconclusive boxes to the contact kernel.
 fn carrier_bounds_decided_disjoint(
     first: &RegionCarrier,
     second: &RegionCarrier,
@@ -5127,6 +5219,32 @@ fn carrier_bounds_decided_disjoint(
     })
 }
 
+/// Read or populate one rejection box under the active work scope. Keep
+/// resource failures out of the cell so another attempt can retry the proof.
+/// Borrow the installed value even if another worker published it first.
+fn cached_carrier_bounds(
+    cell: &OnceLock<Classification<Aabb2>>,
+    compute: impl FnOnce() -> Classification<Aabb2>,
+) -> Classification<&Aabb2> {
+    crate::policy::classify_with_work(|| {
+        let stored = if let Some(value) = cell.get() {
+            value
+        } else {
+            let value = crate::policy::classification_after_work(compute());
+            if let Classification::Uncertain(reason) = &value
+                && reason.is_resource_failure()
+            {
+                return Classification::Uncertain(*reason);
+            }
+            cell.get_or_init(|| value)
+        };
+        match stored {
+            Classification::Decided(bounds) => Classification::Decided(bounds),
+            Classification::Uncertain(reason) => Classification::Uncertain(*reason),
+        }
+    })
+}
+
 /// Returns an optional rejection box without forcing a nonmaterialized chord
 /// to join its retained endpoint fields. Rational outer envelopes make boxes
 /// from independent fields directly comparable while remaining conservative.
@@ -5142,12 +5260,15 @@ fn carrier_optional_outer_bounds_refined(
         .position(|&steps| steps == refinement_steps)
     {
         Some(level) if refinement_steps != 0 => {
-            carrier.refined_bounds[level].get_or_init(compute).clone()
+            cached_carrier_bounds(&carrier.refined_bounds[level], compute).map(Clone::clone)
         }
-        _ => compute(),
+        _ => crate::policy::classify_with_work(compute),
     }
 }
 
+/// Enclose a retained chord locally when it lacks a Cartesian segment. Otherwise use the
+/// shared coarse box or ask the support for a refined one. Prefer a certified rational
+/// envelope when available.
 fn carrier_optional_outer_bounds_uncached(
     carrier: &RegionCarrier,
     refinement_steps: usize,
@@ -5157,14 +5278,7 @@ fn carrier_optional_outer_bounds_uncached(
         CurveSupport2::Line(chord) if chord.exact_line().is_none() => chord
             .conservative_local_bounds_refined(refinement_steps, policy)
             .unwrap_or(Classification::Uncertain(UncertaintyReason::Unsupported)),
-        _ if refinement_steps == 0 => carrier
-            .bounds
-            .get_or_init(|| {
-                carrier
-                    .geometry
-                    .certified_outer_bounds(&carrier.range(), 0, policy)
-            })
-            .clone(),
+        _ if refinement_steps == 0 => carrier.coarse_bounds(policy).map(Clone::clone),
         _ => carrier
             .geometry
             .certified_outer_bounds(&carrier.range(), refinement_steps, policy),
@@ -5176,6 +5290,9 @@ fn carrier_optional_outer_bounds_uncached(
     })
 }
 
+/// Enumerate fragments in loop order. When needed, share the area cache to decide which
+/// side contains material and propagate a failed decision. Otherwise the side flags are
+/// placeholders.
 fn build_region_carriers(
     region: &CurveRegion2,
     operand: CurveRegionBooleanOperand2,
@@ -5183,43 +5300,40 @@ fn build_region_carriers(
     rational_quadratic_area_cache: &mut RationalQuadraticAreaIntegralCache,
     require_filled_sides: bool,
 ) -> ExactCurveResult<Vec<RegionCarrier>> {
-    if region.is_empty() {
-        return Ok(Vec::new());
-    }
-    let filled_sides = if require_filled_sides {
-        match region
-            .filled_side_is_left_with_area_cache(policy, rational_quadratic_area_cache)
-            .map_err(|cause| {
-                ExactCurveError::invalid(CurveOperation2::Boolean, CurveFamily2::Line, cause)
-            })? {
-            Classification::Decided(sides) => sides.to_vec(),
-            Classification::Uncertain(reason) => {
-                return Err(ExactCurveError::blocked(
-                    CurveOperation2::Boolean,
-                    CurveFamily2::Line,
-                    reason,
-                ));
+    crate::curve::curve_operation_with_work(CurveOperation2::Boolean, None, || {
+        if region.is_empty() {
+            return Ok(Vec::new());
+        }
+        let filled_sides = if require_filled_sides {
+            let sides = region
+                .filled_side_is_left_with_area_cache(policy, rational_quadratic_area_cache)
+                .map_err(|cause| {
+                    ExactCurveError::invalid_unattributed(CurveOperation2::Boolean, cause)
+                })?;
+            ExactCurveError::decided(CurveOperation2::Boolean, sides)?.to_vec()
+        } else {
+            vec![false; region.boundary_loops().len()]
+        };
+        let mut carriers = Vec::new();
+        for (loop_index, boundary_loop) in region.boundary_loops().iter().enumerate() {
+            for (fragment_index, fragment) in boundary_loop.fragments().iter().enumerate() {
+                carriers.push(build_region_carrier(
+                    fragment,
+                    operand,
+                    loop_index,
+                    fragment_index,
+                    filled_sides[loop_index],
+                    policy,
+                )?);
             }
         }
-    } else {
-        vec![false; region.boundary_loops().len()]
-    };
-    let mut carriers = Vec::new();
-    for (loop_index, boundary_loop) in region.boundary_loops().iter().enumerate() {
-        for (fragment_index, fragment) in boundary_loop.fragments().iter().enumerate() {
-            carriers.push(build_region_carrier(
-                fragment,
-                operand,
-                loop_index,
-                fragment_index,
-                filled_sides[loop_index],
-                policy,
-            )?);
-        }
-    }
-    Ok(carriers)
+        Ok(carriers)
+    })
 }
 
+/// Keep the operand chart for open queries, using local unit parameters on materialized
+/// spans. Store polynomial and selected endpoint witnesses in increasing parameter order
+/// independent of traversal.
 fn build_parameterized_carrier(
     fragment: &BezierSplitFragment2,
     operand: CurveRegionBooleanOperand2,
@@ -5270,6 +5384,9 @@ fn build_parameterized_carrier(
     }
 }
 
+/// Choose the boundary chart after retaining loop identity. A witnessed axis segment may
+/// use chord parameters and a certified retained line may become a forward unit segment.
+/// Recompute the family for the chosen support.
 fn build_region_carrier(
     fragment: &BezierSplitFragment2,
     operand: CurveRegionBooleanOperand2,
@@ -5309,6 +5426,9 @@ fn build_region_carrier(
     Ok(carrier)
 }
 
+/// Order polynomial cuts by refinement, rejecting conflicting vertices at equal
+/// parameters. Reuse endpoint and contact witnesses before evaluating a point. Restrict
+/// the selected branch and return nonempty intervals in traversal order.
 fn split_polynomial_carrier(
     carrier: &RegionCarrier,
     branch: &crate::PolynomialCurveBranch2,
@@ -5317,6 +5437,7 @@ fn split_polynomial_carrier(
     policy: &CurveContext,
 ) -> ExactCurveResult<Vec<SplitCarrierFragment>> {
     let invalid = |cause| ExactCurveError::invalid(CurveOperation2::Boolean, carrier.family, cause);
+    crate::policy::check_curve_work().map_err(invalid)?;
     let decide = |order| match order {
         Classification::Decided(order) => Ok(order),
         Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
@@ -5402,6 +5523,7 @@ fn split_polynomial_carrier(
     if carrier.reversed {
         output.reverse();
     }
+    crate::policy::check_curve_work().map_err(invalid)?;
     Ok(output)
 }
 
@@ -5416,48 +5538,50 @@ fn split_carrier(
     exact_contact_point_index_by_vertex: &[usize],
     policy: &CurveContext,
 ) -> Result<Vec<SplitCarrierFragment>, CurveError> {
-    if carrier.selected_fiber_endpoint_points.is_some()
-        || events
-            .iter()
-            .any(|event| event.parameter.is_retained_scalar())
-    {
-        return split_selected_fiber_carrier(carrier, events, contact_points, policy);
-    }
-    if let CurveSupport2::Line(chord) = &carrier.geometry {
-        return split_algebraic_chord_carrier(carrier, chord, events, policy);
-    }
-    if let CurveSupport2::Circle(fragment) = &carrier.geometry {
-        return split_algebraic_cusp_carrier(carrier, fragment, events, contact_points, policy);
-    }
-    // Most retained events need very little isolator separation. Preserve the
-    // former eight-step proof budget for close roots or endpoint images whose
-    // complete topology replay needs a narrower interval.
-    for max_refinement_steps in [0, 1, 2, 4] {
-        match split_carrier_with_refinement(
+    crate::policy::curve_result_with_work(|| {
+        if carrier.selected_fiber_endpoint_points.is_some()
+            || events
+                .iter()
+                .any(|event| event.parameter.is_retained_scalar())
+        {
+            return split_selected_fiber_carrier(carrier, events, contact_points, policy);
+        }
+        if let CurveSupport2::Line(chord) = &carrier.geometry {
+            return split_algebraic_chord_carrier(carrier, chord, events, policy);
+        }
+        if let CurveSupport2::Circle(fragment) = &carrier.geometry {
+            return split_algebraic_cusp_carrier(carrier, fragment, events, contact_points, policy);
+        }
+        // Most retained events need very little isolator separation. Preserve the
+        // former eight-step proof budget for close roots or endpoint images whose
+        // complete topology replay needs a narrower interval.
+        for max_refinement_steps in [0, 1, 2, 4] {
+            match split_carrier_with_refinement(
+                carrier,
+                events,
+                contact_points,
+                exact_contact_point_index_by_vertex,
+                max_refinement_steps,
+                policy,
+            ) {
+                Ok(fragments) => return Ok(fragments),
+                Err(error @ CurveError::UncertainFiniteCurveProjection { reason })
+                    if reason.is_resource_failure() =>
+                {
+                    return Err(error);
+                }
+                Err(_) => {}
+            }
+        }
+        split_carrier_with_refinement(
             carrier,
             events,
             contact_points,
             exact_contact_point_index_by_vertex,
-            max_refinement_steps,
+            8,
             policy,
-        ) {
-            Ok(fragments) => return Ok(fragments),
-            Err(error @ CurveError::UncertainFiniteCurveProjection { reason })
-                if reason.is_resource_failure() =>
-            {
-                return Err(error);
-            }
-            Err(_) => {}
-        }
-    }
-    split_carrier_with_refinement(
-        carrier,
-        events,
-        contact_points,
-        exact_contact_point_index_by_vertex,
-        8,
-        policy,
-    )
+        )
+    })
 }
 
 /// Use at most the supplied isolator refinement depth for this split attempt.
@@ -5564,6 +5688,9 @@ fn split_carrier_with_refinement(
     Ok(output)
 }
 
+/// Recover an event image from the carrier endpoints or a shared contact first.
+/// Otherwise promote the parameter strictly and retain its rational image or evaluate
+/// the analytic parallel when scalar coordinates are available.
 fn selected_fiber_event_point(
     event: &CarrierEvent,
     carrier: &RegionCarrier,
@@ -5571,6 +5698,7 @@ fn selected_fiber_event_point(
     contact_points: &[ContactVertex],
     policy: &CurveContext,
 ) -> Result<CurvePoint2, CurveError> {
+    crate::policy::check_curve_work()?;
     if let Some(points) = &carrier.selected_fiber_endpoint_points {
         if event.parameter == carrier.start {
             return Ok(points[0].clone());
@@ -5590,34 +5718,30 @@ fn selected_fiber_event_point(
     let parameter = if let Some(parameter) = event.parameter.as_bezier_parameter() {
         parameter.clone()
     } else {
-        match policy
-            .strict_predicate_pass(|| event.parameter.promoted_bezier_parameter_complete(policy))?
-        {
-            Classification::Decided(parameter) => parameter,
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "a retained-scalar boundary lost its exact point evidence: {reason:?}"
-                )));
-            }
-        }
+        require_retained_proof(
+            policy.strict_predicate_pass(|| {
+                event.parameter.promoted_bezier_parameter_complete(policy)
+            })?,
+            |reason| {
+                format!("a retained-scalar boundary lost its exact point evidence: {reason:?}")
+            },
+        )?
     };
     match source {
-        BezierSelectedFiberSource2::Rational(curve) => {
-            match exact_contact_point_evidence(curve, &parameter, policy)? {
-                Classification::Decided(point) => Ok(point),
-                Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
+        BezierSelectedFiberSource2::Rational(curve) => require_retained_proof(
+            exact_contact_point_evidence(curve, &parameter, policy)?,
+            |reason| {
+                format!(
                     "a selected-fiber rational boundary could not retain its exact point: {reason:?}"
-                ))),
-            }
-        }
+                )
+            },
+        ),
         BezierSelectedFiberSource2::AnalyticParallel(parallel) => {
             if let Some(parameter) = parameter.scalar() {
-                return match parallel.point_at_with_policy(parameter, policy)? {
-                    Classification::Decided(point) => Ok(CurvePoint2::from(point)),
-                    Classification::Uncertain(reason) => Err(CurveError::Topology(format!(
-                        "selected-fiber analytic endpoint evaluation remained uncertain: {reason:?}"
-                    ))),
-                };
+                return require_retained_proof(
+                    parallel.point_at_with_policy(parameter,policy)?,
+                    |reason|format!("selected-fiber analytic endpoint evaluation remained uncertain: {reason:?}"),
+                ).map(CurvePoint2::from);
             }
             Ok(CurvePoint2::from(crate::BezierAnalyticParallelPoint2::new(
                 parallel.clone(),
@@ -5628,6 +5752,9 @@ fn selected_fiber_event_point(
     }
 }
 
+/// Split a rational or parallel source at ordered cuts using selected point evidence.
+/// Skip duplicate parameters and reverse both fragments and vertex order for backward
+/// traversal. Other supports are incompatible.
 fn split_selected_fiber_carrier(
     carrier: &RegionCarrier,
     events: &[CarrierEvent],
@@ -5659,17 +5786,12 @@ fn split_selected_fiber_carrier(
     for index in 1..boundaries.len() {
         let mut cursor = index;
         while cursor > 0 {
-            let order = match boundaries[cursor]
-                .parameter
-                .cmp_by_refinement(&boundaries[cursor - 1].parameter, policy)?
-            {
-                Classification::Decided(order) => order,
-                Classification::Uncertain(reason) => {
-                    return Err(CurveError::Topology(format!(
-                        "selected-fiber split ordering remained uncertain: {reason:?}"
-                    )));
-                }
-            };
+            let order = require_retained_proof(
+                boundaries[cursor]
+                    .parameter
+                    .cmp_by_refinement(&boundaries[cursor - 1].parameter, policy)?,
+                |reason| format!("selected-fiber split ordering remained uncertain: {reason:?}"),
+            )?;
             if order != Ordering::Less {
                 break;
             }
@@ -5680,21 +5802,18 @@ fn split_selected_fiber_carrier(
 
     let mut output = Vec::with_capacity(boundaries.len().saturating_sub(1));
     for pair in boundaries.windows(2) {
-        match pair[0]
-            .parameter
-            .cmp_by_refinement(&pair[1].parameter, policy)?
-        {
-            Classification::Decided(Ordering::Less) => {}
-            Classification::Decided(Ordering::Equal) => continue,
-            Classification::Decided(Ordering::Greater) => {
+        match require_retained_proof(
+            pair[0]
+                .parameter
+                .cmp_by_refinement(&pair[1].parameter, policy)?,
+            |reason| format!("selected-fiber split interval remained uncertain: {reason:?}"),
+        )? {
+            Ordering::Less => {}
+            Ordering::Equal => continue,
+            Ordering::Greater => {
                 return Err(CurveError::Topology(
                     "selected-fiber split boundaries are not increasing".into(),
                 ));
-            }
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "selected-fiber split interval remained uncertain: {reason:?}"
-                )));
             }
         }
         let start_point =
@@ -5728,6 +5847,9 @@ fn split_selected_fiber_carrier(
     Ok(output)
 }
 
+/// Reuse the whole chord for the two original endpoints. Otherwise cache decided
+/// parameter comparisons in both directions, skip equal cuts and preserve traversal and
+/// vertex assignments on each retained restriction.
 fn split_algebraic_chord_carrier(
     carrier: &RegionCarrier,
     chord: &crate::BezierAlgebraicChord2,
@@ -5784,14 +5906,10 @@ fn split_algebraic_chord_carrier(
     for index in 1..boundaries.len() {
         let mut cursor = index;
         while cursor > 0 {
-            let order = match compare(boundaries[cursor], boundaries[cursor - 1])? {
-                Classification::Decided(order) => order,
-                Classification::Uncertain(reason) => {
-                    return Err(CurveError::Topology(format!(
-                        "algebraic chord split ordering remained uncertain: {reason:?}"
-                    )));
-                }
-            };
+            let order = require_retained_proof(
+                compare(boundaries[cursor], boundaries[cursor - 1])?,
+                |reason| format!("algebraic chord split ordering remained uncertain: {reason:?}"),
+            )?;
             if order != Ordering::Less {
                 break;
             }
@@ -5802,18 +5920,15 @@ fn split_algebraic_chord_carrier(
 
     let mut output = Vec::with_capacity(boundaries.len().saturating_sub(1));
     for pair in boundaries.windows(2) {
-        match compare(pair[0], pair[1])? {
-            Classification::Decided(Ordering::Less) => {}
-            Classification::Decided(Ordering::Equal) => continue,
-            Classification::Decided(Ordering::Greater) => {
+        match require_retained_proof(compare(pair[0], pair[1])?, |reason| {
+            format!("algebraic chord split interval remained uncertain: {reason:?}")
+        })? {
+            Ordering::Less => {}
+            Ordering::Equal => continue,
+            Ordering::Greater => {
                 return Err(CurveError::Topology(
                     "algebraic chord split boundaries are not increasing".into(),
                 ));
-            }
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "algebraic chord split interval remained uncertain: {reason:?}"
-                )));
             }
         }
         let Some(start) = events[pair[0]].parameter.as_algebraic_chord() else {
@@ -5992,6 +6107,9 @@ fn algebraic_chord_carrier_parameter_cmp(
     })
 }
 
+/// Preserve the original semicircle when only its endpoints occur. Use certified
+/// interior incidence when available or refine cut order, then retain each nonempty
+/// interval with the corresponding traversal and vertices.
 fn split_algebraic_cusp_carrier(
     carrier: &RegionCarrier,
     fragment: &crate::BezierAlgebraicCuspSemicircleFragment2,
@@ -6048,17 +6166,14 @@ fn split_algebraic_cusp_carrier(
         for index in 1..boundaries.len() {
             let mut cursor = index;
             while cursor > 0 {
-                let order = match boundaries[cursor]
-                    .parameter
-                    .cmp_by_refinement(&boundaries[cursor - 1].parameter, policy)?
-                {
-                    Classification::Decided(order) => order,
-                    Classification::Uncertain(reason) => {
-                        return Err(CurveError::Topology(format!(
-                            "algebraic cusp split ordering remained uncertain: {reason:?}"
-                        )));
-                    }
-                };
+                let order = require_retained_proof(
+                    boundaries[cursor]
+                        .parameter
+                        .cmp_by_refinement(&boundaries[cursor - 1].parameter, policy)?,
+                    |reason| {
+                        format!("algebraic cusp split ordering remained uncertain: {reason:?}")
+                    },
+                )?;
                 if order != Ordering::Less {
                     break;
                 }
@@ -6071,21 +6186,18 @@ fn split_algebraic_cusp_carrier(
 
     let mut output = Vec::with_capacity(boundaries.len().saturating_sub(1));
     for pair in boundaries.windows(2) {
-        match pair[0]
-            .parameter
-            .cmp_by_refinement(&pair[1].parameter, policy)?
-        {
-            Classification::Decided(Ordering::Less) => {}
-            Classification::Decided(Ordering::Equal) => continue,
-            Classification::Decided(Ordering::Greater) => {
+        match require_retained_proof(
+            pair[0]
+                .parameter
+                .cmp_by_refinement(&pair[1].parameter, policy)?,
+            |reason| format!("algebraic cusp split interval remained uncertain: {reason:?}"),
+        )? {
+            Ordering::Less => {}
+            Ordering::Equal => continue,
+            Ordering::Greater => {
                 return Err(CurveError::Topology(
                     "algebraic cusp split boundaries are not increasing".into(),
                 ));
-            }
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "algebraic cusp split interval remained uncertain: {reason:?}"
-                )));
             }
         }
         let Some(start) = pair[0].parameter.as_algebraic_cusp() else {
@@ -6125,6 +6237,9 @@ fn split_algebraic_cusp_carrier(
     Ok(output)
 }
 
+/// Refine Bézier isolators to the requested depth and restrict the analytic parallel
+/// between ordered distinct cuts. Keep topology vertices aligned with traversal and
+/// reject cuts in an incompatible chart.
 fn split_analytic_carrier(
     carrier: &RegionCarrier,
     events: &[CarrierEvent],
@@ -6150,17 +6265,12 @@ fn split_analytic_carrier(
     for index in 1..boundaries.len() {
         let mut cursor = index;
         while cursor > 0 {
-            let order = match boundaries[cursor]
-                .parameter
-                .cmp_by_refinement(&boundaries[cursor - 1].parameter, policy)?
-            {
-                Classification::Decided(order) => order,
-                Classification::Uncertain(reason) => {
-                    return Err(CurveError::Topology(format!(
-                        "analytic parallel split ordering remained uncertain: {reason:?}"
-                    )));
-                }
-            };
+            let order = require_retained_proof(
+                boundaries[cursor]
+                    .parameter
+                    .cmp_by_refinement(&boundaries[cursor - 1].parameter, policy)?,
+                |reason| format!("analytic parallel split ordering remained uncertain: {reason:?}"),
+            )?;
             if order != Ordering::Less {
                 break;
             }
@@ -6181,18 +6291,16 @@ fn split_analytic_carrier(
                 "algebraic cusp cut reached an analytic carrier".into(),
             ));
         };
-        match start.cmp_by_refinement_with_policy(&end, policy)? {
-            Classification::Decided(Ordering::Less) => {}
-            Classification::Decided(Ordering::Equal) => continue,
-            Classification::Decided(Ordering::Greater) => {
+        match require_retained_proof(
+            start.cmp_by_refinement_with_policy(&end, policy)?,
+            |reason| format!("analytic parallel split interval remained uncertain: {reason:?}"),
+        )? {
+            Ordering::Less => {}
+            Ordering::Equal => continue,
+            Ordering::Greater => {
                 return Err(CurveError::Topology(
                     "analytic parallel split boundaries are not increasing".into(),
                 ));
-            }
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "analytic parallel split interval remained uncertain: {reason:?}"
-                )));
             }
         }
         output.push(SplitCarrierFragment {
@@ -6426,6 +6534,9 @@ fn retained_circular_quadratic(
     .then_some(curve)
 }
 
+/// Under strict predicates, prove a shared endpoint is the only contact by checking
+/// injectivity, circle incidence and axis tangency. An inconclusive geometric test
+/// leaves the pair for full intersection.
 fn adjacent_axis_algebraic_chord_circular_curve_is_endpoint_only(
     chord: &crate::BezierAlgebraicChord2,
     chord_carrier: &RegionCarrier,
@@ -7569,6 +7680,8 @@ fn push_carrier_event(
         .map(|_| ())
 }
 
+/// Insert a required cut or reuse a proved alias. Return the parameter stored on the
+/// event so subsequent references use the same representation.
 fn push_canonical_carrier_event(
     events: &mut Vec<CarrierEvent>,
     parameter: CurveParameter2,
@@ -7581,6 +7694,9 @@ fn push_canonical_carrier_event(
     Ok(events[event_index].parameter.clone())
 }
 
+/// Insert a contact using bounded local comparisons. Return whether any ordinary
+/// ordering decision was deferred to reconciliation. Resource failures still block
+/// insertion.
 fn push_contact_carrier_event(
     events: &mut Vec<CarrierEvent>,
     parameter: CurveParameter2,
@@ -7592,6 +7708,9 @@ fn push_contact_carrier_event(
         .map(|(deferred, _)| deferred)
 }
 
+/// Reuse equal parameters or a shared vertex on a certified injective image. Fill in
+/// missing vertex ownership and return the deferred-order flag and canonical slot. Check
+/// work before mutating the list.
 fn push_carrier_event_internal(
     events: &mut Vec<CarrierEvent>,
     parameter: CurveParameter2,
@@ -7600,6 +7719,8 @@ fn push_carrier_event_internal(
     defer_unordered: bool,
     policy: &CurveContext,
 ) -> ExactCurveResult<(bool, usize)> {
+    let invalid = |cause| ExactCurveError::invalid(CurveOperation2::Boolean, carrier.family, cause);
+    crate::policy::check_curve_work().map_err(invalid)?;
     let mut deferred_ordering = false;
     for (event_index, event) in events.iter_mut().enumerate() {
         let same_topology_vertex =
@@ -7617,9 +7738,7 @@ fn push_carrier_event_internal(
         } else {
             parameter.cmp_by_refinement(&event.parameter, policy)
         };
-        match comparison.map_err(|cause| {
-            ExactCurveError::invalid(CurveOperation2::Boolean, carrier.family, cause)
-        })? {
+        match crate::policy::classification_after_work(comparison.map_err(invalid)?) {
             Classification::Decided(Ordering::Equal) => {
                 if event.topology_vertex.is_none() {
                     event.topology_vertex = topology_vertex;
@@ -7627,7 +7746,11 @@ fn push_carrier_event_internal(
                 return Ok((deferred_ordering, event_index));
             }
             Classification::Decided(_) => {}
-            Classification::Uncertain(_) if defer_unordered => deferred_ordering = true,
+            Classification::Uncertain(reason)
+                if defer_unordered && !reason.is_resource_failure() =>
+            {
+                deferred_ordering = true
+            }
             Classification::Uncertain(reason) => {
                 return Err(ExactCurveError::blocked(
                     CurveOperation2::Boolean,
@@ -7644,6 +7767,9 @@ fn push_carrier_event_internal(
     Ok((deferred_ordering, events.len() - 1))
 }
 
+/// Assign one vertex to each consecutive pair of authored fragments, closing each
+/// contiguous operand loop. Use certified traversal endpoints directly without comparing
+/// parameters.
 fn seed_loop_topology_vertices(
     carriers: &[RegionCarrier],
     events: &mut [Vec<CarrierEvent>],
@@ -7684,6 +7810,8 @@ fn seed_loop_topology_vertices(
     }
 }
 
+/// Borrow the first parameter visited along the boundary, using the upper chart bound
+/// for reversed traversal.
 const fn carrier_traversal_start(carrier: &RegionCarrier) -> &CurveParameter2 {
     if carrier.reversed {
         &carrier.end
@@ -7692,6 +7820,8 @@ const fn carrier_traversal_start(carrier: &RegionCarrier) -> &CurveParameter2 {
     }
 }
 
+/// Borrow the last parameter visited along the boundary, using the lower chart bound for
+/// reversed traversal.
 const fn carrier_traversal_end(carrier: &RegionCarrier) -> &CurveParameter2 {
     if carrier.reversed {
         &carrier.start
@@ -7700,36 +7830,50 @@ const fn carrier_traversal_end(carrier: &RegionCarrier) -> &CurveParameter2 {
     }
 }
 
+/// Find the first provably equal cut by refinement and return its vertex if assigned.
+/// Skip unresolved geometric comparisons and propagate resource failures.
 fn existing_event_vertex_if_decided(
     events: &[CarrierEvent],
     parameter: &CurveParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Option<usize>> {
+    crate::policy::check_curve_work()?;
     for event in events {
-        match parameter.cmp_by_refinement(&event.parameter, policy)? {
-            Classification::Decided(Ordering::Equal) => return Ok(event.topology_vertex),
-            Classification::Decided(Ordering::Less | Ordering::Greater)
-            | Classification::Uncertain(_) => {}
+        if let Some(Ordering::Equal) =
+            crate::policy::require_projection(crate::policy::optional_predicate(
+                parameter.cmp_by_refinement(&event.parameter, policy)?,
+            ))?
+        {
+            return Ok(event.topology_vertex);
         }
     }
     Ok(None)
 }
 
+/// Look for an assigned contact vertex using only bounded local comparison. Ordinary
+/// uncertainty leaves identity open for incidence replay. Work and storage failures
+/// propagate.
 fn existing_contact_event_vertex_if_decided(
     events: &[CarrierEvent],
     parameter: &CurveParameter2,
     policy: &CurveContext,
 ) -> CurveResult<Option<usize>> {
+    crate::policy::check_curve_work()?;
     for event in events {
-        match locally_decidable_contact_parameter_cmp(parameter, &event.parameter, policy)? {
-            Classification::Decided(Ordering::Equal) => return Ok(event.topology_vertex),
-            Classification::Decided(Ordering::Less | Ordering::Greater)
-            | Classification::Uncertain(_) => {}
+        if let Some(Ordering::Equal) =
+            crate::policy::require_projection(crate::policy::optional_predicate(
+                locally_decidable_contact_parameter_cmp(parameter, &event.parameter, policy)?,
+            ))?
+        {
+            return Ok(event.topology_vertex);
         }
     }
     Ok(None)
 }
 
+/// Check structural equality before bounded native projective refinement. Leave other
+/// independent retained scalars to point evidence and avoid terminal approximation on
+/// the remaining comparisons.
 fn locally_decidable_contact_parameter_cmp(
     first: &CurveParameter2,
     second: &CurveParameter2,
@@ -7757,17 +7901,34 @@ fn locally_decidable_contact_parameter_cmp(
     policy.bounded_exact_predicate_pass(|| first.cmp_by_refinement(second, policy))
 }
 
-fn carrier_has_certified_injective_image(carrier: &RegionCarrier, policy: &CurveContext) -> bool {
-    if let Some(&injective) = carrier.image_is_injective.get() {
-        return injective;
+/// A missing optional proof keeps the full arrangement path enabled.
+/// Poll before reusing the answer and before caching a newly computed
+/// result so denied work cannot become a durable negative certificate.
+fn cached_carrier_certificate(cell: &OnceLock<bool>, prove: impl FnOnce() -> bool) -> bool {
+    if crate::policy::decided_after_work(()).is_uncertain() {
+        return false;
     }
-    let injective = carrier
-        .geometry
-        .has_certified_injective_image(&carrier.range(), policy);
-    let _ = carrier.image_is_injective.set(injective);
-    injective
+    if let Some(&answer) = cell.get() {
+        return answer;
+    }
+    let Classification::Decided(answer) = crate::policy::decided_after_work(prove()) else {
+        return false;
+    };
+    *cell.get_or_init(|| answer)
 }
 
+/// Omit self-incidence processing only with a certificate for this
+/// carrier's complete retained parameter range.
+fn carrier_has_certified_injective_image(carrier: &RegionCarrier, policy: &CurveContext) -> bool {
+    cached_carrier_certificate(&carrier.image_is_injective, || {
+        carrier
+            .geometry
+            .has_certified_injective_image(&carrier.range(), policy)
+    })
+}
+
+/// On each certified injective carrier, retain only the first event for every assigned
+/// vertex. Keep unassigned cuts and distinct visits on potentially retracing images.
 fn canonicalize_injective_topology_events(
     events: &mut [Vec<CarrierEvent>],
     carriers: &[RegionCarrier],
@@ -7792,6 +7953,8 @@ fn canonicalize_injective_topology_events(
     }
 }
 
+/// Revisit every pair of cuts after deferred contact ordering. Block on an unresolved
+/// comparison with the family of the affected carrier. Equal parameters are allowed.
 fn validate_carrier_event_separation(
     events: &[Vec<CarrierEvent>],
     carriers: &[RegionCarrier],
@@ -7975,6 +8138,8 @@ impl ContactPointIndex {
     }
 }
 
+/// Redirect all event and contact references from one vertex to its representative after
+/// a proved merge. Leave parameters and point evidence intact.
 fn replace_topology_vertex(
     events: &mut [Vec<CarrierEvent>],
     contact_points: &mut [ContactVertex],
@@ -7993,6 +8158,9 @@ fn replace_topology_vertex(
     }
 }
 
+/// Seek a separation certificate from chord interiors, injectivity across parallel cuts,
+/// disjoint bounds or distinct parameters on one injective carrier. Failure to separate
+/// leaves contact identity open.
 fn contacts_decided_distinct_from_carriers(
     existing: &ContactVertex,
     carrier_indices: [usize; 2],
@@ -8147,20 +8315,8 @@ fn contacts_decided_distinct_from_carriers(
     }
     for existing_carrier in existing.carrier_indices {
         for current_carrier in carrier_indices {
-            let existing_bounds = carriers[existing_carrier].bounds.get_or_init(|| {
-                carriers[existing_carrier].geometry.certified_outer_bounds(
-                    &carriers[existing_carrier].range(),
-                    0,
-                    policy,
-                )
-            });
-            let current_bounds = carriers[current_carrier].bounds.get_or_init(|| {
-                carriers[current_carrier].geometry.certified_outer_bounds(
-                    &carriers[current_carrier].range(),
-                    0,
-                    policy,
-                )
-            });
+            let existing_bounds = carriers[existing_carrier].coarse_bounds(policy);
+            let current_bounds = carriers[current_carrier].coarse_bounds(policy);
             // Bounds are only an optional distinctness certificate. An
             // unresolved overlap must reach the exact point/parameter replay.
             if let (
@@ -8240,6 +8396,9 @@ fn contact_decided_distinct_from_carrier_endpoint_vertex(
         })
 }
 
+/// Use certified chord contacts or matching parallel parameters and normal sheets to
+/// identify a shared point. At selected endpoints require compatible images so opposite
+/// one-sided limits stay distinct.
 fn contacts_decided_same_from_shared_parallel(
     existing: &ContactVertex,
     carrier_indices: [usize; 2],
@@ -8413,6 +8572,8 @@ fn contacts_decided_same_from_shared_parallel(
     Ok(false)
 }
 
+/// Return the stored image of a source-order endpoint on decided parameter equality.
+/// Missing witnesses or an unresolved comparison leave the lookup open.
 fn selected_fiber_endpoint_point_at_parameter<'a>(
     carrier: &'a RegionCarrier,
     parameter: &CurveParameter2,
@@ -8431,6 +8592,8 @@ fn selected_fiber_endpoint_point_at_parameter<'a>(
     Ok(None)
 }
 
+/// Search Bézier candidates by scalar value. A match settles membership, while an
+/// unsupported chart or an unresolved comparison prevents a definite miss.
 fn parameter_matches_any(
     parameter: &CurveParameter2,
     candidates: &[BezierParameter2],
@@ -8455,6 +8618,8 @@ fn parameter_matches_any(
     uncertainty.map_or(Classification::Decided(false), Classification::Uncertain)
 }
 
+/// Intersect retained native circular arcs and match both contact parameters to a common
+/// intersection point. Coincident arcs alone cannot identify a single shared contact.
 fn contacts_decided_same_from_circular_carriers(
     existing: &ContactVertex,
     carrier_indices: [usize; 2],
@@ -8678,6 +8843,8 @@ fn contacts_decided_same_from_shared_circle_and_line(
     }
 }
 
+/// Exclude a Cartesian point only on a decided miss against a recovered native segment
+/// or arc sweep. Other supports and failed recovery supply no rejection proof.
 fn exact_point_decided_outside_carrier(
     point: &crate::Point2,
     carrier: &RegionCarrier,
@@ -8702,6 +8869,9 @@ fn exact_point_decided_outside_carrier(
     }
 }
 
+/// Recover retained circle parameters for a Cartesian point and compare with the stored
+/// cut on that carrier. Without a usable circle or resolved comparison, leave identity
+/// uncertain.
 fn exact_point_matches_existing_contact_parameter(
     point: &crate::Point2,
     existing: &ContactVertex,
@@ -8758,20 +8928,22 @@ fn exact_point_matches_existing_contact_parameter(
     Classification::Uncertain(uncertainty.unwrap_or(UncertaintyReason::Unsupported))
 }
 
+/// Recover split ownership from the first equal event. Unlike optional lookup, a missing
+/// order proof stops splitting. Work and storage failures retain their uncertainty
+/// reason.
 fn event_vertex(
     events: &[CarrierEvent],
     parameter: &CurveParameter2,
     policy: &CurveContext,
 ) -> Result<Option<usize>, CurveError> {
+    crate::policy::check_curve_work()?;
     for event in events {
-        match parameter.cmp_by_refinement(&event.parameter, policy)? {
-            Classification::Decided(Ordering::Equal) => return Ok(event.topology_vertex),
-            Classification::Decided(_) => {}
-            Classification::Uncertain(reason) => {
-                return Err(CurveError::Topology(format!(
-                    "curved-region event ordering remained uncertain: {reason:?}"
-                )));
-            }
+        if require_retained_proof(
+            parameter.cmp_by_refinement(&event.parameter, policy)?,
+            |reason| format!("curved-region event ordering remained uncertain: {reason:?}"),
+        )? == Ordering::Equal
+        {
+            return Ok(event.topology_vertex);
         }
     }
     Ok(None)
@@ -9122,8 +9294,8 @@ fn parameter_location_in_carrier(
             )),
         };
     }
-    let lower = decided_parameter_cmp(parameter, &carrier.start, policy)?;
-    let upper = decided_parameter_cmp(parameter, &carrier.end, policy)?;
+    let lower = carrier.compare_parameters(parameter, &carrier.start, policy)?;
+    let upper = carrier.compare_parameters(parameter, &carrier.end, policy)?;
     Ok(if lower.is_lt() || upper.is_gt() {
         CarrierParameterLocation::Outside
     } else if lower == Ordering::Equal {
@@ -9142,9 +9314,13 @@ fn ranges_intersect(
     carrier: &RegionCarrier,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    let (start, end) = ascending_range(range, policy)?;
-    Ok(!decided_parameter_cmp(end, &carrier.start, policy)?.is_lt()
-        && !decided_parameter_cmp(start, &carrier.end, policy)?.is_gt())
+    let (start, end) = carrier.ascending_range(range, policy)?;
+    Ok(!carrier
+        .compare_parameters(end, &carrier.start, policy)?
+        .is_lt()
+        && !carrier
+            .compare_parameters(start, &carrier.end, policy)?
+            .is_gt())
 }
 
 /// Test whether both extremes lie within the closed carrier bounds. Either candidate
@@ -9154,11 +9330,13 @@ fn range_inside_carrier(
     carrier: &RegionCarrier,
     policy: &CurveContext,
 ) -> ExactCurveResult<bool> {
-    let (start, end) = ascending_range(range, policy)?;
-    Ok(
-        !decided_parameter_cmp(start, &carrier.start, policy)?.is_lt()
-            && !decided_parameter_cmp(end, &carrier.end, policy)?.is_gt(),
-    )
+    let (start, end) = carrier.ascending_range(range, policy)?;
+    Ok(!carrier
+        .compare_parameters(start, &carrier.start, policy)?
+        .is_lt()
+        && !carrier
+            .compare_parameters(end, &carrier.end, policy)?
+            .is_gt())
 }
 
 #[cfg(test)]
@@ -9199,86 +9377,8 @@ fn clip_corresponding_parameter_overlap(
     }
 }
 
-/// Test the ascending fragment bounds against the closed extremes of either range traversal.
-fn range_contains_fragment(
-    range: &CurveParameterRange2,
-    fragment_start: &CurveParameter2,
-    fragment_end: &CurveParameter2,
-    policy: &CurveContext,
-) -> ExactCurveResult<bool> {
-    let (range_start, range_end) = ascending_range(range, policy)?;
-    Ok(
-        !decided_parameter_cmp(fragment_start, range_start, policy)?.is_lt()
-            && !decided_parameter_cmp(fragment_end, range_end, policy)?.is_gt(),
-    )
-}
-
-fn ascending_range<'a>(
-    range: &'a CurveParameterRange2,
-    policy: &CurveContext,
-) -> ExactCurveResult<(&'a CurveParameter2, &'a CurveParameter2)> {
-    match decided_parameter_cmp(range.start(), range.end(), policy)? {
-        Ordering::Less => Ok((range.start(), range.end())),
-        Ordering::Greater => Ok((range.end(), range.start())),
-        Ordering::Equal => Err(ExactCurveError::invalid(
-            CurveOperation2::Boolean,
-            CurveFamily2::RationalBezier,
-            CurveError::DegenerateOverlapRange,
-        )),
-    }
-}
-
-trait BooleanParameterOrder {
-    fn boolean_cmp_by_refinement(
-        &self,
-        other: &Self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Ordering>>;
-}
-
-impl BooleanParameterOrder for BezierParameter2 {
-    fn boolean_cmp_by_refinement(
-        &self,
-        other: &Self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Ordering>> {
-        self.cmp_by_refinement_with_policy(other, policy)
-    }
-}
-
-impl BooleanParameterOrder for CurveParameter2 {
-    fn boolean_cmp_by_refinement(
-        &self,
-        other: &Self,
-        policy: &CurveContext,
-    ) -> CurveResult<Classification<Ordering>> {
-        self.cmp_by_refinement(other, policy)
-    }
-}
-
-fn decided_parameter_cmp<P: BooleanParameterOrder>(
-    first: &P,
-    second: &P,
-    policy: &CurveContext,
-) -> ExactCurveResult<Ordering> {
-    match first
-        .boolean_cmp_by_refinement(second, policy)
-        .map_err(|cause| {
-            ExactCurveError::invalid(
-                CurveOperation2::Boolean,
-                CurveFamily2::RationalBezier,
-                cause,
-            )
-        })? {
-        Classification::Decided(ordering) => Ok(ordering),
-        Classification::Uncertain(reason) => Err(ExactCurveError::blocked(
-            CurveOperation2::Boolean,
-            CurveFamily2::RationalBezier,
-            reason,
-        )),
-    }
-}
-
+/// Borrow Bézier chart bounds from materialized, retained or analytic parallel
+/// fragments. Other parameter families must use their own range accessors.
 fn fragment_range(
     fragment: &BezierSplitFragment2,
 ) -> Option<(&BezierParameter2, &BezierParameter2)> {
@@ -9294,39 +9394,46 @@ fn fragment_range(
     }
 }
 
+/// Apply regularized identities when at least one operand is empty. Union and symmetric
+/// difference retain the other operand, intersection is empty and difference retains the
+/// first. A denied scope blocks even a clone.
 fn empty_operand_result(
     first: &CurveRegion2,
     second: &CurveRegion2,
     operation: BooleanOp,
 ) -> ExactCurveResult<CurveRegion2> {
-    let result = match operation {
-        BooleanOp::Union | BooleanOp::Xor => {
-            if first.is_empty() {
-                second.clone()
-            } else {
-                first.clone()
+    crate::curve::curve_operation_with_work(CurveOperation2::Boolean, None, || {
+        Ok(match operation {
+            BooleanOp::Union | BooleanOp::Xor => {
+                if first.is_empty() {
+                    second.clone()
+                } else {
+                    first.clone()
+                }
             }
-        }
-        BooleanOp::Intersection => CurveRegion2::new(Vec::new()).map_err(|cause| {
-            ExactCurveError::invalid(CurveOperation2::Boolean, CurveFamily2::Line, cause)
-        })?,
-        BooleanOp::Difference => first.clone(),
-    };
-    Ok(result)
+            BooleanOp::Intersection => CurveRegion2::empty(),
+            BooleanOp::Difference => first.clone(),
+        })
+    })
 }
 
+/// Keep the region for idempotent operations on equal operands. Return canonical empty
+/// for difference and symmetric difference. Neither result requires a support-specific
+/// proof.
 fn identical_operand_result(
     region: &CurveRegion2,
     operation: BooleanOp,
 ) -> ExactCurveResult<CurveRegion2> {
-    match operation {
-        BooleanOp::Union | BooleanOp::Intersection => Ok(region.clone()),
-        BooleanOp::Difference | BooleanOp::Xor => CurveRegion2::new(Vec::new()).map_err(|cause| {
-            ExactCurveError::invalid(CurveOperation2::Boolean, CurveFamily2::Line, cause)
-        }),
-    }
+    crate::curve::curve_operation_with_work(CurveOperation2::Boolean, None, || {
+        Ok(match operation {
+            BooleanOp::Union | BooleanOp::Intersection => region.clone(),
+            BooleanOp::Difference | BooleanOp::Xor => CurveRegion2::empty(),
+        })
+    })
 }
 
+/// Index the shared result table in union, intersection, difference and symmetric
+/// difference order.
 const fn boolean_operation_index(operation: BooleanOp) -> usize {
     match operation {
         BooleanOp::Union => 0,

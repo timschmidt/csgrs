@@ -6004,18 +6004,29 @@ pub(crate) fn resolve_curve_operation<T>(
     policy: &CurveContext,
     evaluate: impl FnOnce(&CurveContext) -> ExactCurveResult<T>,
 ) -> ExactCurveResult<CurveOutcome<T>> {
+    resolve_certified_operation(policy, |attempt| {
+        curve_operation_with_work(operation, family, || evaluate(attempt))
+    })
+}
+
+/// Check a raw operation inside the caller's active policy. This also covers
+/// direct replay by other kernels without starting another certainty scope.
+#[inline]
+pub(crate) fn curve_operation_with_work<T>(
+    operation: CurveOperation2,
+    family: Option<CurveFamily2>,
+    evaluate: impl FnOnce() -> ExactCurveResult<T>,
+) -> ExactCurveResult<T> {
     let check = || match family {
         Some(family) => {
             ExactCurveError::decided_for(operation, family, crate::policy::decided_after_work(()))
         }
         None => ExactCurveError::decided(operation, crate::policy::decided_after_work(())),
     };
-    resolve_certified_operation(policy, |attempt| {
-        check()?;
-        let value = evaluate(attempt)?;
-        check()?;
-        Ok(value)
-    })
+    check()?;
+    let value = evaluate()?;
+    check()?;
+    Ok(value)
 }
 
 /// Run a path or region edit under its predicate policy. Poll before solving

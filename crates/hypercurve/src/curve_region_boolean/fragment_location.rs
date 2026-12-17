@@ -363,13 +363,7 @@ impl<'a> CurveRegionBooleanContext<'a> {
                         continue;
                     }
                     let Classification::Decided(boundary_bounds) =
-                        boundary.bounds.get_or_init(|| {
-                            boundary.geometry.certified_outer_bounds(
-                                &boundary.range(),
-                                0,
-                                &self.data.policy,
-                            )
-                        })
+                        boundary.coarse_bounds(&self.data.policy)
                     else {
                         separated_from_boundary = false;
                         break;
@@ -1126,7 +1120,6 @@ impl<'a> CurveRegionBooleanContext<'a> {
         operation: BooleanOp,
     ) -> ExactCurveResult<RegionFragmentAction> {
         let fragment_range = fragment.curve_region_parameter_range();
-        let (start, end) = (fragment_range.start(), fragment_range.end());
         let mut matching_overlap = None;
         for overlap in overlaps {
             let range = if overlap.first_carrier_index == carrier_index {
@@ -1137,7 +1130,11 @@ impl<'a> CurveRegionBooleanContext<'a> {
                 None
             };
             if let Some(range) = range
-                && range_contains_fragment(range, start, end, &self.data.policy)?
+                && self.data.carriers[carrier_index].range_contains_fragment(
+                    range,
+                    &fragment_range,
+                    &self.data.policy,
+                )?
             {
                 matching_overlap = Some(overlap);
                 break;

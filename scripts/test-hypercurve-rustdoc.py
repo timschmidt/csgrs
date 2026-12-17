@@ -97,6 +97,8 @@ def check_reviewed_sources(report):
         "curve_evaluation.rs",
         "curve_fillet.rs",
         "curve_fillet_centers.rs",
+        "curve_region_boolean.rs",
+        "curve_region_boolean/certified_successor_tests.rs",
         "curve_vector.rs",
         "native_region_tests.rs",
         "polynomial_curve.rs",
@@ -124,6 +126,7 @@ def check_registered_tests(expanded):
         "lib.rs", "bezier_fit/tests.rs", "bezier_region.rs", "bezier_region/tests.rs",
         "bezier_offset/conversion_tests/chord_contact_replay.rs",
         "curve_corner_cuts.rs", "curve_fillet.rs",
+        "curve_region_boolean/certified_successor_tests.rs",
         "native_region_tests.rs", "polynomial_curve.rs", "rational_map/tests.rs",
     }
     seen = set()

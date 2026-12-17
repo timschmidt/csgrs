@@ -4361,16 +4361,12 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
                         pair.first_carrier_index,
                     )
                 };
-                if let Classification::Decided(bounds) = curve_carrier.bounds.get_or_init(|| {
-                    curve_carrier.geometry.certified_outer_bounds(
-                        &curve_carrier.range(),
-                        0,
-                        &self.data.policy,
-                    )
-                }) && cusp
-                    .semicircle()
-                    .certifiably_disjoint_from_bounds(bounds, &self.data.policy)
-                    .map_err(|cause| self.invalid(curve_index, cause))?
+                if let Classification::Decided(bounds) =
+                    curve_carrier.coarse_bounds(&self.data.policy)
+                    && cusp
+                        .semicircle()
+                        .certifiably_disjoint_from_bounds(bounds, &self.data.policy)
+                        .map_err(|cause| self.invalid(curve_index, cause))?
                 {
                     #[cfg(feature = "dispatch-trace")]
                     hyperreal::dispatch_trace::record(
@@ -5037,9 +5033,16 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
         orientation: CurveOverlapOrientation2,
         (first, second): (CurveParameterRange2, CurveParameterRange2),
     ) -> ExactCurveResult<(CurveParameterRange2, CurveParameterRange2)> {
-        let first_direction = decided_parameter_cmp(first.start(), first.end(), &self.data.policy)?;
-        let second_direction =
-            decided_parameter_cmp(second.start(), second.end(), &self.data.policy)?;
+        let first_direction = self.data.carriers[pair.first_carrier_index].compare_parameters(
+            first.start(),
+            first.end(),
+            &self.data.policy,
+        )?;
+        let second_direction = self.data.carriers[pair.second_carrier_index].compare_parameters(
+            second.start(),
+            second.end(),
+            &self.data.policy,
+        )?;
         if first_direction == Ordering::Equal || second_direction == Ordering::Equal {
             return Err(self.invalid(pair.first_carrier_index, CurveError::DegenerateOverlapRange));
         }

@@ -52477,6 +52477,52 @@ Local evidence branch `rustdoc-retained-loop-proofs-20261217` at
 `17b3da7df3ef432929e3e72fdda2f180e0902638` retains `docs/evidence/2026-12-17-retained-loop-proofs`
 (82 files, 1,187,252 bytes, digest `7a61cfdf2adb6483eff3a39f08b1e89860f0765e2fac8d0b589ee5b2258b0ff4`).
 
+## Hypercurve Boolean carrier proofs and event ownership (17 December 2026)
+
+Base `0ed0a0393cc56e6d73bf6a38171024934256e149`. For P14, P17–P20 and P37, reviewed
+the Boolean entry points, carrier preparation, split, contact, parameter
+order and identity helpers in `crates/hypercurve/src/curve_region_boolean.rs`.
+Traced affected consumers in `curve_region_boolean/regularization.rs`,
+`curve_region_boolean/fragment_location.rs` and
+`curve_region_boolean/pair_kernels.rs` and the shared checks in `curve.rs`
+and `bezier_region.rs`. Reviewed assertions behind 54 undocumented tests
+in `curve_region_boolean/certified_successor_tests.rs`. These are partial
+source reviews.
+
+Thirteen new tests reproduce refusals bypassed by empty or cached results,
+evidence retained after a failed attempt, and incorrect family attribution.
+Also extend the polynomial pair fixture with a passing denial and retry
+control. Apply entry and publication checks to raw Boolean, regularization
+and intersection queries. Leave region-wide failures unattributed. Keep
+refusals out of coarse and refined bounds, injectivity and prepared line
+caches. Reuse the retained proof conversion for selected points and split
+order, stopping on work and storage refusals. Test both chord and cusp
+endpoint shortcuts and preserve assigned vertices on retry.
+
+An overlap collapsed on a quadratic was reported against rational Bézier.
+All current order callers have carrier parameters. Replace the private
+generic comparison trait with carrier methods so each failure names its
+actual support. Keep deferred geometric comparisons distinct from resource
+refusals in event insertion and lookup. The order of the comparisons is
+unchanged.
+
+The two compiler inventories lost 48 declaration, three handwritten trait
+member and 54 registered test gaps with no new rows. This includes removed
+generic declarations. Both configurations rejected missing descriptions
+for two private functions and a registered test. The remaining 74 nonpublic
+declarations, six handwritten trait members and 400 tests are in offset
+sources. Export and generated rows are counted separately.
+
+Passed 130 default and 374 optimized all-feature tests, 10 doctests per
+configuration, formatting, Hypercurve all-feature library and test Clippy
+with warnings denied, private HTML, both JSON inventories, test expansions
+and focused script checks. Full workflow runs remain waived. No performance
+or whole-repository coverage claim.
+
+Local evidence branch `rustdoc-boolean-carriers-20261217` at
+`7405b4500dcdb9c1ed369aa9983e6a7413d4c6b4` retains `docs/evidence/2026-12-17-boolean-carriers`
+(59 files, 955,986 bytes, digest `525bb14a7b14530d91ef7121fc9801bee2bc588ac3f952b14a69e9bdb9815837`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -52699,7 +52745,8 @@ parallel-pair kernels. Trace the remaining optional carrier-coordinate consumers
 the joint-field determinant fallback, the conic parameter inverse in the
 parallel/arc shortcut and the optional recursive support-line and tangent-cross helpers,
 retained point incidence and parameter order that feed four-endpoint refinement.
-Check path topology split storage and shared report allocation. Trace per-carrier Boolean bounds, transformed line-image recognition and
+Check path topology split storage and shared report allocation. Trace
+refusal during refinement of nonmaterialized chord bounds, transformed line-image recognition and
 resource failures in retained parallel endpoint and tangent fallbacks. Follow
 the optional rational component in retained winding and generic
 circle-incidence multiplicity and tangent proofs. In
@@ -52712,8 +52759,7 @@ point has already supplied its coordinates. For transported tangents,
 distinguish the vanishing of a cross product from its sign after
 reflection or reversal of a chart.
 Keep comparing private test and library inventories with matching features.
-The separate libtest inventory still needs 123 region and 400 conversion
-test descriptions in `crates/hypercurve/src/bezier_region/tests.rs` and
+The separate libtest inventory still needs 400 conversion test descriptions in
 `crates/hypercurve/src/bezier_offset/conversion_tests.rs`. Exercise
 denial during retained-circle parameter recovery, crossing derivative
 evaluation and contact ordering after earlier successful roots.
@@ -52741,8 +52787,8 @@ remaining split denominator diagnostics for poles versus missing signs
 and the ordering of duplicate cuts that become comparable during sorting.
 In `crates/hypercurve/src/curve_region_boolean/regularization.rs`, trace
 resource refusals inside the semicircle and exterior probe loops before
-they return to the seed selector. Check the specialized carrier splitters
-and the optional access to an exact tangent when only one component
+they return to the seed selector. Check failures inside specialized carrier
+restriction after event ordering and the optional access to an exact tangent when only one component
 is available.
 In `crates/hypercurve/src/bezier_arrangement.rs`, audit storage growth
 in endpoint, adjacency and traversal index collections.
