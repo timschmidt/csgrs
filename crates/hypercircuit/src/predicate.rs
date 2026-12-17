@@ -20,6 +20,15 @@ pub(crate) struct UndecidedOrder {
     pub(crate) stage: hyperlimit::Escalation,
 }
 
+/// Apply the circuit's strict sign policy and preserve the refusal stage
+/// when positivity cannot be decided.
+pub(crate) fn positive(value: &Real) -> Result<bool, UndecidedOrder> {
+    match classify_real_sign(value, crate::PREDICATE_POLICY) {
+        PredicateOutcome::Decided { value, .. } => Ok(value == Sign::Positive),
+        PredicateOutcome::Unknown { needed, stage } => Err(UndecidedOrder { needed, stage }),
+    }
+}
+
 /// Compare without discarding a refusal needed by an owning drawing or layout diagnostic.
 pub(crate) fn required_order(left: &Real, right: &Real) -> Result<Ordering, UndecidedOrder> {
     match compare_reals(left, right, crate::PREDICATE_POLICY) {

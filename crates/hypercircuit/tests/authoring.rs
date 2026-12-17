@@ -2788,3 +2788,6 @@ fn live_tuning_rejects_ambiguous_targets() {
     group(&mut design).unwrap();
     assert!(design.check().is_valid());
 }
+
+#[path = "authoring/dimensions.rs"]
+mod dimensions;

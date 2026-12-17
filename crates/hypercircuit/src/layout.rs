@@ -9,6 +9,10 @@ use crate::predicate::{RealPredicateExt as _, UndecidedOrder, required_order};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod dimension;
+/// Strict signs, effective drill fits and resource refusals for physical dimensions.
+pub use dimension::{LayoutDimension, LayoutDimensionError, NetClassCheck, ViaCheck};
+
 mod route_validation;
 /// Strict copper path comparisons and evidence of incomplete validation.
 pub use route_validation::{RouteCheck, RouteGeometryError};
@@ -949,6 +953,11 @@ pub enum PlacementResolutionIssue {
     PadGeometry(
         /// Pattern, pad and original geometry failure.
         Box<crate::PadGeometryIssue>,
+    ),
+    /// A layer, via, style or net class could not be checked before placement.
+    Dimension(
+        /// Original dimension, proof request or solver refusal.
+        LayoutDimensionError,
     ),
     /// Structural route validation stopped before placement could begin.
     RouteGeometry(
@@ -1961,7 +1970,12 @@ pub enum LayoutValidationIssue {
     InvalidBoardContour,
     /// Stackup is empty or has no conductor.
     MissingCopperStackup,
-    /// Stackup layer thickness could not be proved positive.
+    /// A required dimension check stopped without a verdict.
+    Dimension(
+        /// Source, strict comparison or work denial.
+        LayoutDimensionError,
+    ),
+    /// The layer thickness was proved zero or negative.
     NonPositiveLayerThickness(
         /// Stackup name of the layer whose thickness failed admission.
         String,
@@ -2270,7 +2284,7 @@ pub enum LayoutValidationIssue {
         /// Last comparison stage.
         stage: hyperlimit::Escalation,
     },
-    /// A positive rule dimension was unproved or an effective drill exceeded its land.
+    /// A class dimension was proved nonpositive or an effective drill exceeded its land.
     InvalidNetClassConstraint(
         /// Class with an inadmissible dimension or an oversized effective drill.
         NetClassId,
@@ -2396,7 +2410,7 @@ impl LayoutValidationIssue {
 }
 
 impl LayoutValidationReport {
-    /// Keep placement, pad and route refusals. Collapse other structural
+    /// Keep placement, pad, dimension and route refusals. Collapse other structural
     /// failures to one invalid-layout marker for resolution and search.
     pub(crate) fn into_placement_issues(self) -> Vec<PlacementResolutionIssue> {
         let mut issues = Vec::new();
@@ -2417,6 +2431,8 @@ impl LayoutValidationReport {
                 issues.push(PlacementResolutionIssue::PadGeometry(issue));
             } else if let LayoutValidationIssue::RouteGeometry(issue) = issue {
                 issues.push(PlacementResolutionIssue::RouteGeometry(issue));
+            } else if let Some(error) = issue.dimension_error() {
+                issues.push(PlacementResolutionIssue::Dimension(error));
             } else if !invalid {
                 invalid = true;
                 issues.push(PlacementResolutionIssue::InvalidLayout);
@@ -2452,10 +2468,11 @@ impl PcbLayout {
     /// Validates retained layout identity and references against its circuit.
     ///
     /// Checks include bound pin coverage, route junctions, via spans and
-    /// selected rule dimensions. For route widths, junctions and bends,
-    /// [RouteGeometryError] distinguishes missing proofs and work denials
-    /// from proved defects. Elsewhere a failed numeric check can mean the strict
-    /// policy lacked a proof. Only some issues carry the arithmetic receipt.
+    /// selected rule dimensions. [RouteGeometryError] covers width, junctions
+    /// and bends. [LayoutDimensionError] covers layer thickness, via and
+    /// via-style dimensions and net-class signs. An undecided effective
+    /// drill fit retains [LayoutValidationIssue::UndecidedViaDimensions].
+    /// Other numeric checks can still reject a missing proof as invalid.
     /// Every declared pattern must satisfy the pad dimension, polygon arity
     /// and conductor checks even before placement. Empty copper selections
     /// remain valid. Validate the circuit, filled topology, placement
@@ -2470,8 +2487,8 @@ impl PcbLayout {
 
         let mut routing_layers = BTreeSet::new();
         let mut conductor_count = 0_usize;
-        for layer in &self.stackup.layers {
-            if !is_strictly_positive(&layer.thickness) {
+        for (index, layer) in self.stackup.layers.iter().enumerate() {
+            if dimension::proved_invalid(layer.check_thickness(index), &mut issues) {
                 issues.push(LayoutValidationIssue::NonPositiveLayerThickness(
                     layer.name.clone(),
                 ));
@@ -2817,20 +2834,7 @@ impl PcbLayout {
             }
             if !conductor_span_present(via.start_layer, via.end_layer, |layer| {
                 routing_layers.contains(&layer)
-            }) || !is_strictly_positive(&via.land_diameter)
-                || !is_strictly_positive(&via.drill_diameter)
-                || !matches!(
-                    via.drill_diameter.predicate_cmp(&via.land_diameter),
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                )
-                || [&via.mask.front, &via.mask.back]
-                    .into_iter()
-                    .any(|mask| match mask {
-                        ViaMaskDisposition::Open { margin } => {
-                            !is_strictly_positive(&(via.land_diameter.clone() + margin + margin))
-                        }
-                        ViaMaskDisposition::Unspecified | ViaMaskDisposition::Tented => false,
-                    })
+            }) || dimension::proved_invalid(via.check_dimensions(), &mut issues)
             {
                 issues.push(LayoutValidationIssue::InvalidVia(via.id.clone()));
             }
@@ -2928,24 +2932,9 @@ impl PcbLayout {
                     })
                     && spans.insert((span.start_layer, span.end_layer))
             });
-            let mask_valid =
-                [&style.mask.front, &style.mask.back]
-                    .into_iter()
-                    .all(|mask| match mask {
-                        ViaMaskDisposition::Open { margin } => {
-                            is_strictly_positive(&(style.land_diameter.clone() + margin + margin))
-                        }
-                        ViaMaskDisposition::Unspecified | ViaMaskDisposition::Tented => true,
-                    });
-            if !is_strictly_positive(&style.land_diameter)
-                || !is_strictly_positive(&style.drill_diameter)
-                || !matches!(
-                    style.drill_diameter.predicate_cmp(&style.land_diameter),
-                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                )
+            if style.has_invalid_dimensions(&mut issues)
                 || style.plating != Plating::Plated
                 || !spans_valid
-                || !mask_valid
             {
                 issues.push(LayoutValidationIssue::InvalidViaStyle(style.id.clone()));
             }
@@ -2976,21 +2965,7 @@ impl PcbLayout {
                     style: style.clone(),
                 });
             }
-            let dimensions = [
-                &class.min_trace_width,
-                &class.preferred_trace_width,
-                &class.min_clearance,
-                &class.preferred_via_land_diameter,
-                &class.preferred_via_drill_diameter,
-                &class.max_length,
-                &class.target_impedance_ohms,
-                &class.impedance_tolerance_ohms,
-            ];
-            if dimensions
-                .into_iter()
-                .flatten()
-                .any(|value| !is_strictly_positive(value))
-            {
+            if dimension::proved_invalid(class.check_dimension_signs(), &mut issues) {
                 issues.push(LayoutValidationIssue::InvalidNetClassConstraint(
                     class.id.clone(),
                 ));
@@ -3009,28 +2984,7 @@ impl PcbLayout {
                 }
                 Ok(classes) => {
                     for class in classes {
-                        // A named style supplies its own independently validated dimensions.
-                        if class.preferred_via_style.is_some() {
-                            continue;
-                        }
-                        if let (Some(drill), Some(land)) = (
-                            &class.preferred_via_drill_diameter,
-                            &class.preferred_via_land_diameter,
-                        ) {
-                            match required_order(drill, land) {
-                                Ok(Ordering::Greater) => issues.push(
-                                    LayoutValidationIssue::InvalidNetClassConstraint(class.id),
-                                ),
-                                Ok(_) => {}
-                                Err(UndecidedOrder { needed, stage }) => {
-                                    issues.push(LayoutValidationIssue::UndecidedViaDimensions {
-                                        class: class.id,
-                                        needed,
-                                        stage,
-                                    })
-                                }
-                            }
-                        }
+                        class.check_via_fit(&mut issues);
                     }
                 }
             }

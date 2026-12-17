@@ -4,6 +4,10 @@
 
 ### Breaking
 
+- Handle `Dimension` in structural, placement, routing and materialization
+  diagnostics. Layer, via, style and class checks preserve missing proofs
+  and solver refusals. See the
+  [migration notes](../../docs/MIGRATIONS.md#hypercircuit-layout-dimensions-2026-12-17).
 - Recheck live keys before connecting, slicing or applying rules after
   direct edits. Module instantiation now checks both local interfaces
   and reserved subcircuit names. See the

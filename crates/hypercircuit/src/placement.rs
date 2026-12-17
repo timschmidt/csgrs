@@ -678,6 +678,7 @@ impl PcbLayout {
                     issue,
                     PlacementResolutionIssue::InvalidLayout
                         | PlacementResolutionIssue::PadGeometry(_)
+                        | PlacementResolutionIssue::Dimension(_)
                         | PlacementResolutionIssue::RouteGeometry(_)
                         | PlacementResolutionIssue::RelativeCycle(_)
                 )

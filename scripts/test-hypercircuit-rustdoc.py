@@ -53,8 +53,10 @@ def check(inventory, root):
             "project.rs",
         ))
         files.add(str(source.parent / "layout" / "route_validation.rs"))
+        files.add(str(source.parent / "layout" / "dimension.rs"))
         required.update({
             "RouteCheck", "RouteGeometryError",
+            "LayoutDimension", "LayoutDimensionError", "NetClassCheck", "ViaCheck",
             "PadDimension", "PadGeometryError", "PadGeometryIssue", "parts", "AuthoringAction",
             "AuthoringTarget", "AuthoringTrace", "BusHandle", "BusSliceHandle", "CheckedDesign", "Design",
             "DesignBuildError", "DesignCheckReport", "DesignDiagnostic", "DesignSourceMap",

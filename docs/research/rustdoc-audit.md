@@ -54440,6 +54440,96 @@ Local evidence branch `rustdoc-circuit-live-handles-20261217` at
 `57b58fc0e75dc1aece9ab9dc0eb7f206e7c3ded5` retains `docs/evidence/2026-12-17-circuit-live-handles`
 (74 files, 3,102,989 bytes, digest `62a1c61b2d874b59c9d7f35bc6d90c8c249ec8a330f43610ca3b9de3edbbd1ab`).
 
+## Hypercircuit layout dimensions (17 December 2026)
+
+On `966efc6e8` the 47 layout authoring tests passed. Eight additional
+probes failed. Unproved signs and comparisons could appear as physical
+defects. A valid class handle could also carry a broken style or
+nonpositive inherited width after a direct edit. A cancelled declaration
+could publish geometry. These are layout admission and authoring concerns
+(P6, P8–P11, P19, P25–P27, P30, P35–P37).
+
+### Strict signs and comparisons
+
+Reviewed the new `crates/hypercircuit/src/layout/dimension.rs` and
+its calls in `crates/hypercircuit/src/layout.rs`. Traced the strict
+positive predicate from `crates/hypercircuit/src/schematic.rs` to
+`crates/hypercircuit/src/predicate.rs` and checked reuse in
+`crates/hypercircuit/src/layout/route_validation.rs`. Keep each original
+decision order. Check layer thickness by physical index, including
+dielectrics with duplicate names. For a placed via on a known conductor
+span, require positive land and drill diameters, drill at most land
+and positive front and back openings where specified. An opening adds
+the signed radial margin twice. Named styles check openings before
+diameters and retain independent defects. A successful fit alone says
+nothing about a minimum annular ring.
+
+Preserve the strict refinement request and stage, or the solver's work
+denial. Polling on both sides of a decision leaves the cost of one
+decision unbounded by those polls. Keep the dedicated unresolved
+effective drill fit issue. The two generated methods check the same
+eight optional signs in order on authored and resolved classes.
+
+### Consumers and regressions
+
+Reviewed the affected declarations and diagnostic sources in
+`crates/hypercircuit/src/authoring.rs`. Check the nearest selected style
+again. If an ancestor fails a dimension check, verify the resolved
+child's surviving values, so a valid override remains usable. A failed
+declaration leaves records and source traces unchanged. The existing
+board may still need repair. Traced error propagation through
+`crates/hypercircuit/src/placement.rs`, `crates/hypercircuit/src/routing.rs`
+and `crates/hypercircuit/src/materialize.rs`. Placement stops before
+moving parts. Routing and materialization preserve a dimension refusal
+when it is the first layout issue after circuit validation. See the
+[migration](../MIGRATIONS.md#hypercircuit-layout-dimensions-2026-12-17)
+for the new variants and `crates/hypercircuit/src/lib.rs` for exports.
+
+The original eight probes passed after the correction. Reviewed the
+nine maintained cases and helpers in
+`crates/hypercircuit/tests/authoring/dimensions.rs`, included from
+`crates/hypercircuit/tests/authoring.rs`. An exact sine identity
+supplies a strict decision that remains open. Compare its direct
+receipt with board diagnostics, declaration and edit locations and
+downstream failures, including both materialization policies. Cover
+decided equality and violations, edits under unchanged keys, overrides,
+cancellation, denied root refinement and successful retry. The ninth
+case follows effective drill fit through the same consumers.
+
+### Checks and limits
+
+Passed 272 layout tests, 40 with no features and 568 all-feature tests
+across the library and 23 integration targets, plus one doctest.
+The all-feature selection passed again after formatting. Workspace
+fmt and targeted Clippy with warnings denied passed in the final
+checks. Full CI was waived. The [two-layer replay](feature-tradeoffs.md#hypercircuit-layout-dimensions-17-december-2026)
+preserved both certified results, digests, dispatch and allocation
+counts. Development artifacts grew. Release costs remain open.
+
+Built private HTML and JSON in each configuration and public docs
+with all features, with warnings denied. The first count of items
+excludes derived methods, checked separately on defining pages.
+
+| Features | Sources | Documented non-derived items | Local fields | Root re-exports | Derived methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 24 | 3,625 | 1,561 | 314 | 1,125 |
+| Layout | 46 | 7,717 | 3,445 | 594 | 2,040 |
+| All | 62 | 10,606 | 4,665 | 783 | 3,097 |
+
+Including hidden items exposed 359 undocumented compiler-generated
+`Eq::assert_fields_are_eq` methods among 3,456 derived methods.
+Checked 1, 26 and 27 rendered entries respectively. The expanded
+authoring suites matched 56 and 58 documented tests with 21 supporting
+items each. Checked `scripts/test-hypercircuit-rustdoc.py` against
+eight omissions covering four exports, the module source, a private
+helper and each generated sign method. The scope suite passed 14 tests
+and 115 integration file hashes matched. Inventory counts alone cannot
+establish semantic coverage of the remaining files or configurations.
+
+Local evidence branch `rustdoc-circuit-dimensions-20261217` at
+`f70b44eefac3352a22d116d3b462c48d5d07f668` retains `docs/evidence/2026-12-17-circuit-dimensions`
+(61 files, 3,504,131 bytes, digest `c369d88d33bd295e8ef9e2597f81eddef71b90ea02187c0e34cb82d9728a7755`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54471,12 +54561,11 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with named via styles and inherited dimensions
-after editing values under still-unique keys. Check pad and pin anchors
+Continue Hypercircuit with differential-pair dimensions and tuning
+limits after direct edits. Check pad and pin anchors
 after land-pattern edits. Trace source attribution for inline symbols after
 their placements are removed and for generated wires after rewiring.
-Trace unresolved layer thickness and via dimensions through structural
-admission. Check consumers beyond placement, routing and materialization
+Check consumers beyond placement, routing and materialization
 that still collapse invalid or unresolved layouts into one error.
 Continue the HyperDRC application, configuration and policy reviews.
 Continue the conversion tests, chord kernel and remaining offset joins.

@@ -1,6 +1,6 @@
 //! Circuit-owned schematic placement, connectivity validation, and SVG review output.
 
-use crate::predicate::{UndecidedOrder, required_order};
+use crate::predicate::{UndecidedOrder, positive, required_order};
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1674,16 +1674,6 @@ fn validate_endpoint_sheet(
         issues.push(SchematicValidationIssue::WireEndpointSheetMismatch {
             wire: wire.id.clone(),
         });
-    }
-}
-
-/// Apply the circuit's strict sign policy and preserve the refusal stage
-/// when positivity cannot be decided.
-fn positive(value: &Real) -> Result<bool, UndecidedOrder> {
-    use hyperlimit::{PredicateOutcome, Sign, classify_real_sign};
-    match classify_real_sign(value, crate::PREDICATE_POLICY) {
-        PredicateOutcome::Decided { value, .. } => Ok(value == Sign::Positive),
-        PredicateOutcome::Unknown { needed, stage } => Err(UndecidedOrder { needed, stage }),
     }
 }
 

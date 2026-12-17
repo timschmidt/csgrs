@@ -20,18 +20,18 @@ use crate::{
     CopperZone, CopperZoneConnection, CopperZoneFill, CopperZoneIslandPolicy,
     CopperZoneStitchingPolicy, DeviceModel, DeviceModelId, DeviceModelKind, DevicePin,
     DifferentialPair, DifferentialPairId, DrillShape, KeepoutId, KeepoutScope, LandPattern,
-    LandPatternBody, LandPatternGraphic, LandPatternId, LandPatternPad, LayoutValidationIssue,
-    LayoutValidationReport, LengthTuningPattern, LengthTuningPatternId, LengthTuningSide, Net,
-    NetClass, NetClassId, NetId, PadId, PadPinMap, PadShape, PartRef, PcbKeepout, PcbLayout,
-    PcbPlacement, PcbRoute, PcbRouteSegment, PcbStackup, PcbVia, PhaseTuningGroup,
-    PhaseTuningGroupId, PinElectricalKind, PinRef, PlacementAnchor, PlacementConstraint,
-    PlacementConstraintId, PlacementConstraintKind, Plating, PortDirection, PortId, PortSignalType,
-    RailIntent, RailKind, RouteId, SchematicEndpoint, SchematicGraphic, SchematicGraphicFill,
-    SchematicLayout, SchematicPinPlacement, SchematicPinSide, SchematicPoint, SchematicSymbol,
-    SchematicSymbolDefinition, SchematicSymbolDefinitionId, SchematicSymbolId, SchematicSymbolUnit,
-    SchematicValidationIssue, SchematicValidationReport, SchematicWire, SchematicWireId,
-    SourceStimulus, SourceWaveform, TransientPolicy, ViaId, ViaMaskIntent, ViaStyle, ViaStyleId,
-    ViaStyleSpan, ZoneId,
+    LandPatternBody, LandPatternGraphic, LandPatternId, LandPatternPad, LayoutDimension,
+    LayoutValidationIssue, LayoutValidationReport, LengthTuningPattern, LengthTuningPatternId,
+    LengthTuningSide, Net, NetClass, NetClassId, NetId, PadId, PadPinMap, PadShape, PartRef,
+    PcbKeepout, PcbLayout, PcbPlacement, PcbRoute, PcbRouteSegment, PcbStackup, PcbVia,
+    PhaseTuningGroup, PhaseTuningGroupId, PinElectricalKind, PinRef, PlacementAnchor,
+    PlacementConstraint, PlacementConstraintId, PlacementConstraintKind, Plating, PortDirection,
+    PortId, PortSignalType, RailIntent, RailKind, RouteId, SchematicEndpoint, SchematicGraphic,
+    SchematicGraphicFill, SchematicLayout, SchematicPinPlacement, SchematicPinSide, SchematicPoint,
+    SchematicSymbol, SchematicSymbolDefinition, SchematicSymbolDefinitionId, SchematicSymbolId,
+    SchematicSymbolUnit, SchematicValidationIssue, SchematicValidationReport, SchematicWire,
+    SchematicWireId, SourceStimulus, SourceWaveform, TransientPolicy, ViaId, ViaMaskIntent,
+    ViaStyle, ViaStyleId, ViaStyleSpan, ZoneId,
 };
 #[cfg(feature = "interchange")]
 use crate::{PackageResolutionError, PortablePartDefinition};
@@ -493,9 +493,9 @@ pub enum DesignBuildError {
         /// Original failure before inserting the segment.
         error: hyperpath::LinePathSegmentError,
     },
-    /// A rule or copper path could not be admitted because a strict predicate stopped.
+    /// A rule, via or copper path needs an additional strict proof.
     UndecidedLayout(
-        /// Original rule or route identity, requested proof and decision stage.
+        /// Original source identity, requested proof and decision stage.
         LayoutValidationIssue,
     ),
     /// A route declaration is structurally invalid.
@@ -824,12 +824,13 @@ impl Display for DesignBuildError {
 }
 
 impl std::error::Error for DesignBuildError {
-    /// Expose the original path, circuit or package error. Other cases carry
+    /// Expose the original dimension, path, circuit or package error. Other cases carry
     /// identifiers or the combined validation report directly.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Circuit(error) => Some(error),
             Self::RouteSegment { error, .. } => Some(error),
+            Self::UndecidedLayout(LayoutValidationIssue::Dimension(error)) => Some(error),
             Self::UndecidedLayout(LayoutValidationIssue::RouteGeometry(error)) => Some(error),
             #[cfg(feature = "interchange")]
             Self::Package(error) => Some(error),
@@ -4324,7 +4325,10 @@ impl Design {
         })
     }
 
-    /// Declares one named manufacturable via construction.
+    /// Check a plated construction and its allowed spans before publication.
+    /// Missing strict proofs of a mask opening, diameter or drill fit return
+    /// [`DesignBuildError::UndecidedLayout`]. A solver refusal returns
+    /// [`CircuitError::WorkDenied`] through [`DesignBuildError::Circuit`].
     #[track_caller]
     pub fn via_style(&mut self, style: ViaStyleRule) -> Result<ViaStyleHandle, DesignBuildError> {
         let id = ViaStyleId::new(style.id).map_err(|_| DesignBuildError::InvalidIdentifier)?;
@@ -4347,15 +4351,9 @@ impl Design {
         };
         let mut probe = self.empty_layout_probe();
         probe.rules.via_styles.push(retained.clone());
-        if probe.validate(&self.circuit).issues.iter().any(|issue| {
-            matches!(
-                issue,
-                LayoutValidationIssue::DuplicateViaStyle(candidate)
-                    | LayoutValidationIssue::InvalidViaStyle(candidate) if candidate == &id
-            )
-        }) {
-            return Err(DesignBuildError::InvalidViaStyle(id.as_str().into()));
-        }
+        let report = probe.validate(&self.circuit);
+        crate::predicate::check_solver_work()?;
+        Self::check_via_style(&report, &id)?;
         self.layout.rules.via_styles.push(retained);
         self.source_map.push(
             AuthoringTarget::ViaStyle(id.clone()),
@@ -4368,6 +4366,34 @@ impl Design {
         })
     }
 
+    /// Apply the same evidence to style creation and to class assignment
+    /// after a possible direct edit of that style.
+    fn check_via_style(
+        report: &LayoutValidationReport,
+        id: &ViaStyleId,
+    ) -> Result<(), DesignBuildError> {
+        for issue in &report.issues {
+            match issue {
+                LayoutValidationIssue::Dimension(error)
+                    if matches!(
+                        error.dimension(),
+                        LayoutDimension::ViaStyle { style, .. } if style == id
+                    ) =>
+                {
+                    return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+                }
+                LayoutValidationIssue::DuplicateViaStyle(candidate)
+                | LayoutValidationIssue::InvalidViaStyle(candidate)
+                    if candidate == id =>
+                {
+                    return Err(DesignBuildError::InvalidViaStyle(id.as_str().into()));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Check references along the requested inheritance path before the
     /// board-wide resolver runs. A cycle, a missing parent or an ambiguous
     /// key makes that path unusable. Only the nearest named style is consumed.
@@ -4375,7 +4401,7 @@ impl Design {
         &self,
         parent: Option<&NetClassHandle>,
         style: Option<&ViaStyleHandle>,
-    ) -> Result<BTreeSet<&NetClassId>, DesignBuildError> {
+    ) -> Result<(BTreeSet<&NetClassId>, Option<&ViaStyleId>), DesignBuildError> {
         if parent.is_some_and(|p| !p.belongs_to(self)) || style.is_some_and(|v| !v.belongs_to(self))
         {
             return Err(DesignBuildError::ForeignHandle);
@@ -4392,15 +4418,20 @@ impl Design {
             style = style.or(base.preferred_via_style.as_ref());
             parent = base.parent.as_ref();
         }
-        if let Some(id) = style {
-            Self::unique_definition(rules.via_styles.iter().filter(|v| &v.id == id))?;
-        }
-        Ok(ancestors)
+        let effective_style = style
+            .map(|id| {
+                Self::unique_definition(rules.via_styles.iter().filter(|v| &v.id == id))
+                    .map(|style| &style.id)
+            })
+            .transpose()?;
+        Ok((ancestors, effective_style))
     }
 
     /// Declare a routing policy after checking ownership and inherited rules.
     /// The parent chain and effective named style must still resolve uniquely.
-    /// An unresolved via fit returns [`DesignBuildError::UndecidedLayout`]
+    /// Recheck the selected style and any affected inherited dimensions
+    /// after direct edits. Overridden values do not govern the new class.
+    /// An unresolved sign or fit returns [`DesignBuildError::UndecidedLayout`]
     /// without inserting the class or a declaration trace.
     #[track_caller]
     pub fn net_class(&mut self, class: NetClassRule) -> Result<NetClassHandle, DesignBuildError> {
@@ -4414,7 +4445,7 @@ impl Design {
         {
             return Err(DesignBuildError::DuplicateNetClass(id.as_str().into()));
         }
-        let ancestors =
+        let (ancestors, effective_style) =
             self.class_ancestors(class.parent.as_ref(), class.preferred_via_style.as_ref())?;
         let parent = class.parent.map(|p| p.id);
         let preferred_via_style = class.preferred_via_style.map(|v| v.id);
@@ -4460,12 +4491,53 @@ impl Design {
                 .retain(|c| c.id == id || ancestors.contains(&c.id));
             report.issues.extend(probe.validate(&self.circuit).issues);
         }
-        if let Some(issue) = report.issues.iter().find(|issue| {
-            matches!(issue,
-                LayoutValidationIssue::UndecidedViaDimensions { class, .. } if class == &id
-            )
-        }) {
-            return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+        crate::predicate::check_solver_work()?;
+        if let Some(style) = effective_style {
+            Self::check_via_style(&report, style)?;
+        }
+        let mut recheck_inheritance = false;
+        for issue in &report.issues {
+            match issue {
+                LayoutValidationIssue::UndecidedViaDimensions { class, .. } if class == &id => {
+                    return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+                }
+                LayoutValidationIssue::Dimension(error) => {
+                    if let LayoutDimension::NetClass { class, .. } = error.dimension() {
+                        if class == &id {
+                            return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+                        }
+                        recheck_inheritance |= ancestors.contains(class);
+                    }
+                }
+                LayoutValidationIssue::InvalidNetClassConstraint(class) => {
+                    recheck_inheritance |= ancestors.contains(class)
+                }
+                _ => {}
+            }
+        }
+        // A parent may have been edited under the same key. Only signs of
+        // values surviving child overrides matter for this request. The
+        // validator already checked the child's effective drill fit.
+        if recheck_inheritance {
+            let resolved = probe
+                .rules
+                .resolve_net_classes()
+                .map_err(|_| DesignBuildError::ForeignHandle)?;
+            let child = resolved
+                .last()
+                .filter(|c| c.id == id)
+                .ok_or(DesignBuildError::ForeignHandle)?;
+            let signs = child.check_dimension_signs();
+            crate::predicate::check_solver_work()?;
+            match signs {
+                Ok(true) => {}
+                Ok(false) => return Err(DesignBuildError::InvalidNetClass(id.as_str().into())),
+                Err(error) => {
+                    return Err(DesignBuildError::UndecidedLayout(
+                        LayoutValidationIssue::Dimension(error),
+                    ));
+                }
+            }
         }
         if report.issues.iter().any(|issue| {
             matches!(
@@ -4972,7 +5044,9 @@ impl Design {
         })
     }
 
-    /// Declares one exact layer transition for a typed logical net.
+    /// Check the conductor span, diameters and mask openings before adding
+    /// a via. A missing strict proof returns [`DesignBuildError::UndecidedLayout`].
+    /// Work denial preserves [`CircuitError::WorkDenied`] without a trace or via.
     #[track_caller]
     pub fn via(&mut self, net: &NetHandle, via: Via) -> Result<ViaHandle, DesignBuildError> {
         self.checked_net_id(net)?;
@@ -4993,7 +5067,20 @@ impl Design {
         };
         let mut probe = self.empty_layout_probe();
         probe.vias.push(retained.clone());
-        if probe.validate(&self.circuit).issues.iter().any(|issue| {
+        let report = probe.validate(&self.circuit);
+        crate::predicate::check_solver_work()?;
+        if let Some(issue) = report.issues.iter().find(|issue| {
+            matches!(issue,
+                LayoutValidationIssue::Dimension(error)
+                    if matches!(
+                        error.dimension(),
+                        LayoutDimension::Via { via, .. } if via == &id
+                    )
+            )
+        }) {
+            return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+        }
+        if report.issues.iter().any(|issue| {
             matches!(
                 issue,
                 LayoutValidationIssue::UnknownViaNet { .. }
@@ -5630,6 +5717,18 @@ impl Design {
             LayoutValidationIssue::UnknownRouteLayer { route, .. } => {
                 vec![AuthoringTarget::Route(route.clone())]
             }
+            LayoutValidationIssue::Dimension(error) => match error.dimension() {
+                LayoutDimension::Via { via, .. } => vec![AuthoringTarget::Via(via.clone())],
+                LayoutDimension::ViaStyle { style, .. } => {
+                    vec![AuthoringTarget::ViaStyle(style.clone())]
+                }
+                LayoutDimension::NetClass { class, .. } => {
+                    vec![AuthoringTarget::NetClass(class.clone())]
+                }
+                LayoutDimension::LayerThickness { .. } => {
+                    vec![AuthoringTarget::Board(self.layout.id.clone())]
+                }
+            },
             LayoutValidationIssue::RouteGeometry(error) => {
                 vec![AuthoringTarget::Route(error.route().clone())]
             }

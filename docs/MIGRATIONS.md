@@ -5,6 +5,31 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit layout dimensions (2026-12-17)
+
+Add a `Dimension(LayoutDimensionError)` arm to exhaustive matches on
+`LayoutValidationIssue`, `PlacementResolutionIssue`, `RoutingAdapterError`
+and `GeometryMaterializationError`. Use `dimension()` to identify the
+physical layer, via, style or net class. A layer index counts every
+entry from zero, including nonconductors. `ViaCheck` distinguishes the
+land, bore, drill fit and each mask opening. `NetClassCheck` identifies
+the sign or effective diameter comparison.
+
+For `Undecided`, retain the requested refinement and decision stage.
+For `WorkDenied`, retain the solver receipt and retry in a fresh scope.
+The existing `LayoutValidationIssue::UndecidedViaDimensions` still
+reports unresolved effective drill fit. Placement, routing and
+materialization expose that comparison as `NetClassCheck::ViaFit`.
+Routing and materialization report the first layout finding after
+circuit validation. Inspect `PcbLayout::validate` for concurrent issues.
+
+Fluent via, style and class declarations can return
+`DesignBuildError::UndecidedLayout` or wrap `CircuitError::WorkDenied`.
+They publish no record or declaration trace on failure. After direct
+edits, repair the effective named style or override its selection.
+Child classes also recheck inherited signs when an ancestor has a
+dimension failure. The wire format is unchanged.
+
 ## Hypercircuit handles after direct edits (2026-12-17)
 
 After editing a `Design` directly, restore unique keys before using a

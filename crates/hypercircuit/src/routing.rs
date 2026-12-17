@@ -222,6 +222,11 @@ pub enum RoutingAdapterError {
         /// Pattern, pad and original geometry failure.
         Box<crate::PadGeometryIssue>,
     ),
+    /// A layer, via, style or net class needs a proof or a fresh work scope.
+    Dimension(
+        /// Original source and predicate or solver refusal.
+        crate::LayoutDimensionError,
+    ),
     /// A retained route needs another proof or a fresh work scope.
     RouteGeometry(
         /// Original route identity and strict comparison or solver receipt.
@@ -296,6 +301,7 @@ impl std::fmt::Display for RoutingAdapterError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::PadGeometry(issue) => std::fmt::Display::fmt(issue, formatter),
+            Self::Dimension(issue) => std::fmt::Display::fmt(issue, formatter),
             Self::RouteGeometry(issue) => std::fmt::Display::fmt(issue, formatter),
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidCircuit => formatter.write_str("circuit is invalid for routing"),
@@ -350,10 +356,11 @@ impl std::fmt::Display for RoutingAdapterError {
 }
 
 impl std::error::Error for RoutingAdapterError {
-    /// Expose the pad, route or stitching failure that prevented publication.
+    /// Expose the pad, dimension, route or stitching failure that prevented publication.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::PadGeometry(issue) => Some(issue.as_ref()),
+            Self::Dimension(issue) => Some(issue),
             Self::RouteGeometry(issue) => Some(issue),
             Self::Stitching(error) => Some(error),
             _ => None,
@@ -366,8 +373,9 @@ impl RoutingProblemReport {
     /// routes, authored vias and realized stitching vias. Rear terminals
     /// reflect across conductor positions. An unknown terminal layer, missing alias,
     /// failed copper conversion or denied stitching request stops the handoff.
-    /// A first layout issue of [route geometry](crate::RouteGeometryError)
-    /// retains the route identity and cause through the adapter.
+    /// A first layout issue of [dimension](crate::LayoutDimensionError)
+    /// or [route geometry](crate::RouteGeometryError)
+    /// retains the source identity and cause through the adapter.
     /// When a complete rule has both widths, use the larger for each member.
     /// An undecided order stops emission with [`RoutingAdapterError::UndecidedWidth`].
     ///
@@ -404,7 +412,10 @@ impl RoutingProblemReport {
                 Some(crate::LayoutValidationIssue::RouteGeometry(issue)) => {
                     RoutingAdapterError::RouteGeometry(issue)
                 }
-                _ => RoutingAdapterError::InvalidLayout,
+                issue => issue.and_then(|i| i.dimension_error()).map_or(
+                    RoutingAdapterError::InvalidLayout,
+                    RoutingAdapterError::Dimension,
+                ),
             });
         }
 

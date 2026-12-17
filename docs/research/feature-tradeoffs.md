@@ -14,6 +14,36 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit layout dimensions (17 December 2026)
+
+Keep the [dimension checks](rustdoc-audit.md#hypercircuit-layout-dimensions-17-december-2026).
+They preserve strict predicate failures and prevent a new class from
+inheriting broken geometry after a direct edit. Checks poll solver work
+around each decision. A failed ancestor constraint can require another
+class resolution to check values surviving overrides. Revisit that cost
+on long inheritance chains at phase close.
+
+The Linux x86-64 all-feature development replay compared `966efc6e8`
+with the correction. It included a named style, inherited class, two
+conductors and one via. Both revisions matched on certified receipts,
+document and source-map digests, two pad positions, drill and land
+bounds, five copper features, six process features and every recorded
+dispatch count. Allocation counts include reallocation.
+
+| Policy | Events | Requests | Bytes requested | Elapsed ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| STRICT | 99,473 | 31,607 | 3,762,260 | 86.97–97.57 / 88.06–97.38 |
+| APPROXIMATE_512 | 111,939 | 33,115 | 3,888,476 | 94.10–105.77 / 95.29–104.91 |
+
+Three alternating process pairs measured one warm replay per policy
+after builds finished. Separate runs supplied dispatch counts. During
+concurrent builds the same comparison gave 120.62–183.99 / 107.72–181.82
+ms and 137.31–200.11 / 111.33–150.89 ms respectively. Both comparisons
+had overlapping ranges. Development rlib size rose from 147,722,356
+to 147,867,690 bytes and linked probe text from 43,582,968 to
+43,619,296 bytes. Peak memory, stack, release performance and shipped
+sizes remain unmeasured.
+
 ### Hypercircuit live handle checks (17 December 2026)
 
 Keep the [checks after direct edits](rustdoc-audit.md#hypercircuit-handles-and-module-bindings-17-december-2026).

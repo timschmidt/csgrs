@@ -3,7 +3,7 @@
 use super::{
     LayoutValidationIssue, PcbRoute, PcbRouteSegment, RouteId, UndecidedOrder, required_order,
 };
-use hyperlimit::{PredicateOutcome, Sign, classify_real_sign};
+use crate::predicate::positive;
 use hypersolve::work_budget::{BudgetExceeded, WorkKind, consume};
 use std::cmp::Ordering;
 
@@ -118,11 +118,7 @@ impl PcbRoute {
             }
             Ok(false)
         };
-        let positive = match classify_real_sign(&self.width, crate::PREDICATE_POLICY) {
-            PredicateOutcome::Decided { value, .. } => Ok(value == Sign::Positive),
-            PredicateOutcome::Unknown { needed, stage } => Err(UndecidedOrder { needed, stage }),
-        };
-        record(RouteCheck::PositiveWidth, positive)?;
+        record(RouteCheck::PositiveWidth, positive(&self.width))?;
         'joints: for (preceding, pair) in self.segments.windows(2).enumerate() {
             let end = pair[0].end();
             let start = pair[1].start();
