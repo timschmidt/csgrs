@@ -5,6 +5,18 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh planar reduction storage (2026-12-17)
+
+Handle `HypermeshError::ReservationFailed { operation, source }` when an
+addressable reservation fails for source plane class rows, planar
+reduction vertices, incidences, directed edges, facets, vertex fans,
+projected polygons or lifted triangles. The operation label identifies
+the table and the original allocation error remains available through
+`Error::source()`. Unrepresentable counts and inline byte sizes still
+yield `CapacityOverflow`. These checks cover the explicit reservations.
+Optional coordinate sharing still skips its entire pass if it cannot
+reserve scratch storage.
+
 ## Hypertri collinear point sets (2026-12-17)
 
 For four distinct collinear sites, handle a successful empty triangle

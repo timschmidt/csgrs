@@ -2,6 +2,9 @@
 
 ## [0.1.0] - Unreleased
 
+- Preserve native reservation errors in source plane classification and
+  planar reduction. See the [storage migration](../../docs/MIGRATIONS.md#hypermesh-planar-reduction-storage-2026-12-17).
+
 - Report geometric face-index allocation failures from triangle uniqueness
   and geometric manifold queries. See the
   [storage migration](../../docs/MIGRATIONS.md#hypermesh-geometric-face-index-storage-2026-12-12).

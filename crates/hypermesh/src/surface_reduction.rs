@@ -21,8 +21,9 @@
 //!
 //! Two classes lie in *distinct* planes when a pairwise classification found
 //! non-parallel supports for faces in them, or when an earlier output retained
-//! that fact for its classes. A class that would be both is contradicted and
-//! never reduced; exact decisions cannot produce one.
+//! that fact for its classes. An internal distinct-plane fact marks a class
+//! as contradicted. The plane-class pass skips fans using such classes and
+//! the output cannot retain them. The source-face pass has separate keys.
 //!
 //! # Removable vertices
 //!
@@ -57,10 +58,10 @@
 //! edge's ends, and fanning from the end an earlier operation built keeps the
 //! triangles that a later operation at the newer end overlaps bounded.
 //!
-//! Reduction is optional, so it never weakens the operation: it triangulates
-//! under strict policy whatever the operation policy, and a vertex whose
-//! polygon strict policy cannot triangulate stays. The result keeps the
-//! certainty and the success of its selection.
+//! Retriangulation uses strict policy regardless of the selection policy.
+//! An undecided projection or triangulation leaves the vertex in place.
+//! Storage failures, invalid incidence and other triangulation errors can
+//! still abort the operation. Reduction cannot upgrade a qualified selection.
 //!
 //! Removal runs in two passes in ascending vertex order:
 //!
@@ -74,13 +75,10 @@
 //!    pass merges coplanar source faces and removes the vertices that only
 //!    their shared edges and diagonals needed.
 //!
-//! Removability depends only on the cyclic order of keys around a vertex,
-//! which earlier removals preserve, so one pass of each kind is complete. When
-//! the plane facts are available, a result reduced this way keeps only
-//! vertices where three plane classes meet, crease ends, contacts and
-//! non-manifold points, and its regions use the fewest triangles any
-//! triangulation of them with those vertices has. A missing fact only keeps a
-//! vertex.
+//! Each pass visits each original vertex once. The cyclic keys determine
+//! candidate runs. Missing evidence or an undecided strict predicate can
+//! leave additional vertices in the output. A successful side with `n`
+//! boundary vertices contributes exactly `n - 2` triangles.
 //!
 //! # Retained facts
 //!
@@ -102,16 +100,13 @@
 //!
 //! Successive Booleans build equal coordinates in different ways: copies of
 //! one solid share values across their vertices, and crossings reproduce the
-//! coordinates of earlier vertices. Two such coordinates compare equal only
-//! by refining both to the maximum precision and proving their difference
-//! zero, and every later Boolean that bounds or orders them repeats that
-//! proof. Each output therefore stores the coordinates of one axis that strict
-//! policy proves equal as one expression, the smallest of them (fewest graph
-//! levels, then nodes, then earliest vertex). Later comparisons of shared
-//! expressions are structural. Candidates are coordinates of nearly equal
-//! approximate value; one that matches an expression its group already holds
-//! needs no proof, so a new coordinate needs at most one equality proof.
-//! Values never change, and an undecided comparison keeps both expressions.
+//! coordinates of earlier vertices. Proving equality across representations
+//! can require repeated refinement. On each axis, group finite estimates
+//! only after a structural match or a strict equality proof on the exact
+//! values. Prefer expressions whose size traversal completed within the node
+//! limit, then rank by depth, node count and earliest vertex. Later comparisons
+//! can recognize the shared expression structurally. An undecided comparison
+//! gives no permission to replace the coordinate.
 //!
 //! Sharing is optional, so its search is bounded however densely distinct
 //! values crowd one approximation window. A coordinate is compared with the
@@ -264,10 +259,13 @@ pub(crate) struct SourcePlaneClasses {
     radially_separated: Box<[u64]>,
 }
 
+/// Unpack a source-face pair key into its high and low 32-bit indices.
 fn split_pair_key(key: u64) -> [u32; 2] {
     [(key >> u32::BITS) as u32, key as u32]
 }
 
+/// Follow a valid parent chain to the least face of its class and compress the traversed
+/// path.
 fn find_class(parent: &mut [u32], mut node: u32) -> u32 {
     let mut root = node;
     while parent[root as usize] != root {
@@ -281,6 +279,8 @@ fn find_class(parent: &mut [u32], mut node: u32) -> u32 {
     root
 }
 
+/// Merge two classes by attaching the greater representative to the lesser, keeping class
+/// names independent of arrival order.
 fn join_classes(parent: &mut [u32], left: u32, right: u32) {
     let left = find_class(parent, left);
     let right = find_class(parent, right);
@@ -293,6 +293,10 @@ fn join_classes(parent: &mut [u32], left: u32, right: u32) {
 }
 
 impl SourcePlaneClasses {
+    /// Merge current coplanarity facts with compatible retained triangle classes, then
+    /// lift distinct-plane pairs to the resulting representatives. Flag contradictions
+    /// within a class. Reject out-of-range coplanar or distinct-plane references and
+    /// propagate failures to size or reserve the class rows.
     pub(crate) fn new(
         polygons: &[ConvexPolygon],
         facts: SourceFacePairFacts,
@@ -302,12 +306,7 @@ impl SourcePlaneClasses {
             u32::try_from(polygons.len()).map_err(|_| HypermeshError::CapacityOverflow {
                 operation: "source plane classes",
             })?;
-        let mut parent = Vec::new();
-        parent
-            .try_reserve_exact(polygons.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "source plane classes",
-            })?;
+        let mut parent = reserved(polygons.len(), "source plane classes")?;
         parent.extend(0..face_count);
         let in_range = |face: u32| face < face_count;
         for &key in facts.coplanar.iter() {
@@ -333,12 +332,7 @@ impl SourcePlaneClasses {
             }
         }
 
-        let mut class = Vec::new();
-        class
-            .try_reserve_exact(polygons.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "source plane classes",
-            })?;
+        let mut class = reserved(polygons.len(), "source plane classes")?;
         for face in 0..face_count {
             class.push(find_class(&mut parent, face));
         }
@@ -393,6 +387,8 @@ impl SourcePlaneClasses {
         &self.radially_separated
     }
 
+    /// Resolve an output facet's source face to its class or reject an absent face.
+    /// Contradiction checks are separate.
     fn class(&self, face: u32) -> HypermeshResult<u32> {
         self.class
             .get(face as usize)
@@ -402,11 +398,15 @@ impl SourcePlaneClasses {
             })
     }
 
+    /// Look for a stored proof that two class representatives denote different planes.
+    /// Absence gives no evidence of coincidence.
     fn planes_are_distinct(&self, left: u32, right: u32) -> bool {
         source_face_pair_key(left, right)
             .is_some_and(|key| self.distinct.binary_search(&key).is_ok())
     }
 
+    /// Identify a class whose members also supplied a distinct-plane fact, making it
+    /// unsuitable for incidence reuse.
     fn is_contradicted(&self, class: u32) -> bool {
         self.contradicted.binary_search(&class).is_ok()
     }
@@ -419,6 +419,7 @@ impl SourcePlaneClasses {
         (!self.is_contradicted(class)).then_some(class)
     }
 
+    /// Look up a source pair's shared-edge contact proof used by the first removal pass.
     fn faces_meet_only_along_shared_edge(&self, left: u32, right: u32) -> bool {
         source_face_pair_key(left, right)
             .is_some_and(|key| self.radially_separated.binary_search(&key).is_ok())
@@ -482,51 +483,59 @@ pub(crate) struct OutputFacet {
     pub(crate) face: u32,
 }
 
+/// Live multiplicity and an optional representative for one directed edge in the working
+/// boundary.
 #[derive(Clone, Copy)]
 struct DirectedUse {
+    /// Candidate owner to use when the count is one, or `UNKNOWN_FACET` when a scan is
+    /// needed.
     facet: u32,
+    /// Number of live facets traversing the edge in this direction.
     count: u32,
 }
 
+/// Request an incidence scan when the remembered facet was removed and the directed edge
+/// still has owners.
 const UNKNOWN_FACET: u32 = u32::MAX;
 
 /// Mutable oriented facet incidence of one selected boundary.
 struct ReductionMesh {
+    /// Append-only facet records in creation order. Entries survive removal so other facet
+    /// indices stay stable.
     facets: Vec<OutputFacet>,
+    /// One liveness bit per facet record for filtering removed rows from the final stream.
     alive: Vec<bool>,
+    /// Counts and candidate owners keyed by ordered endpoint IDs. Reverse uses have
+    /// separate entries.
     directed: StorageHashMap<[u32; 2], DirectedUse>,
+    /// Sorted unique arrangement IDs of the starting boundary, also fixing the two vertex
+    /// sweep orders.
     vertices: Vec<u32>,
+    /// Live facet IDs keyed by position in the sorted vertex table.
     incident: Vec<Vec<u32>>,
 }
 
+/// List the three oriented boundary edges in triangle winding order.
 fn facet_edges([a, b, c]: [u32; 3]) -> [[u32; 2]; 3] {
     [[a, b], [b, c], [c, a]]
 }
 
 impl ReductionMesh {
+    /// Build local vertex rows and index each oriented facet. Propagate capacity and
+    /// reservation failures before returning the working boundary.
     fn new(facets: Vec<OutputFacet>) -> HypermeshResult<Self> {
-        let mut vertices = Vec::new();
-        vertices
-            .try_reserve_exact(facets.len().saturating_mul(3))
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "planar reduction vertices",
-            })?;
+        let mut vertices = reserved(facets.len().saturating_mul(3), "planar reduction vertices")?;
         vertices.extend(facets.iter().flat_map(|facet| facet.vertices));
         vertices.sort_unstable();
         vertices.dedup();
-        let mut incident = Vec::new();
-        incident.try_reserve_exact(vertices.len()).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "planar reduction incidence",
-            }
-        })?;
+        let mut incident = reserved(vertices.len(), "planar reduction incidence")?;
         incident.resize_with(vertices.len(), Vec::new);
         let mut directed = StorageHashMap::default();
-        directed
-            .try_reserve(facets.len().saturating_mul(3))
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "planar reduction edges",
-            })?;
+        reserve_entries(
+            &mut directed,
+            facets.len().saturating_mul(3),
+            "planar reduction edges",
+        )?;
         let mut mesh = Self {
             facets: Vec::new(),
             alive: Vec::new(),
@@ -534,17 +543,15 @@ impl ReductionMesh {
             vertices,
             incident,
         };
-        mesh.facets
-            .try_reserve(facets.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "planar reduction facets",
-            })?;
+        reserve_more(&mut mesh.facets, facets.len(), "planar reduction facets")?;
         for facet in facets {
             mesh.insert(facet)?;
         }
         Ok(mesh)
     }
 
+    /// Map an arrangement ID to a dense incidence row, rejecting a vertex outside the
+    /// original boundary.
     fn local(&self, vertex: u32) -> HypermeshResult<usize> {
         self.vertices
             .binary_search(&vertex)
@@ -553,6 +560,8 @@ impl ReductionMesh {
             })
     }
 
+    /// Append a face over existing vertex IDs and update directed multiplicity and
+    /// incidence. An error aborts the reduction and the caller discards its working mesh.
     fn insert(&mut self, facet: OutputFacet) -> HypermeshResult<()> {
         let id =
             u32::try_from(self.facets.len()).map_err(|_| HypermeshError::CapacityOverflow {
@@ -575,11 +584,7 @@ impl ReductionMesh {
         }
         for vertex in facet.vertices {
             let local = self.local(vertex)?;
-            self.incident[local]
-                .try_reserve(1)
-                .map_err(|_| HypermeshError::CapacityOverflow {
-                    operation: "planar reduction incidence",
-                })?;
+            reserve_more(&mut self.incident[local], 1, "planar reduction incidence")?;
             self.incident[local].push(id);
         }
         self.facets.push(facet);
@@ -587,6 +592,9 @@ impl ReductionMesh {
         Ok(())
     }
 
+    /// Retire a live face without renumbering, removing its incidences and invalidating
+    /// any surviving edge's cached owner when necessary. An inconsistent table aborts
+    /// reduction.
     fn remove(&mut self, id: u32) -> HypermeshResult<()> {
         let facet = self.facets[id as usize];
         self.alive[id as usize] = false;
@@ -611,6 +619,7 @@ impl ReductionMesh {
         Ok(())
     }
 
+    /// Count current uses in one direction, treating an absent key as zero.
     fn directed_count(&self, edge: [u32; 2]) -> u32 {
         self.directed.get(&edge).map_or(0, |entry| entry.count)
     }
@@ -644,11 +653,7 @@ impl ReductionMesh {
         if incident.len() < 3 {
             return Ok(None);
         }
-        let mut fan = Vec::new();
-        fan.try_reserve_exact(incident.len())
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "planar reduction vertex fan",
-            })?;
+        let mut fan = reserved(incident.len(), "planar reduction vertex fan")?;
         let mut current = start;
         loop {
             let [a, b, c] = self.facets[current as usize].vertices;
@@ -683,29 +688,34 @@ impl ReductionMesh {
 /// A vertex removal: one or two facet runs around the vertex, each with the
 /// boundary polygon of the space it covers.
 struct Removal {
+    /// For each side, the cyclic run of facet IDs to replace and its ordered polygon of
+    /// arrangement vertices.
     sides: Vec<(Vec<u32>, Vec<u32>)>,
-    // An interior vertex's link closes along an existing edge; a crease
-    // vertex's two sides close along the new straight crease edge.
+    /// True for one closed link. On a crease each side gains a new closing edge between
+    /// the two surviving crease vertices.
     interior: bool,
 }
 
+/// Choice of key used to partition an incident cycle into contiguous facet runs.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Pass {
+    /// Group by the individual source face and allow shared authored edges to establish
+    /// collinearity.
     SourceFace,
+    /// Group by consistent plane class and require a distinct-plane fact for a straight
+    /// crease.
     PlaneClass,
 }
 
+/// Select a single-key disk or exactly two runs separated by a proved straight crease.
+/// Keep other fans intact. A one-facet half of a claimed straight crease is inconsistent.
 fn removal(
     mesh: &ReductionMesh,
     planes: &SourcePlaneClasses,
     pass: Pass,
     fan: &[(u32, [u32; 2])],
 ) -> HypermeshResult<Option<Removal>> {
-    let mut keys = Vec::new();
-    keys.try_reserve_exact(fan.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "planar reduction vertex fan",
-        })?;
+    let mut keys = reserved(fan.len(), "planar reduction vertex fan")?;
     for &(facet, _) in fan {
         let face = mesh.facets[facet as usize].face;
         let key = match pass {
@@ -809,12 +819,7 @@ fn triangulate_boundary(
     let axes = projection_axes(axis).ok_or(HypermeshError::SurfaceArrangementFailed {
         reason: "source face projection axis is invalid",
     })?;
-    let mut projected = Vec::new();
-    projected
-        .try_reserve_exact(boundary.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "planar reduction polygon",
-        })?;
+    let mut projected = reserved(boundary.len(), "planar reduction polygon")?;
     for &vertex in boundary {
         let point =
             points
@@ -842,12 +847,7 @@ fn triangulate_boundary(
         });
     }
     // Hypertri keeps the input winding, which is the facets' orientation.
-    let mut triangles = Vec::new();
-    triangles
-        .try_reserve_exact(indices.len() / 3)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "planar reduction triangles",
-        })?;
+    let mut triangles = reserved(indices.len() / 3, "planar reduction triangles")?;
     for triangle in indices.as_chunks::<3>().0 {
         let vertex = |index: usize| {
             boundary
@@ -1000,9 +1000,9 @@ fn apply_removal(
     Ok(true)
 }
 
-/// Removes every vertex of one selected boundary that its exact set does not
-/// need, as described in the module documentation. Facets are returned in
-/// their input order, followed by the replacement facets in creation order.
+/// Attempt source-face and plane-class reductions on a selected boundary.
+/// Return surviving originals in input order followed by surviving replacements
+/// in creation order. Propagate failed reservations and inconsistent topology.
 pub(crate) fn reduce_output_facets(
     points: &[Point3],
     older_points: Option<&[bool]>,
@@ -1107,8 +1107,9 @@ pub(crate) struct SharedCoordinateWork {
     pub(crate) proofs: usize,
 }
 
-/// Stores each set of equal output coordinates on one axis as one expression,
-/// as described in the module documentation.
+/// Share proved equal coordinates within the bounded per-axis search.
+/// Skip all-rational axes. If vertex indices cannot fit or scratch storage
+/// is refused, keep the original expressions and return zero work counts.
 pub(crate) fn share_equal_output_coordinates(points: &mut [Point3]) -> SharedCoordinateWork {
     let mut work = SharedCoordinateWork::default();
     // Expression and vertex numbers below are `u32`, like output vertex IDs.
@@ -1324,6 +1325,8 @@ fn strictly_equal(left: &Real, right: &Real) -> bool {
     )
 }
 
+/// Borrow the selected coordinate for replacement after a strict sharing proof, with axes
+/// 0, 1 and 2 denoting x, y and z.
 fn axis_mut(point: &mut Point3, axis: usize) -> &mut Real {
     match axis {
         0 => &mut point.x,
@@ -1418,6 +1421,8 @@ pub(crate) fn retained_plane_classes(
     })))
 }
 
+/// Check plane evidence, removable fans and bounded coordinate sharing across successive
+/// Boolean operations.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1425,8 +1430,11 @@ mod tests {
     use crate::test_support::assert_refusal;
     use crate::{BooleanOp, BooleanProgram, MeshCertainty, Real};
 
+    /// Require certified predicates for the exact Boolean fixtures and reduction retries.
     const STRICT: MeshContext = MeshContext::new(PredicatePolicy::STRICT);
 
+    /// Build the outward twelve-triangle boundary of an axis-aligned box with integer
+    /// corners.
     fn integer_box(min: [i64; 3], max: [i64; 3]) -> TriangleMesh {
         let corner = |index: usize| {
             let pick =
@@ -1459,6 +1467,8 @@ mod tests {
         )
     }
 
+    /// Evaluate a strict two-input subtraction and materialize its sole bounded result for
+    /// reuse as an operand.
     fn difference(left: &TriangleMesh, right: &TriangleMesh) -> TriangleMesh {
         crate::boolean(
             &STRICT,
@@ -1473,6 +1483,8 @@ mod tests {
         .unwrap()
     }
 
+    /// Pack and sort synthetic coplanar and distinct source pairs without adding
+    /// shared-edge evidence.
     fn facts(coplanar: &[[u32; 2]], distinct: &[[u32; 2]]) -> SourceFacePairFacts {
         let keys = |pairs: &[[u32; 2]]| {
             let mut keys = pairs
@@ -1489,12 +1501,16 @@ mod tests {
         }
     }
 
+    /// Take the requested prefix of the unit box's source polygons to exercise face
+    /// indexing and support reuse.
     fn source_faces(count: usize) -> Vec<ConvexPolygon> {
         let block = integer_box([0, 0, 0], [1, 1, 1]);
         let soup = crate::test_support::approximate_polygon_soup(&[block.as_ref()]).unwrap();
         soup.polygons.into_iter().take(count).collect()
     }
 
+    /// Check least-face representatives and lifted distinction across different input
+    /// orders and equivalent distinct-plane witnesses.
     #[test]
     fn plane_classes_name_their_least_face_independently_of_fact_order() {
         let polygons = source_faces(6);
@@ -1504,6 +1520,16 @@ mod tests {
         let backward =
             SourcePlaneClasses::new(&polygons, facts(&[[0, 1], [5, 2], [2, 4]], &[[1, 4]]), &[])
                 .unwrap();
+        // The graph supplies sorted rows in both cases. Exercise the union
+        // order directly as well, including a path through a non-root parent.
+        for pairs in [[[4, 2], [2, 5], [0, 1]], [[0, 1], [5, 4], [2, 4]]] {
+            let mut parent = [0, 1, 2, 3, 4, 5];
+            for [a, b] in pairs {
+                join_classes(&mut parent, a, b);
+            }
+            let roots = [0, 1, 2, 3, 4, 5].map(|face| find_class(&mut parent, face));
+            assert_eq!(roots, [0, 0, 2, 3, 2, 2]);
+        }
         for classes in [&forward, &backward] {
             assert_eq!(&*classes.class, &[0, 0, 2, 3, 2, 2]);
             assert!(classes.planes_are_distinct(0, 2));
@@ -1512,6 +1538,8 @@ mod tests {
         }
     }
 
+    /// Force a transitive coplanarity contradiction and verify that the affected output
+    /// cannot retain plane evidence.
     #[test]
     fn a_class_with_an_internal_distinct_plane_fact_is_contradicted() {
         let polygons = source_faces(3);
@@ -1615,6 +1643,8 @@ mod tests {
         }
     }
 
+    /// Compare the drilled box's ten classes with rational plane proportionality, check
+    /// adjacent distinctness and invalidate evidence after editing or rebuilding.
     #[test]
     fn certified_outputs_retain_plane_classes_bound_to_their_buffers() {
         let block = integer_box([0, 0, 0], [8, 8, 4]);
@@ -1670,6 +1700,8 @@ mod tests {
         assert!(rebuilt.retained_plane_classes().is_none());
     }
 
+    /// Check every directed partner on a drilled box against reverse-edge incidence.
+    /// Reject a shortened table and exclude coplanar diagonals.
     #[test]
     fn crease_partners_cross_exactly_the_edges_between_distinct_planes() {
         let block = integer_box([0, 0, 0], [8, 8, 4]);
@@ -1709,6 +1741,8 @@ mod tests {
         assert_eq!(classes.crease_partners(&triangles[1..]).unwrap(), None);
     }
 
+    /// Verify zero plane residuals and positive normal agreement for each output triangle
+    /// after cuts, unions and intersections of overlapping boxes.
     #[test]
     fn retained_support_planes_contain_and_orient_every_triangle() {
         let block = integer_box([0, 0, 0], [8, 8, 4]);
@@ -1767,6 +1801,8 @@ mod tests {
         }
     }
 
+    /// Share equivalent expressions for √2 − 1 while preserving a nearby distinct ordinate
+    /// and a zero whose equality remains undecided.
     #[test]
     fn equal_output_coordinates_take_their_smallest_expression() {
         let root = Real::from(2).sqrt().unwrap();
@@ -1809,6 +1845,8 @@ mod tests {
         assert_eq!(points[1].z, Real::zero());
     }
 
+    /// Embed each scalar on the x axis with rational zeros on the other axes to isolate
+    /// sharing work.
     fn on_x_axis(values: &[Real]) -> Vec<Point3> {
         values
             .iter()
@@ -1816,6 +1854,8 @@ mod tests {
             .collect()
     }
 
+    /// Bound comparisons and proof attempts among crowded dyadics and radicals, merging
+    /// only a proved duplicate.
     #[test]
     fn shared_coordinate_search_is_bounded_in_a_crowded_window() {
         // 4096 distinct dyadics i / 2^60 lie in one approximation window, and
@@ -1858,6 +1898,8 @@ mod tests {
         }
     }
 
+    /// Cap strict proof attempts and keep the original expressions for 64 multiples of an
+    /// unresolved zero.
     #[test]
     fn undecided_coordinates_attempt_a_bounded_number_of_proofs() {
         // Multiples of one zero that strict policy cannot decide are equal,
@@ -1876,6 +1918,9 @@ mod tests {
         }
     }
 
+    /// Check golden-ratio unions for incidence and orientation. Verify the
+    /// next unions have equal signed volumes and empty symmetric difference
+    /// with and without retained facts, then exercise copy-on-write invalidation.
     #[test]
     fn shared_symbolic_coordinates_keep_retained_supports_through_later_operations() {
         // Unions of translated tetrahedra with golden-ratio corners, whose
@@ -1961,6 +2006,18 @@ mod tests {
             let [retained, recomputed] = [&body, &rebuilt].map(|mesh| union(mesh, &next));
             let difference = six_volume(&retained) - six_volume(&recomputed);
             assert_eq!(strict(&difference), Some(Ordering::Equal), "union {k}");
+            let delta = crate::boolean(
+                &STRICT,
+                &[retained.as_ref(), recomputed.as_ref()],
+                BooleanProgram::Operation(BooleanOp::SymmetricDifference),
+            )
+            .unwrap();
+            assert_eq!(delta.certainty, MeshCertainty::Certified);
+            assert_eq!(delta.value.results.len(), 1);
+            let empty = &delta.value.results[0];
+            assert!(!empty.exterior_inside);
+            assert!(empty.triangles.is_empty() && empty.sources.is_empty());
+            assert!(delta.value.vertices.is_empty());
             let mut edited = body.clone();
             assert!(edited.retained_plane_classes().is_some());
             let _ = Arc::make_mut(&mut edited.positions);
@@ -1971,6 +2028,8 @@ mod tests {
         }
     }
 
+    /// Confirm all-rational coordinates skip scratch allocation, comparisons and proof
+    /// attempts.
     #[test]
     fn exact_rational_outputs_reserve_no_sharing_storage() {
         let mut points = (0..64)
@@ -1984,9 +2043,11 @@ mod tests {
         assert_eq!(points, expected);
     }
 
+    /// Compare two planar fans with the same geometry. A certified straight site allows
+    /// removal while an undecided turn preserves all five facets.
     #[test]
     fn a_vertex_whose_polygon_strict_policy_cannot_triangulate_stays() {
-        // A flat fan around (2, 2, 1) in the top face of the unit box. Its
+        // A flat fan around (2, 2, 1) in the unit box's top support plane. Its
         // polygon's vertex (2, y, 1) lies on the edge from (0, 0, 1) to
         // (4, 0, 1) exactly when y = 0.
         let polygons = source_faces(1);
@@ -2023,6 +2084,8 @@ mod tests {
         }
     }
 
+    /// Require a qualified notch subtraction to retain its construction certainty and
+    /// withhold certified plane classes.
     #[test]
     fn approximate_terminal_outputs_record_no_plane_classes() {
         // A notch whose face coincides with the block face x = 0 only by an
@@ -2061,5 +2124,150 @@ mod tests {
             Some(MeshCertainty::Approximate512Consumed)
         );
         assert!(output.retained_plane_classes().is_none());
+    }
+    /// Refuse both the union-find rows and the flattened class rows, then
+    /// retry with the original pair evidence and check its least-face names.
+    #[test]
+    fn source_class_reservation_failures_preserve_the_allocator_cause() {
+        let polygons = source_faces(3);
+        for skip in 0..2 {
+            let facts = facts(&[[0, 1]], &[[0, 2]]);
+            assert_refusal(
+                crate::test_allocation::refuse(None, skip, || {
+                    SourcePlaneClasses::new(&polygons, facts, &[])
+                }),
+                "source plane classes",
+            );
+        }
+        let classes = SourcePlaneClasses::new(&polygons, facts(&[[0, 1]], &[[0, 2]]), &[]).unwrap();
+        assert_eq!(&*classes.class, &[0, 0, 2]);
+        assert!(classes.planes_are_distinct(0, 2));
+    }
+
+    /// Exercise each initial table and the three first vertex incidences
+    /// before constructing the same oriented facet successfully.
+    #[test]
+    fn reduction_table_refusals_identify_the_failed_storage() {
+        let facet = OutputFacet {
+            vertices: [0, 1, 2],
+            source: TriangleSource::default(),
+            face: 0,
+        };
+        for (skip, operation) in [
+            "planar reduction vertices",
+            "planar reduction incidence",
+            "planar reduction edges",
+            "planar reduction facets",
+            "planar reduction incidence",
+            "planar reduction incidence",
+            "planar reduction incidence",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let facets = vec![facet];
+            assert_refusal(
+                crate::test_allocation::refuse(None, skip, || ReductionMesh::new(facets)),
+                operation,
+            );
+        }
+        let mesh = ReductionMesh::new(vec![facet]).unwrap();
+        for [a, b] in [[0, 1], [1, 2], [2, 0]] {
+            assert_eq!(mesh.directed_count([a, b]), 1);
+            assert_eq!(mesh.directed_count([b, a]), 0);
+            assert_eq!(mesh.incident[a as usize], [0]);
+        }
+    }
+
+    /// Refusal while ordering the fan or staging its keys must leave the
+    /// same cycle available for strict retriangulation.
+    #[test]
+    fn reduction_fan_refusals_leave_the_incident_faces_usable() {
+        let polygons = source_faces(1);
+        let classes = SourcePlaneClasses::new(&polygons, facts(&[], &[]), &[]).unwrap();
+        let facets = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1]].map(|vertices| OutputFacet {
+            vertices,
+            source: TriangleSource {
+                mesh: 0,
+                triangle: 0,
+                orientation: 1,
+            },
+            face: 0,
+        });
+        let mesh = ReductionMesh::new(facets.to_vec()).unwrap();
+        assert_refusal(
+            crate::test_allocation::refuse(None, 0, || mesh.fan(0)),
+            "planar reduction vertex fan",
+        );
+        let fan = mesh.fan(0).unwrap().unwrap();
+        assert_eq!(fan, [(0, [1, 2]), (1, [2, 3]), (2, [3, 4]), (3, [4, 1])]);
+        let select = || removal(&mesh, &classes, Pass::SourceFace, &fan);
+        assert_refusal(
+            crate::test_allocation::refuse(None, 0, select),
+            "planar reduction vertex fan",
+        );
+        let chosen = select().unwrap().unwrap();
+        assert!(chosen.interior);
+        assert_eq!(chosen.sides, [(vec![0, 1, 2, 3], vec![1, 2, 3, 4])]);
+    }
+
+    /// Three distinct radical coordinates in the same approximation window
+    /// need one comparison for the second site and two for the third.
+    #[test]
+    fn coordinate_sharing_can_attempt_two_proofs_for_one_site() {
+        let root = Real::from(2).sqrt().unwrap();
+        let step = Real::from(2).powi_i64(-45).unwrap();
+        let mut points = on_x_axis(&[root.clone(), &root + &step, &root + &step + &step]);
+        let original = points.clone();
+        let work = share_equal_output_coordinates(&mut points);
+        assert_eq!(work.proofs, 3);
+        assert_eq!(work.comparisons, 3);
+        assert_eq!(points, original);
+    }
+
+    /// Optional coordinate sharing declines before any writes if one of
+    /// the three scratch buffers cannot be reserved. A fresh retry can
+    /// still merge the two exact representations.
+    #[test]
+    fn refused_sharing_scratch_preserves_both_expressions() {
+        let root = Real::from(2).sqrt().unwrap();
+        let original = on_x_axis(&[
+            &root - &Real::one(),
+            (Real::one() / (&root + &Real::one())).unwrap(),
+        ]);
+        assert_ne!(original[0].x, original[1].x);
+        for skip in 0..3 {
+            let mut points = original.clone();
+            let work = crate::test_allocation::refuse(None, skip, || {
+                share_equal_output_coordinates(&mut points)
+            });
+            assert_eq!(work, SharedCoordinateWork::default());
+            assert_eq!(points, original);
+            assert_eq!(share_equal_output_coordinates(&mut points).proofs, 1);
+            assert_eq!(points[0].x, points[1].x);
+        }
+    }
+
+    /// A square's rational normal selects the projection axis without an
+    /// allocation. Refuse the projected row buffer and retry the same ring.
+    #[test]
+    fn reduction_projection_refusal_allows_a_strict_retry() {
+        let polygons = source_faces(1);
+        let points = [[0, 0], [1, 0], [1, 1], [0, 1]]
+            .map(|[x, y]| Point3::new(Real::from(x), Real::from(y), Real::one()));
+        let strict = DecisionContext::new(&STRICT);
+        let triangulate = || triangulate_boundary(&strict, &points, &polygons[0], &[0, 1, 2, 3], 0);
+        assert_refusal(
+            crate::test_allocation::refuse(None, 0, triangulate),
+            "planar reduction polygon",
+        );
+        let mut faces = triangulate().unwrap().unwrap();
+        for face in &mut faces {
+            let least = face.iter().enumerate().min_by_key(|(_, v)| **v).unwrap().0;
+            face.rotate_left(least);
+        }
+        faces.sort_unstable();
+        assert_eq!(faces, [[0, 1, 2], [0, 2, 3]]);
+        assert_eq!(strict.certainty(), MeshCertainty::Certified);
     }
 }

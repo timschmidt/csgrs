@@ -55364,6 +55364,46 @@ Local evidence branch `rustdoc-mesh-decisions-20261217` at
 `42397cb659cb53fc151ae7a4b0f2ec1deb7242ad` retains `docs/evidence/2026-12-17-mesh-decisions`
 (35 files, 2,062,725 bytes, digest `51ab27743fbf5a9ff0556e9dfa81ea2e5566aead09a7705d0c252180da84cf5b`).
 
+## Hypermesh planar reduction storage (17 December 2026)
+
+Reviewed `crates/hypermesh/src/surface_reduction.rs` against
+`83cfabd904783d17600e09a85778e19aba53d41c`, including the tests. Traced face-pair facts into the
+arrangement, class reuse, oriented fans, crease selection, strict
+Hypertri retriangulation, source-row selection, coordinate sharing and
+publication of the retained support table. Documented all 30 remaining
+library declarations here, the test helpers and 12 existing regressions.
+
+For P6 and resource reporting, four allocator-injection tests failed on
+the parent with count errors for ordinary face, vertex, fan and projection
+requests. Route eleven required reservation sites through the existing
+vector and table helpers. Preserve the original cause and operation for
+addressable refusals. Check both class arrays, initial incidence tables,
+fan and key buffers, projection and fresh retries. Other allocations
+remain outside those explicit reservations. Optional sharing still
+declines on scratch refusal, tested at all three allocations and on retry.
+
+Three distinct symbolic ordinates in one window required three strict
+proof attempts, contradicting the one-attempt claim. The implementation
+allows two per site. The class order test now varies the actual union
+order alongside sorted graph inputs. The repeated golden-ratio unions
+add certified empty symmetric differences after reuse and reconstruction
+to the existing oriented support, signed-volume and invalidation checks.
+
+The default and all-feature suites passed 331 and 336 tests across the
+library and six integration targets. Expanded library registrations cover
+193/276 and 196/279, with no gaps in this module. Both private inventories
+retain 310 declaration and 79 import gaps elsewhere. The rendered checks
+cover 316 derived methods on 126 pages. Private docs, both all-target
+Clippy runs, 41 migration names in five harnesses, downstream csgrs library
+and Hypermesh fuzz bin checks, formatting, 115 review hashes, 14 scope
+tests, five registration checks and staged replay passed. The builds used
+a concurrent snapshot with the same edited sources. Only evidence records
+from the preceding batch were added separately.
+
+Local evidence branch `rustdoc-plane-storage-20261217` at
+`d28974249383cb1ac652dd98b08e5e662dae6489` retains `docs/evidence/2026-12-17-plane-storage`
+(31 files, 2,083,388 bytes, digest `450ad93d9ebf88d94bc59dd07c2b65e46246e576fe788521bf7a96cf783d7e4b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
