@@ -3670,10 +3670,7 @@ impl BezierAlgebraicChord2 {
 
     /// Check the work scope and replay the construction before a
     /// direction, support or transform shortcut uses the chord.
-    pub(in crate::bezier_offset) fn consume_policy(
-        &self,
-        policy: &CurveContext,
-    ) -> Classification<()> {
+    pub(crate) fn consume_policy(&self, policy: &CurveContext) -> Classification<()> {
         decided!(crate::policy::decided_after_work(()));
         policy.consume_retained_policy(self.data.policy)
     }

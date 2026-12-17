@@ -20,6 +20,9 @@ fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Check affine quadratics and rational images after trimming, reversal and
+/// another parallel. The native contour keeps the offset relation and a
+/// line just 10⁻¹² farther away stays disjoint.
 #[test]
 fn retained_affine_line_materialization_preserves_signed_offsets() {
     let policy = CurveContext::STRICT;
@@ -176,6 +179,9 @@ fn retained_affine_line_materialization_preserves_signed_offsets() {
     }
 }
 
+/// Share equal vertices written as different radical expressions. The
+/// quadratic control and support must survive substitution, with a further
+/// left shift landing at 3/8 or 5/8 according to traversal.
 #[test]
 fn shared_line_vertices_keep_support_offset_and_traversal() {
     let policy = CurveContext::STRICT;
@@ -16570,3 +16576,6 @@ fn point_location_winding_checks_both_counter_limits() {
         ));
     }
 }
+
+/// Check policy replay and atomic publication of offset connectors.
+mod chord_joins;

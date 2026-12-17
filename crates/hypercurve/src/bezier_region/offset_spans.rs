@@ -386,6 +386,8 @@ pub(super) fn retained_chord_fragment(chord: crate::BezierAlgebraicChord2) -> Be
 /// Append a directed connector between distinct offset ends. Coincident ends need no piece.
 /// Represented endpoints give a native line. Selected endpoints carry the available
 /// axis, distinctness and circle-contact evidence into an algebraic chord.
+/// A certified separation skips equality but still consumes both endpoint
+/// selections. A refused selection or exhausted work scope appends nothing.
 pub(super) fn append_exact_algebraic_line_join(
     fragments: &mut Vec<BezierSplitFragment2>,
     from: &crate::CurvePoint2,
@@ -396,15 +398,20 @@ pub(super) fn append_exact_algebraic_line_join(
     certified_circle_transverse_endpoints: [bool; 2],
     policy: &CurveContext,
 ) -> CurveResult<Classification<()>> {
+    decided!(crate::policy::decided_after_work(()), Ok);
     let endpoint_equality = if certified_direction.is_some()
         || certified_parameter_axis.is_some()
         || certified_distinct
     {
+        // The certificate replaces the equality predicate, including
+        // its usual endpoint checks. Replay the two images explicitly.
+        decided!(from.validate_image(policy)?, Ok);
+        decided!(to.validate_image(policy)?, Ok);
         Classification::Decided(false)
     } else {
         from.same_point(to, policy)
     };
-    match endpoint_equality {
+    match crate::policy::classification_after_work(endpoint_equality) {
         Classification::Decided(true) => Ok(Classification::Decided(())),
         Classification::Decided(false) => {
             if let (Some(from), Some(to)) = (from.coordinates(), to.coordinates()) {
@@ -415,6 +422,7 @@ pub(super) fn append_exact_algebraic_line_join(
                     "represented-endpoints",
                 );
                 let line = LineSeg2::try_new(from.clone(), to.clone())?;
+                decided!(crate::policy::decided_after_work(()), Ok);
                 fragments.push(materialized_offset_fragment(BezierSubcurve2::Quadratic(
                     QuadraticBezier2::from_line_segment(line),
                 )));
@@ -449,6 +457,7 @@ pub(super) fn append_exact_algebraic_line_join(
             };
             let chord = chord
                 .with_certified_circle_transverse_endpoints(certified_circle_transverse_endpoints);
+            decided!(crate::policy::decided_after_work(()), Ok);
             fragments.push(retained_chord_fragment(chord));
             Ok(Classification::Decided(()))
         }
@@ -1092,11 +1101,15 @@ pub(super) fn exact_offset_span_from_native_arc(
 
 /// Offset a directed chord on its left. Represented endpoints use the native line.
 /// Selected endpoints share the displacement construction and retain the chord direction.
+/// Both paths require permission to reuse the source traversal. A native
+/// line carries no chord policy of its own, so the operation records it here.
 pub(super) fn exact_offset_span_from_algebraic_chord(
     chord: &crate::BezierAlgebraicChord2,
     distance: &Real,
     policy: &CurveContext,
 ) -> CurveResult<Classification<ExactOffsetSpan2>> {
+    chord.validate_policy(policy)?;
+    decided!(chord.consume_policy(policy), Ok);
     if let (Some(start), Some(end)) = (chord.start().coordinates(), chord.end().coordinates()) {
         // A normalized boundary can retain an ordinary represented line as a
         // chord. Keep its native offset, measurement, and output capabilities;
@@ -1104,7 +1117,8 @@ pub(super) fn exact_offset_span_from_algebraic_chord(
         let line = LineSeg2::try_new(start.clone(), end.clone())?;
         let offset = Segment2::Line(line.offset_left(distance.clone())?);
         let source = BezierSubcurve2::Quadratic(QuadraticBezier2::from_line_segment(line));
-        return exact_offset_span_from_native_segment(&source, &offset, policy);
+        let span = exact_offset_span_from_native_segment(&source, &offset, policy)?;
+        return Ok(crate::policy::classification_after_work(span));
     }
     // Selected endpoints keep the common normal-displacement authority;
     // expanding them into unrelated coordinate expressions loses that proof.
@@ -1117,7 +1131,7 @@ pub(super) fn exact_offset_span_from_algebraic_chord(
     let offset_chord = chord.parallel_left_retained(distance.clone(), policy)?;
     let offset_start = offset_chord.start().clone();
     let offset_end = offset_chord.end().clone();
-    Ok(Classification::Decided(ExactOffsetSpan2 {
+    Ok(crate::policy::decided_after_work(ExactOffsetSpan2 {
         fragments: vec![retained_chord_fragment(offset_chord)],
         source_end: chord.end().clone(),
         offset_start,

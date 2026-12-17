@@ -50297,6 +50297,69 @@ Local evidence branch `rustdoc-chord-builders-20261216` at
 `b368c3fe0c126c7340fc883ac2eada35d47a5d0b` retains `docs/evidence/2026-12-16-chord-builders`
 (46 files, 946,874 bytes, digest `893b3f30f7a28fe5b7783a230553303bf42492519555a3c9a425f8e1fa3bb73f`).
 
+## Region offsets and chord connector admission (16 December 2026)
+
+Follow-up to `e47c25392a21344bb2bbde5991e6d5f821c92aa9` for P8–P11,
+P14, P19 and P35–P37. Reproduced five failures on the source tree
+before the preceding ledger update. The expanded suite on the same tree
+failed six of seven. Checked all 4,995 paths outside the two ledgers
+against the staged result, including every compiled source.
+
+Reviewed `crates/hypercurve/src/bezier_region/offset_spans.rs` for
+algebraic line joins, bevel dispatch, represented and selected chord
+offsets, native line extraction and publication. Traced direct,
+parallel-support and bounded-miter fallbacks in
+`crates/hypercurve/src/bezier_region/offset_joins.rs`. The bevel can
+supply an ordered coordinate. The explicit cardinal-direction input is
+also tested directly even though current production callers pass none.
+
+A direction or distinctness proof can replace the equality test, which
+would otherwise check both point selections. Replay those selections
+explicitly on the shortcut. A refused scope must leave the fragment list
+unchanged, even for coincident ends or a native line. The represented
+offset of a chord from (1,0) to (3,0) at signed distance one reaches
+(1,1) and (3,1). Its coordinates alone cannot convey the traversal's
+qualification. Admit the source before choosing the native or selected
+path, reusing the chord policy check in
+`crates/hypercurve/src/bezier_offset/algebraic_chord.rs`.
+
+In `crates/hypercurve/src/bezier_region/tests/chord_joins.rs` checked
+qualified starts and ends, explicit strict refusal, a forced strict
+pass, denial and retry, the empty join and the shifted endpoints.
+The second-endpoint case was already passing through the comparison
+and distinctness paths. The tests exercise the region helpers directly.
+They do not establish that an arbitrary authored boundary will consume
+a numeric approximation. In
+`crates/hypercurve/src/bezier_region/tests.rs` reviewed native affine
+materialization, exact radical vertex substitution, traversal reversal,
+separation by 10⁻¹² and signed offset composition.
+
+Private Rustdoc passed in both modes with warnings denied, including
+rendered connector and offset checks. Checked seven new expanded tests,
+three helpers and 36 generated chord and cache methods per configuration.
+Two existing test gaps closed with no additions. Expanded coverage
+is 1,313/2,383 default and 1,378/2,448 all features. Hypercurve retains
+1,786/1,787 declaration gaps, none public, and 1,070 test gaps in
+either mode. Full semantic coverage remains open.
+
+Formatting, all-feature Hypercurve library and test Clippy, and 25 tool
+tests passed. Debug passed 187 tests per configuration. Release passed
+207 library cases, 14 qualified region queries, two policy cases, 34
+SVG replays, ten promotion cases and 19 selected incidence
+cases. HyperBREP passed 30 cases and HyperDRC three. The overlap
+workload completed 250 iterations and four editing workloads completed
+ten each. Nine fresh processes for join and offset cases peaked at
+12,460 KiB including the harness. These runs establish no comparative
+speed or memory guarantee. The owner waived full workflow checks.
+
+Continue with the separate represented tangent-contact join and the
+miter-limit distance fallback. Check work refusal before publication
+and whether a fallback can hide the specific cause of uncertainty.
+
+Local evidence branch `rustdoc-chord-joins-20261216` at
+`d2c99411dc2d58404cc85e0844f7d9ab07fbbcfb` retains `docs/evidence/2026-12-16-chord-joins`
+(36 files, 754,352 bytes, digest `2db861cf0756b856d4fa92fb070bbb31325d70c799f6b23a54226727cc3f0770`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
