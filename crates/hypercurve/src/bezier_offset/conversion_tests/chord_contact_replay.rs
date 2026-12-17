@@ -387,3 +387,109 @@ fn compact_projection_preserves_resource_failure() {
         }
     }
 }
+
+/// On the same axis and circle, the branch order proves coincidence.
+/// The qualified endpoint remains a dependency even on this shortcut.
+#[test]
+fn axis_clip_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let endpoint = CurvePoint2(CurvePointData2::AlgebraicCuspChord(point.clone()));
+    let (map, contact) = point.map_contact();
+    let circle = &map.data.semicircle;
+    let chord = &map.data.chord;
+    let direction = map.axis_direction().unwrap();
+    let policy = CurveContext::APPROXIMATE_512;
+    let system =
+        decided_ok(circle.axis_chord_system_for_support_point(chord.start(), direction, &policy));
+    assert_eq!(
+        qualified_replay(|| circle.axis_chord_contact_minus_point_sign_cached(
+            chord,
+            &system,
+            chord.start(),
+            &endpoint,
+            &mut None,
+            direction,
+            contact.branch,
+            &policy,
+        )),
+        RealSign::Zero
+    );
+}
+
+/// Publishing a contact on both carriers uses the selected branch even
+/// when neither endpoint needs to be evaluated.
+#[test]
+fn retain_chord_cut_replays_branch_policy() {
+    let point = qualified_vertical_contact();
+    let (map, contact) = point.map_contact();
+    let cuts = qualified_replay(|| {
+        map.data.semicircle.retain_chord_intersections(
+            &map.data.chord,
+            BezierAlgebraicCuspSemicircleChordIntersections2::Contacts {
+                contacts: vec![contact.clone()],
+                parameter_map: map.clone(),
+            },
+            &CurveContext::APPROXIMATE_512,
+        )
+    });
+    assert_eq!(cuts.len(), 1);
+    assert_eq!(cuts[0].tangent_cross_sign, RealSign::Negative);
+}
+
+/// The origin is the intersection of two strict supports, but its
+/// construction has its own qualification. The upper unit cut is
+/// above it. Reusing the perpendicular support must retain that fact
+/// and the qualification on both cold and warm comparisons.
+#[test]
+fn axis_clip_replays_pair_policy() {
+    use crate::classify::LineSide::{Left, Right};
+    use std::cell::RefCell;
+    let strict = CurveContext::STRICT;
+    let policy = CurveContext::APPROXIMATE_512;
+    let circle = synthetic_independent_unit_cusp_semicircle(&strict);
+    let direction = BezierAlgebraicChordAxisDirection2::PositiveY;
+    let vertical = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+        pt!(0, -2).into(),
+        pt!(0, 2).into(),
+        direction,
+        &strict,
+    );
+    let horizontal = BezierAlgebraicChord2::from_certified_axis_aligned_endpoints(
+        pt!(-2, 0).into(),
+        pt!(2, 0).into(),
+        BezierAlgebraicChordAxisDirection2::PositiveX,
+        &strict,
+    );
+    let endpoint = evaluate_under(PredicatePolicy::APPROXIMATE_512, || {
+        policy.observe_approximate_512();
+        CurvePoint2::from(BezierAlgebraicChordPairPoint2::new(
+            horizontal,
+            vertical.clone(),
+            [Left, Right],
+            [Right, Left],
+            RealSign::Positive,
+            &policy,
+        ))
+    })
+    .into_unverified();
+    let system = decided_ok(circle.axis_chord_system_for_support_point(
+        vertical.start(),
+        direction,
+        &strict,
+    ));
+    let cached = RefCell::new(None);
+    assert_eq!(
+        qualified_replay(|| circle.axis_chord_contact_minus_point_sign_cached(
+            &vertical,
+            &system,
+            vertical.start(),
+            &endpoint,
+            &mut cached.borrow_mut(),
+            direction,
+            1,
+            &policy,
+        )),
+        RealSign::Positive
+    );
+    assert!(cached.into_inner().is_some());
+}

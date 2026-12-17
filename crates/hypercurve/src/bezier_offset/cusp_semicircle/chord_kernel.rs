@@ -195,6 +195,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Build the three-root line solve in the chord's traversal order. Use
+    /// positive homogeneous denominators for both endpoints and the rational
+    /// circle frame. The contact radical multiplies the directed chord vector.
+    /// This needs independent point images or one such image and a constant.
+    /// An unavailable representation or polynomial layout leaves the solve undecided.
     pub(in crate::bezier_offset) fn oblique_chord_system(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -811,6 +816,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
+    /// Record the authored line and selected radial frame for structural
+    /// comparison of recursive parameters. Preserve the source frame and any
+    /// known similarity transport. Other frame families supply no such identity.
     pub(in crate::bezier_offset) fn recursive_line_parameter_identity(
         &self,
         line: &LineSeg2,
@@ -1733,6 +1741,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Try the exact parallel-normal chart first, then import the chord ends,
+    /// center and initial radial point into a common positive projective chart.
+    /// Reflect the initial point across the center to supply the normal anchor.
+    /// An unavailable import can decline this path without excluding contacts.
     pub(in crate::bezier_offset) fn recursive_projective_retained_chord_intersections(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -2622,6 +2634,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Sign the displacement from the support point to the selected contact
+    /// along the oriented axis. Keep the support relation when evaluating
+    /// the radical at the two selected parameters.
     pub(in crate::bezier_offset) fn axis_chord_system_contact_minus_support_sign(
         system: &BezierAlgebraicCuspSemicircleChordSystem2,
         branch: i8,
@@ -2637,6 +2652,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Build a cardinal support through the query point and compare the
+    /// specified contact branch to it. Propagate a missing support chart or
+    /// an undecided sign to the caller.
     pub(in crate::bezier_offset) fn axis_chord_contact_minus_point_sign(
         &self,
         point: &CurvePoint2,
@@ -2651,6 +2669,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         Self::axis_chord_system_contact_minus_support_sign(&system, branch, policy)
     }
 
+    /// Compare one branch against an endpoint of the same axis support.
+    /// Reuse an existing branch or perpendicular support when possible.
+    /// The optional system belongs to this endpoint and direction only and
+    /// can serve both roots. A strict disk test can resolve a tangent cut
+    /// before a separate endpoint chart is needed.
     pub(in crate::bezier_offset) fn axis_chord_contact_minus_point_sign_cached(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -2662,6 +2685,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         branch: i8,
         policy: &CurveContext,
     ) -> CurveResult<Classification<RealSign>> {
+        decided!(crate::policy::decided_after_work(()), Ok);
         if support.shares_storage(point) {
             return Self::axis_chord_system_contact_minus_support_sign(system, branch, policy);
         }
@@ -2671,6 +2695,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                     "correlated chord point was replayed under a different predicate policy".into(),
                 ));
             }
+            decided!(point.consume_policy(policy), Ok);
             let opposite = if chord.shares_retained_support(&point.data.first) {
                 Some(&point.data.second)
             } else if chord.shares_retained_support(&point.data.second) {
@@ -2717,7 +2742,7 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
         if let CurvePoint2(CurvePointData2::AlgebraicCuspChord(point)) = point {
             let (map, contact) = point.map_contact();
-            map.validate_policy(policy)?;
+            decided!(consume_circle_map_policy(map.data.policy, policy)?, Ok);
             if map.data.semicircle == *self
                 && map.data.chord.shares_retained_support(chord)
                 && map
@@ -2815,6 +2840,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         )
     }
 
+    /// Intersect a certified cardinal chord or its complete line with the
+    /// selected half-circle. Conservative projection bounds and strict interior
+    /// tests can prove endpoint order before a radical comparison. Retain the
+    /// support equation, tangent signs and finite clipping status for each cut.
+    /// An uncertified direction cannot use this kernel.
     pub(in crate::bezier_offset) fn axis_chord_intersections_in_domain(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -3132,6 +3162,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Select the real discriminant branches on the requested half of the
+    /// circle, resolving diameter ties at its endpoints. When clipping, keep
+    /// both chord endpoints and discard exterior roots. A double root has zero
+    /// tangent cross. An undecided sign prevents publishing a partial list.
     pub(in crate::bezier_offset) fn oblique_chord_intersections_in_domain(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -5400,6 +5434,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Turn a represented line solve into cuts on both carriers. Forward
+    /// the endpoint incidence certificate and finite-domain choice to the
+    /// solver and preserve any refusal before constructing point evidence.
     pub(in crate::bezier_offset) fn retained_represented_oblique_chord_intersections_in_domain(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -5509,6 +5546,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(Classification::Decided(contacts))
     }
 
+    /// Cut the selected half by a procedural offset chord or its line.
+    /// Decide the contact discriminant in the positive speed extension before
+    /// testing either branch. Preserve both radicals for later point queries.
     pub(in crate::bezier_offset) fn retained_offset_chord_intersections(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -5564,11 +5604,11 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
-    /// Intersects a pair-radial selected circle with a finite chord whose
+    /// Intersects a pair-radial selected circle with a chord or its line whose
     /// support is authored by two independent algebraic endpoint fields.
     /// The circle-pair radical and the line-contact radical remain a two-level
-    /// tower over the four selected roots; every classification below replays
-    /// that tower exactly under the caller's predicate policy.
+    /// tower over the four selected roots. Each sign uses the caller's policy
+    /// and may require a qualified terminal decision.
     pub(in crate::bezier_offset) fn selected_radial_chord_intersections(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -6116,6 +6156,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         }
     }
 
+    /// Prefer a quadratic over the retained field, then project the dense
+    /// incidence over the unit chord or its full line. An identically incident
+    /// line contradicts the nonzero circle. A degenerate projection leaves
+    /// the result undecided.
     pub(in crate::bezier_offset) fn chord_normal_projective_chord_intersections(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -6737,6 +6781,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
+    /// Filter projected roots by the selected half and optional closed
+    /// unit interval. Keep the target parameter and recover the branch from
+    /// the directed tangent cross. More than two surviving roots or an
+    /// indeterminate diameter endpoint violates the circle contract.
     pub(in crate::bezier_offset) fn chord_normal_projective_chord_intersections_from_candidates(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -6843,6 +6891,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         ))
     }
 
+    /// Publish the selected contacts on both carriers. Prefer a known
+    /// chord endpoint, then a circle endpoint, then the correlated point.
+    /// Only a finite solve certifies strict placement of an interior cut.
+    /// A complete line solve can also return points on either exterior ray.
     pub(in crate::bezier_offset) fn retain_chord_intersections(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -6856,6 +6908,10 @@ impl BezierAlgebraicCuspSemicircle2 {
         else {
             return Ok(Classification::Decided(Vec::new()));
         };
+        decided!(
+            consume_circle_map_policy(parameter_map.data.policy, policy)?,
+            Ok
+        );
         let finite_chord_domain = parameter_map.data.finite_chord_domain;
         let mut retained = Vec::with_capacity(contacts.len());
         for contact in contacts {
@@ -7361,6 +7417,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(Classification::Decided(None))
     }
 
+    /// Use the retained support first for a closed chord or its complete
+    /// line. No endpoint incidence is assumed. The common dispatcher owns
+    /// policy replay, fallback and the construction of retained contacts.
     pub(in crate::bezier_offset) fn chord_intersections_in_domain(
         &self,
         chord: &BezierAlgebraicChord2,
@@ -8381,6 +8440,9 @@ impl BezierAlgebraicCuspSemicircle2 {
             side_sign
         }))
     }
+    /// Pair the ends of a coincident diameter in first-operand order.
+    /// Swap the second endpoints for opposite initial radials. These two
+    /// zero-cross contacts describe only the endpoints of the common support.
     pub(in crate::bezier_offset) fn coincident_endpoint_contacts(
         radial_same: bool,
     ) -> Vec<BezierAlgebraicCuspSemicirclePairContact2> {

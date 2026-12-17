@@ -3352,37 +3352,65 @@ struct BezierRecursiveQuadraticParallelEvaluation2 {
 /// remain procedural and are never flattened into Cartesian coordinates.
 #[derive(Clone, Debug)]
 struct BezierChordNormalDenseMapSystem2 {
+    /// Selected roots for the tensor axes before the target parameter.
     source_representations: Vec<AlgebraicRootRepresentation>,
+    /// Radicand for the first positive support speed.
     first_speed_squared: DenseTensorPolynomial,
+    /// Radicand for the second speed, possibly a unit placeholder.
     second_speed_squared: DenseTensorPolynomial,
+    /// Scaled projection of the contact radial onto the initial radial.
     diameter: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Radius squared at the same scale as the diameter projection.
     radius_squared_denominator: TwoSquareRootExpression<DenseTensorPolynomial>,
 }
 
+/// Predicates for cutting a selected circle by a parametric target in
+/// a common tensor chart with up to two positive speed radicals.
 #[derive(Debug)]
 struct BezierChordNormalDenseIntersectionSystem2 {
+    /// Shared source selections and diameter chart for the surviving roots.
     map: Arc<BezierChordNormalDenseMapSystem2>,
+    /// Cleared circle equation used to isolate possible contact parameters.
     incidence: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Positive on the chosen open half, zero on its diameter.
     selected_half_plane: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Directed circle tangent crossed with target tangent, up to positive scale.
     tangent_cross: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Radial crossed with target tangent where available. Apply the circle
+    /// turn to recover the directed tangent dot.
     angular_tangent: Option<TwoSquareRootExpression<DenseTensorPolynomial>>,
+    /// Homogeneous coordinates kept when a chord map must reconstruct points.
     geometry: Option<BezierChordNormalDenseTargetGeometry2>,
 }
 
+/// Two offset supports defining the center of a chord-normal circle.
+/// The anchor must share one of their speeds for this two-radical chart.
 #[derive(Clone, Debug)]
 struct BezierChordNormalProjectiveFrameSource2 {
+    /// Source and displacement for the first line through the center.
     first_support: BezierChordParallelSupportSource2,
+    /// Second displaced support whose intersection selects the center.
     second_support: BezierChordParallelSupportSource2,
+    /// Zero chooses the first speed for the anchor and one chooses the second.
     anchor_speed: usize,
+    /// Start and end coordinate pairs for the first source, second source
+    /// and anchor in that order, before shared root axes are identified.
     coordinates: [AlgebraicRootRepresentation; 12],
 }
 
+/// Dense chord map retained after screening incidence and half-plane roots.
 #[derive(Debug)]
 struct BezierChordNormalDenseChordParameterMapSystem2 {
+    /// Source roots, speed radicands and angular comparison data.
     projective: Arc<BezierChordNormalDenseMapSystem2>,
+    /// Point and center numerators at the selected affine chord parameter.
     geometry: BezierChordNormalDenseTargetGeometry2,
+    /// Cross of the oriented circle and chord tangents in that order.
     tangent_cross: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Radial cross chord direction before applying the circle turn.
     angular_tangent: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Lazy fields for the negative, double and positive contact branches,
+    /// each including its own affine target selection.
     recursive_contact_fields: [std::sync::OnceLock<RecursiveQuadraticField>; 3],
 }
 
@@ -3689,25 +3717,41 @@ struct BezierRecursiveQuadraticLineParameterMapSystem2 {
     contacts: Vec<BezierRecursiveQuadraticLineContactSystem2>,
 }
 
+/// Homogeneous rational or affine target lifted into the circle's tensor
+/// chart, with the target parameter on the last axis.
 #[derive(Debug)]
 struct BezierChordNormalDenseTarget2 {
+    /// Abscissa numerator before introducing the circle denominator.
     x: DenseTensorPolynomial,
+    /// Ordinate numerator over the same target weight.
     y: DenseTensorPolynomial,
+    /// Homogeneous target denominator used to clear incidence.
     weight: DenseTensorPolynomial,
+    /// Horizontal component of the directed target tangent numerator.
     tangent_x: DenseTensorPolynomial,
+    /// Vertical component at the same derivative scale.
     tangent_y: DenseTensorPolynomial,
 }
 
+/// Point and center in a common homogeneous chart for a dense chord cut.
+/// Subtract corresponding numerators to recover the scaled contact radial.
 #[derive(Clone, Debug)]
 struct BezierChordNormalDenseTargetGeometry2 {
+    /// Horizontal target numerator evaluated on the selected speed sheets.
     point_x: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Vertical target numerator on the same sheets.
     point_y: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Horizontal circle center numerator lifted to the target chart.
     center_x: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Vertical circle center numerator lifted to the target chart.
     center_y: TwoSquareRootExpression<DenseTensorPolynomial>,
+    /// Shared denominator of both points in the selected field.
     common_denominator: DenseTensorPolynomial,
 }
 
 impl BezierChordNormalDenseIntersectionSystem2 {
+    /// Project the full circle equation over the requested target domain.
+    /// The caller still has to reject the complementary half.
     fn contact_parameters(
         &self,
         domain: SelectedThirdAxisDomain2<'_>,
@@ -3716,6 +3760,8 @@ impl BezierChordNormalDenseIntersectionSystem2 {
         chord_normal_dense_expression_parameters(&self.map, &self.incidence, domain, policy)
     }
 
+    /// Evaluate the selected half-plane at a target root on the original
+    /// speed sheets. Zero requires a separate diameter test.
     fn selected_half_plane_sign(
         &self,
         target: &BezierParameter2,
@@ -3725,6 +3771,8 @@ impl BezierChordNormalDenseIntersectionSystem2 {
             .expression_sign(&self.selected_half_plane, target, policy)
     }
 
+    /// Find diameter-line events over a finite target range, including
+    /// a possible identically zero relation.
     fn selected_half_plane_parameters(
         &self,
         range: &CurveParameterRange2,
@@ -3738,6 +3786,7 @@ impl BezierChordNormalDenseIntersectionSystem2 {
         )
     }
 
+    /// Sign the diameter projection to distinguish the two circle ends.
     fn diameter_sign(
         &self,
         target: &BezierParameter2,
@@ -3746,6 +3795,7 @@ impl BezierChordNormalDenseIntersectionSystem2 {
         self.map.expression_sign(&self.map.diameter, target, policy)
     }
 
+    /// Decide the directed tangent cross at the selected target root.
     fn tangent_cross_sign(
         &self,
         target: &BezierParameter2,
@@ -3755,6 +3805,8 @@ impl BezierChordNormalDenseIntersectionSystem2 {
             .expression_sign(&self.tangent_cross, target, policy)
     }
 
+    /// Project the angular derivative numerator over the given range.
+    /// A missing angular expression leaves this query unsupported.
     fn angular_tangent_parameters(
         &self,
         range: &CurveParameterRange2,
@@ -3771,6 +3823,8 @@ impl BezierChordNormalDenseIntersectionSystem2 {
         )
     }
 
+    /// Sign radial cross target tangent on the selected sheets, declining
+    /// when the solve lacks angular derivative data.
     fn angular_tangent_sign(
         &self,
         target: &BezierParameter2,
@@ -3782,10 +3836,13 @@ impl BezierChordNormalDenseIntersectionSystem2 {
         self.map.expression_sign(angular_tangent, target, policy)
     }
 
+    /// Share the diameter chart and selected sources with a rational cut.
     fn rational_parameter_map_system(&self) -> Arc<BezierChordNormalDenseMapSystem2> {
         self.map.clone()
     }
 
+    /// Move a chord solve into a reusable map with empty branch caches.
+    /// A chord target must have supplied both geometry and angular tangent.
     fn into_parameter_map_system(self) -> BezierChordNormalDenseChordParameterMapSystem2 {
         BezierChordNormalDenseChordParameterMapSystem2 {
             projective: self.map,
@@ -3802,6 +3859,9 @@ impl BezierChordNormalDenseIntersectionSystem2 {
 }
 
 impl BezierChordNormalDenseMapSystem2 {
+    /// Clear a diameter comparison as denominator times projection minus
+    /// radial coefficient times scaled radius squared. Return no expression
+    /// if checked tensor arithmetic fails.
     fn diameter_parameter_expression(
         &self,
         denominator: &Real,
@@ -3814,6 +3874,8 @@ impl BezierChordNormalDenseMapSystem2 {
         })
     }
 
+    /// Sign the cleared diameter comparison at a target parameter.
+    /// Its orientation includes the caller's denominator sign.
     fn diameter_parameter_sign(
         &self,
         target: &BezierParameter2,
@@ -8319,6 +8381,9 @@ impl BezierRepresentedCircleParallelSystem2 {
 }
 
 impl BezierChordNormalDenseChordParameterMapSystem2 {
+    /// Import the selected affine target and the support roots once per
+    /// contact branch. Missing branch evidence is a topology error. A failed
+    /// field construction leaves the slot available for a later attempt.
     fn recursive_contact_field(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -8356,6 +8421,7 @@ impl BezierChordNormalDenseChordParameterMapSystem2 {
 }
 
 impl BezierChordNormalDenseMapSystem2 {
+    /// Append the selected target as the final tensor axis after all source roots.
     fn sources_with_target(
         &self,
         target_parameter: &BezierParameter2,
@@ -8365,6 +8431,9 @@ impl BezierChordNormalDenseMapSystem2 {
         sources
     }
 
+    /// Try strict interval signs through 64 refinement steps. If the
+    /// intervals still meet zero, use the two-radical sign engine under
+    /// the caller's policy with the last refined sources.
     fn expression_sign(
         &self,
         expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -8406,6 +8475,8 @@ impl BezierChordNormalDenseMapSystem2 {
     }
 }
 
+/// Return the maximum stored target degree across the four coefficient
+/// grids. Missing or empty final axes can prevent degree extraction.
 fn dense_expression_last_axis_degree(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
 ) -> Option<usize> {
@@ -8477,6 +8548,9 @@ fn recursive_quadratic_expression_projective_numerator(
     Some(value)
 }
 
+/// Check each target coefficient in the selected two-speed field.
+/// A nonzero coefficient rules out identity even if the norm vanishes.
+/// Propagate an unavailable coefficient or undecided sign.
 fn chord_normal_dense_expression_is_identically_zero(
     map: &BezierChordNormalDenseMapSystem2,
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -8520,6 +8594,10 @@ fn chord_normal_dense_expression_is_identically_zero(
     Ok(Classification::Decided(true))
 }
 
+/// Test a projected root on the two positive speed sheets. A separated
+/// interval excludes the candidate. Opposite endpoint signs in its
+/// isolator certify a crossing. Otherwise leave the candidate open for
+/// a full sign decision, including possible tangencies.
 fn dense_two_positive_square_root_transverse_root(
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
     first_speed_squared: &DenseTensorPolynomial,
@@ -8579,6 +8657,9 @@ fn dense_two_positive_square_root_transverse_root(
     None
 }
 
+/// Check a single positive radical on a projected isolator. Return false
+/// for strict separation, true for opposite endpoint signs and no decision
+/// when refinement cannot certify either case.
 fn dense_positive_square_root_transverse_root(
     rational: &DenseTensorPolynomial,
     radical: &DenseTensorPolynomial,
@@ -8625,6 +8706,9 @@ fn dense_positive_square_root_transverse_root(
     None
 }
 
+/// Project over both radical signs, then filter isolated candidates on
+/// the original speed sheets. For a zero projection, distinguish a true
+/// identity from a degenerate norm by replaying every coefficient.
 fn chord_normal_dense_expression_parameters(
     map: &BezierChordNormalDenseMapSystem2,
     expression: &TwoSquareRootExpression<DenseTensorPolynomial>,
@@ -8698,6 +8782,9 @@ fn chord_normal_dense_expression_parameters(
     ))
 }
 
+/// Order the selected roots as the pair's two source choices followed by
+/// the two chord endpoints. A recursive pair without compact parameters
+/// cannot supply this four-axis chart.
 fn selected_radial_chord_parameters(
     system: &BezierSelectedRadialCircleChordParameterMapSystem2,
 ) -> Option<[BezierParameter2; 4]> {
@@ -8710,6 +8797,10 @@ fn selected_radial_chord_parameters(
     ])
 }
 
+/// Sign a coefficient in the selected pair extension over all four roots.
+/// A double pair root drops the radical. Otherwise apply the pair branch
+/// before comparing magnitudes, so a conjugate cannot certify cancellation.
+/// A denied coefficient product propagates the recorded work refusal.
 fn selected_radial_chord_pair_expression_sign(
     system: &BezierSelectedRadialCircleChordParameterMapSystem2,
     expression: &SquareRootExpression<DenseTensorPolynomial>,
@@ -8755,17 +8846,18 @@ fn selected_radial_chord_pair_expression_sign(
         }
         _ => {}
     }
-    let radical_squared = expression
-        .radical
-        .multiply(&expression.radical)
-        .ok_or_else(|| {
-            CurveError::Topology("a pair-radical magnitude exceeded its tensor budget".into())
-        })?;
+    let Some(radical_squared) = expression.radical.multiply(&expression.radical) else {
+        return Ok(crate::policy::classification_after_work(
+            Classification::Uncertain(UncertaintyReason::Unsupported),
+        ));
+    };
     let Some(magnitude) = DenseTensorPolynomial::sum_products(&[
         (&expression.rational, &expression.rational, false),
         (&radical_squared, &system.pair_discriminant, true),
     ]) else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        return Ok(crate::policy::classification_after_work(
+            Classification::Uncertain(UncertaintyReason::Unsupported),
+        ));
     };
     Ok(
         match quadrivariate_parameter_tuple_sign_by_refinement(&magnitude, parameters, policy)? {
@@ -8777,6 +8869,10 @@ fn selected_radial_chord_pair_expression_sign(
     )
 }
 
+/// Sign the retained term plus the signed chord radical times its coefficient.
+/// Both coefficients use the selected pair sheet. Only opposite nonzero terms
+/// need a magnitude comparison in that same extension.
+/// Report an exhausted tensor product separately from unsupported arithmetic.
 fn selected_radial_chord_nested_expression_sign(
     system: &BezierSelectedRadialCircleChordParameterMapSystem2,
     expression: &BezierSelectedRadialCircleChordNestedExpression2,
@@ -8826,7 +8922,9 @@ fn selected_radial_chord_nested_expression_sign(
                 })
         })
     else {
-        return Ok(Classification::Uncertain(UncertaintyReason::Unsupported));
+        return Ok(crate::policy::classification_after_work(
+            Classification::Uncertain(UncertaintyReason::Unsupported),
+        ));
     };
     Ok(
         match selected_radial_chord_pair_expression_sign(system, &magnitude, policy)? {
@@ -8838,6 +8936,8 @@ fn selected_radial_chord_nested_expression_sign(
     )
 }
 
+/// Sign a trivariate coefficient on the positive source-speed sheet,
+/// before selecting either line contact.
 fn retained_offset_chord_speed_expression_sign(
     system: &BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2,
     expression: &SquareRootExpression<TrivariatePolynomial>,
@@ -8855,6 +8955,9 @@ fn retained_offset_chord_speed_expression_sign(
     )
 }
 
+/// Sign both terms in the positive speed extension before combining them
+/// on the requested chord branch. A double contact uses only the retained
+/// term. Opposing signs require a squared-magnitude comparison.
 fn retained_offset_chord_nested_expression_sign(
     system: &BezierAlgebraicCuspSemicircleRetainedOffsetChordParameterMapSystem2,
     expression: &BezierAlgebraicCuspRetainedOffsetChordNestedExpression2,
@@ -15420,6 +15523,9 @@ fn algebraic_cusp_projected_trivariate_square_root_sum_sign(
     )
 }
 
+/// Sign a single radical over three selected parameters without a
+/// projected incidence certificate. Branch zero keeps only the rational
+/// term and the two other branches orient the radical coefficient.
 fn algebraic_cusp_trivariate_square_root_components_sign(
     rational_term: &TrivariatePolynomial,
     radical_term: &TrivariatePolynomial,
@@ -15444,6 +15550,11 @@ fn algebraic_cusp_trivariate_square_root_components_sign(
     )
 }
 
+/// Try isolator bounds before the general three-root sign engine.
+/// A certified projected norm root still needs the requested sheet.
+/// For an unproved candidate, use available incidence tests or sign the
+/// magnitude difference under strict policy first. Propagate refusal
+/// when no permitted decision or coefficient layout is available.
 #[allow(clippy::too_many_arguments)]
 fn algebraic_cusp_trivariate_square_root_components_sign_internal(
     rational_term: &TrivariatePolynomial,

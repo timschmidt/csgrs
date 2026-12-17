@@ -5531,6 +5531,9 @@ impl BezierAlgebraicCuspSemicircleParameterCache2 {
 }
 
 impl BezierAlgebraicCuspSemicircleRationalDiameter2 {
+    /// Compare diameter expressions after reversing the second parameter.
+    /// For parallel normals the speed polynomial must reverse with both
+    /// coefficients. This only recognizes matching representations.
     pub(super) fn is_second_complement_of(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Rational(first), Self::Rational(second)) => {
@@ -5866,6 +5869,10 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
         }
     }
 
+    /// Recognize shared rational charts or one-field charts related by
+    /// target reversal. Reversal requires matching selection, incidence,
+    /// diameter, squared-radius scale and policy. No match leaves the
+    /// orientation open.
     pub(super) fn parameterization_orientation(
         &self,
         other: &Self,
@@ -6116,6 +6123,8 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
         })
     }
 
+    /// Map a rational cut to its circle parameter, preserving its target
+    /// parameter and endpoint location for interior replay.
     pub(crate) fn contact_parameter(
         &self,
         contact: &BezierAlgebraicCuspSemicircleRationalContact2,
@@ -6127,6 +6136,8 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
         })
     }
 
+    /// Attach the chord traversal and the circle-cross-chord sign when
+    /// mapping a rational cut with a known linear tangent.
     pub(super) fn contact_parameter_with_chord_tangent(
         &self,
         contact: &BezierAlgebraicCuspSemicircleRationalContact2,
@@ -6142,6 +6153,9 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
         })
     }
 
+    /// Use exact zero or one at a circle endpoint. For an interior cut,
+    /// reuse a chord parameter only when it can preserve the requested
+    /// correlation and tangent. Otherwise retain the rational map and cut.
     pub(super) fn mapped_parameter(
         &self,
         contact: BezierAlgebraicCuspSemicircleRationalMapContact2,
@@ -6184,6 +6198,8 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
 }
 
 impl BezierAlgebraicCuspSemicircleRationalParameterMapData2 {
+    /// Borrow the source root, incidence, diameter and scaled radius
+    /// squared together when a single cusp field suffices.
     pub(super) fn one_field_system(
         &self,
     ) -> Option<(
@@ -6284,18 +6300,23 @@ impl BezierAlgebraicCuspSemicircleRetainedChordContact2 {
 }
 
 impl BezierAlgebraicCuspSemicircleRetainedParallelContact2 {
+    /// Borrow the contact parameter in the parallel's own chart.
     pub(crate) fn other_parameter(&self) -> &CurveParameter2 {
         &self.other_parameter
     }
 
+    /// Copy the circle cut, sharing any interior parameter map.
     pub(crate) fn cusp_parameter(&self) -> BezierAlgebraicCuspSemicircleParameter2 {
         self.retained.cusp_parameter.clone()
     }
 
+    /// Return the retained point common to the parallel and circle.
     pub(crate) fn point_evidence(&self) -> CurvePoint2 {
         self.retained.point.clone()
     }
 
+    /// Recognize canonical zero and one as circle endpoints. All
+    /// mapped cuts and the remaining exact values are interior.
     pub(crate) fn location(&self) -> BezierAlgebraicCuspSemicircleContactLocation2 {
         match &self.retained.cusp_parameter {
             BezierAlgebraicCuspSemicircleParameter2::Exact(parameter)
@@ -6315,14 +6336,18 @@ impl BezierAlgebraicCuspSemicircleRetainedParallelContact2 {
         }
     }
 
+    /// Read the sign of circle tangent crossed with parallel tangent.
     pub(crate) const fn tangent_cross_sign(&self) -> RealSign {
         self.retained.tangent_cross_sign
     }
 
+    /// Read the directed tangent dot sign, including at tangencies.
     pub(crate) const fn tangent_dot_sign(&self) -> RealSign {
         self.tangent_dot_sign
     }
 
+    /// Pair the tangent dot sign with the circle's side of the parallel
+    /// when that local side was established.
     pub(crate) const fn tangent_topology(&self) -> Option<(RealSign, crate::classify::LineSide)> {
         match self.circle_side_of_parallel {
             Some(side) => Some((self.tangent_dot_sign, side)),
@@ -6332,6 +6357,9 @@ impl BezierAlgebraicCuspSemicircleRetainedParallelContact2 {
 }
 
 impl BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
+    /// Unpack the selected target root, circle location and directed
+    /// tangent cross from either admissible fiber map. Other variants
+    /// violate the selected-fiber contact invariant.
     pub(super) fn retained(
         &self,
     ) -> (
@@ -6356,14 +6384,17 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
         }
     }
 
+    /// Borrow the target parameter with its selected field dependencies.
     pub(crate) fn other_parameter(&self) -> &BezierAlgebraicSelectedFiberParameter2 {
         self.retained().0
     }
 
+    /// Read which end of the circle was reached or report an interior cut.
     pub(crate) fn location(&self) -> BezierAlgebraicCuspSemicircleContactLocation2 {
         self.retained().1
     }
 
+    /// Read the sign of circle tangent crossed with target tangent.
     pub(crate) fn tangent_cross_sign(&self) -> RealSign {
         self.retained().2
     }
@@ -6405,12 +6436,16 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
         }
     }
 
+    /// Return exact zero or one at the ends and share the selected
+    /// fiber map for interior circle parameters.
     pub(crate) fn cusp_parameter(&self) -> BezierAlgebraicCuspSemicircleParameter2 {
         algebraic_cusp_semicircle_endpoint_parameter(self.location()).unwrap_or_else(|| {
             BezierAlgebraicCuspSemicircleParameter2::Mapped(Arc::clone(&self.data))
         })
     }
 
+    /// Reuse the compact point owned by either selected-fiber variant.
+    /// Construction must supply that evidence for every retained contact.
     pub(crate) fn point_evidence(&self) -> CurvePoint2 {
         self.data
             .retained_or_selected_point_evidence()
@@ -6418,6 +6453,8 @@ impl BezierAlgebraicCuspSemicircleSelectedFiberContact2 {
     }
 
     #[cfg(test)]
+    /// Compare one coordinate in the original selected-fiber chart
+    /// without converting the point to independent scalar roots.
     pub(super) fn point_coordinate_order_to_real(
         &self,
         axis: Axis2,

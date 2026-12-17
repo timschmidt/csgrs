@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Coefficient of the signed chord radical in a weighted tangent sign.
+/// Skip the squared direction for a pure dot query. Checked polynomial
+/// operations can decline a coefficient layout or run out of work.
+fn chord_tangent_radical<P: hypersolve::radical_expression::ExactPolynomialRing>(
+    dx: &P,
+    dy: &P,
+    scale: &Real,
+) -> Option<P> {
+    if scale.zero_status() == ZeroKnowledge::Zero {
+        return dx.zero_like();
+    }
+    P::sum_products(&[(dx, dx, false), (dy, dy, false)])?.scale(scale)
+}
+
 impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
     /// Publishes a completed contact solve with the requirements of both
     /// participating supports and the decisions actually consumed.
@@ -1281,7 +1295,11 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
 
     /// Sign a weighted sum of the circle–chord tangent cross and dot.
     /// Admit the contact before using its stored cross sign or a recursive
-    /// dot witness. The general formula depends on the retained solver.
+    /// dot witness. The oblique and pair-radial solvers retain the directed
+    /// chord in the coefficient of the contact radical. Subtracting the
+    /// center from the constant term gives the perpendicular to that chord.
+    /// Both weighted terms share a positive scale, so cancellation can be
+    /// decided before materializing either contact coordinate.
     pub(in crate::bezier_offset) fn retained_tangent_cross_dot_linear_combination_sign(
         &self,
         contact: &BezierAlgebraicCuspSemicircleChordContact2,
@@ -1376,12 +1394,61 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 policy,
             );
         }
-        let angular_scale = dot_scale
-            * Real::from(if self.data.semicircle.is_clockwise() {
-                -1_i8
-            } else {
-                1_i8
-            });
+        let turn = self.data.semicircle.turn_sign();
+        let angular_scale = dot_scale * &turn;
+        // In both compact solves the radial numerator is R + b D sqrt(Δ).
+        // R is the perpendicular projection from the center to the chord
+        // (scaled by the positive common denominator), and D is the
+        // direction numerator. Since R·D = D×D = 0, the weighted tangent
+        // numerator is turn * (dot_scale (R×D) - cross_scale b |D|² sqrt(Δ)).
+        if let Some(system) = self.oblique_system() {
+            let expression = (|| {
+                let dx = &system.point_x.radical;
+                let dy = &system.point_y.radical;
+                let rx = system.point_x.rational.subtract(&system.center_x)?;
+                let ry = system.point_y.rational.subtract(&system.center_y)?;
+                let rational =
+                    TrivariatePolynomial::sum_products(&[(&rx, dy, false), (&ry, dx, true)])?
+                        .scale(&angular_scale)?;
+                let radical = chord_tangent_radical(dx, dy, &(-turn * cross_scale))?;
+                Some(SquareRootExpression { rational, radical })
+            })();
+            let Some(expression) = expression else {
+                return Ok(crate::policy::classification_after_work(
+                    Classification::Uncertain(UncertaintyReason::Unsupported),
+                ));
+            };
+            return self.trivariate_radical_sign(&expression, contact.branch, policy);
+        }
+        if let Some(system) = self.selected_radial_system() {
+            let expression = (|| {
+                // The endpoint direction is independent of the pair sheet.
+                // Only R contains a square root of the pair discriminant.
+                let dx = &system.point_x.candidate.rational;
+                let dy = &system.point_y.candidate.rational;
+                let rx = system.point_x.retained.subtract(&system.center_x)?;
+                let ry = system.point_y.retained.subtract(&system.center_y)?;
+                let retained = rx
+                    .multiply_rational(dy)?
+                    .subtract(&ry.multiply_rational(dx)?)?
+                    .scale(&angular_scale)?;
+                let candidate = SquareRootExpression::from_rational(chord_tangent_radical(
+                    dx,
+                    dy,
+                    &(-turn * cross_scale),
+                )?)?;
+                Some(BezierSelectedRadialCircleChordNestedExpression2 {
+                    retained,
+                    candidate,
+                })
+            })();
+            let Some(expression) = expression else {
+                return Ok(crate::policy::classification_after_work(
+                    Classification::Uncertain(UncertaintyReason::Unsupported),
+                ));
+            };
+            return self.selected_radial_nested_sign(&expression, contact.branch, policy);
+        }
         if let Some(system) = self.chord_normal_projective_system() {
             let Some(expression) = system.tangent_cross.scale(cross_scale).and_then(|cross| {
                 system
@@ -1407,11 +1474,6 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
                 "a retained circle/chord contact lost its support branch".into(),
             ));
         }
-        let turn = Real::from(if self.data.semicircle.is_clockwise() {
-            -1_i8
-        } else {
-            1_i8
-        });
         let Some(candidate) =
             TrivariatePolynomial::from_axis_polynomial(&[(-turn * cross_scale)], 0)
                 .and_then(SquareRootExpression::from_rational)

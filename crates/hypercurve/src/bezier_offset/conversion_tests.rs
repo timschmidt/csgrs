@@ -12369,6 +12369,9 @@ fn algebraic_cusp_semicircle_intersects_exact_oblique_chords_exactly() {
     }
 }
 
+/// Cut the upper circle at an independent quadratic center by a chord
+/// in two further fields. Check both tangent signs, parameter placement,
+/// point reconstruction and reversal under each predicate policy.
 #[test]
 fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly() {
     let selected_parameter = |denominator: i8| {
@@ -12451,6 +12454,14 @@ fn algebraic_cusp_semicircle_intersects_independent_field_oblique_chords_exactly
             let [contact] = contacts.as_slice() else {
                 panic!("expected one retained upper contact, got {contacts:?}");
             };
+            // The center lies right of the forward chord. Relative to the center,
+            // the start has x < -3, y = -3, and the chord rises farther than it runs.
+            assert_eq!(
+                contact
+                    .tangent_dot_sign(&semicircle, &carrier, &policy)
+                    .unwrap(),
+                Classification::Decided(expected_tangent_sign),
+            );
             assert_eq!(contact.tangent_cross_sign, expected_tangent_sign);
             assert_eq!(
                 contact
@@ -36835,6 +36846,9 @@ fn independently_pair_radial_circles_map_all_coincident_half_relations() {
     }
 }
 
+/// Cut a circle centered at the selected common origin with a chord
+/// in two more fields. Reversing the chord flips both directed tangent
+/// signs while retaining the exact interior point.
 #[test]
 fn pair_radial_circle_intersects_independent_field_chord_exactly() {
     let selected_parameter = |denominator: i8| {
@@ -36895,6 +36909,14 @@ fn pair_radial_circle_intersects_independent_field_chord_exactly() {
             let [contact] = contacts.as_slice() else {
                 panic!("the selected semicircle must retain one contact: {contacts:?}");
             };
+            // The origin lies left of the forward chord. With a²=1/5, b²=1/7
+            // and a,b positive, cross(A,B-A) = 3(a-b) + ab > 0.
+            assert_eq!(
+                contact
+                    .tangent_dot_sign(&circle, &carrier, &policy)
+                    .unwrap(),
+                Classification::Decided(expected_tangent_sign),
+            );
             assert_eq!(contact.tangent_cross_sign, expected_tangent_sign);
             assert_eq!(
                 contact
@@ -37123,6 +37145,9 @@ fn selected_radial_frame_joins_an_equivalent_recursive_point_base() {
     }
 }
 
+/// The line through (3/√2,0) and (0,-3/√7) touches the unit circle
+/// at (√2/3,-√7/3). Require one zero-cross cut in either traversal
+/// and replay its coordinate evidence under the requested policy.
 #[test]
 fn pair_radial_circle_retains_independent_field_chord_tangency() {
     let selected_parameter = |denominator: i8| {
@@ -37225,6 +37250,8 @@ fn pair_radial_circle_retains_independent_field_chord_tangency() {
     }
 }
 
+/// One chord stays above the unit disk. The other starts beyond x=3
+/// and must exclude any earlier line contacts in either traversal.
 #[test]
 fn pair_radial_circle_rejects_disjoint_and_finitely_clipped_four_field_chords() {
     let selected_parameter = |denominator: i8| {
@@ -61930,3 +61957,6 @@ fn qualified_replay<T>(query: impl Fn() -> CurveResult<Classification<T>>) -> T 
 
 /// Direct circle–chord map replay across observations and work scopes.
 mod chord_contact_replay;
+
+/// Weighted tangent predicates on independent and pair-generated circle maps.
+mod chord_tangents;
