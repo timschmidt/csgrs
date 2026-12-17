@@ -378,9 +378,9 @@ pub use layout::{
     Pcb3dModelFormat, Pcb3dModelReference, Pcb3dModelTransform, PcbDesignRules, PcbKeepout,
     PcbLayout, PcbPlacement, PcbRoute, PcbRouteSegment, PcbStackup, PcbVia, PhaseTuningGroup,
     PlacementAnchor, PlacementConstraint, PlacementConstraintKind, PlacementResolutionIssue,
-    PlacementResolutionReport, Plating, ResolvedNetClass, RouteConstraintRegion, RouteDirection,
-    RouteRuleRegion, RoutingNetAliases, StackupLayer, StackupLayerKind, ViaMaskDisposition,
-    ViaMaskIntent, ViaStyle, ViaStyleSpan,
+    PlacementResolutionReport, Plating, ResolvedNetClass, RouteCheck, RouteConstraintRegion,
+    RouteDirection, RouteGeometryError, RouteRuleRegion, RoutingNetAliases, StackupLayer,
+    StackupLayerKind, ViaMaskDisposition, ViaMaskIntent, ViaStyle, ViaStyleSpan,
 };
 /// Compose repeated board modules against the selected hierarchy paths and electrical
 /// identities.

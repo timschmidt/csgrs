@@ -9,6 +9,10 @@ use crate::predicate::{RealPredicateExt as _, UndecidedOrder, required_order};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod route_validation;
+/// Strict copper path comparisons and evidence of incomplete validation.
+pub use route_validation::{RouteCheck, RouteGeometryError};
+
 mod board_boundary;
 /// Retained outline segments and the geometry used for board containment.
 pub use board_boundary::{
@@ -945,6 +949,11 @@ pub enum PlacementResolutionIssue {
     PadGeometry(
         /// Pattern, pad and original geometry failure.
         Box<crate::PadGeometryIssue>,
+    ),
+    /// Structural route validation stopped before placement could begin.
+    RouteGeometry(
+        /// Original path identity and comparison or solver refusal.
+        RouteGeometryError,
     ),
     /// Strict comparison did not determine whether a constraint holds.
     Undecided {
@@ -2125,19 +2134,24 @@ pub enum LayoutValidationIssue {
         /// Route requiring at least one centerline segment.
         RouteId,
     ),
-    /// Route width could not be proved positive.
+    /// A required strict predicate or the enclosing work scope stopped admission.
+    RouteGeometry(
+        /// Path identity and the original arithmetic or resource refusal.
+        RouteGeometryError,
+    ),
+    /// The strict sign test proved zero or negative width.
     NonPositiveRouteWidth(
-        /// Route whose finished width failed the strict sign check.
+        /// Route with a nonpositive finished width.
         RouteId,
     ),
-    /// Exact adjacency could not be proved for consecutive segments.
+    /// Consecutive segments have provably distinct endpoints.
     DisconnectedRoute(
-        /// Route containing a junction with unproved endpoint equality.
+        /// Route containing the disconnected junction.
         RouteId,
     ),
-    /// A circular segment lacks proof that its width is below its diameter.
+    /// A circular segment has width at least its diameter.
     InvalidRouteArcWidth(
-        /// Route lacking a strictly positive inner radius for every bend.
+        /// Route containing the collapsed or inverted inner bend.
         RouteId,
     ),
     /// Two routes share one id.
@@ -2382,7 +2396,7 @@ impl LayoutValidationIssue {
 }
 
 impl LayoutValidationReport {
-    /// Keep each placement refusal and pad failure. Collapse unrelated structural
+    /// Keep placement, pad and route refusals. Collapse other structural
     /// failures to one invalid-layout marker for resolution and search.
     pub(crate) fn into_placement_issues(self) -> Vec<PlacementResolutionIssue> {
         let mut issues = Vec::new();
@@ -2401,6 +2415,8 @@ impl LayoutValidationReport {
                 });
             } else if let LayoutValidationIssue::PadGeometry(issue) = issue {
                 issues.push(PlacementResolutionIssue::PadGeometry(issue));
+            } else if let LayoutValidationIssue::RouteGeometry(issue) = issue {
+                issues.push(PlacementResolutionIssue::RouteGeometry(issue));
             } else if !invalid {
                 invalid = true;
                 issues.push(PlacementResolutionIssue::InvalidLayout);
@@ -2436,7 +2452,9 @@ impl PcbLayout {
     /// Validates retained layout identity and references against its circuit.
     ///
     /// Checks include bound pin coverage, route junctions, via spans and
-    /// selected rule dimensions. A failed numeric check can mean the strict
+    /// selected rule dimensions. For route widths, junctions and bends,
+    /// [RouteGeometryError] distinguishes missing proofs and work denials
+    /// from proved defects. Elsewhere a failed numeric check can mean the strict
     /// policy lacked a proof. Only some issues carry the arithmetic receipt.
     /// Every declared pattern must satisfy the pad dimension, polygon arity
     /// and conductor checks even before placement. Empty copper selections
@@ -2776,29 +2794,12 @@ impl PcbLayout {
             if route.segments.is_empty() {
                 issues.push(LayoutValidationIssue::EmptyRoute(route.id.clone()));
             }
-            if !is_strictly_positive(&route.width) {
-                issues.push(LayoutValidationIssue::NonPositiveRouteWidth(
-                    route.id.clone(),
-                ));
-            }
-            if route.segments.windows(2).any(|pair| {
-                pair[0].end().x.predicate_eq(&pair[1].start().x) != Some(true)
-                    || pair[0].end().y.predicate_eq(&pair[1].start().y) != Some(true)
-            }) {
-                issues.push(LayoutValidationIssue::DisconnectedRoute(route.id.clone()));
-            }
-            if route.segments.iter().any(|segment| {
-                matches!(
-                    segment,
-                    PcbRouteSegment::CircularArc(arc)
-                        if route
-                            .width
-                            .predicate_cmp(&(arc.radius().clone() + arc.radius().clone()))
-                            != Some(std::cmp::Ordering::Less)
-                )
-            }) {
-                issues.push(LayoutValidationIssue::InvalidRouteArcWidth(
-                    route.id.clone(),
+            if let Err(error) = route.validate_geometry(&mut issues) {
+                issues.push(LayoutValidationIssue::RouteGeometry(
+                    RouteGeometryError::WorkDenied {
+                        route: route.id.clone(),
+                        error,
+                    },
                 ));
             }
         }

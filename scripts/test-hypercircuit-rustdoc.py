@@ -51,7 +51,9 @@ def check(inventory, root):
             "authoring.rs", "placement.rs", "json.rs", "kicad_import.rs", "kicad.rs", "layout.rs", "routing.rs",
             "autoroute.rs", "route_constraints.rs", "tscircuit_routing.rs", "preview.rs", "layout_module.rs",
         ))
+        files.add(str(source.parent / "layout" / "route_validation.rs"))
         required.update({
+            "RouteCheck", "RouteGeometryError",
             "PadDimension", "PadGeometryError", "PadGeometryIssue", "parts", "AuthoringAction",
             "AuthoringTarget", "AuthoringTrace", "BusHandle", "BusSliceHandle", "CheckedDesign", "Design",
             "DesignBuildError", "DesignCheckReport", "DesignDiagnostic", "DesignSourceMap",

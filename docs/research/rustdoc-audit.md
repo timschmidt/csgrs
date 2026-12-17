@@ -54205,6 +54205,140 @@ Local evidence branch `rustdoc-extrusion-generators-20261217` at
 `828ca793b8aab34c196dc1bc689e242b21994d26` retains `docs/evidence/2026-12-17-extrusion-generators`
 (102 files, 3,958,646 bytes, digest `425362f71db4bfb7446f8bbcaabc1252202f74d7923bd03f828bf11fa9f8efa3`).
 
+## Hypercircuit reusable parts and route proofs (17 December 2026)
+
+P3, P6, P8–P11, P19, P25–P27, P30 and P35–P37. Reviewed the
+builder and handle checks in `crates/hypercircuit/src/authoring.rs`,
+the instance and component namespaces in `crates/hypercircuit/src/model.rs`
+and the symbol references in `crates/hypercircuit/src/schematic.rs`.
+On `24c7a0db3` a reusable instance could refer to a deleted footprint,
+publish an obsolete pin set or duplicate a placed symbol key after
+a direct edit. Both inline and reusable parts accepted an occupied
+component key even with a free instance ID.
+
+### Live references and atomicity
+
+Check both generated IDs and any requested placement key before
+inserting a part. Reusable keys must have a unique live record.
+The owner and model are checked first. Instantiation builds the pin
+set for the instance handle from the current model, rejects duplicates
+and checks equality with the declaration snapshot. Reordering is valid.
+A requested symbol must still refer to the model, contain the unit
+and have a free generated ID and instance-unit pair. Footprint
+geometry and pin mapping still require validation. The export path
+resolves the current records before portable validation. Neither path
+can distinguish deletion followed by reinsertion of a compatible
+record under the same key.
+
+### Strict route checks
+
+A second pair of probes reproduced `InvalidRoute` on an undecided
+identity and a published path after cancellation. The latter returned
+a handle inside the cancelled scope even though the enclosing solver
+reported cancellation. Reviewed route insertion and diagnostic source
+lookup, `crates/hypercircuit/src/predicate.rs`, the structural checks
+and placement conversion in `crates/hypercircuit/src/layout.rs` and
+the entire new `crates/hypercircuit/src/layout/route_validation.rs`.
+Checked cancellation and denial behavior against
+`crates/hypersolve/src/work_budget.rs`.
+
+The width must be positive. Junctions require equal x and y coordinates.
+A bend needs width less than twice its radius. Keep the original strict
+sign and comparison order. Report the first failure in each group, with
+the stage and requested refinement for an undecided predicate. A solver
+denial stops checking that route. Validation may report independent
+structural issues. The builder polls the shared scope before publishing.
+These polls give no bound on the work of a single predicate.
+
+Traced the typed errors through `crates/hypercircuit/src/error.rs`,
+`crates/hypercircuit/src/placement.rs`, `crates/hypercircuit/src/routing.rs`,
+`crates/hypercircuit/src/materialize.rs` and the exports in
+`crates/hypercircuit/src/lib.rs`. Placement keeps the cause without
+moving any part on structural failure. Once the circuit passes, routing
+and materialization return the route cause if it is the first layout
+issue. The full layout report remains necessary for multiple failures.
+The [migration](../MIGRATIONS.md#hypercircuit-route-checks-and-reusable-parts-2026-12-17)
+and `crates/hypercircuit/CHANGELOG.md` cover new exhaustive match arms.
+No new geometry is admitted by a qualified materialization policy.
+
+### Regression evidence
+
+Read and exercised the first ten added cases in
+`crates/hypercircuit/tests/authoring.rs`. They check all retained
+records and traces on failed instantiation, restoration, pin order,
+ambiguous and rebound definitions, generated keys and portable export.
+The shared sine identity in `crates/hypercircuit/tests/support/symbolic.rs`
+is zero by addition, but strict classification needs another proof.
+It exercises the width sign, y junction after proved x agreement and
+diameter comparison after proved positivity. Compare each receipt with
+the direct Hyperlimit result. Both materialization policies stop at
+the original refusal. Check declaration and edit locations, placement
+and routing, cancellation, prior denial and retry. Zero and negative
+widths still fail as invalid.
+
+### Cross-reference sources
+
+On both the parent and the first correction, removing the referenced
+model through `Design::circuit_mut` left the schematic diagnostic
+pointing only to the definition site. Reviewed symbol validation,
+sheet and wire endpoint resolution and board references to model pins,
+instances and nets. For affected reference errors, collect circuit
+mutation sites alongside the drawing or board sites, including access
+before a root rename. These sites identify possible causes. There is
+no field-level edit log behind a mutable borrow.
+
+The eleventh authoring regression checks model and net removal across
+a rename and a simultaneous invalid drawing name. It requires both the
+specific declaration and the relevant edits. A purely graphical name
+error excludes the circuit edit. A missing route net excludes the
+drawing edit. The original focused probe now reports both expected
+lines. These diagnostic changes leave the stored source map untouched.
+
+### Verification
+
+On the initial correction Cargo passed 406 all-feature library and
+integration tests and one doctest, plus 118 cases with layout alone.
+After the cross-reference change, reran the all-feature targets with
+the same compiled dependencies and added schematic coverage. All
+420 passed, including 104 library and 40 authoring cases. The other
+suites were autoroute, curved routing, edit, interchange, KiCad library,
+layout, materialization, package, placement and schematic. Workspace
+formatting passed. Cargo Clippy caught a redundant test clone, then
+passed with all features, library and tests and warnings denied.
+Rechecked the final library and authoring test with Clippy directly.
+The [development replay](feature-tradeoffs.md#hypercircuit-route-validation-and-reusable-parts-17-december-2026)
+retained both certified receipts and dispatch counts. Full CI was
+waived for this session.
+
+Cargo also passed 119 layout-only cases on the final source and the
+all-feature doctest. Built private documentation with warnings denied
+and checked public all-feature documentation. For the final private
+all-feature inventory, used Rustdoc directly with Cargo's dependency
+artifacts and feature flags. The unit configuration also included the
+test modules. Compiler expansion matched 38 layout and 40 all-feature
+authoring tests with documentation. All 11 additional items in the
+all-feature authoring test module were documented.
+
+| Hypercircuit configuration | Library files | Non-derived items with docs | Derived methods | Local fields | Root re-exports |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 24 | 3,625 | 1,125 | 1,561 | 314 |
+| Layout | 45 | 7,643 | 2,028 | 3,429 | 590 |
+| All features | 61 | 10,530 | 3,085 | 4,648 | 779 |
+
+Reviewed `scripts/test-hypercircuit-rustdoc.py` and required the two
+new root bindings and the route validation source. Temporary JSON
+mutations removing either export, the source or private validator
+docs each failed the check. Inspected ten rendered pages with all
+features and nine with layout. The ordinary derived methods passed
+on their defining pages. Including hidden items exposed 357
+undocumented `Eq::assert_fields_are_eq` methods. Including test
+modules yielded 10,560 non-derived items with docs. Other feature
+subsets and remaining line reviews stay open.
+
+Local evidence branch `rustdoc-circuit-route-proofs-20261217` at
+`58bd1ac12803957fafb8ffb88a4e49ac1efd2608` retains `docs/evidence/2026-12-17-circuit-route-proofs`
+(96 files, 6,997,977 bytes, digest `97ab16ee3d78be0e61491e1b2160433fb189cb60749e0138440e48d8ae2f1acf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54236,10 +54370,12 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with stale handles after direct edits, including
-removal of a reusable footprint before instantiation, and the distinction
-between an unresolved width and a nonpositive route width. Check model
-and schematic source attribution across direct edits and generated keys.
+Continue Hypercircuit with stale bus, rule and connectivity handles
+after direct edits. Check source attribution for inline symbols after
+their placements are removed and for generated wires after rewiring.
+Trace unresolved layer thickness and via dimensions through structural
+admission. Check consumers beyond placement, routing and materialization
+that still collapse invalid or unresolved layouts into one error.
 Continue the HyperDRC application, configuration and policy reviews.
 Continue the conversion tests, chord kernel and remaining offset joins.
 Check collinear collapse, optional represented-center projection failures

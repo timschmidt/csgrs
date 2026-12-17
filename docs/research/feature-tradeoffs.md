@@ -14,6 +14,35 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit route validation and reusable parts (17 December 2026)
+
+Retain the [live key checks and route refusals](rustdoc-audit.md#hypercircuit-reusable-parts-and-route-proofs-17-december-2026).
+A lookup may scan a whole definition list to exclude duplicate keys.
+The builder compares the current set of pin names with the snapshot
+before publishing the same set on the instance handle. Route admission
+polls solver work around ordered checks. Revisit large libraries and
+long segment chains at phase close.
+
+The Linux x86-64 development replay on `24c7a0db3` and the correction
+instantiated a reusable two-pad resistor, added a two-segment route,
+connected both pins, checked the design, serialized and reloaded it,
+then materialized the board. Both revisions retained matching semantic
+document and authoring trace digests, certified certainty, three copper
+features, four process features, exact horizontal bounds and complete
+layer aggregates. Three alternating processes per revision measured one
+warm case per policy. Allocation requests include reallocations. A
+separate recording matched all dispatch counts.
+
+| Policy | Events | Requests before / after | Bytes requested before / after | Elapsed ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| STRICT | 56,420 | 15,676 / 15,677 | 1,806,909 / 1,806,957 | 49.19–53.81 / 52.59–54.88 |
+| APPROXIMATE_512 | 62,418 | 16,577 / 16,578 | 1,884,405 / 1,884,453 | 53.87–58.16 / 56.89–58.00 |
+
+The all-feature development rlib grew from 221,722,640 to 222,029,794
+bytes. Probe text grew from 42,171,680 to 42,191,584 bytes. Both timing
+ranges overlap under concurrent builds. These observations give no
+release timing, shipped size, stack or peak memory guarantee.
+
 ### HyperBREP extrusion generators (17 December 2026)
 
 Keep the [per-visit trims and selected cuts](rustdoc-audit.md#hyperbrep-extrusion-generators-17-december-2026).

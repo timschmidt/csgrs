@@ -302,8 +302,9 @@ pub enum DesignValidationIssue {
 pub struct DesignDiagnostic {
     /// Authoritative validation finding.
     pub issue: DesignValidationIssue,
-    /// Most specific known declaration/mutation sites, never empty for a
-    /// design created through [`Design`].
+    /// Known declarations and relevant root edits, never empty for a
+    /// design created through [`Design`]. Direct mutable access records
+    /// the call site, so an edit is a possible source, not proof of causation.
     pub sources: Vec<SourceLocation>,
 }
 
@@ -354,9 +355,9 @@ pub enum DesignBuildError {
         /// Name already exposed at the circuit boundary.
         String,
     ),
-    /// A component reference already exists.
+    /// The instance, component or requested placement key already exists.
     DuplicateInstance(
-        /// Reference already in use by another component.
+        /// Reference already in use by an instance or placement.
         String,
     ),
     /// A reusable definition or generated inline part key conflicts with an existing record.
@@ -399,11 +400,11 @@ pub enum DesignBuildError {
         /// Unit number already declared for that part.
         unit: u16,
     },
-    /// A reusable symbol placement repeats one unit number.
+    /// A reusable symbol placement repeats a unit number or its generated key.
     DuplicateSymbolPlacement {
         /// Instance receiving the placements.
         instance: String,
-        /// Unit number placed twice on that instance.
+        /// Unit whose placement or generated key is already present.
         unit: u16,
     },
     /// A reusable part instance places a symbol unit it does not define.
@@ -492,9 +493,9 @@ pub enum DesignBuildError {
         /// Original failure before inserting the segment.
         error: hyperpath::LinePathSegmentError,
     },
-    /// A rule could not be admitted because its strict comparison stopped.
+    /// A rule or copper path could not be admitted because a strict predicate stopped.
     UndecidedLayout(
-        /// Original rule identity, requested proof and decision stage.
+        /// Original rule or route identity, requested proof and decision stage.
         LayoutValidationIssue,
     ),
     /// A route declaration is structurally invalid.
@@ -592,7 +593,7 @@ pub enum DesignBuildError {
         /// Group with invalid members, target or constraints.
         String,
     ),
-    /// The handle belongs to another design or a referenced definition is no longer retained.
+    /// The handle belongs to another design or no longer identifies a compatible definition.
     ForeignHandle,
     /// Existing circuit mutation rejected the request.
     Circuit(
@@ -670,7 +671,7 @@ impl Display for DesignBuildError {
             Self::DuplicateSymbolPlacement { instance, unit } => {
                 write!(
                     formatter,
-                    "instance {instance} places schematic symbol unit {unit} more than once"
+                    "schematic symbol unit {unit} or its key is already placed for instance {instance}"
                 )
             }
             Self::UnknownPartSymbolUnit { definition, unit } => {
@@ -806,7 +807,7 @@ impl Display for DesignBuildError {
                 write!(formatter, "authored phase-tuning group {group} is invalid")
             }
             Self::ForeignHandle => {
-                formatter.write_str("authoring handle belongs to another design")
+                formatter.write_str("authoring handle is foreign, stale or ambiguous")
             }
             Self::Circuit(error) => Display::fmt(error, formatter),
             #[cfg(feature = "interchange")]
@@ -829,6 +830,7 @@ impl std::error::Error for DesignBuildError {
         match self {
             Self::Circuit(error) => Some(error),
             Self::RouteSegment { error, .. } => Some(error),
+            Self::UndecidedLayout(LayoutValidationIssue::RouteGeometry(error)) => Some(error),
             #[cfg(feature = "interchange")]
             Self::Package(error) => Some(error),
             _ => None,
@@ -3617,46 +3619,78 @@ impl Design {
         })
     }
 
-    /// Exports one authored reusable definition as a portable package entry.
+    /// Resolve a handle key against the current design. Direct edits can
+    /// remove a definition or introduce a second record with the same key.
+    fn unique_definition<T>(mut matches: impl Iterator<Item = T>) -> Result<T, DesignBuildError> {
+        match (matches.next(), matches.next()) {
+            (Some(value), None) => Ok(value),
+            _ => Err(DesignBuildError::ForeignHandle),
+        }
+    }
+
+    /// Check ownership before resolving the live model used by export or instantiation.
+    fn reusable_model(
+        &self,
+        definition: &PartDefinitionHandle,
+    ) -> Result<&DeviceModel, DesignBuildError> {
+        if definition.owner != self.owner {
+            return Err(DesignBuildError::ForeignHandle);
+        }
+        Self::unique_definition(
+            self.circuit
+                .device_models
+                .iter()
+                .filter(|model| model.id == definition.model),
+        )
+    }
+
+    /// Resolve a requested drawing and reject a symbol rebound to another model.
+    fn reusable_symbol(
+        &self,
+        definition: &PartDefinitionHandle,
+    ) -> Result<Option<&SchematicSymbolDefinition>, DesignBuildError> {
+        let Some(id) = &definition.symbol else {
+            return Ok(None);
+        };
+        let symbol = Self::unique_definition(
+            self.schematic
+                .symbol_definitions
+                .iter()
+                .filter(|symbol| symbol.id == *id),
+        )?;
+        if symbol.model != definition.model {
+            return Err(DesignBuildError::ForeignHandle);
+        }
+        Ok(Some(symbol))
+    }
+
+    /// Resolve an optional board footprint without choosing among duplicated keys.
+    fn reusable_pattern(
+        &self,
+        definition: &PartDefinitionHandle,
+    ) -> Result<Option<&LandPattern>, DesignBuildError> {
+        let Some(id) = &definition.land_pattern else {
+            return Ok(None);
+        };
+        Self::unique_definition(
+            self.layout
+                .land_patterns
+                .iter()
+                .filter(|pattern| pattern.id == *id),
+        )
+        .map(Some)
+    }
+
+    /// Export the current records under the handle's keys. Foreign,
+    /// missing or ambiguous definitions fail before package validation.
     #[cfg(feature = "interchange")]
     pub fn export_part(
         &self,
         definition: &PartDefinitionHandle,
     ) -> Result<PortablePartDefinition, DesignBuildError> {
-        if definition.owner != self.owner {
-            return Err(DesignBuildError::ForeignHandle);
-        }
-        let model = self
-            .circuit
-            .device_models
-            .iter()
-            .find(|model| model.id == definition.model)
-            .cloned()
-            .ok_or(DesignBuildError::ForeignHandle)?;
-        let symbol = definition
-            .symbol
-            .as_ref()
-            .map(|id| {
-                self.schematic
-                    .symbol_definitions
-                    .iter()
-                    .find(|symbol| symbol.id == *id)
-                    .cloned()
-                    .ok_or(DesignBuildError::ForeignHandle)
-            })
-            .transpose()?;
-        let land_pattern = definition
-            .land_pattern
-            .as_ref()
-            .map(|id| {
-                self.layout
-                    .land_patterns
-                    .iter()
-                    .find(|pattern| pattern.id == *id)
-                    .cloned()
-                    .ok_or(DesignBuildError::ForeignHandle)
-            })
-            .transpose()?;
+        let model = self.reusable_model(definition)?.clone();
+        let symbol = self.reusable_symbol(definition)?.cloned();
+        let land_pattern = self.reusable_pattern(definition)?.cloned();
         let portable = PortablePartDefinition {
             name: definition.id.clone(),
             part: definition.part.clone(),
@@ -3758,32 +3792,58 @@ impl Design {
         })
     }
 
-    /// Atomically creates one instance of a reusable part definition.
+    /// The instance and component share a spelling but occupy distinct
+    /// namespaces. A direct edit can also leave a placement keyed by a
+    /// missing instance. Check every key about to be inserted.
+    fn instance_keys(
+        &self,
+        reference: &str,
+        placed: bool,
+    ) -> Result<(CircuitInstanceId, ComponentId), DesignBuildError> {
+        let id =
+            CircuitInstanceId::new(reference).map_err(|_| DesignBuildError::InvalidIdentifier)?;
+        let component =
+            ComponentId::new(reference).map_err(|_| DesignBuildError::InvalidIdentifier)?;
+        if self
+            .circuit
+            .instances
+            .iter()
+            .any(|instance| instance.id == id || instance.component == component)
+            || (placed
+                && self
+                    .layout
+                    .placements
+                    .iter()
+                    .any(|placement| placement.instance == id))
+        {
+            return Err(DesignBuildError::DuplicateInstance(reference.into()));
+        }
+        Ok((id, component))
+    }
+
+    /// Instantiate a reusable part atomically. Resolve the live model,
+    /// footprint and any requested symbol before publishing source traces.
+    /// A removed or ambiguous key, changed model pin set or rebound symbol
+    /// returns [ForeignHandle](DesignBuildError::ForeignHandle). Pin order
+    /// may change. Edits within those records still need [Self::check].
+    /// Generated symbol keys must be free even after direct schematic edits.
     #[track_caller]
     pub fn instantiate(
         &mut self,
         definition: &PartDefinitionHandle,
         instance: PartInstance,
     ) -> Result<InstanceHandle, DesignBuildError> {
-        if definition.owner != self.owner {
+        let model = self.reusable_model(definition)?;
+        let pins = model
+            .pins
+            .iter()
+            .map(|pin| pin.pin.clone())
+            .collect::<BTreeSet<_>>();
+        if pins.len() != model.pins.len() || pins != definition.pins {
             return Err(DesignBuildError::ForeignHandle);
         }
-        let model = self
-            .circuit
-            .device_models
-            .iter()
-            .find(|model| model.id == definition.model)
-            .ok_or(DesignBuildError::ForeignHandle)?;
-        let instance_id = CircuitInstanceId::new(instance.reference.clone())
-            .map_err(|_| DesignBuildError::InvalidIdentifier)?;
-        if self
-            .circuit
-            .instances
-            .iter()
-            .any(|candidate| candidate.id == instance_id)
-        {
-            return Err(DesignBuildError::DuplicateInstance(instance.reference));
-        }
+        let (instance_id, component) =
+            self.instance_keys(&instance.reference, instance.placement.is_some())?;
         if instance.waveform.is_some()
             && !matches!(
                 &model.kind,
@@ -3794,22 +3854,14 @@ impl Design {
                 instance_id.as_str().into(),
             ));
         }
-        let component = ComponentId::new(instance_id.as_str())
-            .map_err(|_| DesignBuildError::InvalidIdentifier)?;
 
         let mut retained_symbols = Vec::new();
         if !instance.symbols.is_empty() {
-            let Some(definition_id) = &definition.symbol else {
+            let Some(symbol_definition) = self.reusable_symbol(definition)? else {
                 return Err(DesignBuildError::MissingPartSymbolDefinition(
                     instance_id.as_str().into(),
                 ));
             };
-            let symbol_definition = self
-                .schematic
-                .symbol_definitions
-                .iter()
-                .find(|candidate| candidate.id == *definition_id)
-                .ok_or(DesignBuildError::ForeignHandle)?;
             let mut placed_units = BTreeSet::new();
             for placement in &instance.symbols {
                 if !placed_units.insert(placement.unit) {
@@ -3828,16 +3880,23 @@ impl Design {
                         unit: placement.unit,
                     });
                 }
+                let id =
+                    SchematicSymbolId::new(format!("{}:{}", instance_id.as_str(), placement.unit))
+                        .map_err(|_| DesignBuildError::InvalidIdentifier)?;
+                if self.schematic.symbols.iter().any(|placed| {
+                    placed.id == id
+                        || (placed.instance == instance_id && placed.unit == placement.unit)
+                }) {
+                    return Err(DesignBuildError::DuplicateSymbolPlacement {
+                        instance: instance_id.as_str().into(),
+                        unit: placement.unit,
+                    });
+                }
                 retained_symbols.push((
                     SchematicSymbol {
-                        id: SchematicSymbolId::new(format!(
-                            "{}:{}",
-                            instance_id.as_str(),
-                            placement.unit
-                        ))
-                        .map_err(|_| DesignBuildError::InvalidIdentifier)?,
+                        id,
                         instance: instance_id.clone(),
-                        definition: definition_id.clone(),
+                        definition: symbol_definition.id.clone(),
                         unit: placement.unit,
                         position: placement.position.clone(),
                         quarter_turns: placement.quarter_turns,
@@ -3847,10 +3906,10 @@ impl Design {
             }
         }
 
-        let retained_placement = match (&definition.land_pattern, instance.placement) {
+        let retained_placement = match (self.reusable_pattern(definition)?, instance.placement) {
             (Some(pattern), Some((position, rotation_degrees, side))) => Some(PcbPlacement {
                 instance: instance_id.clone(),
-                land_pattern: pattern.clone(),
+                land_pattern: pattern.id.clone(),
                 position,
                 rotation_degrees,
                 side,
@@ -3885,7 +3944,7 @@ impl Design {
             AuthoringAction::Declare,
             instance.source.clone(),
         );
-        for pin in &definition.pins {
+        for pin in &pins {
             self.source_map.push(
                 AuthoringTarget::Pin {
                     instance: instance_id.clone(),
@@ -3926,7 +3985,7 @@ impl Design {
         Ok(InstanceHandle {
             owner: self.owner,
             id: instance_id,
-            pins: definition.pins.clone(),
+            pins,
         })
     }
 
@@ -3939,16 +3998,8 @@ impl Design {
         let part_source = part.source.clone();
         let placement_source = part.placement_source.clone();
         let waveform_source = part.waveform_source.clone();
-        let instance_id = CircuitInstanceId::new(part.reference.clone())
-            .map_err(|_| DesignBuildError::InvalidIdentifier)?;
-        if self
-            .circuit
-            .instances
-            .iter()
-            .any(|instance| instance.id == instance_id)
-        {
-            return Err(DesignBuildError::DuplicateInstance(part.reference));
-        }
+        let (instance_id, component) =
+            self.instance_keys(&part.reference, part.placement.is_some())?;
         let model_id = DeviceModelId::new(format!("{}.model", instance_id.as_str()))
             .map_err(|_| DesignBuildError::InvalidIdentifier)?;
         if self
@@ -3959,8 +4010,6 @@ impl Design {
         {
             return Err(DesignBuildError::DuplicatePartDefinition(part.reference));
         }
-        let component = ComponentId::new(instance_id.as_str())
-            .map_err(|_| DesignBuildError::InvalidIdentifier)?;
         if part.waveform.is_some()
             && !matches!(
                 &part.model_kind,
@@ -4796,7 +4845,10 @@ impl Design {
         })
     }
 
-    /// Declares exact routed copper for a typed logical net.
+    /// Declare copper only after checking width, continuity and bend diameters.
+    /// A missing strict proof returns [DesignBuildError::UndecidedLayout].
+    /// Solver denial retains [CircuitError::WorkDenied]. Neither failure
+    /// reserves the path name or publishes a source trace.
     #[track_caller]
     pub fn route(
         &mut self,
@@ -4834,7 +4886,16 @@ impl Design {
         };
         let mut probe = self.empty_layout_probe();
         probe.routes.push(retained.clone());
-        if probe.validate(&self.circuit).issues.iter().any(|issue| {
+        let report = probe.validate(&self.circuit);
+        crate::predicate::check_solver_work()?;
+        if let Some(issue) = report
+            .issues
+            .iter()
+            .find(|issue| matches!(issue, LayoutValidationIssue::RouteGeometry(_)))
+        {
+            return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+        }
+        if report.issues.iter().any(|issue| {
             matches!(
                 issue,
                 LayoutValidationIssue::UnknownRouteNet { .. }
@@ -5277,11 +5338,13 @@ impl Design {
     }
 
     /// Collect unique target sites in request order, then root edits across renames. Use the root
-    /// declaration when no other site is available.
+    /// declaration when no other site is available. Include circuit edits
+    /// when a board or drawing issue also depends on a logical reference.
     fn collect_diagnostic_sources(
         &self,
         targets: impl IntoIterator<Item = AuthoringTarget>,
         fallback: AuthoringTarget,
+        include_circuit_edits: bool,
     ) -> Vec<SourceLocation> {
         let mut sources = Vec::new();
         let mut seen = BTreeSet::new();
@@ -5295,11 +5358,12 @@ impl Design {
         // Direct editing can rename a root after the access was recorded.
         // Each design owns exactly one root of each of the three kinds.
         let root = std::mem::discriminant(&fallback);
-        let root_traces = self
-            .source_map
-            .traces
-            .iter()
-            .filter(|trace| std::mem::discriminant(&trace.target) == root);
+        let root_traces = self.source_map.traces.iter().filter(|trace| {
+            std::mem::discriminant(&trace.target) == root
+                || (include_circuit_edits
+                    && matches!(trace.target, AuthoringTarget::Circuit(_))
+                    && trace.action == AuthoringAction::Mutate)
+        });
         for trace in root_traces
             .clone()
             .filter(|trace| trace.action == AuthoringAction::Mutate)
@@ -5432,7 +5496,11 @@ impl Design {
         if let CircuitValidationIssue::UnknownInstanceNet { net, .. } = issue {
             targets.push(AuthoringTarget::Net(net.clone()));
         }
-        self.collect_diagnostic_sources(targets, AuthoringTarget::Circuit(self.circuit.id.clone()))
+        self.collect_diagnostic_sources(
+            targets,
+            AuthoringTarget::Circuit(self.circuit.id.clone()),
+            false,
+        )
     }
 
     /// Associate board findings with local declarations and referenced objects before adding
@@ -5530,6 +5598,9 @@ impl Design {
             LayoutValidationIssue::UnknownRouteLayer { route, .. } => {
                 vec![AuthoringTarget::Route(route.clone())]
             }
+            LayoutValidationIssue::RouteGeometry(error) => {
+                vec![AuthoringTarget::Route(error.route().clone())]
+            }
             LayoutValidationIssue::EmptyRoute(route)
             | LayoutValidationIssue::NonPositiveRouteWidth(route)
             | LayoutValidationIssue::DisconnectedRoute(route)
@@ -5616,7 +5687,24 @@ impl Design {
             }
             _ => Vec::new(),
         };
-        self.collect_diagnostic_sources(targets, AuthoringTarget::Board(self.layout.id.clone()))
+        let uses_circuit = matches!(
+            issue,
+            LayoutValidationIssue::UnknownPlacedInstance(_)
+                | LayoutValidationIssue::MissingPlacedPinPad { .. }
+                | LayoutValidationIssue::UnknownPlacedPatternPin { .. }
+                | LayoutValidationIssue::UnknownRouteNet { .. }
+                | LayoutValidationIssue::UnknownViaNet { .. }
+                | LayoutValidationIssue::UnknownZoneNet { .. }
+                | LayoutValidationIssue::UnknownNetClassNet { .. }
+                | LayoutValidationIssue::UnknownEscapePolicyNet { .. }
+                | LayoutValidationIssue::UnknownRouteConstraintRegionNet { .. }
+                | LayoutValidationIssue::UnknownRouteRuleRegionNet { .. }
+        );
+        self.collect_diagnostic_sources(
+            targets,
+            AuthoringTarget::Board(self.layout.id.clone()),
+            uses_circuit,
+        )
     }
 
     /// Map drawing failures to authored symbols, definitions, wires and nets.
@@ -5671,14 +5759,30 @@ impl Design {
             ],
             _ => Vec::new(),
         };
+        let uses_circuit = matches!(
+            issue,
+            SchematicValidationIssue::UnknownSymbolDefinitionModel { .. }
+                | SchematicValidationIssue::UnknownSymbolDefinitionPin { .. }
+                | SchematicValidationIssue::UnknownSymbolInstance(_)
+                | SchematicValidationIssue::SymbolDefinitionModelMismatch(_)
+                | SchematicValidationIssue::UnknownPortPlacement(_)
+                | SchematicValidationIssue::UnknownSheetPortNet { .. }
+                | SchematicValidationIssue::UnknownLabelNet { .. }
+                | SchematicValidationIssue::UnknownWireNet { .. }
+                | SchematicValidationIssue::UnboundWirePin { .. }
+                | SchematicValidationIssue::WireEndpointNetMismatch { .. }
+        );
         self.collect_diagnostic_sources(
             targets,
             AuthoringTarget::Schematic(self.circuit.id.clone()),
+            uses_circuit,
         )
     }
 
     /// Run structural validators in circuit, schematic and board order and
-    /// correlate each issue to distinct call sites. This does not solve placement
+    /// correlate each issue to distinct call sites. Missing model, pin,
+    /// instance and net references can also point to circuit edits made
+    /// before a root rename. This does not solve placement
     /// constraints, construct filled geometry or certify manufacturing readiness.
     pub fn check(&self) -> DesignCheckReport {
         let circuit = self.circuit.validate();

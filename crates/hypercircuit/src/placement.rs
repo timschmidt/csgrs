@@ -544,6 +544,7 @@ impl PcbLayout {
     /// Each component retains its first geometric trial failure and reports
     /// unresolved ranking separately. Later proposals remain provisional.
     ///
+    /// A structural route refusal keeps its cause and stops the search before any move.
     /// The search is greedy and keeps the earlier candidate on tied costs.
     /// A missing candidate within the limit does not prove infeasibility.
     /// Check [`PlacementSolveReport::issues`] even if some moves succeeded.
@@ -677,6 +678,7 @@ impl PcbLayout {
                     issue,
                     PlacementResolutionIssue::InvalidLayout
                         | PlacementResolutionIssue::PadGeometry(_)
+                        | PlacementResolutionIssue::RouteGeometry(_)
                         | PlacementResolutionIssue::RelativeCycle(_)
                 )
             })

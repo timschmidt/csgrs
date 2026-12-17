@@ -1021,6 +1021,11 @@ pub enum GeometryMaterializationError {
         /// Pattern, pad and original geometry failure.
         Box<crate::PadGeometryIssue>,
     ),
+    /// A retained route needs another proof or a fresh work scope.
+    RouteGeometry(
+        /// Original route identity and strict comparison or solver receipt.
+        crate::RouteGeometryError,
+    ),
     /// Stitching resources were denied before the complete via inventory was available.
     Stitching(
         /// Original grid limit or solver denial.
@@ -1077,6 +1082,7 @@ impl Display for GeometryMaterializationError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::PadGeometry(issue) => std::fmt::Display::fmt(issue, formatter),
+            Self::RouteGeometry(issue) => std::fmt::Display::fmt(issue, formatter),
             Self::Stitching(error) => std::fmt::Display::fmt(error, formatter),
             Self::InvalidSourceModel => formatter.write_str("circuit or PCB layout is invalid"),
             Self::Arithmetic => formatter.write_str("PCB geometry arithmetic failed"),
@@ -1105,10 +1111,11 @@ impl Display for GeometryMaterializationError {
 }
 
 impl std::error::Error for GeometryMaterializationError {
-    /// Expose original pad, stitching, boundary, bounds and modeling failures when retained.
+    /// Expose original pad, route, stitching, boundary, bounds and modeling failures when retained.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::PadGeometry(issue) => Some(issue.as_ref()),
+            Self::RouteGeometry(issue) => Some(issue),
             Self::Stitching(error) => Some(error),
             Self::BoardBoundary(source) => Some(source),
             Self::Bounds(source) => Some(source),
@@ -1129,6 +1136,8 @@ impl PcbLayout {
     /// alongside successful source features. Invalid options, failed feature
     /// construction or undecidable required zone operations abort the pass.
     /// Process zones in descending priority, breaking ties by ascending ID.
+    /// A first layout issue of [route geometry](crate::RouteGeometryError)
+    /// stops the pass before any chord approximation.
     /// Line-only routes use exact strokes. A curved segment selects the
     /// finite stroke for the entire route, including adjacent lines.
     pub fn materialize(
@@ -1142,10 +1151,15 @@ impl PcbLayout {
             return Err(GeometryMaterializationError::InvalidSourceModel);
         }
         if let Some(issue) = self.validate(circuit).issues.into_iter().next() {
-            if let crate::LayoutValidationIssue::PadGeometry(problem) = issue {
-                return Err(GeometryMaterializationError::PadGeometry(problem));
-            }
-            return Err(GeometryMaterializationError::InvalidSourceModel);
+            return Err(match issue {
+                crate::LayoutValidationIssue::PadGeometry(problem) => {
+                    GeometryMaterializationError::PadGeometry(problem)
+                }
+                crate::LayoutValidationIssue::RouteGeometry(problem) => {
+                    GeometryMaterializationError::RouteGeometry(problem)
+                }
+                _ => GeometryMaterializationError::InvalidSourceModel,
+            });
         }
         if options.circular_segments < 8
             || !options.route_arc_chord_error.is_finite()

@@ -8,7 +8,7 @@ pub type CircuitResult<T> = Result<T, CircuitError>;
 /// Errors surfaced by circuit construction and replay.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CircuitError {
-    /// The active solver budget refused an MNA operation or resistance check.
+    /// The active solver scope denied work, including cancellation during route admission.
     WorkDenied(
         /// Receipt describing cancellation or the exhausted resource and its limit.
         hypersolve::work_budget::BudgetExceeded,

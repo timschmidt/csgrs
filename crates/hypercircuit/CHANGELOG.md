@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- Handle `RouteGeometry` in layout, placement, routing and materialization
+  diagnostics. Strict route checks now distinguish missing proofs and
+  denied work from proved defects. After direct edits, recheck definition
+  handles and generated keys before placing a part. See the
+  [migration notes](../../docs/MIGRATIONS.md#hypercircuit-route-checks-and-reusable-parts-2026-12-17).
 - Board validation now checks pad and drill dimensions, conductor
   references and copper keepouts. Handle new pad and builder errors
   and check name collisions before adding inline parts. See the

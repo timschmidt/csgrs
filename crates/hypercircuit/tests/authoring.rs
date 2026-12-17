@@ -1975,3 +1975,442 @@ fn admission_inline_physical_collisions_are_atomic() {
         assert_eq!(design.layout(), &layout);
     }
 }
+
+/// Define a shared two-pad package with one placeable symbol.
+fn reusable_pair(design: &mut Design) -> hypercircuit::PartDefinitionHandle {
+    design
+        .define_part(
+            PartDefinition::new("pair", "two terminals")
+                .pin(pin("1"))
+                .pin(pin("2"))
+                .symbol_unit(
+                    PartSymbolUnit::new(1, 2.into(), 2.into())
+                        .pin(SymbolPin::new(
+                            "1",
+                            SchematicPoint::new((-1).into(), 0.into()),
+                            SchematicPinSide::Left,
+                        ))
+                        .pin(SymbolPin::new(
+                            "2",
+                            SchematicPoint::new(1.into(), 0.into()),
+                            SchematicPinSide::Right,
+                        )),
+                )
+                .footprint(Footprint::two_pad_smd(
+                    Real::one(),
+                    Real::one(),
+                    2.into(),
+                    vec![TraceLayer(0)],
+                )),
+        )
+        .unwrap()
+}
+
+/// Request all three retained records from the reusable definition.
+fn pair_instance(name: &str) -> PartInstance {
+    PartInstance::new(name)
+        .symbol(SymbolUnitPlacement::new(
+            1,
+            SchematicPoint::new(3.into(), 3.into()),
+        ))
+        .at(point(5, 5))
+}
+
+/// A failed instance must leave even the per-pin and placement traces untouched.
+fn rejected_pair(
+    design: &mut Design,
+    pair: &hypercircuit::PartDefinitionHandle,
+    expected: DesignBuildError,
+) {
+    let circuit = design.circuit().clone();
+    let layout = design.layout().clone();
+    let schematic = design.schematic().clone();
+    let sources = design.source_map().clone();
+    assert_eq!(design.instantiate(pair, pair_instance("Y")), Err(expected));
+    assert_eq!(design.circuit(), &circuit);
+    assert_eq!(design.layout(), &layout);
+    assert_eq!(design.schematic(), &schematic);
+    assert_eq!(design.source_map(), &sources);
+}
+
+/// Removal through the board escape hatch invalidates the placement reference.
+#[test]
+fn admission_reusable_missing_pattern() {
+    let mut design = admission_design();
+    let pair = reusable_pair(&mut design);
+    let pattern = design.layout_mut().land_patterns.pop().unwrap();
+    rejected_pair(&mut design, &pair, DesignBuildError::ForeignHandle);
+    design.layout_mut().land_patterns.push(pattern);
+    design.instantiate(&pair, pair_instance("Y")).unwrap();
+    assert_eq!(
+        design.layout().placements[0].land_pattern,
+        *pair.land_pattern_id().unwrap()
+    );
+}
+
+/// The live model must still contain exactly the terminals in the shared handle.
+#[test]
+fn admission_reusable_changed_pins() {
+    let mut design = admission_design();
+    let pair = reusable_pair(&mut design);
+    let removed = design.circuit_mut().device_models[0].pins.pop().unwrap();
+    rejected_pair(&mut design, &pair, DesignBuildError::ForeignHandle);
+    design.circuit_mut().device_models[0]
+        .pins
+        .insert(0, removed);
+    let instance = design.instantiate(&pair, pair_instance("Y")).unwrap();
+    assert!(instance.pin("2").is_ok());
+}
+
+/// A directly renamed symbol can occupy an otherwise free generated key.
+#[test]
+fn admission_reusable_collision() {
+    let mut design = admission_design();
+    let pair = reusable_pair(&mut design);
+    design.instantiate(&pair, pair_instance("X")).unwrap();
+    design.schematic_mut().symbols[0].id = hypercircuit::SchematicSymbolId::new("Y:1").unwrap();
+    rejected_pair(
+        &mut design,
+        &pair,
+        DesignBuildError::DuplicateSymbolPlacement {
+            instance: "Y".into(),
+            unit: 1,
+        },
+    );
+}
+
+/// No record may be chosen by insertion order when an escape hatch duplicates a key.
+#[test]
+fn admission_reusable_ambiguous_definitions() {
+    for target in ["model", "symbol", "pattern", "wrong model"] {
+        let mut design = admission_design();
+        let pair = reusable_pair(&mut design);
+        match target {
+            "model" => {
+                let models = &mut design.circuit_mut().device_models;
+                models.push(models[0].clone());
+            }
+            "symbol" => {
+                let symbols = &mut design.schematic_mut().symbol_definitions;
+                symbols.push(symbols[0].clone());
+            }
+            "pattern" => {
+                let patterns = &mut design.layout_mut().land_patterns;
+                patterns.push(patterns[0].clone());
+            }
+            _ => {
+                design.schematic_mut().symbol_definitions[0].model =
+                    hypercircuit::DeviceModelId::new("other").unwrap()
+            }
+        }
+        rejected_pair(&mut design, &pair, DesignBuildError::ForeignHandle);
+        #[cfg(feature = "interchange")]
+        assert_eq!(
+            design.export_part(&pair).unwrap_err(),
+            DesignBuildError::ForeignHandle
+        );
+    }
+}
+
+/// Preserve a missing route proof across the builder, direct board edits,
+/// source lookup and both consumers that require validated copper.
+fn refused_path(
+    width: Real,
+    tail: Vec<hypercircuit::PcbRouteSegment>,
+    check: hypercircuit::RouteCheck,
+    refusal: (hyperlimit::RefinementNeed, hyperlimit::Escalation),
+) {
+    use hypercircuit::{LayoutValidationIssue, RouteGeometryError, RoutingAdapterError};
+    use std::error::Error;
+    let mut design = admission_design();
+    let net = design.signal("N").unwrap();
+    let before = design.source_map().clone();
+    let mut route = Route::new("path", TraceLayer(0), width.clone())
+        .line(point(1, 1), point(3, 1))
+        .unwrap();
+    for piece in &tail {
+        route = route.segment(piece.clone());
+    }
+    let error = design.route(&net, route).unwrap_err();
+    let id = hypercircuit::RouteId::new("path").unwrap();
+    let cause = RouteGeometryError::Undecided {
+        route: id.clone(),
+        check,
+        needed: refusal.0,
+        stage: refusal.1,
+    };
+    let issue = LayoutValidationIssue::RouteGeometry(cause.clone());
+    assert_eq!(error, DesignBuildError::UndecidedLayout(issue.clone()));
+    assert_eq!(
+        error.source().unwrap().downcast_ref::<RouteGeometryError>(),
+        Some(&cause)
+    );
+    assert_eq!(design.source_map(), &before);
+    assert!(design.layout().routes.is_empty());
+
+    let declaration = line!() + 1;
+    let straight = Route::new("path", TraceLayer(0), Real::one())
+        .line(point(1, 1), point(3, 1))
+        .unwrap();
+    design.route(&net, straight).unwrap();
+    let edit = line!() + 1;
+    let path = &mut design.layout_mut().routes[0];
+    path.width = width;
+    path.segments.extend(tail);
+    let report = design.check();
+    assert_eq!(report.layout.issues, std::slice::from_ref(&issue));
+    let diagnostic = report
+        .diagnostics
+        .iter()
+        .find(|d| d.issue == DesignValidationIssue::Layout(issue.clone()))
+        .unwrap();
+    for line in [declaration, edit] {
+        assert!(
+            diagnostic
+                .sources
+                .iter()
+                .any(|site| site.line == line && site.file.ends_with("tests/authoring.rs"))
+        );
+    }
+    let placement = hypercircuit::PlacementResolutionIssue::RouteGeometry(cause.clone());
+    assert_eq!(
+        design
+            .layout()
+            .resolve_placement_constraints(design.circuit())
+            .issues,
+        std::slice::from_ref(&placement)
+    );
+    let solved = design
+        .layout()
+        .solve_placement(design.circuit(), &Default::default());
+    assert_eq!(
+        solved.issues,
+        [hypercircuit::PlacementSolveIssue::ConstraintResolution(
+            placement
+        )]
+    );
+    assert!(solved.moves.is_empty());
+    assert_eq!(solved.placements, design.layout().placements);
+    assert_eq!(
+        RoutingProblemReport::from_layout(design.circuit(), design.layout()).unwrap_err(),
+        RoutingAdapterError::RouteGeometry(cause.clone())
+    );
+    #[cfg(feature = "geometry")]
+    for context in [
+        hypercircuit::MaterializationContext::STRICT,
+        hypercircuit::MaterializationContext::APPROXIMATE_512,
+    ] {
+        assert_eq!(
+            design
+                .layout()
+                .materialize(design.circuit(), &context, Default::default())
+                .unwrap_err(),
+            hypercircuit::GeometryMaterializationError::RouteGeometry(cause.clone())
+        );
+    }
+}
+
+/// Strict refusal on a sine identity must remain distinct from a proved zero or negative.
+#[test]
+fn admission_route_unresolved_sign() {
+    let width = symbolic::symbolic_zero();
+    let hyperlimit::PredicateOutcome::Unknown { needed, stage } =
+        hyperlimit::classify_real_sign(&width, hyperlimit::PredicatePolicy::STRICT)
+    else {
+        panic!("expected an unresolved sign")
+    };
+    refused_path(
+        width,
+        vec![],
+        hypercircuit::RouteCheck::PositiveWidth,
+        (needed, stage),
+    );
+    let mut design = admission_design();
+    let net = design.signal("N").unwrap();
+    for width in [Real::zero(), -Real::one()] {
+        let invalid = Route::new("path", TraceLayer(0), width)
+            .line(point(1, 1), point(3, 1))
+            .unwrap();
+        assert_eq!(
+            design.route(&net, invalid),
+            Err(DesignBuildError::InvalidRoute("path".into()))
+        );
+    }
+}
+
+/// A positive width can still need another proof against the bend diameter.
+#[test]
+fn admission_route_unresolved_bend() {
+    use hyperpath::{ArcDirection, ExplicitCircularArc};
+    let width = Real::from(2) + symbolic::symbolic_zero();
+    let refusal = admission_refusal(width.clone(), 2.into());
+    let arc = ExplicitCircularArc::new(
+        point(3, 2),
+        Real::one(),
+        point(3, 1),
+        point(4, 2),
+        ArcDirection::Ccw,
+        hyperlimit::PredicatePolicy::STRICT,
+    )
+    .unwrap();
+    refused_path(
+        width,
+        vec![arc.into()],
+        hypercircuit::RouteCheck::ArcWidth { segment: 1 },
+        refusal,
+    );
+}
+
+/// The y comparison is reached only after the common x coordinate is proved.
+#[test]
+fn admission_route_unresolved_junction() {
+    let y = Real::one() + symbolic::symbolic_zero();
+    let refusal = admission_refusal(Real::one(), y.clone());
+    let cubic = hyperpath::CubicBezier::new(
+        Point2::new(3.into(), y),
+        point(4, 1),
+        point(5, 2),
+        point(6, 2),
+    );
+    refused_path(
+        Real::one(),
+        vec![cubic.into()],
+        hypercircuit::RouteCheck::Junction { preceding: 0 },
+        refusal,
+    );
+}
+
+/// Cancellation cannot publish a rational path. A denied refinement must also
+/// reach validation with its original receipt. Both scopes allow a fresh retry.
+#[test]
+fn admission_route_stopped() {
+    use hypercircuit::{CircuitError, LayoutValidationIssue, RouteGeometryError};
+    use hypersolve::work_budget::{
+        CancellationToken, WorkBudget, WorkKind, consume, with_budget, with_cancellable_budget,
+    };
+    let mut design = admission_design();
+    let net = design.signal("N").unwrap();
+    let route = Route::new("path", TraceLayer(0), Real::one())
+        .line(point(1, 1), point(3, 1))
+        .unwrap();
+    let before = design.source_map().clone();
+    let token = CancellationToken::new();
+    let result = with_cancellable_budget(WorkBudget::UNLIMITED, &token, || {
+        token.cancel();
+        let error = design.route(&net, route.clone()).unwrap_err();
+        assert!(
+            matches!(error, DesignBuildError::Circuit(CircuitError::WorkDenied(e)) if e.kind()==WorkKind::Cancellation)
+        );
+    });
+    assert_eq!(result.result.unwrap_err().kind(), WorkKind::Cancellation);
+    assert!(design.layout().routes.is_empty());
+    assert_eq!(&before, design.source_map());
+    let handle = design.route(&net, route).unwrap();
+    let denied = with_budget(WorkBudget::ZERO, || {
+        let error = consume(WorkKind::RootRefinement, 1).unwrap_err();
+        assert!(design.layout().validate(design.circuit()).issues.contains(
+            &LayoutValidationIssue::RouteGeometry(RouteGeometryError::WorkDenied {
+                route: handle.id().clone(),
+                error
+            })
+        ));
+    });
+    assert_eq!(denied.result.unwrap_err().kind(), WorkKind::RootRefinement);
+    assert!(design.layout().validate(design.circuit()).is_valid());
+    RoutingProblemReport::from_layout(design.circuit(), design.layout()).unwrap();
+}
+/// Direct edits can leave a generated component or physical placement key
+/// occupied even when the new circuit instance ID itself is free.
+#[test]
+fn admission_reusable_instance_keys() {
+    for physical in [false, true] {
+        let mut design = admission_design();
+        let pair = reusable_pair(&mut design);
+        design.instantiate(&pair, pair_instance("X")).unwrap();
+        if physical {
+            design.layout_mut().placements[0].instance =
+                hypercircuit::CircuitInstanceId::new("Y").unwrap();
+        } else {
+            design.circuit_mut().instances[0].component =
+                hypercircuit::ComponentId::new("Y").unwrap();
+        }
+        rejected_pair(
+            &mut design,
+            &pair,
+            DesignBuildError::DuplicateInstance("Y".into()),
+        );
+    }
+}
+
+/// Inline parts use the same generated component key as reusable instances.
+#[test]
+fn admission_inline_instance_keys() {
+    let mut design = admission_design();
+    design.add(parts::resistor("X", Real::one())).unwrap();
+    design.circuit_mut().instances[0].component = hypercircuit::ComponentId::new("Y").unwrap();
+    let sources = design.source_map().clone();
+    assert_eq!(
+        design.add(parts::resistor("Y", Real::one())),
+        Err(DesignBuildError::DuplicateInstance("Y".into()))
+    );
+    assert_eq!(design.source_map(), &sources);
+    assert_eq!(design.circuit().instances.len(), 1);
+    assert_eq!(design.circuit().device_models.len(), 1);
+}
+
+/// A circuit edit can invalidate references in both retained consumers.
+/// Keep the earlier declarations across a rename and exclude unrelated edits
+/// from a purely graphical error.
+#[test]
+fn admission_circuit_edit_sites_cross_into_board_and_drawing() {
+    use hypercircuit::{LayoutValidationIssue, SchematicValidationIssue};
+    let mut design = admission_design();
+    let net = design.signal("N").unwrap();
+    let route_site = line!() + 1;
+    let route = Route::new("path", TraceLayer(0), Real::one())
+        .line(point(1, 1), point(2, 1))
+        .unwrap();
+    design.route(&net, route).unwrap();
+    let definition_site = line!() + 1;
+    let part = PartDefinition::new("pair", "two terminals");
+    design
+        .define_part(part.symbol_unit(PartSymbolUnit::new(1, 2.into(), 2.into())))
+        .unwrap();
+    let edit = line!() + 1;
+    let circuit = design.circuit_mut();
+    circuit.id = hypercircuit::CircuitId::new("renamed").unwrap();
+    circuit.device_models.clear();
+    circuit.nets.clear();
+    let drawing = line!() + 1;
+    design.schematic_mut().symbol_definitions[0].name.clear();
+    let report = design.check();
+    let mut seen = [false; 3];
+    for diagnostic in &report.diagnostics {
+        let has = |line| {
+            diagnostic
+                .sources
+                .iter()
+                .any(|site| site.line == line && site.file.ends_with("tests/authoring.rs"))
+        };
+        match diagnostic.issue {
+            DesignValidationIssue::Schematic(
+                SchematicValidationIssue::UnknownSymbolDefinitionModel { .. },
+            ) => {
+                assert!(has(definition_site) && has(edit) && has(drawing));
+                seen[0] = true;
+            }
+            DesignValidationIssue::Schematic(
+                SchematicValidationIssue::InvalidSymbolDefinitionName(_),
+            ) => {
+                assert!(has(definition_site) && has(drawing) && !has(edit));
+                seen[1] = true;
+            }
+            DesignValidationIssue::Layout(LayoutValidationIssue::UnknownRouteNet { .. }) => {
+                assert!(has(route_site) && has(edit) && !has(drawing));
+                seen[2] = true;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(seen, [true; 3]);
+}

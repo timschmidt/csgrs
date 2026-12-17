@@ -5,6 +5,35 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit route checks and reusable parts (2026-12-17)
+
+Update exhaustive matches on `LayoutValidationIssue`,
+`PlacementResolutionIssue`, `RoutingAdapterError` and
+`GeometryMaterializationError` to handle `RouteGeometry`. Inspect the
+contained `RouteGeometryError`. For `Undecided`, use the route ID,
+`RouteCheck`, requested refinement and decision stage. Junction indices
+identify the preceding segment. Bend indices count all segment types
+from zero. For `WorkDenied`, retain the solver receipt and retry in a
+fresh scope. Routing and materialization report the first layout issue.
+Inspect `PcbLayout::validate` for the full list.
+
+`NonPositiveRouteWidth`, `DisconnectedRoute` and `InvalidRouteArcWidth`
+now require a proved defect. The fluent `Design::route` returns
+`DesignBuildError::UndecidedLayout` for a missing proof and
+`DesignBuildError::Circuit(CircuitError::WorkDenied(_))` for a stopped
+solver. A rejected route can be resubmitted under the same name.
+
+After direct edits, keep one record per definition key. A reusable
+instance requires the original set of model pin names, a unique
+footprint when declared and a matching symbol definition when placing
+units. Restore missing or ambiguous records before retrying a
+`ForeignHandle` error. Export reads the live records and validates the
+portable definition. Both inline and reusable parts need free instance,
+component and requested placement keys. A reusable symbol also needs
+its generated key and instance-unit pair free. These checks precede
+insertion. Run `Design::check` for other edits within the records.
+No native document encoding changed.
+
 ## HyperDRC waiver files and spreadsheet warnings (2026-12-17)
 
 Check every `--waiver` file before rerunning a release review. An unknown
