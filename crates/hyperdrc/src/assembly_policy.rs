@@ -3,17 +3,24 @@
 //! The assembly checks operate on geometry, but the right thresholds depend on
 //! process assumptions. These profiles keep the defaults discoverable while
 //! allowing a rule deck to override any individual threshold.
+//! Lengths are in millimeters. The pad area ratio is dimensionless.
+//! A resolved threshold records a process assumption. The individual
+//! readiness checks decide which features qualify and report uncertainty.
 
 use serde::Deserialize;
 
 use crate::Scalar;
 
+/// Parse a trusted decimal multiplier or pitch from its source spelling.
+/// The token never passes through a binary float. An invalid literal panics.
 macro_rules! exact {
     ($value:literal) => {
         crate::scalar::scalar(stringify!($value))
     };
 }
 
+/// Clone the configured scalar when present, including an explicit zero.
+/// Only a missing value causes a clone of the profile default.
 macro_rules! override_or {
     ($configured:expr, $default:expr) => {
         $configured.clone().unwrap_or_else(|| $default.clone())
@@ -23,6 +30,8 @@ macro_rules! override_or {
 #[derive(Copy, Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 /// Assembly process profile used to select default readiness thresholds.
+/// JSON uses kebab-case names such as `production-smt` (the default).
+/// Selecting a profile changes the defaults without selecting checks to run.
 pub enum AssemblyProfile {
     /// Early prototype assembly with relaxed production assumptions.
     Prototype,
@@ -48,6 +57,11 @@ pub enum AssemblyProfile {
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
 /// Optional assembly threshold overrides from rule configuration.
+///
+/// A missing or null JSON field inherits the selected profile's value.
+/// Supply a JSON number to replace it. Parsing from raw JSON retains the
+/// written digits and rejects quoted numbers. Resolution leaves signs and
+/// the relative order of minimum and maximum overrides unchecked.
 pub struct AssemblyPolicyConfig {
     /// Override for component-to-board-edge clearance.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
@@ -103,7 +117,7 @@ pub struct AssemblyPolicyConfig {
     /// Override for fiducial-to-edge clearance.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub fiducial_edge_clearance: Option<Scalar>,
-    /// Override for expected local fiducial pitch.
+    /// Override for the close pad pair pitch that triggers local fiducial review.
     #[serde(default, deserialize_with = "crate::scalar::deserialize_optional")]
     pub local_fiducial_pitch: Option<Scalar>,
     /// Override for local fiducial search radius.
@@ -131,6 +145,8 @@ pub struct AssemblyPolicyConfig {
 
 #[derive(Clone, Debug, PartialEq)]
 /// Base fabrication thresholds used to derive assembly defaults.
+/// The caller supplies the effective values after applying fabrication
+/// overrides. Profile-specific factors scale each distance independently.
 pub struct AssemblyBaseRules {
     /// General clearance in millimeters.
     pub clearance: Scalar,
@@ -142,6 +158,8 @@ pub struct AssemblyBaseRules {
 
 #[derive(Clone, Debug, PartialEq)]
 /// Fully resolved assembly readiness thresholds.
+/// The profile identifies the starting defaults. The resolved scalars
+/// alone do not indicate which values came from explicit overrides.
 pub struct AssemblyRules {
     /// Profile that supplied the defaults.
     pub profile: AssemblyProfile,
@@ -153,9 +171,9 @@ pub struct AssemblyRules {
     pub connector_rework_clearance: Scalar,
     /// Minimum connector pad dimension used as a proxy.
     pub connector_min_pad_dimension: Scalar,
-    /// Maximum gap between pads considered a pair.
+    /// Inclusive boundary gap limit for candidate pad pairs.
     pub pad_pair_max_gap: Scalar,
-    /// Maximum allowed neighboring pad area ratio.
+    /// Warn when the larger filled pad area divided by the smaller exceeds this ratio.
     pub pad_pair_max_area_ratio: Scalar,
     /// Maximum pad dimension considered by pad-pair checks.
     pub pad_pair_max_pad_dimension: Scalar,
@@ -181,7 +199,7 @@ pub struct AssemblyRules {
     pub mouse_bite_max_spacing: Scalar,
     /// Required fiducial-to-edge clearance.
     pub fiducial_edge_clearance: Scalar,
-    /// Expected pitch threshold for local fiducials.
+    /// Maximum pad pitch for a close pair in a potential local fiducial group.
     pub local_fiducial_pitch: Scalar,
     /// Search radius for local fiducials.
     pub local_fiducial_search_radius: Scalar,
@@ -200,7 +218,10 @@ pub struct AssemblyRules {
 }
 
 impl AssemblyRules {
-    /// Resolve a profile plus optional overrides into concrete thresholds.
+    /// Derive defaults from the effective fabrication rules, then apply
+    /// each supplied override verbatim. A replacement does not rescale
+    /// other thresholds. This step performs no geometric comparisons or
+    /// validation of the resulting ranges.
     pub fn resolve(
         profile: AssemblyProfile,
         config: &AssemblyPolicyConfig,
@@ -307,6 +328,9 @@ impl AssemblyRules {
         }
     }
 
+    /// Start with production SMT multipliers, a 3/2 area ratio and 0.8 mm
+    /// pitch limits. Replace only the fields named by the selected process.
+    /// The pitch constants are absolute even when the base clearances change.
     fn for_profile(profile: AssemblyProfile, base: AssemblyBaseRules) -> Self {
         // Defaults preserve the historical hyperdrc multipliers while grouping
         // them by assembly process. IPC-7351B frames land-pattern geometry as
@@ -431,9 +455,11 @@ impl AssemblyRules {
 }
 
 #[cfg(test)]
+/// Check exact process defaults and the precedence of individual overrides.
 mod tests {
     use super::{AssemblyBaseRules, AssemblyPolicyConfig, AssemblyProfile, AssemblyRules};
 
+    /// Pin production distances derived from each of the three base inputs.
     #[test]
     fn production_profile_preserves_existing_multiplier_defaults() {
         let rules =
@@ -451,6 +477,7 @@ mod tests {
         );
     }
 
+    /// Replacing diameter and dense pitch leaves fixture edge clearance intact.
     #[test]
     fn assembly_profile_fields_can_be_overridden_individually() {
         let rules = AssemblyRules::resolve(
@@ -472,6 +499,7 @@ mod tests {
         );
     }
 
+    /// Preserve the hand assembly access margins and absolute pitch limit.
     #[test]
     fn hand_assembly_profile_expands_rework_access() {
         let rules =
@@ -488,6 +516,7 @@ mod tests {
         assert_eq!(rules.dense_pad_pitch, crate::scalar::scalar("1.0"));
     }
 
+    /// Distinguish process-specific access, keepout and pad area constraints.
     #[test]
     fn solder_and_press_fit_profiles_tighten_process_keepouts() {
         let selective = AssemblyRules::resolve(
@@ -521,6 +550,7 @@ mod tests {
         assert_eq!(press_fit.press_fit_keepout, crate::scalar::scalar("1.5"));
     }
 
+    /// Coating expands the masking margin and keeps probes farther from edges.
     #[test]
     fn conformal_coating_profile_expands_masking_and_probe_edges() {
         let rules = AssemblyRules::resolve(
@@ -541,6 +571,49 @@ mod tests {
         );
     }
 
+    /// Retain raw decimal overrides and distinguish zero from inherited values.
+    #[test]
+    fn prototype_overrides_preserve_digits_zero_and_null() {
+        let config = serde_json::from_str::<AssemblyPolicyConfig>(
+            r#"{"dense_pad_pitch":0.65000000000000001,"component_edge_clearance":0,
+                "local_fiducial_pitch":null}"#,
+        )
+        .unwrap();
+        let rules = AssemblyRules::resolve(AssemblyProfile::Prototype, &config, base());
+        assert_eq!(rules.component_edge_clearance, crate::Scalar::zero());
+        assert_eq!(rules.component_hole_clearance, crate::scalar::scalar("1/4"));
+        assert_eq!(rules.local_fiducial_pitch, crate::scalar::scalar("13/20"));
+        assert_eq!(
+            rules.dense_pad_pitch,
+            crate::scalar::scalar("65000000000000001/100000000000000000")
+        );
+        assert_ne!(rules.local_fiducial_pitch, rules.dense_pad_pitch);
+    }
+
+    /// Both search radii scale with net clearance. The pitch stays at 0.8 mm.
+    #[test]
+    fn double_sided_search_uses_net_clearance() {
+        let rules = AssemblyRules::resolve(
+            AssemblyProfile::DoubleSidedSmt,
+            &Default::default(),
+            AssemblyBaseRules {
+                net_clearance: crate::scalar::scalar("1/8"),
+                ..base()
+            },
+        );
+        assert_eq!(
+            rules.local_fiducial_search_radius,
+            crate::scalar::scalar("5/2")
+        );
+        assert_eq!(
+            rules.dense_pad_via_search_radius,
+            crate::scalar::scalar("1")
+        );
+        assert_eq!(rules.local_fiducial_pitch, crate::scalar::scalar("4/5"));
+        assert_eq!(rules.fiducial_edge_clearance, crate::scalar::scalar("5/8"));
+    }
+
+    /// Use 0.25 mm general clearance and 0.15 mm width and net clearance.
     fn base() -> AssemblyBaseRules {
         AssemblyBaseRules {
             clearance: crate::scalar::scalar("0.25"),

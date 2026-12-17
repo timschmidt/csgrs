@@ -53039,6 +53039,43 @@ Local evidence branch `rustdoc-library-inventory-20261217` at
 `2f6b9e463a3d74d7ddf84db4ec75b872d5f75286` retains `docs/evidence/2026-12-17-library-inventory`
 (47 files, 1,887,344 bytes, digest `96a69c17410a6af61c3285dc2ae8a182a03ee56b1fef86de5dbbba119efaa9cd`).
 
+## HyperDRC assembly policy and package discovery (17 December 2026)
+
+Base `90f9e401e757d9ae3cb080e2c211e148df9fa084`. P6, P30 and P37. Reviewed all of
+`crates/hyperdrc/src/assembly_policy.rs` and
+`crates/hyperdrc/src/io.rs`, including the tests. Traced the raw JSON
+scalar parser, effective rules, package collection, pad-pair review,
+local fiducials and report provenance into their consumers. Documented
+absolute pitches, scaled distances, dimensionless ratios, individual
+override precedence and unchecked ranges. Distinguished immediate and
+recursive discovery, filename-only role priority, path ordering,
+metadata limitations, display paths and retained origins.
+
+Added tests of prototype overrides with distinct exact decimals, zero
+and null, double-sided search radii with a separate net clearance,
+and archive discovery with repeated paths and conflicting role hints.
+Checked the serialized converter record including omitted unit fields.
+No production behavior changed.
+
+All 37 selected library tests and five doctests passed. Formatting,
+all-feature library and test Clippy, ordinary and docs.rs private
+builds passed with warnings denied. Verified ten page fragments and 715
+derived methods per build. The two
+files have prose on all 138 non-derived library items and three
+additional harness items. The seven earlier declaration gaps are
+closed, leaving 409 across the HyperDRC library. Direct descriptions
+remain absent from 34 derived members plus three hidden hooks.
+All 17 selected tests have descriptions, up from zero of 14. Across
+the library harness 1,950 of 2,190 registered tests have prose.
+The first baseline reader used the wrong output directory. Rechecked
+the same compiler artifact under the corrected path. Full workflows
+remain waived. This pass leaves the application's selection between
+selective and wave keepouts for separate refusal testing.
+
+Local evidence branch `rustdoc-hyperdrc-inputs-20261217` at
+`7425b8b71790b2d4d0b2f38f16d5418b887818dc` retains `docs/evidence/2026-12-17-hyperdrc-inputs`
+(22 files, 143,187 bytes, digest `f4ab57f677c1d430085343f6d5e35edf7098523ebac006e4e569b76e0af3d625`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

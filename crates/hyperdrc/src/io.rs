@@ -5,9 +5,12 @@
 //! that discovery logic and source metadata in one place so future adapters can
 //! implement the same shape.
 //!
-//! Reliability note: file-role discovery is filename heuristic driven. Suspect
-//! package manifests, duplicate roles, or missing layers should be verified
+//! Role discovery uses filenames alone. Check ambiguous or missing roles
 //! against the supplier's naming convention and fabrication README.
+//! Directory scans propagate listing and entry errors. The file and
+//! directory predicates follow symbolic links and return false on metadata
+//! errors, so an inaccessible entry can be skipped. Supply finite, acyclic
+//! trees to recursive scans. They keep no visited set or depth limit.
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +20,6 @@ use serde::Serialize;
 /// Input adapter that supplied a source file.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-/// Public enumeration for `IoAdapter`.
 pub enum IoAdapter {
     /// A file passed directly on the command line.
     DirectFile,
@@ -40,7 +42,6 @@ pub enum IoAdapter {
 /// Functional role of a source file.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-/// Public enumeration for `IoRole`.
 pub enum IoRole {
     /// Gerber or Gerber-like layer geometry.
     GerberLayer,
@@ -50,7 +51,7 @@ pub enum IoRole {
     DrillSidecar,
     /// Electrical test netlist sidecar such as IPC-D-356.
     NetlistSidecar,
-    /// BOM-style netlist or connectivity export.
+    /// General netlist or connectivity export, separate from IPC-D-356.
     NetlistFile,
     /// Routing, tab, or mouse-bite drawing.
     RoutDrawingFile,
@@ -71,8 +72,11 @@ pub enum IoRole {
 }
 
 /// Provenance record serialized into reports.
+/// Adapter and role names use kebab case. Serialization omits absent
+/// optional fields and an empty transformation history. Display strings
+/// can lose non-Unicode path data. Use [`DiscoveredFile::path`] to open
+/// a discovered file.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-/// Public data model for `SourceRecord`.
 pub struct SourceRecord {
     /// Adapter that supplied the file.
     pub adapter: IoAdapter,
@@ -82,7 +86,6 @@ pub struct SourceRecord {
     pub path: String,
     /// Optional parent package, converter input, or discovery origin.
     #[serde(skip_serializing_if = "Option::is_none")]
-    /// Field `origin`.
     pub origin: Option<String>,
     /// Optional units declared by the source file before internal normalization.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -99,7 +102,8 @@ pub struct SourceRecord {
 }
 
 impl SourceRecord {
-    /// Build a source record from path-like values.
+    /// Record the supplied classification and display paths without reading
+    /// the filesystem. Units, source hash and transformation history start empty.
     pub fn new(
         adapter: IoAdapter,
         role: IoRole,
@@ -118,7 +122,8 @@ impl SourceRecord {
         }
     }
 
-    /// Attach source and normalized unit context to a provenance record.
+    /// Replace both unit labels, clearing either with `None`. This records
+    /// the caller's conversion context without converting any coordinates.
     pub fn with_unit_context(
         mut self,
         source_units: Option<String>,
@@ -129,7 +134,8 @@ impl SourceRecord {
         self
     }
 
-    /// Attach converter provenance that produced this source.
+    /// Replace the input hash and entire command history with the supplied
+    /// values. The caller computes the hash and records command order.
     pub fn with_transformation_context(
         mut self,
         source_hash: Option<String>,
@@ -143,7 +149,6 @@ impl SourceRecord {
 
 /// File discovered with its source provenance.
 #[derive(Clone, Debug, Eq, PartialEq)]
-/// Public data model for `DiscoveredFile`.
 pub struct DiscoveredFile {
     /// Filesystem path to the discovered source.
     pub path: PathBuf,
@@ -151,9 +156,10 @@ pub struct DiscoveredFile {
     pub source: SourceRecord,
 }
 
-/// Sidecar files discovered next to a Gerber package.
+/// Candidate supporting files grouped by inferred role. Discovery sorts
+/// each list by path and retains repeated paths with their own provenance.
+/// A match says nothing about whether a downstream parser accepts the file.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-/// Public data model for `PackageSidecars`.
 pub struct PackageSidecars {
     /// Excellon drill files.
     pub excellon_files: Vec<DiscoveredFile>,
@@ -177,7 +183,8 @@ pub struct PackageSidecars {
     pub manufacturing_handoff_files: Vec<DiscoveredFile>,
 }
 
-/// Wrap a direct Gerber file path as a discovered input.
+/// Assign a direct path the Gerber layer role without checking the name
+/// or contents. A direct file has no parent origin.
 pub fn direct_gerber_file(path: PathBuf) -> DiscoveredFile {
     DiscoveredFile {
         source: SourceRecord::new(
@@ -190,7 +197,8 @@ pub fn direct_gerber_file(path: PathBuf) -> DiscoveredFile {
     }
 }
 
-/// Wrap a converter-produced Gerber file with its original source.
+/// Record the converter output path and original source without parsing
+/// either. The caller can add a hash and commands to the source record.
 pub fn converted_gerber_file(path: PathBuf, origin: &Path) -> DiscoveredFile {
     DiscoveredFile {
         source: SourceRecord::new(
@@ -274,7 +282,10 @@ fn discover_gerber_tree_inner(
     Ok(())
 }
 
-/// Discover manufacturing package sidecars in the provided directories.
+/// Classify immediate files in each directory, retaining that directory as
+/// the origin. Gerber candidates take precedence over sidecar roles.
+/// A directory or entry read error aborts discovery without returning a
+/// partial collection.
 pub fn discover_package_sidecars(directories: &[PathBuf]) -> Result<PackageSidecars> {
     let mut sidecars = PackageSidecars::default();
     for directory in directories {
@@ -324,7 +335,9 @@ pub fn discover_package_sidecars(directories: &[PathBuf]) -> Result<PackageSidec
     Ok(sidecars)
 }
 
-/// Recursively discover manufacturing package sidecars in extracted archives.
+/// Scan each `(archive, extracted_directory)` pair recursively, keeping the
+/// archive as origin even for nested files. The caller extracts the archive.
+/// Propagate directory and entry read failures and sort each role by path.
 pub fn discover_package_sidecars_from_archives(
     packages: &[(PathBuf, PathBuf)],
 ) -> Result<PackageSidecars> {
@@ -341,7 +354,9 @@ pub fn discover_package_sidecars_from_archives(
     Ok(sidecars)
 }
 
-/// Recursively discover manufacturing sidecars in converter output directories.
+/// Scan each `(source, output_directory)` pair recursively, recording the
+/// converter input as origin. Propagate directory and entry read failures
+/// and sort each role by output path.
 pub fn discover_package_sidecars_from_conversions(
     outputs: &[(PathBuf, PathBuf)],
 ) -> Result<PackageSidecars> {
@@ -358,6 +373,10 @@ pub fn discover_package_sidecars_from_conversions(
     Ok(sidecars)
 }
 
+/// Append the first matching role for each file, carrying the original
+/// adapter and origin through every directory level. A listing failure
+/// leaves prior appends in the caller's scratch collection. The outer
+/// discovery function sorts and publishes only after all walks succeed.
 fn discover_package_sidecars_tree_inner(
     directory: &Path,
     origin: &Path,
@@ -412,7 +431,8 @@ pub(crate) fn artwork_name(path: &str) -> &str {
 }
 
 /// Check a UTF-8 filename for a known Gerber extension, a `gerber_`
-/// prefix or a copper, silk, mask, paste or outline keyword. Include
+/// prefix or a `copper`, `silkscreen`, `soldermask`, `solderpaste` or
+/// `outline` substring. Matching ignores ASCII case. Include
 /// both `gtp`/`gbp` and `gpt`/`gpb` paste conventions. Return false
 /// without a readable filename. No file contents are inspected.
 pub fn is_gerber_path(path: &Path) -> bool {
@@ -451,6 +471,10 @@ pub fn is_gerber_path(path: &Path) -> bool {
         || lower.contains("outline")
 }
 
+/// Exclude Gerber candidates, then take the first matching extension
+/// or filename rule, starting with drill and IPC-D-356 inputs. An
+/// unreadable UTF-8 filename contributes no keywords, though its extension
+/// may still match independently. Return `None` for unrecognized names.
 fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
     if is_gerber_path(path) {
         return None;
@@ -654,6 +678,8 @@ fn classify_package_sidecar(path: &Path) -> Option<IoRole> {
 }
 
 impl PackageSidecars {
+    /// Stably order each role by filesystem path. Equal paths retain
+    /// discovery order, including entries from different origins.
     pub(crate) fn sort(&mut self) {
         self.excellon_files
             .sort_by(|left, right| left.path.cmp(&right.path));
@@ -678,11 +704,14 @@ impl PackageSidecars {
     }
 }
 
+/// Match any literal substring of an already lowercased filename,
+/// including matches inside a longer word.
 fn has_any(haystack: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| haystack.contains(needle))
 }
 
 #[cfg(test)]
+/// Check filename precedence, traversal depth, ordering and report origins.
 mod tests {
     use std::fs::{create_dir_all, remove_dir_all, write};
     use std::path::PathBuf;
@@ -693,6 +722,7 @@ mod tests {
         discover_package_sidecars_from_conversions, is_gerber_path,
     };
 
+    /// Recognize common layer names while leaving drill and note files out.
     #[test]
     fn gerber_path_detection_covers_extensions_and_jlc_style_names() {
         assert!(is_gerber_path(&PathBuf::from("board.gbr")));
@@ -702,6 +732,7 @@ mod tests {
         assert!(!is_gerber_path(&PathBuf::from("readme.txt")));
     }
 
+    /// Preserve the containing directory on path-sorted layer records.
     #[test]
     fn gerber_directory_discovery_is_sorted_and_records_origin() {
         let dir = std::env::temp_dir().join(format!("hyperdrc-io-dir-{}", id()));
@@ -724,6 +755,7 @@ mod tests {
         let _ = remove_dir_all(&dir);
     }
 
+    /// An ordinary directory scan must leave nested artwork to tree discovery.
     #[test]
     fn discover_gerber_dir_skips_directory_nodes_and_non_matching_files() {
         let dir = std::env::temp_dir().join(format!("hyperdrc-io-dir-skip-{}", id()));
@@ -742,6 +774,7 @@ mod tests {
         let _ = remove_dir_all(&dir);
     }
 
+    /// Keep the missing directory path in the listing failure.
     #[test]
     fn discover_gerber_dir_reports_read_error_when_directory_is_missing() {
         let dir = std::env::temp_dir().join(format!("hyperdrc-io-dir-missing-{}", id()));
@@ -753,6 +786,7 @@ mod tests {
         assert!(err.contains(dir.to_string_lossy().as_ref()));
     }
 
+    /// Route a mixed release inventory to the expected sidecar lists by name.
     #[test]
     fn package_sidecar_discovery_classifies_common_release_files() {
         let dir = std::env::temp_dir().join(format!("hyperdrc-sidecars-{}", id()));
@@ -815,6 +849,7 @@ mod tests {
         let _ = remove_dir_all(dir);
     }
 
+    /// Classify JSON and spreadsheet paths without requiring parseable contents.
     #[test]
     fn package_sidecar_discovery_classifies_structured_table_files() {
         let dir = std::env::temp_dir().join(format!("hyperdrc-structured-sidecars-{}", id()));
@@ -832,6 +867,7 @@ mod tests {
         let _ = remove_dir_all(dir);
     }
 
+    /// Retain the converter input as origin for a drill in nested output.
     #[test]
     fn converted_sidecar_discovery_recurses_and_marks_conversion_origin() {
         let source = std::env::temp_dir().join(format!("hyperdrc-conv-source-{}", id()));
@@ -858,6 +894,28 @@ mod tests {
         let _ = remove_dir_all(dir);
     }
 
+    /// Gerber names take priority. Duplicate paths keep their archive order.
+    #[test]
+    fn archive_sidecars_preserve_origin_and_role_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("layers");
+        create_dir_all(&nested).unwrap();
+        write(nested.join("gerber_bom.csv"), "").unwrap();
+        let bom = nested.join("BOM_placement.csv");
+        write(&bom, "").unwrap();
+        let packages = ["z.zip", "a.zip"].map(|name| (PathBuf::from(name), dir.path().to_owned()));
+        let files = super::discover_package_sidecars_from_archives(&packages).unwrap();
+        assert!(files.centroid_files.is_empty());
+        assert_eq!(files.bom_files.len(), 2);
+        for (entry, origin) in files.bom_files.iter().zip(["z.zip", "a.zip"]) {
+            assert_eq!(entry.path, bom);
+            assert_eq!(entry.source.adapter, IoAdapter::PackageArchive);
+            assert_eq!(entry.source.origin.as_deref(), Some(origin));
+            assert_eq!(entry.source.role, IoRole::BomFile);
+        }
+    }
+
+    /// Accept bare artwork keywords but require an actual extension for suffixes.
     #[test]
     fn gerber_path_detection_handles_keyword_only_matches_and_rejects_obvious_false_positives() {
         assert!(is_gerber_path(&PathBuf::from("TopCopper_layer")));
@@ -871,6 +929,7 @@ mod tests {
         assert!(!is_gerber_path(&PathBuf::from(".gbr")));
     }
 
+    /// Verify the serialized role and converter history as well as display paths.
     #[test]
     fn source_record_serializes_paths_as_display_strings() {
         let source = SourceRecord::new(
@@ -891,5 +950,16 @@ mod tests {
             Some("hyperdrc-input-v1:abcd")
         );
         assert_eq!(source.transformation_history.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&source).unwrap(),
+            serde_json::json!({
+                "adapter": "conversion",
+                "role": "gerber-layer",
+                "path": "top.gbr",
+                "origin": "board.kicad_pcb",
+                "source_hash": "hyperdrc-input-v1:abcd",
+                "transformation_history": ["kicad-cli pcb export gerbers board.kicad_pcb"]
+            })
+        );
     }
 }
