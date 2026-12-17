@@ -1755,6 +1755,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
+    /// Recover a pair of displaced supports defining the selected center.
+    /// Share one of their positive speeds with the radial anchor. A third
+    /// independent direction needs a different representation.
     pub(in crate::bezier_offset) fn chord_normal_projective_frame_source(
         &self,
         policy: &CurveContext,
@@ -1775,6 +1778,9 @@ impl BezierAlgebraicCuspSemicircle2 {
                 "a chord-pair center crossed predicate policies".into(),
             ));
         }
+        decided!(policy.consume_retained_policy(frame.policy), Ok);
+        decided!(center.consume_policy(policy), Ok);
+        decided!(frame.anchor.consume_policy(policy), Ok);
         let Some(first_support) =
             chord_parallel_support_source(center.data.first.retained_support(), policy)?
         else {
@@ -1785,18 +1791,23 @@ impl BezierAlgebraicCuspSemicircle2 {
         else {
             return Ok(Classification::Decided(None));
         };
-        let anchor_speed = if frame.anchor.shares_retained_support(&first_support.source) {
-            0_usize
-        } else if frame.anchor.shares_retained_support(&second_support.source) {
-            1_usize
-        } else {
-            // A third independent normalization radical is mathematically
-            // valid but belongs to the rank-independent fallback.  Ordinary
-            // chord/chord fillets share their anchor with one center support.
+        let sources = [&first_support.source, &second_support.source];
+        let Some(anchor_speed) = sources
+            .iter()
+            .position(|source| frame.anchor.shares_retained_support(source))
+        else {
+            // A third independent normalization radical needs the
+            // rank-independent fallback.
+            return Ok(Classification::Decided(None));
+        };
+        let Some(reversed) = frame
+            .anchor
+            .shared_tangent_orientation(sources[anchor_speed])
+        else {
             return Ok(Classification::Decided(None));
         };
         let mut coordinates = Vec::with_capacity(12);
-        for chord in [&first_support.source, &second_support.source, &frame.anchor] {
+        for chord in sources {
             for endpoint in [chord.start(), chord.end()] {
                 match represented_point_evidence_coordinates(endpoint, policy)? {
                     Classification::Decided(point) => coordinates.extend(point),
@@ -1805,6 +1816,12 @@ impl BezierAlgebraicCuspSemicircle2 {
                     }
                 }
             }
+        }
+        // A trimmed anchor fixes the direction, but its length may differ
+        // from the speed used below. Copy the matching source in anchor order.
+        let order = if reversed { [2, 3, 0, 1] } else { [0, 1, 2, 3] };
+        for index in order {
+            coordinates.push(coordinates[4 * anchor_speed + index].clone());
         }
         let coordinates: [AlgebraicRootRepresentation; 12] = coordinates
             .try_into()
@@ -1819,6 +1836,9 @@ impl BezierAlgebraicCuspSemicircle2 {
         )))
     }
 
+    /// Require a constant nonzero denominator sign on the requested
+    /// range. Orient all homogeneous coefficients together and build the
+    /// cleared tangent numerator before testing the selected circle half.
     pub(in crate::bezier_offset) fn chord_normal_projective_rational_system(
         &self,
         other: &RationalBezier2,
@@ -1875,6 +1895,12 @@ impl BezierAlgebraicCuspSemicircle2 {
         })
     }
 
+    /// Solve the two offset line equations homogeneously over their
+    /// positive speed sheets. Retain circle incidence, half-plane and
+    /// tangent expressions in a common tensor. Chord targets also retain
+    /// the point and center for contact replay. A missing tensor basis is
+    /// unsupported. A target or expression that cannot be assembled can
+    /// decline this specialization.
     pub(in crate::bezier_offset) fn chord_normal_dense_target_system<F>(
         &self,
         frame_source: BezierChordNormalProjectiveFrameSource2,
@@ -2083,6 +2109,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 tangent_cross,
                 angular_tangent,
                 geometry: (!rational_target).then_some(BezierChordNormalDenseTargetGeometry2 {
+                    chart: BezierChordTargetChart2::Traversal,
                     point_x,
                     point_y,
                     center_x,
@@ -2094,11 +2121,17 @@ impl BezierAlgebraicCuspSemicircle2 {
         Ok(Classification::Decided(system))
     }
 
+    /// Place the finite target's two actual endpoints in the selected
+    /// circle field. Use their affine parameter and directed difference
+    /// for both root isolation and reconstruction. An unavailable endpoint
+    /// projection prevents publication of this system.
     pub(in crate::bezier_offset) fn chord_normal_projective_chord_system(
         &self,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<BezierChordNormalDenseIntersectionSystem2>>> {
+        chord.validate_policy(policy)?;
+        decided!(chord.consume_policy(policy), Ok);
         let frame_source = match self.chord_normal_projective_frame_source(policy)? {
             Classification::Decided(Some(frame_source)) => frame_source,
             Classification::Decided(None) => return Ok(Classification::Decided(None)),

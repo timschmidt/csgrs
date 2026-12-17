@@ -7,7 +7,7 @@ use crate::{CurveCertainty, PredicatePolicy, evaluate_under};
 
 /// A permitted pass, denied work, strict withdrawal and a fresh retry
 /// for builders reporting uncertainty on the error channel.
-fn required_replay<T>(build: impl Fn() -> CurveResult<T>) -> T {
+pub(super) fn required_replay<T>(build: impl Fn() -> CurveResult<T>) -> T {
     qualified_replay(|| match build() {
         Ok(value) => Ok(Classification::Decided(value)),
         Err(CurveError::UncertainFiniteCurveProjection { reason }) => {

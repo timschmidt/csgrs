@@ -4379,6 +4379,8 @@ fn retained_chord_pair_refinement_denial_precedes_overlap_and_disjointness() {
     }
 }
 
+/// Both horizontal rays from the origin need a new winding direction
+/// even though the segment ends at x=-1. The vertical ray contributes zero.
 #[test]
 fn retained_chord_rejects_collinear_winding_rays_outside_its_finite_extent() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -6351,6 +6353,9 @@ fn recursive_chord_unrotated_derived_linear_and_equality_queries_are_complete() 
     }
 }
 
+/// Compare retained affine decisions with certified bounds on oblique
+/// secants, their normal offset and a dense circle tangency. Call each
+/// fallback directly so a cheaper public path cannot conceal a stale map.
 #[test]
 fn retained_chord_fallback_affine_queries_match_certified_bounds() {
     let policy = CurveContext::STRICT;
@@ -30042,6 +30047,9 @@ fn correlated_point_membership_replays_exterior_rational_domains() {
     }
 }
 
+/// Locate (1,0) at the angular midpoint and at the correct end of the
+/// vertical target. Check tangent agreement and material side again
+/// after the target reverses.
 #[test]
 fn dense_chord_normal_tangency_retains_a_finite_endpoint() {
     let half = r!(1 / 2);
@@ -30123,6 +30131,9 @@ fn dense_chord_normal_tangency_retains_a_finite_endpoint() {
     }
 }
 
+/// An unrelated anchor requires a third speed. Check that the compact
+/// frame declines, then replay rational and chord secants, an interior
+/// tangency and both diameter ends through the independent field paths.
 #[test]
 fn dense_chord_normal_independent_anchor_uses_rank_independent_fallback() {
     for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
@@ -34305,6 +34316,9 @@ fn recursive_projective_chord_handles_finite_contact_multiplicities() {
     }
 }
 
+/// Apply the same similarity to a chord and its tangent parabola.
+/// Require the double contact at one half, then check that the collinear
+/// line case preserves both limits of each overlap as retained scalars.
 #[test]
 fn recursive_projective_oblique_chord_handles_even_contact_multiplicity() {
     let transform = Similarity2::try_from_real_affine(
@@ -62008,3 +62022,6 @@ mod collinear_replay;
 
 /// Retained line orientation, signed projective points and shared side decisions.
 mod side_replay;
+
+/// Normal offsets, finite origins and side decisions after replay.
+mod procedural_replay;

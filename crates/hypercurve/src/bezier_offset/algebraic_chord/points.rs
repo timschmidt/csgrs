@@ -3324,7 +3324,10 @@ impl BezierAlgebraicChordParallelPoint2 {
         self.data
             .source
             .retained_support_orientation_to(&other.data.source)
-            .is_some_and(|reversed| {
+            .is_some_and(|support_reversed| {
+                let reversed = support_reversed
+                    ^ self.data.source.retained_support_orientation_is_reversed()
+                    ^ other.data.source.retained_support_orientation_is_reversed();
                 if reversed {
                     self.data.distance == -&other.data.distance
                 } else {
@@ -3346,56 +3349,66 @@ impl BezierAlgebraicChordParallelPoint2 {
     ///                   - support_distance*sv*su`.
     ///
     /// Homogeneous source denominators are included below as positive scale
-    /// factors.  This retains both normalization sheets exactly while adding
+    /// factors. The query uses its finite displacement origin and both source
+    /// directions follow their own traversals. This keeps both sheets while adding
     /// only the two speed generators actually used by the scalar predicate.
     pub(in crate::bezier_offset) fn normal_offset_oriented_side_to_chord(
         &self,
         chord: &BezierAlgebraicChord2,
         policy: &CurveContext,
     ) -> CurveResult<Classification<Option<crate::classify::LineSide>>> {
-        if !self.accepts_policy(policy)
-            || self.data.source_point.is_some()
+        if self.data.source_point.is_some()
             || self.data.direction != BezierAlgebraicChordUnitDisplacement2::LeftNormal
         {
             return Ok(Classification::Decided(None));
         }
-        let support_chord = chord.retained_support();
-        let Some(support) = chord_parallel_support_source(support_chord, policy)? else {
+        chord.validate_policy(policy)?;
+        decided!(self.consume_policy(policy), Ok);
+        decided!(chord.consume_policy(policy), Ok);
+        let Some(support) = chord_parallel_support_source(chord, policy)? else {
             return Ok(Classification::Decided(None));
         };
         if support.direction != BezierAlgebraicChordUnitDisplacement2::LeftNormal {
             return Ok(Classification::Decided(None));
         }
-        let point_source = self.data.source.retained_support();
-        let support_source = support.source.retained_support();
-        let points = [
-            point_source.start(),
-            point_source.end(),
-            support_source.start(),
-            support_source.end(),
+        // The direction may come from an older line. The displacement
+        // starts at this finite point even after a restriction or reversal.
+        let [first, second] = self.source_direction_endpoints(policy);
+        let support_source = &support.source;
+        let (line, reversed) = support_source.smallest_retained_support();
+        let mut direction = line.direction_endpoints(policy);
+        if reversed {
+            direction.swap(0, 1);
+        }
+        let evidence = [
+            first,
+            second,
+            direction[0],
+            direction[1],
+            self.source_endpoint(),
         ];
-        let points = match recursive_projective_evidence_points(&points, policy)? {
-            Classification::Decided(Some(points)) => points,
-            Classification::Decided(None) => return Ok(Classification::Decided(None)),
-            Classification::Uncertain(reason) => {
-                return Ok(Classification::Uncertain(reason));
-            }
+        let shared = std::ptr::eq(evidence[usize::from(self.at_end)], self.source_endpoint());
+        let count = if shared { 4 } else { 5 };
+        let Some(points) = decided!(
+            positive_recursive_projective_evidence_points(&evidence[..count], policy)?,
+            Ok
+        ) else {
+            return Ok(Classification::Decided(None));
         };
-        let [point_start, point_end, support_start, support_end]: [
-            BezierRecursiveQuadraticProjectivePoint2;
-            4
-        ] = points
-            .try_into()
-            .expect("two procedural supports retain four source endpoints");
-        let point_origin = if self.at_end {
-            &point_end
-        } else {
-            &point_start
+        let [point_start, point_end, support_start, support_end, ..] = points.as_slice() else {
+            return Err(CurveError::Topology(
+                "a normal comparison lost its source directions".into(),
+            ));
         };
+        let point_origin = points
+            .get(if shared { usize::from(self.at_end) } else { 4 })
+            .ok_or_else(|| {
+                CurveError::Topology("a normal comparison lost its finite origin".into())
+            })?;
         let (Some((u_x, u_y, _)), Some((v_x, v_y, _)), Some((mut d_x, mut d_y, d_denominator))) = (
-            point_end.difference_numerators(&point_start),
-            support_end.difference_numerators(&support_start),
-            point_origin.difference_numerators(&support_start),
+            point_end.difference_numerators(point_start),
+            support_end.difference_numerators(support_start),
+            point_origin.difference_numerators(support_start),
         ) else {
             return Ok(Classification::Decided(None));
         };
@@ -3529,7 +3542,7 @@ impl BezierAlgebraicChordParallelPoint2 {
             "algebraic-chord-side-kernel",
             "procedural-normal-offset-recursive-scalar",
         );
-        Ok(Classification::Decided(Some(side)))
+        Ok(crate::policy::decided_after_work(Some(side)))
     }
 
     /// Separates the mixed chord-normal/analytic-tangent determinant without

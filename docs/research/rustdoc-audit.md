@@ -50665,6 +50665,81 @@ Local evidence branch `rustdoc-projective-sides-20261216` at
 `86cd15b79c61b9a3a3163454dea55ea50a0b9eed` retains `docs/evidence/2026-12-16-projective-sides`
 (77 files, 1,853,553 bytes, digest `26fe3dd957940a4ddf019c92e57dce4b4fe43e39b24b2413bc44d3b3d5cc7c86`).
 
+## Finite displacement charts and circle contact replay (16 December 2026)
+
+Hypercurve owns the signed direction, finite origin and parameter chart
+of a displaced algebraic chord. Its consumers include semicircle contact
+maps, normal-side predicates, finite clipping, winding and region queries.
+P6, P8–P11, P14–P15, P19–P20 and P35–P37 apply. On
+`eb92e5864a3ee50924d107bda081fc25590bf209` with the final tests alone,
+34 of 37 failed. The forward secant, signed supporting line and ordinary
+radius dispatcher already passed. Two of the failures were first found
+after the initial fixes. A qualified chord yielded a certified midpoint
+and a work refusal still yielded an interior coordinate.
+
+Reviewed `crates/hypercurve/src/bezier_offset/conversion_tests/procedural_replay.rs`
+in full. Reused the qualified chord, policy replay and signed projective
+helpers. Checked both traversals against independent exact coordinates,
+contact counts, endpoint identities, tangent signs, strict subpasses
+and retry after denied work. On the upper unit semicircle, y=3/5 gives
+x=±4/5. Cutting the source diameter at x=0 before displacement leaves
+only x=4/5 on the right segment. Its supporting line still meets both
+points. In a second case, cutting the segment to (1,3) through (3,3)
+before or after displacement gives x=3/2 at one quarter and x=5/2 on
+reversal.
+
+In `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`,
+compare signed distances in the actual base traversals and keep the
+finite origin when an older support supplies direction. Orient homogeneous
+weights positively before comparing normal offsets. In
+`crates/hypercurve/src/bezier_offset/algebraic_chord.rs`, reviewed side
+evidence, incidence, finite and exterior parameters, representative points
+and the forward ray entry. A retained shortcut consumes the qualification
+it relies on. A denied interior construction stops before yielding a point.
+
+In `crates/hypercurve/src/bezier_offset.rs`, reviewed represented speeds,
+normal frames, angular branch location, displacement interpolation and
+strict coordinate construction. In the `bezier_offset/cusp_semicircle`
+kernels, a selected root now carries its chart through reconstruction.
+`chord_kernel.rs` limits direct unit clipping to a complete source and
+its full displacement. Orient the endpoint label before borrowing it
+into the circle parameter. `parameters.rs` replays support roots in the
+source direction even for a reversed target. `rational_kernel.rs` uses
+the same source for the radial direction and its normalizing speed,
+in anchor order. A shorter anchor fixes orientation without changing
+the circle radius. An independent anchor still uses the general path.
+
+Private HTML and JSON builds passed with warnings denied in both modes.
+Checked the five helpers and 37 new cases in expanded tests. Compared
+64 generated methods per mode, including nine for the frame, target,
+chart, angular system and displacement source. The raw inventory keeps
+the new chart's derived `clone` and `fmt` entries. Reviewed the copy
+and both variant labels separately. Closed 34 declaration gaps and
+five existing test gaps. Hypercurve has 1,653/1,654 remaining declaration
+gaps (default/all features), none public in these inventories, and 43
+handwritten trait member gaps per mode. Expanded tests have prose on
+1,468/2,511 and 1,533/2,576 cases. The remaining files and configurations
+still need semantic review.
+
+Formatting, all-feature Hypercurve library and test Clippy and 25
+Rustdoc tooling tests passed. Debug passed 392 cases in each mode.
+Release passed 411 library cases including both diameter fixtures,
+a separate overlapping group of 79 Boolean and region cases and
+120 integration cases. HyperBREP passed 30 and HyperDRC three.
+Rational overlap completed 250 iterations and four editing workloads
+completed ten each. Twelve fresh process runs of four cases peaked at
+16,304 KiB including the harness. This measures fixture completion only.
+The owner waived full workflow validation.
+
+Continue with the general winding fallback and omission of an incident
+origin, shared-endpoint tangent enclosures, monotone parallel and closed
+endpoint contacts. Follow work and storage refusal through retained
+circle inversion and the general fallback.
+
+Local evidence branch `rustdoc-procedural-charts-20261216` at
+`2a28dc043c526e4b8eff9a296b061916230309c8` retains `docs/evidence/2026-12-16-procedural-charts`
+(65 files, 1,496,459 bytes, digest `f597d070f9231017bcd5b401a103e901aa3a73c465cdf26f60b417561834d23f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

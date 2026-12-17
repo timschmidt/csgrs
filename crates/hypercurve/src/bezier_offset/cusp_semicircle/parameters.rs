@@ -1127,7 +1127,9 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             .reduced(&system.projective.source_representations)
     }
 
-    /// Try the selected chord parameter first. Only an unsupported projection
+    /// Replay the selected root in the chart used to build its equation.
+    /// Reversal of the finite chord leaves a support root unchanged.
+    /// Only an unsupported projection
     /// permits the rational tensor fallback, which requires every radical
     /// coefficient of both coordinates to vanish identically.
     pub(in crate::bezier_offset) fn chord_normal_dense_represented_coordinates(
@@ -1140,11 +1142,25 @@ impl BezierAlgebraicCuspSemicircleChordParameterMap2 {
             )
         })?;
         let parameter = self.chord_normal_projective_parameter(contact)?;
-        match represented_chord_parameter_coordinates(
-            &self.data.chord,
-            parameter,
-            &self.data.policy,
-        )? {
+        let chord = &self.data.chord;
+        let policy = &self.data.policy;
+        let coordinates = match system.geometry.chart {
+            BezierChordTargetChart2::Traversal => {
+                represented_chord_parameter_coordinates(chord, parameter, policy)?
+            }
+            BezierChordTargetChart2::ParallelSupport => {
+                match represented_parallel_chord_support(chord, policy)? {
+                    Classification::Decided(Some(parallel)) => {
+                        represented_parallel_chord_parameter_coordinates(false, parameter, parallel)
+                    }
+                    Classification::Decided(None) => {
+                        Classification::Uncertain(UncertaintyReason::Unsupported)
+                    }
+                    Classification::Uncertain(reason) => Classification::Uncertain(reason),
+                }
+            }
+        };
+        match coordinates {
             Classification::Decided(coordinates) => {
                 return Ok(Classification::Decided(coordinates));
             }

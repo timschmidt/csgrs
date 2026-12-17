@@ -3883,6 +3883,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 tangent_cross,
                 angular_tangent: Some(angular_tangent),
                 geometry: Some(BezierChordNormalDenseTargetGeometry2 {
+                    chart: BezierChordTargetChart2::Traversal,
                     point_x,
                     point_y,
                     center_x,
@@ -4246,18 +4247,17 @@ impl BezierAlgebraicCuspSemicircle2 {
     ) -> CurveResult<Classification<Option<Vec<BezierAlgebraicCuspSemicircleRetainedChordContact2>>>>
     {
         chord.validate_policy(policy)?;
+        decided!(chord.consume_policy(policy), Ok);
         let Some(structural) = chord_parallel_support_source(chord, policy)? else {
             return Ok(Classification::Decided(None));
         };
-        let traversal_reversed = match chord.start() {
-            CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) => point.at_end,
-            _ => return Ok(Classification::Decided(None)),
+        let Some(traversal_reversed) = structural.source.shared_tangent_orientation(chord) else {
+            return Ok(Classification::Decided(None));
         };
-        // The target axis below is the source-support parameter retained by a
-        // full procedural endpoint pair.  When the current finite chord is
-        // exactly that pair, `[0, 1]` is already its complete domain (possibly
-        // with reversed traversal); no Cartesian point replay is needed.
-        let finite_parameter_reversed = chord.procedural_parallel_parameter_reversed();
+        // The solver uses the oriented source support even if the source
+        // was cut before displacement. Only an uncut source and its full
+        // displaced image share the polynomial's unit interval.
+        let unit_chart = chord.procedural_parallel_parameter_reversed().is_some();
         let source_support = structural.source.retained_support();
         let [source_start, source_end] =
             if structural.source.retained_support_orientation_is_reversed() {
@@ -4773,6 +4773,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 tangent_cross,
                 angular_tangent: Some(angular_tangent),
                 geometry: Some(BezierChordNormalDenseTargetGeometry2 {
+                    chart: BezierChordTargetChart2::ParallelSupport,
                     point_x,
                     point_y,
                     center_x,
@@ -4788,7 +4789,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 chord,
                 system,
                 authored_candidates,
-                clip_to_finite_chord && finite_parameter_reversed.is_some(),
+                clip_to_finite_chord && unit_chart,
                 policy,
             )?,
             Ok
@@ -4801,28 +4802,24 @@ impl BezierAlgebraicCuspSemicircle2 {
             return Ok(Classification::Decided(Some(Vec::new())));
         };
         let mut retained = Vec::with_capacity(contacts.len());
-        for contact in contacts {
+        for mut contact in contacts {
+            use BezierAlgebraicCuspSemicircleContactLocation2 as Location;
+            // The mapped cusp parameter also borrows endpoints from this
+            // chord, so orient the location before publishing either image.
+            if traversal_reversed {
+                contact.chord_location = match contact.chord_location {
+                    Location::Start => Location::End,
+                    Location::End => Location::Start,
+                    Location::Interior => Location::Interior,
+                };
+            }
             let (cusp_parameter, point) = parameter_map.contact_evidence(&contact);
             let chord_parameter = if clip_to_finite_chord {
-                if let Some(reversed) = finite_parameter_reversed {
+                if unit_chart {
                     match contact.chord_location {
-                        BezierAlgebraicCuspSemicircleContactLocation2::Start => {
-                            if reversed {
-                                chord.end_parameter()
-                            } else {
-                                chord.start_parameter()
-                            }
-                        }
-                        BezierAlgebraicCuspSemicircleContactLocation2::End => {
-                            if reversed {
-                                chord.start_parameter()
-                            } else {
-                                chord.end_parameter()
-                            }
-                        }
-                        BezierAlgebraicCuspSemicircleContactLocation2::Interior => {
-                            chord.parameter_at_certified_interior_point(point)
-                        }
+                        Location::Start => chord.start_parameter(),
+                        Location::End => chord.end_parameter(),
+                        Location::Interior => chord.parameter_at_certified_interior_point(point),
                     }
                 } else {
                     match chord.parameter_at_certified_point(point, policy)? {
@@ -6109,6 +6106,7 @@ impl BezierAlgebraicCuspSemicircle2 {
                 tangent_cross,
                 angular_tangent: Some(angular_tangent),
                 geometry: Some(BezierChordNormalDenseTargetGeometry2 {
+                    chart: BezierChordTargetChart2::Traversal,
                     point_x,
                     point_y,
                     center_x,

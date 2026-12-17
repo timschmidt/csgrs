@@ -3394,7 +3394,8 @@ struct BezierChordNormalProjectiveFrameSource2 {
     /// Zero chooses the first speed for the anchor and one chooses the second.
     anchor_speed: usize,
     /// Start and end coordinate pairs for the first source, second source
-    /// and anchor in that order, before shared root axes are identified.
+    /// and the selected source in anchor order. Reuse its full direction
+    /// so the radial numerator and its normalizing speed agree.
     coordinates: [AlgebraicRootRepresentation; 12],
 }
 
@@ -3737,6 +3738,8 @@ struct BezierChordNormalDenseTarget2 {
 /// Subtract corresponding numerators to recover the scaled contact radial.
 #[derive(Clone, Debug)]
 struct BezierChordNormalDenseTargetGeometry2 {
+    /// Affine parameter used to construct the target polynomials.
+    chart: BezierChordTargetChart2,
     /// Horizontal target numerator evaluated on the selected speed sheets.
     point_x: TwoSquareRootExpression<DenseTensorPolynomial>,
     /// Vertical target numerator on the same sheets.
@@ -11333,16 +11336,16 @@ fn represented_chord_parameter_coordinates(
     policy: &CurveContext,
 ) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
     chord.validate_policy(policy)?;
-    match represented_parallel_chord_support(chord, policy)? {
-        Classification::Decided(Some(parallel)) => {
-            return Ok(represented_parallel_chord_parameter_coordinates(
-                chord, parameter, parallel,
-            ));
-        }
-        Classification::Decided(None) => {}
-        Classification::Uncertain(reason) => {
-            return Ok(Classification::Uncertain(reason));
-        }
+    decided!(chord.consume_policy(policy), Ok);
+    // The support can be longer than a cut made before or after
+    // displacement. Only a complete matching chart can reuse its speed
+    // and direction to interpolate an affine parameter on the finite chord.
+    if let Some(reversed) = chord.procedural_parallel_parameter_reversed()
+        && let Some(parallel) = decided!(represented_parallel_chord_support(chord, policy)?, Ok)
+    {
+        return Ok(represented_parallel_chord_parameter_coordinates(
+            reversed, parameter, parallel,
+        ));
     }
     let start = decided!(
         represented_point_evidence_coordinates(chord.start(), policy)?,
@@ -11391,7 +11394,9 @@ fn represented_chord_parameter_coordinates(
 
 /// Represents a chord direction and speed in one source field when one
 /// endpoint is exact and the other is a rational map `(X, Y) / W` of one
-/// algebraic parameter. Then `dx = (e_x W - X) / W`, `dy` likewise, and
+/// algebraic parameter. With the exact endpoint last, the difference
+/// is `dx = (e_x W - X) / W` and likewise for y. Negate both when the
+/// exact endpoint comes first. In either orientation,
 /// `dx^2 + dy^2 = (D_x^2 + D_y^2) / W^2` are all rational images of that one
 /// root. Independent coordinate roots would instead need a two-root
 /// resultant to recover the identity that couples them. A resource stop propagates
@@ -11474,6 +11479,10 @@ fn represented_single_field_chord_direction_speed(
     }
 }
 
+/// Represent end minus start on this finite traversal and its positive
+/// Euclidean length. Try the shared algebraic parameter first, then
+/// coordinate differences and a selected square root. Unresolved signs,
+/// missing representations and storage refusal have distinct outcomes.
 fn represented_chord_direction_speed(
     chord: &BezierAlgebraicChord2,
     policy: &CurveContext,
@@ -11484,6 +11493,7 @@ fn represented_chord_direction_speed(
     )>,
 > {
     chord.validate_policy(policy)?;
+    decided!(chord.consume_policy(policy), Ok);
     #[cfg(feature = "dispatch-trace")]
     let evidence_kind = |point: &CurvePoint2| match point {
         CurvePoint2(CurvePointData2::Polynomial(_)) => "polynomial",
@@ -11636,6 +11646,7 @@ fn represented_chord_support_direction_speed(
     )>,
 > {
     chord.validate_policy(policy)?;
+    decided!(chord.consume_policy(policy), Ok);
     let support = chord.retained_support();
     let ([mut dx, mut dy], speed) =
         decided!(represented_chord_direction_speed(support, policy)?, Ok);
@@ -11673,6 +11684,7 @@ fn represented_chord_direction_tensor(
     policy: &CurveContext,
 ) -> CurveResult<Classification<BezierRepresentedChordDirectionTensor2>> {
     chord.validate_policy(policy)?;
+    decided!(chord.consume_policy(policy), Ok);
     let speed = if let Some(speed) = known_speed {
         speed
     } else {
@@ -11757,18 +11769,9 @@ fn represented_chord_unit_direction(
     policy: &CurveContext,
 ) -> CurveResult<Classification<[AlgebraicRootRepresentation; 2]>> {
     chord.validate_policy(policy)?;
-    if hypersolve::work_budget::exhaustion().is_some() {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
-    }
-    let result = construct_chord_unit_direction(chord, direction, policy)?;
-    if hypersolve::work_budget::exhaustion().is_some() {
-        return Ok(Classification::Uncertain(
-            UncertaintyReason::BudgetExhausted,
-        ));
-    }
-    Ok(result)
+    decided!(chord.consume_policy(policy), Ok);
+    construct_chord_unit_direction(chord, direction, policy)
+        .map(crate::policy::classification_after_work)
 }
 
 /// Reuses a certified direction or shared analytic field before dividing by
@@ -12026,17 +12029,30 @@ fn construct_chord_unit_direction(
 /// and Y roots for the same point.
 #[derive(Debug)]
 struct BezierRepresentedChordNormalLineAngularSystem2 {
+    /// Common coordinate roots and the positive anchor speed radical.
     field: RecursiveQuadraticField,
+    /// Oriented support direction whose left normal sets the initial radius.
     anchor_direction: [RecursiveQuadraticValue; 2],
+    /// Target line end minus start in its own traversal.
     target_direction: [RecursiveQuadraticValue; 2],
+    /// Squared length of the nonzero target direction.
     direction_squared: RecursiveQuadraticValue,
+    /// Foot of the center perpendicular relative to the center, multiplied by direction_squared.
     radial_retained: [RecursiveQuadraticValue; 2],
+    /// Squared projection minus direction_squared times the start radius residual.
     discriminant: RecursiveQuadraticValue,
+    /// Positive length of anchor_direction in the shared field.
     anchor_speed: RecursiveQuadraticValue,
+    /// Normal multiplier selecting the start side and circle radius.
     signed_radius: Real,
+    /// Positive one for counterclockwise traversal and negative one for clockwise.
     turn: Real,
 }
 
+/// Form the angular comparison for a nonzero line against a circle
+/// anchored by a chord normal. Keep the perpendicular foot and discriminant
+/// separate so both secant roots can reuse the same field. A failed tensor
+/// reduction or field construction leaves the representation unsupported.
 fn represented_chord_normal_line_angular_system(
     anchor: &BezierAlgebraicChord2,
     line_start: &[AlgebraicRootRepresentation; 2],
@@ -12201,6 +12217,11 @@ fn represented_chord_normal_line_angular_system(
 }
 
 impl BezierRepresentedChordNormalLineAngularSystem2 {
+    /// Select the lower (−1), tangent (0) or upper (+1) line root.
+    /// A branch inconsistent with the discriminant is a topology error.
+    /// Return no visit on the opposite half. On the selected half retain
+    /// exact diameter endpoints or the interior angular fraction formed
+    /// from the oriented cross product and the radial dot product.
     fn contact_location_parameter(
         &self,
         branch: i8,
@@ -12345,11 +12366,27 @@ impl BezierRepresentedChordNormalLineAngularSystem2 {
     }
 }
 
+/// Which line parameter the selected polynomial root measures.
+#[derive(Clone, Copy, Debug)]
+enum BezierChordTargetChart2 {
+    /// Zero and one correspond to the current chord's start and end.
+    Traversal,
+    /// The root follows the displaced source support before finite clipping
+    /// or reversal of the target. Its unit interval can exceed the target.
+    ParallelSupport,
+}
+
+/// A translated line with one retained positive normalization speed.
 struct BezierRepresentedParallelChordSupport2 {
+    /// Oriented support origin, direction and speed in the order x, y, dx, dy, s.
     coordinates: [AlgebraicRootRepresentation; 5],
+    /// Signed distance along the selected unit vector.
     distance: Real,
+    /// Horizontal translation after displacement.
     translation_x: Real,
+    /// Vertical translation after displacement.
     translation_y: Real,
+    /// Use the source tangent or its left normal.
     direction: BezierAlgebraicChordUnitDisplacement2,
 }
 
@@ -12362,7 +12399,7 @@ struct BezierRepresentedParallelChordSupport2 {
 /// Dividing once by `s` retains the authored positive normalization sheet and
 /// avoids constructing two large endpoint fields only to interpolate them.
 fn represented_parallel_chord_parameter_coordinates(
-    chord: &BezierAlgebraicChord2,
+    reversed: bool,
     parameter: &BezierParameter2,
     parallel: BezierRepresentedParallelChordSupport2,
 ) -> Classification<[AlgebraicRootRepresentation; 2]> {
@@ -12388,10 +12425,6 @@ fn represented_parallel_chord_parameter_coordinates(
     let constant = |value: &Real| {
         DenseTensorPolynomial::from_axis_polynomial(rank, 0, std::slice::from_ref(value))
     };
-    let reversed = matches!(
-        chord.start(),
-        CurvePoint2(CurvePointData2::AlgebraicChordParallel(point)) if point.at_end
-    );
     let Some((x_numerator, y_numerator)) = (|| {
         let selected_parameter = if reversed {
             constant(&Real::one())?.subtract(&parameter)?
@@ -12459,20 +12492,33 @@ fn represented_parallel_chord_parameter_coordinates(
     }
 }
 
+/// Retained source and signed displacement defining an infinite line.
+/// Its endpoints need not bound the current chord.
 #[derive(Clone, Debug)]
 struct BezierChordParallelSupportSource2 {
+    /// Source segment whose traversal defines the unit vector.
     source: BezierAlgebraicChord2,
+    /// Signed multiple of the selected unit vector.
     distance: Real,
+    /// Horizontal shift independent of the normalization.
     translation_x: Real,
+    /// Vertical shift independent of the normalization.
     translation_y: Real,
+    /// Choice of unit tangent or left normal.
     direction: BezierAlgebraicChordUnitDisplacement2,
 }
 
+/// Require opposite ends of a single displacement construction on the
+/// retained support. A missing frame or a qualified frame in a strict
+/// subpass can decline. Report denied work on the projection channel.
 fn chord_parallel_support_source(
     chord: &BezierAlgebraicChord2,
     policy: &CurveContext,
 ) -> CurveResult<Option<BezierChordParallelSupportSource2>> {
     chord.validate_policy(policy)?;
+    if !admit_optional_projection(chord.consume_policy(policy))? {
+        return Ok(None);
+    }
     // Finite Boolean splits and reversals replace endpoint evidence while
     // retaining the same affine support in `source`.  The procedural parallel
     // certificate belongs to that authoritative support, not necessarily to
@@ -12488,7 +12534,7 @@ fn chord_parallel_support_source(
     if !Arc::ptr_eq(&first.data, &second.data)
         || first.at_end == second.at_end
         || first.data.source_point.is_some()
-        || !first.accepts_policy(policy)
+        || !admit_optional_projection(first.consume_policy(policy))?
     {
         return Ok(None);
     }
@@ -12501,17 +12547,25 @@ fn chord_parallel_support_source(
     }))
 }
 
+/// Express the displaced source support in its original oriented chart.
+/// Anchor at the same endpoint used for the direction even when a trim has
+/// changed the finite origin. A missing structural frame permits fallback.
 fn represented_parallel_chord_support(
     chord: &BezierAlgebraicChord2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Option<BezierRepresentedParallelChordSupport2>>> {
+    chord.validate_policy(policy)?;
+    decided!(chord.consume_policy(policy), Ok);
     let Some(structural) = chord_parallel_support_source(chord, policy)? else {
         return Ok(Classification::Decided(None));
     };
-    let origin = decided!(
-        represented_point_evidence_coordinates(structural.source.start(), policy)?,
-        Ok
-    );
+    let support = structural.source.retained_support();
+    let anchor = if structural.source.retained_support_orientation_is_reversed() {
+        support.end()
+    } else {
+        support.start()
+    };
+    let origin = decided!(represented_point_evidence_coordinates(anchor, policy)?, Ok);
     let ([dx, dy], speed) = decided!(
         represented_chord_support_direction_speed(&structural.source, policy)?,
         Ok
@@ -12527,12 +12581,19 @@ fn represented_parallel_chord_support(
     )))
 }
 
+/// Given distinct endpoints ordered by a certified chord axis, construct
+/// a scalar strictly inside their open coordinate interval. Try separated
+/// local boxes first, then validated scalar roots. Without two roots, refine
+/// local and correlated boxes through level 512. Overlap at that limit
+/// leaves ordering unresolved. Propagate resource refusals on either end.
 fn algebraic_chord_strict_coordinate_between(
     first: &CurvePoint2,
     second: &CurvePoint2,
     parameter_axis: BezierAlgebraicChordParameterAxis2,
     policy: &CurveContext,
 ) -> CurveResult<Classification<Real>> {
+    use crate::policy::{classification_after_work, decided_after_work, optional_predicate};
+    decided!(decided_after_work(()), Ok);
     // Finding an interior scalar needs separated certified enclosures, not
     // independent coordinate roots. Try the local evidence before any cold
     // materialization, which can otherwise build a large tensor resultant.
@@ -12566,19 +12627,21 @@ fn algebraic_chord_strict_coordinate_between(
             .transpose()?,
         )
     };
+    let local_bounds = |steps| {
+        (
+            algebraic_chord_endpoint_local_bounds_refined(lower, steps, policy),
+            algebraic_chord_endpoint_local_bounds_refined(upper, steps, policy),
+        )
+    };
     for refinement_steps in [0, 2, 4] {
-        let bounds = policy.strict_predicate_pass(|| {
-            (
-                algebraic_chord_endpoint_local_bounds_refined(lower, refinement_steps, policy),
-                algebraic_chord_endpoint_local_bounds_refined(upper, refinement_steps, policy),
-            )
-        });
-        if let (Classification::Decided(lower_bounds), Classification::Decided(upper_bounds)) =
-            bounds
-            && let Some(midpoint) =
-                separated_midpoint(lower_bounds, upper_bounds, refinement_steps)?
+        let (lo, hi) = policy.strict_predicate_pass(|| local_bounds(refinement_steps));
+        if let (Some(lower_bounds), Some(upper_bounds)) = (
+            decided!(optional_predicate(lo), Ok),
+            decided!(optional_predicate(hi), Ok),
+        ) && let Some(midpoint) =
+            separated_midpoint(lower_bounds, upper_bounds, refinement_steps)?
         {
-            return Ok(Classification::Decided(midpoint));
+            return Ok(decided_after_work(midpoint));
         }
     }
     let (Some(first_representation), Some(second_representation)) = (
@@ -12592,16 +12655,17 @@ fn algebraic_chord_strict_coordinate_between(
         // coordinate.  A finite refinement budget may decline to construct a
         // witness, but it never turns unresolved equality into inequality.
         for refinement_steps in [8, 16, 32, 64, 128, 256, 512] {
-            let (Classification::Decided(lower_bounds), Classification::Decided(upper_bounds)) = (
-                algebraic_chord_endpoint_local_bounds_refined(lower, refinement_steps, policy),
-                algebraic_chord_endpoint_local_bounds_refined(upper, refinement_steps, policy),
+            let (lo, hi) = local_bounds(refinement_steps);
+            let (Some(lower_bounds), Some(upper_bounds)) = (
+                decided!(optional_predicate(lo), Ok),
+                decided!(optional_predicate(hi), Ok),
             ) else {
                 continue;
             };
             if let Some(midpoint) =
                 separated_midpoint(lower_bounds, upper_bounds, refinement_steps)?
             {
-                return Ok(Classification::Decided(midpoint));
+                return Ok(decided_after_work(midpoint));
             }
         }
         // Local endpoint fields deliberately remain independent.  When their
@@ -12609,9 +12673,11 @@ fn algebraic_chord_strict_coordinate_between(
         // in this cold witness-construction fallback and refine the correlated
         // recursive-projective points together.
         for refinement_steps in [0, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let (Classification::Decided(lower_bounds), Classification::Decided(upper_bounds)) = (
-                algebraic_chord_endpoint_bounds_refined(lower, refinement_steps, policy),
-                algebraic_chord_endpoint_bounds_refined(upper, refinement_steps, policy),
+            let lo = algebraic_chord_endpoint_bounds_refined(lower, refinement_steps, policy);
+            let hi = algebraic_chord_endpoint_bounds_refined(upper, refinement_steps, policy);
+            let (Some(lower_bounds), Some(upper_bounds)) = (
+                decided!(optional_predicate(lo), Ok),
+                decided!(optional_predicate(hi), Ok),
             ) else {
                 continue;
             };
@@ -12624,44 +12690,48 @@ fn algebraic_chord_strict_coordinate_between(
                     "algebraic-chord-representative",
                     "correlated-endpoint-separation",
                 );
-                return Ok(Classification::Decided(midpoint));
+                return Ok(decided_after_work(midpoint));
             }
         }
-        return Ok(Classification::Uncertain(UncertaintyReason::Ordering));
+        return Ok(classification_after_work(Classification::Uncertain(
+            UncertaintyReason::Ordering,
+        )));
     };
     // Ordering need not separate the stored outer intervals: a point witness
     // can supersede them, and touching half-open isolators already prove order.
     // Reuse the constructive scalar query, which keeps those witnesses and
     // refines until it can certify an actual interior coordinate.
-    policy.strict_predicate_pass(|| {
-        for representation in [&first_representation, &second_representation] {
-            if hypersolve::validate_algebraic_root_representation(
-                representation,
-                hypersolve::PredicatePolicy::STRICT,
-            )
-            .status
-                != hypersolve::AlgebraicRootValidationStatus::Valid
-            {
-                return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+    policy
+        .strict_predicate_pass(|| {
+            for representation in [&first_representation, &second_representation] {
+                if hypersolve::validate_algebraic_root_representation(
+                    representation,
+                    hypersolve::PredicatePolicy::STRICT,
+                )
+                .status
+                    != hypersolve::AlgebraicRootValidationStatus::Valid
+                {
+                    return Ok(Classification::Uncertain(UncertaintyReason::Predicate));
+                }
             }
-        }
-        let (lower, upper) = if parameter_axis.coordinate_increases {
-            (&first_representation, &second_representation)
-        } else {
-            (&second_representation, &first_representation)
-        };
-        match (
-            BezierParameter2::from_algebraic_root_representation_unbounded(lower, policy)?,
-            BezierParameter2::from_algebraic_root_representation_unbounded(upper, policy)?,
-        ) {
-            (Classification::Decided(lower), Classification::Decided(upper)) => {
-                lower.strict_scalar_between(&upper, policy)
+            let (lower, upper) = if parameter_axis.coordinate_increases {
+                (&first_representation, &second_representation)
+            } else {
+                (&second_representation, &first_representation)
+            };
+            match (
+                BezierParameter2::from_algebraic_root_representation_unbounded(lower, policy)?,
+                BezierParameter2::from_algebraic_root_representation_unbounded(upper, policy)?,
+            ) {
+                (Classification::Decided(lower), Classification::Decided(upper)) => {
+                    lower.strict_scalar_between(&upper, policy)
+                }
+                (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
+                    Ok(Classification::Uncertain(reason))
+                }
             }
-            (Classification::Uncertain(reason), _) | (_, Classification::Uncertain(reason)) => {
-                Ok(Classification::Uncertain(reason))
-            }
-        }
-    })
+        })
+        .map(classification_after_work)
 }
 
 /// Optionally lift a single composite endpoint into a common projective field.

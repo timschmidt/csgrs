@@ -9,7 +9,7 @@ use crate::test_support::{after_denial, decided_ok};
 
 /// At t²=1/2, t>0, the selected point has x=2t/(1+t) in (0,1).
 /// Multiplying both weights by −1 changes only the homogeneous scale.
-fn signed_point(scale: i32, y: i32) -> CurvePoint2 {
+pub(super) fn signed_point(scale: i32, y: i32) -> CurvePoint2 {
     let source = RationalBezier2::try_new(
         vec![Point2::from_values(0, y), Point2::from_values(1, y)],
         vec![Real::from(scale), Real::from(2 * scale)],
