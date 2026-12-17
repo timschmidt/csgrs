@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercurve Bézier range equality (2026-12-17)
+
+Comparing a `BezierParameterRange2` with a `ParamRange` now compares
+each endpoint by representation in traversal order. An algebraic
+selection stays distinct from a direct scalar even if a clone has
+learned its exact value. Previously two equal ranges could give
+different answers against the same scalar range after a cache update.
+
+To compare currently stored scalar views, use
+`range.scalar_endpoints() == Some((other.start(), other.end()))`.
+To request reconstruction, call `promote_represented_exact_endpoints()`
+and handle the result. Endpoints that cannot be materialized stay
+algebraic. For a comparison by value in a common parameter chart, use
+`BezierParameter2::cmp_by_refinement` on the corresponding endpoints
+and propagate any blocker. The geometry and traversal are unchanged.
+
 ## HyperDRC production artifacts (2026-12-16)
 
 The [package review](../crates/hyperdrc/src/checks/README.md#artifact-checks)

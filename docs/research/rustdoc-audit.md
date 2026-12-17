@@ -52885,6 +52885,39 @@ Local evidence branch `rustdoc-coverage-diagnostics-20261217` at
 `56794abc6ab734e1cc59310575534ff91ee55236` retains `docs/evidence/2026-12-17-coverage-diagnostics`
 (27 files, 61,382 bytes, digest `c75678114e0092aa550bf85cdf7b6a77a404e6f4bdcef593d878afbd37a65e0d`).
 
+## Bézier range equality after scalar reconstruction (17 December 2026)
+
+Base `925bc37fcb02547491a116f3cc9c166b4438e615`. P3, P4, P19, P35 and P37. In
+`crates/hypercurve/src/bezier_parameter.rs`, comparing a
+`BezierParameterRange2` with a `ParamRange` consulted the scalar cache.
+Two independent selections of 1/2 compared equal. After a clone of
+the second learned the scalar, only that range compared equal to
+the scalar range, violating transitivity. A descending range ending
+at the root 1/3 of `(3t - 1)(t² + 1)` changed its answer too.
+
+Both regressions failed with two passing controls in
+`crates/hypercurve/tests/hypercurve_bezier_algebraic_parameter.rs`.
+The unchanged tests now pass. Comparison delegates to the ordered
+endpoint representations. The first regression also checks both
+policies, certified value comparison, reversal and explicit promotion.
+`docs/MIGRATIONS.md` records the intentional equality change and how
+to inspect stored scalar views or compare endpoint values. No change
+to the geometry, cache contents or public signatures.
+
+Passed 41 default integration tests, 37 selected library tests and
+10 doctests per feature selection. All-feature release ran 126
+integration and 119 selected library tests. Formatting and all-feature
+Hypercurve library and test Clippy passed with warnings denied.
+Checked both rendered views of the changed types in each build,
+derived methods, private and expanded inventories, and 13 checker
+tests. Both builds expose all 31 integration test descriptions and
+seven documented helpers. The library and harness gap inventories
+are unchanged. Full workflows remain waived. No performance claim.
+
+Local evidence branch `rustdoc-range-equality-20261217` at
+`f1ed2d1b71d091ac721f88e50ca946330358ef7d` retains `docs/evidence/2026-12-17-range-equality`
+(28 files, 267,976 bytes, digest `1bcb178804e48ba0c6680fc8881b5be27e971ad7a05f79934436757ff278b980`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

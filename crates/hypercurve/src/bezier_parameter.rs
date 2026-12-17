@@ -269,10 +269,13 @@ pub(crate) struct BezierParameterRefinement2<'a> {
 /// Endpoints retain their exact representation, including isolated algebraic
 /// roots. A descending range records reversed traversal; callers do not need
 /// to demote algebraic split boundaries merely to express orientation.
-/// Equality between two such ranges compares both parameter representations
-/// in order. Comparison to a [`crate::ParamRange`] uses the currently
-/// available [`Self::scalar_endpoints`] and can change as a shared root
-/// gains a scalar witness.
+///
+/// Equality compares both parameter representations in traversal order.
+/// To match a [`crate::ParamRange`], both endpoints must be directly represented
+/// as [`BezierParameter2::Exact`]. Learning a scalar through a clone of a
+/// selected root leaves equality unchanged. Use [`Self::scalar_endpoints`]
+/// to inspect stored witnesses or [`BezierParameter2::cmp_by_refinement`]
+/// on each pair of endpoints to compare values in a shared chart.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BezierParameterRange2 {
     /// First parameter in traversal order, possibly the larger endpoint.
@@ -4463,6 +4466,10 @@ impl BezierParameterRange2 {
     }
 
     /// Returns both stored scalar views without reconstructing either endpoint.
+    /// A clone can learn an exact scalar for a shared root, so cache contents
+    /// can change even while the endpoint representations stay fixed. Use
+    /// [`Self::promote_represented_exact_endpoints`] to request a new range
+    /// with available witnesses stored as direct parameters.
     pub fn scalar_endpoints(&self) -> Option<(&Real, &Real)> {
         Some((self.start.scalar()?, self.end.scalar()?))
     }
@@ -4533,11 +4540,10 @@ impl PartialEq<BezierParameter2> for Real {
 }
 
 impl PartialEq<crate::ParamRange> for BezierParameterRange2 {
-    /// Compare both available scalar endpoints in traversal order. Missing
-    /// scalar evidence prevents a match with a scalar range.
+    /// Compare each endpoint to the corresponding scalar by representation.
+    /// An algebraic selection never matches a direct scalar through a cache hit.
     fn eq(&self, other: &crate::ParamRange) -> bool {
-        self.scalar_endpoints()
-            .is_some_and(|(start, end)| start == other.start() && end == other.end())
+        self.start.eq(other.start()) && self.end.eq(other.end())
     }
 }
 

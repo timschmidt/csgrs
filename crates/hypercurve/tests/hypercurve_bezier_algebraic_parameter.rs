@@ -495,6 +495,92 @@ fn parameter_range_promotes_represented_rational_boundary() {
     assert_eq!(promoted.scalar_endpoints(), Some((&q(1, 2), &r(1))));
 }
 
+/// A learned witness for the starting root must not change equality with
+/// an independently built range, or with scalar endpoints in either order.
+/// Explicit promotion does produce a directly represented range.
+#[test]
+fn range_equality_ignores_a_shared_scalar_cache() {
+    use crate::support::{IntoCertified, under};
+    use hypercurve::ParamRange;
+
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let make = || {
+            let root = isolate(polynomial(vec![r(-1), r(2)]), interval(q(2, 5), q(3, 5)));
+            under(&policy, || {
+                BezierParameterRange2::try_new(
+                    BezierParameter2::Algebraic(root),
+                    BezierParameter2::Exact(r(1)),
+                )
+            })
+            .unwrap()
+            .into_certified()
+        };
+        let first = make();
+        let second = make();
+        let scalar = ParamRange::new(q(1, 2), r(1));
+        let descending = ParamRange::new(r(1), q(1, 2));
+        assert_eq!(first, second);
+        assert_eq!(first.scalar_endpoints(), None);
+        assert_ne!(first, scalar);
+
+        let promoted = under(&policy, || {
+            second.clone().promote_represented_exact_endpoints()
+        })
+        .unwrap()
+        .into_certified();
+        assert_eq!(first.scalar_endpoints(), None);
+        assert_eq!(
+            second.scalar_endpoints(),
+            Some((scalar.start(), scalar.end()))
+        );
+        assert_eq!(first, second);
+        assert_eq!(first == scalar, second == scalar);
+        assert_ne!(second, scalar);
+        assert_ne!(second.reversed(), descending);
+        assert_ne!(second.start(), scalar.start());
+        assert_ne!(promoted, second);
+        assert_eq!(promoted, scalar);
+        assert_eq!(promoted.reversed(), descending);
+        assert_ne!(promoted, descending);
+        assert_eq!(
+            under(&policy, || second
+                .start()
+                .cmp_by_refinement(promoted.start()))
+            .unwrap()
+            .into_certified(),
+            Ordering::Equal
+        );
+    }
+}
+
+/// A cached cubic root at the end of a descending range still compares
+/// structurally as a selection. Its scalar projection remains available.
+#[test]
+fn range_equality_keeps_the_selected_end_after_reconstruction() {
+    use hypercurve::ParamRange;
+
+    let root = isolate(
+        polynomial(vec![r(-1), r(3), r(-1), r(3)]),
+        interval(q(1, 4), q(1, 2)),
+    );
+    let range = BezierParameterRange2::try_new(
+        BezierParameter2::Exact(r(1)),
+        BezierParameter2::Algebraic(root.clone()),
+    )
+    .unwrap();
+    let scalar = ParamRange::new(r(1), q(1, 3));
+    assert_ne!(range, scalar);
+    assert_eq!(root.represented_exact_point().unwrap(), Some(q(1, 3)));
+    assert_eq!(
+        range.scalar_endpoints(),
+        Some((scalar.start(), scalar.end()))
+    );
+    assert_eq!(range.start(), scalar.start());
+    assert_ne!(range.end(), scalar.end());
+    assert_ne!(range, scalar);
+    assert_eq!(range.promote_represented_exact_endpoints().unwrap(), scalar);
+}
+
 /// Reject coincident range endpoints and retain the exact extension from −1 to one.
 #[test]
 fn parameter_range_rejects_equal_and_accepts_affine_extension_boundaries() {
