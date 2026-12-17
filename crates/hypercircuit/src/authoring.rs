@@ -1831,7 +1831,9 @@ impl PlacementRule {
         }
     }
 
-    /// Requires the physical centroids of two logical pins to be within an exact distance.
+    /// Bound the distance between two pin centroids by a positive maximum.
+    /// Each bound pin must map to one or more distinct pads on its unique
+    /// footprint. Every mapped pad center contributes equal weight.
     #[track_caller]
     pub fn pin_within_distance(
         id: impl Into<String>,
@@ -1850,7 +1852,8 @@ impl PlacementRule {
         }
     }
 
-    /// Requires two named physical pad centers to be within an exact distance.
+    /// Bound the distance between two named pad centers by a positive
+    /// maximum. Each pad must resolve uniquely on its selected footprint.
     #[track_caller]
     pub fn pad_within_distance(
         id: impl Into<String>,
@@ -2133,7 +2136,7 @@ impl DifferentialPairRule {
         }
     }
 
-    /// Sets the maximum exact routed-length skew.
+    /// Set a positive pair skew bound. Use a phase group for an exact zero-skew requirement.
     pub fn max_skew(mut self, max_skew: Real) -> Self {
         self.max_skew = Some(max_skew);
         self
@@ -2146,7 +2149,8 @@ impl DifferentialPairRule {
         self
     }
 
-    /// Allows a bounded symmetric terminal fanout from reduced pair spacing.
+    /// Request positive trace width, reduced spacing and transition length.
+    /// The reduced spacing must be strictly less than nominal pair spacing.
     pub fn neckdown(
         mut self,
         trace_width: Real,
@@ -2190,7 +2194,9 @@ pub struct LengthTuningRule {
 }
 
 impl LengthTuningRule {
-    /// Targets an exact total routed length inside one board-space region.
+    /// Target a positive total net length with zero tolerance by default.
+    /// Admission requires at least three region vertices, positive amplitude
+    /// and pitch and a nonzero cycle cap. Each cycle advances two pitches.
     #[track_caller]
     pub fn new(
         id: impl Into<String>,
@@ -2222,7 +2228,7 @@ impl LengthTuningRule {
         self
     }
 
-    /// Accepts this absolute exact deviation from the target.
+    /// Accept this nonnegative absolute deviation from the target.
     pub fn tolerance(mut self, tolerance: Real) -> Self {
         self.tolerance = tolerance;
         self
@@ -4576,7 +4582,27 @@ impl Design {
         })
     }
 
-    /// Declares complementary typed nets as one differential pair.
+    /// Stop before publication on solver denial or an unresolved dimension
+    /// of the declaration or a rule it consumes. Independent edits elsewhere
+    /// on the board remain the responsibility of full layout validation.
+    fn check_rule_dimensions(
+        report: &LayoutValidationReport,
+        selected: impl Fn(&LayoutDimension) -> bool,
+    ) -> Result<(), DesignBuildError> {
+        crate::predicate::check_solver_work()?;
+        for issue in &report.issues {
+            if let LayoutValidationIssue::Dimension(error) = issue
+                && selected(error.dimension())
+            {
+                return Err(DesignBuildError::UndecidedLayout(issue.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Declare complementary nets with positive spacing and strictly smaller
+    /// neckdown spacing. An unproved sign or order retains the pair and check
+    /// in [DesignBuildError::UndecidedLayout] without publishing a pair.
     #[track_caller]
     pub fn differential_pair(
         &mut self,
@@ -4607,7 +4633,12 @@ impl Design {
         };
         let mut probe = self.empty_layout_probe();
         probe.rules.differential_pairs.push(retained.clone());
-        if probe.validate(&self.circuit).issues.iter().any(|issue| {
+        let report = probe.validate(&self.circuit);
+        Self::check_rule_dimensions(
+            &report,
+            |dimension| matches!(dimension, LayoutDimension::DifferentialPair { pair, .. } if pair == &id),
+        )?;
+        if report.issues.iter().any(|issue| {
             matches!(
                 issue,
                 LayoutValidationIssue::DuplicateDifferentialPair(candidate)
@@ -4632,7 +4663,9 @@ impl Design {
     }
 
     /// Declare a bounded route-length tuning request. An explicit route
-    /// must name a single retained path on the requested net.
+    /// must name a single retained path on the requested net. Check region
+    /// arity, dimensions and cycle bound, preserving unresolved signs in
+    /// [DesignBuildError::UndecidedLayout]. Realization checks capacity.
     #[track_caller]
     pub fn length_tuning(
         &mut self,
@@ -4678,7 +4711,12 @@ impl Design {
         };
         let mut probe = self.layout.clone();
         probe.rules.length_tuning_patterns.push(retained.clone());
-        if probe.validate(&self.circuit).issues.iter().any(|issue| {
+        let report = probe.validate(&self.circuit);
+        Self::check_rule_dimensions(
+            &report,
+            |dimension| matches!(dimension, LayoutDimension::LengthTuning { pattern, .. } if pattern == &id),
+        )?;
+        if report.issues.iter().any(|issue| {
             matches!(
                 issue,
                 LayoutValidationIssue::DuplicateLengthTuningPattern(candidate)
@@ -4704,8 +4742,10 @@ impl Design {
     }
 
     /// Declare an atomic phase-tuning group. Resolve every pattern key,
-    /// its net, its optional route and the optional pair. Check the full
-    /// layout for pattern dimensions and realize the group separately.
+    /// its net, its optional route and the optional pair. Recheck the selected
+    /// patterns and pair after edits. Unresolved dimensions retain their
+    /// source in [DesignBuildError::UndecidedLayout]. Zero skew and clearance
+    /// are allowed. Realize the group separately before applying any routes.
     #[track_caller]
     pub fn phase_tuning_group(
         &mut self,
@@ -4768,7 +4808,16 @@ impl Design {
         };
         let mut probe = self.layout.clone();
         probe.rules.phase_tuning_groups.push(retained.clone());
-        if probe.validate(&self.circuit).issues.iter().any(|issue| {
+        let report = probe.validate(&self.circuit);
+        Self::check_rule_dimensions(&report, |dimension| match dimension {
+            LayoutDimension::PhaseTuning { group, .. } => group == &id,
+            LayoutDimension::LengthTuning { pattern, .. } => retained.patterns.contains(pattern),
+            LayoutDimension::DifferentialPair { pair, .. } => {
+                retained.differential_pair.as_ref() == Some(pair)
+            }
+            _ => false,
+        })?;
+        if report.issues.iter().any(|issue| {
             matches!(
                 issue,
                 LayoutValidationIssue::DuplicatePhaseTuningGroup(candidate)
@@ -4777,7 +4826,11 @@ impl Design {
                     if candidate == &id
             ) || matches!(
                 issue, LayoutValidationIssue::InvalidLengthTuningTarget(pattern)
+                    | LayoutValidationIssue::InvalidLengthTuningPattern(pattern)
                     if retained.patterns.contains(pattern)
+            ) || matches!(
+                issue, LayoutValidationIssue::InvalidDifferentialPair(pair)
+                    if retained.differential_pair.as_ref() == Some(pair)
             )
         }) {
             return Err(DesignBuildError::InvalidPhaseTuningGroup(
@@ -5725,7 +5778,18 @@ impl Design {
                 LayoutDimension::NetClass { class, .. } => {
                     vec![AuthoringTarget::NetClass(class.clone())]
                 }
-                LayoutDimension::LayerThickness { .. } => {
+                LayoutDimension::DifferentialPair { pair, .. } => {
+                    vec![AuthoringTarget::DifferentialPair(pair.clone())]
+                }
+                LayoutDimension::LengthTuning { pattern, .. } => {
+                    vec![AuthoringTarget::LengthTuningPattern(pattern.clone())]
+                }
+                LayoutDimension::PhaseTuning { group, .. } => {
+                    vec![AuthoringTarget::PhaseTuningGroup(group.clone())]
+                }
+                // Synthesis has no retained declaration. Only the board is known.
+                LayoutDimension::TuningSynthesis { .. }
+                | LayoutDimension::LayerThickness { .. } => {
                     vec![AuthoringTarget::Board(self.layout.id.clone())]
                 }
             },

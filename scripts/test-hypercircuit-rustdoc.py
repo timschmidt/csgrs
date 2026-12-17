@@ -54,7 +54,9 @@ def check(inventory, root):
         ))
         files.add(str(source.parent / "layout" / "route_validation.rs"))
         files.add(str(source.parent / "layout" / "dimension.rs"))
+        files.add(str(source.parent / "layout" / "dimension" / "tuning.rs"))
         required.update({
+            "DifferentialPairCheck", "TuningCheck", "LengthTuningIssue", "PhaseTuningSynthesisIssue",
             "RouteCheck", "RouteGeometryError",
             "LayoutDimension", "LayoutDimensionError", "NetClassCheck", "ViaCheck",
             "PadDimension", "PadGeometryError", "PadGeometryIssue", "parts", "AuthoringAction",

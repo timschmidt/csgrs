@@ -27,9 +27,9 @@ use crate::autoroute::{
     segment_clear_of_placed_pad, segment_segment_distance_squared,
 };
 use crate::{
-    Circuit, CircuitInstanceId, DifferentialPairId, KeepoutId, KeepoutScope, LengthTuningPattern,
-    LengthTuningPatternId, LengthTuningSide, NetId, PadId, PcbLayout, PcbRoute, PcbRouteSegment,
-    PhaseTuningGroup, PhaseTuningGroupId, RouteId, ViaId, ZoneId,
+    Circuit, CircuitInstanceId, DifferentialPairId, KeepoutId, KeepoutScope, LayoutDimensionError,
+    LengthTuningPattern, LengthTuningPatternId, LengthTuningSide, NetId, PadId, PcbLayout,
+    PcbRoute, PcbRouteSegment, PhaseTuningGroup, PhaseTuningGroupId, RouteId, ViaId, ZoneId,
 };
 #[cfg(feature = "geometry")]
 use crate::{MaterializationOptions, MaterializedCopperIdentity, ZoneMaterializationEvidence};
@@ -48,6 +48,14 @@ pub enum LengthTuningStatus {
 /// Audited reason an exact tuning request was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LengthTuningIssue {
+    /// Admission stopped before this dimension could be certified.
+    Dimension(
+        /// Source, required predicate and original refusal.
+        LayoutDimensionError,
+    ),
+    /// The request is ambiguous, its explicit route is missing or ambiguous,
+    /// the route belongs to another net, or a pattern constraint failed.
+    InvalidPattern,
     /// No retained request has the selected stable identity.
     UnknownPattern(
         /// Request key missing from the retained design rules.
@@ -207,6 +215,11 @@ pub enum PhaseTuningObstacle {
 /// Audited reason an atomic phase-tuning request was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhaseTuningIssue {
+    /// Admission stopped before this dimension could be certified.
+    Dimension(
+        /// Source, required predicate and original refusal.
+        LayoutDimensionError,
+    ),
     /// Via obstacles could not be realized within the available resources.
     Stitching(
         /// Original grid or solver denial.
@@ -316,9 +329,9 @@ pub struct PhaseTuningSynthesisPolicy {
     pub tolerance: Real,
     /// Exact perpendicular excursion for each generated cycle.
     pub amplitude: Real,
-    /// Exact forward run before each perpendicular excursion.
+    /// Positive forward run per half cycle. A complete cycle advances two pitches.
     pub pitch: Real,
-    /// Hard bound on cycles generated for one member.
+    /// Nonzero limit on cycles generated for one member.
     pub maximum_cycles: usize,
     /// Exact padding added around each synthesized serpentine region.
     pub region_margin: Real,
@@ -328,7 +341,7 @@ pub struct PhaseTuningSynthesisPolicy {
     pub minimum_clearance: Real,
     /// Optional differential pair whose coupling must survive realization.
     pub differential_pair: Option<DifferentialPairId>,
-    /// Hard bound on complete candidate assemblies certified.
+    /// Nonzero limit on assemblies attempted, including rejected candidates.
     pub maximum_candidate_assemblies: usize,
 }
 
@@ -374,6 +387,11 @@ pub enum PhaseTuningSynthesisStatus {
 /// Audited reason automatic tuning-intent synthesis was rejected.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PhaseTuningSynthesisIssue {
+    /// Admission stopped before this dimension could be certified.
+    Dimension(
+        /// Source, required predicate and original refusal.
+        LayoutDimensionError,
+    ),
     /// A resource denial during fixed-via realization stopped the candidate search.
     Stitching(
         /// The original grid limit or solver denial.
@@ -475,8 +493,9 @@ impl PcbLayout {
     /// Try candidate combinations in net order, varying the last member
     /// fastest. Return the first successful group realization. The assembly
     /// limit bounds certification attempts, excluding per-net generation,
-    /// geometry work and candidate storage. A rejection can also reflect
-    /// an unproved policy sign or an unsupported length measurement.
+    /// geometry work and candidate storage. Policy comparisons and a first
+    /// layout dimension refusal retain their source. A refused dimension
+    /// during candidate validation stops the search with no published group.
     pub fn synthesize_phase_tuning(
         &self,
         circuit: &Circuit,
@@ -484,22 +503,19 @@ impl PcbLayout {
     ) -> PhaseTuningSynthesisReport {
         let rejected = |issue| rejected_synthesis(policy.group.clone(), None, 0, 0, issue);
         let unique_nets = policy.nets.iter().collect::<BTreeSet<_>>();
-        if policy.nets.len() < 2
-            || unique_nets.len() != policy.nets.len()
-            || policy.amplitude.predicate_cmp(&Real::zero()) != Some(Ordering::Greater)
-            || policy.pitch.predicate_cmp(&Real::zero()) != Some(Ordering::Greater)
-            || policy.maximum_cycles == 0
-            || !is_non_negative(&policy.tolerance)
-            || !is_non_negative(&policy.region_margin)
-            || !is_non_negative(&policy.maximum_skew)
-            || !is_non_negative(&policy.minimum_clearance)
-            || policy.maximum_candidate_assemblies == 0
-            || policy.target_length.as_ref().is_some_and(|target| {
-                target.predicate_cmp(&Real::zero()) != Some(Ordering::Greater)
-            })
-            || !self.validate(circuit).is_valid()
-        {
+        if policy.nets.len() < 2 || unique_nets.len() != policy.nets.len() {
             return rejected(PhaseTuningSynthesisIssue::InvalidPolicy);
+        }
+        match policy.check_dimensions() {
+            Ok(true) => {}
+            Ok(false) => return rejected(PhaseTuningSynthesisIssue::InvalidPolicy),
+            Err(error) => return rejected(PhaseTuningSynthesisIssue::Dimension(error)),
+        }
+        if let Some(issue) = self.validate(circuit).issues.first() {
+            return rejected(issue.dimension_error().map_or(
+                PhaseTuningSynthesisIssue::InvalidPolicy,
+                PhaseTuningSynthesisIssue::Dimension,
+            ));
         }
         if self
             .rules
@@ -663,13 +679,22 @@ impl PcbLayout {
                 };
             }
 
-            if let Some(PhaseTuningIssue::Stitching(error)) = realization.issues.first() {
+            let failure = match realization.issues.first() {
+                Some(PhaseTuningIssue::Stitching(error)) => {
+                    Some(PhaseTuningSynthesisIssue::Stitching(error.clone()))
+                }
+                Some(PhaseTuningIssue::Dimension(error)) => {
+                    Some(PhaseTuningSynthesisIssue::Dimension(error.clone()))
+                }
+                _ => None,
+            };
+            if let Some(issue) = failure {
                 return rejected_synthesis(
                     policy.group,
                     Some(target),
                     available,
                     considered,
-                    PhaseTuningSynthesisIssue::Stitching(error.clone()),
+                    issue,
                 );
             }
 
@@ -699,16 +724,18 @@ impl PcbLayout {
     /// edge must obey the layer and direction of each touched routing region,
     /// including boundary contact. A rejected span leaves later spans eligible.
     ///
-    /// An already satisfied target checks length alone. Applying a proposed
-    /// route still requires separate terminal escape, width and clearance
-    /// checks. This single-pattern operation has no circuit pin bindings.
+    /// Check the pattern identity, explicit route binding and dimensions
+    /// even if the current length is within tolerance. In that case no
+    /// excursion needs a containment check. The replacement must have a
+    /// unique route key. This operation lacks circuit pin bindings and
+    /// leaves escape, width and clearance checks to the caller.
     pub fn realize_length_tuning(&self, pattern: &LengthTuningPatternId) -> LengthTuningReport {
-        let Some(pattern_value) = self
+        let mut matches = self
             .rules
             .length_tuning_patterns
             .iter()
-            .find(|candidate| &candidate.id == pattern)
-        else {
+            .filter(|candidate| &candidate.id == pattern);
+        let Some(pattern_value) = matches.next() else {
             return rejected(
                 pattern.clone(),
                 None,
@@ -716,6 +743,49 @@ impl PcbLayout {
                 LengthTuningIssue::UnknownPattern(pattern.clone()),
             );
         };
+        let invalid = || {
+            rejected(
+                pattern.clone(),
+                None,
+                None,
+                LengthTuningIssue::InvalidPattern,
+            )
+        };
+        if matches.next().is_some() {
+            return invalid();
+        }
+        if let Some(id) = &pattern_value.route {
+            let mut routes = self.routes.iter().filter(|r| &r.id == id);
+            if routes.next().is_none_or(|r| r.net != pattern_value.net) || routes.next().is_some() {
+                return invalid();
+            }
+        }
+        match pattern_value.check_dimensions() {
+            Ok(true) => {}
+            Ok(false) => return invalid(),
+            Err(error) => {
+                return rejected(
+                    pattern.clone(),
+                    None,
+                    Some(pattern_value.target_length.clone()),
+                    LengthTuningIssue::Dimension(error),
+                );
+            }
+        }
+        let report = self.realize_admitted_pattern(pattern_value);
+        if pattern_value.route.is_none()
+            && let Some(id) = &report.route
+            && self.routes.iter().filter(|r| &r.id == id).nth(1).is_some()
+        {
+            return invalid();
+        }
+        report
+    }
+
+    /// Search one admitted pattern. A phase group validates the entire board
+    /// once before replacing any routes, preserving identities and net bindings.
+    fn realize_admitted_pattern(&self, pattern_value: &LengthTuningPattern) -> LengthTuningReport {
+        let pattern = &pattern_value.id;
         let target = Some(pattern_value.target_length.clone());
         let Some(original_length) = net_orthogonal_length(self, pattern_value) else {
             return rejected(
@@ -884,6 +954,8 @@ impl PcbLayout {
 
     /// Realizes and certifies every member of one phase group atomically.
     ///
+    /// A first layout dimension refusal or an unresolved comparison of group
+    /// limits is reported before attempting any member.
     /// Member patterns are evaluated in retained group order against a private
     /// working layout. No group replacement is available if one member fails,
     /// final skew exceeds the group contract, or generated line geometry
@@ -908,12 +980,15 @@ impl PcbLayout {
                 PhaseTuningIssue::UnknownGroup(group.clone()),
             );
         };
-        if !self.validate(circuit).is_valid() {
+        if let Some(issue) = self.validate(circuit).issues.first() {
             return rejected_phase(
                 group.clone(),
                 Vec::new(),
                 Vec::new(),
-                PhaseTuningIssue::InvalidContract,
+                issue.dimension_error().map_or(
+                    PhaseTuningIssue::InvalidContract,
+                    PhaseTuningIssue::Dimension,
+                ),
             );
         }
         let unique = group_value.patterns.iter().collect::<BTreeSet<_>>();
@@ -935,8 +1010,6 @@ impl PcbLayout {
             || unique.len() != group_value.patterns.len()
             || patterns.len() != group_value.patterns.len()
             || unique_nets.len() != patterns.len()
-            || !is_non_negative(&group_value.maximum_skew)
-            || !is_non_negative(&group_value.minimum_clearance)
         {
             return rejected_phase(
                 group.clone(),
@@ -944,6 +1017,25 @@ impl PcbLayout {
                 Vec::new(),
                 PhaseTuningIssue::InvalidContract,
             );
+        }
+        match group_value.check_limits() {
+            Ok(true) => {}
+            Ok(false) => {
+                return rejected_phase(
+                    group.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                    PhaseTuningIssue::InvalidContract,
+                );
+            }
+            Err(error) => {
+                return rejected_phase(
+                    group.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                    PhaseTuningIssue::Dimension(error),
+                );
+            }
         }
         let Some(original_lengths) = phase_lengths(self, &patterns) else {
             return rejected_phase(
@@ -957,8 +1049,9 @@ impl PcbLayout {
         let mut working = self.clone();
         let mut members = Vec::with_capacity(group_value.patterns.len());
         let mut tuned_ids = BTreeSet::new();
-        for pattern in &group_value.patterns {
-            let report = working.realize_length_tuning(pattern);
+        for member in &patterns {
+            let pattern = &member.id;
+            let report = working.realize_admitted_pattern(member);
             if report.status == LengthTuningStatus::Rejected {
                 members.push(report);
                 return rejected_phase(
@@ -2256,12 +2349,4 @@ fn polyline_inside_region(points: &[Point2], region: &[Point2]) -> Option<bool> 
 /// Retain the exact magnitude of a signed coordinate change or deviation.
 fn real_abs(value: &Real) -> Real {
     value.abs()
-}
-
-/// Accept zero or positivity only on a decided strict comparison.
-fn is_non_negative(value: &Real) -> bool {
-    matches!(
-        value.predicate_cmp(&Real::zero()),
-        Some(Ordering::Equal | Ordering::Greater)
-    )
 }

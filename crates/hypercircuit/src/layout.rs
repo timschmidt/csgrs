@@ -11,7 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod dimension;
 /// Strict signs, effective drill fits and resource refusals for physical dimensions.
-pub use dimension::{LayoutDimension, LayoutDimensionError, NetClassCheck, ViaCheck};
+pub use dimension::{
+    DifferentialPairCheck, LayoutDimension, LayoutDimensionError, NetClassCheck, TuningCheck,
+    ViaCheck,
+};
 
 mod route_validation;
 /// Strict copper path comparisons and evidence of incomplete validation.
@@ -839,7 +842,7 @@ pub enum PlacementAnchor {
         /// Placed component whose footprint origin serves as the anchor.
         CircuitInstanceId,
     ),
-    /// The centroid of every physical pad mapped to one logical pin.
+    /// The equal-weight centroid of all distinct pads mapped to one bound pin.
     Pin {
         /// Placed component carrying the logical pin.
         instance: CircuitInstanceId,
@@ -954,7 +957,7 @@ pub enum PlacementResolutionIssue {
         /// Pattern, pad and original geometry failure.
         Box<crate::PadGeometryIssue>,
     ),
-    /// A layer, via, style or net class could not be checked before placement.
+    /// A board or routing rule dimension could not be checked before placement.
     Dimension(
         /// Original dimension, proof request or solver refusal.
         LayoutDimensionError,
@@ -1601,9 +1604,9 @@ pub struct DifferentialPair {
     pub positive: NetId,
     /// Negative member net.
     pub negative: NetId,
-    /// Preferred edge-to-edge pair spacing.
+    /// Positive nominal edge-to-edge pair spacing.
     pub spacing: Real,
-    /// Maximum allowed length skew.
+    /// Positive length-skew bound when specified. A phase group may separately require zero skew.
     pub max_skew: Option<Real>,
     /// Target differential (odd-mode) impedance in ohms.
     #[cfg_attr(feature = "interchange", serde(default))]
@@ -1714,7 +1717,7 @@ pub struct LengthTuningPattern {
     pub id: LengthTuningPatternId,
     /// Logical net whose total orthogonal centerline length is targeted.
     pub net: NetId,
-    /// Optional stable route selector; `None` chooses deterministically by capacity.
+    /// Optional route selector. Without one, search in retained route and segment order.
     pub route: Option<RouteId>,
     /// Board-space region that must contain every generated tuning segment.
     #[cfg_attr(feature = "interchange", serde(with = "crate::interchange::points"))]
@@ -1725,9 +1728,9 @@ pub struct LengthTuningPattern {
     pub tolerance: Real,
     /// Exact perpendicular excursion for each serpentine cycle.
     pub amplitude: Real,
-    /// Exact forward run before each perpendicular excursion.
+    /// Positive forward run per half cycle. A complete cycle advances twice this distance.
     pub pitch: Real,
-    /// Hard bound on generated cycles.
+    /// Nonzero bound on generated cycles, including when the target is already satisfied.
     pub maximum_cycles: usize,
     /// Directed side on which the serpentine is generated.
     pub side: LengthTuningSide,
@@ -1748,9 +1751,9 @@ pub struct PhaseTuningGroup {
     pub patterns: Vec<LengthTuningPatternId>,
     /// Optional differential pair whose two member nets must be covered exactly.
     pub differential_pair: Option<DifferentialPairId>,
-    /// Maximum exact centerline-length skew across all member nets.
+    /// Nonnegative maximum centerline-length skew. Zero requires exact matching.
     pub maximum_skew: Real,
-    /// Minimum exact edge clearance to foreign retained copper and keepouts.
+    /// Nonnegative edge clearance to foreign retained copper and keepouts.
     pub minimum_clearance: Real,
 }
 
@@ -2470,8 +2473,8 @@ impl PcbLayout {
     /// Checks include bound pin coverage, route junctions, via spans and
     /// selected rule dimensions. [RouteGeometryError] covers width, junctions
     /// and bends. [LayoutDimensionError] covers layer thickness, via and
-    /// via-style dimensions and net-class signs. An undecided effective
-    /// drill fit retains [LayoutValidationIssue::UndecidedViaDimensions].
+    /// via-style dimensions, net-class signs, pair geometry and tuning limits.
+    /// An undecided effective drill fit retains [LayoutValidationIssue::UndecidedViaDimensions].
     /// Other numeric checks can still reject a missing proof as invalid.
     /// Every declared pattern must satisfy the pad dimension, polygon arity
     /// and conductor checks even before placement. Empty copper selections
@@ -3000,27 +3003,7 @@ impl PcbLayout {
             if pair.positive == pair.negative
                 || !net_ids.contains(&pair.positive)
                 || !net_ids.contains(&pair.negative)
-                || !is_strictly_positive(&pair.spacing)
-                || pair
-                    .max_skew
-                    .as_ref()
-                    .is_some_and(|value| !is_strictly_positive(value))
-                || pair
-                    .target_impedance_ohms
-                    .as_ref()
-                    .is_some_and(|value| !is_strictly_positive(value))
-                || pair
-                    .impedance_tolerance_ohms
-                    .as_ref()
-                    .is_some_and(|value| !is_strictly_positive(value))
-                || pair.target_impedance_ohms.is_some() != pair.impedance_tolerance_ohms.is_some()
-                || pair.neckdown.as_ref().is_some_and(|neckdown| {
-                    !is_strictly_positive(&neckdown.trace_width)
-                        || !is_strictly_positive(&neckdown.spacing)
-                        || !is_strictly_positive(&neckdown.maximum_transition_length)
-                        || neckdown.spacing.predicate_cmp(&pair.spacing)
-                            != Some(std::cmp::Ordering::Less)
-                })
+                || dimension::proved_invalid(pair.check_dimensions(), &mut issues)
             {
                 issues.push(LayoutValidationIssue::InvalidDifferentialPair(
                     pair.id.clone(),
@@ -3162,13 +3145,7 @@ impl PcbLayout {
                     pattern.id.clone(),
                 ));
             }
-            if pattern.region.len() < 3
-                || !is_strictly_positive(&pattern.target_length)
-                || !is_non_negative(&pattern.tolerance)
-                || !is_strictly_positive(&pattern.amplitude)
-                || !is_strictly_positive(&pattern.pitch)
-                || pattern.maximum_cycles == 0
-            {
+            if dimension::proved_invalid(pattern.check_dimensions(), &mut issues) {
                 issues.push(LayoutValidationIssue::InvalidLengthTuningPattern(
                     pattern.id.clone(),
                 ));
@@ -3219,8 +3196,7 @@ impl PcbLayout {
                 ));
             }
             if group.patterns.len() < 2
-                || !is_non_negative(&group.maximum_skew)
-                || !is_non_negative(&group.minimum_clearance)
+                || dimension::proved_invalid(group.check_dimensions(), &mut issues)
             {
                 issues.push(LayoutValidationIssue::InvalidPhaseTuningGroup(
                     group.id.clone(),
@@ -3383,39 +3359,65 @@ impl PcbLayout {
     }
 }
 
-/// Require a placement and footprint. Pin anchors also require a binding and
-/// at least one pad mapping. Pad anchors require the named pad itself.
+/// Require a unique placement and footprint. For a pin, every mapping
+/// must contribute a distinct, uniquely defined pad. Other pins and
+/// unrelated footprint defects remain separate validation issues.
 fn placement_anchor_exists(
     layout: &PcbLayout,
     circuit: &Circuit,
     anchor: &PlacementAnchor,
 ) -> bool {
-    let Some(placement) = layout
+    let mut placements = layout
         .placements
         .iter()
-        .find(|placement| placement.instance == *anchor.instance())
-    else {
+        .filter(|p| &p.instance == anchor.instance());
+    let Some(placement) = placements.next() else {
         return false;
     };
-    let Some(pattern) = layout
+    let mut patterns = layout
         .land_patterns
         .iter()
-        .find(|pattern| pattern.id == placement.land_pattern)
-    else {
+        .filter(|p| p.id == placement.land_pattern);
+    let Some(pattern) = patterns.next() else {
         return false;
     };
+    if placements.next().is_some() || patterns.next().is_some() {
+        return false;
+    }
+    let has_pad = |id: &PadId| pattern.pads.iter().filter(|p| &p.id == id).take(2).count() == 1;
     match anchor {
         PlacementAnchor::Instance(_) => true,
+        PlacementAnchor::Pad { pad, .. } => has_pad(pad),
         PlacementAnchor::Pin { instance, pin } => {
-            circuit
+            let mut instances = circuit
                 .instances
                 .iter()
-                .find(|candidate| candidate.id == *instance)
-                .is_some_and(|instance| instance.pins.iter().any(|binding| binding.pin == *pin))
-                && pattern.pin_map.iter().any(|mapping| mapping.pin == *pin)
-        }
-        PlacementAnchor::Pad { pad, .. } => {
-            pattern.pads.iter().any(|candidate| candidate.id == *pad)
+                .filter(|candidate| &candidate.id == instance);
+            let Some(part) = instances.next() else {
+                return false;
+            };
+            if instances.next().is_some()
+                || part
+                    .pins
+                    .iter()
+                    .filter(|binding| &binding.pin == pin)
+                    .take(2)
+                    .count()
+                    != 1
+            {
+                return false;
+            }
+            let mut mapped = false;
+            for (index, mapping) in pattern.pin_map.iter().enumerate() {
+                if &mapping.pin != pin {
+                    continue;
+                }
+                if !has_pad(&mapping.pad) || pattern.pin_map[..index].contains(mapping) {
+                    return false;
+                }
+                mapped = true;
+            }
+            mapped
         }
     }
 }
@@ -3460,9 +3462,9 @@ pub(crate) fn placement_within_distance<'a>(
 }
 
 /// Resolve an anchor on its selected component. Pin anchors average
-/// transformed pad centers with equal weight. Validate the layout first,
-/// since missing pads drop out of that mean. Return `None` for an
-/// unavailable pad, missing footprint or empty set of centers.
+/// transformed pad centers with equal weight in mapping order. Admission
+/// establishes uniqueness. Return `None` for a missing footprint, an empty
+/// mapping or any missing center, even if other pads remain available.
 fn placement_anchor_point(
     layout: &PcbLayout,
     placement: &PcbPlacement,
@@ -3479,14 +3481,14 @@ fn placement_anchor_point(
                 .pin_map
                 .iter()
                 .filter(|mapping| mapping.pin == *pin)
-                .filter_map(|mapping| {
+                .map(|mapping| {
                     pattern
                         .pads
                         .iter()
                         .find(|pad| pad.id == mapping.pad)
                         .map(|pad| placement.transform_point(&pad.center))
                 })
-                .collect::<Vec<_>>();
+                .collect::<Option<Vec<_>>>()?;
             let count = points.len();
             (!points.is_empty()).then(|| {
                 let (x, y) = points

@@ -54530,6 +54530,125 @@ Local evidence branch `rustdoc-circuit-dimensions-20261217` at
 `f70b44eefac3352a22d116d3b462c48d5d07f668` retains `docs/evidence/2026-12-17-circuit-dimensions`
 (61 files, 3,504,131 bytes, digest `c369d88d33bd295e8ef9e2597f81eddef71b90ea02187c0e34cb82d9728a7755`).
 
+## Hypercircuit tuning and placement anchors (17 December 2026)
+
+On `562bd3f6f` the original 56 layout authoring tests passed in isolation.
+Ten added probes failed against the parent. The first concurrent build
+also saw the probes and reported 56 passes and ten failures. The
+failures covered pair and tuning predicates, edited dimensions under
+unchanged keys, premature success on an invalid pattern, lost error
+evidence and cancellation. Layout admission owns these checks. The
+builders and tuning reports must retain the decision used (P6, P8–P11,
+P19, P25–P27, P30, P35–P37).
+
+### Dimensions and subsequent use
+
+Reviewed the new `crates/hypercircuit/src/layout/dimension/tuning.rs`
+and its links to `crates/hypercircuit/src/layout/dimension.rs`,
+`crates/hypercircuit/src/layout.rs` and `crates/hypercircuit/src/predicate.rs`.
+Keep the original sign and comparison order. Require positive pair
+dimensions, both impedance parameters together and strictly reduced
+terminal spacing. A stated pair skew bound must be positive. A group
+can require zero skew. Pattern tolerance, phase clearance and generated
+region margin also admit zero. Retain the strict stage and refinement
+need, or the governing solver denial, on the specific input. Work
+polls around each predicate cannot bound its own cost.
+
+In `crates/hypercircuit/src/authoring.rs` check the selected pair and
+member patterns after edits before publishing a group. Leave unrelated
+defects to board validation. The declaration and board edit sites remain
+available in diagnostics. Check the exports in `crates/hypercircuit/src/lib.rs`
+and follow the first layout finding through `crates/hypercircuit/src/routing.rs`
+and `crates/hypercircuit/src/materialize.rs`. The new dimension cases use
+the same evidence as placement resolution and both materialization policies.
+
+In `crates/hypercircuit/src/route_constraints.rs` check a standalone
+pattern before accepting a length already within tolerance. A selected
+route must be unambiguous and on the requested net. With automatic
+selection refuse an ambiguous replacement ID before returning a proposal.
+Group realization validates the board once, then uses admitted patterns
+in retained order on the private working board. Synthesis checks policy
+inputs by comparison with zero, preserving that receipt independently
+of layout sign checks. A dimension refusal during candidate validation
+stops synthesis. The assembly bound excludes per-net generation, geometry
+and scratch storage. Other failures during geometry search can still
+lack detailed comparison evidence.
+
+All ten original probes passed after correction. Reviewed twelve
+permanent cases in `crates/hypercircuit/tests/authoring/dimensions/tuning.rs`
+and the shared assertions in `crates/hypercircuit/tests/authoring/dimensions.rs`.
+They cover the seven pair signs, strict spacing reduction, pattern and
+group signs, all seven synthesis comparisons, ambiguous replacement
+keys, direct edits, source locations, publication atomicity, cancellation
+and retry. Compare symbolic refusals against direct Hyperlimit decisions.
+The valid route replacement increases total length from six to ten units
+and replays as already satisfied.
+
+### Placement
+
+A separate probe on the tuning correction accepted six bad distance
+rules and one valid multi-pad pin. Two additional tests failed before
+the placement fix. A pin mapping could outlive its pad. A duplicate
+footprint, pad or mapping could leave the first record in control.
+Require one selected footprint and a distinct existing pad for every
+mapping of the bound pin. Abort the centroid calculation if any center
+is missing. Preserve the transform and accumulation order. Reviewed
+constraint admission, the resolution lookup and its trial substitutions
+in `crates/hypercircuit/src/placement.rs`.
+
+In `crates/hypercircuit/tests/authoring.rs` check both physical pad
+and pin rules, duplicate bindings, failed declarations and repaired
+inputs. For pad center abscissas one and three, the mean is two,
+exactly three units from the other pin at five. Require success at
+three, a proved violation at two and invalidation after removing the
+extra pad. Replaying the original probe rejects all six broken cases
+and still admits the complete multi-pad anchor. See
+[placement anchors](../MIGRATIONS.md#hypercircuit-placement-anchors-2026-12-17),
+[pair and tuning issues](../MIGRATIONS.md#hypercircuit-pair-and-tuning-checks-2026-12-17)
+and `crates/hypercircuit/CHANGELOG.md`.
+
+### Checks
+
+The final selections passed 286 layout tests, 40 tests without features,
+582 all-feature tests across the library and 23 integration targets
+and one doctest. Ran `crates/hypercircuit/examples/phase_tuning.rs`
+and `crates/hypercircuit/examples/advanced_routing.rs` with layout and
+all features. Both runs retained exact zero skew for two routes and
+two cycles on the twelve-to-sixteen unit route. Workspace fmt and
+targeted Clippy with warnings denied passed. Full CI was waived.
+
+The [development comparisons](feature-tradeoffs.md#hypercircuit-tuning-and-placement-anchors-17-december-2026)
+preserved receipts, digests, allocation and dispatch counts. The first
+combined rerun built the anchor example twice at one scratch path.
+The digest assertion rejected that comparison. Confirmed the identical
+binaries and rebuilt the pair example separately. Only matched workloads
+are compared. Development text grew. Release costs remain open.
+
+Built public all-feature docs and private HTML and JSON with warnings
+denied. Counts exclude derived members in the first item column.
+Checked those on defining pages separately.
+
+| Features | Sources | Documented non-derived items | Local fields | Root re-exports | Derived methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 24 | 3,626 | 1,561 | 314 | 1,125 |
+| Layout | 47 | 7,768 | 3,456 | 596 | 2,046 |
+| All | 63 | 10,657 | 4,676 | 785 | 3,103 |
+
+The hidden run still exposed 359 undocumented compiler-generated
+`Eq::assert_fields_are_eq` methods among 3,462 derived methods.
+Checked 2, 27 and 28 rendered entries respectively. Expanded authoring
+suites matched 70 and 72 documented tests plus 26 supporting items
+each. `scripts/test-hypercircuit-rustdoc.py` rejected four missing
+exports, each of four missing method comments, a private helper
+omission and an absent tuning source. The scope suite passed 14 tests
+and 115 integration hashes matched. These inventories establish file
+and item coverage only in the configurations checked. Semantic review
+continues.
+
+Local evidence branch `rustdoc-circuit-tuning-20261217` at
+`c75f99b91e3f88e9a27c30e9392e1d66f7f92aee` retains `docs/evidence/2026-12-17-circuit-tuning`
+(94 files, 3,840,159 bytes, digest `c7072d76f84f047fc3ca262d747517454c9999685ae943e962c77b48c6a70326`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -54561,9 +54680,11 @@ comparisons in the larger schedulers, omitted area walks, traversal of
 coincident supports and transport of represented visits into later
 operations.
 
-Continue Hypercircuit with differential-pair dimensions and tuning
-limits after direct edits. Check pad and pin anchors
-after land-pattern edits. Trace source attribution for inline symbols after
+Continue Hypercircuit with the cycle search and generation limits in
+`crates/hypercircuit/src/route_constraints.rs`. Check the use of
+saturating arithmetic before widening twice the cycle count, cancellation
+inside search and preservation of ordering failures during realization.
+Trace source attribution for inline symbols after
 their placements are removed and for generated wires after rewiring.
 Check consumers beyond placement, routing and materialization
 that still collapse invalid or unresolved layouts into one error.

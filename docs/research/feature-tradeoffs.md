@@ -14,6 +14,48 @@ retention. "Shipped" sizes are linked release or deployed images.
 
 ## Entries
 
+### Hypercircuit tuning and placement anchors (17 December 2026)
+
+Retain [the stricter checks](rustdoc-audit.md#hypercircuit-tuning-and-placement-anchors-17-december-2026).
+Admission preserves missing proofs and refuses incomplete pin centroids.
+Standalone tuning now checks the selected request and route identities
+before publishing a proposal. A phase group can reuse board validation
+for its members. Anchor checks scan the placement, footprint and binding
+tables. Checking all pad references and earlier mappings for duplicates
+can take quadratic work for a large fanout. Review indexing and the
+timing spread at phase close.
+
+Two Linux x86-64 development comparisons used the same two-layer
+materialization and a separate coupled pair. The pair reached lengths
+ten and ten from six and six, with exact zero skew. After applying both
+routes, replay before and after native JSON reload found both targets
+satisfied. The first comparison used `562bd3f6f` and the final change.
+The second added two distance rules and placement resolution to both
+runs and compared the intermediate tuning correction with the final
+change. Within each comparison, certified outputs, source and document
+digests, dispatch counts and allocation totals including reallocations
+matched under both policies.
+
+| Replay | Policy | Events | Requests | Requested bytes | Elapsed ms before / after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Pair | STRICT | 129,352 | 36,084 | 4,569,385 | 109.90–125.52 / 109.78–123.69 |
+| Pair | APPROXIMATE_512 | 141,818 | 37,592 | 4,695,601 | 117.32–131.08 / 117.11–129.74 |
+| With anchors | STRICT | 130,188 | 36,667 | 4,634,899 | 112.19–113.38 / 112.79–124.80 |
+| With anchors | APPROXIMATE_512 | 142,654 | 38,175 | 4,761,115 | 119.45–121.03 / 120.81–133.04 |
+
+Three alternating process pairs each measured a warm replay per policy
+after builds finished. Separate runs supplied dispatch counts. Eleven
+additional pairs with anchors gave median times of 112.20 / 114.23 ms
+and 119.95 / 121.09 ms respectively. Ranges overlapped. The evidence
+archive also retains concurrent samples and a failed comparison where
+both builds used the anchor input. Rebuilding separately restored the
+intended comparison.
+
+Development rlib size rose from 147,866,818 to 148,136,828 bytes.
+Linked text grew from 43,852,628 to 43,886,736 bytes for the first
+comparison and from 43,930,180 to 43,936,376 for the second.
+Peak memory, stack, release performance and shipped sizes remain open.
+
 ### Hypercircuit layout dimensions (17 December 2026)
 
 Keep the [dimension checks](rustdoc-audit.md#hypercircuit-layout-dimensions-17-december-2026).

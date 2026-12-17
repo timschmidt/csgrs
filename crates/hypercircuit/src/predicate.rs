@@ -23,8 +23,13 @@ pub(crate) struct UndecidedOrder {
 /// Apply the circuit's strict sign policy and preserve the refusal stage
 /// when positivity cannot be decided.
 pub(crate) fn positive(value: &Real) -> Result<bool, UndecidedOrder> {
+    required_sign(value).map(|sign| sign == Sign::Positive)
+}
+
+/// Retain the strict decision stage for both open and inclusive sign checks.
+pub(crate) fn required_sign(value: &Real) -> Result<Sign, UndecidedOrder> {
     match classify_real_sign(value, crate::PREDICATE_POLICY) {
-        PredicateOutcome::Decided { value, .. } => Ok(value == Sign::Positive),
+        PredicateOutcome::Decided { value, .. } => Ok(value),
         PredicateOutcome::Unknown { needed, stage } => Err(UndecidedOrder { needed, stage }),
     }
 }

@@ -1,8 +1,13 @@
 //! Strict dimension checks shared by layout admission and fluent declarations.
 
+mod tuning;
+/// Conditions checked on pair geometry and tuning declarations.
+pub use tuning::{DifferentialPairCheck, TuningCheck};
+
 use super::{
-    LayoutValidationIssue, NetClass, NetClassId, PcbVia, ResolvedNetClass, StackupLayer, ViaId,
-    ViaMaskDisposition, ViaMaskIntent, ViaStyle, ViaStyleId,
+    DifferentialPairId, LayoutValidationIssue, LengthTuningPatternId, NetClass, NetClassId, PcbVia,
+    PhaseTuningGroupId, ResolvedNetClass, StackupLayer, ViaId, ViaMaskDisposition, ViaMaskIntent,
+    ViaStyle, ViaStyleId,
 };
 use crate::predicate::{UndecidedOrder, positive, required_order};
 use hyperreal::Real;
@@ -69,6 +74,34 @@ pub enum LayoutDimension {
         style: ViaStyleId,
         /// Condition on the reusable construction.
         check: ViaCheck,
+    },
+    /// Nominal or reduced geometry of a complementary pair.
+    DifferentialPair {
+        /// Retained pair supplying the requirement.
+        pair: DifferentialPairId,
+        /// Sign or strict spacing reduction being checked.
+        check: DifferentialPairCheck,
+    },
+    /// Target, tolerance or serpentine geometry of a length request.
+    LengthTuning {
+        /// Pattern being admitted or realized.
+        pattern: LengthTuningPatternId,
+        /// Required length or excursion condition.
+        check: TuningCheck,
+    },
+    /// Skew or clearance limit of a retained group.
+    PhaseTuning {
+        /// Group being admitted or realized.
+        group: PhaseTuningGroupId,
+        /// Required group limit.
+        check: TuningCheck,
+    },
+    /// Input of a proposed synthesis, before any group is published.
+    TuningSynthesis {
+        /// Requested identity, which need not exist on the board.
+        group: PhaseTuningGroupId,
+        /// Synthesis limit or geometry being checked.
+        check: TuningCheck,
     },
     /// Local class dimension or comparison after inheritance.
     NetClass {

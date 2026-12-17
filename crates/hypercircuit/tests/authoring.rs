@@ -2593,10 +2593,9 @@ fn live_placement_rule_requires_a_unique_placed_instance() {
     fixed(&mut design).unwrap();
 }
 
-/// A pin binding and pad mapping survive direct removal of the model pin.
-/// Both placement anchors must still resolve against the current declarations.
-#[test]
-fn live_distance_anchors_require_the_declared_pins() {
+/// Place a two-pad resistor with both pins bound. Its pad centers
+/// are at (3,4) and (5,4) before any local edits.
+fn distance_design() -> (Design, hypercircuit::InstanceHandle) {
     let mut design = admission_design();
     let net = design.signal("A").unwrap();
     let part = design
@@ -2613,9 +2612,17 @@ fn live_distance_anchors_require_the_declared_pins() {
         .unwrap();
     let first = part.pin("1").unwrap();
     let second = part.pin("2").unwrap();
-    design
-        .connect(&net, [first.clone(), second.clone()])
-        .unwrap();
+    design.connect(&net, [first, second]).unwrap();
+    (design, part)
+}
+
+/// A pin binding and pad mapping survive direct removal of the model pin.
+/// Both placement anchors must still resolve against the current declarations.
+#[test]
+fn live_distance_anchors_require_the_declared_pins() {
+    let (mut design, part) = distance_design();
+    let first = part.pin("1").unwrap();
+    let second = part.pin("2").unwrap();
     let constrain = |d: &mut Design| {
         d.constrain(PlacementRule::pin_within_distance(
             "reach",
@@ -2639,6 +2646,134 @@ fn live_distance_anchors_require_the_declared_pins() {
         .pins
         .insert(index, gone);
     constrain(&mut design).unwrap();
+}
+
+/// Missing pads, repeated pin mappings and ambiguous physical identities
+/// must not create either a rule or a trace. A repaired board can retry.
+#[test]
+fn live_distance_anchors_require_complete_footprints() {
+    let (mut design, part) = distance_design();
+    let first = part.pin("1").unwrap();
+    let second = part.pin("2").unwrap();
+    let pins = |d: &mut Design| {
+        d.constrain(PlacementRule::pin_within_distance(
+            "pins",
+            &first,
+            &second,
+            2.into(),
+        ))
+    };
+    let pads = |d: &mut Design| {
+        d.constrain(PlacementRule::pad_within_distance(
+            "pads",
+            &part,
+            "1",
+            &part,
+            "2",
+            2.into(),
+        ))
+    };
+    let reject_pins = |d: &mut Design| {
+        rejected_edit(
+            d,
+            DesignBuildError::InvalidPlacementConstraint("pins".into()),
+            pins,
+        )
+    };
+    let reject_both = |d: &mut Design| {
+        reject_pins(d);
+        rejected_edit(
+            d,
+            DesignBuildError::InvalidPlacementConstraint("pads".into()),
+            pads,
+        );
+    };
+    let patterns = &mut design.layout_mut().land_patterns;
+    patterns.push(patterns[0].clone());
+    reject_both(&mut design);
+    design.layout_mut().land_patterns.pop();
+    let physical = &mut design.layout_mut().land_patterns[0].pads;
+    physical.push(physical[0].clone());
+    reject_both(&mut design);
+    design.layout_mut().land_patterns[0].pads.pop();
+    let removed = design.layout_mut().land_patterns[0].pads.remove(0);
+    reject_both(&mut design);
+    design.layout_mut().land_patterns[0].pads.insert(0, removed);
+    let maps = &mut design.layout_mut().land_patterns[0].pin_map;
+    maps.push(maps[0].clone());
+    reject_pins(&mut design);
+    design.layout_mut().land_patterns[0].pin_map.pop();
+    let bindings = &mut design.circuit_mut().instances[0].pins;
+    bindings.push(bindings[0].clone());
+    reject_pins(&mut design);
+    design.circuit_mut().instances[0].pins.pop();
+    pins(&mut design).unwrap();
+    pads(&mut design).unwrap();
+    assert!(
+        design
+            .layout()
+            .resolve_placement_constraints(design.circuit())
+            .is_satisfied()
+    );
+    assert!(design.finish().is_ok());
+}
+
+/// Pin one uses centers at x=3 and x=1. Its mean is three units from
+/// pin two at x=5. Dropping the missing center would wrongly accept two.
+#[test]
+fn live_distance_uses_every_mapped_pad() {
+    let (mut design, part) = distance_design();
+    let first = part.pin("1").unwrap();
+    let second = part.pin("2").unwrap();
+    let constraint =
+        |id, limit: i64| PlacementRule::pin_within_distance(id, &second, &first, limit.into());
+    let pattern = &mut design.layout_mut().land_patterns[0];
+    let mut mapping = pattern
+        .pin_map
+        .iter()
+        .find(|m| &m.pin == first.pin())
+        .unwrap()
+        .clone();
+    mapping.pad = hypercircuit::PadId::new("3").unwrap();
+    let mut extra = pattern.pads[0].clone();
+    extra.id = mapping.pad.clone();
+    extra.center = point(-3, 0);
+    pattern.pin_map.push(mapping);
+    rejected_edit(
+        &mut design,
+        DesignBuildError::InvalidPlacementConstraint("at-limit".into()),
+        |d| d.constrain(constraint("at-limit", 3)),
+    );
+    design.layout_mut().land_patterns[0].pads.push(extra);
+    design.constrain(constraint("at-limit", 3)).unwrap();
+    let good = design
+        .layout()
+        .resolve_placement_constraints(design.circuit());
+    assert!(good.is_satisfied(), "{good:?}");
+    design.constrain(constraint("too-short", 2)).unwrap();
+    let measured = design
+        .layout()
+        .resolve_placement_constraints(design.circuit());
+    assert_eq!(
+        measured.issues,
+        [PlacementResolutionIssue::OutsideDistance(
+            PlacementConstraintId::new("too-short").unwrap()
+        )]
+    );
+    design.layout_mut().land_patterns[0].pads.pop();
+    let issues = design.check().layout.issues;
+    for id in ["at-limit", "too-short"] {
+        assert!(issues.contains(
+            &hypercircuit::LayoutValidationIssue::InvalidPlacementConstraint(
+                PlacementConstraintId::new(id).unwrap()
+            )
+        ));
+    }
+    let blocked = design
+        .layout()
+        .resolve_placement_constraints(design.circuit());
+    assert_eq!(blocked.issues, [PlacementResolutionIssue::InvalidLayout]);
+    assert_eq!(blocked.placements, design.layout().placements);
 }
 
 /// A design-scoped rule ID can be ambiguous even for its original owner.

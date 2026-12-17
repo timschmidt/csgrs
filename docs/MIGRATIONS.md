@@ -5,6 +5,44 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypercircuit placement anchors (2026-12-17)
+
+After editing a footprint or binding, resolve any
+`InvalidPlacementConstraint` before retrying a pin or pad distance
+rule. Check the existing placement and land pattern for duplicate
+identities. Each selected physical pad must occur exactly once. Each
+selected pin needs one binding and at least one mapping, with a
+distinct existing pad for every mapping. A pin may still use several
+pads. Its anchor is the equal-weight mean of all their transformed
+centers. A missing pad invalidates the rule even if other pads remain.
+
+## Hypercircuit pair and tuning checks (2026-12-17)
+
+Exhaustive matches on `LayoutDimension` need `DifferentialPair`,
+`LengthTuning`, `PhaseTuning` and `TuningSynthesis` arms. Inspect
+`DifferentialPairCheck` or `TuningCheck` to identify the requirement.
+The synthesis group ID names a proposal and may have no retained
+declaration. The document format is unchanged.
+
+Handle `Dimension(LayoutDimensionError)` in `LengthTuningIssue`,
+`PhaseTuningIssue` and `PhaseTuningSynthesisIssue`. A missing strict
+proof carries the refinement and stage. A work refusal carries the
+solver receipt. Phase realization and synthesis report the first
+layout issue after their own input checks. Inspect `PcbLayout::validate`
+for simultaneous board defects.
+
+Handle `LengthTuningIssue::InvalidPattern` even for a length already
+within tolerance. Restore a unique pattern and explicit route on the
+selected net, at least three region vertices, positive target, pitch
+and amplitude, nonnegative tolerance and a nonzero cycle limit.
+Automatic selection also requires an unambiguous replacement key.
+
+After editing rules directly, repair the patterns and optional pair
+before declaring a group. A pair skew bound must be positive when
+present. A phase group may require zero skew. Failed fluent declarations
+add no source trace. Retry an undecided check with stronger evidence
+and a denied operation in a fresh solver scope.
+
 ## Hypercircuit layout dimensions (2026-12-17)
 
 Add a `Dimension(LayoutDimensionError)` arm to exhaustive matches on

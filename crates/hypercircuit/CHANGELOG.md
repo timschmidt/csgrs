@@ -4,6 +4,12 @@
 
 ### Breaking
 
+- Pin and pad distance rules reject incomplete and ambiguous anchors
+  after edits. See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-placement-anchors-2026-12-17).
+- Pair and tuning checks preserve missing proofs and work refusals.
+  Phase declarations recheck edited member rules. Standalone tuning
+  rejects invalid patterns even when the target length already matches.
+  See the [migration notes](../../docs/MIGRATIONS.md#hypercircuit-pair-and-tuning-checks-2026-12-17).
 - Handle `Dimension` in structural, placement, routing and materialization
   diagnostics. Layer, via, style and class checks preserve missing proofs
   and solver refusals. See the

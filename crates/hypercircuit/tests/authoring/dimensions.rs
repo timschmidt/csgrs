@@ -24,7 +24,7 @@ fn sign_error(dimension: LayoutDimension, value: &Real) -> LayoutDimensionError 
     }
 }
 
-/// Check a drill precisely as large as its land, described using the sine addition formula.
+/// Compare equal dimensions expressed as one plus a sine identity and one.
 fn fit_error(dimension: LayoutDimension) -> LayoutDimensionError {
     let (needed, stage) = admission_refusal(Real::one() + symbolic::symbolic_zero(), Real::one());
     LayoutDimensionError::Undecided {
@@ -36,7 +36,9 @@ fn fit_error(dimension: LayoutDimension) -> LayoutDimensionError {
 
 /// Compare a retained refusal to both its authoring sites and the cause at
 /// each consuming boundary. Neither materialization policy may bypass it.
+#[track_caller]
 fn refusal(design: &Design, error: LayoutDimensionError, lines: &[u32]) {
+    let file = std::panic::Location::caller().file();
     let report = design.check();
     let issue = LayoutValidationIssue::Dimension(error.clone());
     assert_eq!(report.layout.issues, std::slice::from_ref(&issue));
@@ -48,7 +50,7 @@ fn refusal(design: &Design, error: LayoutDimensionError, lines: &[u32]) {
             diagnostic
                 .sources
                 .iter()
-                .any(|site| site.line == *line && site.file == file!()),
+                .any(|site| site.line == *line && site.file == file),
             "{diagnostic:?}"
         );
     }
@@ -446,3 +448,6 @@ fn cancellation_and_retry() {
     assert_eq!(stopped.result.unwrap_err().kind(), WorkKind::RootRefinement);
     assert!(design.finish().is_ok());
 }
+
+#[path = "dimensions/tuning.rs"]
+mod tuning;

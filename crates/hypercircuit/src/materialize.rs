@@ -1021,7 +1021,7 @@ pub enum GeometryMaterializationError {
         /// Pattern, pad and original geometry failure.
         Box<crate::PadGeometryIssue>,
     ),
-    /// A layer, via, style or net class needs a proof or a fresh work scope.
+    /// A board or routing rule dimension needs a proof or a fresh work scope.
     Dimension(
         /// Original source and predicate or solver refusal.
         crate::LayoutDimensionError,
