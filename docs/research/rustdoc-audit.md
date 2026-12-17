@@ -52843,6 +52843,48 @@ Local evidence branch `rustdoc-scalar-witnesses-20261217` at
 `edfe189c189de32c15ae0a3b46451eed48f33efa` retains `docs/evidence/2026-12-17-scalar-witnesses`
 (31 files, 302,017 bytes, digest `558cd78de573e55ba2a71728d80178c06bbb199164086e33d25fef511cbfda77`).
 
+## Coverage runner diagnostics and temporary files (17 December 2026)
+
+Base `e4fe0845b6381ccfc6dffd53e7533cd2d97a4b82`. For P6, P35 and P37, reviewed all of
+`scripts/coverage-lines/README.md`, `scripts/coverage-lines/Cargo.toml`,
+`scripts/coverage-lines/Cargo.lock`, `scripts/coverage-lines/report.sh`,
+`scripts/coverage-lines/tests/runner.sh` and
+`scripts/coverage-lines/tests/fixture/dependencies.txt`. Checked all
+five wrappers in `crates/hyperlattice/scripts/coverage.sh`,
+`crates/hyperlimit/scripts/coverage.sh`, `crates/hyperreal/scripts/coverage.sh`,
+`crates/hypersolve/scripts/coverage.sh` and
+`crates/hypertri/scripts/coverage.sh`, and the reporter fixture job in
+`.github/workflows/coverage-lines.yml`. This tool counts executed
+production lines. Its denominator cannot establish Rustdoc coverage.
+
+An intentional test compilation error left only Cargo's summary when
+the cleanup trap deleted the artifact stream. Use Cargo's rendered
+diagnostic mode so the compiler message survives on standard error.
+Documented both embedded fixture modules and enabled the public
+missing-docs lint for the temporary library. The unchanged diagnostic
+fixture failed before the fix and passed with both flag encodings
+afterward. Threshold, aliased path, symlink, failure and cleanup
+assertions remain active. All five wrappers passed Bash syntax checks.
+The standalone tool passed formatting, Clippy with warnings denied,
+four CLI tests and private docs.
+
+Exercised the Hyperlimit wrapper with both reporter versions. All
+423 tests and doctests passed per invocation. LLVM reported one
+mismatched function in the allocation profiling example with both
+versions. Its optional debug dump crashed. Ordinary reports and
+comparison of isolated and merged profiles traced the lost mapping to
+`rational_linear_form4_value_with_error_f64` in
+`crates/hyperreal/src/real/arithmetic/linear_algebra.rs`, outside
+Hyperlimit's selected source directory. The gate counted 10,745 or
+10,746 hits in 10,811 lines. One hit varied in
+`crates/hyperlimit/src/predicates/distance.rs`. No improvement claim.
+The mismatch and count variation remain open. Other crate workloads
+and full workflows were omitted under the waiver.
+
+Local evidence branch `rustdoc-coverage-diagnostics-20261217` at
+`56794abc6ab734e1cc59310575534ff91ee55236` retains `docs/evidence/2026-12-17-coverage-diagnostics`
+(27 files, 61,382 bytes, digest `c75678114e0092aa550bf85cdf7b6a77a404e6f4bdcef593d878afbd37a65e0d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

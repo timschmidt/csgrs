@@ -17,8 +17,10 @@ edition = "2021"
 TOML
 cat > "$crate_dir/src/lib.rs" <<'RS'
 //! Fixture with a missed library function after a unit-test module.
+#![deny(missing_docs)]
 /// Covered by the ordinary integration harness.
 pub fn before() -> u32 { 1 }
+/// Exercise a test-only module inside an otherwise eligible file.
 #[cfg(test)]
 mod checks {
     /// Counts only as a test definition.
@@ -74,7 +76,10 @@ test "$gate_status" -ne 0
 grep -Fq 'below required' "$scratch/gate"
 test "$build_status" -ne 0
 grep -Fq 'missing_feature' "$scratch/build"
-echo '#[path = "nested/../part.rs"] pub mod part;' >> "$crate_dir/src/lib.rs"
+cat >> "$crate_dir/src/lib.rs" <<'RS'
+/// Load the missed function through a noncanonical source spelling.
+#[path = "nested/../part.rs"] pub mod part;
+RS
 run 33 > "$scratch/aliased"
 grep -Eq '^src/part.rs +1 +0 +1 +0.00%$' "$scratch/aliased"
 grep -Eq '^TOTAL +3 +1 +2 +33.33%$' "$scratch/aliased"
@@ -85,5 +90,20 @@ ln -s root.rs "$crate_dir/src/lib.rs"
 run 33 > "$scratch/symlink"
 grep -Eq '^src/root.rs +2 +1 +1 +50.00%$' "$scratch/symlink"
 grep -Eq '^TOTAL +3 +1 +2 +33.33%$' "$scratch/symlink"
+# A compiler error must survive cleanup of the JSON artifact stream. A
+# Cargo argument error alone never reaches the compiler.
+cat >> "$crate_dir/src/lib.rs" <<'RS'
+#[cfg(test)]
+compile_error!("intentional coverage fixture compilation failure");
+RS
+set +e
+( set -e; run 0 ) > "$scratch/compiler" 2>&1
+compiler_status=$?
+set -e
+test "$compiler_status" -ne 0
+grep -Fq 'error: intentional coverage fixture compilation failure' "$scratch/compiler" || {
+    cat "$scratch/compiler" >&2
+    exit 1
+}
 test -f "$cache_dir/foreign.profraw"
 test -z "$(find "$report_root" -maxdepth 1 -name '.profiles.*' -print -quit)"

@@ -46,7 +46,9 @@ run_configuration() {
         export RUSTFLAGS="${base_flags:+$base_flags }-C instrument-coverage -C $salt"
     fi
     local command=(cargo test --locked --target "$host" "$@")
-    "${command[@]}" --no-run --message-format=json > "$run_dir/build.jsonl"
+    # Keep compiler diagnostics on stderr when the temporary artifact
+    # stream is removed after a build failure.
+    "${command[@]}" --no-run --message-format=json-render-diagnostics > "$run_dir/build.jsonl"
     jq -r '
         select(.reason == "compiler-artifact" and .executable != null)
         | select(.profile.test or (.target.kind | index("bin") != null))

@@ -43,5 +43,7 @@ Run the reporter fixtures from the repository root with
 `cargo test --locked --manifest-path scripts/coverage-lines/Cargo.toml`. Run
 `scripts/coverage-lines/tests/runner.sh` for the native end-to-end fixture.
 It checks a crate and cache with spaces in their paths, a test harness with
-no mappings, an exact-threshold pass, build and gate failures, and raw-profile
-cleanup. Its temporary crate and build products are removed on exit.
+no mappings, an exact-threshold pass, build and gate failures, compiler
+diagnostics and raw-profile cleanup. Compiler diagnostics go to standard
+error so they survive deletion of the temporary Cargo artifact stream.
+The fixture removes its temporary crate and build products on exit.
