@@ -1546,7 +1546,8 @@ Gerber/KiCad fixtures with one clear violation and one matching non-violation.
   declared.
 - JSON waiver files that suppress findings by ID, check name, layers, or message
   text, with governance warnings for incomplete, malformed, or expired
-  production-review metadata. `waiver-governance` is a default and explicitly
+  production-review metadata. Unknown file or entry keys stop loading
+  before matching. `waiver-governance` is a default and explicitly
   selectable readiness check; governance findings are appended after waiver
   matching so a waiver file cannot suppress warnings about itself. Waived
   finding details are retained in the report model for review sinks while active
@@ -1735,7 +1736,14 @@ well-maintained exporter.
   native Excel tables, custom number formats, cell styles, conditional
   formatting, data validations, autofilters, cell error values, hyperlinks,
   comments, drawing objects, embedded media, charts, pivot tables, and date/time
-  conversion caveats. Centroid parsing recognizes generic, KiCad `.pos`,
+  conversion caveats. Counts describe the reader's view across worksheets.
+  Failures reading ranges, formulas or merged regions identify the tab.
+  The XLSX and XLSM inventory scans conventional ZIP names and reads each
+  selected XML member into memory without a separate size cap. It counts
+  worksheet features only from complete scans and marks partial totals
+  when another worksheet part fails. It does not resolve the relationship
+  graph, validate schemas or establish which features affect extracted rows.
+  Centroid parsing recognizes generic, KiCad `.pos`,
   Altium placement CSV, and JLCPCB CPL header/side-value schemas. Remaining
   work: preserving native table objects, styles, and workbook layout semantics
   beyond extracted cell values; formula cells are retained as ignored

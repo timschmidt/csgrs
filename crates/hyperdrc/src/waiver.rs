@@ -12,18 +12,23 @@ use serde::Deserialize;
 use crate::date::{current_day_number, parse_iso_day};
 use crate::report::{Severity, Violation};
 
-/// Top-level JSON waiver file.
+/// Top-level JSON waiver file. Unknown keys fail parsing so a misspelled
+/// list cannot silently appear empty.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WaiverFile {
     /// Ordered entries, defaulting to an empty list when omitted.
     #[serde(default)]
     pub waivers: Vec<Waiver>,
 }
 
-/// One waiver entry. At least one selector must contain nonblank text.
+/// One waiver entry. Matching requires at least one nonblank selector.
 /// Every supplied selector must match the finding. Review metadata is audited
 /// separately and does not determine whether a scoped waiver matches.
+/// Unknown keys fail parsing so an unrecognized restriction cannot
+/// broaden the scope of a suppression.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Waiver {
     /// Optional exact violation id.
     pub id: Option<String>,
@@ -52,7 +57,8 @@ pub struct Waiver {
 }
 
 /// Read UTF-8 JSON and return its entries in file order. I/O and schema errors
-/// include the file path. Matching and governance checks run separately.
+/// include the file path. An unknown field rejects the entire file.
+/// Matching and governance checks run separately.
 pub fn load_waivers(path: &Path) -> Result<Vec<Waiver>> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read {}", path.display()))?;
@@ -306,8 +312,8 @@ impl Waiver {
     }
 }
 
-/// Label the one-based file position and first supplied selector in diagnostic
-/// messages. Label precedence has no effect on the matching conjunction.
+/// Label the one-based position in the combined list and the first supplied
+/// selector. Label precedence has no effect on the matching conjunction.
 fn waiver_scope_label(index: usize, waiver: &Waiver) -> String {
     if let Some(id) = &waiver.id {
         return format!("Waiver #{}, id={id}", index + 1);

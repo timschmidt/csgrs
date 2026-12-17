@@ -5,6 +5,29 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## HyperDRC waiver files and spreadsheet warnings (2026-12-17)
+
+Check every `--waiver` file before rerunning a release review. An unknown
+key at the top level or inside an entry now stops loading before any
+waivers apply. For example, change `"layer": ["B.Cu"]` to
+`"layers": ["B.Cu"]`. Previously the unknown selector disappeared and
+a remaining check selector could suppress findings on other layers.
+
+Use `waivers` for the list. Entries accept `id`, `check`, `layers` and
+`message_contains` for selection, plus `reason`, `owner`, `review_date`,
+`source` and `geometry_hash` for review. Move custom metadata outside
+this file. Generated waiver stubs still load. Missing review details
+remain a separate governance concern.
+
+Refresh diagnostic snapshots. Under each artifact table role, check
+`spreadsheet-worksheet-unreadable` and `spreadsheet-formulas-unreadable`
+alongside merged-region and XLSX metadata warnings. A cached range
+can be empty even when the underlying XML is incomplete. A failed XML
+part contributes no feature counts. The package scan can still report
+partial totals from other sheets. Style counts separate base and cell
+formats. Conventional drawing, media, comment, chart and pivot part
+counts exclude directories, symlinks and unrelated chart styles.
+
 ## HyperDRC GenCAD and IPC-2581 evidence (2026-12-17)
 
 Regenerate package inventories and diagnostic snapshots. GenCAD, GCD,

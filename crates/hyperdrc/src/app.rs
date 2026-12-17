@@ -25,7 +25,14 @@ mod odb_tests;
 mod raster;
 #[cfg(test)]
 mod raster_tests;
+#[cfg(test)]
+mod waiver_tests;
+#[cfg(test)]
+mod workbook_tests;
+mod xlsx;
 mod xml;
+
+use xlsx::xlsx_metadata_diagnostics;
 
 use drawing::drawing_sidecar_parser_diagnostics;
 use json_table::load_json_table_text;
@@ -4757,11 +4764,8 @@ fn text_artifact_kind_diagnostics(
                 source: file.path.display().to_string(),
                 line: None,
                 severity: Severity::Warning,
-                code: format!("{}::unreadable", text_artifact_kind_code_prefix(kind)),
-                message: format!(
-                    "{} sidecar could not be read: {error}",
-                    text_artifact_kind_label(kind)
-                ),
+                code: format!("{}::unreadable", kind.code_prefix()),
+                message: format!("{} sidecar could not be read: {error}", kind.label()),
             }),
         }
     }
@@ -4769,7 +4773,11 @@ fn text_artifact_kind_diagnostics(
 }
 
 /// Inspect workbook structure and cached cell types without evaluating formulas.
-/// Warn about unsupported semantics and unreadable workbook metadata.
+/// Include every worksheet regardless of table selection. Inspect merged
+/// regions, formulas and cached ranges independently. Each failure names
+/// the affected tab, leaving evidence from readable tabs available.
+/// An empty cached range need not indicate an empty worksheet. A workbook
+/// open failure ends inspection before the ZIP metadata pass.
 fn spreadsheet_parser_diagnostics(
     path: &std::path::Path,
     kind: checks::TextArtifactParserKind,
@@ -4784,13 +4792,10 @@ fn spreadsheet_parser_diagnostics(
                 source,
                 line: None,
                 severity: Severity::Warning,
-                code: format!(
-                    "{}::spreadsheet-unreadable",
-                    text_artifact_kind_code_prefix(kind)
-                ),
+                code: format!("{}::spreadsheet-unreadable", kind.code_prefix()),
                 message: format!(
                     "{} spreadsheet could not be opened for workbook diagnostics: {error}",
-                    text_artifact_kind_label(kind)
+                    kind.label()
                 ),
             }];
         }
@@ -4814,11 +4819,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-hidden-sheets",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet contains {hidden_sheet_count} hidden sheet(s); table extraction may omit review-only or supplier-only data",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         });
     }
@@ -4834,11 +4839,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-non-worksheet-sheets",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet contains {non_worksheet_count} non-worksheet sheet(s); chart, dialog, macro, and VBA sheet semantics are not converted into artifact rows",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         });
     }
@@ -4851,11 +4856,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-defined-names",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet contains {defined_name_count} defined name(s); table extraction preserves cell values, not named-range semantics",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         });
     }
@@ -4867,11 +4872,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-vba-project",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet contains a VBA/macro project; macros are not executed during sidecar extraction",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         }),
         Ok(None) => {}
@@ -4881,60 +4886,59 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-vba-unreadable",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet VBA/macro project could not be inspected: {error}",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         }),
     }
 
     diagnostics.extend(xlsx_metadata_diagnostics(path, kind, &source));
 
+    let sheet_names: Vec<_> = workbook
+        .sheets_metadata()
+        .iter()
+        .filter(|sheet| sheet.typ == SheetType::WorkSheet)
+        .map(|sheet| sheet.name.clone())
+        .collect();
+    let tab_failure = |suffix: &str, name: &str, what: &str, error: &dyn std::fmt::Display| {
+        Diagnostic {
+            source: source.clone(),
+            line: None,
+            severity: Severity::Warning,
+            code: format!("{}::spreadsheet-{suffix}-unreadable", kind.code_prefix()),
+            message: format!(
+                "{} spreadsheet could not inspect {what} for worksheet {name:?}. Counts for {what} are partial. {error}",
+                kind.label()
+            ),
+        }
+    };
     if let Sheets::Xlsx(xlsx) = &mut workbook {
-        // Count merged regions across every worksheet. A sheet entry without a
-        // readable worksheet part has none, as in calamine's former
-        // workbook-wide scan.
-        let merged_regions =
-            xlsx.sheet_names().iter().try_fold(0_usize, |count, name| {
-                match xlsx.merge_cells_by_sheet_name(name) {
-                    Ok(cells) => Ok(count + cells.len()),
-                    Err(calamine::XlsxError::WorksheetNotFound(_)) => Ok(count),
-                    Err(error) => Err(error),
-                }
-            });
-        match merged_regions {
-            Ok(merged_region_count) => {
-                if merged_region_count > 0 {
-                    diagnostics.push(Diagnostic {
-                        source: source.clone(),
-                        line: None,
-                        severity: Severity::Warning,
-                        code: format!(
-                            "{}::spreadsheet-merged-regions",
-                            text_artifact_kind_code_prefix(kind)
-                        ),
-                        message: format!(
-                            "{} spreadsheet contains {merged_region_count} merged cell region(s); table extraction preserves cell values, not merged-header layout semantics",
-                            text_artifact_kind_label(kind)
-                        ),
-                    });
-                }
+        let mut merged_region_count = 0;
+        for name in &sheet_names {
+            match xlsx.merge_cells_by_sheet_name(name) {
+                Ok(cells) => merged_region_count += cells.len(),
+                Err(error) => diagnostics.push(tab_failure(
+                    "merged-regions",
+                    name,
+                    "merged regions",
+                    &error,
+                )),
             }
-            Err(error) => diagnostics.push(Diagnostic {
+        }
+        if merged_region_count > 0 {
+            diagnostics.push(Diagnostic {
                 source: source.clone(),
                 line: None,
                 severity: Severity::Warning,
-                code: format!(
-                    "{}::spreadsheet-merged-regions-unreadable",
-                    text_artifact_kind_code_prefix(kind)
-                ),
+                code: format!("{}::spreadsheet-merged-regions", kind.code_prefix()),
                 message: format!(
-                    "{} spreadsheet merged cell regions could not be inspected: {error}",
-                    text_artifact_kind_label(kind)
+                    "{} spreadsheet contains {merged_region_count} merged cell region(s). Extraction loses merged-header layout semantics.",
+                    kind.label()
                 ),
-            }),
+            });
         }
         match xlsx.load_tables() {
             Ok(()) => {
@@ -4946,11 +4950,11 @@ fn spreadsheet_parser_diagnostics(
                         severity: Severity::Warning,
                         code: format!(
                             "{}::spreadsheet-structured-tables",
-                            text_artifact_kind_code_prefix(kind)
+                            kind.code_prefix()
                         ),
                         message: format!(
                             "{} spreadsheet contains {table_count} native Excel table(s); extraction flattens visible cell values and does not preserve table range/header semantics",
-                            text_artifact_kind_label(kind)
+                            kind.label()
                         ),
                     });
                 }
@@ -4961,25 +4965,27 @@ fn spreadsheet_parser_diagnostics(
                 severity: Severity::Warning,
                 code: format!(
                     "{}::spreadsheet-structured-tables-unreadable",
-                    text_artifact_kind_code_prefix(kind)
+                    kind.code_prefix()
                 ),
                 message: format!(
                     "{} spreadsheet native Excel table metadata could not be inspected: {error}",
-                    text_artifact_kind_label(kind)
+                    kind.label()
                 ),
             }),
         }
     }
 
-    let sheet_names = workbook.sheet_names();
     let mut formula_count = 0usize;
     for sheet_name in &sheet_names {
-        if let Ok(formulas) = workbook.worksheet_formula(sheet_name) {
-            formula_count += formulas
-                .rows()
-                .flat_map(|row| row.iter())
-                .filter(|formula| !formula.trim().is_empty())
-                .count();
+        match workbook.worksheet_formula(sheet_name) {
+            Err(error) => diagnostics.push(tab_failure("formulas", sheet_name, "formulas", &error)),
+            Ok(formulas) => {
+                formula_count += formulas
+                    .rows()
+                    .flat_map(|row| row.iter())
+                    .filter(|formula| !formula.trim().is_empty())
+                    .count()
+            }
         }
     }
     if formula_count > 0 {
@@ -4989,11 +4995,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-formulas",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet contains {formula_count} formula cell(s); table extraction uses cached/displayed cell values and does not recalculate formulas",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         });
     }
@@ -5003,7 +5009,14 @@ fn spreadsheet_parser_diagnostics(
     let mut float_cell_count = 0usize;
     let mut populated_sheet_count = 0usize;
     let mut empty_sheet_count = 0usize;
-    for (_sheet_name, range) in workbook.worksheets() {
+    for name in &sheet_names {
+        let range = match workbook.worksheet_range(name) {
+            Ok(range) => range,
+            Err(error) => {
+                diagnostics.push(tab_failure("worksheet", name, "cached cells", &error));
+                continue;
+            }
+        };
         if range.rows().any(|row| {
             row.iter()
                 .any(|cell| !matches!(cell, calamine::Data::Empty))
@@ -5030,11 +5043,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-multiple-populated-sheets",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet contains {populated_sheet_count} populated worksheet(s); sidecar extraction uses workbook sheet ordering and may include auxiliary tables",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         });
     }
@@ -5045,11 +5058,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-empty-sheets",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
-                "{} spreadsheet contains {empty_sheet_count} empty worksheet(s); confirm the intended artifact table is present in the release package",
-                text_artifact_kind_label(kind)
+                "{} spreadsheet reader returned {empty_sheet_count} worksheet range(s) with no cached values. Confirm the intended artifact table is present in the release package.",
+                kind.label()
             ),
         });
     }
@@ -5060,11 +5073,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-error-cells",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet contains {error_cell_count} cell error value(s); review exported sidecar data before release",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         });
     }
@@ -5073,10 +5086,10 @@ fn spreadsheet_parser_diagnostics(
             source: source.clone(),
             line: None,
             severity: Severity::Warning,
-            code: format!("{}::spreadsheet-binary-numbers", text_artifact_kind_code_prefix(kind)),
+            code: format!("{}::spreadsheet-binary-numbers", kind.code_prefix()),
             message: format!(
                 "{} spreadsheet reader returned {float_cell_count} floating-point cell(s). Numeric checks use the finite binary values. Original decimal spellings and display precision may differ.",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         });
     }
@@ -5087,11 +5100,11 @@ fn spreadsheet_parser_diagnostics(
             severity: Severity::Warning,
             code: format!(
                 "{}::spreadsheet-date-cells",
-                text_artifact_kind_code_prefix(kind)
+                kind.code_prefix()
             ),
             message: format!(
                 "{} spreadsheet contains {datetime_cell_count} date/time cell(s); extracted text uses workbook display conversion",
-                text_artifact_kind_label(kind)
+                kind.label()
             ),
         });
     }
@@ -5099,374 +5112,8 @@ fn spreadsheet_parser_diagnostics(
     diagnostics
 }
 
-fn xlsx_metadata_diagnostics(
-    path: &std::path::Path,
-    kind: checks::TextArtifactParserKind,
-    source: &str,
-) -> Vec<Diagnostic> {
-    use std::io::Read as _;
-
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if !matches!(extension.as_str(), "xlsx" | "xlsm" | "xlam") {
-        return Vec::new();
-    }
-
-    let mut diagnostics = Vec::new();
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) => {
-            diagnostics.push(Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: format!(
-                    "{}::spreadsheet-xlsx-metadata-unreadable",
-                    text_artifact_kind_code_prefix(kind)
-                ),
-                message: format!(
-                    "{} spreadsheet XLSX metadata could not be opened: {error}",
-                    text_artifact_kind_label(kind)
-                ),
-            });
-            return diagnostics;
-        }
-    };
-    let mut archive = match zip::ZipArchive::new(file) {
-        Ok(archive) => archive,
-        Err(error) => {
-            diagnostics.push(Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: format!(
-                    "{}::spreadsheet-xlsx-metadata-unreadable",
-                    text_artifact_kind_code_prefix(kind)
-                ),
-                message: format!(
-                    "{} spreadsheet XLSX metadata could not be inspected as a ZIP package: {error}",
-                    text_artifact_kind_label(kind)
-                ),
-            });
-            return diagnostics;
-        }
-    };
-
-    if let Ok(mut styles) = archive.by_name("xl/styles.xml") {
-        let mut xml = String::new();
-        match styles.read_to_string(&mut xml) {
-            Ok(_) => {
-                match count_xml_elements(&xml, &[b"numFmt", b"xf", b"fill", b"border", b"dxf"]) {
-                    Ok(counts) => {
-                        let custom_number_format_count = counts[0];
-                        let cell_format_count = counts[1];
-                        let fill_count = counts[2];
-                        let border_count = counts[3];
-                        let differential_format_count = counts[4];
-                        if custom_number_format_count > 0 {
-                            diagnostics.push(Diagnostic {
-                            source: source.to_string(),
-                            line: None,
-                            severity: Severity::Warning,
-                            code: format!(
-                                "{}::spreadsheet-custom-number-formats",
-                                text_artifact_kind_code_prefix(kind)
-                            ),
-                            message: format!(
-                                "{} spreadsheet contains {custom_number_format_count} custom number format(s); extraction preserves converted cell values, not workbook display-format intent",
-                                text_artifact_kind_label(kind)
-                            ),
-                        });
-                        }
-                        if cell_format_count > 1
-                            || fill_count > 2
-                            || border_count > 1
-                            || differential_format_count > 0
-                        {
-                            diagnostics.push(Diagnostic {
-                            source: source.to_string(),
-                            line: None,
-                            severity: Severity::Warning,
-                            code: format!(
-                                "{}::spreadsheet-cell-styles",
-                                text_artifact_kind_code_prefix(kind)
-                            ),
-                            message: format!(
-                                "{} spreadsheet contains workbook cell style metadata; extraction preserves cell values, not color, border, or conditional style semantics",
-                                text_artifact_kind_label(kind)
-                            ),
-                        });
-                        }
-                    }
-                    Err(error) => diagnostics.push(Diagnostic {
-                        source: source.to_string(),
-                        line: None,
-                        severity: Severity::Warning,
-                        code: format!(
-                            "{}::spreadsheet-xlsx-metadata-unreadable",
-                            text_artifact_kind_code_prefix(kind)
-                        ),
-                        message: format!(
-                            "{} spreadsheet style metadata could not be parsed: {error}",
-                            text_artifact_kind_label(kind)
-                        ),
-                    }),
-                }
-            }
-            Err(error) => diagnostics.push(Diagnostic {
-                source: source.to_string(),
-                line: None,
-                severity: Severity::Warning,
-                code: format!(
-                    "{}::spreadsheet-xlsx-metadata-unreadable",
-                    text_artifact_kind_code_prefix(kind)
-                ),
-                message: format!(
-                    "{} spreadsheet style metadata could not be read: {error}",
-                    text_artifact_kind_label(kind)
-                ),
-            }),
-        }
-    }
-
-    let worksheet_names: Vec<String> = archive
-        .file_names()
-        .filter(|name| name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml"))
-        .map(ToOwned::to_owned)
-        .collect();
-    let drawing_part_count = archive
-        .file_names()
-        .filter(|name| name.starts_with("xl/drawings/") && name.ends_with(".xml"))
-        .count();
-    let embedded_media_count = archive
-        .file_names()
-        .filter(|name| name.starts_with("xl/media/"))
-        .count();
-    let comment_part_count = archive
-        .file_names()
-        .filter(|name| {
-            (name.starts_with("xl/comments") && name.ends_with(".xml"))
-                || name.starts_with("xl/threadedComments/")
-        })
-        .count();
-    let chart_part_count = archive
-        .file_names()
-        .filter(|name| name.starts_with("xl/charts/") && name.ends_with(".xml"))
-        .count();
-    let pivot_table_part_count = archive
-        .file_names()
-        .filter(|name| name.starts_with("xl/pivotTables/") && name.ends_with(".xml"))
-        .count();
-    if drawing_part_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-drawing-objects",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {drawing_part_count} drawing object part(s); extraction preserves cell values, not shapes, callouts, or layout annotations",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-    if embedded_media_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-embedded-media",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {embedded_media_count} embedded media object(s); extraction does not preserve images or visual review evidence",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-    if comment_part_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-comments",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {comment_part_count} comment/threaded-comment part(s); extraction preserves cell values, not reviewer comments",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-    if chart_part_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-charts",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {chart_part_count} chart part(s); extraction preserves source cell values, not charted review summaries",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-    if pivot_table_part_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-pivot-tables",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {pivot_table_part_count} pivot table part(s); extraction preserves worksheet values, not pivot cache or aggregation semantics",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-
-    let mut conditional_formatting_count = 0usize;
-    let mut data_validation_count = 0usize;
-    let mut autofilter_count = 0usize;
-    let mut hyperlink_count = 0usize;
-    for worksheet_name in worksheet_names {
-        let mut xml = String::new();
-        let Ok(mut worksheet) = archive.by_name(&worksheet_name) else {
-            continue;
-        };
-        if worksheet.read_to_string(&mut xml).is_err() {
-            continue;
-        }
-        if let Ok(counts) = count_xml_elements(
-            &xml,
-            &[
-                b"conditionalFormatting",
-                b"dataValidation",
-                b"autoFilter",
-                b"hyperlink",
-            ],
-        ) {
-            conditional_formatting_count += counts[0];
-            data_validation_count += counts[1];
-            autofilter_count += counts[2];
-            hyperlink_count += counts[3];
-        }
-    }
-    if conditional_formatting_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-conditional-formatting",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {conditional_formatting_count} conditional formatting region(s); extraction preserves cell values, not style-driven review cues",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-    if data_validation_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-data-validations",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {data_validation_count} data validation rule(s); extraction preserves existing values, not workbook input constraints",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-    if autofilter_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-autofilters",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {autofilter_count} worksheet autofilter(s); extraction preserves rows, not filter visibility semantics",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-    if hyperlink_count > 0 {
-        diagnostics.push(Diagnostic {
-            source: source.to_string(),
-            line: None,
-            severity: Severity::Warning,
-            code: format!(
-                "{}::spreadsheet-hyperlinks",
-                text_artifact_kind_code_prefix(kind)
-            ),
-            message: format!(
-                "{} spreadsheet contains {hyperlink_count} hyperlink(s); extraction preserves displayed cell values, not linked destinations",
-                text_artifact_kind_label(kind)
-            ),
-        });
-    }
-
-    diagnostics
-}
-
-fn count_xml_elements(xml: &str, names: &[&[u8]]) -> Result<Vec<usize>, quick_xml::Error> {
-    use quick_xml::events::Event;
-    use quick_xml::reader::Reader as XmlReader;
-
-    let mut counts = vec![0usize; names.len()];
-    let mut reader = XmlReader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    loop {
-        match reader.read_event()? {
-            Event::Start(element) | Event::Empty(element) => {
-                let local_name = element.local_name();
-                for (index, name) in names.iter().enumerate() {
-                    if local_name.as_ref().as_bytes() == *name {
-                        counts[index] += 1;
-                    }
-                }
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-    }
-    Ok(counts)
-}
-
-fn text_artifact_kind_code_prefix(kind: checks::TextArtifactParserKind) -> &'static str {
-    match kind {
-        checks::TextArtifactParserKind::Bom => "artifact-table::bom",
-        checks::TextArtifactParserKind::Centroid => "artifact-table::centroid",
-        checks::TextArtifactParserKind::Netlist => "artifact-table::netlist",
-    }
-}
-
-fn text_artifact_kind_label(kind: checks::TextArtifactParserKind) -> &'static str {
-    match kind {
-        checks::TextArtifactParserKind::Bom => "BOM",
-        checks::TextArtifactParserKind::Centroid => "centroid",
-        checks::TextArtifactParserKind::Netlist => "netlist",
-    }
-}
-
+/// Map each Gerber attribute issue to its stable report code. The
+/// diagnostic collector supplies the input path, line and issue detail.
 fn gerber_metadata_issue_code(
     kind: &crate::gerber_metadata::GerberMetadataIssueKind,
 ) -> &'static str {
@@ -5570,6 +5217,8 @@ fn gerber_metadata_issue_code(
     }
 }
 
+/// Classify drill parser issues for report filtering without embedding
+/// variable command text, tool numbers or coordinates in the code.
 fn excellon_issue_code(kind: &excellon::ExcellonIssueKind) -> &'static str {
     match kind {
         excellon::ExcellonIssueKind::MissingUnitDeclaration => "excellon::missing-unit",
@@ -5623,6 +5272,9 @@ fn ipc356_issue_code(kind: &ipc356::Ipc356IssueKind) -> &'static str {
     }
 }
 
+/// Append entries in argument order and file order, including repeats.
+/// Stop at the first I/O or JSON error before applying any suppression.
+/// No files means no waivers. Governance examines the combined list.
 fn load_waivers(files: &[PathBuf]) -> Result<Vec<waiver::Waiver>> {
     let mut waivers = Vec::new();
     for path in files {
@@ -5857,6 +5509,25 @@ fn print_violation(index: usize, violation: &Violation) {
 }
 
 #[cfg(test)]
+/// Write fixture bytes in order, using an explicit directory entry for names ending in slash.
+fn write_zip_entries(path: &std::path::Path, entries: &[(&str, &[u8])]) {
+    use std::io::Write as _;
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    for &(name, data) in entries {
+        if name.ends_with('/') {
+            writer.add_directory(name, options).unwrap();
+        } else {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+    }
+    writer.finish().unwrap();
+}
+
+#[cfg(test)]
+/// Exercise application loading, selection, diagnostics and report
+/// delivery with small board and package fixtures shared across tests.
 pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
@@ -9592,7 +9263,11 @@ pub(crate) mod tests {
 
     /// Build a Top and Bottom workbook in that order with independently supplied
     /// rows.
-    fn write_two_sheet_xlsx(path: &std::path::Path, sheet1: &[&[&str]], sheet2: &[&[&str]]) {
+    pub(super) fn write_two_sheet_xlsx(
+        path: &std::path::Path,
+        sheet1: &[&[&str]],
+        sheet2: &[&[&str]],
+    ) {
         use std::io::Write as _;
 
         let file = std::fs::File::create(path).unwrap();

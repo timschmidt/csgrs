@@ -965,7 +965,7 @@ const CENTROID_SIDE_COLUMNS: &[&str] = &[
 
 impl TextArtifactParserKind {
     /// Human-readable table name for the diagnostic text.
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             TextArtifactParserKind::Bom => "BOM",
             TextArtifactParserKind::Centroid => "centroid",
@@ -974,7 +974,7 @@ impl TextArtifactParserKind {
     }
 
     /// Namespace shared by numeric and structural warnings for this table kind.
-    fn code_prefix(self) -> &'static str {
+    pub(crate) fn code_prefix(self) -> &'static str {
         match self {
             TextArtifactParserKind::Bom => "artifact-table::bom",
             TextArtifactParserKind::Centroid => "artifact-table::centroid",

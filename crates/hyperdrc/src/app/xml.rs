@@ -1,4 +1,4 @@
-//! Common XML event checks for SVG and IPC-2581 sidecars. Consumers
+//! Common XML event checks for SVG, IPC-2581 and workbook sidecars. Consumers
 //! choose the element vocabulary. No external resources are loaded.
 //! The scanner retains namespace and nesting state and checks duplicate
 //! attributes. It does not validate a DTD, schema or every XML grammar rule.
@@ -15,7 +15,18 @@ pub(super) trait Inventory: Default {
 
     /// Visit a selected tag's normalized attribute, excluding namespace
     /// declarations. Unprefixed attributes have no namespace.
-    fn attribute(&mut self, root: bool, namespace: Option<&str>, key: &str, value: Cow<'_, str>);
+    fn attribute(
+        &mut self,
+        _root: bool,
+        _namespace: Option<&str>,
+        _key: &str,
+        _value: Cow<'_, str>,
+    ) {
+    }
+
+    /// Finish a paired or empty element, including tags whose attributes
+    /// were not selected. Flat inventories need no nesting state.
+    fn end(&mut self) {}
 }
 
 /// Check XML character ranges after decoding a reference. XML 1.1
@@ -132,8 +143,14 @@ fn read<T: Inventory>(text: &str, start: &mut usize) -> Result<T> {
                         summary.attribute(root, ns.map(|n| n.0), key.as_ref(), value);
                     }
                 }
+                if !opens {
+                    summary.end();
+                }
             }
-            Event::End(_) => depth = depth.checked_sub(1).context("unexpected closing tag")?,
+            Event::End(_) => {
+                depth = depth.checked_sub(1).context("unexpected closing tag")?;
+                summary.end();
+            }
             Event::Text(value) => {
                 ensure!(!value.contains("]]>"), "unexpected CDATA terminator");
                 ensure!(

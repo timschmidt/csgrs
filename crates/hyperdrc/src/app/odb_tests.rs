@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::path::Path;
 
+use super::write_zip_entries as zip_job;
 use super::{explicit_package_inputs, manufacturing_handoff_diagnostics};
 use crate::io::{self, IoAdapter, IoRole};
 use crate::report::{Diagnostic, Severity};
@@ -38,21 +39,6 @@ fn message<'a>(rows: &'a [Diagnostic], kind: &str) -> &'a str {
         .unwrap_or_else(|| panic!("missing {code} in {rows:?}"));
     assert!(found.next().is_none(), "{rows:?}");
     &first.message
-}
-
-/// Write an explicit directory entry for names ending in slash.
-fn zip_job(path: &Path, entries: &[(&str, &[u8])]) {
-    let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-    let options = zip::write::SimpleFileOptions::default();
-    for &(name, data) in entries {
-        if name.ends_with('/') {
-            writer.add_directory(name, options).unwrap();
-        } else {
-            writer.start_file(name, options).unwrap();
-            writer.write_all(data).unwrap();
-        }
-    }
-    writer.finish().unwrap();
 }
 
 /// Wrap the same directory and two files in a TAR stream.

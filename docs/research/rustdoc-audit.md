@@ -53649,6 +53649,56 @@ Local evidence branch `rustdoc-exchange-evidence-20261217` at
 `c28614f1db9df62567f66f21ca9be256710ea5f0` retains `docs/evidence/2026-12-17-exchange-evidence`
 (58 files, 874,215 bytes, digest `eb310d4e56bbc0ef1393e92d63eea054b68318bb2242b75114164f3d42cb3042`).
 
+## HyperDRC workbook warnings and waiver files (17 December 2026)
+
+Base `e42f4d336418c6b174f1f81e52d60825e797fba6`. P6, P19, P26, P30 and P37.
+Reviewed workbook selection, diagnostic collection, the Gerber and
+Excellon issue maps, combined waiver loading and corresponding fixtures
+in `crates/hyperdrc/src/app.rs`. Read the extracted package inspector
+`crates/hyperdrc/src/app/xlsx.rs`, shared XML event checks in
+`crates/hyperdrc/src/app/xml.rs` and new regression suites
+`crates/hyperdrc/src/app/workbook_tests.rs` and
+`crates/hyperdrc/src/app/waiver_tests.rs`. Traced the fixture writer
+from `crates/hyperdrc/src/app/odb_tests.rs`, the role names and codes
+in `crates/hyperdrc/src/checks/artifacts.rs`, loading, matching and
+governance in `crates/hyperdrc/src/waiver.rs` and generated stubs in
+`crates/hyperdrc/src/baseline.rs`. These reads do not establish
+whole-file review of the surrounding application or check modules.
+
+Seventeen cases failed on the base. Six controls passed. With a
+misspelled layer selector the CLI suppressed an F.Cu finding despite
+the supplied B.Cu restriction. Unknown keys now reject the file before
+matching. Generated stubs still waived the same single finding.
+A package with one image, one comment, one filter and a chart style
+produced two images, two comments, two filters and a spurious chart.
+The corrected CLI retained the three single counts and discarded a
+foreign hyperlink. Malformed worksheet parts lose provisional counts,
+preserve other sheets' evidence and qualify the remaining totals.
+A truncated sheet showed why an empty range establishes only the
+absence of cached values in that range. A missing tab reported three
+distinct inspection failures. The ZIP pass checks conventional names,
+reads each selected XML member in memory without a separate size cap
+and does not validate schemas, relationships or formula results.
+
+Authored declaration gaps in app.rs fell from seven to zero in the
+library and eight to zero in the test build. Both default and docs.rs
+library inventories had no remaining declaration gaps, including hidden
+items. Each build checked 27 rendered passages and 719 derived methods
+on 264 defining pages. Expanded test registrations with prose rose
+from 2,221 of 2,360 to 2,241 of 2,380. All 130 registrations in app.rs
+and the two new suites have prose. Inventory remains separate from review.
+
+Workspace formatting, all-feature HyperDRC library and test Clippy,
+417 debug library tests, three integration tests, five doctests and
+308 optimized tests passed. Both profiles exercised all 20 new cases.
+The optimized set retained all 274 base controls. The existing deferred
+waiver governance control ran in debug. No performance comparison was
+attempted. Full workflows remain waived.
+
+Local evidence branch `rustdoc-workbook-evidence-20261217` at
+`2bd69e7d5f28cad6e82646c7e1769c27e7024d1a` retains `docs/evidence/2026-12-17-workbook-evidence`
+(60 files, 614,345 bytes, digest `1bb0d6a8b54b48e753498fc5165f053b49eb8527611767253edd435ea7c46fc9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

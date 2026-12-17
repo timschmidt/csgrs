@@ -97,6 +97,11 @@ CAM engine: a passing report does not guarantee manufacturability.
 - JUnit reports zero skipped cases in its active-finding suite. The waived
   property retains the waiver count. Display strings replace characters
   excluded by XML 1.0 with U+FFFD.
+- Workbook diagnostics name unreadable tabs and XML parts. A failed
+  worksheet scan contributes no partial feature counts. A single base
+  format plus a single cell format no longer triggers a style warning.
+- Unknown JSON keys in waiver files and entries now stop loading before
+  matching. Check selector spelling, particularly `layers`.
 - Unscoped waivers, including blank-only selectors, leave findings active.
   Waiver governance reports an unverified review date when the system cannot
   supply a current UTC day.

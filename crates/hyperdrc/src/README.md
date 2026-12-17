@@ -92,7 +92,9 @@ The source tree follows a few explicit boundaries:
 - [`waiver.rs`](waiver.rs) defines JSON waiver parsing, matching by stable
   violation ID, check name, layer list, and message text, plus governance
   validation for waiver metadata completeness and freshness (reason, owner,
-  ISO `YYYY-MM-DD` review date, source, and geometry hash).
+  ISO `YYYY-MM-DD` review date, source, and geometry hash). Unrecognized
+  fields in the file or an entry stop loading before any suppression.
+  A misspelled selector could otherwise broaden a waiver.
 
 ## Input And Conversion
 
@@ -136,6 +138,12 @@ The source tree follows a few explicit boundaries:
   tab must supply rows in each workbook for that role. Selected sheets
   merge by normalized name and column occurrence. See the
   [numeric input boundaries](checks/README.md#tables-and-reference-matching).
+- [Workbook metadata](app/xlsx.rs) checks conventional XLSX and XLSM
+  package parts independently of selected tabs. Unreadable XML parts
+  produce warnings with member names. Worksheet feature totals include
+  only complete scans. Cached ranges, formulas and merged regions have
+  separate diagnostics, so a range can lack cached values even when
+  other worksheet evidence survives.
 - [GenCAD](app/gencad.rs) counts compact rows and named declarations.
   Placement, pin and route details can supply numeric evidence without
   becoming extra components, signals or routes. A malformed record
