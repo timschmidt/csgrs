@@ -2,8 +2,10 @@
 
 #[path = "polynomial_curve.rs"]
 mod polynomial_curve;
-/// Expose implicit polynomial zero sets and their individually selected real branches.
-pub use polynomial_curve::{PolynomialCurveBranch2, PolynomialCurveSet2};
+/// The slab and root ordinal select one branch of a possibly reducible equation.
+pub use polynomial_curve::PolynomialCurveBranch2;
+/// A valid empty collection is possible when the equation has no zeros in the box.
+pub use polynomial_curve::PolynomialCurveSet2;
 pub(crate) use polynomial_curve::{
     PolynomialLineSection2, PolynomialLineSections2, polynomial_is_zero,
 };
@@ -17,10 +19,12 @@ mod curve_fidelity;
 mod curve_injectivity;
 #[path = "curve_subdivision.rs"]
 mod curve_subdivision;
-/// Expose the source correspondence and metric used to qualify transformed parallels.
-pub use curve_fidelity::{
-    CurveParallelFidelity2, CurveParallelFidelityMetric2, CurveParallelFidelityTransform2,
-};
+/// Restricting a generated span preserves its original error bound.
+pub use curve_fidelity::CurveParallelFidelity2;
+/// The metric describes source fidelity separately from predicate certainty.
+pub use curve_fidelity::CurveParallelFidelityMetric2;
+/// Nonuniform scaling can change the distance to the source.
+pub use curve_fidelity::CurveParallelFidelityTransform2;
 pub(crate) use curve_fidelity::{
     ParallelFidelityConstruction2, ParallelFidelityConstructionData2, ParallelFidelityEdit2,
     ParallelFidelityReceipt2, ParallelFidelitySource2, ParallelFidelityStep2,
@@ -47,8 +51,10 @@ mod curve_fillet;
 #[path = "curve_fillet_centers.rs"]
 mod curve_fillet_centers;
 pub(crate) use curve_corner_cuts::*;
-/// Expose circular corner solutions and their exact incident contact records.
-pub use curve_fillet::{CurveFillet2, CurveFilletContact2};
+/// A single radius may admit several centers or a continuous family.
+pub use curve_fillet::CurveFillet2;
+/// Point selection can retain several visits to the same position.
+pub use curve_fillet::CurveFilletContact2;
 pub(crate) use curve_fillet::{FilletConstraintBinding2, FilletContactChart2};
 use curve_fillet::{FilletCornerSelection2, fillet_corner_from_center};
 pub(crate) use curve_fillet_centers::*;

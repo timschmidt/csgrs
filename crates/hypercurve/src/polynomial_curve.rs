@@ -191,20 +191,40 @@ pub(crate) struct PolynomialLineSection2 {
 /// A finite section, or a certified common supporting line. The latter still
 /// needs both active domains clipped before publishing an overlap or contact.
 pub(crate) enum PolynomialLineSections2 {
-    Isolated(Vec<PolynomialLineSection2>),
+    /// Discrete intersections in the current chart, possibly empty. A point can have an
+    /// unresolved tangent orientation.
+    Isolated(
+        /// Selected abscissas paired with their correlated point images and available
+        /// crossing signs.
+        Vec<PolynomialLineSection2>,
+    ),
     /// Source abscissas at the authored line's parameters zero and one.
-    SharedLine([Real; 2]),
+    SharedLine(
+        /// Images of line coordinates zero and one in the branch chart, preserving the
+        /// line's orientation.
+        [Real; 2],
+    ),
 }
 
 /// Exact sign queries of a branch point against one line.
 struct LineSectionForms {
+    /// Constant denominator used to query polynomial signs through the rational form
+    /// evaluator.
     one: hypersolve::BivariatePolynomial,
+    /// Partial derivative of the graph equation in the fiber direction, used to orient
+    /// transverse crossings toward increasing abscissa.
     fy: hypersolve::BivariatePolynomial,
     /// For a non-vertical line, `dy*x - dx*y + (dx*y0 - dy*x0)`, which
     /// vanishes exactly on the line, and `dy*F_y + dx*F_x`.
     sloped: Option<[hypersolve::BivariatePolynomial; 2]>,
 }
 
+/// Distinguish an optional tangent classification from a refused proof.
+fn optional_cross_sign(sign: Classification<RealSign>) -> ExactCurveResult<Option<RealSign>> {
+    decided(crate::policy::optional_predicate(sign))
+}
+
+/// Reverse the orientation of a signed contact while retaining zero for tangency.
 fn negate(sign: RealSign) -> RealSign {
     match sign {
         RealSign::Positive => RealSign::Negative,
@@ -213,6 +233,8 @@ fn negate(sign: RealSign) -> RealSign {
     }
 }
 
+/// Attribute an undecided graph query to implicit polynomial evaluation, preserving the
+/// predicate or resource reason.
 fn blocked(reason: UncertaintyReason) -> ExactCurveError {
     ExactCurveError::blocked(
         CurveOperation2::Evaluation,
@@ -221,6 +243,8 @@ fn blocked(reason: UncertaintyReason) -> ExactCurveError {
     )
 }
 
+/// Report invalid branch data or construction under implicit polynomial evaluation with
+/// the original cause.
 fn invalid(cause: CurveError) -> ExactCurveError {
     ExactCurveError::invalid(
         CurveOperation2::Evaluation,
@@ -229,6 +253,8 @@ fn invalid(cause: CurveError) -> ExactCurveError {
     )
 }
 
+/// Require a decided value before consuming a branch predicate. Preserve uncertainty as
+/// an evaluation blocker.
 fn decided<T>(value: Classification<T>) -> ExactCurveResult<T> {
     match value {
         Classification::Decided(value) => Ok(value),
@@ -257,6 +283,8 @@ pub(crate) fn polynomial_is_zero(
     Ok(true)
 }
 
+/// Import a selected solver root in the source coordinate system under strict
+/// predicates, allowing abscissas outside the unit interval.
 fn parameter(root: &AlgebraicRootRepresentation) -> ExactCurveResult<BezierParameter2> {
     decided(
         BezierParameter2::from_algebraic_root_representation_unbounded(root, &CurveContext::STRICT)
@@ -594,6 +622,8 @@ impl PolynomialCurveBranch2 {
             .is_some()
     }
 
+    /// Return a numerator and denominator for the horizontal or vertical image
+    /// coordinate in source variables, when the retained maps can be pulled back.
     fn coordinate_form(
         &self,
         axis: usize,
@@ -613,6 +643,8 @@ impl PolynomialCurveBranch2 {
         )
     }
 
+    /// Substitute the final similarity and then the rational maps in reverse order to
+    /// express an image query on the source chart. A failed composition returns no form.
     fn pullback_form(
         &self,
         numerator: hypersolve::BivariatePolynomial,
@@ -667,6 +699,8 @@ impl PolynomialCurveBranch2 {
         Ok(Some(contacts))
     }
 
+    /// Clone the requested endpoint in traversal order. Reversal exchanges the start and
+    /// end without changing either point.
     pub(crate) fn endpoint(&self, start: bool) -> CurvePoint2 {
         self.endpoints[usize::from(start == self.reversed)].clone()
     }
@@ -868,17 +902,10 @@ impl PolynomialCurveBranch2 {
                 bivariate_subtract,
             };
             let sign = |polynomial: &hypersolve::BivariatePolynomial| {
-                match crate::bezier_offset::point_rational_form_sign(
-                    point, polynomial, &one, policy,
+                optional_cross_sign(
+                    crate::bezier_offset::point_rational_form_sign(point, polynomial, &one, policy)
+                        .map_err(invalid)?,
                 )
-                .map_err(invalid)?
-                {
-                    Classification::Decided(sign) => Ok(Some(sign)),
-                    Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                        Err(blocked(UncertaintyReason::BudgetExhausted))
-                    }
-                    Classification::Uncertain(_) => Ok(None),
-                }
             };
             let equation = self.topology().geometric_equation();
             let fy = derivative(equation, CurveResultantParameter::Second);
@@ -1157,6 +1184,9 @@ impl PolynomialCurveBranch2 {
         }
     }
 
+    /// Intersect a line already expressed in source coordinates. Pull back the retained
+    /// endpoints through the inverse similarity and transport each incidence and cross
+    /// sign to the image plane.
     fn image_source_line_sections(
         &self,
         source_line: &crate::LineSeg2,
@@ -1336,19 +1366,8 @@ impl PolynomialCurveBranch2 {
             })
         };
         let sign = |point: &CurvePoint2, polynomial: &BivariatePolynomial| {
-            match crate::bezier_offset::point_rational_form_sign(
-                point,
-                polynomial,
-                &forms().one,
-                policy,
-            )
-            .map_err(invalid)?
-            {
-                Classification::Uncertain(UncertaintyReason::BudgetExhausted) => {
-                    Err(blocked(UncertaintyReason::BudgetExhausted))
-                }
-                value => Ok(value),
-            }
+            crate::bezier_offset::point_rational_form_sign(point, polynomial, &forms().one, policy)
+                .map_err(invalid)
         };
         let compare = |value: &CurveParameter2, boundary: &CurveParameter2| {
             decided(value.cmp_by_refinement(boundary, policy).map_err(invalid)?)
@@ -1381,29 +1400,29 @@ impl PolynomialCurveBranch2 {
                 }));
             }
             let forms = forms();
-            if let Some([residual, _]) = &forms.sloped {
-                match sign(&point, residual)? {
-                    Classification::Decided(RealSign::Zero) => {}
-                    Classification::Decided(_) => return Ok(None),
-                    Classification::Uncertain(reason) => return Err(blocked(reason)),
-                }
+            if let Some([residual, _]) = &forms.sloped
+                && decided(sign(&point, residual)?)? != RealSign::Zero
+            {
+                return Ok(None);
             }
-            let cross = match (sign(&point, &forms.fy)?, &forms.sloped) {
-                (Classification::Decided(RealSign::Zero), _) if interior => {
+            let cross = match (
+                optional_cross_sign(sign(&point, &forms.fy)?)?,
+                &forms.sloped,
+            ) {
+                (Some(RealSign::Zero), _) if interior => {
                     // Every open-slab fiber root is simple.
                     return Err(invalid(CurveError::InvalidBezierAlgebraicParameter));
                 }
-                (Classification::Decided(RealSign::Zero) | Classification::Uncertain(_), _) => None,
-                (Classification::Decided(_), None) => Some(dy_sign()?),
-                (Classification::Decided(fy_sign), Some([_, tangent])) => {
-                    match sign(&point, tangent)? {
-                        Classification::Decided(sign) if fy_sign == RealSign::Negative => {
-                            Some(negate(sign))
+                (Some(RealSign::Zero) | None, _) => None,
+                (Some(_), None) => Some(dy_sign()?),
+                (Some(fy_sign), Some([_, tangent])) => optional_cross_sign(sign(&point, tangent)?)?
+                    .map(|cross| {
+                        if fy_sign == RealSign::Negative {
+                            negate(cross)
+                        } else {
+                            cross
                         }
-                        Classification::Decided(sign) => Some(sign),
-                        Classification::Uncertain(_) => None,
-                    }
-                }
+                    }),
             };
             Ok(Some(PolynomialLineSection2 {
                 parameter,
@@ -1480,6 +1499,8 @@ impl PolynomialCurveBranch2 {
         )? == RealSign::Zero)
     }
 
+    /// Recover the checked fiber root at the topology's slab sample. This representative
+    /// belongs to the parent branch and may lie outside a later trim.
     fn checked_slab_sample(&self) -> ExactCurveResult<CurvePoint2> {
         let slab = &self.topology().slabs()[self.slab];
         let root = &slab.roots()[self.root];
@@ -1635,6 +1656,9 @@ impl PolynomialCurveBranch2 {
         }
     }
 
+    /// Locate all preimages of a point after an additional rational map. Distinguish a
+    /// constant image from a finite list, respecting excluded denominators before
+    /// admitting a whole domain.
     pub(crate) fn mapped_point_locations(
         &self,
         point: &CurvePoint2,
@@ -1703,6 +1727,8 @@ impl PolynomialCurveBranch2 {
         }
     }
 
+    /// Compose one coordinate of an optional additional map with the branch image,
+    /// preserving its denominator for exact section and derivative queries.
     fn mapped_coordinate_form(
         &self,
         axis: usize,
@@ -1725,6 +1751,9 @@ impl PolynomialCurveBranch2 {
     // constant, but does not admit those excluded parameters. Retained maps
     // have nonzero denominator proofs; an extra map needs either a nonzero
     // box proof or a complete guard census before publishing its domain.
+    /// Test whether both rational coordinates have zero tangent derivative modulo the
+    /// reduced equation. A proof applies wherever the map is defined and does not remove
+    /// pole exclusions. An inconclusive test returns false.
     fn certifies_constant_image(&self, map: Option<&crate::RationalMap2>) -> bool {
         use hypersolve::bivariate_arithmetic::{
             bivariate_multiply as mul, bivariate_parameter_derivative as derivative,
@@ -1751,6 +1780,8 @@ impl PolynomialCurveBranch2 {
         })
     }
 
+    /// Find the sole preimage when it exists. A finite list with multiple visits blocks
+    /// this single-location query as unsupported.
     fn nonlinear_point_parameter(
         &self,
         point: &CurvePoint2,
@@ -1784,6 +1815,9 @@ impl PolynomialCurveBranch2 {
         )
     }
 
+    /// Recover ordered, distinct preimages using a matching injective construction or a
+    /// coordinate section. Check both coordinates of each candidate and defer continuous
+    /// sections to the caller's constant-image analysis.
     fn nonlinear_point_parameters_in_map(
         &self,
         point: &CurvePoint2,
@@ -1980,6 +2014,9 @@ impl PolynomialCurveBranch2 {
         Ok(decided(expected.same_point(point, policy))?.then_some(parameter))
     }
 
+    /// Check the retained closed interval in source coordinates, reusing the stored
+    /// endpoints even after reversal. Evaluate and map an interior fiber only after
+    /// deciding membership.
     pub(super) fn point_at(
         &self,
         value: &CurveParameter2,
@@ -2001,6 +2038,9 @@ impl PolynomialCurveBranch2 {
         self.map_point(self.interior_point(value, policy)?, policy)
     }
 
+    /// Select the interior ordinate by its slab rank, preserving selected abscissa
+    /// dependencies. Require a complete strict fiber census consistent with the admitted
+    /// slab and propagate isolation limits.
     fn interior_point(
         &self,
         value: &CurveParameter2,
@@ -2194,6 +2234,8 @@ impl PolynomialCurveBranch2 {
         result
     }
 
+    /// Require an increasing interval, recover both exact endpoints on the current
+    /// branch and retain traversal, chart and map history on the restriction.
     pub(crate) fn restricted(
         &self,
         start: CurveParameter2,
@@ -2210,6 +2252,9 @@ impl PolynomialCurveBranch2 {
         Ok(result)
     }
 
+    /// Tighten the source rectangle where strict endpoint enclosures allow, then
+    /// transport it to the image. An inconclusive tightening leaves the wider source
+    /// bound in force.
     pub(super) fn bounds(&self) -> ExactCurveResult<Aabb2> {
         let domain = self.topology().domain();
         let mut lower = domain.first[0].clone();
@@ -2235,6 +2280,9 @@ impl PolynomialCurveBranch2 {
         ))
     }
 
+    /// Propagate the enclosing rectangle through each guarded rational map and bound the
+    /// four corners after the final similarity. Forward denominator and enclosure
+    /// failures.
     fn image_box(&self, mut bounds: Aabb2) -> ExactCurveResult<Aabb2> {
         for map in &self.maps {
             bounds = map.bounds(&bounds)?;
@@ -2286,6 +2334,8 @@ impl Curve2 {
         }
     }
 
+    /// Install a selected graph branch as an immutable top-level curve with its own
+    /// parameter domain and fresh evaluation caches.
     pub(crate) fn from_polynomial_branch(branch: PolynomialCurveBranch2) -> Self {
         Self {
             data: Arc::new(CurveData2 {
@@ -2441,6 +2491,109 @@ mod policy_tests {
             crate::CurveCertainty::Approximate512Consumed
         );
     }
+
+    /// An unclassified tangent may survive an ordinary sign decline. Even
+    /// outside the scope that refused work or storage, a refusal must escape.
+    #[test]
+    fn optional_cross_sign_keeps_resource_diagnostics() {
+        use Classification::{Decided, Uncertain};
+        use UncertaintyReason::{BudgetExhausted, RealSign as SignDeclined, StorageUnavailable};
+        for sign in [RealSign::Positive, RealSign::Zero, RealSign::Negative] {
+            assert_eq!(optional_cross_sign(Decided(sign)).unwrap(), Some(sign));
+        }
+        assert_eq!(optional_cross_sign(Uncertain(SignDeclined)).unwrap(), None);
+        for reason in [BudgetExhausted, StorageUnavailable] {
+            assert!(
+                matches!(optional_cross_sign(Uncertain(reason)),
+                Err(ExactCurveError::Blocked(b)) if b.reason()==reason &&
+                b.operation()==CurveOperation2::Evaluation &&
+                b.family()==Some(CurveFamily2::ImplicitPolynomial)),
+                "{reason:?}"
+            );
+        }
+    }
+
+    /// The orientation-reversing map (x,y) ↦ (3−x, 2y+1) has determinant −2.
+    /// Work denial must reach both the rectangle proofs and the point image.
+    #[test]
+    fn rational_image_and_box_proofs_observe_refusal() {
+        use crate::test_support::{after_denial, point as p};
+        let map = crate::RationalMap2::from_affine(&[-1, 0, 0, 2, 3, 1].map(Real::from));
+        let domain = Aabb2::new_unchecked(p(0, 0), p(2, 3));
+        let point = CurvePoint2::from(p(2, 3));
+        let check = || {
+            let image = map.bounds(&domain).unwrap();
+            assert_eq!(image.min(), &p(1, 1));
+            assert_eq!(image.max(), &p(3, 7));
+            map.certify_injective_on(&domain).unwrap();
+            assert!(map.certify_injective_orientation_on(&domain).unwrap());
+            assert_eq!(
+                point.rational_image(&map).unwrap().coordinates(),
+                Some(&p(1, 7))
+            );
+        };
+        check();
+        after_denial(|| {
+            let refused = |err| {
+                matches!(err,Some(ExactCurveError::Blocked(b))
+                if b.reason() == UncertaintyReason::BudgetExhausted && b.operation() == CurveOperation2::Construction)
+            };
+            assert_eq!(
+                [
+                    refused(map.bounds(&domain).err()),
+                    refused(map.certify_injective_on(&domain).err()),
+                    refused(map.certify_injective_orientation_on(&domain).err()),
+                    refused(point.rational_image(&map).err())
+                ],
+                [true; 4]
+            )
+        });
+        check();
+    }
+
+    /// A previously solved parabola must still refuse fresh admission or
+    /// mapping after a stop. Replay then carries the vertex to (3, 1).
+    #[test]
+    fn polynomial_admission_and_rational_image_observe_refusal() {
+        use crate::test_support::{after_denial, assert_same_point, point as p};
+        let equation = hypersolve::BivariatePolynomial::new(vec![
+            vec![0.into(), 1.into()],
+            vec![],
+            vec![(-1).into()],
+        ]);
+        let topology = decompose_bivariate_curve(
+            &equation,
+            &BivariateCurveDomain {
+                first: [(-1).into(), 1.into()],
+                second: [(-1).into(), 2.into()],
+            },
+            Default::default(),
+        )
+        .unwrap();
+        let import = || PolynomialCurveSet2::from_topology(topology.clone(), Default::default());
+        let set = import().unwrap();
+        let branch = &set.curves()[0];
+        let map = crate::RationalMap2::from_affine(&[-1, 0, 0, 2, 3, 1].map(Real::from));
+        after_denial(|| {
+            let refused = |err| {
+                matches!(err,Some(ExactCurveError::Blocked(b))
+                if b.reason()==UncertaintyReason::BudgetExhausted)
+            };
+            assert_eq!(
+                [
+                    refused(import().err()),
+                    refused(branch.rational_image(&map).err())
+                ],
+                [true; 2]
+            )
+        });
+        let set = import().unwrap();
+        let image = set.curves()[0].rational_image(&map).unwrap();
+        for (t, expected) in [(-1, p(4, 3)), (0, p(3, 1)), (1, p(2, 3))] {
+            let actual = image.point_at(&Real::from(t).into()).unwrap();
+            assert_same_point(&actual, &expected.into(), &CurveContext::STRICT);
+        }
+    }
 }
 
 /// Rebuild endpoints in the source polynomial chart after another defining equation has
@@ -2449,6 +2602,9 @@ mod policy_tests {
 mod source_chart_tests {
     use super::*;
 
+    /// For the image x ↦ x + x²/4 of a parabola, replace the boundary witnesses with
+    /// their mapped coordinates and check that source replay recovers (−1, 1) and (1,
+    /// 1).
     #[test]
     fn source_chart_rebuilds_endpoints_certified_in_another_definition() {
         let p = |rows: Vec<Vec<i32>>| {

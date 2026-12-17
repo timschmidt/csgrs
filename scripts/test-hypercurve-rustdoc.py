@@ -6,8 +6,43 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from check_rustdoc_html import Introduction
+from check_rustdoc_html import Introduction, check_introduction
 from check_rustdoc_items import diagnostics, item_coverage
+
+
+REVIEWED_EXPORTS = {
+    "CurveFillet2", "CurveFilletContact2", "CurveParallelFidelity2",
+    "CurveParallelFidelityMetric2", "CurveParallelFidelityTransform2",
+    "CurvePoint2", "CurvePointAffineForm2", "CurvePointDefinition2",
+    "CurvePointRationalForm2", "PolynomialCurveBranch2", "PolynomialCurveSet2",
+}
+
+
+def check_root_introductions(root):
+    """Catch repeated summaries on pages inlined through multiple use declarations."""
+    required = REVIEWED_EXPORTS.copy()
+    errors = []
+    for kind in ("struct", "enum", "trait", "fn", "type", "constant", "union"):
+        for page in sorted(root.glob(f"{kind}.*.html")):
+            required.discard(page.stem.split(".", 1)[1])
+            if error := check_introduction(page):
+                errors.append(error)
+    errors.extend(f"missing root page for {name}" for name in sorted(required))
+    if errors:
+        raise SystemExit("\n".join(errors))
+
+
+def check_export_docs(report):
+    """Require the root binding's own summary even if its target has documentation."""
+    index = report["index"]
+    required = REVIEWED_EXPORTS.copy()
+    for key in index[str(report["root"])]["inner"]["module"]["items"]:
+        item = index[str(key)]
+        binding = item["inner"].get("use")
+        if binding and item["visibility"] == "public" and (item["docs"] or "").strip():
+            required.discard(binding["name"])
+    if required:
+        raise SystemExit(f"missing documented root exports: {sorted(required)}")
 
 
 def check_diameter_projection(root):
@@ -59,6 +94,9 @@ def check_reviewed_sources(report):
         "curve_fillet.rs",
         "curve_fillet_centers.rs",
         "curve_vector.rs",
+        "polynomial_curve.rs",
+        "rational_map.rs",
+        "rational_map/tests.rs",
         "rational_bezier_general/circle_incidence_tests.rs",
     ):
         paths = {item["span"]["filename"] for item in items
@@ -121,7 +159,11 @@ if __name__ == "__main__":
         report = json.loads(args.artifact.read_text())
         check_helper_intervals(report)
         check_reviewed_sources(report)
+        check_export_docs(report)
         if args.library:
-            check_test_only_docs(report, json.loads(args.library.read_text()))
+            library = json.loads(args.library.read_text())
+            check_test_only_docs(report, library)
+            check_export_docs(library)
     else:
         check_diameter_projection(args.artifact)
+        check_root_introductions(args.artifact)

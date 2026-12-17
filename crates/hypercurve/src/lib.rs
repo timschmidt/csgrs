@@ -201,12 +201,24 @@ pub use classify::LineSide;
 /// support admission, work allowance or checked storage.
 pub use classify::UncertaintyReason;
 pub use contour::{Contour2, ContourPointLocation, FillRule};
+/// Specify the radius and any exact constraints needed to select a circular corner.
+pub use curve::CurveFillet2;
+/// Identify a fillet contact in the original incident curve's chart.
+pub use curve::CurveFilletContact2;
+/// Inspect a generated span's source, signed offset and guarantee after later edits.
+pub use curve::CurveParallelFidelity2;
+/// Distinguish exact image equality from a bound at matching source parameters.
+pub use curve::CurveParallelFidelityMetric2;
+/// Follow the reference parallel through one of the maps applied to the output.
+pub use curve::CurveParallelFidelityTransform2;
+/// Evaluate a selected real branch in its original parameter even after mapping.
+pub use curve::PolynomialCurveBranch2;
+/// Recover all admitted branches and isolated points from certified topology.
+pub use curve::PolynomialCurveSet2;
 pub use curve::{
     Curve2, CurveCornerMode2, CurveCornerNoSolution2, CurveCornerSolutions2, CurveDerivative2,
-    CurveFamily2, CurveFillet2, CurveFilletContact2, CurveGeometry2, CurveLoopOrientation2,
-    CurveParallelFidelity2, CurveParallelFidelityMetric2, CurveParallelFidelityTransform2,
-    CurveParameterSide2, CurvePath2, CurveSpanRange2, CurveVector2, NativeBezierFragment2,
-    PolynomialCurveBranch2, PolynomialCurveSet2,
+    CurveFamily2, CurveGeometry2, CurveLoopOrientation2, CurveParameterSide2, CurvePath2,
+    CurveSpanRange2, CurveVector2, NativeBezierFragment2,
 };
 pub use curve_box_containment::{BoxBoundary2, CurveBoxContainment2, CurveBoxEscape2};
 pub(crate) use curve_intersection::CurveIntersectionCandidates2;
@@ -224,10 +236,15 @@ pub use curve_path_intersection::{
     CurvePathIntersectionParameterComponent2, CurvePathIntersectionResult2,
     CurvePathIntersectionTopology2, CurvePathSplit2,
 };
+/// Compare selected points directly when separate coordinates are unavailable.
+pub use curve_point::CurvePoint2;
+/// Query a linear combination of both coordinates plus a constant.
+pub use curve_point::CurvePointAffineForm2;
 pub(crate) use curve_point::CurvePointData2;
-pub use curve_point::{
-    CurvePoint2, CurvePointAffineForm2, CurvePointDefinition2, CurvePointRationalForm2,
-};
+/// Inspect a point's construction for replay without rounding its coordinates.
+pub use curve_point::CurvePointDefinition2;
+/// Compare a rational expression to a scalar where its weight is nonzero.
+pub use curve_point::CurvePointRationalForm2;
 pub use curve_region_boolean::{
     CurveRegionBooleanOperand2, CurveRegionBooleanResults2, CurveRegionCarrier2,
     CurveRegionIntersectionBlocker2, CurveRegionIntersectionContact2,

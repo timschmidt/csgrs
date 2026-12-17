@@ -33,6 +33,16 @@ fn blocked() -> ExactCurveError {
     )
 }
 
+/// Poll the shared work scope before enclosing a box and before returning
+/// either its image or the Jacobian certificate. The poll charges no units.
+fn box_proof_after_work<T>(value: T) -> ExactCurveResult<T> {
+    ExactCurveError::decided_for(
+        CurveOperation2::Construction,
+        CurveFamily2::ImplicitPolynomial,
+        crate::policy::decided_after_work(value),
+    )
+}
+
 impl RationalMap2 {
     /// Retains the definition without cancelling any denominator factor.
     pub fn new(numerators: [BivariatePolynomial; 2], denominator: BivariatePolynomial) -> Self {
@@ -146,9 +156,11 @@ impl RationalMap2 {
     }
 
     /// A conservative image enclosure, after proving the denominator nonzero
-    /// over the whole input box. Failure to enclose is a typed blocker; it is
-    /// not evidence that the map has a pole. No subdivision is performed.
+    /// over the whole input box. An identically zero weight interval is invalid.
+    /// An inconclusive enclosure blocks the query without proving a pole.
+    /// A denied work scope blocks entry or publication. No subdivision is performed.
     pub fn bounds(&self, domain: &Aabb2) -> ExactCurveResult<Aabb2> {
+        box_proof_after_work(())?;
         let axes = axes(domain);
         let evaluate = |p| RealInterval::evaluate_bivariate_power_basis(p, &axes[0], &axes[1]);
         let weight = evaluate(&self.denominator).ok_or_else(blocked)?;
@@ -165,7 +177,7 @@ impl RationalMap2 {
         let y = evaluate(&self.numerators[1])
             .and_then(|v| v.divide(&weight))
             .ok_or_else(blocked)?;
-        Ok(Aabb2::new_unchecked(
+        box_proof_after_work(Aabb2::new_unchecked(
             Point2::new(x.lower, y.lower),
             Point2::new(x.upper, y.upper),
         ))
@@ -180,8 +192,9 @@ impl RationalMap2 {
     /// is positive definite everywhere. Integrating the positive quadratic
     /// form along the segment between distinct points proves distinct images.
     /// A blocker means this sufficient certificate was unavailable; it does
-    /// not assert noninjectivity. Precision is inherited from strict scalar
-    /// predicates; coefficient growth and total work have no additional bound.
+    /// not assert noninjectivity. Strict scalar predicates govern precision.
+    /// The box and orientation checks respect shared work refusals. There
+    /// is no separate cap on coefficient growth or total work here.
     pub fn certify_injective_on(&self, domain: &Aabb2) -> ExactCurveResult<()> {
         self.certify_injective_orientation_on(domain).map(|_| ())
     }
@@ -268,7 +281,7 @@ impl RationalMap2 {
                 return Err(blocked());
             }
         }
-        Ok(orientation == hyperreal::RealSign::Negative)
+        box_proof_after_work(orientation == hyperreal::RealSign::Negative)
     }
 }
 

@@ -52286,6 +52286,62 @@ Local evidence branch `rustdoc-corner-cuts-20261217` at
 `b4fde421de66cb1896d43f573a5f40eac64a905d` retains `docs/evidence/2026-12-17-corner-cuts`
 (51 files, 800,605 bytes, digest `a55ad0f147c25d7bd5b9e3f3a707c8debe24856536faa4683a1bd7a60869fe21`).
 
+## Hypercurve polynomial sections, rectangle proofs and root exports (17 December 2026)
+
+Base `c14bc900ac564983c72085acd727e709c3801431`. For P14, P17–P20 and
+P37, reviewed the undocumented items and their callers in
+`crates/hypercurve/src/polynomial_curve.rs`, including chart reversal,
+point selection, line sections, pullbacks, fiber evaluation and restriction.
+Read `crates/hypercurve/src/rational_map.rs` and checked rectangle and
+point-image cases in `crates/hypercurve/src/rational_map/tests.rs`.
+This is a partial polynomial source review.
+
+- The map `(3 − x, 2y + 1)` takes `[0,2] × [0,3]` to
+  `[1,3] × [1,7]`. Its determinant is −2. After work refusal, the
+  enclosure and both injectivity queries returned certificates. The
+  point-image control already stopped. Check work on entry to the
+  enclosure and before publishing the box or orientation, preserving
+  construction attribution. Retry rechecks both corners, orientation
+  and the point image. A separate admission control replays the
+  parabola at abscissas −1, 0 and 1 after a refused attempt.
+- The optional crossing-sign match dropped `StorageUnavailable`. Isolating
+  the original match and supplying the explicit classification reproduced
+  the loss without an allocator failure. Use the shared optional predicate
+  for both ordinary and pulled-back tangents, preserving the evaluation
+  blocker. A residual sign remains mandatory. The tests separate both
+  refusals, ordinary sign uncertainty, tangency and both orientations.
+  No claim is made about all allocation sites or cancellation latency.
+
+Reviewed the affected exports in `crates/hypercurve/src/curve.rs` and
+`crates/hypercurve/src/lib.rs`. Ten root pages for branches, fillets,
+parallel fidelity and point queries repeated their introductions. Split
+the groups into individual summaries. In `scripts/test-hypercurve-rustdoc.py`
+check rendered introductions, the eleven reviewed root bindings and
+the three additional source files. The original HTML failed all ten
+cases. Negative controls removed the coordinate form description in both
+reports and the root curve-set summary alone. Both omissions are detected.
+Public HTML passed on 254 default and 268 all-feature pages. Private
+renders include distinct root and nested pages for the map and branch.
+
+The paired inventories closed 26 declarations, one registered test and
+eleven named re-exports with no new gaps. Default and all-feature builds
+respectively document 2,104 of 2,769 and 2,169 of 2,834 registered functions.
+Remaining gaps include 188 non-public declarations, 12 handwritten trait
+members, 665 tests and 226 or 275 named exports. Derived gaps remain
+1,636 or 1,673 plus 43 or 48 additional harness members.
+
+Under the owner's workflow waiver, workspace formatting, Hypercurve
+all-feature library and test Clippy with warnings denied, 11 tool tests,
+private docs, JSON, expansions, 10 doctests per configuration and the
+focused tests passed. The final default run has 25 unit and 41 integration
+tests and the optimized all-feature run has 25 unit and 215 integration
+tests including dispatch, mapped sections, selectors and work budgets.
+These checks do not establish general map injectivity or full coverage.
+
+Local evidence branch `rustdoc-polynomial-images-20261217` at
+`f2400fe9c24a0f29ecd318e1b9cf3f8fc935ee5d` retains `docs/evidence/2026-12-17-polynomial-images`
+(56 files, 576,643 bytes, digest `18ee4c28243a39d760ee2cacf75d0d159e60c0493db3faad9923c3ab1ec5dda6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
