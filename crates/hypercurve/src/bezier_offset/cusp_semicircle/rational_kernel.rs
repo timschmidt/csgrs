@@ -612,9 +612,15 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
         };
 
+        /// Split the discovery envelope at a diameter or angular event
+        /// to classify each regular cell on the selected circle.
         #[derive(Clone)]
         struct Boundary {
+            /// Parameter in the chosen center field for exact order and sign
+            /// tests, retained for the published contact or overlap.
             parameter: BezierAlgebraicSelectedFiberParameter2,
+            /// Prefer a scalar envelope endpoint over a coincident isolated
+            /// root when merging equal cuts.
             represented_endpoint: bool,
         }
 

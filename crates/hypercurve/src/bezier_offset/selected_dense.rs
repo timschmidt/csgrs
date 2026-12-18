@@ -761,6 +761,9 @@ pub(super) fn selected_dense_guided_quadratic_parameters(
     else {
         return Ok(Classification::Decided(None));
     };
+    /// Fractional bits of the grid used to propose root intervals.
+    /// Exact projection signs, root counts and disjointness must
+    /// certify the intervals before the caller checks the sheet.
     const GUIDE_BITS: u32 = 44;
     let denominator_integer = 1_i128 << GUIDE_BITS;
     let denominator = Real::from(denominator_integer);

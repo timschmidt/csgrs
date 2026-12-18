@@ -168,6 +168,9 @@ impl BezierAnalyticParallelPoint2 {
                 RealInterval::evaluate_power_basis(coefficients, parameter)
             };
             let correlated_incidence = (|| {
+                /// Evaluate one enclosure once. On failure leave the correlated
+                /// calculation for the box filter. Tests can log the failed stage
+                /// at the last refinement depth.
                 macro_rules! interval_or_none {
                     ($stage:literal, $value:expr) => {{
                         let value = $value;

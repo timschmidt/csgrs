@@ -6082,8 +6082,8 @@ impl BezierAlgebraicCuspSemicircleRationalParameterMap2 {
                 Classification::Uncertain(reason) => Classification::Uncertain(reason),
             });
         }
-        // Only branches without an in-field predicate need the global
-        // promotion of the contact parameter.
+        /// Promote the contact parameter only on paths without an in-field
+        /// diameter test. Propagate promotion errors and undecided selections.
         macro_rules! promoted_other {
             () => {
                 decided!(

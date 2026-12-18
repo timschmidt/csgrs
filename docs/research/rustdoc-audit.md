@@ -57676,6 +57676,54 @@ Local evidence branch `rustdoc-curve-local-offset-20261218` at
 `335e37117e0022928370834ce5b166b1f64377fe` retains `docs/evidence/2026-12-18-curve-local-offset`
 (34 files, 1,242,670 bytes, digest `687b8e477fa7de469a122e068442aec7e1067be01c95d281ef4f974e38f69ec0`).
 
+## Displaced chord projection and offset kernel bounds (18 December 2026)
+
+At `81c30db0c9620c66d1deec6e13b14badee01fd35` reviewed the local declarations and their use
+in the following Hypercurve offset kernels (P5, P6, P8, P9, P12–P20).
+
+- `crates/hypercurve/src/bezier_offset/algebraic_chord/parallel_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/algebraic_chord/points.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/chord_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/parallel_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/parameters.rs`
+- `crates/hypercurve/src/bezier_offset/cusp_semicircle/rational_kernel.rs`
+- `crates/hypercurve/src/bezier_offset/parallel/point.rs`
+- `crates/hypercurve/src/bezier_offset/selected_dense.rs`
+
+The one-radical projection fallback accepted a finite endpoint as
+the only circle contact. Isolated its candidate selection behind
+`project_displaced_chord_parameters`. For the upper unit semicircle
+and the chord `(1−2u,2u) + (0,−u)/√1` the original selection returned
+zero alone. The selected equation is `u(5u−4) = 0`. The second root
+4/5 must survive and the conjugate root 4/13 must be rejected.
+This reproduces the defect in the fallback. It does not demonstrate
+that an end-to-end dispatch declines the earlier quadratic solver
+for this example.
+
+Use the direct bracket for a strict sign change. Strict convexity
+of squared distance on a nonconstant line also settles two boundary
+ends or a boundary and an interior end. With a boundary and an
+exterior end, enumerate and replay the full projection. Reuse
+the original dense system for subsequent half-plane clipping.
+The regression checks eight cases under each policy including
+reversal, a diameter, a radius and its full support, tangency and
+a transverse crossing. Debug and release passed with all features.
+All 119 selected release tests and 67 tests in nine integration
+targets passed, including fresh-process replay and subsequent edits.
+
+The nine files went from 0/26 to 26/26 local descriptions.
+All-feature private HTML and JSON passed. All 2,905 expanded test
+registrations matched the executable list and had descriptions.
+All 13,340 ordinary and 14,356 test non-derived items had prose.
+The corresponding 1,718 and 1,721 derived members lack direct text.
+Passed library and test Clippy, formatting, 115 integration digests
+and 20 audit tests. Full workflows waived.
+
+Local evidence branch `rustdoc-offset-kernels-20261218` at
+`293ade50340ba9e6802e4cb63f61753ca9486d10` retains `docs/evidence/2026-12-18-offset-kernels`
+(29 files, 882,998 bytes, digest `539e48b510959944621d776caad740d2e6144a5cb5d26f7b4e2cc4f468fab4e8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -4062,10 +4062,17 @@ impl BezierAlgebraicCuspSemicircle2 {
             }
         };
 
+        /// Pair a cut used in radical predicates with the parameter to
+        /// publish on an overlap of the parallel and selected semicircle.
         #[derive(Clone)]
         struct Boundary {
+            /// Promoted trim or projected half-plane root used for exact signs.
             parameter: BezierParameter2,
+            /// Keep the original trim at either end, even when a projected
+            /// root coincides with it. Interior cuts use the root itself.
             retained_parameter: CurveParameter2,
+            /// True for a projected cut verified on the unsquared half-plane.
+            /// Use its incidence relation for signs and mapped contacts.
             selected_relation: bool,
         }
 

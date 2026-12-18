@@ -7304,6 +7304,8 @@ other => return match other {
         {
             return Ok(Classification::Decided(order));
         }
+        /// Ceiling on the requested bracket refinement depth. A bounded
+        /// exact pass stops at eight. Overlap alone cannot certify equality.
         const MAX_REFINEMENT_STEPS: usize =
             (-hypersolve::PredicatePolicy::MAX_REFINEMENT_PRECISION) as usize;
 

@@ -952,13 +952,9 @@ CurvePoint2(CurvePointData2::RationalImage(_)) => "rational-image",
             } else {
                 strict
             };
-            // Each step keeps an exact bracket, but only a scalar endpoint can
-            // be replaced. When the retained algebraic endpoint itself is the
-            // incidence, every midpoint keeps the scalar side's sign and the
-            // bracket closes on that endpoint without ever replacing it. A
-            // strict opposite-side certificate excludes that case, so a stall
-            // means the side evidence and this incidence disagree: report it
-            // instead of refining without end.
+            /// Limit attempts to replace nonscalar bracket ends with strict
+            /// interior samples. A zero midpoint solves the incidence directly.
+            /// An unresolved bracket at the cap gives predicate uncertainty.
             const MAX_SCALAR_BRACKET_STEPS: usize = 128;
             let mut scalar_bracket_steps = 0;
             let parameter = loop {

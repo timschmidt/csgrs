@@ -4602,6 +4602,8 @@ impl BezierAlgebraicChordParallelPoint2 {
         policy: &CurveContext,
         local_only: bool,
     ) -> Classification<Aabb2> {
+        /// Bound the strict box results shared by both displaced endpoints.
+        /// A full cache still computes misses without evicting earlier entries.
         const RETAINED_BOUNDS: usize = 64;
         decided!(self.consume_policy(policy));
         let compute = || {
