@@ -1,5 +1,10 @@
 # Stack Exactness-Policy File Audit
 
+> Historical review from revision `21998ba34`. The paths, dispositions,
+> exclusions and measurements below belong to that review. For a fresh
+> workspace checklist run [the generator](scripts/generate_stack_exactness_file_audit.sh)
+> and save its output separately. New rows start unchecked.
+
 Generated from the live worktree by `scripts/generate_stack_exactness_file_audit.sh`.
 The audit universe is every Rust source, Cargo manifest, and build script in each
 crate that implements or consumes the Hyper exact-arithmetic stack. Generated

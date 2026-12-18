@@ -58355,6 +58355,34 @@ Local evidence branch `rustdoc-quadratic-report-20261218` at
 `df900604ff16b2915870b33f0a54253b72f8e1f0` retains `docs/evidence/2026-12-18-quadratic-report`
 (30 files, 517,284 bytes, digest `c4407ecdec68cba7b80866a267bd90c78b8ae1f21d2ef664a004ab55ce71751d`).
 
+## Exactness checklist discovery (18 December 2026)
+
+At `5cbd583c811be8308aeea5008b6370df4260771b` reproduced three Git errors and exit zero
+from `crates/hyperlimit/scripts/generate_stack_exactness_file_audit.sh`
+(P35–P37). It still used pre-integration sibling names. The output
+covered 2,713 of 3,494 Rust sources and Cargo manifests. Five fixture
+subcases in `scripts/test-rustdoc-scope.py` failed on that implementation.
+
+Kept the shell entry point and replaced the static list with
+`scripts/stack_exactness_audit.py` using the Git index reader in
+`scripts/rustdoc_scope.py`. Include nonignored untracked input and
+check every selected file before emitting Markdown. The current output
+matches all 3,418 indexed Rust sources and 76 manifests in the clean
+source inventory. Signals agreed on every shared path. A missing
+tracked file, a symlink, a newline in a path or invalid text failed
+without printing a partial checklist. Use a quiescent checkout.
+Directory grouping does not establish package membership or review.
+
+Marked `crates/hyperlimit/STACK_EXACTNESS_POLICY_FILE_AUDIT.md`
+as a historical snapshot of `21998ba34`. Checked its original rows
+and dispositions for byte preservation. This is not a new policy
+review of those files. Passed 16 scope tests, six registration tests,
+ShellCheck, formatting and 115 integration digests. Full workflows waived.
+
+Local evidence branch `rustdoc-stack-inventory-20261218` at
+`c5ed8aa57d28deadb0ee3992fdd048888481d52c` retains `docs/evidence/2026-12-18-stack-inventory`
+(16 files, 546,418 bytes, digest `8cb97a5858beafd93985e68da3ac288d52b45b55d2cfd5807fe9fe3167a73d50`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

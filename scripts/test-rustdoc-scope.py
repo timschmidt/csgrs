@@ -51,6 +51,62 @@ class ScopeInventory(unittest.TestCase):
         """Read the current fixture without granting review or documentation credit."""
         return rustdoc_scope.scan(self.root, Path("audit.md"))
 
+    def stack_audit(self):
+        """Invoke the Hyperlimit entry point from outside the fixture checkout."""
+        driver = Path("crates/hyperlimit/scripts/generate_stack_exactness_file_audit.sh")
+        for script in (driver, Path("scripts/rustdoc_scope.py"), Path("scripts/stack_exactness_audit.py")):
+            source = SCRIPT.parents[1] / script
+            self.write(script, source.read_bytes())
+        return subprocess.run(["bash", self.root / driver], cwd=self.workspace,
+                              capture_output=True, text=True)
+
+    def test_stack_audit_uses_the_whole_monorepo_and_live_inputs(self):
+        """New packages, nested tools and root tests all start as pending reviews."""
+        self.write("Cargo.toml", "[workspace]")
+        self.write("src/lib.rs", "compare_reals(a, b)")
+        self.write("crates/hyperlimit/build.rs", "if x > 0 {}")
+        self.write("crates/hyperbrep/src/lib.rs", "classify_real_sign(x).is_zero()")
+        self.write("crates/new member/fuzz/Cargo.toml", "[package]")
+        self.write(".gitignore", "ignored.rs\n")
+        self.git("add", ".")
+        self.write("ignored.rs", "")
+        self.write("tests/live input.rs", "x.to_f64_lossy()")
+        result = self.stack_audit()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        rows = [line for line in result.stdout.splitlines() if line.startswith("- [")]
+        expected = {"Cargo.toml": "none", "src/lib.rs": "policy",
+                    "crates/hyperlimit/build.rs": "scalar",
+                    "crates/hyperbrep/src/lib.rs": "policy,scalar",
+                    "crates/new member/fuzz/Cargo.toml": "none",
+                    "tests/live input.rs": "scalar"}
+        self.assertCountEqual(rows, [
+            f"- [ ] `{name}` — signals: `{signals}`; disposition: pending"
+            for name, signals in expected.items()
+        ])
+
+    def test_stack_audit_does_not_publish_incomplete_checklists(self):
+        """Missing tracked files and unreadable Markdown paths must fail before output."""
+        self.write("Cargo.toml", "[workspace]")
+        path = self.write("crates/hyperlimit/src/lib.rs", "fixture")
+        self.git("add", ".")
+        path.unlink()
+        for state in ("missing", "symlink", "line break", "invalid text"):
+            if state == "symlink":
+                path.symlink_to(self.root / "Cargo.toml")
+            elif state == "line break":
+                path.unlink()
+                path.write_text("fixture")
+                self.write("line\nbreak.rs", "")
+            elif state == "invalid text":
+                (self.root / "line\nbreak.rs").unlink()
+                path.write_bytes(b"\xff")
+            with self.subTest(state=state):
+                result = self.stack_audit()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr)
+
     def test_scope_includes_support_nested_manifests_and_unusual_names(self):
         """Track every indexed role, excluding untracked files without ignoring tests."""
         names = ["src/lib.rs", "nested/Cargo.toml", "nested/fuzz/input.rs",
