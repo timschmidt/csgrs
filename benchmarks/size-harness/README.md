@@ -51,6 +51,15 @@ cargo run --locked --profile embedded --features raster --bin raster -- 32 200
 ./measure.sh perf
 ```
 
+Each `cargo build` sends its JSON messages to the repository's
+[artifact checker](../../scripts/release-consumer-artifacts.py) using Python 3.
+Before reading a Cargo output the script checks that the current successful
+build reported the expected file for that manifest. A warm build is fine.
+An implicit Cargo target that redirects native output into a target-triple
+subdirectory stops the report. Leave `build.target` and `CARGO_BUILD_TARGET`
+unset. Give concurrent runs separate `CSGRS_SIZE_TARGET_DIR` directories.
+A failed run can leave earlier rows and build products in place.
+
 For `primitive`, `cad` and `raster`, `measure.sh` builds native and
 `wasm32-unknown-unknown` artifacts under these default configurations:
 

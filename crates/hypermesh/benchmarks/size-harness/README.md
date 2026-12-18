@@ -53,6 +53,15 @@ Measure the default or all-feature dependency graph:
 ```
 
 Set `HYPERMESH_SIZE_TARGET_DIR` to keep build artifacts elsewhere. The script
-reports both binaries' raw and compressed bytes, native sections,
-`wasm-opt -Oz` output, and artifact hashes for the speed-oriented `release`
-profile and size-oriented `size` profile.
+measures both binaries without running them. The `release` and `size` profiles
+report raw bytes, gzip sizes and SHA-256 hashes. Native sections, Brotli sizes
+and `wasm-opt -Oz` measurements depend on the corresponding installed tools.
+
+Run in the repository checkout with Bash, Python 3, GNU core utilities,
+gzip and the Rust `wasm32-unknown-unknown` target. The
+[artifact checker](../../../../scripts/release-consumer-artifacts.py)
+requires each file to appear in the current successful Cargo build, including
+warm builds. Leave `build.target` and `CARGO_BUILD_TARGET` unset so native
+outputs stay in the profile directory. Use separate `HYPERMESH_SIZE_TARGET_DIR`
+directories for concurrent runs. Build products and earlier report rows
+can remain after failure.

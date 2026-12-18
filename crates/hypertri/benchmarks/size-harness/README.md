@@ -3,7 +3,7 @@
 This dependency-only binary keeps benchmark, fuzz, UI, and differential-oracle
 dependencies out of native and WASM artifact measurements.
 
-From the Hypertri repository root:
+Run from `crates/hypertri` in this checkout.
 
 ```sh
 ./benchmarks/size-harness/measure.sh core
@@ -15,6 +15,19 @@ From the Hypertri repository root:
 
 Each command reports speed-oriented and size-oriented native and
 `wasm32-unknown-unknown` artifacts, including compressed sizes and
-`wasm-opt -Oz` when the corresponding tools are installed. The executable
-materializes one result from every selected algorithm family so dead-code
-elimination cannot turn a feature row into a metadata-only measurement.
+`wasm-opt -Oz` when the corresponding tools are installed. The core
+binary checks the strict policy. It calls no triangulation
+algorithm. The optional workloads add Earcut indices, unconstrained Delaunay
+triangles from the CDT module, 3D cells or the runtime polygon path to a
+combined count. The script builds and measures without running the workloads.
+The `all` selection enables those algorithm paths, leaving unrelated library
+features such as Serde off.
+
+Run in the repository checkout with Bash, Python 3, GNU core utilities,
+gzip and the Rust `wasm32-unknown-unknown` target. The
+[artifact checker](../../../../scripts/release-consumer-artifacts.py)
+requires each file to appear in the current successful Cargo build, including
+warm builds. Leave `build.target` and `CARGO_BUILD_TARGET` unset so native
+outputs stay in the profile directory. Use separate `HYPERTRI_SIZE_TARGET_DIR`
+directories for concurrent runs. Build products and earlier report rows
+can remain after failure.

@@ -58450,6 +58450,33 @@ Local evidence branch `rustdoc-text-anchors-20261218` at
 `e2927fc181c1ed1a92dd7a2a26764cdefe5f2333` retains `docs/evidence/2026-12-18-text-anchors`
 (23 files, 791,733 bytes, digest `01707711f558a5ab3aac7a5f813e0aedd4f04bf031ed37c1fa4dc8a5aac2ce3f`).
 
+## Cargo artifact identity in size reports (18 December 2026)
+
+At `bdf202e87c6625f32fffa11f35d13d39254928d4` reproduced three stale native reports
+with a configured host target and reused output directory (P35–P37).
+In `crates/hypermesh/benchmarks/size-harness/measure.sh`,
+`crates/hypertri/benchmarks/size-harness/measure.sh` and
+`benchmarks/size-harness/measure.sh` check each expected path in the
+current successful build before reporting, linking or copying. Share
+the Cargo reader in `scripts/release-consumer-artifacts.py`. Added
+`scripts/test-size-artifacts.py` to `.github/workflows/workspace.yml`.
+Checked fresh and warm builds, stale paths and incomplete or ambiguous
+library evidence. Preserved `scripts/test-release-consumer-artifacts.py`.
+
+Updated `crates/hypermesh/benchmarks/size-harness/README.md`,
+`crates/hypertri/benchmarks/size-harness/README.md` and
+`benchmarks/size-harness/README.md`. Verified all 12 raw hashes from
+the native and WASM Hypertri core and Hypermesh default reports.
+Executed both native profiles. Checked the root dev shared and static
+library outputs and WASM module. Mesh profiles used reduced optimization
+and omitted optional tools. These are path checks without a size comparison.
+Use isolated target directories. ShellCheck, Zizmor, formatting, 22
+inventory tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-size-reports-20261218` at
+`91955c8d5fc0fe873dd0e7a268a487fc416f9875` retains `docs/evidence/2026-12-18-size-reports`
+(28 files, 548,215 bytes, digest `c367cd626be85c5923ac8f15ac473224981917e3763e31815e1a1933396fa906`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

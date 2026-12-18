@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Stream per-artifact sizes for two profiles, without executing the binaries.
+# Check Cargo's output paths even on warm builds. Keep raw and optional
+# wasm-opt products in the target directory. Failure can leave a partial log.
 set -euo pipefail
 
 size_harness_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +21,7 @@ case "$size_feature_set" in
 esac
 
 size_target_root="${HYPERMESH_SIZE_TARGET_DIR:-$size_harness_dir/target/$size_feature_set}"
+size_selector="$size_harness_dir/../../../../scripts/release-consumer-artifacts.py"
 size_manifest="$size_harness_dir/Cargo.toml"
 size_wasm_target="wasm32-unknown-unknown"
 
@@ -59,30 +63,30 @@ printf 'target_dir=%s\n' "$size_target_root"
 
 for size_profile in release size; do
     for size_binary in hypermesh-size-harness immediate; do
-        cargo build \
+        size_native_artifact="$size_target_root/$size_profile/$size_binary"
+        cargo build --message-format=json-render-diagnostics \
             --locked \
             --manifest-path "$size_manifest" \
             --profile "$size_profile" \
             --bin "$size_binary" \
             --target-dir "$size_target_root" \
-            "${size_feature_args[@]}"
-
-        size_native_artifact="$size_target_root/$size_profile/$size_binary"
+            "${size_feature_args[@]}" |
+            python3 -I "$size_selector" --expect-files "$size_manifest" "$size_native_artifact"
         report_artifact \
             "native/$size_profile/$size_feature_set/$size_binary" \
             "$size_native_artifact" \
             native
 
-        cargo build \
+        size_wasm_artifact="$size_target_root/$size_wasm_target/$size_profile/$size_binary.wasm"
+        cargo build --message-format=json-render-diagnostics \
             --locked \
             --manifest-path "$size_manifest" \
             --profile "$size_profile" \
             --bin "$size_binary" \
             --target "$size_wasm_target" \
             --target-dir "$size_target_root" \
-            "${size_feature_args[@]}"
-
-        size_wasm_artifact="$size_target_root/$size_wasm_target/$size_profile/$size_binary.wasm"
+            "${size_feature_args[@]}" |
+            python3 -I "$size_selector" --expect-files "$size_manifest" "$size_wasm_artifact"
         report_artifact \
             "wasm/$size_profile/$size_feature_set/$size_binary" \
             "$size_wasm_artifact" \

@@ -10,6 +10,7 @@ set -euo pipefail
 
 size_harness_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 size_repo_root="$(cd -- "${size_harness_dir}/../.." && pwd)"
+size_selector="$size_repo_root/scripts/release-consumer-artifacts.py"
 size_scope="${1:-all}"
 
 case "$size_scope" in
@@ -203,16 +204,20 @@ harness_build() {
         harness_env=("CARGO_PROFILE_$(printf '%s' "$harness_profile" | tr '[:lower:]' '[:upper:]')_OPT_LEVEL=$harness_opt")
     fi
 
-    env "${harness_env[@]}" cargo build "${harness_args[@]}"
+    local native_artifact="$size_target_root/harness/$harness_profile/$harness_bin"
+    env "${harness_env[@]}" cargo build "${harness_args[@]}" --message-format=json-render-diagnostics |
+        python3 -I "$size_selector" --expect-files "$size_harness_dir/Cargo.toml" "$native_artifact"
     report_artifact \
         "native/$harness_label/$harness_bin" \
-        "$size_target_root/harness/$harness_profile/$harness_bin" \
+        "$native_artifact" \
         native
 
-    env "${harness_env[@]}" cargo build "${harness_args[@]}" --target "$size_wasm_target"
+    local wasm_artifact="$size_target_root/harness/$size_wasm_target/$harness_profile/$harness_bin.wasm"
+    env "${harness_env[@]}" cargo build "${harness_args[@]}" --target "$size_wasm_target" --message-format=json-render-diagnostics |
+        python3 -I "$size_selector" --expect-files "$size_harness_dir/Cargo.toml" "$wasm_artifact"
     report_artifact \
         "wasm/$harness_label/$harness_bin" \
-        "$size_target_root/harness/$size_wasm_target/$harness_profile/$harness_bin.wasm" \
+        "$wasm_artifact" \
         wasm
 }
 
@@ -229,15 +234,16 @@ abi_build() {
         abi_env=("CARGO_PROFILE_$(printf '%s' "$abi_profile" | tr '[:lower:]' '[:upper:]')_OPT_LEVEL=$abi_opt")
     fi
 
-    env "${abi_env[@]}" cargo build \
+    local abi_dir="$size_target_root/root/$abi_profile"
+    env "${abi_env[@]}" cargo build --message-format=json-render-diagnostics \
         --locked \
         --manifest-path "$size_repo_root/Cargo.toml" \
         --package csgrs-ffi \
         --lib \
         --profile "$abi_profile" \
-        --target-dir "$size_target_root/root"
+        --target-dir "$size_target_root/root" |
+        python3 -I "$size_selector" --expect-files "$size_repo_root/crates/csgrs-ffi/Cargo.toml" "$abi_dir/libcsgrs_ffi.so" "$abi_dir/libcsgrs_ffi.a"
 
-    local abi_dir="$size_target_root/root/$abi_profile"
     report_artifact "abi/$abi_label/cdylib" "$abi_dir/libcsgrs_ffi.so" native
 
     if command -v cc >/dev/null 2>&1; then
@@ -285,7 +291,8 @@ wasm_bindings_build() {
         bindings_env=("CARGO_PROFILE_$(printf '%s' "$bindings_profile" | tr '[:lower:]' '[:upper:]')_OPT_LEVEL=$bindings_opt")
     fi
 
-    env "${bindings_env[@]}" cargo build \
+    local bindings_raw="$size_target_root/root/$size_wasm_target/$bindings_profile/csgrs.wasm"
+    env "${bindings_env[@]}" cargo build --message-format=json-render-diagnostics \
         --locked \
         --manifest-path "$size_repo_root/Cargo.toml" \
         --package csgrs \
@@ -293,9 +300,9 @@ wasm_bindings_build() {
         "${bindings_features[@]}" \
         --profile "$bindings_profile" \
         --target "$size_wasm_target" \
-        --target-dir "$size_target_root/root"
+        --target-dir "$size_target_root/root" |
+        python3 -I "$size_selector" --expect-files "$size_repo_root/Cargo.toml" "$bindings_raw"
 
-    local bindings_raw="$size_target_root/root/$size_wasm_target/$bindings_profile/csgrs.wasm"
     report_artifact "wasm-bindings/$bindings_label/raw" "$bindings_raw" wasm
 
     local bindgen_bin="${WASM_BINDGEN:-wasm-bindgen}"
@@ -375,7 +382,8 @@ perf_runs() {
         if [[ -n "$perf_features" ]]; then
             perf_args+=(--features "$perf_features")
         fi
-        env "CARGO_PROFILE_EMBEDDED_OPT_LEVEL=$perf_opt" cargo build "${perf_args[@]}"
+        env "CARGO_PROFILE_EMBEDDED_OPT_LEVEL=$perf_opt" cargo build "${perf_args[@]}" --message-format=json-render-diagnostics |
+            python3 -I "$size_selector" --expect-files "$size_harness_dir/Cargo.toml" "$size_target_root/harness/embedded/$perf_bin"
         local perf_copy="$size_target_root/harness/embedded/$perf_bin-opt-$perf_opt"
         cp -- "$size_target_root/harness/embedded/$perf_bin" "$perf_copy"
         perf_copies+=("$perf_opt:$perf_copy")
