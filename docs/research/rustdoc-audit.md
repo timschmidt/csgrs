@@ -57644,6 +57644,38 @@ Local evidence branch `rustdoc-curve-locals-20261218` at
 `bb121b399884a631f0a3a593a7d864245e54dc66` retains `docs/evidence/2026-12-18-curve-locals`
 (30 files, 898,749 bytes, digest `912190771bdb17e7daf0e60f457181d5080bb9c367822c44b0b3fab83ccecb6e`).
 
+## Manual offset workload completion (18 December 2026)
+
+At `bca7802cc7a986351cd00323f0d611b1c7c5c4b3` reviewed the affected helpers and five ignored
+drivers in `crates/hypercurve/src/bezier_offset/conversion_tests.rs`
+and the extracted `crates/hypercurve/src/bezier_offset/conversion_tests/manual_offsets.rs`
+(P6, P8, P9, P35–P37). All three remaining local declarations have
+descriptions. Each driver retains its test name and mode settings.
+
+With a successful preflight and warmup followed by two zero counts,
+all five isolated timing loops printed complete. Seven disabled
+prebuilt controls counted a missing fixture as present. Require every
+sample to match the nonzero preflight count and require an input for
+those controls. Two tests exercise eight sample sequences and both
+fixture states. Incomplete can mean failed construction, empty output
+or inconsistent counts. The workloads expect nonempty results.
+Neither a count nor a cancelling XOR proves correctness of a region.
+
+Four all-feature release tests passed, including both regressions.
+All 58 modes reproduced the original completion and checksum in
+order with one preflight, no warmup and one timed call. No speed
+or cross-representation equivalence claim. All 2,902 test names were
+preserved. All 2,904 expanded registrations matched the executable
+list and had descriptions. Private all-feature HTML and JSON passed.
+All 13,339 ordinary and 14,355 test non-derived items had prose.
+The respective 1,718 and 1,721 derived members lack direct text.
+Passed library and test Clippy with warnings denied, formatting,
+115 integration hashes and 20 audit tests. Full workflows waived.
+
+Local evidence branch `rustdoc-curve-local-offset-20261218` at
+`335e37117e0022928370834ce5b166b1f64377fe` retains `docs/evidence/2026-12-18-curve-local-offset`
+(34 files, 1,242,670 bytes, digest `687b8e477fa7de469a122e068442aec7e1067be01c95d281ef4f974e38f69ec0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
