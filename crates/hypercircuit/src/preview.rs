@@ -596,6 +596,9 @@ show(0);
 
 /// Cycle through eight display colors by conductor ID. Colors can repeat.
 fn route_layer_color(layer: TraceLayer) -> &'static str {
+    /// Cycle these SVG strokes by layer index for same-layer route
+    /// edges. The separate `data-layer` value identifies the conductor
+    /// even when two layers share a color.
     const COLORS: [&str; 8] = [
         "#4cc9f0", "#f72585", "#80ed99", "#ff9f1c", "#b5179e", "#ffd166", "#00b4d8", "#ef476f",
     ];

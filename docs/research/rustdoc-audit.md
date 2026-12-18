@@ -57752,6 +57752,33 @@ Local evidence branch `rustdoc-region-locals-20261218` at
 `cc3ed0ae738da8defeb4aba304724a07bb2bf8bc` retains `docs/evidence/2026-12-18-region-locals`
 (19 files, 843,162 bytes, digest `f10242ae7935d139a30d1016ed0996022c74240934ba64531f7894b34c1edee4`).
 
+## Block-local documentation in workspace CI (18 December 2026)
+
+At `087504544b504ec121c86531dd6db1924f0e374f` traced route strokes and layer identity in
+`crates/hypercircuit/src/preview.rs`, dyadic wire validation in
+`crates/hyperinterval/tests/split_division.rs` and contribution
+row validation, batched truth tables and crossing grids in
+`crates/hypermesh/src/surface_arrangement.rs`. These three files
+went from 4/9 to 9/9 documented local declarations.
+
+Added the tracked-source check to `.github/workflows/workspace.yml`
+(P35, P37). Ran the actual shell step locally with pipe failure
+propagation. It returned 1 on the five omissions and 0 after the
+edits. Across 3,418 Rust paths all 1,235 block-local declarations
+visited by the parser have literal descriptions. This includes
+conditional branches and excludes macro bodies, generated members,
+imports and local variable bindings. Semantic review remains separate.
+
+Passed 82 surface arrangement tests, eight all-feature and six dyadic
+division tests, two preview tests and three negotiated routing tests.
+Private HTML, focused Clippy with warnings denied, strict pedantic
+zizmor, formatting, 115 integration digests and 20 inventory tests
+passed. Hosted CI was not run. Full workflows waived.
+
+Local evidence branch `rustdoc-last-locals-20261218` at
+`108384f46f5144d7f77a59477976b5bb74e702c7` retains `docs/evidence/2026-12-18-last-locals`
+(18 files, 668,307 bytes, digest `b4fba09f46f2b0a301e6d06e434b2c09038707e9e19f6c699a98914ca042e1c3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

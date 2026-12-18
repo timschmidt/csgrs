@@ -2085,6 +2085,8 @@ fn checked_contribution_row<'a>(
     contributions: &'a [FacetContribution],
     facet: usize,
 ) -> HypermeshResult<&'a [FacetContribution]> {
+    /// Report missing offset entries, reversed ranges and slices beyond
+    /// the flat table uniformly. Empty slices are valid at this layer.
     const MALFORMED: HypermeshError = HypermeshError::SurfaceArrangementFailed {
         reason: "surface output facet contribution storage is malformed",
     };
@@ -7894,6 +7896,8 @@ mod tests {
     /// table.
     #[test]
     fn forty_operands_share_one_arrangement_and_batched_truth_table() {
+        /// Give each disjoint tetrahedron its own operand and component.
+        /// All three expressions read the same forty winding entries per cell.
         const OPERAND_COUNT: usize = 40;
         let mut polygons = Vec::with_capacity(OPERAND_COUNT * 4);
         for operand in 0..OPERAND_COUNT {
@@ -8529,6 +8533,8 @@ mod tests {
     /// splits.
     #[test]
     fn dense_crossing_discovery_exhausts_the_finite_grid_without_a_pass_limit() {
+        /// Use this many constraints per axis. Each vertical segment
+        /// crosses every horizontal one strictly inside both segments.
         const LINE_COUNT: u32 = 17;
         let polygon = triangle([p(0, 0, 0), p(40, 0, 0), p(0, 40, 0)], 0, 0, [0, 1, 2]);
         for policy in [

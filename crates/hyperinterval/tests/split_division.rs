@@ -208,6 +208,9 @@ fn limits_domains_retry_and_continued_operations() {
 /// Check canonical wire round trips, invalid pairs and empty normalization.
 #[test]
 fn replay_validates_canonical_components() {
+    /// Decode the wire representation as up to two dyadic intervals
+    /// so canonical order and the unbounded rays can be checked before
+    /// and after applying the exponential.
     type Set = IntervalSet2<DyadicInterval>;
     let left = E::below(d(-1, -1)).unwrap();
     let right = E::above(d(1, 1)).unwrap();
