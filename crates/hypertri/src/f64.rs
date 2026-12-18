@@ -1,5 +1,9 @@
 //! Binary64 input adapters for the exact-coordinate triangulators.
 //!
+//! With `f64-interop`, enable `earcut` for `f64::earcut` or `cdt` for
+//! `f64::delaunay`, `f64::delaunay_spatial` and `f64::constrained_delaunay`.
+//! Both sets can coexist. Without either algorithm this module is empty.
+//!
 //! Finite inputs enter as their exact binary values. For example, `0.1_f64`
 //! differs from the rational `1/10`. Use an exact ratio with the native point
 //! APIs when the decimal value is authoritative. NaNs and infinities fail

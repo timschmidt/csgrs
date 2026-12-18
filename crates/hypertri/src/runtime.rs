@@ -1,4 +1,40 @@
-//! Runtime algorithm selection for compiled triangulation algorithms.
+//! Select a polygon triangulator from the algorithms compiled into Hypertri.
+//!
+//! Enable `runtime-select` together with `earcut`, `cdt` or both. Without
+//! either algorithm all three entry points return [`crate::Error::UnsupportedFeature`]
+//! before checking the rings, even for empty input. The `nd` feature does
+//! not provide a polygon triangulator.
+//!
+//! [`PolygonTriangulationAlgorithm::Auto`] uses the sole available algorithm
+//! for either quality preference. With both available, the default
+//! [`QualityPolicy::PreserveBoundary`] selects ear clipping.
+//! [`QualityPolicy::PreferDelaunay`] selects constrained Delaunay unless an
+//! owned input records a zero-length edge or cannot determine whether an
+//! edge has zero length. In either case it selects ear clipping.
+//! [`triangulate_polygon_points`] skips this check for borrowed buffers.
+//! Explicit choices bypass automatic selection.
+//!
+//! This example runs inside Hypertri, so `cfg!` sees Hypertri’s own features.
+//!
+//! ```
+//! use hypertri::{Error, Point2, PredicatePolicy, Real, TriangulationCertainty, TriangulationContext};
+//! use hypertri::runtime::{triangulate_polygon_points, TriangulationOptions};
+//!
+//! let context = TriangulationContext::new(PredicatePolicy::STRICT);
+//! let vertices = [(0_i64, 0_i64), (1, 0), (0, 1)]
+//!     .map(|(x, y)| Point2::new(Real::from(x), Real::from(y)));
+//! let result = triangulate_polygon_points(&context, &vertices, &[], TriangulationOptions::default());
+//! if cfg!(any(feature = "earcut", feature = "cdt")) {
+//!     let mut outcome = result.unwrap();
+//!     assert_eq!(outcome.certainty, TriangulationCertainty::Certified);
+//!     outcome.value.sort_unstable();
+//!     assert_eq!(outcome.value, [0, 1, 2]);
+//! } else {
+//!     assert!(matches!(result, Err(Error::UnsupportedFeature {
+//!         feature: "compiled polygon triangulation algorithm"
+//!     })));
+//! }
+//! ```
 
 use crate::context::{TriangulationContext, TriangulationOutcome};
 use crate::error::Result;
@@ -50,17 +86,16 @@ impl Default for TriangulationOptions {
 
 /// Runtime selection report for one completed polygon triangulation.
 ///
-/// The report records the selected algorithm together with the structural
-/// polygon facts available during selection. An explicit request bypasses the selector. These facts are advisory scheduling
-/// metadata only; exact predicates inside the selected algorithm remain the
-/// topology certificates.
+/// Even for an explicit algorithm, the report retains the requested quality
+/// and a copy of the input facts. The surrounding outcome records the
+/// certainty of the predicates consumed by the triangulator.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PolygonTriangulationReport {
     /// Algorithm selected for the completed triangulation.
     pub algorithm: PolygonTriangulationAlgorithm,
-    /// Quality preference that participated in selection.
+    /// Requested preference, which does not guarantee a quality bound.
     pub quality: QualityPolicy,
-    /// Structural facts used during runtime selection.
+    /// Cached structural facts available to the automatic selector.
     pub facts: PolygonInputFacts,
 }
 

@@ -3,9 +3,12 @@
 //! This crate owns earcut-style polygon triangulation and incremental
 //! Delaunay/CDT topology. Algorithm modules are individually
 //! feature-gated (`earcut`, `cdt`, and `nd`) so applications only compile the
-//! triangulators they use. The exact API uses [`Real`] directly, while the
-//! optional `f64` module exposes boundary entry points that lift finite `f64`
-//! coordinates into exact hyperreal-backed values before topology is decided.
+//! triangulators they use. The exact API uses [`Real`] directly. Enable
+//! `f64-interop` alongside `earcut` or `cdt` to lift finite binary64 inputs
+//! exactly before triangulation. The `runtime-select` feature lets callers
+//! choose among compiled polygon algorithms. Neither feature enables an
+//! algorithm on its own.
+//!
 //! A triangulation outcome reports the weakest predicate decision it consumed. Under
 //! `APPROXIMATE_512` this can include an approximate terminal. Indexed output
 //! and validation reports describe the input presented to that operation.

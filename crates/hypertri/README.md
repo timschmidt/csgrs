@@ -206,9 +206,18 @@ on cocircular input because the Delaunay triangulation is not unique.
 | Retain selection evidence | `triangulate_polygon_with_report` |
 | Use borrowed buffers | `runtime::triangulate_polygon_points` |
 
-Runtime selection can choose only algorithms compiled into the crate. Its
-owned input facts guide automatic selection. A successful call returns
-original vertex indices and the certainty of the predicates consumed.
+Enable `earcut`, `cdt` or both alongside `runtime-select`. Without either
+algorithm, all three calls return `Error::UnsupportedFeature` before checking
+the rings. With one algorithm, `Auto` uses it for either quality preference.
+
+With both algorithms, `Auto` defaults to ear clipping. `PreferDelaunay` selects
+CDT unless an owned input reports a zero-length edge or an edge whose zero
+status is unknown. In those cases `Auto` chooses ear clipping. Borrowed
+buffers skip this check. An explicit choice overrides the preference.
+A successful call returns original vertex indices and the certainty of
+the predicates consumed. The report distinguishes the algorithm used
+from the requested preference.
+
 The runtime CDT accepts one simple exterior with disjoint interior holes.
 It retains the material triangles from the constrained hull, including when
 `earcut` is disabled. An explicit closing point may repeat the ring’s first
@@ -233,9 +242,11 @@ surface. It is not presented as a production large-data tessellator.
 
 ### Use finite-float adapters (`f64-interop`)
 
-`f64::earcut`, `f64::delaunay`, `f64::delaunay_spatial`, and
-`f64::constrained_delaunay` accept finite coordinate pairs. Non-finite values
-return `Error`; finite values are exact-lifted before any topology branch.
+Combine `f64-interop` with `earcut` for `f64::earcut` and with `cdt` for
+`f64::delaunay`, `f64::delaunay_spatial` and `f64::constrained_delaunay`.
+Without either algorithm the module is empty. The adapters reject
+non-finite coordinates and lift finite pairs to their exact binary values
+before deciding topology.
 
 ### Predicate ownership
 

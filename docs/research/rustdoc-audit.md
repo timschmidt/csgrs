@@ -59374,6 +59374,59 @@ Local evidence branch `rustdoc-oracle-inputs-20261218` at
 `3915204d3244a23868200b934913ae578cd23a22` retains `docs/evidence/2026-12-18-oracle-inputs`
 (36 files, 610,980 bytes, digest `89d95701ca102a4e4f23c092cffb3b1e800d3d9843d42fe5edd0439961c29495`).
 
+## Feature selection and manifest review (18 December 2026)
+
+At `e698d93f9a84ccddd88ab5ee13f6b83a68eb9c19`, reviewed workspace and feature routing,
+target paths, required features, readme paths where declared and
+source inclusion for the nine explicit package lists in this group.
+
+- `crates/comparisons/Cargo.toml`
+- `crates/hypergraphics/Cargo.toml`
+- `crates/hyperinterval/Cargo.toml`
+- `crates/hypermesh/Cargo.toml`
+- `crates/hypermesh/benchmarks/size-harness/Cargo.toml`
+- `crates/hyperpack/Cargo.toml`
+- `crates/hyperparts/Cargo.toml`
+- `crates/hyperpath/Cargo.toml`
+- `crates/hyperreal/Cargo.toml`
+- `crates/hyperreal/verification/dependencies/Cargo.toml`
+- `crates/hypersdf/Cargo.toml`
+- `crates/hypertri/Cargo.toml`
+- `crates/hypertri/benchmarks/size-harness/Cargo.toml`
+- `crates/hypervoxel/voxelis-bevy/Cargo.toml`
+- `crates/hypervoxel/vtm-voxelize/Cargo.toml`
+
+Checked Linux all-feature resolution against `crates/comparisons/Cargo.lock`,
+`crates/hyperreal/verification/dependencies/Cargo.lock`,
+`crates/hypermesh/benchmarks/size-harness/Cargo.lock` and
+`crates/hypertri/benchmarks/size-harness/Cargo.lock`. Six missing
+platform archives prevented a fully offline all-platform run. All
+123 registry checksums including those six matched across the four
+locks. Built private HTML for both size harnesses and the verification
+dependency package with minimal and all features, plus minimal
+VTM and Voxelis Bevy targets.
+
+Private and hidden Linux library JSON for nine workspace crates
+covered minimal, individual features with prerequisites and all
+features. All 56 inventories had prose on every non-derived item.
+This measures presence, with no claim of every feature combination,
+platform or generated member. Repeated all ten Hypertri inventories
+after editing `crates/hypertri/src/lib.rs`, `crates/hypertri/src/f64.rs`,
+`crates/hypertri/src/runtime.rs` and `crates/hypertri/README.md`.
+
+The original module descriptions omitted the empty adapter surface
+and runtime refusal when no polygon algorithm is compiled. Documented
+the feature combinations, owned edge facts, requested preference and
+actual selection (P6, P8–P9, P35–P38). Public JSON confirmed five
+adapter surfaces. The new strict triangle or typed refusal doctest
+passed in all six configurations alongside the filtered runtime tests.
+Seven Hypertri private HTML builds, formatting, 22 inventory tests and
+115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-manifest-docs-20261218` at
+`632184192d5e5b498c5dde33f4eb1bbad58a1f3e` retains `docs/evidence/2026-12-18-manifest-docs`
+(40 files, 719,565 bytes, digest `5fa68bfa97788b3f01e339c0f6f7c68c9e636e6b0f6a4ec3119995fd7ef0ae04`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
