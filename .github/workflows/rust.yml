@@ -46,6 +46,9 @@ jobs:
       - name: Verify paired benchmark evidence and report preservation
         if: matrix.name == 'no-default-features'
         run: python3 -B scripts/test-comparison-probes.py
+      - name: Verify geometry test runner selection and limits
+        if: matrix.name == 'no-default-features'
+        run: python3 -B scripts/test-adversarial-drivers.py
 
   test:
     name: Test ${{ matrix.name }}

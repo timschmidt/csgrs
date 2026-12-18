@@ -9,19 +9,18 @@ run() {
   "$@"
 }
 
-expect_fail() {
-  printf '\n==> expecting failure: %s\n' "$*"
-  if "$@"; then
-    printf 'command unexpectedly succeeded: %s\n' "$*" >&2
-    exit 1
-  fi
-}
+# libFuzzer takes a signed integer. A parsed zero removes the time limit.
+seconds=${RUN_FUZZ_SECONDS:-0}
+if [[ ! "$seconds" =~ ^(0|[1-9][0-9]{0,9})$ ]] || (( seconds > 2147483647 )); then
+  printf 'RUN_FUZZ_SECONDS must be 0 or a positive decimal integer up to 2147483647.\n' >&2
+  exit 2
+fi
 
-run cargo test --test adversarial
-run cargo test --test adversarial_deep
-run cargo test --test adversarial_extrusions
-run cargo test --test adversarial_stress
-run cargo test --test adversarial_fixtures
+run cargo test --locked --test adversarial
+run cargo test --locked --test adversarial_deep
+run cargo test --locked --test adversarial_extrusions
+run cargo test --locked --test adversarial_stress
+run cargo test --locked --test adversarial_fixtures
 run cargo test --locked -p hyperspatial --test adversarial --test representations --test dispatch --test inverse --test oracles --test mercator --test projection_oracles --test projection_dispatch --test isometric_dispatch --test ellipsoidal_mercator --test ellipsoidal_dispatch --test transverse_mercator --test transverse_representations --test utm --test elliptic_representations
 
 feature_sets=(
@@ -30,10 +29,10 @@ feature_sets=(
 )
 
 for features in "${feature_sets[@]}"; do
-  run cargo check --no-default-features --features "$features"
+  run cargo check --locked --no-default-features --features "$features"
 done
 
-if [[ "${RUN_FUZZ_SECONDS:-0}" != "0" ]]; then
+if [[ "$seconds" != "0" ]]; then
   run cargo check --manifest-path fuzz/Cargo.toml --locked
   cargo_fuzz=(cargo fuzz)
   if cargo +nightly fuzz --help >/dev/null 2>&1; then
@@ -62,9 +61,10 @@ if [[ "${RUN_FUZZ_SECONDS:-0}" != "0" ]]; then
     fuzz_curve_boolean_pair
     fuzz_metaballs_boundary
     fuzz_part_blueprint
+    fuzz_curve_revolve_solid
   )
 
   for target in "${fuzz_targets[@]}"; do
-    run "${cargo_fuzz[@]}" run "$target" -- -max_total_time="$RUN_FUZZ_SECONDS"
+    run "${cargo_fuzz[@]}" run "$target" -- -max_total_time="$seconds"
   done
 fi

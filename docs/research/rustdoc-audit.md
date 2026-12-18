@@ -57867,6 +57867,38 @@ Local evidence branch `rustdoc-probe-reports-20261218` at
 `ca7b77e2f3c50270c8f79e24cb94b3f34b74fe66` retains `docs/evidence/2026-12-18-probe-reports`
 (29 files, 671,875 bytes, digest `a6bca60621dab76e4946caa01f251a5cea5ca6ccee421dac36ba54dc37c6ab58`).
 
+## Geometry test runners (18 December 2026)
+
+At `351ecb206a6c92e03108fe8d7adf0cf3f5fc494a` compared `adversarial.txt`, `scripts/adversarial.sh`,
+`scripts/adversarial-medium.sh`, `scripts/adversarial-long.sh`,
+`fuzz/Cargo.toml` and the actual integration targets (P6, P35–P37).
+The base driver omitted `fuzz_curve_revolve_solid`. Nonpositive or
+misparsed duration arguments could remove the intended time limit.
+The long preset mistook a rustup proxy for Miri, skipped a requested
+campaign on missing tooling and selected Linux without enabling a
+sanitizer. Twelve cases failed on the parent.
+
+Run the missing target, validate the signed integer seconds, keep
+locked dependency selections, check component availability and enable
+nightly AddressSanitizer with either Cargo flag encoding. Distinguish
+ordinary root checks from the separate opt-in full-resolution control.
+Six isolated tests in `scripts/test-adversarial-drivers.py` passed
+and run in `.github/workflows/rust.yml`.
+
+Passed 13 root and 69 Hyperspatial tests, both feature checks, the
+medium suite including five doctests through the long preset, and compilation of all 19 root
+targets. Six tests in the focused Linux nightly AddressSanitizer build
+passed and the executable contains `__asan_init`. Neither cargo-fuzz
+nor the Miri component was installed. Their command selection was
+exercised with stand-ins only. No campaign, full sanitizer sweep or
+external control run is claimed. Passed ShellCheck, strict pedantic
+zizmor, formatting, 115 integration digests and 20 audit tests.
+Full workflows waived.
+
+Local evidence branch `rustdoc-geometry-drivers-20261218` at
+`772115b535285195b8375e45663d19567e5933fb` retains `docs/evidence/2026-12-18-geometry-drivers`
+(22 files, 561,792 bytes, digest `81f1b537515ff2b1d180b3610ddc6ba27f973ca780991b9532ca5757f96ef812`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

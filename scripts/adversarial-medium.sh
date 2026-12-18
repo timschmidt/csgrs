@@ -9,9 +9,9 @@ run() {
   "$@"
 }
 
-run cargo test --test adversarial
-run cargo test --test adversarial_deep
-run cargo test --test adversarial_extrusions
-run cargo test --test adversarial_stress
-run cargo test --test adversarial_fixtures
-run cargo test --doc
+run cargo test --locked --test adversarial
+run cargo test --locked --test adversarial_deep
+run cargo test --locked --test adversarial_extrusions
+run cargo test --locked --test adversarial_stress
+run cargo test --locked --test adversarial_fixtures
+run cargo test --locked --doc

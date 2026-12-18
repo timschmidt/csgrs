@@ -34,15 +34,29 @@ Required invariants
 Active deterministic suites
 ---------------------------
 
-Run:
+Run the root and Hyperspatial checks from the repository root.
 
     scripts/adversarial.sh
 
-The script executes the ordinary adversarial integrations, feature matrices,
-and optionally every maintained fuzz target. `tests/competitive.rs` is also an
-active hard-test surface. The original full-resolution fixture (5,687
-positions and 11,894 triangles) must remain active at both Hypermesh and CSGRS
-levels; do not replace it with a reduced proxy.
+The script runs five root integrations, selected Hyperspatial integrations
+and two feature checks. Set RUN_FUZZ_SECONDS to a positive decimal integer
+without leading zeros (at most 2147483647) to run each binary declared in
+fuzz/Cargo.toml with cargo-fuzz. The limit applies per binary, excluding
+build time. Zero disables campaigns. Crate-specific manifests are separate.
+
+scripts/adversarial-medium.sh runs the five root integrations and doctests.
+scripts/adversarial-long.sh runs the medium suite, invokes the root script
+when cargo-fuzz is installed (30 seconds per binary by default) and runs
+library tests under Miri if available on the selected or nightly toolchain.
+An explicit positive duration requires cargo-fuzz. Set RUN_SANITIZERS=1
+for an additional nightly AddressSanitizer test run on x86_64-unknown-linux-gnu.
+
+Run `tests/competitive.rs` separately for the root cross-engine checks.
+Keep the external YeahRight control (5,687 positions and 11,894 triangles)
+at full resolution in both the CSGRS import benchmarks and Hypermesh tests.
+These are opt-in workloads. The Hypermesh full-resolution tests are marked
+ignored and require explicit selection. The subdivided hull used in other
+Boolean comparisons cannot replace the full control.
 
 Solid grammar
 -------------
