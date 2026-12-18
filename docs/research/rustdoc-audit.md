@@ -58048,6 +58048,34 @@ Local evidence branch `rustdoc-smoke-artifacts-20261218` at
 `745216f23b2d276aaa79498075eac935a3c4736d` retains `docs/evidence/2026-12-18-smoke-artifacts`
 (18 files, 492,278 bytes, digest `88330787b2adf2aead30373a4058d0c97173d3c13c5bbc932a85e1c2e8c12c50`).
 
+## Package cache ownership and compiler layouts (18 December 2026)
+
+At `2f45d5e24c225e7d1c2d229fd78808cfe1132f57` reviewed `scripts/release-package-cache.sh`,
+`scripts/test-release-package-cache.sh` and package preparation in
+`scripts/release-check.sh` (P35–P37). The parent removed 13 unrelated
+entries in the fixture, including a marker through a directory link.
+A first prefix correction left three nested package builds in place.
+Cargo 1.100 stores fingerprints and outputs together under a package
+and hash. The older tested versions use separate directories.
+
+Check each directory down to the package before any removal, including
+the consumer and FFI profiles. Limit build removal to the requested
+package and a Cargo hash, and restrict dependency file extensions.
+The release target remains a dedicated, idle tree during cleanup.
+The regression checks sibling names, retained files, links, both
+layouts and the actual fingerprints of a packaged dependency.
+
+Rust 1.88.0, 1.95.0 and stable rebuilt a library and build script.
+The linked release target retained its package marker. On 1.95.0 and
+stable the stale registry control failed on the new symbol and a
+fresh verification home passed. ShellCheck, formatting, 115 integration
+digests and 20 audit tests passed. Full workflows and complete release
+packaging were waived.
+
+Local evidence branch `rustdoc-release-cache-20261218` at
+`6a4091f69ea034b42fec3610a9526041ae953d56` retains `docs/evidence/2026-12-18-release-cache`
+(18 files, 504,382 bytes, digest `fcf6eba736f00476a5ac0235462715cbf12a87271101e06447d15c374390f6c0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

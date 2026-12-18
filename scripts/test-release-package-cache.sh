@@ -18,6 +18,61 @@ trap 'rm -rf "${work}" "${build}"' EXIT
   cd consumer
   [[ "${relative_target}" == "${PWD%/consumer}/build output" ]]
 )
+# Match the Cargo disambiguator, not every directory beginning with a crate name.
+cache="${work}/owned builds"
+hash=0123456789abcdef
+for profile in debug consumer/release ffi/debug; do
+  path="${cache}/${profile}"
+  mkdir -p "${path}/.fingerprint/hyperlattice-${hash}" \
+    "${path}/.fingerprint/hyperlattice-interval-${hash}" \
+    "${path}/build/hyperlattice/${hash}/fingerprint" "${path}/build/hyperlattice/notes" \
+    "${path}/build/hyperlattice-interval/${hash}" \
+    "${path}/build/hyperlattice-${hash}" "${path}/build/hyperlattice-notes" "${path}/deps"
+  touch "${path}/deps/libhyperlattice-${hash}.rlib" "${path}/deps/hyperlattice-${hash}.d" \
+    "${path}/deps/hyperlattice-notes" "${path}/deps/libhyperlattice-${hash}.txt"
+done
+clear_release_package_builds "${cache}" hyperlattice
+failed=0
+for profile in debug consumer/release ffi/debug; do
+  path="${cache}/${profile}"
+  for missing in "build/hyperlattice/${hash}" \
+                 ".fingerprint/hyperlattice-${hash}" "build/hyperlattice-${hash}" \
+                 "deps/libhyperlattice-${hash}.rlib" "deps/hyperlattice-${hash}.d"; do
+    if [[ -e "${path}/${missing}" ]]; then echo "stale: ${profile}/${missing}"; failed=1; fi
+  done
+  for kept in "build/hyperlattice/notes" "build/hyperlattice-interval/${hash}" \
+              ".fingerprint/hyperlattice-interval-${hash}" build/hyperlattice-notes \
+              deps/hyperlattice-notes "deps/libhyperlattice-${hash}.txt"; do
+    if [[ ! -e "${path}/${kept}" ]]; then echo "lost: ${profile}/${kept}"; failed=1; fi
+  done
+done
+
+# A linked cache directory may point to a different build. Never follow it to clear files.
+mkdir -p "${work}/outside" "${cache}/release"
+marker="${work}/outside/libhyperlattice-${hash}.rlib"
+touch "${marker}"
+ln -s "${work}/outside" "${cache}/release/deps"
+if clear_release_package_builds "${cache}" hyperlattice; then
+  echo 'accepted a linked dependency directory'
+  failed=1
+fi
+if [[ ! -f "${marker}" ]]; then echo 'lost: other build'; failed=1; fi
+unlink "${cache}/release/deps"
+mkdir -p "${cache}/ffi/release/build" "${work}/outside/${hash}"
+ln -s "${work}/outside" "${cache}/ffi/release/build/hyperlattice"
+first="${cache}/debug/deps/libhyperlattice-${hash}.rlib"
+touch "${first}"
+if clear_release_package_builds "${cache}" hyperlattice; then
+  echo 'accepted a linked package directory'
+  failed=1
+fi
+if [[ ! -f "${first}" || ! -d "${work}/outside/${hash}" ]]; then
+  echo 'lost: cleanup started before checking every profile'
+  failed=1
+fi
+if (( failed )); then exit 1; fi
+echo 'package-cache ownership passed'
+
 mkdir -p "${work}/child/src" "${work}/parent/src" "${work}/baseline-home"
 cat > "${work}/Cargo.toml" <<'TOML'
 [workspace]
@@ -56,6 +111,12 @@ test -f "${build}/package/csgrs-release-cache-child-fixture-0.1.0.crate"
 echo 'pub fn original() -> u32 { 41 } pub fn newly_added() -> u32 { 43 }' > "${work}/child/src/lib.rs"
 echo 'pub fn value() -> u32 { child::newly_added() }' > "${work}/parent/src/lib.rs"
 clear_release_package_builds "${build}" "${fixture_crates[@]}"
+# Both Cargo layouts must lose the actual compiler fingerprints.
+for package in "${fixture_crates[@]}"; do
+  for entry in "${build}/debug/.fingerprint/${package}-"* "${build}/debug/build/${package}/"*; do
+    if [[ -d "${entry}" ]]; then echo "stale package build: ${entry}" >&2; exit 1; fi
+  done
+done
 if (
   cd "${work}"
   CARGO_HOME="${work}/baseline-home" CARGO_TARGET_DIR="${build}" "${cargo_command[@]}" "${package_args[@]}"

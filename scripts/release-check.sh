@@ -57,12 +57,12 @@ target="$(release_target_directory "${root}/target")/release-check"
 work="$(mktemp -d "${TMPDIR:-/tmp}/csgrs-release-check.XXXXXX")"
 trap 'rm -rf "${work}"' EXIT
 mkdir -p "${work}/packages"
-rm -rf "${target}/package"
 
 # Fixed package timestamps can retain both old builds and old synthetic-registry
 # sources. Clear owned builds and isolate only package verification's Cargo home;
 # ordinary crates.io caches stay shared and the temporary home follows work's trap.
 clear_release_package_builds "${target}" "${crates[@]}"
+rm -rf "${target}/package"
 prepare_release_package_home "${work}/cargo-home"
 bash "${root}/scripts/test-release-package-cache.sh" "${toolchain}"
 python3 "${root}/scripts/test-release-consumer-artifacts.py" "${toolchain}"
