@@ -9,10 +9,22 @@ int main() {
   const auto restored = cube.rotate(0, 0, 13).rotate(0, 0, -13);
   const auto operations = {&Mesh::union_with, &Mesh::difference,
                            &Mesh::intersection, &Mesh::xor_with};
+  // Exercise the now-proved inverse pair before the unresolved triple.
+  for (const auto operation : operations) {
+    const auto result = (cube.*operation)(restored);
+    if (operation == &Mesh::union_with || operation == &Mesh::intersection) {
+      assert(result.bounding_box().has_value());
+      assert(!result.xor_with(cube).bounding_box().has_value());
+    } else {
+      assert(!result.bounding_box().has_value());
+    }
+  }
+
+  const auto opaque = cube.rotate(0, 0, 13.1).rotate(0, 0, 0.5).rotate(0, 0, -(13.1 + 0.5));
   unsigned structured = 0;
   for (const auto operation : operations) {
     try {
-      const auto failed = (cube.*operation)(restored);
+      const auto failed = (cube.*operation)(opaque);
       (void)failed;
       assert(false && "failed Boolean published geometry");
     } catch (const csgrs::error &error) {

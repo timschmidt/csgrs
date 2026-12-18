@@ -9,10 +9,22 @@ import csgrs
 cube = csgrs.TriangleMeshF64.cube(1)
 rotated = cube.rotate(0, 0, 13)
 restored = rotated.rotate(0, 0, -13)
+operations = ['union', 'difference', 'intersection', 'xor']
+for operation in operations:
+    result = getattr(cube, operation)(restored)
+    if operation in ('union', 'intersection'):
+        assert result.bounding_box() is not None
+        assert result.xor(cube).bounding_box() is None
+    else:
+        assert result.bounding_box() is None
+    del result
+
+# Keep the independent failure path after the inverse pair became decidable.
+opaque = cube.rotate(0, 0, 13.1).rotate(0, 0, 0.5).rotate(0, 0, -(13.1 + 0.5))
 structured = 0
-for operation in ['union', 'difference', 'intersection', 'xor']:
+for operation in operations:
     try:
-        getattr(cube, operation)(restored)
+        getattr(cube, operation)(opaque)
     except csgrs.CsgrsError as error:
         assert 'predicate could not be decided' in str(error)
         structured += error.status == 5
@@ -25,5 +37,5 @@ assert empty.bounding_box() is None
 recovered = empty.union(cube)
 bounds = recovered.bounding_box()
 assert (bounds.mins.x, bounds.maxs.x) == (0, 1)
-del recovered, empty, restored, rotated, cube
+del recovered, empty, opaque, restored, rotated, cube
 print('Python typed Boolean failures, empty result and recovery passed')

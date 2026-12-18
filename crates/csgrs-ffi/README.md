@@ -156,6 +156,12 @@ cargo test -p csgrs-ffi --locked
 cargo clippy -p csgrs-ffi --locked --all-targets -- -D warnings
 ```
 
+From the repository root on Linux, run
+`python3 scripts/test-ffi-consumers.py` to build the release shared library
+and run the C11, C++17 and Python programs in `tests/ffi`. The runner needs
+`cc`, `c++` and Python 3.10 or newer. These tests check status codes,
+diagnostics, ownership and subsequent operations on returned models.
+
 The repository's [release-consumer checks](../../scripts/release-check.sh)
 compile/link C and C++ consumers of this header and exercise native bindings.
 Those checks are separate from `cargo test -p csgrs-ffi`. The crate is

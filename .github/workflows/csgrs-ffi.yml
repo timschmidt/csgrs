@@ -43,8 +43,10 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --no-deps
-      - name: C header syntax
+      - name: C and C++ header syntax
         run: |
           cc -std=c11 -fsyntax-only -x c include/csgrs.h
           c++ -std=c++17 -fsyntax-only -x c++ include/csgrs.h
-          c++ -std=c++17 -fsyntax-only -x c++ ../../bindings/cpp/csgrs.hpp
+          c++ -std=c++17 -Werror -fsyntax-only -x c++ -include ../../bindings/cpp/csgrs.hpp /dev/null
+      - name: Run C, C++ and Python regressions against the shared library
+        run: python3 ../../scripts/test-ffi-consumers.py

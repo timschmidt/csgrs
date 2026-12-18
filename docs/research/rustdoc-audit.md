@@ -58153,6 +58153,54 @@ Local evidence branch `rustdoc-outline-diagnostics-20261218` at
 `147f548be7766786ef1542c0fd0bb663d6f48e45` retains `docs/evidence/2026-12-18-outline-diagnostics`
 (31 files, 783,817 bytes, digest `80ef9637abb6d830af7c9dce89ee194f06436c725276b6f55aafb1e9aed22b33`).
 
+## Native FFI regression programs (18 December 2026)
+
+At `ffa63ddfb30d9967006932df3e09c58c93d4e35a` reviewed all 12 groups of real consumers (P28,
+P30, P35–P37). The FFI workflow checked header syntax and Rust tests
+without running these programs. Of 36 programs, the three Boolean
+consumers still expected a predicate failure after an inverse pair of
+13° rotations. The parent returned a cube for union and intersection
+and empty geometry for difference and XOR. Preserved that input with
+success assertions and retained all four typed failure checks using
+the independently reproduced binary64 triple 13.1, 0.5, −(13.1 + 0.5).
+This is a current decision limit. A future exact proof should promote
+that case to a positive control and preserve undecided transport.
+
+Shared the C buffer, support plane and signed volume checks through
+`tests/ffi/mesh_checks.h`. C++ and Python continue nonempty results
+through XOR with the cube. Also reviewed empty composition with invalid
+operands, bounds, error recovery, null outputs, construction evidence,
+exact integer extrusion, planar transforms and revolutions, polyhedra,
+normal export and ownership in these files.
+
+- `tests/ffi/boolean_failures.c`, `tests/ffi/boolean_failures.cpp`, `tests/ffi/boolean_failures.py`
+- `tests/ffi/bounds_failures.c`, `tests/ffi/bounds_failures.cpp`, `tests/ffi/bounds_failures.py`
+- `tests/ffi/construction_evidence.c`, `tests/ffi/construction_evidence.cpp`, `tests/ffi/construction_evidence.py`
+- `tests/ffi/curve_constructor_failures.c`, `tests/ffi/curve_constructor_failures.cpp`, `tests/ffi/curve_constructor_failures.py`
+- `tests/ffi/curve_operation_failures.c`, `tests/ffi/curve_operation_failures.cpp`, `tests/ffi/curve_operation_failures.py`
+- `tests/ffi/empty_composition.c`, `tests/ffi/empty_composition.cpp`, `tests/ffi/empty_composition.py`
+- `tests/ffi/exact_linear_modeling.c`, `tests/ffi/exact_linear_modeling.cpp`, `tests/ffi/exact_linear_modeling.py`
+- `tests/ffi/native_boundary_failures.c`, `tests/ffi/native_boundary_failures.cpp`, `tests/ffi/native_boundary_failures.py`
+- `tests/ffi/planar_operation_failures.c`, `tests/ffi/planar_operation_failures.cpp`, `tests/ffi/planar_operation_failures.py`
+- `tests/ffi/polyhedral_construction.c`, `tests/ffi/polyhedral_construction.cpp`, `tests/ffi/polyhedral_construction.py`
+- `tests/ffi/primitive_failures.c`, `tests/ffi/primitive_failures.cpp`, `tests/ffi/primitive_failures.py`
+- `tests/ffi/transform_failures.c`, `tests/ffi/transform_failures.cpp`, `tests/ffi/transform_failures.py`
+
+Added `scripts/test-ffi-consumers.py` to `.github/workflows/csgrs-ffi.yml`
+and documented it in `crates/csgrs-ffi/README.md`. Include the C++ header
+from a translation unit to avoid the standalone pragma warning.
+All 36 programs passed twice against the Cargo-selected Linux shared
+object, including after a rebuild. Deliberate assertion failures in all
+three languages stopped the runner and left no temporary products.
+Passed the three header checks, 14 FFI unit tests, release Clippy,
+private Rustdoc, Zizmor, formatting, 115 integration hashes and 20
+audit tests. Full workflows waived. No hosted CI or cross-platform
+claim.
+
+Local evidence branch `rustdoc-ffi-acceptance-20261218` at
+`adc03f5071097ae2814bd739c53d9bcdda94f194` retains `docs/evidence/2026-12-18-ffi-acceptance`
+(26 files, 523,115 bytes, digest `8d7148908aa250dfee8661b639fc00c9843fcfbeb872c564b929be08ec10f6b1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
