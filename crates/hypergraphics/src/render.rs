@@ -79,7 +79,11 @@ impl Color3 {
     }
 }
 
-/// One lossy render vertex after explicit projection/export to f64.
+/// One finite display position with a linear RGB color.
+///
+/// Direct construction keeps the supplied binary64 coordinates. Export from
+/// an exact mesh can round coordinates to binary64. Neither path records
+/// source geometry or certifies the precision of a later GPU upload.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RenderVertex64 {
     /// Finite XYZ coordinates at the binary64 display boundary.
@@ -140,6 +144,21 @@ mod tests {
                 value: "render vertex position"
             })
         ));
+    }
+
+    /// Direct display input keeps precision and range beyond a binary32 GPU position.
+    #[test]
+    fn render_vertex_preserves_binary64_before_upload() {
+        let position = [1.0 + f64::EPSILON, f64::MAX, -0.0];
+        let vertex = RenderVertex64::new(position, Color3::BLUE).unwrap();
+        assert_eq!(
+            vertex.position().map(f64::to_bits),
+            position.map(f64::to_bits)
+        );
+        assert_eq!(
+            &vertex.to_xyz_rgb().map(f64::to_bits)[..3],
+            &position.map(f64::to_bits)
+        );
     }
 
     #[test]

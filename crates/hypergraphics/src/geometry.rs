@@ -13,7 +13,15 @@ use hyperlimit::{
 };
 
 use crate::error::{Error, Result};
-pub use crate::render::{Color3, Primitive, RenderVertex64};
+/// Adds display color without changing the exact position of a vertex.
+///
+pub use crate::render::Color3;
+/// Determines whether complete triples in an exact mesh support orientation queries.
+///
+pub use crate::render::Primitive;
+/// Holds the finite coordinates produced by lossy mesh export.
+///
+pub use crate::render::RenderVertex64;
 
 /// One exact scene vertex.
 #[derive(Clone, Debug, PartialEq)]

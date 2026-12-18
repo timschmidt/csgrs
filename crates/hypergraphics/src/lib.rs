@@ -36,24 +36,134 @@ pub mod render;
 #[cfg(feature = "exact")]
 pub mod scene;
 
+/// Holds finite binary64 coordinates from display calculations such as picking.
+///
+pub use camera::ApproxPoint3;
 #[cfg(feature = "exact")]
+/// Stores orbit parameters as native reals until the camera builds a display projection.
+///
 pub use camera::ExactCamera;
-pub use camera::{ApproxPoint3, Projection64, ScreenPoint, Viewport};
-pub use error::{Error, Result};
+/// Stores a finite projection and checks for overflow when narrowing GPU uniforms.
+///
+pub use camera::Projection64;
+/// Locates a pixel-space point relative to the top-left screen convention.
+///
+pub use camera::ScreenPoint;
+/// Checks positive pixel extents, finite bounds and a usable aspect ratio.
+///
+pub use camera::Viewport;
+/// Distinguishes invalid display inputs, failed conversions and backend failures.
+///
+pub use error::Error;
+/// Returns a graphics value or the diagnostic that prevented its construction.
+///
+pub use error::Result;
 #[cfg(feature = "exact")]
-pub use geometry::{ExactMesh, ExactVertex, TriangleOrientation};
+/// Groups colored vertices into independent lines or triangles without an index buffer.
+///
+pub use geometry::ExactMesh;
 #[cfg(feature = "exact")]
-pub use hyperlattice::{Point3, Vector2, Vector3};
+/// Pairs a native spatial position with a finite render color.
+///
+pub use geometry::ExactVertex;
 #[cfg(feature = "exact")]
-pub use hyperlimit::{Certainty, Escalation, PredicatePolicy, RefinementNeed};
+/// Reports the determinant sign and its certainty, or an undecided query.
+///
+pub use geometry::TriangleOrientation;
 #[cfg(feature = "exact")]
-pub use hyperreal::{Rational, Real};
+/// Supplies native XYZ coordinates for scene positions and camera targets.
+///
+pub use hyperlattice::Point3;
 #[cfg(feature = "exact")]
-pub use hypertri::{Point2, TriangulationContext, TriangulationOutcome};
-pub use render::{Color3, Primitive, RenderVertex64};
+/// Carries planar displacements in native scalars before display conversion.
+///
+pub use hyperlattice::Vector2;
 #[cfg(feature = "exact")]
-pub use scene::{
-    CertifiedCurveLineMesh, CertifiedCurveRegionLineMesh, CertifiedCurveRegionLoopLineEvidence,
-    axes_mesh, curve_line_mesh, curve_path_line_mesh, curve_region_line_mesh, grid_mesh,
-    polygon_surface_mesh, triangle_mesh,
-};
+/// Represents spatial directions and displacements without projecting to GPU values.
+///
+pub use hyperlattice::Vector3;
+#[cfg(feature = "exact")]
+/// Distinguishes exact, filtered and terminal decisions in orientation queries.
+///
+pub use hyperlimit::Certainty;
+#[cfg(feature = "exact")]
+/// Identifies the stage reached by an unresolved graphics predicate.
+///
+pub use hyperlimit::Escalation;
+#[cfg(feature = "exact")]
+/// Controls whether a geometric comparison may consume a terminal approximation.
+///
+pub use hyperlimit::PredicatePolicy;
+#[cfg(feature = "exact")]
+/// Describes what an undecided predicate still requires to establish its result.
+///
+pub use hyperlimit::RefinementNeed;
+#[cfg(feature = "exact")]
+/// Supplies exact ratios for scene inputs without a binary float conversion.
+///
+pub use hyperreal::Rational;
+#[cfg(feature = "exact")]
+/// Retains symbolic coordinate expressions until a rendering operation requests a float.
+///
+pub use hyperreal::Real;
+#[cfg(feature = "exact")]
+/// Supplies planar polygon coordinates for triangulation before lifting to a scene.
+///
+pub use hypertri::Point2;
+#[cfg(feature = "exact")]
+/// Selects the predicate policy used to triangulate a polygon and its holes.
+///
+pub use hypertri::TriangulationContext;
+#[cfg(feature = "exact")]
+/// Carries the mesh and the weakest decision consumed by polygon triangulation.
+///
+pub use hypertri::TriangulationOutcome;
+/// Stores finite linear RGB intensities without clamping them to the unit interval.
+///
+pub use render::Color3;
+/// Groups successive draw vertices in pairs for lines or triples for triangles.
+///
+pub use render::Primitive;
+/// Combines a finite binary64 position with three binary32 color channels.
+///
+pub use render::RenderVertex64;
+#[cfg(feature = "exact")]
+/// Retains the chord error bound and segmentation certainty beside the line mesh.
+///
+pub use scene::CertifiedCurveLineMesh;
+#[cfg(feature = "exact")]
+/// Keeps boundary and role decisions separate from loop segmentation evidence.
+///
+pub use scene::CertifiedCurveRegionLineMesh;
+#[cfg(feature = "exact")]
+/// Locates the vertices for one loop and records its role and subdivision bound.
+///
+pub use scene::CertifiedCurveRegionLoopLineEvidence;
+#[cfg(feature = "exact")]
+/// Emit three colored axes with a common origin at the specified Z coordinate.
+///
+pub use scene::axes_mesh;
+#[cfg(feature = "exact")]
+/// Subdivide a curve into display chords with a bound under the selected policy.
+///
+pub use scene::curve_line_mesh;
+#[cfg(feature = "exact")]
+/// Render a connected path as independent line segments with retained evidence.
+///
+pub use scene::curve_path_line_mesh;
+#[cfg(feature = "exact")]
+/// Color each loop by its native material or hole role before combining the chords.
+///
+pub use scene::curve_region_line_mesh;
+#[cfg(feature = "exact")]
+/// Lay out a centered XY grid, allowing coincident lines when spacing is zero.
+///
+pub use scene::grid_mesh;
+#[cfg(feature = "exact")]
+/// Triangulate a polygon with holes and lift the triangles to a constant Z coordinate.
+///
+pub use scene::polygon_surface_mesh;
+#[cfg(feature = "exact")]
+/// Expand indexed triangles into a colored stream while preserving native positions.
+///
+pub use scene::triangle_mesh;

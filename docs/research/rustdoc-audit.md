@@ -56277,6 +56277,36 @@ Local evidence branch `rustdoc-spatial-exports-20261217` at
 `b567e2892ddc5aa17e1aee5de1624ac0aeff8b0a` retains `docs/evidence/2026-12-17-spatial-exports`
 (28 files, 808,079 bytes, digest `ccc4bd7f0f1c4294c4ee4bfdfba5d11830d0a521ce915160072ff2fbb83f8a08`).
 
+## Hypergraphics export and render boundaries (17 December 2026)
+
+Rechecked P29 and P37 in `crates/hypergraphics/src/lib.rs`,
+`crates/hypergraphics/src/geometry.rs` and
+`crates/hypergraphics/src/render.rs` at `70a9ce4073775454127d925bbe1ff3f1f6b5de06`.
+The previous review checked the linked definitions. The bindings
+themselves lacked prose on 38 exports in each exact configuration
+and nine in the renderer alone. Added summaries and checked every
+local link target plus the 12 inlined pages per exact configuration.
+
+The description of `RenderVertex64` assumed every instance came from
+a lossy projection. Direct construction takes finite binary64 inputs.
+The new regression compares their bits through construction and XYZ/RGB
+conversion for negative zero, a value just above one and the largest
+finite value. It does not exercise a live GPU.
+
+All six public and private JSON inventories matched after excluding
+locations, edited prose and aligning the alphabetized camera imports
+by source. All public page paths and the inlined definition bodies
+matched. The 47 direct derived gaps in both exact builds and 25 in
+the renderer remain. Native all-target Clippy, public and private docs
+and package tests passed with all features (40), defaults (39) and
+no defaults (17). Formatting, 115 review hashes, 19 audit tests and
+staged replay passed. Full workflows were waived. The separate camera
+domain review is investigating terminal comparison qualification.
+
+Local evidence branch `rustdoc-graphics-exports-20261217` at
+`daef3e19b91c612e1f889c038ac758def59407fe` retains `docs/evidence/2026-12-17-graphics-exports`
+(37 files, 691,648 bytes, digest `41ef3e1d588b61f36c2736cb608bf65f937ffc3e75d26e90ebb08749ce7bdd0b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
