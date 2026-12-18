@@ -55469,6 +55469,41 @@ Local evidence branch `rustdoc-mesh-graph-20261217` at
 `153d40978f244eebe047788acb799b45b7dcde2a` retains `docs/evidence/2026-12-17-mesh-graph`
 (35 files, 1,868,593 bytes, digest `246459b986edc08951223cb926086146d246f7a8f16e5fc3c08c78322fa9af82`).
 
+## Hypermesh polygon intersection work buffers (17 December 2026)
+
+Reviewed the public contact payloads, materialized vertex rows, embedded
+input groups, pair dispatch, source feature tests, coplanar matrices and
+candidate reduction in `crates/hypermesh/src/intersection.rs` against
+`bbed8929774f8ba536cbd0e2d26fa0abc0be7b7a`. The vertex arena through coplanar materialization covers
+lines 1658–2793 of that revision. Traced retained identities, plane
+queries and hierarchy traversal into the arrangement. The public docs
+now distinguish endpoint order from orientation, identify the second
+polygon’s caller-supplied label and describe the separate certainty
+receipt. Nonparallel slicing and deferred comparison remain separate.
+
+For P6 three fault tests reproduced count errors on ordinary requests.
+All eight explicit reservations now use the shared helpers, and the
+directed-edge count uses checked multiplication. The witnesses require
+the native error source and operation, then retry to recover the vertex
+row, the reversed-edge adjacency or both endpoints of the common edge.
+The candidate test prepares the other three buffers before targeting
+the candidate layout because a point-query allocation can match it.
+The certified shared segment keeps its descending discovery order.
+
+Hidden library scans closed 66 declarations, leaving 158 and 339 derived
+members without local prose. The rendered checks passed for 316 derived
+methods on 126 pages. Expanded test inventories cover 226/283 default
+and 229/286 all-feature library registrations. The library and seven
+integration targets passed 346 and 351 tests respectively.
+Both public and private Rustdoc builds, both all-target Clippy checks,
+41 migration names, csgrs library and Hypermesh fuzz bin checks, 115
+review hashes, 14 scope tests, five registration checks, formatting
+and staged replay passed. Full workflow checks were waived.
+
+Local evidence branch `rustdoc-pair-scratch-20261217` at
+`efae4a55cdc7606defe7e72ab0dae4f297ebf891` retains `docs/evidence/2026-12-17-pair-scratch`
+(35 files, 1,770,658 bytes, digest `25e7919887bd4269e8c9eebc70c64bd979cd18c4a5284aa343fd578db0c36a0a`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

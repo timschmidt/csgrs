@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh polygon intersection storage (2026-12-17)
+
+Handle `HypermeshError::ReservationFailed` for addressable reservations
+of polygon vertex rows, embedded-input groups and their directed edges,
+coplanar sign matrices, point queries, edge predicates and contact
+candidates. The operation label and original collection error are
+available for diagnosis. Retry with the original polygons when storage
+is available. Size arithmetic and compact index overflow still yield
+`CapacityOverflow`.
+
 ## Hypermesh intersection graph storage (2026-12-17)
 
 Handle `HypermeshError::ReservationFailed` when the allocator refuses an

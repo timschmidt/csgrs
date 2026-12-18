@@ -7,7 +7,7 @@ use hyperreal::{RationalLinearForm4Filter, RationalLinearForm4Query};
 
 use crate::bvh::ExactBvh;
 use crate::context::{DecisionContext, MeshCertainty, MeshContext, MeshOutcome};
-use crate::error::{HypermeshError, HypermeshResult, reserve_more, reserved};
+use crate::error::{HypermeshError, HypermeshResult, reserve_exact, reserve_more, reserved};
 use crate::geometry::{
     Classification, Plane, axis_ref, compact_derived_coordinates, compare_real_decision,
     retain_exact_axis_plane_coordinate,
@@ -21,72 +21,104 @@ use crate::predicate::{
 };
 use crate::storage_hash::{StorageHashMap, StorageIdentityHasher, reserve_entries};
 
-/// Intersection segment between two polygons.
+/// Closed contact interval between two polygons. Either endpoint may come
+/// first. The order does not encode an oriented boundary or a material side.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IntersectionSegment {
     /// First segment endpoint.
     pub v0: Point3,
     /// Second segment endpoint.
     pub v1: Point3,
-    /// Local index of the other polygon.
+    /// Caller-supplied label for the second polygon, copied without a bounds check.
     pub other_polygon_idx: usize,
 }
 
-/// Single exact contact point between two polygons.
+/// Isolated contact under the policy used by [intersect_polygons].
 #[derive(Clone, Debug, PartialEq)]
 pub struct IntersectionPoint {
-    /// Exact contact point.
+    /// Affine position chosen by the contact calculation.
     pub point: Point3,
-    /// Local index of the other polygon.
+    /// Caller-supplied label for the second polygon, copied without a bounds check.
     pub other_polygon_idx: usize,
 }
 
-/// Coplanar overlap information.
+/// Identifies the other face in an area overlap. Recovering the planar
+/// boundary requires both source polygons.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverlapInfo {
-    /// Local index of the other polygon.
+    /// Caller-supplied label for the second polygon, copied without a bounds check.
     pub other_polygon_idx: usize,
 }
 
-/// Exact closed-set intersection of two convex polygons.
-///
-/// Separate variants make support-plane incidence and intersection dimension
-/// explicit and make contradictory kind/payload combinations unrepresentable.
+/// Closed-set contact of convex polygons, classified by dimension and
+/// support-plane incidence. Check the enclosing [MeshOutcome] for the
+/// certainty of the classification and any constructed coordinates.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PairwiseIntersection {
     /// The closed polygons are disjoint.
     Disjoint,
     /// One-point intersection between non-coplanar support planes.
-    NonCoplanarPoint(IntersectionPoint),
+    NonCoplanarPoint(
+        /// Contact position and the second polygon’s label.
+        IntersectionPoint,
+    ),
     /// Positive-length intersection between non-coplanar support planes.
-    NonCoplanarSegment(IntersectionSegment),
+    NonCoplanarSegment(
+        /// Endpoints along the common support line and the second polygon’s label.
+        IntersectionSegment,
+    ),
     /// One-point boundary contact between coplanar polygons.
-    CoplanarPoint(IntersectionPoint),
+    CoplanarPoint(
+        /// Boundary position and the second polygon’s label.
+        IntersectionPoint,
+    ),
     /// Positive-length, zero-area boundary contact between coplanar polygons.
-    CoplanarSegment(IntersectionSegment),
+    CoplanarSegment(
+        /// Endpoints of the shared interval and the second polygon’s label.
+        IntersectionSegment,
+    ),
     /// Positive-area intersection between coplanar polygons.
-    CoplanarOverlap(OverlapInfo),
+    CoplanarOverlap(
+        /// Identity of the second polygon in the area overlap.
+        OverlapInfo,
+    ),
 }
 
+/// A retained contact with affine coordinates and any recipe available to bind it in the
+/// arrangement.
 #[derive(Clone, Debug)]
 struct ConstructedIntersectionPoint {
+    /// Materialized position used for geometry and rational consistency checks.
     point: Point3,
+    /// Source vertex or constructed crossing identity when available. Public pair queries
+    /// need no recipe to return the position.
     identity: Option<ConstructionVertexIdentity>,
 }
 
+/// The surviving interval of contact, with each endpoint carrying its own construction
+/// history.
 #[derive(Clone, Debug)]
 struct ConstructedIntersectionSegment {
+    /// First endpoint in the order selected by the intersection pass.
     v0: ConstructedIntersectionPoint,
+    /// Second endpoint of the retained interval.
     v1: ConstructedIntersectionPoint,
 }
 
+/// Borrow a contained source vertex while a coplanar contact is reduced to its distinct
+/// extrema.
 #[derive(Clone, Debug)]
 struct DeferredCoplanarPoint<'point> {
+    /// Position in one of the materialized polygon rows.
     point: &'point Point3,
+    /// Recipe retained when requested. Equal candidates can contribute a smaller recipe
+    /// while the original position stays borrowed.
     identity: Option<ConstructionVertexIdentity>,
 }
 
 impl DeferredCoplanarPoint<'_> {
+    /// Clone the selected position and recipe into a contact that can outlive the vertex
+    /// rows.
     fn materialize(&self) -> ConstructedIntersectionPoint {
         ConstructedIntersectionPoint {
             point: self.point.clone(),
@@ -227,21 +259,49 @@ struct DeferredIntersectionEndpoint<'span, 'point> {
     identity: Option<ConstructionVertexIdentity>,
 }
 
+/// Internal contact for a polygon pair. Point and segment payloads can retain recipes for
+/// corefinement. The arrangement pass may omit a proved intrinsic source vertex.
 #[derive(Clone, Debug)]
 enum ConstructedPairwiseIntersection {
+    /// No contact to emit, including an optionally suppressed shared point.
     Disjoint,
-    NonCoplanarPoint(ConstructedIntersectionPoint),
-    NonCoplanarSegment(ConstructedIntersectionSegment),
-    CoplanarPoint(ConstructedIntersectionPoint),
-    CoplanarSegment(ConstructedIntersectionSegment),
+    /// A single retained point on the line common to distinct planes.
+    NonCoplanarPoint(
+        /// Position and any retained incidence recipe.
+        ConstructedIntersectionPoint,
+    ),
+    /// Positive-length interval along that line.
+    NonCoplanarSegment(
+        /// Selected endpoints of the intersected slices.
+        ConstructedIntersectionSegment,
+    ),
+    /// A single retained point in a common plane.
+    CoplanarPoint(
+        /// One surviving contained vertex with its optional recipe.
+        ConstructedIntersectionPoint,
+    ),
+    /// Boundary interval in a common plane.
+    CoplanarSegment(
+        /// Retained extremes of the common boundary.
+        ConstructedIntersectionSegment,
+    ),
+    /// The interiors overlap in their common plane. The arrangement computes an overlay
+    /// from the two source faces.
     CoplanarOverlap,
 }
 
+/// Buffers reused across polygon pairs. Clear all four before each pair so queries,
+/// schedules and signs never bind to another geometry.
 #[derive(Default)]
 struct PairwiseIntersectionScratch<'point> {
+    /// Contained vertices borrowed until duplicate removal and endpoint selection finish.
     coplanar_points: Vec<DeferredCoplanarPoint<'point>>,
+    /// Optional signs for each edge against each opposite vertex, with the left polygon’s
+    /// edge rows first.
     coplanar_classifications: Vec<Option<Classification>>,
+    /// Point filter queries created on demand, with right vertices first.
     coplanar_queries: Vec<Option<Point3PredicateQuery>>,
+    /// Edge plane schedules created on demand, with left edges first.
     coplanar_plane_predicates: Vec<Option<PointPlanePredicate<'point>>>,
 }
 
@@ -257,6 +317,8 @@ impl ConstructedPairwiseIntersection {
         }
     }
 
+    /// Move the contact coordinates into the public result, attaching the supplied tag to
+    /// each nonempty case and leaving out internal recipes.
     fn into_public(self, other_polygon_idx: usize) -> PairwiseIntersection {
         match self {
             Self::Disjoint => PairwiseIntersection::Disjoint,
@@ -1336,7 +1398,16 @@ impl PairwiseIntersectionGraphBuilder {
     }
 }
 
-/// Computes the pairwise intersection between two convex polygons.
+/// Intersect two closed convex polygons, including shared vertices and edges.
+///
+/// Materialize both vertex cycles before checking for empty operands.
+/// Nonempty results carry `other_polygon_idx` unchanged, even if it differs
+/// from the second polygon’s own index. A positive-area overlap identifies
+/// the other polygon without constructing the overlap boundary.
+///
+/// The outcome records any terminal approximation used for this query.
+/// Vertex construction, unresolved predicates, inconsistent geometry and
+/// failed work buffer reservations can return an error instead of a contact.
 pub fn intersect_polygons(
     context: &MeshContext,
     polygon: &ConvexPolygon,
@@ -1660,11 +1731,18 @@ fn intersect_nonparallel_polygons_constructed<'point>(
 /// Retained points are cloned structurally and derived points use the caller's
 /// policy-aware decision context. The arena records no topology conclusion.
 struct PolygonVertexArena {
+    /// Start of each face’s vertex cycle plus the final point count. Empty cycles have
+    /// repeated offsets.
     offsets: Vec<u32>,
+    /// Affine vertices in face order and then boundary order, including repeated
+    /// occurrences on adjacent faces.
     points: Vec<Point3>,
 }
 
 impl PolygonVertexArena {
+    /// Check the face and combined vertex counts against u32 and reserve both tables
+    /// before obtaining coordinates. Reuse retained cycles or solve missing vertices
+    /// through the shared decision context.
     fn build(decisions: &DecisionContext, polygons: &[ConvexPolygon]) -> HypermeshResult<Self> {
         u32::try_from(polygons.len()).map_err(|_| HypermeshError::CapacityOverflow {
             operation: "pairwise polygon vertex face arena",
@@ -1686,18 +1764,8 @@ impl PolygonVertexArena {
                 operation: "pairwise polygon vertex arena",
             })?;
 
-        let mut offsets = Vec::new();
-        offsets.try_reserve_exact(offset_capacity).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "pairwise polygon vertex offsets",
-            }
-        })?;
-        let mut points = Vec::new();
-        points
-            .try_reserve_exact(point_capacity)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "pairwise polygon vertex arena",
-            })?;
+        let mut offsets = reserved(offset_capacity, "pairwise polygon vertex offsets")?;
+        let mut points = reserved(point_capacity, "pairwise polygon vertex arena")?;
         offsets.push(0);
 
         for polygon in polygons {
@@ -1717,6 +1785,8 @@ impl PolygonVertexArena {
         Ok(Self { offsets, points })
     }
 
+    /// Borrow one cycle, possibly empty. A missing or overflowing face index or an invalid
+    /// offset range fails classification.
     fn row(&self, polygon: usize) -> HypermeshResult<&[Point3]> {
         let next = polygon
             .checked_add(1)
@@ -1737,12 +1807,14 @@ impl PolygonVertexArena {
     }
 }
 
-/// Builds exact symmetric intersection rows for one polygon arrangement.
+/// Build symmetric contact rows by streaming candidates in hierarchy order.
+/// The hierarchy must index these polygons in the same order. Only its
+/// length is checked here. Embedded flags must certify the corresponding
+/// source meshes. Intrinsic shared features can be omitted, with radial
+/// and plane facts retained separately where available.
 ///
-/// The BVH callback is consumed directly so the broad phase never materializes
-/// a global candidate-pair vector. Rows remain in deterministic polygon order
-/// and retain every exact point, segment, and positive-area overlap incidence
-/// required by a complete face arrangement.
+/// The decision context carries the operation’s certainty. A failed
+/// candidate prevents publication, even if earlier contacts were stored.
 pub(crate) fn pairwise_intersections_by_polygon_from_bvh(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -1805,13 +1877,12 @@ fn embedded_input_exclusion_groups(
     if !certified_embedded_inputs.contains(&true) {
         return Ok(None);
     }
+    /// Both tables track which source-face pairs the hierarchy may skip.
+    const OPERATION: &str = "embedded input exclusion groups";
     let overflow = || HypermeshError::CapacityOverflow {
-        operation: "embedded input exclusion groups",
+        operation: OPERATION,
     };
-    let mut groups = Vec::new();
-    groups
-        .try_reserve_exact(polygons.len())
-        .map_err(|_| overflow())?;
+    let mut groups = reserved(polygons.len(), OPERATION)?;
     groups.resize(polygons.len(), crate::bvh::NO_EXCLUSION_GROUP);
     for (mesh, _) in certified_embedded_inputs
         .iter()
@@ -1825,10 +1896,12 @@ fn embedded_input_exclusion_groups(
             .filter(|(_, polygon)| usize::try_from(polygon.mesh_index).ok() == Some(mesh));
         // Directed source edges `(from, to, polygon)`; a mesh with any other
         // polygon keeps the ordinary pairwise tests.
-        let mut edges = Vec::new();
-        edges
-            .try_reserve_exact(members.clone().count().saturating_mul(3))
-            .map_err(|_| overflow())?;
+        let edge_count = members
+            .clone()
+            .count()
+            .checked_mul(3)
+            .ok_or_else(overflow)?;
+        let mut edges = reserved(edge_count, OPERATION)?;
         let mut complete = true;
         for (index, polygon) in members.clone() {
             let index = u32::try_from(index).map_err(|_| overflow())?;
@@ -1864,6 +1937,8 @@ fn embedded_input_exclusion_groups(
     Ok(Some(groups))
 }
 
+/// Build a hierarchy for these test polygons and run the ordinary pair pass without
+/// embedded-input certificates.
 #[cfg(test)]
 pub(crate) fn pairwise_intersections_by_polygon(
     decisions: &DecisionContext,
@@ -1873,6 +1948,9 @@ pub(crate) fn pairwise_intersections_by_polygon(
     pairwise_intersections_by_polygon_from_bvh(decisions, polygons, &[], &bvh)
 }
 
+/// Process one hierarchy candidate using the matching face and vertex tables. Preserve
+/// proved support facts, omit intrinsic same-input features and queue each remaining
+/// contact on both faces. Trusted embedded pairs need only the reversed-edge test.
 fn append_pairwise_intersection<'point>(
     decisions: &DecisionContext,
     polygons: &'point [ConvexPolygon],
@@ -2015,6 +2093,9 @@ fn append_pairwise_intersection<'point>(
     }
 }
 
+/// Encode a local face number as a cutting plane in the pairwise namespace. Every
+/// representable face returns a present identity. Conversion beyond u32 reports capacity
+/// overflow.
 pub(crate) fn pairwise_support_identity(
     face: usize,
 ) -> HypermeshResult<Option<ConstructionPlaneIdentity>> {
@@ -2032,6 +2113,8 @@ pub(crate) fn pairwise_support_face(plane: ConstructionPlaneIdentity) -> Option<
     (plane.mesh == PAIRWISE_FACE_PLANE_NAMESPACE).then_some(plane.plane)
 }
 
+/// Decide whether a same-input point or full edge is already represented by both source
+/// cycles. Area overlap always requires separate processing.
 fn pairwise_intersection_is_shared_input_feature(
     decisions: &DecisionContext,
     intersection: &ConstructedPairwiseIntersection,
@@ -2069,6 +2152,9 @@ fn pairwise_intersection_is_shared_input_feature(
     }
 }
 
+/// Look for the contact position on both cycles with the same construction identity.
+/// Missing identity tables decline the shortcut. A missing entry in a queried slot fails
+/// classification.
 fn shared_vertex_identity_at_point(
     decisions: &DecisionContext,
     left: &ConvexPolygon,
@@ -2105,6 +2191,8 @@ fn shared_vertex_identity_at_point(
     Ok(false)
 }
 
+/// Require a common edge identity and agreement with both endpoints on each face. A
+/// subsegment alone cannot be suppressed as a shared edge.
 fn shared_edge_identity_for_segment(
     decisions: &DecisionContext,
     left: &ConvexPolygon,
@@ -2140,6 +2228,8 @@ fn shared_edge_identity_for_segment(
     Ok(false)
 }
 
+/// Compare the contact to a complete cycle edge in either orientation, wrapping the final
+/// edge to vertex zero. Reject an absent edge.
 fn segment_matches_polygon_edge(
     decisions: &DecisionContext,
     vertices: &[Point3],
@@ -2163,6 +2253,7 @@ fn segment_matches_polygon_edge(
     )
 }
 
+/// Accept directly equal positions before invoking policy-aware coordinate equality.
 fn points_match(
     decisions: &DecisionContext,
     left: &Point3,
@@ -2171,6 +2262,9 @@ fn points_match(
     Ok(left == right || crate::predicate::points_equal(decisions, left, right)?)
 }
 
+/// Locate exactly one common source index in two triangles of the same mesh and require
+/// matching retained positions. Contradictory rational positions fail. Other mismatches
+/// leave the full test in charge.
 fn retained_shared_triangle_vertex(
     left_polygon: &ConvexPolygon,
     left: &[Point3],
@@ -2216,6 +2310,9 @@ fn retained_shared_triangle_vertex(
     Ok(Some([left_shared, right_shared]))
 }
 
+/// Use strict probes on the remaining corners of triangles with one shared vertex. Either
+/// slice can prove point-only contact. Otherwise reuse both complete sign triples or
+/// decline the shortcut without consuming a terminal approximation.
 #[inline]
 fn retained_shared_vertex_schedule(
     decisions: &DecisionContext,
@@ -2273,6 +2370,8 @@ fn retained_shared_vertex_schedule(
     ]))
 }
 
+/// Find the unique on-plane corner when both remaining corners are strictly on the same
+/// side. Other sign patterns yield no isolated vertex.
 fn triangle_plane_slice_vertex([c0, c1, c2]: [Classification; 3]) -> Option<usize> {
     if c0 == Classification::On && c1 != Classification::On && c1 == c2 {
         Some(0)
@@ -2394,6 +2493,9 @@ fn shared_reversed_triangle_edge(
     Ok(None)
 }
 
+/// Classify nonempty convex polygons on one plane with cleared scratch. If open interiors
+/// separate, collect vertices contained in the opposite closed polygon and reduce them to
+/// a point, interval or empty contact.
 fn intersect_coplanar_constructed<'point>(
     decisions: &DecisionContext,
     polygon: &'point ConvexPolygon,
@@ -2435,11 +2537,11 @@ fn intersect_coplanar_constructed<'point>(
         .ok_or(HypermeshError::CapacityOverflow {
             operation: "coplanar polygon contact candidates",
         })?;
-    coplanar_points
-        .try_reserve_exact(capacity)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "coplanar polygon contact candidates",
-        })?;
+    reserve_exact(
+        coplanar_points,
+        capacity,
+        "coplanar polygon contact candidates",
+    )?;
     for (index, point) in polygon_vertices.iter().enumerate() {
         if relation.left_vertex_is_contained(index)? {
             coplanar_points.push(DeferredCoplanarPoint {
@@ -2465,28 +2567,43 @@ fn intersect_coplanar_constructed<'point>(
     materialize_coplanar_intersection(decisions, polygon.support_plane(), coplanar_points)
 }
 
-/// Lazily retains the exact point/edge classifications and each demanded edge
+/// Lazily retains policy-decided point/edge signs and each demanded edge
 /// plane schedule shared by the separating-axis and lower-dimensional-contact
 /// passes for one coplanar polygon pair. The original predicate order and
 /// short-circuit behavior stay intact, so this cache cannot consume a terminal
 /// policy decision that the geometric result did not already require.
 struct CoplanarClassificationCache<'context, 'geometry, 'scratch> {
+    /// Rows of left edge planes evaluated at right vertices.
     right_vertices_against_left: CoplanarClassificationMatrix<'context, 'geometry, 'scratch>,
+    /// Rows of right edge planes evaluated at left vertices.
     left_vertices_against_right: CoplanarClassificationMatrix<'context, 'geometry, 'scratch>,
 }
 
+/// One direction of the convex separating-axis and containment tests, with storage
+/// borrowed for this pair only.
 struct CoplanarClassificationMatrix<'context, 'geometry, 'scratch> {
+    /// Shared policy and certainty receipt for all signs consumed by the pair.
     decisions: &'context DecisionContext,
+    /// Polygon whose closed edge halfspaces define containment.
     container: &'geometry ConvexPolygon,
+    /// Opposite polygon supplying any retained filter queries in vertex order.
     vertex_owner: &'geometry ConvexPolygon,
+    /// Container boundary planes with the interior on the negative side.
     edges: &'geometry [Plane],
+    /// Materialized cycle of the opposite polygon.
     vertices: &'geometry [Point3],
+    /// Edge-major signs. Empty cells await a successful decision.
     values: &'scratch mut [Option<Classification>],
+    /// Local query slots for vertices lacking retained rational filters.
     queries: &'scratch mut [Option<Point3PredicateQuery>],
+    /// One reusable predicate per container edge, initialized on first demand.
     plane_predicates: &'scratch mut [Option<PointPlanePredicate<'geometry>>],
 }
 
 impl<'context, 'geometry, 'scratch> CoplanarClassificationCache<'context, 'geometry, 'scratch> {
+    /// Check both matrix dimensions and partition the cleared scratch vectors into
+    /// opposite tests. All cells start empty, even when reusing an earlier pair’s
+    /// capacity.
     fn new(
         decisions: &'context DecisionContext,
         left: &'geometry ConvexPolygon,
@@ -2515,11 +2632,7 @@ impl<'context, 'geometry, 'scratch> CoplanarClassificationCache<'context, 'geome
             },
         )?;
         values.clear();
-        values
-            .try_reserve_exact(len)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar classification matrix",
-            })?;
+        reserve_exact(values, len, "coplanar classification matrix")?;
         values.resize(len, None);
         let (left_values, right_values) = values.split_at_mut(left_matrix_len);
         let query_len = right_vertices
@@ -2529,11 +2642,7 @@ impl<'context, 'geometry, 'scratch> CoplanarClassificationCache<'context, 'geome
                 operation: "coplanar point query scratch",
             })?;
         queries.clear();
-        queries
-            .try_reserve_exact(query_len)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar point query scratch",
-            })?;
+        reserve_exact(queries, query_len, "coplanar point query scratch")?;
         queries.resize(query_len, None);
         let (right_queries, left_queries) = queries.split_at_mut(right_vertices.len());
         let predicate_len = left_edges.len().checked_add(right_edges.len()).ok_or(
@@ -2542,11 +2651,11 @@ impl<'context, 'geometry, 'scratch> CoplanarClassificationCache<'context, 'geome
             },
         )?;
         plane_predicates.clear();
-        plane_predicates
-            .try_reserve_exact(predicate_len)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "coplanar plane predicate scratch",
-            })?;
+        reserve_exact(
+            plane_predicates,
+            predicate_len,
+            "coplanar plane predicate scratch",
+        )?;
         plane_predicates.resize(predicate_len, None);
         let (left_plane_predicates, right_plane_predicates) =
             plane_predicates.split_at_mut(left_edges.len());
@@ -2574,6 +2683,8 @@ impl<'context, 'geometry, 'scratch> CoplanarClassificationCache<'context, 'geome
         })
     }
 
+    /// Positive area requires neither polygon to supply a separating edge. Stop after the
+    /// first separation or propagate the required decision error.
     fn polygons_share_area(&mut self) -> HypermeshResult<bool> {
         Ok(!self
             .right_vertices_against_left
@@ -2583,17 +2694,19 @@ impl<'context, 'geometry, 'scratch> CoplanarClassificationCache<'context, 'geome
                 .has_open_interior_separator()?)
     }
 
+    /// Test one left vertex against the closed right polygon.
     fn left_vertex_is_contained(&mut self, vertex: usize) -> HypermeshResult<bool> {
         self.left_vertices_against_right.vertex_is_contained(vertex)
     }
 
+    /// Test one right vertex against the closed left polygon.
     fn right_vertex_is_contained(&mut self, vertex: usize) -> HypermeshResult<bool> {
         self.right_vertices_against_left.vertex_is_contained(vertex)
     }
 }
 
 impl CoplanarClassificationMatrix<'_, '_, '_> {
-    /// Exact convex separating-axis test for positive-area coplanar overlap.
+    /// Convex separating-axis test for positive-area coplanar overlap under the pair policy.
     ///
     /// Every edge plane bounds the polygon's negative halfspace. If every
     /// vertex of the other polygon is on or outside one edge, their open
@@ -2618,6 +2731,9 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
         Ok(false)
     }
 
+    /// Check closed containment using cached signs and retained positions. A positive sign
+    /// can settle exclusion despite an earlier undecided edge. Unresolved signs without an
+    /// exclusion propagate as a predicate error.
     fn vertex_is_contained(&mut self, vertex: usize) -> HypermeshResult<bool> {
         let cached = self.cached_vertex_containment(vertex)?;
         if cached == Some(true) {
@@ -2680,6 +2796,9 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
         Ok((!missing).then_some(true))
     }
 
+    /// Reuse the cached sign or classify with the matching edge schedule and retained or
+    /// local point query. Store only successful decisions. Missing rows or slots fail
+    /// classification.
     fn classification(&mut self, edge: usize, vertex: usize) -> HypermeshResult<Classification> {
         let index = self.index(edge, vertex)?;
         if let Some(classification) = self.values.get(index).copied().flatten() {
@@ -2720,6 +2839,7 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
         Ok(classification)
     }
 
+    /// Validate the edge and vertex before computing their checked row-major offset.
     fn index(&self, edge: usize, vertex: usize) -> HypermeshResult<usize> {
         if edge >= self.edges.len() || vertex >= self.vertices.len() {
             return Err(HypermeshError::UnknownClassification);
@@ -2732,12 +2852,10 @@ impl CoplanarClassificationMatrix<'_, '_, '_> {
     }
 }
 
-/// Canonicalizes any nonempty zero- or one-dimensional convex intersection.
-///
-/// Coplanar contact can retain more than two distinct candidates when an
-/// otherwise valid polygon has collinear boundary vertices. Selecting exact
-/// lexicographic extrema preserves the whole interval while borrowing every
-/// rejected source point and materializing only the surviving endpoint(s).
+/// Emit disjoint, point or segment contact from deduplicated candidates.
+/// Two endpoints keep discovery order. With more than two candidates,
+/// select lexicographic extrema under the pair policy and check every
+/// candidate for collinearity. An inconsistent set fails classification.
 fn materialize_coplanar_intersection(
     decisions: &DecisionContext,
     support: &Plane,
@@ -3882,6 +4000,9 @@ fn construction_identity_fingerprint(identity: &ConstructionVertexIdentity) -> u
     hasher.finish()
 }
 
+/// Keep the first position of each equal group and its least available recipe. Compare
+/// under the operation policy and remove duplicates in place without discarding vector
+/// capacity.
 fn dedup_deferred_coplanar_points(
     decisions: &DecisionContext,
     points: &mut Vec<DeferredCoplanarPoint<'_>>,
@@ -4089,6 +4210,127 @@ mod tests {
                     PairwiseIntersectionEventIds::CoplanarOverlap { other_polygon }
                 );
             }
+        }
+    }
+
+    /// Vertex storage is reserved before cloning the first retained position.
+    /// A fresh attempt must expose the original triangle in authored order.
+    #[test]
+    fn pair_buffer_refusal_preserves_vertex_rows() {
+        let decisions = crate::test_support::approximate_decisions();
+        let vertices = [
+            Point3::origin(),
+            Point3::new(Real::one(), Real::zero(), Real::zero()),
+            Point3::new(Real::zero(), Real::one(), Real::zero()),
+        ];
+        let polygons = [crate::test_support::approximate_convex_triangle(
+            &vertices[0],
+            &vertices[1],
+            &vertices[2],
+            0,
+            0,
+        )];
+        for (skip, stage) in [
+            "pairwise polygon vertex offsets",
+            "pairwise polygon vertex arena",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let build = || PolygonVertexArena::build(&decisions, &polygons);
+            assert_refusal(refuse(None, skip, build), stage);
+            let arena = build().unwrap();
+            assert_eq!(arena.row(0).unwrap(), vertices);
+        }
+    }
+
+    /// The exclusion vector and directed edges are required for this
+    /// certified pair. Retry must recover its one reversed adjacency.
+    #[test]
+    fn pair_buffer_refusal_preserves_exclusion_adjacency() {
+        let p = |x, y| Point3::new(Real::from(x), Real::from(y), Real::zero());
+        let mut polygons = [
+            crate::test_support::approximate_convex_triangle(&p(0, 0), &p(1, 0), &p(0, 1), 0, 0),
+            crate::test_support::approximate_convex_triangle(&p(1, 0), &p(1, 1), &p(0, 1), 0, 1),
+        ];
+        polygons[0]
+            .set_source_triangle_edge_identities(0, [0, 1, 2])
+            .unwrap();
+        polygons[1]
+            .set_source_triangle_edge_identities(0, [1, 3, 2])
+            .unwrap();
+        for skip in 0..2 {
+            let mut graph = PairwiseIntersectionGraphBuilder::new(2).unwrap();
+            assert_refusal(
+                refuse(None, skip, || {
+                    super::embedded_input_exclusion_groups(&polygons, &[true], &mut graph)
+                }),
+                "embedded input exclusion groups",
+            );
+            assert!(graph.radially_separated_face_pair_keys.is_empty());
+            let groups =
+                super::embedded_input_exclusion_groups(&polygons, &[true], &mut graph).unwrap();
+            assert_eq!(groups.unwrap(), [0, 0]);
+            assert_eq!(graph.radially_separated_face_pair_keys, [1]);
+        }
+    }
+
+    /// Each coplanar table is fallible even for two triangles. Reuse the
+    /// partially prepared scratch and require the entire common edge.
+    #[test]
+    fn pair_buffer_refusal_preserves_coplanar_contact() {
+        let p = |x, y| Point3::new(Real::from(x), Real::from(y), Real::zero());
+        let left = [p(0, 0), p(1, 0), p(0, 1)];
+        let right = [p(1, 0), p(1, 1), p(0, 1)];
+        let a =
+            crate::test_support::approximate_convex_triangle(&left[0], &left[1], &left[2], 0, 0);
+        let b =
+            crate::test_support::approximate_convex_triangle(&right[0], &right[1], &right[2], 1, 0);
+        for (skip, stage) in [
+            "coplanar classification matrix",
+            "coplanar point query scratch",
+            "coplanar plane predicate scratch",
+            "coplanar polygon contact candidates",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let decisions = crate::test_support::approximate_decisions();
+            let mut scratch = PairwiseIntersectionScratch::default();
+            // The point query vector can request the same layout as the contacts.
+            // Prepare the matrix buffers before targeting the contact allocation.
+            if stage == "coplanar polygon contact candidates" {
+                scratch.coplanar_classifications.reserve_exact(18);
+                scratch.coplanar_queries.reserve_exact(6);
+                scratch.coplanar_plane_predicates.reserve_exact(6);
+            }
+            let mut intersect = || {
+                super::intersect_coplanar_constructed(
+                    &decisions,
+                    &a,
+                    &left,
+                    &b,
+                    &right,
+                    false,
+                    &mut scratch,
+                )
+            };
+            // Geometric predicates run before the candidate reservation.
+            // Select that buffer by layout instead of counting their allocations.
+            let failure = if stage == "coplanar polygon contact candidates" {
+                let layout = std::alloc::Layout::array::<DeferredCoplanarPoint<'_>>(6).unwrap();
+                refuse(Some(layout), 0, &mut intersect)
+            } else {
+                refuse(None, skip, &mut intersect)
+            };
+            assert_refusal(failure, stage);
+            let ConstructedPairwiseIntersection::CoplanarSegment(edge) = intersect().unwrap()
+            else {
+                panic!("expected a shared edge")
+            };
+            assert_eq!(edge.v0.point, left[1]);
+            assert_eq!(edge.v1.point, left[2]);
+            assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
         }
     }
 
@@ -4902,6 +5144,8 @@ mod tests {
         assert_eq!(materialized, from_planes);
     }
 
+    /// Construct a test hull from the eight corners of the given integer bounds using the
+    /// shared approximate-policy helper.
     fn integer_box(min: [i64; 3], max: [i64; 3]) -> crate::TriangleMesh {
         let corners = (0..8)
             .map(|corner: usize| {
@@ -4951,6 +5195,8 @@ mod tests {
         graph.finish().unwrap()
     }
 
+    /// Compare complete graphs for a drilled block with and without embedded-input
+    /// exclusions, including a missing or mismatched source identity.
     #[test]
     fn embedded_input_groups_publish_the_ungrouped_pairwise_graph() {
         // A drilled block is a certified embedded input. Excluding pairs of
@@ -5045,6 +5291,8 @@ mod tests {
         assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
     }
 
+    /// At a four-sheet edge, check retained radial facts against every reversed source
+    /// edge and the pairs found after rebuilding without certificates.
     #[test]
     fn retained_radial_separations_include_the_full_self_test_on_non_manifold_edges() {
         // Two boxes that share the edge x = y = 2 form a union whose edge
@@ -5224,6 +5472,8 @@ mod tests {
         }
     }
 
+    /// Check contiguous retained, empty and reconstructed cycles, invalid ranges and
+    /// mismatched hierarchy size.
     #[test]
     fn polygon_vertex_arena_flattens_known_empty_and_constructed_rows() {
         let decisions = crate::test_support::approximate_decisions();
@@ -5285,6 +5535,8 @@ mod tests {
         );
     }
 
+    /// Reuse one buffer set for overlap then separation. Poisoned points and earlier edge
+    /// predicates must not carry across.
     #[test]
     fn pairwise_scratch_resets_coplanar_facts_and_schedules() {
         let decisions = crate::test_support::approximate_decisions();
@@ -5368,6 +5620,8 @@ mod tests {
         assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
     }
 
+    /// A direct retained vertex match must survive a cached outside sign after an
+    /// approximate decision.
     #[test]
     fn approximate_cached_exclusion_does_not_override_retained_vertex_identity() {
         let decisions = crate::test_support::approximate_decisions();
@@ -5404,6 +5658,8 @@ mod tests {
         );
     }
 
+    /// Keep the first borrowed position, smallest source index and scratch capacity when
+    /// merging coincident vertices.
     #[test]
     fn deferred_coplanar_point_deduplication_retains_capacity_and_canonical_recipe() {
         let decisions = crate::test_support::approximate_decisions();
@@ -5609,6 +5865,8 @@ mod tests {
         );
     }
 
+    /// Suppress authored shared edges and vertices while keeping a coincident contact with
+    /// distinct source IDs.
     #[test]
     fn intrinsic_source_features_are_not_duplicated_as_intersection_events() {
         let decisions = crate::test_support::approximate_decisions();
@@ -5659,6 +5917,8 @@ mod tests {
         assert!(graph.radially_separated_face_pair_keys.is_empty());
     }
 
+    /// A shared vertex may account for the entire contact or belong to a real cut. Require
+    /// the segment in the latter case.
     #[test]
     fn retained_shared_vertex_side_proof_precedes_pairwise_construction() {
         let p = |x, y, z| Point3::new(Real::from(x), Real::from(y), Real::from(z));
@@ -5744,6 +6004,8 @@ mod tests {
         }
     }
 
+    /// An inconclusive strict probe leaves the policy receipt intact until the ordinary
+    /// pair test needs the unresolved sign.
     #[test]
     fn retained_shared_vertex_schedule_obeys_terminal_policy() {
         let first = Real::one();
@@ -5817,6 +6079,8 @@ mod tests {
         );
     }
 
+    /// A unit gap near 2³⁰ must survive coarse bounds under both policies without emitting
+    /// a false contact.
     #[test]
     fn conservative_binary32_bvh_candidate_is_rejected_by_exact_narrow_phase() {
         let base = 1_i64 << 30;
@@ -5856,6 +6120,8 @@ mod tests {
         }
     }
 
+    /// An opposite-side triangle can skip the full test only when its reversed edge also
+    /// has matching source identity.
     #[test]
     fn manifold_edge_skip_requires_shared_construction_identity() {
         let decisions = crate::test_support::approximate_decisions();

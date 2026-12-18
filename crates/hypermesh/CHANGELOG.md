@@ -2,6 +2,8 @@
 
 ## [0.1.0] - Unreleased
 
+- Preserve reservation failures in polygon intersection work buffers.
+  See the [storage migration](../../docs/MIGRATIONS.md#hypermesh-polygon-intersection-storage-2026-12-17).
 - Preserve allocation failures during pairwise intersection graph
   construction. See the [storage migration](../../docs/MIGRATIONS.md#hypermesh-intersection-graph-storage-2026-12-17).
 - Preserve native reservation errors in source plane classification and
