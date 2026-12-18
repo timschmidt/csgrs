@@ -56392,6 +56392,44 @@ Local evidence branch `rustdoc-gp-division-20261217` at
 `3bcc58a4474b3923226b982d4e1d97455852cd11` retains `docs/evidence/2026-12-17-gp-division`
 (19 files, 675,012 bytes, digest `848532ad8f1c467f4b23681d2bc62430145ae3ff40b1cb06a7c3f741ef1a07de`).
 
+## Fitness interval admission in exact search (17 December 2026)
+
+At `9718cc8a4ed49eaf3d7096cbdf51f4df1dd942e6` both Hyperevolution selectors
+returned a winner for a sole accepted interval with reversed endpoints
+or unresolved endpoint order. On an empty genome hill climbing reported
+a local optimum with one scan or budget exhaustion with zero scans.
+The recorded probe used [1, 0] and a symbolic zero from sine addition.
+
+For P6, P9 and P37 reviewed `crates/hyperevolution/src/fitness.rs`,
+`crates/hyperevolution/src/search.rs` and `crates/hyperevolution/src/lib.rs`.
+Selection checks a sole interval after identity and replay checks.
+Interval comparisons retain reversed bounds for search while the public
+`compare_total` continues to report unknown order in that case. Mixed
+families remain incomparable. Hill climbing checks the starting interval
+even when no neighbor can be visited. Accepted history records replay,
+which alone cannot certify an enclosure. First improvement may still
+take a certified later move. Best improvement cannot bypass a malformed
+eligible interval. Updated `crates/hyperevolution/README.md`,
+`crates/hyperevolution/CHANGELOG.md` and `docs/MIGRATIONS.md`. Exhaustive
+matches on both search enums need `InvalidIntervalBounds`.
+
+The new cases in `crates/hyperevolution/tests/fitness.rs` include a
+dispatch count check. Discarded the original shared-target baseline
+after observing library reuse. The isolated baseline counted five
+rational comparisons for two separated intervals and zero for one
+entry. The revised paths use five and one respectively. Default and
+all-feature tests passed (43 and 45) plus 37 under WASI. All-target
+Clippy, public and private documentation, 56 export checks in both
+builds, fuzz Clippy and 256 instrumented runs passed. Both private
+inventories still report 160 direct derived member gaps. The benchmark
+completed four workloads. No comparative performance claim. Formatting,
+115 review hashes, 19 audit tests and staged replay passed. Full
+workflows were waived.
+
+Local evidence branch `rustdoc-fitness-bounds-20261217` at
+`6365aed8f660c8d1cdff382792494711064677e0` retains `docs/evidence/2026-12-17-fitness-bounds`
+(31 files, 725,296 bytes, digest `c029e83e12d6da7ac789f3fc01d772d949b6eaa79b3f602e811068a6fe31aa86`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

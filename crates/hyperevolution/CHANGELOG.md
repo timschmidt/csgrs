@@ -4,6 +4,11 @@
 
 ### Breaking
 
+- Handle `InvalidIntervalBounds` in exhaustive matches on `SelectionError`
+  and `HillClimbStopReason`. Selection checks a sole accepted interval and
+  hill climbing checks the starting interval before scanning. Unresolved
+  bounds yield `UnknownComparison`.
+
 - Handle `GpValidationIssue::DivisionFailed(problem)` in exhaustive matches.
   Both evaluators now distinguish a proved zero divisor from an unresolved
   nonzero check. They no longer return the deprecated `UnsupportedDivision`.

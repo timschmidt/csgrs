@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperevolution interval admission (2026-12-17)
+
+Handle the new `InvalidIntervalBounds` variant of `SelectionError` and
+`HillClimbStopReason` for reversed endpoints. Supply an ordered enclosure
+or correct the evaluator. An undecided order still needs a proof and
+returns `UnknownComparison`. Check the stop reason even with a zero scan
+budget. Replay acceptance alone does not certify the starting interval.
+Both selectors now check bounds even when only one accepted entry remains.
+
 ## Hyperevolution division diagnostics (2026-12-17)
 
 For `GpRealExpr::eval` and `eval_gp_batch`, handle

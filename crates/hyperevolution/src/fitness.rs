@@ -109,7 +109,7 @@ impl FitnessReport {
     }
 }
 
-/// Total comparison for scalar and lexicographic reports.
+/// Ranking of scalar, lexicographic or interval objectives, including undecided comparisons.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FitnessComparison {
     /// Left report is better.
@@ -154,21 +154,35 @@ pub enum ParetoRelation {
     Unknown,
 }
 
+/// An interval comparison proved that at least one lower endpoint exceeds its upper endpoint.
+pub(crate) struct InvalidIntervalBounds;
+
 impl FitnessValue {
     /// Rank like-shaped scalar, lexicographic or interval values in the chosen direction.
     /// Overlap, invalid intervals, unequal vector lengths, mixed families and undecided
     /// predicates can all yield `Unknown`.
     pub fn compare_total(&self, other: &Self, direction: FitnessDirection) -> FitnessComparison {
-        match (self, other) {
+        self.checked_order(other, direction)
+            .unwrap_or(FitnessComparison::Unknown)
+    }
+
+    /// Preserve proved invalid bounds for search callers that distinguish them from an
+    /// unresolved order. Mixed families remain incomparable without testing endpoints.
+    pub(crate) fn checked_order(
+        &self,
+        other: &Self,
+        direction: FitnessDirection,
+    ) -> Result<FitnessComparison, InvalidIntervalBounds> {
+        Ok(match (self, other) {
             (Self::Scalar(left), Self::Scalar(right)) => compare_real(left, right, direction),
             (Self::Lexicographic(left), Self::Lexicographic(right)) => {
                 if left.len() != right.len() {
-                    return FitnessComparison::Unknown;
+                    return Ok(FitnessComparison::Unknown);
                 }
                 for (left, right) in left.iter().zip(right) {
                     let comparison = compare_real(left, right, direction);
                     if comparison != FitnessComparison::Equal {
-                        return comparison;
+                        return Ok(comparison);
                     }
                 }
                 FitnessComparison::Equal
@@ -177,12 +191,13 @@ impl FitnessValue {
                 FitnessIntervalComparison::Better => FitnessComparison::Better,
                 FitnessIntervalComparison::Worse => FitnessComparison::Worse,
                 FitnessIntervalComparison::Equal => FitnessComparison::Equal,
-                FitnessIntervalComparison::Overlapping
-                | FitnessIntervalComparison::InvalidBounds
-                | FitnessIntervalComparison::Unknown => FitnessComparison::Unknown,
+                FitnessIntervalComparison::InvalidBounds => return Err(InvalidIntervalBounds),
+                FitnessIntervalComparison::Overlapping | FitnessIntervalComparison::Unknown => {
+                    FitnessComparison::Unknown
+                }
             },
             _ => FitnessComparison::Unknown,
-        }
+        })
     }
 
     /// Compares Pareto vectors exactly under a shared objective direction.

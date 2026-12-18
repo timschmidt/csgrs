@@ -150,7 +150,7 @@ pub use search::Population;
 /// Records domain acceptance, rejection or an outstanding decision.
 ///
 pub use search::ReplayStatus;
-/// Reports alignment and index errors, missing accepted replay or undecidable ranking.
+/// Reports invalid alignment, indices or bounds, missing replay or unresolved ranking.
 ///
 pub use search::SelectionError;
 /// Names a deterministic ranking rule or a tournament whose indices the caller supplies.

@@ -113,7 +113,9 @@ pub enum SelectionError {
     },
     /// No candidate in the selection set had accepted replay evidence.
     NoAcceptedReplay,
-    /// Exact/certified fitness comparison could not choose one winner.
+    /// An interval under consideration has a lower endpoint above its upper endpoint.
+    InvalidIntervalBounds,
+    /// The endpoint order of a sole interval or the ranking of two reports was unresolved.
     UnknownComparison,
 }
 
@@ -263,7 +265,9 @@ pub enum HillClimbStrategy {
 pub enum HillClimbStopReason {
     /// No eligible neighbor was selected under the replay, comparison, plateau and history rules.
     LocalOptimum,
-    /// Accepted replay evidence left an order needed for the scan undecided.
+    /// Reversed bounds blocked the initial evaluation or a required interval comparison.
+    InvalidIntervalBounds,
+    /// Accepted replay evidence left the initial bounds or an order needed for the scan undecided.
     /// The incumbent and the history contain only previously accepted moves.
     UnknownComparison,
     /// The configured number of neighborhood scans was used.
@@ -290,7 +294,8 @@ pub struct HillClimbReport {
     /// Number of accepted moves.
     pub accepted_steps: usize,
     /// Reports in acceptance order, starting with the initial evaluation only
-    /// if its replay was accepted. A refused initial replay leaves this empty.
+    /// if its replay was accepted. This records replay even if the starting fitness
+    /// blocks the search. A refused initial replay leaves this empty.
     pub accepted_reports: Vec<FitnessReport>,
 }
 
@@ -347,7 +352,13 @@ impl HillClimbPolicy {
 /// certified move. The evaluator owns the replay evidence. A mismatched
 /// candidate ID terminates the call with [`CandidateReportMismatch`].
 ///
-/// The initial evaluation runs even with zero scans. Each scan visits at most
+/// The initial evaluation runs even with zero scans. After replay acceptance,
+/// a reversed initial interval stops with [`HillClimbStopReason::InvalidIntervalBounds`]
+/// and unresolved bounds stop with [`HillClimbStopReason::UnknownComparison`].
+/// First improvement can skip a malformed interval to take a certified move.
+/// Best improvement needs every eligible interval to have valid bounds.
+///
+/// Each scan visits at most
 /// two neighbors per gene. First improvement builds genomes on demand. Best
 /// improvement materializes the neighborhood and retains unresolved fitness
 /// values until it can check the final choice. The step limit does not bound
@@ -374,12 +385,12 @@ where
             accepted_reports: Vec::new(),
         });
     }
-    if !fitness_supports_total_order(&initial_report.value) {
+    if let Some(reason) = initial_fitness_blocker(&initial_report.value) {
         return Ok(HillClimbReport {
             initial: initial.clone(),
             final_candidate: initial,
             final_fitness: initial_report.clone(),
-            reason: HillClimbStopReason::InitialFitnessUnsupported,
+            reason,
             evaluations: 1,
             accepted_steps: 0,
             accepted_reports: vec![initial_report],
@@ -397,6 +408,7 @@ where
     for _ in 0..policy.max_steps {
         let mut selected: Option<(Candidate, FitnessReport)> = None;
         let mut saw_unknown = false;
+        let mut invalid_bounds = false;
         let mut unresolved = Vec::new();
         let mut inspect = |neighbor: Candidate| -> Result<bool, CandidateReportMismatch> {
             if recent_contains(&recent, &neighbor.genome) {
@@ -408,7 +420,11 @@ where
             if report.replay != ReplayStatus::Accepted {
                 return Ok(false);
             }
-            match report.value.compare_total(&current_report.value, direction) {
+            let Ok(order) = report.value.checked_order(&current_report.value, direction) else {
+                invalid_bounds = true;
+                return Ok(false);
+            };
+            match order {
                 FitnessComparison::Unknown => {
                     saw_unknown = true;
                     if policy.strategy == HillClimbStrategy::BestImprovement {
@@ -448,6 +464,12 @@ where
             }
         }
 
+        if invalid_bounds
+            && (selected.is_none() || policy.strategy == HillClimbStrategy::BestImprovement)
+        {
+            reason = HillClimbStopReason::InvalidIntervalBounds;
+            break;
+        }
         let Some((candidate, report)) = selected else {
             reason = if saw_unknown {
                 HillClimbStopReason::UnknownComparison
@@ -529,6 +551,9 @@ pub fn classify_simulated_annealing_neighbor(
 /// Rejected and unknown replay reports are ignored. Ties keep the first
 /// candidate in source order so replay is deterministic. Any unknown
 /// comparison between accepted candidates is returned as an explicit error.
+/// Even a sole accepted interval requires certified endpoint order. Reversed
+/// bounds return [`SelectionError::InvalidIntervalBounds`] and undecided
+/// bounds return [`SelectionError::UnknownComparison`].
 pub fn select_exact_best(
     candidates: &[Candidate],
     reports: &[FitnessReport],
@@ -543,6 +568,7 @@ pub fn select_exact_best(
 /// helper only performs exact ranking and replay gating; it does not sample
 /// hidden random bits. Repeated indices count separately, and only visited IDs are checked.
 /// An empty schedule on a nonempty population returns `NoAcceptedReplay`.
+/// Interval admission follows [`select_exact_best`] even for one accepted visit.
 pub fn select_tournament_by_indices(
     candidates: &[Candidate],
     reports: &[FitnessReport],
@@ -745,12 +771,17 @@ fn one_step_neighbors(candidate: &Candidate, step: &Real) -> Vec<Candidate> {
     neighbors
 }
 
-/// Identify families admitted to the hill-climb comparison. Individual comparisons can remain unknown.
-fn fitness_supports_total_order(value: &FitnessValue) -> bool {
-    matches!(
-        value,
-        FitnessValue::Scalar(_) | FitnessValue::Lexicographic(_) | FitnessValue::Interval(_)
-    )
+/// Check the starting objective before spending a scan or claiming a local optimum.
+fn initial_fitness_blocker(value: &FitnessValue) -> Option<HillClimbStopReason> {
+    match value {
+        FitnessValue::Pareto(_) => Some(HillClimbStopReason::InitialFitnessUnsupported),
+        FitnessValue::Interval(interval) => match interval.has_valid_bounds() {
+            Some(true) => None,
+            Some(false) => Some(HillClimbStopReason::InvalidIntervalBounds),
+            None => Some(HillClimbStopReason::UnknownComparison),
+        },
+        FitnessValue::Scalar(_) | FitnessValue::Lexicographic(_) => None,
+    }
 }
 
 /// Check structural genome equality against the retained history before invoking the evaluator.
@@ -792,6 +823,7 @@ where
     }
     let mut inspected = 0_usize;
     let mut selected: Option<usize> = None;
+    let mut compared = false;
     for index in indices {
         if index >= candidates.len() {
             return Err(SelectionError::TournamentIndexOutOfBounds {
@@ -810,9 +842,11 @@ where
             selected = Some(index);
             continue;
         };
+        compared = true;
         match reports[index]
             .value
-            .compare_total(&reports[current].value, direction)
+            .checked_order(&reports[current].value, direction)
+            .map_err(|_| SelectionError::InvalidIntervalBounds)?
         {
             FitnessComparison::Better => selected = Some(index),
             FitnessComparison::Equal | FitnessComparison::Worse => {}
@@ -822,6 +856,14 @@ where
     let Some(index) = selected else {
         return Err(SelectionError::NoAcceptedReplay);
     };
+    // Successful pairwise comparisons already certified both intervals.
+    if !compared && let FitnessValue::Interval(interval) = &reports[index].value {
+        match interval.has_valid_bounds() {
+            Some(true) => {}
+            Some(false) => return Err(SelectionError::InvalidIntervalBounds),
+            None => return Err(SelectionError::UnknownComparison),
+        }
+    }
     Ok(SelectionReport {
         candidate: candidates[index].clone(),
         fitness: reports[index].clone(),

@@ -126,7 +126,10 @@ cannot silently enter the accepted archive.
 
 - `select_exact_best` selects from aligned candidate/report pairs.
 - `select_tournament_by_indices` replays a caller-supplied tournament schedule;
-  it performs no hidden random draw.
+  it performs no hidden random draw. Both selectors check interval order
+  even with only one accepted entry. Reversed endpoints return
+  `SelectionError::InvalidIntervalBounds`. An unresolved endpoint check
+  returns `SelectionError::UnknownComparison`.
 - `mutate_exact_delta` adds the supplied delta to one gene and preserves the
   parent's proposal seed.
 - `crossover_one_point` exchanges the suffixes of two equal-length genomes at
@@ -137,7 +140,10 @@ cannot silently enter the accepted archive.
   `hill_climb_exact` run a deterministic search with a limit on neighborhood scans.
   A mismatched evaluator ID returns `CandidateReportMismatch`. An unresolved
   comparison needed to select a move leaves the incumbent in place and returns
-  `HillClimbStopReason::UnknownComparison`.
+  `HillClimbStopReason::UnknownComparison`. An initial interval must have
+  certified endpoint order even with zero scans. Reversed bounds that
+  block the search yield `HillClimbStopReason::InvalidIntervalBounds`.
+  The initial report stays in the history if its replay was accepted.
 - `classify_simulated_annealing_neighbor` checks a positive temperature and a
   cooling ratio in `(0, 1]`, then classifies the neighbor's replay and fitness.
   A worse neighbor returns `RequiresProbabilisticProposal`. The caller owns

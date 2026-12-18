@@ -554,6 +554,172 @@ fn simulated_annealing_acceptance_keeps_worse_moves_report_bearing() {
     );
 }
 
+/// Zero by sine addition, unresolved under the strict comparison and division budgets.
+fn sine_addition_residual() -> Real {
+    (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin()
+}
+
+/// Check interval admission even when replay leaves no second value to compare.
+#[test]
+fn interval_admission_precedes_unopposed_selection_and_search() {
+    let candidates = [candidate("skip", vec![]), candidate("only", vec![])];
+    let unresolved = sine_addition_residual();
+    for (lower, expected) in [(Real::one(), Some(false)), (unresolved, None)] {
+        let interval = FitnessInterval::new(lower, Real::zero());
+        assert_eq!(interval.has_valid_bounds(), expected);
+        let reports = [
+            FitnessReport::scalar(id("skip"), Real::one(), ReplayStatus::Rejected),
+            FitnessReport {
+                candidate: id("only"),
+                value: FitnessValue::Interval(Box::new(interval)),
+                replay: ReplayStatus::Accepted,
+                evidence: vec!["claimed enclosure".into()],
+            },
+        ];
+        let population = select_exact_best(&candidates, &reports, FitnessDirection::Minimize);
+        let tournament =
+            select_tournament_by_indices(&candidates, &reports, &[1], FitnessDirection::Maximize);
+        let (error, reason) = if expected == Some(false) {
+            (
+                SelectionError::InvalidIntervalBounds,
+                HillClimbStopReason::InvalidIntervalBounds,
+            )
+        } else {
+            (
+                SelectionError::UnknownComparison,
+                HillClimbStopReason::UnknownComparison,
+            )
+        };
+        assert_eq!(population.unwrap_err(), error);
+        assert_eq!(tournament.unwrap_err(), error);
+        assert_eq!(
+            select_tournament_by_indices(
+                &candidates,
+                &reports,
+                &[1, 1],
+                FitnessDirection::Maximize
+            )
+            .unwrap_err(),
+            error,
+        );
+        for policy in [
+            HillClimbPolicy::first_improvement(Real::one(), 0),
+            HillClimbPolicy::best_improvement(Real::one(), 1),
+        ] {
+            let report = hill_climb_exact(
+                candidates[1].clone(),
+                &policy,
+                FitnessDirection::Minimize,
+                |_| reports[1].clone(),
+            )
+            .unwrap();
+            assert_eq!(report.reason, reason);
+            assert_eq!((report.evaluations, report.accepted_steps), (1, 0));
+            assert_eq!(report.final_candidate, candidates[1]);
+            assert_eq!(report.final_fitness, reports[1]);
+            assert_eq!(report.accepted_reports, reports[1..]);
+        }
+    }
+}
+
+/// A rejected interval cannot block a valid point interval or enter the search history.
+#[test]
+fn replay_and_identity_checks_precede_interval_admission() {
+    let candidates = [candidate("rejected", vec![]), candidate("valid", vec![])];
+    let mut reports = [
+        FitnessReport {
+            candidate: id("rejected"),
+            value: FitnessValue::Interval(Box::new(FitnessInterval::new(
+                Real::one(),
+                Real::zero(),
+            ))),
+            replay: ReplayStatus::Rejected,
+            evidence: Vec::new(),
+        },
+        FitnessReport {
+            candidate: id("valid"),
+            value: FitnessValue::Interval(Box::new(FitnessInterval::new(Real::one(), Real::one()))),
+            replay: ReplayStatus::Accepted,
+            evidence: Vec::new(),
+        },
+    ];
+    let direction = FitnessDirection::Minimize;
+    let winner = select_exact_best(&candidates, &reports, direction).unwrap();
+    assert_eq!(winner.fitness, reports[1]);
+    assert_eq!(winner.inspected, 2);
+    for (index, reason, history) in [
+        (0, HillClimbStopReason::InitialReplayRejected, &reports[..0]),
+        (1, HillClimbStopReason::LocalOptimum, &reports[1..]),
+    ] {
+        let result = hill_climb_exact(
+            candidates[index].clone(),
+            &HillClimbPolicy::best_improvement(Real::one(), 1),
+            direction,
+            |_| reports[index].clone(),
+        )
+        .unwrap();
+        assert_eq!(result.reason, reason);
+        assert_eq!(result.accepted_reports, history);
+    }
+    reports[0].candidate = id("wrong");
+    assert_eq!(
+        select_exact_best(&candidates, &reports, direction).unwrap_err(),
+        SelectionError::CandidateReportIdMismatch { index: 0 }
+    );
+}
+
+/// First improvement may skip a broken enclosure. Best improvement needs all eligible bounds.
+#[test]
+fn reversed_neighbor_blocks_only_scans_that_require_its_order() {
+    let start = candidate("start", vec![Real::zero()]);
+    for (policy, last, steps, reason) in [
+        (
+            HillClimbPolicy::first_improvement(Real::one(), 1),
+            (1, 2),
+            1,
+            HillClimbStopReason::BudgetExhausted,
+        ),
+        (
+            HillClimbPolicy::best_improvement(Real::one(), 1),
+            (1, 2),
+            0,
+            HillClimbStopReason::InvalidIntervalBounds,
+        ),
+        (
+            HillClimbPolicy::first_improvement(Real::one(), 1),
+            (7, 8),
+            0,
+            HillClimbStopReason::InvalidIntervalBounds,
+        ),
+    ] {
+        let mut bounds = [(5, 6), (4, 3), last].into_iter();
+        let result = hill_climb_exact(start.clone(), &policy, FitnessDirection::Minimize, |c| {
+            let (lower, upper) = bounds.next().unwrap();
+            FitnessReport {
+                candidate: c.id.clone(),
+                value: FitnessValue::Interval(Box::new(FitnessInterval::new(
+                    lower.into(),
+                    upper.into(),
+                ))),
+                replay: ReplayStatus::Accepted,
+                evidence: Vec::new(),
+            }
+        })
+        .unwrap();
+        assert_eq!(
+            (result.reason, result.accepted_steps, result.evaluations),
+            (reason, steps, 3)
+        );
+        assert_eq!(result.accepted_reports.len(), steps + 1);
+        assert_eq!(
+            result.final_candidate.genome.genes,
+            vec![Real::from(steps as i32)]
+        );
+    }
+}
+
 /// Select the accepted minimum in a population and a tournament, then reject bad indices and IDs.
 #[test]
 fn exact_selection_uses_replay_gated_fitness_without_float_fallback() {
@@ -694,11 +860,7 @@ fn gp_division_preserves_scalar_failures_in_both_input_modes() {
         Box::new(GpRealExpr::Input(0)),
         Box::new(GpRealExpr::Input(1)),
     );
-    // Addition of angles makes this expression zero, but the scalar
-    // division check cannot establish that fact within its sign budget.
-    let unresolved = (Real::e() + Real::one()).sin()
-        - Real::e().sin() * Real::one().cos()
-        - Real::e().cos() * Real::one().sin();
+    let unresolved = sine_addition_residual();
     assert_eq!(
         Real::zero() / &unresolved,
         Err(hyperreal::Problem::UnknownZero)
@@ -941,5 +1103,37 @@ proptest! {
         );
         prop_assert_eq!(report.replay_hooks[0].target.as_str(), candidate.id.as_str());
         prop_assert!(report.is_promotable());
+    }
+}
+
+/// A sole interval needs one endpoint comparison. Pairwise ranking must avoid a second admission pass.
+#[cfg(feature = "dispatch-trace")]
+#[test]
+fn interval_selection_checks_bounds_once_per_compared_operand() {
+    use hyperreal::dispatch_trace::{reset, take_trace, with_recording};
+    let candidates = [candidate("a", vec![]), candidate("b", vec![])];
+    let reports = [("a", 1, 2), ("b", 3, 4)].map(|(name, lower, upper)| FitnessReport {
+        candidate: id(name),
+        value: FitnessValue::Interval(Box::new(FitnessInterval::new(lower.into(), upper.into()))),
+        replay: ReplayStatus::Accepted,
+        evidence: Vec::new(),
+    });
+    for (count, comparisons) in [(2, 5), (1, 1)] {
+        reset();
+        let winner = with_recording(|| {
+            select_exact_best(
+                &candidates[..count],
+                &reports[..count],
+                FitnessDirection::Minimize,
+            )
+        })
+        .unwrap();
+        let trace = take_trace();
+        assert_eq!(winner.candidate, candidates[0]);
+        assert_eq!(
+            trace.path_count("hyperlimit", "compare_reals", "exact-rational"),
+            comparisons
+        );
+        assert_eq!(trace.correlation_summary().dispatch_events, comparisons);
     }
 }
