@@ -37,7 +37,9 @@ use hypersolve::{
 };
 use num::{BigInt, BigRational, BigUint, Integer, One, ToPrimitive, Zero};
 
-use crate::classify::{compare_reals, in_closed_unit_interval, is_zero, real_sign};
+use crate::classify::{
+    classified_real_sign, compare_reals, in_closed_unit_interval, is_zero, real_sign,
+};
 use crate::{Classification, CurveContext, CurveError, CurveResult, UncertaintyReason};
 use hypersolve::exact_factor::divide_by_linear_root;
 use hypersolve::exact_factor::polynomial_restrict_to_interval;
@@ -935,20 +937,54 @@ impl BezierParameterPolynomial {
     /// polynomial. Computing `gcd(P, P')` once proves every root simple when
     /// the GCD is constant; when repeated roots exist, one retained Sturm
     /// sequence classifies all of their disjoint isolating intervals.
+    ///
+    /// Supply roots from one isolation of this polynomial. Represented
+    /// roots are checked against the original equation before the derivative.
+    /// A nonzero residual is invalid. An undecided sign blocks only that
+    /// root. Denied shared work blocks the batch, even for cached singletons.
     pub(crate) fn simple_root_classifications(
         &self,
         parameters: &[BezierParameter2],
         policy: &CurveContext,
     ) -> CurveResult<Vec<Classification<bool>>> {
+        /// Evidence shared by the algebraic parameters still needing a
+        /// multiplicity test after represented roots have been deflated.
         enum RepeatedRootEvidence {
+            /// The carrier and its derivative are coprime, or every
+            /// algebraic root already has its own simplicity certificate.
             SquareFree,
+            /// Only isolators containing a root of the GCD select a
+            /// repeated root of the carrier.
             Repeated {
+                /// Terminal nonconstant polynomial of the carrier's Sturm
+                /// sequence, equal to the GCD up to a nonzero factor.
                 polynomial: BezierParameterPolynomial,
+                /// Count distinct GCD roots in each retained isolator
+                /// without rebuilding the remainder chain for each query.
                 sturm_sequence: UnivariateSturmSequence,
             },
-            Uncertain(UncertaintyReason),
+            /// Leave multiplicity open for roots needing the shared proof.
+            Uncertain(
+                /// Reason the carrier or GCD sequence could not be built.
+                UncertaintyReason,
+            ),
         }
 
+        // Report denied work per root. A failed reservation instead
+        // prevents building the classification vector itself.
+        let mut classifications = match crate::storage::workspace(parameters.len()) {
+            Classification::Decided(values) => values,
+            Classification::Uncertain(reason) => {
+                return Err(CurveError::UncertainFiniteCurveProjection { reason });
+            }
+        };
+        if work_budget::exhaustion().is_some() {
+            classifications.resize(
+                parameters.len(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted),
+            );
+            return Ok(classifications);
+        }
         let source_derivative_coefficients = derivative_coefficients(&self.coefficients);
         let algebraic_polynomial = parameters.iter().find_map(|parameter| match parameter {
             BezierParameter2::Algebraic(parameter) => Some(parameter.polynomial()),
@@ -980,7 +1016,11 @@ impl BezierParameterPolynomial {
                     return Err(CurveError::InvalidBezierAlgebraicParameter);
                 }
                 Classification::Uncertain(reason) => {
-                    return Ok(vec![Classification::Uncertain(reason); parameters.len()]);
+                    classifications.resize(
+                        parameters.len(),
+                        crate::policy::classification_after_work(Classification::Uncertain(reason)),
+                    );
+                    return Ok(classifications);
                 }
             }
         }
@@ -1013,22 +1053,22 @@ impl BezierParameterPolynomial {
             RepeatedRootEvidence::SquareFree
         };
 
-        let mut classifications = Vec::with_capacity(parameters.len());
         for parameter in parameters {
+            if work_budget::exhaustion().is_some() {
+                break;
+            }
             let classification = match parameter {
                 BezierParameter2::Exact(root) => {
-                    if real_sign(&self.evaluate(root), policy) != Some(RealSign::Zero) {
-                        return Err(CurveError::InvalidBezierParameter);
-                    }
-                    match real_sign(
-                        &Real::eval_poly(&source_derivative_coefficients, root),
-                        policy,
-                    ) {
-                        Some(RealSign::Positive | RealSign::Negative) => {
-                            Classification::Decided(true)
+                    match classified_real_sign(&self.evaluate(root), policy) {
+                        Classification::Decided(RealSign::Zero) => classified_real_sign(
+                            &Real::eval_poly(&source_derivative_coefficients, root),
+                            policy,
+                        )
+                        .map(|sign| sign != RealSign::Zero),
+                        Classification::Decided(RealSign::Positive | RealSign::Negative) => {
+                            return Err(CurveError::InvalidBezierParameter);
                         }
-                        Some(RealSign::Zero) => Classification::Decided(false),
-                        None => Classification::Uncertain(UncertaintyReason::RealSign),
+                        Classification::Uncertain(reason) => Classification::Uncertain(reason),
                     }
                 }
                 BezierParameter2::Algebraic(parameter) => {
@@ -1058,6 +1098,13 @@ impl BezierParameterPolynomial {
                 }
             };
             classifications.push(classification);
+        }
+        if work_budget::exhaustion().is_some() {
+            classifications.clear();
+            classifications.resize(
+                parameters.len(),
+                Classification::Uncertain(UncertaintyReason::BudgetExhausted),
+            );
         }
         Ok(classifications)
     }
@@ -5046,25 +5093,38 @@ fn exact_nonrational_bernstein_interval_roots(
     }
     // Hypersolve owns subdivision and root-count evidence; Hypercurve only
     // supplies its existing exact scalar decisions and retains the parameter.
-    struct ScalarField<'a>(&'a CurveContext);
+    /// Adapt exact real coefficients to the division-free Bernstein isolator.
+    struct ScalarField<'a>(
+        /// Run sign queries in the caller's strict predicate pass, even
+        /// when the surrounding operation permits approximate decisions.
+        &'a CurveContext,
+    );
     impl OrderedFieldPolynomialContext<Real> for ScalarField<'_> {
+        /// An unavailable required sign sends this attempt back to Sturm isolation.
         type Error = ();
+        /// Keep the supplied scalar expression as the constant coefficient.
         fn constant(&mut self, value: &Real) -> Result<Real, ()> {
             Ok(value.clone())
         }
+        /// Combine terms in the original real field during subdivision.
         fn add(&mut self, left: &Real, right: &Real) -> Result<Real, ()> {
             Ok(left + right)
         }
+        /// Form an exact coefficient product without requesting its sign.
         fn multiply(&mut self, left: &Real, right: &Real) -> Result<Real, ()> {
             Ok(left * right)
         }
+        /// Apply a real scale directly so nonrational interval bounds remain exact.
         fn scale(&mut self, value: &Real, scale: &Real) -> Result<Real, ()> {
             Ok(value * scale)
         }
+        /// Leave the coefficients unchanged. No common scale is extracted.
         fn normalize_positive_scale(&mut self, _: &mut [Real]) {}
+        /// Require a strict sign for a decision that cannot be deferred.
         fn sign(&mut self, value: &Real) -> Result<Ordering, ()> {
             self.sign_if_separated(value)?.ok_or(())
         }
+        /// Return a certified ordering against zero or leave the sign open.
         fn sign_if_separated(&mut self, value: &Real) -> Result<Option<Ordering>, ()> {
             // These signs certify a root, so an approximate terminal decision
             // cannot become part of its reusable algebraic authority.
@@ -7627,6 +7687,80 @@ mod conversion_tests {
                     );
                 }
             }
+        }
+    }
+
+    /// The angle addition identity gives a true root of t(t−1) whose
+    /// membership STRICT cannot certify. Keep the independent root at one,
+    /// and reject a proved nonroot even after a qualified pass.
+    #[test]
+    fn simple_root_membership_distinguishes_unknown_from_invalid() {
+        let source = polynomial(&[0, -1, 1]);
+        let roots = [
+            BezierParameter2::Exact(crate::test_support::terminally_unresolved_zero()),
+            BezierParameter2::Exact(Real::one()),
+        ];
+        let strict = || {
+            assert_eq!(
+                source.simple_root_classifications(&roots, &CurveContext::STRICT),
+                Ok(vec![
+                    Classification::Uncertain(UncertaintyReason::RealSign),
+                    Classification::Decided(true),
+                ])
+            );
+        };
+        strict();
+        let outcome = crate::evaluate_under(crate::PredicatePolicy::APPROXIMATE_512, || {
+            source.simple_root_classifications(&roots, &CurveContext::APPROXIMATE_512)
+        });
+        assert_eq!(
+            outcome.certainty(),
+            crate::CurveCertainty::Approximate512Consumed
+        );
+        assert_eq!(
+            outcome.into_unverified(),
+            Ok(vec![Classification::Decided(true); 2])
+        );
+        strict();
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            assert_eq!(
+                source.simple_root_classifications(
+                    &[BezierParameter2::Exact(rational(1, 2))],
+                    &policy
+                ),
+                Err(CurveError::InvalidBezierParameter)
+            );
+        }
+    }
+
+    /// A denied scope cannot publish either a literal root or a previously
+    /// isolated singleton as simple. Retry with the same parameters.
+    #[test]
+    fn simple_root_membership_preserves_denial_and_retry() {
+        let source = polynomial(&[0, -1, 0, 2]);
+        let roots = crate::test_support::decided_ok(
+            source.isolate_unit_interval_roots_with_policy(&CurveContext::STRICT),
+        );
+        assert!(matches!(
+            &roots[..],
+            [BezierParameter2::Exact(_), BezierParameter2::Algebraic(_)]
+        ));
+        for policy in [CurveContext::STRICT, CurveContext::APPROXIMATE_512] {
+            let classify = || source.simple_root_classifications(&roots, &policy);
+            let simple = || assert_eq!(classify(), Ok(vec![Classification::Decided(true); 2]));
+            simple();
+            crate::test_support::after_denial(|| {
+                assert_eq!(
+                    classify(),
+                    Ok(vec![
+                        Classification::Uncertain(
+                            UncertaintyReason::BudgetExhausted
+                        );
+                        2
+                    ])
+                );
+            });
+            simple();
         }
     }
 

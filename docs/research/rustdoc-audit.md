@@ -57606,6 +57606,44 @@ Local evidence branch `rustdoc-fixture-isolation-20261218` at
 `94cad5d416aead51e410dbaba7f97a3d89220db7` retains `docs/evidence/2026-12-18-fixture-isolation`
 (36 files, 1,079,728 bytes, digest `9826433c11a710cb24061f74e41318b66d19ab96124e21ce3b2e16c6ef9e4ae5`).
 
+## Bézier multiplicity and sign uncertainty (18 December 2026)
+
+At `ffbc9bc2037752bc424f577220fbc21a6d60a5f3` reviewed `simple_root_classifications`,
+the nonrational Bernstein interval adapter and their local declarations
+in `crates/hypercurve/src/bezier_parameter.rs`. Traced the shared sign
+and work checks and the use of simplicity in conic contacts, rational
+parameters and parallel intersections (P5, P6, P8, P9, P11, P35).
+The local inventory now covers 20/20 in the file, including the 17
+omissions in the shared GCD evidence and the ordered field adapter.
+
+Two regressions failed on the parent. At a represented zero from the
+angle addition identity, STRICT could not determine the residual sign
+of `t(t−1)` and rejected the parameter as invalid. Preserve that
+uncertainty while deciding the independent root at one. An approximate
+terminal retains its qualification, the strict retry remains undecided
+and one half is still invalid. Under denied work the literal zero of
+`t(2t²−1)` was reported simple while the algebraic member was blocked.
+Return one budget refusal per parameter and allow a fresh retry.
+The first revision used the projection gateway and returned a single
+error. The final reservation uses the fallible storage helper directly,
+leaving the error channel available if storage itself is refused.
+No allocator failure was induced.
+
+All seven focused tests passed. The same 189 parameter, rational
+curve and offset tests passed in all-feature debug and default release
+builds. Five all-feature release integration targets passed 79 tests.
+Ran the parameter benchmark as a smoke check without a speed claim.
+Private HTML and JSON passed with all features. All 2,902 expanded
+test registrations matched the executable list and had descriptions.
+All 13,339 ordinary and 14,344 test non-derived items had documentation.
+The corresponding 1,718 and 1,721 derived members lack direct prose.
+Passed library Clippy with warnings denied, formatting, 115 integration
+hashes and 20 audit tests. Full workflows were waived.
+
+Local evidence branch `rustdoc-curve-locals-20261218` at
+`bb121b399884a631f0a3a593a7d864245e54dc66` retains `docs/evidence/2026-12-18-curve-locals`
+(30 files, 898,749 bytes, digest `912190771bdb17e7daf0e60f457181d5080bb9c367822c44b0b3fab83ccecb6e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
