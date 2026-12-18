@@ -56248,6 +56248,35 @@ Local evidence branch `rustdoc-step-exports-20261217` at
 `3ebeda0d19a37a095a5d6d7f40bbfaa43e0787aa` retains `docs/evidence/2026-12-17-step-exports`
 (25 files, 803,327 bytes, digest `2550aa582d4b09f0fd68530e9f0c9df37d1e49774a6ad00a315bf71591519a88`).
 
+## Hyperspatial public export contracts (17 December 2026)
+
+Revisited `crates/hyperspatial/src/lib.rs` at `7e4c23c3db1db8f3c07b1a9450a92d996f2ff506`
+for P37. Reviewed the root bindings against evidence propagation, checkpoint
+charging, atomic batches, prepared anchor identity, inverse conventions,
+Mercator chart boundaries and UTM selection. In particular, numerical
+certainty and coordinate accuracy are separate, poles require explicit
+handling and the spherical transverse chart does not implement the full
+ellipsoidal UTM projection.
+
+All 40 named exports lacked local documentation in both native builds.
+The rendered summary check failed on all 80 instances and now passes.
+Both sets of HTML retained every original description and page path.
+Four native Rustdoc JSON comparisons matched after excluding location
+data and import documentation. Local path IDs and path description
+multisets matched. Native and wasm32-unknown-unknown public and private
+docs passed with default and all features. Each final private inventory
+still reports 86 direct derived member gaps.
+
+Native all-target Clippy, eight doctests and 73 library and selected
+integration tests passed per configuration, including independent
+projection oracles. Formatting, 115 review hashes, 19 audit tests and
+staged replay passed. Broader representation workloads and full workflows
+were outside the focused checks under the session waiver.
+
+Local evidence branch `rustdoc-spatial-exports-20261217` at
+`b567e2892ddc5aa17e1aee5de1624ac0aeff8b0a` retains `docs/evidence/2026-12-17-spatial-exports`
+(28 files, 808,079 bytes, digest `ccc4bd7f0f1c4294c4ee4bfdfba5d11830d0a521ce915160072ff2fbb83f8a08`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
