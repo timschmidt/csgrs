@@ -6124,6 +6124,41 @@ fn cardinal_arc_offset_updates_radius_exactly() {
     assert_eq!(inward.arc.end(), p(0, 7));
 }
 
+/// The saved unit quarter turn distinguishes outward doubling from inward
+/// collapse. Reconsume the expanded arc at the same distance to recover the
+/// exact endpoints, center and direction.
+#[test]
+fn saved_unit_arc_offset_distinguishes_direction_and_collapse() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let arc = CircularArc::cardinal(
+            p(0, 0),
+            r(1),
+            CardinalPoint::East,
+            CardinalPoint::North,
+            ArcDirection::Ccw,
+            policy,
+        )
+        .unwrap();
+        assert_eq!(
+            offset_cardinal_arc(&arc, r(1), OffsetSide::Left, policy).unwrap_err(),
+            ArcOffsetError::RadiusWouldCollapse
+        );
+        let outer = offset_cardinal_arc(&arc, r(1), OffsetSide::Right, policy).unwrap();
+        assert_eq!(outer.side, OffsetSide::Right);
+        assert_eq!(outer.distance, r(1));
+        assert_eq!(outer.arc.radius(), &r(2));
+        assert_eq!(outer.arc.start(), p(2, 0));
+        assert_eq!(outer.arc.end(), p(0, 2));
+        let inner = offset_cardinal_arc(&outer.arc, r(1), OffsetSide::Left, policy).unwrap();
+        assert_eq!(inner.arc.center(), arc.center());
+        assert_eq!(inner.arc.radius(), arc.radius());
+        assert_eq!(inner.arc.start(), arc.start());
+        assert_eq!(inner.arc.end(), arc.end());
+        assert_eq!(inner.arc.direction(), arc.direction());
+        assert_eq!(inner.arc.facts().quarter_turns, arc.facts().quarter_turns);
+    }
+}
+
 /// Doubling the radius doubles both radial vectors. Shrinking it to three preserves the
 /// fractional endpoints exactly.
 #[test]
@@ -12281,7 +12316,12 @@ fn specctra_grid_route_text_rejects_malformed_and_invalid_routes() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::WithSource(
+            "proptest-regressions",
+        ))),
+        ..ProptestConfig::with_cases(128)
+    })]
 
     /// Equal ordinates give a short. Separated parallel centerlines report their exact
     /// integer gap even when copper widths bridge it.

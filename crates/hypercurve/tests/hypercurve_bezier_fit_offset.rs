@@ -2215,7 +2215,41 @@ fn curve_region_authored_corner_stays_on_exact_offset_path() {
     assert!(result.value.has_algebraic_fragments());
 }
 
+/// For the saved translated arch, the endpoint tangent directions are
+/// (7, ±1). Moving −2 along the unit left normal shifts both endpoints
+/// down by 14/√50 and inward by 2/√50.
+#[test]
+fn saved_negative_offset_interpolates_both_ends() {
+    let source = QuadraticBezier2::new(p(-1, 0), p(6, 1), p(13, 0));
+    let parallel = source.parallel_left(r(-2)).unwrap();
+    let dx = (r(2) / r(50).sqrt().unwrap()).unwrap();
+    let y = r(-7) * &dx;
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        let candidate = support::under(&policy, || source.blend2d_offset_left_candidate(r(-2)))
+            .unwrap()
+            .into_certified();
+        for (parameter, endpoint, x) in [
+            (r(0), candidate.curve().start(), r(-1) + &dx),
+            (r(1), candidate.curve().end(), r(13) - &dx),
+        ] {
+            let exact = support::under(&policy, || parallel.point_at(&parameter))
+                .unwrap()
+                .into_certified();
+            for point in [endpoint, &exact] {
+                assert_eq!(point.x().partial_cmp(&x), Some(Ordering::Equal));
+                assert_eq!(point.y().partial_cmp(&y), Some(Ordering::Equal));
+            }
+        }
+    }
+}
+
 proptest! {
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::WithSource(
+            "proptest-regressions",
+        ))),
+        ..ProptestConfig::default()
+    })]
     /// Generated integer tangents determine each endpoint by perpendicularity, length and signed
     /// side.
     #[test]

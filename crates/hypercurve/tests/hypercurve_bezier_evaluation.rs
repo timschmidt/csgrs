@@ -6,6 +6,7 @@ use hypercurve::{
     BezierFlatteningOptions, CubicBezier2, Curve2, Point2, PredicatePolicy, QuadraticBezier2,
     RationalBezier2, Real,
 };
+use proptest::prelude::*;
 
 /// Embeds an integer as an exact scalar.
 fn r(value: i32) -> Real {
@@ -169,5 +170,97 @@ fn flatten_depth_exhaustion_preserves_the_quadratic_for_retry() {
         assert_eq!(polyline.points().first(), Some(&p(0, 0)));
         assert!(polyline.points().contains(&p(8, 8)));
         assert_eq!(polyline.points().last(), Some(&p(16, 0)));
+    }
+}
+
+/// Recover both intersections of the old quarter-parameter fixtures, including
+/// the second, irrational parameter. The common x = ax + 6wt forces equal
+/// parameters. The signed height differences, up to positive factors, are
+/// (4t−1)(9t²+19t−12) and (4t−1)(2t²+2t−1), respectively.
+fn check_quarter_contacts(ax: i32, ay: i32, w: i32, h: i32) {
+    use support::IntoCertified;
+    let point = |x, y| p(ax + w * x, ay + h * y);
+    let other = |start, end| {
+        Curve2::from(CubicBezier2::new(
+            point(0, start),
+            point(2, 0),
+            point(4, 0),
+            point(6, end),
+        ))
+    };
+    let quadratic = QuadraticBezier2::new(point(0, 0), point(3, 62), point(6, 0));
+    let cubic = CubicBezier2::new(point(0, 0), point(2, 4), point(4, 4), point(6, 0));
+    for (a, b, height, root) in [
+        (
+            Curve2::from(quadratic),
+            other(48, 192),
+            124,
+            ((r(793).sqrt().unwrap() - r(19)) / r(18)).unwrap(),
+        ),
+        (
+            Curve2::from(cubic),
+            other(4, 36),
+            12,
+            ((r(3).sqrt().unwrap() - r(1)) / r(2)).unwrap(),
+        ),
+    ] {
+        for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+            for (first, second) in [(&a, &b), (&b, &a)] {
+                let topology = support::under(&policy, || first.intersection_topology(second))
+                    .unwrap()
+                    .into_certified();
+                let result = topology.result();
+                assert!(result.is_complete());
+                assert!(result.overlaps().is_empty());
+                assert_eq!(result.contacts().len(), 2);
+                assert_eq!((topology.first().len(), topology.second().len()), (3, 3));
+                for t in [q(1, 4), root.clone()] {
+                    let expected = Point2::new(
+                        r(ax) + r(6 * w) * &t,
+                        r(ay) + r(height * h) * &t * (r(1) - &t),
+                    )
+                    .into();
+                    let hits = result
+                        .contacts()
+                        .iter()
+                        .filter(|hit| {
+                            support::under(&policy, || hit.point().coincides_with(&expected))
+                                .unwrap()
+                                .into_certified()
+                        })
+                        .count();
+                    assert_eq!(hits, 1);
+                }
+            }
+        }
+    }
+}
+
+/// These are the two minimized control grids in `hypercurve_bezier.proptest-regressions`.
+#[test]
+fn saved_quarter_contact_grids() {
+    check_quarter_contacts(0, 0, 1, 1);
+    check_quarter_contacts(-9, 1, 1, 6);
+}
+
+proptest! {
+    // The original integration target shared this file across several properties.
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::Direct(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hypercurve_bezier.proptest-regressions"),
+        ))),
+        ..ProptestConfig::with_cases(16)
+    })]
+
+    /// Preserve the original translation and scale domains when replaying the
+    /// two quarter-contact families through the public topology operation.
+    #[test]
+    fn generated_quarter_contact_grids(
+        ax in -16_i32..16,
+        ay in -16_i32..16,
+        width in 1_i32..16,
+        height in 1_i32..16,
+    ) {
+        check_quarter_contacts(ax,ay,width,height);
     }
 }

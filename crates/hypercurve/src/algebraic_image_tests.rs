@@ -386,7 +386,28 @@ fn check_midpoint_projection(
     Ok(())
 }
 
+/// The minimized vertical quadratic has x = 0 and y = −t². Both position
+/// and tangent must survive the zero coordinate at the selected midpoint.
+#[test]
+fn saved_vertical_quadratic_midpoint() {
+    let curve = QuadraticBezier2::new(pt!(0, 0), pt!(0, 0), pt!(0, -1));
+    let parameter = strict_parameter(vec![r!(-1), r!(2)], r!(2 / 5), r!(3 / 5));
+    let point = decided_ok(curve.point_at_algebraic_parameter(&parameter, &CurveContext::STRICT));
+    let tangent =
+        decided_ok(curve.tangent_at_algebraic_parameter(&parameter, &CurveContext::STRICT));
+    assert_eq!(point.status(), BezierAlgebraicImageStatus::Transformed);
+    assert_eq!(tangent.status(), BezierAlgebraicImageStatus::Transformed);
+    check_midpoint_projection(&point, &tangent, [[0, 0, 0], [0, 0, -1]], 1).unwrap();
+}
+
 proptest! {
+    // Keep the seed file from the former integration test after moving into the library.
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::Direct(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hypercurve_bezier_algebraic_image.proptest-regressions"),
+        ))),
+        ..ProptestConfig::default()
+    })]
     /// Generate small integer control nets. Check the selected midpoint and its
     /// derivative against the quadratic Bernstein formulas, including
     /// stationary cases.

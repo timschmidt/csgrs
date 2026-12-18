@@ -59537,6 +59537,70 @@ Local evidence branch `rustdoc-memory-tables-20261218` at
 `c36d918bce9ad7af44487d4fccad8253490dddcc` retains `docs/evidence/2026-12-18-memory-tables`
 (14 files, 497,863 bytes, digest `6021b90a3cbfd7a4c46fe82dd7f1c9256b16e0542296ac0f487dc1887c9740a9`).
 
+## Exact contacts and saved offset inputs (18 December 2026)
+
+At `f682595f217a0862bbd411a4601eefb21eb3df2f`, the default integration runner warned about
+missing lib.rs or main.rs. The former Bézier target is gone and the
+algebraic image tests moved. Connect `crates/hypercurve/tests/hypercurve_bezier.proptest-regressions`
+to `crates/hypercurve/tests/hypercurve_bezier_evaluation.rs` and
+`crates/hypercurve/tests/hypercurve_bezier_algebraic_image.proptest-regressions`
+to `crates/hypercurve/src/algebraic_image_tests.rs`. Select the
+siblings `crates/hypercurve/tests/hypercurve_bezier_fit_offset.proptest-regressions`
+and `crates/hyperpath/tests/path_primitives.proptest-regressions`
+explicitly in `crates/hypercurve/tests/hypercurve_bezier_fit_offset.rs`
+and `crates/hyperpath/tests/path_primitives.rs`. Four properties
+ran nine inputs with one fresh case each. Keep the five minimized
+examples independently because replay regenerates from a seed.
+
+The two quarter-contact properties at `29d66aad6` expected one point.
+Their common x forces equal parameters. Factoring the height
+differences gives a second interior root on each grid. Require both
+points, three pieces per operand, no overlap and certified complete
+topology in both orders under both policies. The shared seed file
+cannot identify its original failing property. Also check the vertical
+quadratic midpoint, negative signed offset endpoints and the unit
+quarter arc's expansion and collapse (P8, P12–P20, P35–P38).
+
+Default and all features passed 5 evaluation, 54 fit and offset,
+15 selected image and 445 path tests each. Clippy, private Rustdoc,
+33 documented declarations across these files per profile and expanded
+test inventories passed. Formatting, 22 inventory tests and 115
+integration digests passed. Full workflows waived.
+
+Also traced the following binaries into their existing test callers.
+`crates/hyperpath/tests/bezier_cells.rs` and
+`crates/hyperpath/tests/schedule_equivalence.rs` passed 48 and two
+tests respectively per profile. All five curve records provide at
+least 18 bytes for the split and all six route records supply one
+to six complete spans. Checked endpoint swaps, radii and node caps.
+`crates/hyperlattice-interval/tests/shape_replay.rs` passed both
+tests with fixed and serde, then with all features. Independent
+quarter-unit arithmetic confirmed the prefix overflow at 2,147,483,651,
+replayed product overflow at 4,294,967,296, and third-term accumulated
+overflow at 2,415,919,104. The wide product has raw bounds [−965, −652].
+The malformed matrix places reversed bounds after a null lane.
+
+- `crates/hyperlattice-interval/tests/fixtures/shapes/empty-before-invalid.bin`
+- `crates/hyperlattice-interval/tests/fixtures/shapes/prefix-overflow.bin`
+- `crates/hyperlattice-interval/tests/fixtures/shapes/replayed-overflow.bin`
+- `crates/hyperlattice-interval/tests/fixtures/shapes/replayed-sum-overflow.bin`
+- `crates/hyperlattice-interval/tests/fixtures/shapes/wide-quarter-grid.bin`
+- `crates/hyperpath/fuzz/seeds/bezier_arrangement/closed_cubic`
+- `crates/hyperpath/fuzz/seeds/bezier_arrangement/collapsed_line_and_conic`
+- `crates/hyperpath/fuzz/seeds/bezier_arrangement/conic_returns_to_start`
+- `crates/hyperpath/fuzz/seeds/bezier_arrangement/cubic_prefix_loop`
+- `crates/hyperpath/fuzz/seeds/bezier_arrangement/stationary_cubic`
+- `crates/hyperpath/fuzz/seeds/schedule_equivalence/interior_stop`
+- `crates/hyperpath/fuzz/seeds/schedule_equivalence/opposing_bounds`
+- `crates/hyperpath/fuzz/seeds/schedule_equivalence/radius_limited_turn`
+- `crates/hyperpath/fuzz/seeds/schedule_equivalence/rolling_reversal`
+- `crates/hyperpath/fuzz/seeds/schedule_equivalence/single_braking_span`
+- `crates/hyperpath/fuzz/seeds/schedule_equivalence/six_mixed_spans`
+
+Local evidence branch `rustdoc-curve-seeds-20261218` at
+`64e2a907943449dcd5d2ba982f42e3a18008aed1` retains `docs/evidence/2026-12-18-curve-seeds`
+(47 files, 1,334,827 bytes, digest `ed68ee721d54883ab75d04fef44b682118370a5e19b6d27ba667910b3adcfab8`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
