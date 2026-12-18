@@ -27,27 +27,36 @@ TEST_MODULES = {
 METRICS = ("lines", "regions", "functions", "branches")
 
 
-# Reconcile one trusted llvm-cov export with src/**/*.rs and aggregate production
-# counters. crate must match LLVM's filename prefix; sources/test_modules use
-# crate-relative POSIX names. Missing files fail except lib.rs, whose records may
-# be absent; extra or outside-crate paths fail too. Excluded test files still take
-# part in inventory reconciliation, and all file summaries stay in the report.
-#
-# The last record for a repeated filename wins, including across datasets; this
-# is not a merger of multiple independent exports. Trust LLVM's metric schema and
-# counts. Lines, regions and functions need nonzero production denominators, while
-# zero branches mean unmeasured. Reporting an exclusion does not assert it exists.
-# This helper does not itself reject uncovered counters; main applies that gate.
 def summarize(export, crate, sources, test_modules):
-    files = {
-        Path(row["filename"]).relative_to(crate).as_posix(): row["summary"]
-        for dataset in export["data"] for row in dataset["files"]
-    }
-    # lib.rs declares modules and reexports. Include any records it acquires.
+    """Validate file identities and counters before summing one merged LLVM export.
+
+    Source and exclusion names are relative to the crate. Keep test records
+    visible but omit them from production totals. Only the two roots that
+    declare modules and re-exports alone can lack records. Zero branches
+    mean unmeasured. The caller decides whether uncovered counters fail.
+    """
+    files = {}
+    for dataset in export["data"]:
+        for row in dataset["files"]:
+            name = Path(row["filename"]).relative_to(crate).as_posix()
+            if name in files:
+                raise ValueError(f"duplicate LLVM record for {name}")
+            summary = row["summary"]
+            for metric in METRICS:
+                count = summary[metric]["count"]
+                covered = summary[metric]["covered"]
+                if type(count) is not int or type(covered) is not int or not 0 <= covered <= count:
+                    raise ValueError(f"invalid {metric} in {name}: {covered!r}/{count!r}")
+            files[name] = summary
+
     missing = sources - files.keys()
     extra = files.keys() - sources
-    if missing - {"src/lib.rs"} or extra:
+    # The Hyperlattice interval root implements arithmetic and error handling.
+    optional = {"src/lib.rs"} if crate.name in {"hyperinterval", "hyperdynamics"} else set()
+    if missing - optional or extra:
         raise ValueError(f"source inventory differs from LLVM: {missing=}, {extra=}")
+    if test_modules - files.keys():
+        raise ValueError(f"missing excluded test modules: {test_modules - files.keys()}")
     production = {name: row for name, row in files.items() if name not in test_modules}
     totals = {
         metric: {key: sum(row[metric][key] for row in production.values())
@@ -66,6 +75,7 @@ def summarize(export, crate, sources, test_modules):
 # outside this command's selection. Cargo/LLVM/I/O failures propagate; there is no
 # claim about uninstantiated items or configurations not represented in the export.
 def main():
+    """Run native tests and retain the summary even when measured coverage is incomplete."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", choices=sorted(TEST_MODULES), default="hyperinterval")
     package = parser.parse_args().package

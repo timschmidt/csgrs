@@ -57989,6 +57989,41 @@ Local evidence branch `rustdoc-strict-float-codegen-20261218` at
 `4f8cd32cba31580df2a604e6352f984fa79db561` retains `docs/evidence/2026-12-18-strict-float-codegen`
 (25 files, 8,433,725 bytes, digest `c6390f9bff3de41e0a551053450daf034502c3901d348fd77fc9570e1b2e9b44`).
 
+## Native interval test coverage validation (18 December 2026)
+
+At `a32fd914278ba78cd5d5108136227ea708598d76` revisited `scripts/interval_coverage.py` and
+`crates/hyperinterval/scripts/coverage.py` (P35–P37). The old
+aggregation could replace an uncovered file with a duplicate record
+or allow one inflated counter to conceal another file's gap. It also
+permitted a missing `crates/hyperlattice-interval/src/lib.rs`
+record despite executable arithmetic and error handling in that root.
+Eight cases failed on the parent.
+
+Reject duplicate file records, invalid counters and stale test
+exclusions. Only the module-only Hyperinterval and Hyperdynamics
+roots may lack records. Eight tests in
+`scripts/test-interval-coverage.py` passed and run in
+`.github/workflows/hyperinterval.yml`.
+
+Both native all-feature runs passed 672 tests. All three coverage
+commands exited 1 on both revisions for incomplete execution coverage.
+Every file summary and production total matched using the same test
+executables. Branch counts were unmeasured.
+
+| Package | Lines | Regions | Functions |
+| --- | ---: | ---: | ---: |
+| Hyperlattice interval | 1,385/1,412 | 1,348/1,444 | 270/270 |
+| Hyperdynamics | 5,070/5,473 | 4,689/5,641 | 593/665 |
+| Hyperinterval | 5,177/5,209 | 6,675/7,133 | 552/552 |
+
+The execution gaps remain open. No change to Rust sources or
+coverage thresholds. Passed strict pedantic zizmor, formatting,
+115 integration digests and 20 audit tests. Full workflows waived.
+
+Local evidence branch `rustdoc-interval-metrics-20261218` at
+`135cd2949d84e1e82a0f03bf65c0667fa1867396` retains `docs/evidence/2026-12-18-interval-metrics`
+(25 files, 2,982,330 bytes, digest `42241652f6f96a5a29299251801f5126b8d22bdbc1f3c9e58baf86c8f73fe0ce`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

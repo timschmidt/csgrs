@@ -9,6 +9,8 @@ on:
       - "scripts/check_interval_float_codegen.py"
       - "scripts/test-interval-float-codegen.py"
       - "scripts/check_interval_wasm.py"
+      - "scripts/interval_coverage.py"
+      - "scripts/test-interval-coverage.py"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/hyperinterval.yml"
@@ -19,6 +21,8 @@ on:
       - "scripts/check_interval_float_codegen.py"
       - "scripts/test-interval-float-codegen.py"
       - "scripts/check_interval_wasm.py"
+      - "scripts/interval_coverage.py"
+      - "scripts/test-interval-coverage.py"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/hyperinterval.yml"
@@ -77,6 +81,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo +"$INTERVAL_RUST" doc --locked -p hyperinterval --no-deps --features "$INTERVAL_FEATURES"
+      - name: Check native coverage record and counter validation
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        run: python3 -B scripts/test-interval-coverage.py
       - name: Check strict float inspection against x86 and Arm transcripts
         if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
         run: python3 -B scripts/test-interval-float-codegen.py
