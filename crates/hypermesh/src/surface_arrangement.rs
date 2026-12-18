@@ -38,10 +38,20 @@ use crate::surface_reduction::{
 };
 use crate::winding::{BooleanExpression, BooleanProgram};
 
+/// Operation-local name for a position shared by faces. One arena point can retain several
+/// names, including both source and overlay constructions.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 enum ArrangementPointIdentity {
-    Construction(ConstructionVertexIdentity),
-    CoplanarEdges([ConstructionEdgeIdentity; 2]),
+    /// A source vertex, edge-plane crossing or meeting of three planes.
+    Construction(
+        /// Recipe retained by a source face or by the intersection graph.
+        ConstructionVertexIdentity,
+    ),
+    /// A planar crossing without a simpler shared source or plane name.
+    CoplanarEdges(
+        /// Supporting line identities in canonical order.
+        [ConstructionEdgeIdentity; 2],
+    ),
 }
 
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
@@ -89,17 +99,32 @@ fn insert_sorted_edge(edges: &mut Vec<[u32; 2]>, edge: [u32; 2]) -> HypermeshRes
     Ok(())
 }
 
+/// Input to corefining one source triangle. The inline boundary suffices until pairwise
+/// contacts or overlay propagation add work.
 #[derive(Default)]
 struct FaceWork {
+    /// Arrangement point IDs in source vertex order.
     boundary: [u32; 3],
-    // Source-boundary constraints are implied by this triangle and its
-    // retained edge identities. Store only additional arrangement work so an
-    // untouched source face needs no face-local heap allocation.
+    /// Additional cut and overlay segments with their supporting line identities.
     constraints: Vec<RawConstraint>,
+    /// Point IDs to retain as sites, including isolated contacts and propagated edge
+    /// points.
     contacts: Vec<u32>,
 }
 
 impl FaceWork {
+    /// Reserve the next cut or an entire overlay cycle before appending
+    /// its constraints. Unchanged faces keep their inline boundary only.
+    fn reserve_constraints(&mut self, count: usize) -> HypermeshResult<()> {
+        reserve_more(
+            &mut self.constraints,
+            count,
+            "surface arrangement face constraints",
+        )
+    }
+
+    /// Return whether the face needs more than its source boundary, even if later
+    /// processing removes duplicate events.
     fn is_changed(&self) -> bool {
         !self.constraints.is_empty() || !self.contacts.is_empty()
     }
@@ -311,51 +336,58 @@ impl ArrangementPointArena {
 /// edge, or the intersection of two support planes of distinct plane classes.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum ArrangementLine {
-    SourceEdge { mesh: u32, endpoints: [u32; 2] },
-    Planes([u32; 2]),
+    /// The line extending an authored mesh edge.
+    SourceEdge {
+        /// Operand owning the vertex indices.
+        mesh: u32,
+        /// Endpoint IDs in canonical order.
+        endpoints: [u32; 2],
+    },
+    /// A noncoplanar cut between source faces.
+    Planes(
+        /// Distinct plane class representatives in increasing order.
+        [u32; 2],
+    ),
 }
 
 /// Incidences that follow from how arrangement points were built.
 ///
-/// Every construction identity places its point exactly on planes or lines:
-/// a source vertex lies on the support of every face it bounds, a crossing of
-/// a source edge with a plane on that edge and that plane, the meeting point
-/// of three planes on each of them, and the crossing of two lines on both.
-/// Construction makes these exact: interpolation and Cramer's rule solve the
-/// defining equations without approximation. Support planes are compared by
-/// plane class, so a point on one face's support lies on that of every face
-/// decided or retained coplanar with it; a class with contradictory facts
-/// gives no incidence. A point on two planes of distinct classes lies on
-/// their line, because a split line is built only from a decided
-/// non-coplanar pair.
+/// Index source vertices and edges by the support classes of their
+/// incident triangles. An edge-plane crossing belongs to that edge and
+/// plane. Triple intersections and overlay crossings likewise retain
+/// their defining supports. A point on both distinct planes of a known
+/// split line belongs to the line.
 ///
-/// These facts decide that a point lies on a line, which an exact zero
-/// otherwise needs a proof for; they never decide that it does not, and the
-/// point's position along the line is still decided by predicates. Imported
-/// or edited geometry has only source identities, so its incidences are
-/// rediscovered by predicates as before.
+/// These are positive witnesses only. Missing or contradicted classes
+/// supply no plane evidence. Predicates still decide ordering along a
+/// line. Reusing a relation preserves the operation’s existing certainty,
+/// including any approximation consumed while identifying a class.
 struct ArrangementIncidence<'a> {
+    /// Plane classes for this operation. Missing and contradicted classes cannot supply
+    /// incidence evidence.
     planes: &'a SourcePlaneClasses,
-    // `(mesh, endpoints, class)` for each source edge of a face of that class.
+    /// Sorted unique source edges and incident plane classes, keyed by mesh and canonical
+    /// endpoint IDs.
     edge_classes: Vec<(u32, [u32; 2], u32)>,
-    // `(mesh, vertex, class)` for each source vertex of a face of that class.
+    /// Sorted unique source vertices and incident classes, keyed by mesh and vertex ID.
     vertex_classes: Vec<(u32, u32, u32)>,
 }
 
 impl<'a> ArrangementIncidence<'a> {
+    /// Index incidences of validated source triangles, reserving three entries per face in
+    /// each table. Skip missing classes and identities other than source edges and
+    /// vertices.
     fn new(polygons: &[ConvexPolygon], planes: &'a SourcePlaneClasses) -> HypermeshResult<Self> {
-        let overflow = || HypermeshError::CapacityOverflow {
-            operation: "arrangement incidence facts",
-        };
-        let mut edge_classes = Vec::new();
-        let mut vertex_classes = Vec::new();
-        let capacity = polygons.len().checked_mul(3).ok_or_else(overflow)?;
-        edge_classes
-            .try_reserve_exact(capacity)
-            .map_err(|_| overflow())?;
-        vertex_classes
-            .try_reserve_exact(capacity)
-            .map_err(|_| overflow())?;
+        /// Both incidence tables have at most three entries per source triangle.
+        const OPERATION: &str = "arrangement incidence facts";
+        let capacity = polygons
+            .len()
+            .checked_mul(3)
+            .ok_or(HypermeshError::CapacityOverflow {
+                operation: OPERATION,
+            })?;
+        let mut edge_classes = reserved(capacity, OPERATION)?;
+        let mut vertex_classes = reserved(capacity, OPERATION)?;
         for (face, polygon) in polygons.iter().enumerate() {
             let Some(class) = u32::try_from(face)
                 .ok()
@@ -389,6 +421,8 @@ impl<'a> ArrangementIncidence<'a> {
         })
     }
 
+    /// Resolve an operation-local cutting plane to its noncontradicted class, declining
+    /// foreign and missing face references.
     fn plane_class(&self, plane: ConstructionPlaneIdentity) -> Option<u32> {
         self.planes
             .incidence_class(crate::intersection::pairwise_support_face(plane)?)
@@ -411,12 +445,16 @@ impl<'a> ArrangementIncidence<'a> {
         }
     }
 
+    /// Test recorded membership of the canonical source edge in a plane class. Absence
+    /// leaves geometric incidence undecided.
     fn edge_in_class(&self, mesh: u32, endpoints: [u32; 2], class: u32) -> bool {
         self.edge_classes
             .binary_search(&(mesh, endpoints, class))
             .is_ok()
     }
 
+    /// Check whether a point’s source vertex, incident edge or defining planes establish
+    /// membership in a particular class.
     fn identity_on_plane(&self, identity: &ArrangementPointIdentity, class: u32) -> bool {
         let edge_on_plane = |edge: &ConstructionEdgeIdentity| match edge {
             ConstructionEdgeIdentity::Source { mesh, endpoints } => {
@@ -453,6 +491,8 @@ impl<'a> ArrangementIncidence<'a> {
         }
     }
 
+    /// Recognize endpoints, source-edge crossings and coplanar edge intersections on the
+    /// named edge. A triple of planes alone supplies no source edge.
     fn identity_on_source_edge(
         identity: &ArrangementPointIdentity,
         mesh: u32,
@@ -502,32 +542,43 @@ impl<'a> ArrangementIncidence<'a> {
     }
 }
 
+/// Shared point table and oriented triangle rows after splitting the source faces. Test
+/// builds also keep constraint and contact rows for verification.
 #[derive(Debug)]
 struct SurfaceCorefinement {
+    /// Source and generated affine positions in arena order.
     points: Vec<Point3>,
+    /// Prefix sums delimiting each source face’s triangles with a final terminal offset.
     face_offsets: Box<[u32]>,
+    /// Subdivision triangles in source-face order, indexed into the shared point table.
     triangles: Vec<[u32; 3]>,
-    // Per source point, whether it is a vertex of an operand that retains an
-    // earlier Boolean's facts, when such an operand follows one that does
-    // not; otherwise point order already ranks those vertices first.
+    /// Optional marks on source points for prioritizing vertices from a previous Boolean
+    /// when operand order would otherwise rank fresh points first.
     older_points: Option<Box<[bool]>>,
+    /// Test-only prefix sums delimiting split constraints by source face.
     #[cfg(test)]
     constraint_offsets: Box<[u32]>,
+    /// Test-only edges used to check constraint recovery after triangulation.
     #[cfg(test)]
     constraints: Vec<[u32; 2]>,
+    /// Test-only prefix sums delimiting contact points by source face.
     #[cfg(test)]
     contact_offsets: Box<[u32]>,
+    /// Test-only point IDs retained to verify contact insertion.
     #[cfg(test)]
     contacts: Vec<u32>,
 }
 
 impl SurfaceCorefinement {
+    /// Borrow the triangles of an existing source face. Requires a valid face ordinal and
+    /// internally consistent offsets.
     fn face_triangles(&self, face: usize) -> &[[u32; 3]] {
         let start = self.face_offsets[face] as usize;
         let end = self.face_offsets[face + 1] as usize;
         &self.triangles[start..end]
     }
 
+    /// Borrow the recovered constraint row for a valid source face during testing.
     #[cfg(test)]
     fn face_constraints(&self, face: usize) -> &[[u32; 2]] {
         let start = self.constraint_offsets[face] as usize;
@@ -535,6 +586,7 @@ impl SurfaceCorefinement {
         &self.constraints[start..end]
     }
 
+    /// Borrow the contact row for a valid source face during testing.
     #[cfg(test)]
     fn face_contacts(&self, face: usize) -> &[u32] {
         let start = self.contact_offsets[face] as usize;
@@ -2903,6 +2955,9 @@ fn ray_source_polygon_relation(
     )
 }
 
+/// Insert source boundaries before graph points, propagate retained edge contacts and
+/// triangulate each source face. Symbolic cuts can use recorded incidences. A failed
+/// reservation or face subdivision discards the unfinished result.
 fn corefine_surface(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -2933,11 +2988,7 @@ fn corefine_surface(
         })
     });
     arena.record_identities = symbolic;
-    let mut work = Vec::new();
-    work.try_reserve_exact(polygons.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface arrangement face work",
-        })?;
+    let mut work = reserved(polygons.len(), "surface arrangement face work")?;
     for polygon in polygons {
         work.push(FaceWork {
             boundary: add_source_boundary(decisions, polygon, &mut arena)?,
@@ -2949,12 +3000,7 @@ fn corefine_surface(
     // one only after source vertices establish identity precedence, then
     // release this transient table before per-face triangulation.
     let point_count = intersections.construction_point_count();
-    let mut point_map = Vec::new();
-    point_map
-        .try_reserve_exact(point_count)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface arrangement graph point remap",
-        })?;
+    let mut point_map = reserved(point_count, "surface arrangement graph point remap")?;
     point_map.resize(point_count, None);
     append_intersection_constraints(
         decisions,
@@ -2974,12 +3020,7 @@ fn corefine_surface(
             .ok_or(HypermeshError::CapacityOverflow {
                 operation: "surface arrangement face offsets",
             })?;
-    let mut face_offsets = Vec::new();
-    face_offsets
-        .try_reserve_exact(offset_capacity)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface arrangement face offsets",
-        })?;
+    let mut face_offsets = reserved(offset_capacity, "surface arrangement face offsets")?;
     face_offsets.push(0_u32);
     #[cfg(test)]
     let mut constraint_offsets = Vec::new();
@@ -2987,11 +3028,7 @@ fn corefine_surface(
     let mut contact_offsets = Vec::new();
     #[cfg(test)]
     for offsets in [&mut constraint_offsets, &mut contact_offsets] {
-        offsets.try_reserve_exact(offset_capacity).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "surface arrangement face offsets",
-            }
-        })?;
+        reserve_exact(offsets, offset_capacity, "surface arrangement face offsets")?;
         offsets.push(0_u32);
     }
     let mut triangles = Vec::new();
@@ -3013,23 +3050,23 @@ fn corefine_surface(
             &mut arena,
             incidence.as_ref(),
         )?;
-        triangles.try_reserve(result.triangles.len()).map_err(|_| {
-            HypermeshError::CapacityOverflow {
-                operation: "surface arrangement triangles",
-            }
-        })?;
+        reserve_more(
+            &mut triangles,
+            result.triangles.len(),
+            "surface arrangement triangles",
+        )?;
         #[cfg(test)]
         {
-            constraints
-                .try_reserve(result.constraints.len())
-                .map_err(|_| HypermeshError::CapacityOverflow {
-                    operation: "surface arrangement constraints",
-                })?;
-            contacts.try_reserve(result.contacts.len()).map_err(|_| {
-                HypermeshError::CapacityOverflow {
-                    operation: "surface arrangement contacts",
-                }
-            })?;
+            reserve_more(
+                &mut constraints,
+                result.constraints.len(),
+                "surface arrangement constraints",
+            )?;
+            reserve_more(
+                &mut contacts,
+                result.contacts.len(),
+                "surface arrangement contacts",
+            )?;
         }
         triangles.extend(result.triangles);
         #[cfg(test)]
@@ -3103,12 +3140,7 @@ fn older_source_points(
         .flat_map(|face| face.boundary)
         .max()
         .map_or(0, |point| point as usize + 1);
-    let mut older = Vec::new();
-    older
-        .try_reserve_exact(count)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "older source points",
-        })?;
+    let mut older = reserved(count, "older source points")?;
     older.resize(count, false);
     for (polygon, face) in polygons.iter().zip(work) {
         if retained(polygon.mesh_index) {
@@ -3125,6 +3157,8 @@ fn compact_len(len: usize, operation: &'static str) -> HypermeshResult<u32> {
     u32::try_from(len).map_err(|_| HypermeshError::CapacityOverflow { operation })
 }
 
+/// Require a retained triangle with aligned vertex and edge identities. Intern its three
+/// corners in traversal order using the operation context.
 fn add_source_boundary(
     decisions: &DecisionContext,
     polygon: &ConvexPolygon,
@@ -3168,6 +3202,9 @@ fn add_source_boundary(
     Ok(boundary)
 }
 
+/// Transfer contacts and cuts from graph rows into the matching source-face schedules.
+/// Process area overlaps once and retain the same constraints on both faces. On error the
+/// caller discards the partial schedules.
 fn append_intersection_constraints(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -3188,6 +3225,11 @@ fn append_intersection_constraints(
                     other_polygon: _,
                 } => {
                     let point = map_graph_point(decisions, intersections, point_map, arena, point)?;
+                    reserve_more(
+                        &mut work[face].contacts,
+                        1,
+                        "surface arrangement face contacts",
+                    )?;
                     work[face].contacts.push(point);
                 }
                 PairwiseIntersectionEventIds::NonCoplanarSegment {
@@ -3198,10 +3240,11 @@ fn append_intersection_constraints(
                         map_graph_point(decisions, intersections, point_map, arena, point)
                     });
                     let endpoints = [endpoints[0].clone()?, endpoints[1].clone()?];
-                    work[face].constraints.push(RawConstraint {
-                        endpoints,
-                        line: pairwise_split_line(face, other_polygon as usize)?,
-                    });
+                    let line = pairwise_split_line(face, other_polygon as usize)?;
+                    work[face].reserve_constraints(1)?;
+                    work[face]
+                        .constraints
+                        .push(RawConstraint { endpoints, line });
                 }
                 PairwiseIntersectionEventIds::CoplanarSegment {
                     endpoints,
@@ -3215,6 +3258,7 @@ fn append_intersection_constraints(
                         map_graph_point(decisions, intersections, point_map, arena, endpoints[0])?,
                         map_graph_point(decisions, intersections, point_map, arena, endpoints[1])?,
                     ];
+                    work[face].reserve_constraints(1)?;
                     work[face]
                         .constraints
                         .push(RawConstraint { endpoints, line });
@@ -3234,15 +3278,13 @@ fn append_intersection_constraints(
                                 reason: "coplanar overlap references an absent face",
                             })?,
                     )?;
-                    let mut point_ids = Vec::new();
-                    point_ids
-                        .try_reserve_exact(overlay.vertices.len())
-                        .map_err(|_| HypermeshError::CapacityOverflow {
-                            operation: "coplanar overlay point IDs",
-                        })?;
+                    let mut point_ids =
+                        reserved(overlay.vertices.len(), "coplanar overlay point IDs")?;
                     for i in 0..overlay.vertices.len() {
                         point_ids.push(overlay.insert_vertex(decisions, arena, i)?);
                     }
+                    work[face].reserve_constraints(point_ids.len())?;
+                    work[other].reserve_constraints(point_ids.len())?;
                     for index in 0..overlay.vertices.len() {
                         let constraint = RawConstraint {
                             endpoints: [
@@ -3320,11 +3362,11 @@ fn propagate_retained_source_edge_points(
                 .filter(|(_, _, point)| !edge_boundary.contains(point))
                 .count();
             if additional != 0 {
-                face_work.contacts.try_reserve(additional).map_err(|_| {
-                    HypermeshError::CapacityOverflow {
-                        operation: "retained source-edge face schedule",
-                    }
-                })?;
+                reserve_more(
+                    &mut face_work.contacts,
+                    additional,
+                    "retained source-edge face schedule",
+                )?;
                 face_work.contacts.extend(
                     retained
                         .iter()
@@ -3342,6 +3384,8 @@ fn propagate_retained_source_edge_points(
     Ok(())
 }
 
+/// Reuse the previously mapped ID, or insert a graph point with its canonical recipe and
+/// remember the result. A missing slot or recipe fails the transfer.
 fn map_graph_point(
     decisions: &DecisionContext,
     graph: &PairwiseIntersectionGraph,
@@ -3368,6 +3412,8 @@ fn map_graph_point(
     Ok(point)
 }
 
+/// Name a noncoplanar cut by its sorted pair of distinct operation-local face planes.
+/// Reject equal or unavailable identities.
 fn pairwise_split_line(face: usize, other: usize) -> HypermeshResult<ConstructionEdgeIdentity> {
     let mut planes = [
         pairwise_support_identity(face)?.ok_or(HypermeshError::SurfaceArrangementFailed {
@@ -3386,6 +3432,8 @@ fn pairwise_split_line(face: usize, other: usize) -> HypermeshResult<Constructio
     Ok(ConstructionEdgeIdentity::Split { planes })
 }
 
+/// Find source edge planes containing both segment endpoints under the operation policy.
+/// Use the least matching edge identity, failing if no named edge supports the segment.
 fn boundary_line_for_segment(
     decisions: &DecisionContext,
     polygon: &ConvexPolygon,
@@ -5000,6 +5048,220 @@ mod tests {
     use crate::test_support::approximate_convex_triangle;
     use std::collections::{BTreeMap, BTreeSet};
 
+    /// Refuse either incidence table before it is populated. Rebuilding
+    /// must bind all three edges and vertices to their source support,
+    /// while the same position IDs from a different mesh remain distinct.
+    #[test]
+    fn support_incidence_refusals_keep_the_original_plane_class() {
+        let polygons = [triangle(
+            [p(0, 0, 0), p(2, 0, 0), p(0, 2, 0)],
+            0,
+            0,
+            [3, 7, 11],
+        )];
+        let planes = SourcePlaneClasses::new(&polygons, Default::default(), &[]).unwrap();
+        let build = || ArrangementIncidence::new(&polygons, &planes);
+        for skip in 0..2 {
+            crate::test_support::assert_refusal(
+                crate::test_allocation::refuse(None, skip, build),
+                "arrangement incidence facts",
+            );
+            let facts = build().unwrap();
+            assert_eq!(facts.vertex_classes, [(0, 3, 0), (0, 7, 0), (0, 11, 0)]);
+            assert_eq!(
+                facts.edge_classes,
+                [(0, [3, 7], 0), (0, [3, 11], 0), (0, [7, 11], 0)]
+            );
+            assert!(!facts.edge_in_class(1, [3, 7], 0));
+            assert!(!facts.edge_in_class(0, [3, 7], 1));
+        }
+    }
+
+    /// Target the face work row and all three offset arrays of five
+    /// disjoint triangles. The test-only contact and constraint tables share
+    /// the production offset limit.
+    #[test]
+    fn support_incidence_refusals_leave_the_source_face_retryable() {
+        use std::alloc::Layout;
+        let polygons = (0..5)
+            .map(|i| {
+                let x = 4 * i as i64;
+                triangle(
+                    [p(x, 0, 0), p(x + 2, 0, 0), p(x, 2, 0)],
+                    0,
+                    i,
+                    [3 * i, 3 * i + 1, 3 * i + 2],
+                )
+            })
+            .collect::<Vec<_>>();
+        let decisions = crate::test_support::approximate_decisions();
+        let graph = pairwise_intersections_by_polygon(&decisions, &polygons).unwrap();
+        let planes = SourcePlaneClasses::new(&polygons, Default::default(), &[]).unwrap();
+        let build = || corefine_surface(&decisions, &polygons, &graph, 15, &planes, &[]);
+        let offsets = Layout::array::<u32>(6).unwrap();
+        for (layout, skip, operation) in [
+            (
+                Layout::array::<FaceWork>(5).unwrap(),
+                0,
+                "surface arrangement face work",
+            ),
+            (offsets, 0, "surface arrangement face offsets"),
+            (offsets, 1, "surface arrangement face offsets"),
+            (offsets, 2, "surface arrangement face offsets"),
+        ] {
+            crate::test_support::assert_refusal(
+                crate::test_allocation::refuse(Some(layout), skip, build),
+                operation,
+            );
+            let surface = build().unwrap();
+            assert_eq!(surface.face_triangles(0), &[[0, 1, 2]]);
+            assert_eq!(surface.face_constraints(0), &[[0, 1], [1, 2], [0, 2]]);
+            assert!(surface.face_contacts(0).is_empty());
+        }
+        assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+    }
+
+    /// Propagating an overlay vertex across an authored edge must retain
+    /// the allocator cause. A fresh schedule skips the two boundary ends
+    /// and inserts each interior point only once.
+    #[test]
+    fn support_incidence_refusals_preserve_retained_edge_contacts() {
+        let polygons = [triangle(
+            [p(0, 0, 0), p(2, 0, 0), p(0, 2, 0)],
+            0,
+            0,
+            [0, 1, 2],
+        )];
+        let build = || {
+            let mut arena = ArrangementPointArena::with_capacity(0).unwrap();
+            arena.source_edge_points = [0, 1, 3, 3].map(|point| (0, [0, 1], point)).to_vec();
+            arena
+        };
+        let mut work = [FaceWork {
+            boundary: [0, 1, 2],
+            ..FaceWork::default()
+        }];
+        let mut arena = build();
+        crate::test_support::assert_refusal(
+            crate::test_allocation::refuse(None, 0, || {
+                propagate_retained_source_edge_points(&polygons, &mut arena, &mut work)
+            }),
+            "retained source-edge face schedule",
+        );
+        assert!(!work[0].is_changed());
+        propagate_retained_source_edge_points(&polygons, &mut build(), &mut work).unwrap();
+        assert_eq!(work[0].contacts, [3]);
+    }
+
+    /// Populate the point remap before refusing the first growth on the
+    /// receiving face. Retry from the same unchanged face rows.
+    fn retry_face_growth(
+        polygons: [ConvexPolygon; 2],
+        operation: &str,
+    ) -> (ArrangementPointArena, [FaceWork; 2]) {
+        let decisions = crate::test_support::approximate_decisions();
+        let graph = pairwise_intersections_by_polygon(&decisions, &polygons).unwrap();
+        let mut remap = vec![None; graph.construction_point_count()];
+        let mut arena = ArrangementPointArena::with_capacity(8).unwrap();
+        let mut work = polygons.each_ref().map(|polygon| FaceWork {
+            boundary: add_source_boundary(&decisions, polygon, &mut arena).unwrap(),
+            ..FaceWork::default()
+        });
+        for point in 0..graph.construction_point_count() {
+            map_graph_point(&decisions, &graph, &mut remap, &mut arena, point as u32).unwrap();
+        }
+        crate::test_support::assert_refusal(
+            crate::test_allocation::refuse(None, 0, || {
+                append_intersection_constraints(
+                    &decisions, &polygons, &graph, &mut remap, &mut arena, &mut work,
+                )
+            }),
+            operation,
+        );
+        assert!(work.iter().all(|row| !row.is_changed()));
+        append_intersection_constraints(
+            &decisions, &polygons, &graph, &mut remap, &mut arena, &mut work,
+        )
+        .unwrap();
+        assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+        (arena, work)
+    }
+
+    /// Refuse the first additional cut on a face after the graph points
+    /// have already been transferred. A retry must constrain both faces
+    /// to the same pair of vertices and the same two support planes.
+    #[test]
+    fn support_cut_growth_preserves_both_faces() {
+        let polygons = [
+            triangle([p(0, 0, 0), p(2, 0, 0), p(0, 2, 0)], 0, 0, [0, 1, 2]),
+            triangle([p(1, -1, -1), p(1, 3, -1), p(1, -1, 3)], 1, 1, [0, 1, 2]),
+        ];
+        let (arena, work) = retry_face_growth(polygons, "surface arrangement face constraints");
+        assert_eq!(work[0].constraints.len(), 1);
+        assert!(work[0].constraints == work[1].constraints);
+        let cut = &work[0].constraints[0];
+        assert_eq!(cut.line, pairwise_split_line(0, 1).unwrap());
+        let positions = cut.endpoints.map(|id| &arena.points[id as usize]);
+        assert!(positions.contains(&&p(1, 0, 0)) && positions.contains(&&p(1, 1, 0)));
+    }
+
+    /// Two different meshes share exactly the origin. Retry must register
+    /// one contact on each side without introducing a spurious cut.
+    #[test]
+    fn support_contact_growth_preserves_both_faces() {
+        let polygons = [
+            triangle([p(0, 0, 0), p(2, 0, 0), p(0, 2, 0)], 0, 0, [0, 1, 2]),
+            triangle([p(0, 0, 0), p(0, -1, 1), p(0, -2, 1)], 1, 1, [0, 1, 2]),
+        ];
+        let (arena, work) = retry_face_growth(polygons, "surface arrangement face contacts");
+        for row in work {
+            assert!(row.constraints.is_empty());
+            assert_eq!(row.contacts, [row.boundary[0]]);
+            assert_eq!(arena.points[row.contacts[0] as usize], p(0, 0, 0));
+        }
+    }
+
+    /// When a class contains a conflicting distinct-plane fact, neither
+    /// face can lend its support incidence to another edge or vertex.
+    #[test]
+    fn support_incidence_rejects_contradictory_classes() {
+        let polygons = [
+            triangle([p(0, 0, 0), p(2, 0, 0), p(0, 2, 0)], 0, 0, [0, 1, 2]),
+            triangle([p(0, 2, 0), p(2, 0, 0), p(2, 2, 0)], 0, 1, [2, 1, 3]),
+        ];
+        for contradictory in [false, true] {
+            let facts = crate::intersection::SourceFacePairFacts {
+                coplanar: Box::new([source_face_pair_key(0, 1).unwrap()]),
+                distinct_planes: if contradictory {
+                    Box::new([source_face_pair_key(0, 1).unwrap()])
+                } else {
+                    Box::default()
+                },
+                ..Default::default()
+            };
+            let planes = SourcePlaneClasses::new(&polygons, facts, &[]).unwrap();
+            let incidence = ArrangementIncidence::new(&polygons, &planes).unwrap();
+            let name = ArrangementPointIdentity::Construction(ConstructionVertexIdentity::Source {
+                mesh: 0,
+                vertex: 3,
+            });
+            assert_eq!(incidence.identity_on_plane(&name, 0), !contradictory);
+            assert_eq!(incidence.edge_in_class(0, [2, 3], 0), !contradictory);
+            assert_eq!(
+                incidence.vertex_classes.len(),
+                if contradictory { 0 } else { 4 }
+            );
+            assert_eq!(
+                incidence.edge_classes.len(),
+                if contradictory { 0 } else { 5 }
+            );
+            assert_eq!(
+                incidence.plane_class(pairwise_support_identity(1).unwrap().unwrap()),
+                (!contradictory).then_some(0)
+            );
+        }
+    }
+
     /// The two initial arena allocations and each identity-list reservation
     /// retain independent native causes. A retry must record exactly one alias.
     #[test]
@@ -5132,6 +5394,8 @@ mod tests {
         Point3::new(Real::from(x), Real::from(y), Real::from(z))
     }
 
+    /// Verify a recognized trigonometric identity and return a separate zero whose strict
+    /// sign remains unresolved.
     fn terminally_unresolved_zero() -> Real {
         let sine = Real::e().sin();
         let cosine = Real::e().cos();
@@ -5158,6 +5422,8 @@ mod tests {
         polygon
     }
 
+    /// Match each triangular half-edge contact to its own identity, including the closing
+    /// edge where the index wraps.
     #[test]
     fn coplanar_contact_segments_name_the_edge_they_lie_on() {
         // Edge plane `i` and edge identity `i` describe the same edge. A
@@ -5181,6 +5447,7 @@ mod tests {
         }
     }
 
+    /// Count distinct named source vertices across test polygons to seed the point arena.
     fn source_vertex_count(polygons: &[ConvexPolygon]) -> usize {
         polygons
             .iter()
@@ -5190,6 +5457,8 @@ mod tests {
             .len()
     }
 
+    /// Build the test arrangement from source polygons with no retained embedding or plane
+    /// facts.
     fn arrange_surface(
         decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
@@ -5197,6 +5466,8 @@ mod tests {
         build_surface_arrangement(decisions, polygons, &[], &[], source_vertex_count(polygons))
     }
 
+    /// Recover the plane classes from a copy of the graph so tests can inspect both the
+    /// original events and the subdivision.
     fn corefine_test_surface(
         decisions: &DecisionContext,
         polygons: &[ConvexPolygon],
@@ -5213,6 +5484,7 @@ mod tests {
         )
     }
 
+    /// An untouched face must need only the inline triangle and empty vector headers.
     #[test]
     fn unchanged_face_work_keeps_its_boundary_inline() {
         assert_eq!(std::mem::size_of::<FaceWork>(), 64);
@@ -5284,6 +5556,8 @@ mod tests {
         );
     }
 
+    /// A cut visible from both faces must map each endpoint once. A missing transfer slot
+    /// fails before consuming the point.
     #[test]
     fn directed_graph_events_reuse_one_arrangement_point_transfer() {
         let polygons = [

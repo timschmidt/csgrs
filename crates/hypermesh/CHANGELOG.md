@@ -2,6 +2,8 @@
 
 ## [0.1.0] - Unreleased
 
+- Return storage errors for face contacts and cuts during corefinement.
+  See the [storage migration](../../docs/MIGRATIONS.md#hypermesh-corefinement-storage-2026-12-17).
 - Keep the scalar cause of a failed segment-plane interpolation. See the
   [crossing migration](../../docs/MIGRATIONS.md#hypermesh-segment-plane-interpolation-2026-12-17).
 - Preserve reservation failures in polygon intersection work buffers.

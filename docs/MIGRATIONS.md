@@ -5,6 +5,17 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh corefinement storage (2026-12-17)
+
+Handle `HypermeshError::ReservationFailed` when a face needs more space
+for contacts or constraints. An allocation refusal during a cut could
+previously abort the process. The error also preserves the native cause
+for addressable reservations of incidence facts, face work, graph point
+remaps, offsets, triangle rows, retained vertex marks, overlay point
+IDs and propagated edge contacts. Retry the whole operation with the
+original meshes. Unrepresentable counts still yield `CapacityOverflow`.
+This covers those reservations only.
+
 ## Hypermesh segment-plane interpolation (2026-12-17)
 
 Include `HypermeshError::SegmentPlaneScalar(problem)` in exhaustive

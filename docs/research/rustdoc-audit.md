@@ -55546,6 +55546,39 @@ Local evidence branch `rustdoc-crossing-scalars-20261217` at
 `498c4a0c43bbd81f8455aaaafa483af426464e40` retains `docs/evidence/2026-12-17-crossing-scalars`
 (41 files, 1,683,376 bytes, digest `b210a433de9e1da6a6676daeea848d081a50b54896ea71da9e87a2375c96c6b3`).
 
+## Hypermesh source incidences and corefinement storage (17 December 2026)
+
+Reviewed arrangement point identities, plane incidences, source triangle
+rows and constraint transfer in `crates/hypermesh/src/surface_arrangement.rs`
+against `b62e8add6657bbadb12a81199dced0a3bb062000`, through line 544 and from 2906 through the end of
+`boundary_line_for_segment`. Traced graph points and source classes across
+the preceding intersection and reduction reviews. Per-face splitting,
+radial cells, winding propagation and output remain separate.
+
+For P6, the parent returned three capacity errors on ordinary refused
+allocations and aborted on a refused 112-byte allocation for a face cut.
+The abort repeated after a clean package build. Reserve face contacts
+and constraints before appending, including both rows of an overlay.
+Preserve the native refusal at the incidence, transfer and result row
+reservations. This does not cover all allocations in subdivision.
+
+Six focused tests passed. Retries recover source incidence, face and
+test-only offsets, source triangles, propagated contacts and the same
+cut on both faces. A point contact stays isolated. A contradictory
+plane class supplies no vertex or edge evidence. Hidden inventories
+close 35 declarations and leave 41 elsewhere in this module plus 339
+derived members. All 316 visible derived methods on 126 pages passed
+rendered checks. Expanded registration coverage reached 255/291 and
+258/294. The library and seven integration targets passed 354
+default and 359 all-feature tests. Public and private Rustdoc, both
+all-target Clippy runs, 41 migration names, csgrs library and Hypermesh
+fuzz bin checks, 115 review hashes, 14 scope tests, five registration
+checks, formatting and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-support-incidence-20261217` at
+`140ffdcb2d29596ae9ed46496ccae623efdc31f5` retains `docs/evidence/2026-12-17-support-incidence`
+(37 files, 1,598,141 bytes, digest `a53dde45fbcae35d7043ced5e0365d33131c2a38aff5b723581d596793a4e480`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
