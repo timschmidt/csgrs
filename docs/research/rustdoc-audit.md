@@ -106,8 +106,10 @@ python3 -B scripts/check_rustdoc_items.py "$CARGO_TARGET_DIR/doc/hypercurve.json
     --source crates/hypercurve/src/bezier_offset.rs --json
 ```
 
-Exit 0 means every selected named item has nonblank docs and each requested
-source occurred in the local index. Exit 1 reports gaps. Exit 2 reports an
+Exit 0 requires nonblank docs on every selected named item, glob and
+underscore re-export, plus a local entry for every requested source.
+Exit 1 reports gaps. Check both `missing` and the `documented` flag on
+each entry in `unnamed_reexports` when reading JSON. Exit 2 reports an
 unreadable or invalid inventory. Each file describes one compiler invocation.
 Non-library targets, other platforms, feature subsets and function-local
 definitions require their own checks. Read generated and inherited prose in
@@ -56945,6 +56947,62 @@ review hashes and staged patch replay. Full workflows were waived.
 Local evidence branch `rustdoc-solve-aliases-20261217` at
 `24c2a29e3cacc29b6b899566fcfd680217844655` retains `docs/evidence/2026-12-17-solve-aliases`
 (44 files, 4,070,160 bytes, digest `0b2a276490a61a7c55cd59b0fdcfa54c95237f321bfedc4cf8e8038db64badbf`).
+
+## Library recheck and offset export summaries (17 December 2026)
+
+At `248b6da2aa63e7f70344294f603c1d81551098fa` frozen metadata across 76 manifests
+and 44 workspaces found 1,489 targets. The two additional integration
+tests since the previous library inventory are the VTM CLI input checks.
+Used Rust 1.100.0, Linux x86-64 and wasm32-unknown-unknown for the eight
+standalone WASM libraries. The two Alumina clients and their WASM
+consumers need the sibling directory named csgrs. Corrected the scratch
+path collision. The external Alumina atomic deprecation remains.
+
+All 45 libraries built private HTML and private JSON both with and
+without hidden items in each feature selection. Checked direct text
+and separately checked rendered methods in ordinary private HTML.
+
+| Selection | Declarations | Named exports | Non-derived trait members | Documented globs | Rendered derived methods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 52,858/52,859 | 3,913/3,913 | 1,675/1,693 | 5/37 | 10,796/10,796 |
+| All features | 63,330/63,331 | 4,624/4,624 | 2,311/2,329 | 6/38 | 13,724/13,788 |
+
+The 19 declaration and implementation gaps come from bitflags at
+`crates/hypervoxel/voxelis/src/io/flags.rs`. The generated WASM
+conversions in csgrs retain 64 method and 32 associated type gaps among
+364 inspected signatures. Owner documentation remains separate. Including
+hidden items, the two inventories record 11,627 and 15,020 derived member
+gaps. All 3,416 Rust files have ledger locators. This does not establish
+line-by-line coverage. The 18 marked snippets with QUICKSTART constants
+matched their runnable sources.
+
+P37. `scripts/check_rustdoc_items.py` could return success with only
+unnamed export gaps. Both new cases in `scripts/test-rustdoc-fields.py`
+failed before the change. Text and JSON modes now signal these gaps,
+keeping anonymous counts separate. The common diagnostics also serve
+`scripts/test-csgrs-rustdoc.py`, `scripts/test-hyperreal-rustdoc.py`
+and `scripts/test-hypersolve-rustdoc.py`. All six client runs passed.
+
+For P14, P17 and P19 reviewed the two globs in
+`crates/hypercurve/src/bezier_offset.rs` and eleven exports in
+`crates/hypercurve/src/lib.rs`. Distinguished candidate fitting,
+distance verification, singularity classification and exact hodograph
+construction. The other 30 base glob gaps concern HyperDRC and HyperBREP.
+`scripts/test-hypercurve-rustdoc.py` caught eleven joined introductions
+in each base build. Verified corrected summaries, definition bodies,
+page paths and four compiler indexes allowing for spans and intended
+prose. Direct test Rustdoc lacked proptest. Using Cargo’s test compiler
+arguments passed helper checks and 2,834 and 2,900 registered descriptions.
+
+Hypercurve Clippy and 71 default and 77 all-feature release cases passed
+across three integration targets and doctests. Stopped duplicate debug
+after 52 passes with the stationary hodograph reoffset still running.
+That case passed in both release builds. Formatting, 33 audit tests,
+115 review hashes and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-library-recheck-20261217` at
+`3492eff04e58cc846d894fc76f2cf63f664098ff` retains `docs/evidence/2026-12-17-library-recheck`
+(68 files, 1,524,705 bytes, digest `4bfab43ed8fe315ded359cb46642d2aa25f4fd3342e588fca5ab3dbf89ce9970`).
 
 ## Next work
 

@@ -213,30 +213,41 @@ pub(crate) use bezier_offset::BezierAlgebraicCuspSemicircleFragment2;
 /// nonrational images.
 pub use bezier_offset::BezierParallel2;
 /// Submit a polynomial candidate for a separate error check against a parallel.
+///
 pub use bezier_offset::BezierParallelApproximationCurve2;
 /// Inspect exact evidence for exceptional parameters on an analytic parallel.
+///
 pub use bezier_offset::BezierParallelSingularityAnalysis2;
 /// Recover the original polynomial or rational span behind an offset.
 pub use bezier_offset::BezierParallelSource2;
 /// Control the proof of a distance bound at corresponding source and candidate
 /// parameters.
+///
 pub use bezier_offset::BezierParallelVerificationOptions;
 /// Inspect the two quadratic pieces proposed for one cubic span.
+///
 pub use bezier_offset::Blend2dCubicQuadraticReduction2;
 /// Evaluate a quadratic offset proposal with its bound on radial excursion.
+///
 pub use bezier_offset::Blend2dQuadraticOffsetCandidate2;
 /// Inspect a verified polynomial approximation and its distance bound relative to the
 /// analytic parallel.
+///
 pub use bezier_offset::CertifiedBezierParallelApproximation2;
 /// Follow connected polynomial pieces approximating one retained parallel.
+///
 pub use bezier_offset::CertifiedBezierParallelPath2;
 /// Match one certified candidate to its interval on the source.
+///
 pub use bezier_offset::CertifiedBezierParallelSpan2;
 /// Inspect the ordered output and evidence of a primitive path offset.
+///
 pub use bezier_offset::CertifiedCurvePathParallel2;
 /// Recover a rational offset using a certified polynomial speed identity.
+///
 pub use bezier_offset::CertifiedPythagoreanHodographOffset2;
 /// Inspect a cubic interpolating the displaced endpoints before distance verification.
+///
 pub use bezier_offset::LevienCubicOffsetCandidate2;
 /// Preserve the construction of generated points through displacement, intersection
 /// and similarity.

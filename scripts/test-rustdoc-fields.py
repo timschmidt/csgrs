@@ -292,6 +292,32 @@ class FieldCoverageTests(unittest.TestCase):
             self.assertEqual(invalid.returncode, 2)
             self.assertIn("--document-private-items", invalid.stderr)
 
+    def test_unnamed_exports_alone_fail_the_inventory(self):
+        """A documented target cannot cover an undocumented glob or underscore binding."""
+        index = self.report["index"]
+        index["1"]["docs"] = "Geometry operations."
+        index["3"]["docs"] = "Selected root."
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "inventory.json"
+            cmd = [sys.executable, str(Path(__file__).with_name("check_rustdoc_items.py")), str(path)]
+            for name, role in (("Side", "glob"), ("_", "underscore")):
+                with self.subTest(role=role):
+                    binding = {"source": "model::Side", "name": name, "is_glob": name != "_", "id": 5}
+                    index["6"] = dict(index["5"], name=None, visibility="public", docs=" ",
+                                      inner={"use": binding})
+                    path.write_text(json.dumps(self.report))
+                    result = subprocess.run(cmd, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"src/lib.rs:4: undocumented {role} re-export of model::Side", result.stderr)
+                    data = subprocess.run(cmd + ["--json"], capture_output=True, text=True)
+                    self.assertEqual(data.returncode, 1)
+                    self.assertEqual(json.loads(data.stdout)["missing"], [])
+                    self.assertFalse(json.loads(data.stdout)["unnamed_reexports"][0]["documented"])
+                    index["6"]["docs"] = "Make side cases available."
+                    path.write_text(json.dumps(self.report))
+                    clean = subprocess.run(cmd, capture_output=True, text=True)
+                    self.assertEqual(clean.returncode, 0, clean.stderr)
+
     def test_glob_and_underscore_targets_remain_traceable(self):
         """Retain a glob's enum and an underscore trait's external path when only the path is indexed."""
         index = self.report["index"]

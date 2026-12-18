@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Inventory documentation on named local items emitted by one private Rustdoc build.
+"""Inventory documentation on local items and re-exports emitted by one private Rustdoc build.
 
 Repeat --source for exact compiler span paths. --json groups counts by source,
 kind, declared visibility and role. It lists missing docs and identifies the
 crate and Rustdoc format. Exit 1 for missing docs or absent source selectors,
 2 for an invalid inventory. Named re-exports use the binding name from the use
 payload. The JSON also traces each emitted glob or underscore re-export to
-its compiler target when available. Anonymous totals include these uses and impls. A
+its compiler target when available. Undocumented glob and underscore bindings
+also fail the check. They appear in unnamed_reexports, separate from the
+named-item totals and missing list. Anonymous totals include these uses and impls. A
 trait member or re-export can inherit prose. This tool measures documentation
 attached to each emitted item.
 """
@@ -127,6 +129,10 @@ def diagnostics(coverage, *, fields_only=False):
         kind = "field" if fields_only else row["kind"]
         role = "" if row["role"] == "declaration" else f" ({row['role']})"
         yield f"{row['source']}:{row['line'] or '?'}: undocumented {kind} {row['name']}{role}"
+    for row in coverage.get("unnamed_reexports", []):
+        if not row["documented"]:
+            yield (f"{row['source']}:{row['line'] or '?'}: undocumented {row['role']} "
+                   f"re-export of {row['target_path']}")
     for path in coverage["absent_sources"]:
         yield f"source absent from local inventory: {path}"
 
@@ -143,15 +149,18 @@ def main():
             coverage = item_coverage(json.load(stream), set(args.source))
     except (OSError, LookupError, TypeError, ValueError, AttributeError) as error:
         parser.exit(2, f"Invalid rustdoc inventory: {error}\n")
+    errors = diagnostics(coverage)
     if args.json:
         print(json.dumps(coverage, indent=2, ensure_ascii=False))
-    else:
-        for message in diagnostics(coverage):
-            print(message, file=sys.stderr)
-        count = sum(row["total"] for row in coverage["groups"])
-        print(f"{count - len(coverage['missing'])}/{count} documented local items; "
-              f"{sum(row['total'] for row in coverage['anonymous'])} anonymous records")
-    return int(bool(coverage["missing"] or coverage["absent_sources"]))
+        return int(any(errors))
+    failed = False
+    for message in errors:
+        failed = True
+        print(message, file=sys.stderr)
+    count = sum(row["total"] for row in coverage["groups"])
+    print(f"{count - len(coverage['missing'])}/{count} documented local items; "
+          f"{sum(row['total'] for row in coverage['anonymous'])} anonymous records")
+    return int(failed)
 
 
 if __name__ == "__main__":

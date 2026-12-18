@@ -6,7 +6,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from check_rustdoc_html import Introduction, check_introduction
+from check_rustdoc_html import Introduction, check_introduction, item_filename
 from check_rustdoc_items import diagnostics, item_coverage
 from check_rustdoc_tests import test_coverage
 
@@ -46,6 +46,32 @@ def check_export_docs(report):
         raise SystemExit(f"missing documented root exports: {sorted(required)}")
 
 
+def check_offset_introductions(report, pages):
+    """Keep internal glob notes and defining prose out of the exported search summaries."""
+    required = {
+        "BezierParallelApproximationCurve2", "BezierParallelSingularityAnalysis2",
+        "BezierParallelVerificationOptions", "Blend2dCubicQuadraticReduction2",
+        "Blend2dQuadraticOffsetCandidate2", "CertifiedBezierParallelApproximation2",
+        "CertifiedBezierParallelPath2", "CertifiedBezierParallelSpan2", "CertifiedCurvePathParallel2",
+        "CertifiedPythagoreanHodographOffset2", "LevienCubicOffsetCandidate2",
+    }
+    index = report["index"]
+    errors = []
+    for key in index[str(report["root"])]["inner"]["module"]["items"]:
+        item = index[str(key)]
+        binding = item["inner"].get("use")
+        if not binding or item["visibility"] != "public" or binding["name"] not in required:
+            continue
+        name = binding["name"]
+        required.remove(name)
+        kind = report["paths"][str(binding["id"])]["kind"]
+        if error := check_introduction(pages / item_filename(kind, name), item["docs"] or ""):
+            errors.append(error)
+    errors.extend(f"missing offset export {name}" for name in sorted(required))
+    if errors:
+        raise SystemExit("\n".join(errors))
+
+
 def check_diameter_projection(root):
     """A minus at the start of a wrapped line can become a Markdown list marker."""
     page = root / "bezier_offset" / "fn.rational_overlap_parameter_for_exact_cusp.html"
@@ -81,7 +107,8 @@ def check_authored_docs(report):
 
     Run separately on each private inventory so a gap shared by both builds
     or exclusive to the library cannot disappear in the test-only comparison.
-    Derived members, unnamed exports and registered tests have separate inventories.
+    Glob and underscore exports also require prose. Derived members and registered
+    tests have separate inventories.
     """
     coverage = item_coverage(report, set())
     if coverage["crate"] != "hypercurve":
@@ -207,7 +234,13 @@ if __name__ == "__main__":
                         help="also check all test-only helpers against matching private library JSON")
     parser.add_argument("--expansion", type=Path,
                         help="also check registered tests in a matching libtest expansion")
+    parser.add_argument("--public-html", type=Path,
+                        help="compare public offset introductions with the private library JSON")
     args = parser.parse_args()
+    if args.public_html:
+        if not args.library or not args.test_helpers:
+            parser.error("--public-html requires --library and --test-helpers")
+        check_offset_introductions(json.loads(args.library.read_text()), args.public_html)
     if args.expansion:
         if not args.test_helpers:
             parser.error("--expansion requires --test-helpers")

@@ -47,9 +47,6 @@ def check(report, html):
         row for row in coverage["missing"] if row["role"] != "derived trait member"
     ]
     yield from diagnostics(coverage)
-    for row in coverage["unnamed_reexports"]:
-        if not row["documented"]:
-            yield f"{row['source']}:{row['line']}: undocumented export of {row['target_path']}"
 
     index = report["index"]
     root = index[str(report["root"])]

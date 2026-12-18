@@ -48,6 +48,9 @@ mod similarity_point;
 pub(crate) use similarity_point::BezierSimilarityPoint2;
 
 pub(crate) use affine_form::*;
+/// A radial bound or a midpoint fit alone cannot certify an offset. The verifier
+/// bounds separation at matching parameters, with separate checks for topology.
+///
 pub use approximation::*;
 pub(crate) use bivariate_replay::*;
 pub(crate) use cusp_overlap::overlap_parameter_is_in_range;
@@ -59,6 +62,9 @@ pub(crate) use cusp_semicircle::{
 pub(crate) use fiber_sign::*;
 use multivariate_sign::*;
 pub(crate) use parallel_components::*;
+/// A regular span can still have a nonrational parallel. The hodograph construction
+/// needs a polynomial speed witness in addition to regularity.
+///
 pub use parallel_construction::*;
 pub(crate) use parallel_pair_sets::*;
 use parameter_component::{
