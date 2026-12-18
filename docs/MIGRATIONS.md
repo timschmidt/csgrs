@@ -5,6 +5,19 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Assembly links (2026-12-17)
+
+Insert a fresh step before adding its children. Inserting a node
+with retained children now returns `AssemblyError::InvalidLink` for
+the first copied child. A cloned leaf still accepts a new parent.
+
+Preserve the tree when editing nodes. The bill of materials and manual
+reject broken links, repeated visits and unreachable entries even in
+branches that supply no quantities. Check `PosedAssembly::blockers`
+before consuming a drawing. The pose traversal reports bad links and
+keeps the usable branches. A local exploded view checks only the
+selected subtree. Traversals use heap storage for deferred visits.
+
 ## Assembly quantities (2026-12-17)
 
 Handle the new `Result` from `csgrs::parts::bill_of_materials` and

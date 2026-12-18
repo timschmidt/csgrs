@@ -3,7 +3,7 @@
 //! Descendant steps freeze their children's explode offsets; the selected view
 //! root starts traversal in its own documentation frame. Counts affect BOM
 //! quantities, not the number of geometric placements emitted here. Public node
-//! mutation and insertion of cloned nodes do not enforce a valid acyclic tree.
+//! replacement can break tree links. Pose and bill traversal check them again.
 
 use hyperlattice::{Matrix4, Point3, Real, Vector3};
 use hypermesh::TriangleMesh;
@@ -24,10 +24,10 @@ pub enum AssemblyError {
     /// A node asked for a count of zero.
     #[error("assembly instance count must be at least one")]
     ZeroCount,
-    /// A traversed link is missing, inconsistent or part of a cyclic parent chain.
+    /// A link is missing, repeated or inconsistent, or a node is unreachable.
     #[error("invalid assembly link at node {id}", id = .0.0)]
     InvalidLink(
-        /// Node with an invalid parent, missing node or node revisited in a cycle.
+        /// Node at the rejected link or first unreachable node in insertion order.
         NodeId,
     ),
     /// The product of a node's count and its ancestors' counts exceeds `u64::MAX`.
@@ -259,8 +259,8 @@ impl AssemblyNode {
 }
 
 /// A project assembly: one tree of parts, steps, and documentation.
-/// The intended tree invariant is caller-maintained when replacing/mutating nodes
-/// or inserting clones. Recursive consumers add no cycle detection or total-work bound.
+/// Callers replacing nodes must preserve their links. Drawing and bill traversal
+/// check tree structure using an explicit work list without a total-work bound.
 #[derive(Clone, Debug)]
 pub struct AssemblyDocument {
     /// Manual title.
@@ -309,10 +309,54 @@ impl AssemblyDocument {
             .unwrap_or(&[])
     }
 
+    /// Visits each reachable node once in depth-first insertion order, including
+    /// the selected start at depth zero. A local view ignores the start's parent.
+    /// Skip missing, repeated and nonreciprocal links after reporting them. A
+    /// whole-document walk also reports the first unreachable table entry.
+    /// The work list and visited flags use heap storage proportional to the table
+    /// for a tree. No total allocation budget is imposed.
+    pub(super) fn walk(
+        &self,
+        start: NodeId,
+    ) -> impl Iterator<Item = Result<(NodeId, &AssemblyNode, usize), AssemblyError>> {
+        let mut pending = vec![(start, None, 0)];
+        let mut visited = vec![false; self.nodes.len()];
+        let mut check_coverage = start == self.root();
+        std::iter::from_fn(move || {
+            if let Some((id, parent, depth)) = pending.pop() {
+                let Some(node) = self.node(id) else {
+                    return Some(Err(AssemblyError::InvalidLink(id)));
+                };
+                if visited[id.0 as usize]
+                    || ((parent.is_some() || id == self.root()) && node.parent != parent)
+                {
+                    return Some(Err(AssemblyError::InvalidLink(id)));
+                }
+                visited[id.0 as usize] = true;
+                pending.extend(
+                    node.children
+                        .iter()
+                        .rev()
+                        .map(|&child| (child, Some(id), depth + 1)),
+                );
+                return Some(Ok((id, node, depth)));
+            }
+            if check_coverage {
+                check_coverage = false;
+                if let Some(index) = visited.iter().position(|&seen| !seen) {
+                    // Every table index was checked on insertion.
+                    let id = NodeId(u32::try_from(index).expect("stored assembly index fits"));
+                    return Some(Err(AssemblyError::InvalidLink(id)));
+                }
+            }
+            None
+        })
+    }
+
     /// Inserts `node` under `parent`.
-    /// Rejects zero count before testing parent existence. Replaces the parent link
-    /// but preserves any existing child links; does not validate tree ownership,
-    /// cycles, geometry, placement or uniqueness of names. Panics if the insertion
+    /// Rejects zero count, a missing parent or retained child links, in that order.
+    /// A cloned leaf receives its new parent. Does not validate the rest of the
+    /// tree, geometry, placement or uniqueness of names. Panics if the insertion
     /// index cannot fit in `u32`; allocation is not covered by a declared resource budget.
     pub fn insert(
         &mut self,
@@ -324,6 +368,9 @@ impl AssemblyDocument {
         }
         if self.node(parent).is_none() {
             return Err(AssemblyError::MissingParent(parent));
+        }
+        if let Some(child) = node.children.first() {
+            return Err(AssemblyError::InvalidLink(*child));
         }
         node.parent = Some(parent);
         let id =
@@ -365,7 +412,7 @@ pub struct PosedAssembly {
     pub parts: Vec<PosedPart>,
     /// Explode guide segments.
     pub guides: Vec<GuideSegment>,
-    /// Missing-node, undecided-offset and guide-transform diagnostic strings; not exhaustive geometry validation.
+    /// Link, offset and guide-transform blockers. Geometry may still be invalid.
     pub blockers: Vec<String>,
 }
 
@@ -373,9 +420,12 @@ pub struct PosedAssembly {
 /// Starts at the document root for assembled views or the selected node for
 /// exploded views. The root's optional documentation matrix replaces its placement
 /// and ancestors; descendant poses are not used. Each eligible node contributes
-/// one placement regardless of count. Missing nodes and unresolved offsets/guides
-/// append blockers while available output continues; callers must inspect them.
-/// Does not transform/validate mesh geometry or enforce an acyclic hierarchy.
+/// at most one placement regardless of count. Broken or repeated links are
+/// skipped with blockers. Traversal from the document root also reports any
+/// unreachable nodes. A selected subtree ignores its incoming link. Inspect
+/// blockers for partial output, unresolved offsets and guide failures.
+/// Uses heap storage for pending links and ancestor transforms without a total
+/// memory bound. Does not transform or validate mesh geometry.
 pub fn posed_parts(document: &AssemblyDocument, view: AssemblyView) -> PosedAssembly {
     let (start, exploded) = match view {
         AssemblyView::Assembled => (document.root(), false),
@@ -387,52 +437,58 @@ pub fn posed_parts(document: &AssemblyDocument, view: AssemblyView) -> PosedAsse
         guides: Vec::new(),
         blockers: Vec::new(),
     };
-    let Some(node) = document.node(start) else {
-        posed
-            .blockers
-            .push(format!("view step {} is missing", start.0));
-        return posed;
-    };
-    let world = view_root_matrix(node, exploded);
-    if let Some(mesh_world) = &world {
-        push_geometry(document, start, mesh_world, &mut posed);
-        let child_explode = exploded;
-        for child in &node.children {
-            place_instance(document, *child, mesh_world, child_explode, start, &mut posed);
+    // Each level retains its world transform and whether child offsets apply.
+    let mut ancestors = Vec::new();
+    for visit in document.walk(start) {
+        let (id, node, depth) = match visit {
+            Ok(visit) => visit,
+            Err(error) => {
+                posed.blockers.push(error.to_string());
+                continue;
+            },
+        };
+        ancestors.truncate(depth);
+        let (world, child_explode) = match ancestors.last() {
+            None => (view_root_matrix(node, exploded), exploded),
+            Some((parent_world, enabled)) => {
+                place_instance(id, node, parent_world, *enabled, &mut posed)
+            },
+        };
+        if !node.bom.bom_only && node.geometry.is_some() {
+            posed.parts.push(PosedPart {
+                node: id,
+                name: node.name.clone(),
+                world: world.clone(),
+            });
         }
+        ancestors.push((world, child_explode));
     }
     posed
 }
 
-/// Returns the selected documentation pose or identity, always inside `Some`.
-/// Ignores node placement and camera distance; performs no matrix validity check.
-fn view_root_matrix(node: &AssemblyNode, exploded: bool) -> Option<Matrix4> {
+/// Returns the selected documentation pose or identity.
+/// Ignores node placement and camera distance. No matrix validity check is performed.
+fn view_root_matrix(node: &AssemblyNode, exploded: bool) -> Matrix4 {
     let pose = node.pose.as_ref();
     let extra = if exploded {
         pose.and_then(|pose| pose.exploded.as_ref())
     } else {
         pose.and_then(|pose| pose.assembled.as_ref())
     };
-    Some(extra.cloned().unwrap_or_else(Matrix4::identity))
+    extra.cloned().unwrap_or_else(Matrix4::identity)
 }
 
-/// Recursively composes `parent_world * translate(offset) * placement` when offset motion is decided.
-/// Suppression/disabled explode short-circuit offset classification. Guides use
-/// the parent frame, not the node placement. Nested steps freeze descendant
-/// offsets; an applied nonpropagating offset also stops them. Missing/failed
-/// guide data adds blockers without discarding other placed output.
+/// Composes `parent_world * translate(offset) * placement` when motion is decided.
+/// Suppression and disabled explosion bypass offset classification. Guides use
+/// the parent frame. Nested steps and applied nonpropagating offsets freeze
+/// descendants. A guide failure adds a blocker while retaining the placement.
 fn place_instance(
-    document: &AssemblyDocument,
     id: NodeId,
+    node: &AssemblyNode,
     parent_world: &Matrix4,
     explode_enabled: bool,
-    viewed_step: NodeId,
     posed: &mut PosedAssembly,
-) {
-    let Some(node) = document.node(id) else {
-        posed.blockers.push(format!("node {} is missing", id.0));
-        return;
-    };
+) -> (Matrix4, bool) {
     let apply = explode_enabled && !node.explode.suppressed && offset_moves(node, posed);
     let world = if apply {
         parent_world * &translation(&node.explode.offset) * &node.placement
@@ -456,17 +512,10 @@ fn place_instance(
                 .push(format!("{} guide transform is undecided", node.name)),
         }
     }
-    push_geometry(document, id, &world, posed);
-    let freeze_children = node.kind == NodeKind::Step && id != viewed_step;
-    let stop_after_this_offset = apply && !node.explode.propagate_to_children;
-    let child_explode = if freeze_children || stop_after_this_offset {
-        false
-    } else {
-        explode_enabled
-    };
-    for child in &node.children {
-        place_instance(document, *child, &world, child_explode, viewed_step, posed);
-    }
+    let child_explode = explode_enabled
+        && node.kind != NodeKind::Step
+        && (!apply || node.explode.propagate_to_children);
+    (world, child_explode)
 }
 
 /// Strictly tests squared offset length, recording uncertainty and skipping that offset if undecided.
@@ -482,27 +531,6 @@ fn offset_moves(node: &AssemblyNode, posed: &mut PosedAssembly) -> bool {
             false
         },
     }
-}
-
-/// Appends one pose for a present mesh unless this node is BOM-only; silently ignores missing IDs.
-/// Does not inspect triangles, certainty labels, hidden BOM flags, counts or descendant geometry.
-fn push_geometry(
-    document: &AssemblyDocument,
-    id: NodeId,
-    world: &Matrix4,
-    posed: &mut PosedAssembly,
-) {
-    let Some(node) = document.node(id) else {
-        return;
-    };
-    if node.bom.bom_only || node.geometry.is_none() {
-        return;
-    }
-    posed.parts.push(PosedPart {
-        node: id,
-        name: node.name.clone(),
-        world: world.clone(),
-    });
 }
 
 /// Product of instance counts from the root through `id`, including `id`.
@@ -609,6 +637,109 @@ mod tests {
             .find(|part| part.node == id)
             .expect("part is posed");
         point_z(&part.world)
+    }
+
+    /// A copied step cannot alias the original leaves. Replacing an existing
+    /// child with that copy must still leave the valid branch usable once.
+    #[test]
+    fn copied_step_cannot_duplicate_geometry() {
+        let (mut doc, handle, insert, screw) = handle_document();
+        let root = doc.root();
+        let step = doc.node(handle).unwrap().clone();
+        let printed = doc.children(handle)[0];
+        let length = doc.nodes().len();
+        assert_eq!(
+            doc.insert(root, step.clone()),
+            Err(AssemblyError::InvalidLink(printed))
+        );
+        assert_eq!(doc.nodes().len(), length);
+        assert_eq!(doc.children(root), &[handle, screw]);
+
+        *doc.node_mut(screw).unwrap() = step;
+        let pose = posed_parts(&doc, AssemblyView::Assembled);
+        let ids: Vec<_> = pose.parts.iter().map(|part| part.node).collect();
+        assert_eq!(ids, [printed, insert]);
+        assert!(!pose.blockers.is_empty());
+        assert_eq!(
+            crate::parts::bill_of_materials(&doc),
+            Err(AssemblyError::InvalidLink(printed))
+        );
+        let drawing = crate::parts::blueprint_from_posed_mesh(
+            &doc,
+            &pose,
+            crate::parts::BlueprintProjection::Front,
+            false,
+        );
+        assert!(drawing.blockers.starts_with(&pose.blockers));
+    }
+
+    /// Replacing a step with a leaf leaves the original children unreachable.
+    /// A local view of the intact leaf is independent of the broken parent.
+    #[test]
+    fn unreachable_entries_block_the_whole_view() {
+        let (mut doc, handle, insert, screw) = handle_document();
+        let printed = doc.children(handle)[0];
+        *doc.node_mut(handle).unwrap() = doc.node(screw).unwrap().clone();
+        assert_eq!(
+            crate::parts::bill_of_materials(&doc),
+            Err(AssemblyError::InvalidLink(printed))
+        );
+        let pose = posed_parts(&doc, AssemblyView::Assembled);
+        assert!(!pose.blockers.is_empty());
+        let local = posed_parts(&doc, AssemblyView::Exploded { step: insert });
+        assert!(local.blockers.is_empty());
+        assert_eq!(local.parts.len(), 1);
+        assert_eq!(local.parts[0].node, insert);
+    }
+
+    /// A local view starting inside a cycle must stop on its first repeated ID.
+    #[test]
+    fn cyclic_local_pose_stops_at_the_back_edge() {
+        let (mut doc, handle, _, _) = handle_document();
+        let node = doc.node_mut(handle).unwrap();
+        node.parent = Some(handle);
+        node.children.push(handle);
+        let pose = posed_parts(&doc, AssemblyView::Exploded { step: handle });
+        assert_eq!(pose.parts.len(), 2);
+        assert_eq!(
+            pose.blockers,
+            [AssemblyError::InvalidLink(handle).to_string()]
+        );
+    }
+
+    /// Exercise both traversals and merged column forwarding on a small native
+    /// stack. The deepest part must appear in the root column at its exact count.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn deep_merged_steps_do_not_consume_the_thread_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut doc = AssemblyDocument::new("Depth", "root");
+                let mut parent = doc.root();
+                for _ in 0..1024 {
+                    let mut step = AssemblyNode::step("step");
+                    step.bom.merge_into_parent = true;
+                    parent = doc.insert(parent, step).unwrap();
+                }
+                let mut part =
+                    AssemblyNode::printed("part", "plate", solid::cube(Real::one()).unwrap());
+                part.count = 3;
+                let leaf = doc.insert(parent, part).unwrap();
+                let pose = posed_parts(&doc, AssemblyView::Assembled);
+                assert!(pose.blockers.is_empty());
+                assert_eq!(pose.parts.len(), 1);
+                assert_eq!(pose.parts[0].node, leaf);
+                let bom = crate::parts::bill_of_materials(&doc).unwrap();
+                assert_eq!(bom.hierarchical.len(), 1025);
+                assert_eq!(bom.columns.len(), 1);
+                assert_eq!(bom.columns[0].lines.len(), 1);
+                assert_eq!(bom.columns[0].lines[0].node, leaf);
+                assert_eq!(bom.columns[0].lines[0].quantity, 3);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     /// Checks parent-view child-step freezing, assembled Z values and local handle-view membership/guides.

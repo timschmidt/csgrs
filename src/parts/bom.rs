@@ -92,30 +92,68 @@ pub struct BomReport {
 }
 
 /// Builds the bill of materials for `document`.
-/// Traverses step children only; non-step nodes contribute lines but their
-/// descendants are not searched. Hidden parts/references are omitted, while
+/// Checks links throughout the document. Only step children extend the bill.
+/// Non-step nodes contribute lines but their descendants do not.
+/// Hidden parts and references are omitted, while
 /// hidden step rows remain. BOM-only parts still contribute quantities.
 /// Flat duplicates retain the first description and source with a checked sum.
 /// Global columns concatenate merged-step lines without duplicate aggregation.
 /// Marking the root merged removes its column without an ancestor to receive it;
 /// its hierarchical and flat lines remain.
-/// Requires a consistent acyclic document. Recursion and collection growth have
-/// no declared resource bound.
+/// Uses a heap work list and per-level column ownership. There is no total
+/// work or allocation bound.
 ///
 /// # Errors
 ///
-/// Returns [`AssemblyError`] for an invalid count or link encountered in counting,
+/// Returns [`AssemblyError`] for an invalid tree link, a zero count on a counted node,
 /// an overflowing ancestor product, or a duplicate total above `u64::MAX`.
 /// No partial rows are returned.
 pub fn bill_of_materials(document: &AssemblyDocument) -> Result<BomReport, AssemblyError> {
     let mut hierarchical = Vec::new();
-    collect_steps(document, document.root(), &mut hierarchical)?;
+    let mut columns = Vec::new();
+    // Each step on the current path owns or inherits a column. A merged root
+    // has no owner. Non-step descendants still undergo structural validation.
+    let mut owners = Vec::new();
+    for visit in document.walk(document.root()) {
+        let (id, node, depth) = visit?;
+        owners.truncate(depth);
+        if depth > owners.len() || node.kind != NodeKind::Step {
+            continue;
+        }
+        let row = step_row(document, id, node)?;
+        let owner = if row.merge_into_parent {
+            owners.last().copied().flatten()
+        } else {
+            let index = columns.len();
+            columns.push(BomAssembly {
+                node: id,
+                name: row.name.clone(),
+                quantity: row.quantity,
+                merge_into_parent: false,
+                lines: Vec::new(),
+                subassemblies: row
+                    .subassemblies
+                    .iter()
+                    .filter(|sub| {
+                        document
+                            .node(sub.node)
+                            .is_some_and(|child| !child.bom.merge_into_parent)
+                    })
+                    .cloned()
+                    .collect(),
+            });
+            Some(index)
+        };
+        if let Some(index) = owner {
+            columns[index].lines.extend_from_slice(&row.lines);
+        }
+        owners.push(owner);
+        hierarchical.push(row);
+    }
     let flat = flatten(&hierarchical)?;
-    let columns = hierarchical
-        .iter()
-        .filter(|assembly| !assembly.merge_into_parent)
-        .map(|assembly| column_assembly(document, &hierarchical, assembly.node))
-        .collect();
+    for column in &mut columns {
+        sort_lines(&mut column.lines);
+    }
     Ok(BomReport {
         hierarchical,
         flat,
@@ -123,22 +161,16 @@ pub fn bill_of_materials(document: &AssemblyDocument) -> Result<BomReport, Assem
     })
 }
 
-/// Emits one hierarchical row per reachable step, then recurses into its direct step children.
-/// Child references and rows use project-wide counts. A failed lookup or count
-/// stops traversal before the caller publishes any of the accumulated rows.
-fn collect_steps(
+/// Builds one step row from its direct children. Quantities include all
+/// ancestor counts. An invalid link or count stops the entire report.
+fn step_row(
     document: &AssemblyDocument,
     id: NodeId,
-    output: &mut Vec<BomAssembly>,
-) -> Result<(), AssemblyError> {
-    let node = document.node(id).ok_or(AssemblyError::InvalidLink(id))?;
-    if node.kind != NodeKind::Step {
-        return Ok(());
-    }
+    node: &AssemblyNode,
+) -> Result<BomAssembly, AssemblyError> {
     let quantity = project_quantity(document, id)?;
     let mut lines = Vec::new();
     let mut subassemblies = Vec::new();
-    let mut child_steps = Vec::new();
     for child_id in &node.children {
         let child = document
             .node(*child_id)
@@ -153,24 +185,19 @@ fn collect_steps(
                 name: child.name.clone(),
                 quantity: child_quantity,
             });
-            child_steps.push(*child_id);
         } else if let Some(line) = part_line(document, child, *child_id)? {
             lines.push(line);
         }
     }
     sort_lines(&mut lines);
-    output.push(BomAssembly {
+    Ok(BomAssembly {
         node: id,
         name: node.name.clone(),
         quantity,
         merge_into_parent: node.bom.merge_into_parent,
         lines,
         subassemblies,
-    });
-    for child in child_steps {
-        collect_steps(document, child, output)?;
-    }
-    Ok(())
+    })
 }
 
 /// Builds one nonhidden printed/routed/vitamin line with ancestor-multiplied quantity.
@@ -261,50 +288,6 @@ fn flatten(hierarchical: &[BomAssembly]) -> Result<Vec<BomLine>, AssemblyError> 
     }
     sort_lines(&mut lines);
     Ok(lines)
-}
-
-/// Builds a visible step column, recursively appending lines from merged child steps.
-/// Direct unmerged child references are retained; subassembly references found
-/// inside merged children are not forwarded. Duplicate lines remain separate.
-/// The step must exist in the hierarchical report or this helper panics.
-fn column_assembly(
-    document: &AssemblyDocument,
-    hierarchical: &[BomAssembly],
-    step: NodeId,
-) -> BomAssembly {
-    let assembly = hierarchical
-        .iter()
-        .find(|assembly| assembly.node == step)
-        .expect("column step is in the hierarchical BOM");
-    let mut lines = assembly.lines.clone();
-    let mut subassemblies = Vec::new();
-    if let Some(node) = document.node(step) {
-        for child in &node.children {
-            let Some(child_node) = document.node(*child) else {
-                continue;
-            };
-            if child_node.kind != NodeKind::Step {
-                continue;
-            }
-            if child_node.bom.merge_into_parent {
-                let merged = column_assembly(document, hierarchical, *child);
-                lines.extend(merged.lines);
-            } else if let Some(sub) =
-                assembly.subassemblies.iter().find(|sub| sub.node == *child)
-            {
-                subassemblies.push(sub.clone());
-            }
-        }
-    }
-    sort_lines(&mut lines);
-    BomAssembly {
-        node: assembly.node,
-        name: assembly.name.clone(),
-        quantity: assembly.quantity,
-        merge_into_parent: false,
-        lines,
-        subassemblies,
-    }
 }
 
 /// Small-tree quantity, merge, category sorting and hidden-part witnesses.

@@ -56011,6 +56011,45 @@ Local evidence branch `rustdoc-assembly-counts-20261217` at
 `54eb8f755eef6cc535160e0ece48586ec85ae147` retains `docs/evidence/2026-12-17-assembly-counts`
 (25 files, 927,342 bytes, digest `c0fb22d3843996824af4c8a25977195f301064264afc0be800157c601bd0cfbe`).
 
+## Assembly traversal and links (17 December 2026)
+
+Reviewed link creation, pose traversal and bill collection in
+`src/parts/assembly.rs` and `src/parts/bom.rs` at
+`bf0fc1287f8cade8581f26d383ec9ff4056985fe` (P6, P19, P25, P30).
+The copies preceded only that revision’s evidence rows. Reproduced
+duplicate placements after inserting a cloned step and complete loss
+of reachable geometry after replacing nodes, both without blockers.
+On a 512 KiB Linux thread stack the old pose traversal aborted at
+256 nested steps. At 1,024 both pose and bill processes aborted.
+
+Both paths now use an explicit depth-first walk with parent, repeat
+and whole-tree reachability checks. Rejected insertions leave the
+table unchanged. Pose errors keep usable branches and pass blockers
+on to the blueprint. Bill errors prevent row publication. The selected
+exploded subtree still ignores its incoming placement. Documented
+the caller impact in `docs/MIGRATIONS.md`. The work list, visited flags
+and ancestor stacks require heap space. No general work, allocation
+or process-stack guarantee is established.
+
+The two deep processes completed on the original stack. Four new
+tests cover cloned branches, unreachable nodes, a selected cycle and
+a 1,024-step merged path with a counted leaf. Compared the complete
+debug records for bills and manuals across 256 merge masks plus nine
+poses on one tree. The 2,533,663 bytes matched the parent. The minimal
+example’s Markdown and SVGs also matched byte for byte.
+
+Minimal and attributed plus Hershey builds passed public and private
+Rustdoc, export tests, Clippy, five doctests each and the manual example.
+The minimal build passed all 40 library tests and 40/40 expanded
+test documentation checks. The second build passed 26 parts tests.
+Direct derived gaps remain at 248 and 265 respectively. Example
+runner, formatting, 115 review hashes, 19 audit tests and staged replay
+passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-assembly-links-20261217` at
+`4e2ee066c93707fdb2f03bd3e76d68327e3c7d53` retains `docs/evidence/2026-12-17-assembly-links`
+(29 files, 793,182 bytes, digest `9dc54d7f0c2a31d5ae83a498f033056c5991a13381cd4b0853c92eb3e28736fa`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
