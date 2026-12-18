@@ -694,7 +694,6 @@ pub fn default_conversion_output_dir(base: &Path, index: usize) -> PathBuf {
 /// Check argument routing, converter status, inventories and retained diagnostics.
 #[cfg(test)]
 mod tests {
-    use std::fs::remove_dir_all;
     use std::path::PathBuf;
     use std::process;
 
@@ -735,13 +734,9 @@ mod tests {
     /// Check stable traversal of a nested input and lexical ordering of the output inventory.
     #[test]
     fn converter_provenance_hashes_inputs_and_manifests_outputs() {
-        let process_id = process::id();
-        let temp_input =
-            std::env::temp_dir().join(format!("hyperdrc-provenance-input-{process_id}"));
-        let temp_output =
-            std::env::temp_dir().join(format!("hyperdrc-provenance-output-{process_id}"));
-        let _ = remove_dir_all(&temp_input);
-        let _ = remove_dir_all(&temp_output);
+        let dir = tempfile::tempdir().unwrap();
+        let temp_input = dir.path().join("input");
+        let temp_output = dir.path().join("output");
         std::fs::create_dir_all(temp_input.join("nested")).unwrap();
         std::fs::create_dir_all(&temp_output).unwrap();
         std::fs::write(temp_input.join("board.kicad_pcb"), "(kicad_pcb)").unwrap();
@@ -759,9 +754,6 @@ mod tests {
         assert_eq!(manifest[0].path, "drill.drl");
         assert_eq!(manifest[0].bytes, 3);
         assert_eq!(manifest[1].path, "top.gbr");
-
-        let _ = remove_dir_all(&temp_input);
-        let _ = remove_dir_all(&temp_output);
     }
 
     /// Retain TransJLC source dialect and ZIP intent in one request.
@@ -1160,11 +1152,9 @@ mod tests {
     /// Use a successful no-op to verify TransJLC logs without requiring generated files.
     #[test]
     fn convert_executes_successful_converter_and_returns_output_paths() {
-        let process_id = process::id();
-        let temp_input = std::env::temp_dir().join(format!("hyperdrc-conv-input-{process_id}"));
-        let temp_output = std::env::temp_dir().join(format!("hyperdrc-conv-output-{process_id}"));
-        let _ = remove_dir_all(&temp_input);
-        let _ = remove_dir_all(&temp_output);
+        let dir = tempfile::tempdir().unwrap();
+        let temp_input = dir.path().join("input");
+        let temp_output = dir.path().join("output");
         std::fs::create_dir_all(&temp_input).unwrap();
 
         let request = ConversionRequest {
@@ -1206,19 +1196,14 @@ mod tests {
         assert_eq!(converted.steps.len(), 1);
         assert_eq!(converted.steps[0].operation, "TransJLC conversion");
         assert!(converted.steps[0].command.contains("/bin/true"));
-        let _ = remove_dir_all(&temp_input);
-        let _ = remove_dir_all(&temp_output);
     }
 
     /// Use a successful no-op to check the five default KiCad stages and probe.
     #[test]
     fn convert_executes_successful_kicad_cli_converter_and_returns_output_paths() {
-        let process_id = process::id();
-        let temp_input =
-            std::env::temp_dir().join(format!("hyperdrc-kicad-input-{process_id}.kicad_pcb"));
-        let temp_output = std::env::temp_dir().join(format!("hyperdrc-kicad-output-{process_id}"));
-        let _ = std::fs::remove_file(&temp_input);
-        let _ = remove_dir_all(&temp_output);
+        let dir = tempfile::tempdir().unwrap();
+        let temp_input = dir.path().join("input.kicad_pcb");
+        let temp_output = dir.path().join("output");
         std::fs::write(&temp_input, "(kicad_pcb)").unwrap();
 
         let request = ConversionRequest {
@@ -1259,17 +1244,16 @@ mod tests {
         );
         assert_eq!(converted.steps.len(), 5);
         assert!(converted.steps[0].command.contains("pcb export gerbers"));
-        let _ = std::fs::remove_file(converted.source_dir);
-        let _ = remove_dir_all(converted.gerber_dir);
     }
 
     /// Keep operation and input context when the converter rejects the request.
     #[test]
     fn convert_reports_command_failure_as_contextual_error() {
+        let dir = tempfile::tempdir().unwrap();
         let request = ConversionRequest {
             backend: ConversionBackend::Transjlc,
-            input_dir: PathBuf::from("input"),
-            output_dir: PathBuf::from("out"),
+            input_dir: dir.path().join("input"),
+            output_dir: dir.path().join("out"),
             source_eda: SourceEda::Auto,
             zip: false,
             zip_name: "Gerber".to_string(),
@@ -1300,10 +1284,11 @@ mod tests {
     /// Distinguish failure to spawn the named executable from a nonzero exit.
     #[test]
     fn convert_reports_missing_converter_binary() {
+        let dir = tempfile::tempdir().unwrap();
         let request = ConversionRequest {
             backend: ConversionBackend::Transjlc,
-            input_dir: PathBuf::from("input"),
-            output_dir: PathBuf::from("out"),
+            input_dir: dir.path().join("input"),
+            output_dir: dir.path().join("out"),
             source_eda: SourceEda::Auto,
             zip: false,
             zip_name: "Gerber".to_string(),
@@ -1334,12 +1319,9 @@ mod tests {
     /// Reject a destination occupied by a file before starting the tool.
     #[test]
     fn convert_reports_directory_creation_failure() {
-        let process_id = process::id();
-        let temp_input =
-            std::env::temp_dir().join(format!("hyperdrc-conv-failure-input-{process_id}"));
-        let temp_output_file =
-            std::env::temp_dir().join(format!("hyperdrc-output-file-{process_id}.txt"));
-        let _ = remove_dir_all(&temp_input);
+        let dir = tempfile::tempdir().unwrap();
+        let temp_input = dir.path().join("input");
+        let temp_output_file = dir.path().join("occupied.txt");
         std::fs::create_dir_all(&temp_input).unwrap();
         std::fs::write(&temp_output_file, "file-path-conflict").unwrap();
 
@@ -1371,16 +1353,27 @@ mod tests {
         let message = format!("{error}");
 
         assert!(message.contains("failed to create"));
-        let _ = remove_dir_all(&temp_input);
-        let _ = std::fs::remove_file(&request.output_dir);
     }
 
-    /// Supply an isolated converter that implements only the behavior under test.
+    /// Write a short Unix shell fixture in a fresh directory. The writer exits
+    /// before the caller launches either backend, even during parallel tests.
     #[cfg(unix)]
     fn scripted_request(dir: &std::path::Path, script: &str) -> ConversionRequest {
         use std::os::unix::fs::PermissionsExt;
         let executable = dir.join("test-converter");
-        std::fs::write(&executable, format!("#!/bin/sh\n{script}\n")).unwrap();
+        // Only a child opens the executable for writing. A concurrent fork in
+        // this test binary could otherwise inherit the writer until exec and
+        // make the next probe fail with ETXTBSY, even after our file closed.
+        let status = process::Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s\n' "$1" > "$2""#, "sh"])
+            .arg(format!("#!/bin/sh\n{script}"))
+            .arg(&executable)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "writing converter fixture failed: {status}"
+        );
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(dir.join("input"), "original").unwrap();
         ConversionRequest {
@@ -1405,6 +1398,27 @@ mod tests {
             kicad_svg_args: Vec::new(),
             kicad_pdf_args: Vec::new(),
         }
+    }
+
+    /// Another thread may fork between fixture creation and the version probe.
+    /// Launch each script immediately and check its own literal arguments and output.
+    #[cfg(unix)]
+    #[test]
+    fn parallel_converter_versions_are_isolated() {
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                scope.spawn(move || {
+                    let dir = tempfile::Builder::new()
+                        .prefix("converter '$ ")
+                        .tempdir()
+                        .unwrap();
+                    let script = format!(r#"printf '%s' "fixture {index} $1""#);
+                    let request = scripted_request(dir.path(), &script);
+                    let step = super::probe_converter_version(&request.kicad_cli_bin).unwrap();
+                    assert_eq!(step.stdout, format!("fixture {index} --version"));
+                });
+            }
+        });
     }
 
     /// A conversion can be the only source of a production table or

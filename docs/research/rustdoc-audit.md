@@ -57082,6 +57082,55 @@ Local evidence branch `rustdoc-brep-globs-20261217` at
 `8157e21aeec3a16d4f8d33fa6a5c30b50ced86f1` retains `docs/evidence/2026-12-17-brep-globs`
 (25 files, 575,462 bytes, digest `7b0913aa4f66e57bfb1d6d3c79d88732219809cc9acae6d79cc0b86a6e222859`).
 
+## Library test inventories and isolated converter fixtures (17 December 2026)
+
+At `49f555e38af888669dee00b4b92474d76f33fb49`, checked P6, P30 and P37 on the test
+surface. The HyperDRC launch failure initially resisted 100 ordinary
+and 160 CPU-constrained conversion runs. A scratch probe holding sibling
+forks before exec reproduced the same spawn failure with Linux error
+26, text file busy. This identifies a real race. The initial run lacked
+the OS cause, so the two failures cannot be identified conclusively.
+
+In `crates/hyperdrc/src/conversion.rs` only the shell child opens the
+fixture for writing. Its script and destination are separate arguments.
+The writer exits before probing. Verified distinct immediate version
+responses in eight concurrent directories. Reviewed the launch and
+capture path in `crates/hyperdrc/src/process_lifecycle.rs`. Two failure
+tests left an output directory and failed when the current directory
+had a file named `out`. Isolated these and four PID-based fixtures with
+owned temporary directories. No production changes.
+
+An initial check reused the instrumented stress binary. Forced a fresh
+build and checked its listing. All 32 conversion and lifecycle cases
+passed in both feature selections. The reserved file remained unchanged
+through 50 further 29-case passes. The final scheduling probe passed
+11 runs. Verified the rendered helper, 5,150 non-derived items per
+configuration, 2,383 registered names against the all-feature executable,
+Clippy, formatting, 115 integration hashes and 19 audit tests.
+
+For all 45 library targets used Cargo's individual package test
+configurations and dev dependencies. Inspected private hidden-inclusive
+Rustdoc JSON and matched descriptor populations to the expanded libtest
+entry points. The eight standalone WASM targets use wasm32-unknown-unknown,
+the others Linux x86-64. Corrected the Alumina path collision in scratch.
+Its external atomic deprecation remains.
+
+| Features | Documented registrations | Documented non-derived items | Documented unnamed exports | Empty harnesses |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 8,429/8,429 | 59,815/59,815 | 33/33 | 14 |
+| All | 8,935/8,935 | 73,052/73,071 | 34/34 | 13 |
+
+The 19 direct gaps in the all-feature count are generated in
+`crates/hypervoxel/voxelis/src/io/flags.rs`. The individual default
+voxelis test configuration excludes that module. Derived members remain
+a separate population. Empty harnesses require an explicit empty entry
+point and no descriptors. These are inventories, not a review of every
+item or an execution of every registered test. Full workflows were waived.
+
+Local evidence branch `rustdoc-harness-audit-20261217` at
+`0ed14ab0938f6408712a279858c6989b0079a340` retains `docs/evidence/2026-12-17-harness-audit`
+(71 files, 3,101,006 bytes, digest `a9471ea47ea0ca61811cb49ed04868b21f13e3a773794db515e31b5212ac100c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
