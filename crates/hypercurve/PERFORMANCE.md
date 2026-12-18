@@ -7532,24 +7532,27 @@ exact-result and failure-boundary regressions, executed release benchmarks,
 Callgrind instructions, Heaptrack allocations, loadable and file size, and
 static callgraph depth. A failure at this tier is reverted before broader
 validation. A passing candidate must then run correctness and the complete
-executed benchmark suite, including every benchmark target, for all workspace
-hyper crates:
-`hyperbrep`, `hypercircuit`, `hypercurve`, `hyperdrc`, `hyperevolution`,
-`hypergraphics`, `hyperlattice`, `hyperlimit`, `hypermesh`, `hyperpack`,
-`hyperparts`, `hyperpath`, `hyperphysics`, `hyperreal`, `hypersdf`,
-`hypersolve`, `hypertri`, and `hypervoxel`. A representative subset cannot
-substitute for this all-benchmark gate. Relevant sanitizer fuzzers remain the
-final cross-stack correctness tier.
+executed benchmark suite, including every benchmark target, for all
+Hyper crates. A representative subset cannot substitute for this gate.
+Relevant sanitizer fuzzers remain the final cross-stack correctness tier.
 
-The second tier is executable through
-`scripts/prepared-removal-all-hyper-gate.sh`. It refuses to start without a
-nonempty first-tier evidence report, records the exact source state of all 18
-repositories, runs all-feature/all-target correctness tests, and executes one
-complete all-feature workspace benchmark suite per crate, including every
-benchmark target. Its logs are review evidence:
-successful benchmark processes do not by themselves establish that timings
-passed, so every candidate-versus-baseline result must still be accepted
-explicitly before removal.
+Run `scripts/prepared-removal-all-hyper-gate.sh` from this crate with
+`--immediate-evidence PATH --artifacts DIR`. The driver requires a
+nonempty regular report and records its SHA-256 digest. Reviewers must
+check its contents. Use a separate output directory per run. The driver
+records the Git revision and short status before the commands and after
+success. Archive any uncommitted changes separately.
+
+Cargo selects the entire workspace even when launched inside a member.
+The driver runs locked all-feature, all-target correctness tests once in
+the root workspace and once in the separate Hypervoxel workspace, then
+all-feature workspace benchmarks in the same order. This includes the
+other members of both workspaces. Logs use the `root` and `hypervoxel`
+prefixes. A failed command stops the run and can leave partial logs.
+The mutually exclusive `--correctness-only` and `--performance-only`
+options each run only one phase. Accept each candidate-versus-baseline
+result explicitly before removal. Successful command exits alone do
+not establish equivalent results or performance.
 
 The attempted immediate replacement for Hypersolve's shared-denominator
 rational-image carrier stopped at the first gate. Although denominator and

@@ -11,10 +11,12 @@ Hypercurve. PATH must be a nonempty report from the already-passed immediate
 API gate, including its correctness, executed timing, Callgrind, Heaptrack,
 binary-size, and static-callgraph results.
 
-The default runs all-feature correctness tests and every benchmark target for
-every hyper crate. Logs and a source-state manifest are written beneath DIR.
-Performance logs are evidence for review; a successful process exit alone is
-not an assertion that timings did not regress.
+Run the requested phases once in the root Cargo workspace and once in
+crates/hypervoxel, with locked dependencies and all features. By default,
+both correctness commands precede both benchmark commands. A phase-only
+run is partial. Use a separate artifact directory for each run to retain
+logs and Git snapshots. The report contents and benchmark results need
+human review. This script checks report presence and records its digest.
 EOF
 }
 
@@ -26,11 +28,13 @@ run_performance=true
 while (($# > 0)); do
     case "$1" in
         --immediate-evidence)
-            immediate_evidence=${2-}
+            if (( $# < 2 )); then usage >&2; exit 2; fi
+            immediate_evidence=$2
             shift 2
             ;;
         --artifacts)
-            artifact_dir=${2-}
+            if (( $# < 2 )); then usage >&2; exit 2; fi
+            artifact_dir=$2
             shift 2
             ;;
         --correctness-only)
@@ -52,7 +56,11 @@ while (($# > 0)); do
     esac
 done
 
-if [[ -z "$immediate_evidence" || ! -s "$immediate_evidence" ]]; then
+if [[ "$run_correctness" == false && "$run_performance" == false ]]; then
+    echo "error: select at most one phase-only option" >&2
+    exit 2
+fi
+if [[ ! -f "$immediate_evidence" || ! -s "$immediate_evidence" ]]; then
     echo "error: --immediate-evidence must name a nonempty first-tier gate report" >&2
     exit 2
 fi
@@ -61,75 +69,64 @@ if [[ -z "$artifact_dir" ]]; then
     exit 2
 fi
 
-immediate_evidence=$(realpath "$immediate_evidence")
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-workspace_root=$(cd "$script_dir/../.." && pwd)
-mkdir -p "$artifact_dir"
-artifact_dir=$(cd "$artifact_dir" && pwd)
+immediate_evidence=$(realpath -- "$immediate_evidence")
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd -- "$script_dir/../../.." && pwd)
+mkdir -p -- "$artifact_dir"
+artifact_dir=$(cd -- "$artifact_dir" && pwd)
 
-crates=(
-    hyperbrep
-    hypercircuit
-    hypercurve
-    hyperdrc
-    hyperevolution
-    hypergraphics
-    hyperlattice
-    hyperlimit
-    hypermesh
-    hyperpack
-    hyperparts
-    hyperpath
-    hyperphysics
-    hyperreal
-    hypersdf
-    hypersolve
-    hypertri
-    hypervoxel
-)
+# Cargo expands --workspace from any member. Hypervoxel has a separate
+# workspace, including the voxelis and VTM packages.
+workspaces=(root hypervoxel)
+declare -A roots=([root]="$repo" [hypervoxel]="$repo/crates/hypervoxel")
+for name in "${workspaces[@]}"; do
+    if [[ ! -f "${roots[$name]}/Cargo.toml" ]]; then
+        echo "error: missing ${roots[$name]}/Cargo.toml" >&2
+        exit 2
+    fi
+done
 
-manifest="$artifact_dir/source-state.txt"
+# Test file identity before any truncating redirection, including tee.
+for output in "$artifact_dir"/source-state{,-after}.txt "$artifact_dir"/{root,hypervoxel}-{correctness,all-benchmarks}.log; do
+    if [[ "$immediate_evidence" -ef "$output" ]]; then
+        echo "error: output would overwrite first-tier evidence: $output" >&2
+        exit 2
+    fi
+done
+
+# Both Cargo workspaces share one Git checkout. A short status records
+# changed paths but cannot reconstruct uncommitted edits.
+source_state() {
+    git -C "$repo" rev-parse HEAD
+    git -C "$repo" status --short
+}
+
 {
     echo "immediate_evidence=$immediate_evidence"
-    sha256sum "$immediate_evidence"
-    for crate in "${crates[@]}"; do
-        crate_dir="$workspace_root/$crate"
-        if [[ ! -f "$crate_dir/Cargo.toml" ]]; then
-            echo "error: missing $crate_dir/Cargo.toml" >&2
-            exit 2
-        fi
-        printf '%s ' "$crate"
-        git -C "$crate_dir" rev-parse HEAD
-        git -C "$crate_dir" status --short
+    sha256sum -- "$immediate_evidence"
+    echo "correctness=$run_correctness performance=$run_performance"
+    source_state
+} >"$artifact_dir/source-state.txt"
+
+# Retain combined output and propagate a failed command or a failed log write.
+run_phase() {
+    local phase=$1 name
+    shift
+    for name in "${workspaces[@]}"; do
+        echo "== $phase: $name =="
+        (
+            cd -- "${roots[$name]}"
+            cargo "$@"
+        ) 2>&1 | tee "$artifact_dir/$name-$phase.log"
     done
-} >"$manifest"
+}
 
 if [[ "$run_correctness" == true ]]; then
-    for crate in "${crates[@]}"; do
-        echo "== correctness: $crate =="
-        (
-            cd "$workspace_root/$crate"
-            cargo test --workspace --all-features --all-targets
-        ) 2>&1 | tee "$artifact_dir/$crate-correctness.log"
-    done
+    run_phase correctness test --locked --workspace --all-features --all-targets
 fi
-
 if [[ "$run_performance" == true ]]; then
-    for crate in "${crates[@]}"; do
-        echo "== performance: every $crate benchmark =="
-        (
-            cd "$workspace_root/$crate"
-            cargo bench --workspace --all-features
-        ) 2>&1 | tee "$artifact_dir/$crate-all-benchmarks.log"
-    done
+    run_phase all-benchmarks bench --locked --workspace --all-features
 fi
 
-{
-    for crate in "${crates[@]}"; do
-        printf '%s ' "$crate"
-        git -C "$workspace_root/$crate" rev-parse HEAD
-        git -C "$workspace_root/$crate" status --short
-    done
-} >"$artifact_dir/source-state-after.txt"
-
-echo "Cross-stack commands completed. Review every performance log before accepting the removal."
+source_state >"$artifact_dir/source-state-after.txt"
+echo "Requested commands completed. Review the selected phase logs before accepting removal."

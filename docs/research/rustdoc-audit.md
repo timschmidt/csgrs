@@ -58477,6 +58477,33 @@ Local evidence branch `rustdoc-size-reports-20261218` at
 `91955c8d5fc0fe873dd0e7a268a487fc416f9875` retains `docs/evidence/2026-12-18-size-reports`
 (28 files, 548,215 bytes, digest `c367cd626be85c5923ac8f15ac473224981917e3763e31815e1a1933396fa906`).
 
+## Hypercurve cross-stack gate selection (18 December 2026)
+
+At `a370c7241adc9f074806d9cf83a752c1ca1d1e57` traced 36 Cargo invocations under
+`crates/hypercurve/scripts/prepared-removal-all-hyper-gate.sh`.
+Seventeen directories select the same root workspace. The two
+phase-only options together reported success with no work. An aliased
+log could overwrite the input evidence. Five subcases in
+`scripts/test-prepared-gate.py` failed (P35–P37).
+
+Run each requested phase once at the root and once in Hypervoxel
+with locked dependencies. Check output aliases before writing, reject
+conflicting phases and keep command failures visible through tee.
+Updated `crates/hypercurve/PERFORMANCE.md` and added the regression
+suite to `.github/workflows/workspace.yml`. Confirmed membership of
+all 23 top-level Hyper crates. Cargo metadata lists 25 and nine packages
+with 144 and four explicit benchmark targets, respectively.
+
+The five gate tests, both all-feature dependency inventories, ShellCheck,
+Zizmor, formatting, 22 inventory tests and 115 integration digests passed.
+Real tests and sentinel benchmarks ran in two miniature workspaces.
+No prepared API was removed. No full campaign or performance comparison
+was run. First-tier contents still require review. Full workflows waived.
+
+Local evidence branch `rustdoc-prepared-gate-20261218` at
+`833ea6cf1b760c7e36dc75cf900afd9586015536` retains `docs/evidence/2026-12-18-prepared-gate`
+(23 files, 532,075 bytes, digest `5a152be74aa3c27e269d197008d5be5c3209dd568a166563046f27e18101f12c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
