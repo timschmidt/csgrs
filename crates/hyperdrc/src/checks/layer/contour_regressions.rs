@@ -470,6 +470,40 @@ fn acid_trap_no_projection_for_clear_disk() {
     assert!(acid_trap_candidates("edge", &input, &30.into()).is_empty());
 }
 
+/// A proved remote tip needs a marker. Its projection failure must
+/// identify the source ring without hiding the local tip or moving
+/// the remote warning to the origin.
+#[test]
+fn acid_trap_unrepresentable_tip_keeps_the_local_marker() {
+    let local = polygon_from_points(narrow());
+    let far = crate::geometry::place_polygon(
+        &local,
+        &[crate::scalar::scalar("1e400"), 0.into()],
+        &0.into(),
+    );
+    let input = polygons_to_profile(vec![far, local], None);
+    assert!(input.try_to_multipolygon().is_err());
+    assert!(acid_trap_candidates("edge", &input, &10.into()).is_empty());
+    let rows = acid_trap_candidates("edge", &input, &30.into());
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let failure = only(&rows[..1], "geometry-uncertainty");
+    assert_eq!(failure.severity, Severity::Error);
+    assert_eq!(failure.subjects[0].id, "0");
+    assert_eq!(failure.subjects[1].id, "0");
+    assert!(failure.locations.is_empty());
+    assert!(
+        failure
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("point-report-projection")
+    );
+    assert_eq!(
+        only(&rows[1..], "acid-trap-candidate").locations,
+        [[4., 2.]]
+    );
+}
+
 /// Rigid placement preserves the angle even if both arms collapse
 /// onto the same vertical line in the finite drawing.
 #[test]

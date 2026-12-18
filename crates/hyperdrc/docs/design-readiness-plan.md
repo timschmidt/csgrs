@@ -125,10 +125,13 @@ using KiCad 9.0.2.
   assignment. Report intersections strictly above the area limit.
   If none qualify, nonnegative clearance also warns on an inclusive
   boundary gap. Negative clearance checks unexpanded intrusion only.
-- `board-outline-sanity`: warn when an explicit board outline layer or KiCad
-  `Edge.Cuts` data has no closed polygon area.
-- `board-outline-fragments`: warn when an explicit board outline layer or KiCad
-  `Edge.Cuts` data parses to multiple disconnected outline regions.
+- `board-outline-sanity` warns on missing KiCad `Edge.Cuts` or when no
+  profile of a supplied outline exceeds the minimum area. A closed
+  profile at the threshold also triggers this warning.
+- `board-outline-fragments` groups profiles of the selected outline or
+  KiCad `Edge.Cuts` whose native areas exceed the minimum when at least
+  two qualify. Repeated or overlapping profiles can form one connected
+  board. Review the individual outlines before diagnosing a split.
 - `board-outline-self-intersection-readiness` reports crossings, repeated
   visits and retraces within an outline ring, including parsed KiCad
   `Edge.Cuts`. Review the original lines where retained and native
@@ -892,8 +895,8 @@ example before it is considered production-ready.
   drill diameters are below the configured minimum width.
 - Board outline validity: duplicate outlines, nested cutouts, outline-to-hole
   tolerance, and router-access validation.
-  Initial outline-fragment checks warn when the parsed outline has multiple
-  disconnected regions. Initial outline self-intersection, duplicate, nesting,
+  Initial outline-fragment checks flag multiple profiles above the area
+  threshold. Initial outline self-intersection, duplicate, nesting,
   and notch checks report self-crossing contours, duplicate/nested contours, and
   sharp router-bottleneck corners.
 - Copper balance: layer copper area, local copper density, plane void islands,

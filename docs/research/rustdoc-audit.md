@@ -58116,6 +58116,43 @@ Local evidence branch `rustdoc-corpus-inputs-20261218` at
 `42138247428b50172645aaffb77f5b97a1c98b60` retains `docs/evidence/2026-12-18-corpus-inputs`
 (20 files, 577,148 bytes, digest `46e4e696502607ab5f58cc3cc25ca330cc6a25d486c28a0c4eb256b1301b2d45`).
 
+## Outline area messages and copper markers (18 December 2026)
+
+At `f003c7585ac065f09c579166327744dc8ff6ec4c` traced `crates/hyperdrc/src/checks/layer.rs`
+through native polygon area, retained profiles, the finite report
+and the application dispatch (P9, P19, P29–P30, P35–P37).
+Two overlapping KiCad rectangles gave a disconnection warning
+at one square millimeter and a missing closed area warning at four.
+The rule counts profiles whose native area exceeds a strict threshold.
+Neither conclusion follows from that count. Corrected both messages,
+`crates/hyperdrc/src/cli.rs`, `crates/hyperdrc/src/checks/README.md`
+and `crates/hyperdrc/docs/design-readiness-plan.md`. Kept the checks,
+severity, IDs and geometry. Compared every other JSON finding field
+on the original overlapping inputs. Regressions cover repetition,
+overlap, shared edges, equality, smaller closed area and failed input.
+
+Traced the copper checks through `crates/hyperdrc/src/checks/layer/contours.rs`,
+`crates/hyperdrc/src/checks/board/traces.rs` and
+`crates/hyperdrc/src/checks/measurements.rs`. Both propagate refused
+angle decisions and required projection failures on this revision.
+Added a regression in `crates/hyperdrc/src/checks/layer/contour_regressions.rs`
+for a V placed at 10^400. The qualifying remote tip gives a blocking
+ring diagnostic with no substitute location. The local tip still
+reports (4, 2). Neither tip needs a projection at ten degrees.
+
+Discarded a stale 43-test rerun and corrected a test type ambiguity
+before observing two message failures. Passed 85 focused tests,
+seven downstream tests, strict Clippy, private Rustdoc and
+2,387/2,387 expanded test descriptions. The ordinary and test builds
+have 4,579 and 5,148 nonderived items with direct documentation.
+781 and 788 generated trait members respectively still lack direct text.
+Formatting, 115 integration hashes and 20 audit tests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-outline-diagnostics-20261218` at
+`147f548be7766786ef1542c0fd0bb663d6f48e45` retains `docs/evidence/2026-12-18-outline-diagnostics`
+(31 files, 783,817 bytes, digest `80ef9637abb6d830af7c9dce89ee194f06436c725276b6f55aafb1e9aed22b33`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58150,10 +58187,6 @@ Continue the HyperDRC application, configuration and policy reviews.
 Continue the conversion tests, chord kernel and remaining offset joins.
 Check collinear collapse, optional represented-center projection failures
 and the retained unit-interval cache across changes in certainty.
-Trace omitted
-uncertain acid-trap angles and projected marker positions. Check whether
-authored profile counts prove outline disconnection and whether outline
-sanity diagnostics match the actual area check.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
 release policy. Check the remaining fallback after skipped custom primitives,

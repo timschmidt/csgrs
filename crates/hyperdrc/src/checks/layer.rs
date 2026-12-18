@@ -244,9 +244,11 @@ pub fn mechanical_layer_geometry(
     })
 }
 
-/// Warn if no reported polygon has area strictly above `min_area`.
-/// A passing shape can still have defects in the source outline.
-/// Projection or measurement failures yield geometry errors.
+/// Warn if no profile has native area strictly above `min_area` in
+/// square millimeters. A closed profile at the cutoff still warns.
+/// Passing this screen proves neither closure nor outline validity.
+/// The check requires a finite report for the layer. A projection or
+/// measurement failure produces a geometry error instead of a warning.
 pub fn board_outline_sanity(
     layer_name: &str,
     outline: &PcbRegion,
@@ -265,14 +267,16 @@ pub fn board_outline_sanity(
             None,
             Vec::new(),
             Vec::new(),
-            Some("board outline layer has no closed polygon area".to_string()),
+            Some("no board outline profile exceeds the minimum area".to_string()),
         )])
     })
 }
 
-/// Report all qualifying polygons when at least two exceed `min_area`.
-/// Authored profiles may overlap, so the count alone cannot prove that
-/// the filled union is disconnected. Report geometry failures separately.
+/// Group all profiles whose native areas strictly exceed `min_area`
+/// in square millimeters when at least two qualify. Authored profiles
+/// can repeat, touch or overlap. The count cannot establish whether
+/// the filled union is disconnected. Generated components retain holes.
+/// A failed measurement or finite report yields a geometry error.
 pub fn board_outline_fragments(
     layer_name: &str,
     outline: &PcbRegion,
@@ -291,7 +295,7 @@ pub fn board_outline_fragments(
             None,
             shapes,
             Vec::new(),
-            Some("board outline parsed to multiple disconnected regions".to_string()),
+            Some("multiple board outline profiles exceed the minimum area".to_string()),
         )])
     })
 }
@@ -1715,6 +1719,78 @@ pub(crate) mod tests {
         let violations = board_outline_sanity("edge", &outline, &crate::scalar::scalar("1.0e-9"));
 
         assert_eq!(violations.len(), 1);
+    }
+
+    /// A closed unit square has positive area even when the cutoff
+    /// excludes it. Equality at the threshold must still warn.
+    #[test]
+    fn board_outline_sanity_identifies_the_area_cutoff() {
+        let outline = region("edge", vec![square(0., 0., 1., 1.)]);
+        assert_eq!(outline.try_area().unwrap(), crate::Scalar::one());
+        for limit in [1, 2] {
+            let findings = board_outline_sanity("edge", &outline, &limit.into());
+            assert_eq!(findings.len(), 1);
+            let finding = &findings[0];
+            assert_eq!(finding.check, "board-outline-sanity");
+            assert_eq!(finding.severity, crate::report::Severity::Warning);
+            assert_eq!(finding.layers, ["edge"]);
+            assert!(finding.polygons.is_empty());
+            assert_eq!(
+                finding.message.as_deref(),
+                Some("no board outline profile exceeds the minimum area")
+            );
+        }
+    }
+
+    /// Overlap, a shared edge and repetition all give one material
+    /// component. Both qualifying source profiles still merit review.
+    #[test]
+    fn board_outline_fragments_describes_profiles_without_claiming_disconnection() {
+        for x in [0., 1., 2.] {
+            let outline = region(
+                "edge",
+                vec![
+                    square(0., 0., 2., 2.),
+                    square(x, 0., x + 2., 2.),
+                    square(0., 0., 1., 1.),
+                ],
+            );
+            assert_eq!(outline.exact_component_regions().unwrap().len(), 1);
+            let findings = board_outline_fragments("edge", &outline, &1.into());
+            assert_eq!(findings.len(), 1);
+            let finding = &findings[0];
+            assert_eq!(finding.check, "board-outline-fragments");
+            assert_eq!(finding.severity, crate::report::Severity::Warning);
+            assert_eq!(finding.layers, ["edge"]);
+            assert_eq!(finding.polygons.len(), 2);
+            assert_eq!(finding.total_area, 8.);
+            assert_eq!(
+                finding.message.as_deref(),
+                Some("multiple board outline profiles exceed the minimum area")
+            );
+            assert!(board_outline_fragments("edge", &outline, &4.into()).is_empty());
+        }
+    }
+
+    /// A failed owner cannot be classified as an absent or single profile.
+    #[test]
+    fn board_outline_area_checks_preserve_construction_failure() {
+        let outline = empty_profile(None).with_exact_construction_error("failed outline");
+        for findings in [
+            board_outline_sanity("edge", &outline, &0.into()),
+            board_outline_fragments("edge", &outline, &0.into()),
+        ] {
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].check, "geometry-uncertainty");
+            assert_eq!(findings[0].severity, crate::report::Severity::Error);
+            assert!(
+                findings[0]
+                    .message
+                    .as_deref()
+                    .unwrap()
+                    .contains("failed outline")
+            );
+        }
     }
 
     /// A ten-unit square clears the minimum area for a closed outline.

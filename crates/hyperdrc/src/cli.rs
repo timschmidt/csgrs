@@ -79,9 +79,9 @@ pub enum Check {
     BoardEdgeClearance,
     /// Check clearance around nested outline contours treated as cutouts.
     BoardOutlineCutoutClearance,
-    /// Look for missing KiCad outlines or profiles without closed area.
+    /// Warn on a missing KiCad outline or no outline profile above the area cutoff.
     BoardOutlineSanity,
-    /// Flag board profiles with multiple disconnected regions.
+    /// Flag multiple outline profiles above the area cutoff, including overlaps.
     BoardOutlineFragments,
     /// Check for crossings between edges of an outline contour.
     BoardOutlineSelfIntersectionReadiness,

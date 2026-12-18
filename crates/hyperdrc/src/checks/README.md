@@ -236,6 +236,15 @@ flowchart TB
 - `board-outline-duplicate-readiness`
 - `board-outline-nesting-readiness`
 
+The two [outline area checks](layer.rs) count profiles whose native
+area strictly exceeds `--min-area` in square millimeters.
+`board-outline-sanity` warns at zero qualifying profiles and
+`board-outline-fragments` warns at two or more. A missing KiCad
+outline has a separate sanity warning. Both checks require a finite
+report for a supplied outline. Repeated and overlapping profiles retain
+their own report polygons, so their summed display area can exceed the
+area of the board. The count alone cannot establish connectivity.
+
 `silkscreen-min-width` and `minimum-copper-neck-width` screen individual
 polygons, which can overlap in an authored layer. A convex island can
 clear the rule through a lower bound on its width between parallel
