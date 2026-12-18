@@ -55579,6 +55579,41 @@ Local evidence branch `rustdoc-support-incidence-20261217` at
 `140ffdcb2d29596ae9ed46496ccae623efdc31f5` retains `docs/evidence/2026-12-17-support-incidence`
 (37 files, 1,598,141 bytes, digest `a53dde45fbcae35d7043ced5e0365d33131c2a38aff5b723581d596793a4e480`).
 
+## Hypermesh facet assembly and winding rows (17 December 2026)
+
+Reviewed lines 963–1637 of `crates/hypermesh/src/surface_arrangement.rs`
+at `065fdab7aa1e669210fe7600c612ae8f141c8971` for P6, P21 and P22. The inputs are a corefined
+triangle table indexed by source face, coincident sheets, and cell
+windings in operand order. Reproduced an out-of-bounds slice for a
+malformed triangle range, an accepted absent winding cell on a
+cancelled stack, and a 32-bit row-end addition panic at the largest
+compact ID. These are internal malformed inputs. Check all row bounds
+before slicing or cancelling sides. Two refused buffers lost their
+native causes and refusing 32 bytes for radial edges aborted the
+parent process. Use fallible growth and preserve the allocation cause
+at the eleven facet and edge reservations under review.
+
+All six new tests passed on Linux and wasm32-wasip1, including retries
+that recover the two tetrahedron winding labels and all eight source
+contributions of two coincident shells. The workspace WASI test build
+remains blocked by `wait-timeout`. The 32-bit reproducer and passing
+tests used the actual library source in a separate Cargo harness with
+reduced dev dependencies and Node's experimental WASI runner.
+
+Seven library declarations closed, leaving 34 and 339 derived members
+in the hidden inventory. Rendered checks passed for 316 methods on 126
+pages. Unit registration coverage reached 268/297 default and 271/300
+all features. The library and seven integration targets passed 360
+and 365 tests respectively. Public and private Rustdoc, all-target
+Clippy, 41 migration names, csgrs library and Hypermesh fuzz bin checks,
+115 review hashes, 14 scope tests, five registration checks, formatting
+and staged replay passed. Full workflows were waived. General radial
+ordering, winding propagation and per-face subdivision remain separate.
+
+Local evidence branch `rustdoc-facet-cells-20261217` at
+`0bc4086cce9315dcd1953cc7a1e6bf5abf60ca77` retains `docs/evidence/2026-12-17-facet-cells`
+(51 files, 1,595,027 bytes, digest `dc931b24b70fffb1c6f82c45f6d2940327eea83202b8b8bc1b851dfccbd84526`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

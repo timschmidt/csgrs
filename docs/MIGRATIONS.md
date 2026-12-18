@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh facet assembly (2026-12-17)
+
+Handle `HypermeshError::ReservationFailed` for refused growth of the
+facet index, bundles, contributions and offsets, winding transitions,
+side counts, radial edges and their uses, and final geometric facets.
+Growing the bundle or edge list could previously abort the process.
+Retry assembly from the original meshes. Unrepresentable sizes still
+yield `CapacityOverflow`. Invalid internal triangle ranges and missing
+winding rows fail before use, even when coincident sheets cancel.
+
 ## Hypermesh corefinement storage (2026-12-17)
 
 Handle `HypermeshError::ReservationFailed` when a face needs more space

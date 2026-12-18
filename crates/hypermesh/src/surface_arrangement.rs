@@ -960,6 +960,13 @@ impl CellDisjointSets {
     }
 }
 
+/// Build one shared winding table for Boolean selection. Require complete, ordered
+/// triangle rows, a uniform operand width and strictly increasing canonical source pairs.
+/// The hierarchy and any plane evidence must describe those same polygons. Join sheet
+/// sides around each edge before classifying cells, then retain just the exterior pair on
+/// each geometric facet and all contributing sources. Invalid incidence, conflicting
+/// windings, size or reservation failures and unresolved decisions propagate before a
+/// complex is returned. Predicates share the caller’s certainty receipt.
 fn assemble_surface_cells(
     decisions: &DecisionContext,
     polygons: &[ConvexPolygon],
@@ -968,7 +975,12 @@ fn assemble_surface_cells(
     face_planes: Option<&SourcePlaneClasses>,
     source_bvh: &ExactBvhQueryHierarchy,
 ) -> HypermeshResult<SurfaceCellComplex> {
-    if surface.face_offsets.len() != polygons.len().saturating_add(1) {
+    if surface.face_offsets.len() != polygons.len().saturating_add(1)
+        || surface.face_offsets.first() != Some(&0)
+        || surface.face_offsets.last().copied().map(|end| end as usize)
+            != Some(surface.triangles.len())
+        || !surface.face_offsets.is_sorted()
+    {
         return Err(HypermeshError::SurfaceArrangementFailed {
             reason: "surface corefinement topology is not aligned with its sources",
         });
@@ -1032,12 +1044,7 @@ fn assemble_surface_cells(
             .ok_or(HypermeshError::CapacityOverflow {
                 operation: "surface radial edge uses",
             })?;
-    let mut edge_uses = Vec::new();
-    edge_uses
-        .try_reserve_exact(edge_use_capacity)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface radial edge uses",
-        })?;
+    let mut edge_uses = reserved(edge_use_capacity, "surface radial edge uses")?;
     for (facet, pending_facet) in pending.iter().enumerate() {
         let compact_facet = compact_len(facet, "surface radial facet IDs")?;
         let start = contribution_offsets[facet] as usize;
@@ -1082,6 +1089,7 @@ fn assemble_surface_cells(
         while edge_end < edge_uses.len() && edge_uses[edge_end].edge == edge {
             edge_end += 1;
         }
+        reserve_more(&mut edges, 1, "surface radial edges")?;
         edges.push(edge);
         #[cfg(test)]
         {
@@ -1174,12 +1182,7 @@ fn assemble_surface_cells(
         &edges,
     )?;
 
-    let mut facets = Vec::new();
-    facets
-        .try_reserve_exact(pending.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface geometric facets",
-        })?;
+    let mut facets = reserved(pending.len(), "surface geometric facets")?;
     let mut bundle_side_scratch = Vec::<u64>::new();
     for (bundle, pending_facet) in pending.into_iter().enumerate() {
         let start = contribution_offsets[bundle] as usize;
@@ -1229,6 +1232,11 @@ fn assemble_surface_cells(
     })
 }
 
+/// Resolve the front and back cells of a facet from its oriented sheet pairs. Bound every
+/// referenced row before cancelling interior sides and require the front winding plus the
+/// signed aggregate jump to equal the back winding in every operand. For a balanced stack
+/// only a zero jump permits using the first front cell on both sides. Report missing rows,
+/// branching and arithmetic overflow separately.
 fn geometric_facet_outer_cells(
     sheet_side_cells: &[u32],
     cell_windings: &[i32],
@@ -1244,6 +1252,19 @@ fn geometric_facet_outer_cells(
             reason: "surface geometric facet has incomplete sheet topology",
         });
     }
+    // Bound even the internal rows that disappear when sheet sides cancel.
+    let last = *sheet_side_cells.iter().max().expect("nonempty sheet sides") as usize;
+    let end = last
+        .checked_mul(operand_count)
+        .and_then(|start| start.checked_add(operand_count))
+        .ok_or(HypermeshError::CapacityOverflow {
+            operation: "surface geometric facet winding rows",
+        })?;
+    if end > cell_windings.len() {
+        return Err(HypermeshError::SurfaceArrangementFailed {
+            reason: "surface geometric facet references an absent winding cell",
+        });
+    }
     let Some(cells) = geometric_facet_side_cells(sheet_side_cells, scratch)? else {
         if transition.iter().any(|&delta| delta != 0) {
             return Err(HypermeshError::SurfaceArrangementFailed {
@@ -1252,26 +1273,11 @@ fn geometric_facet_outer_cells(
         }
         return Ok([sheet_side_cells[FRONT]; 2]);
     };
-    let front_start = (cells[FRONT] as usize).checked_mul(operand_count).ok_or(
-        HypermeshError::CapacityOverflow {
-            operation: "surface geometric facet winding rows",
-        },
-    )?;
-    let back_start = (cells[BACK] as usize).checked_mul(operand_count).ok_or(
-        HypermeshError::CapacityOverflow {
-            operation: "surface geometric facet winding rows",
-        },
-    )?;
-    let front = cell_windings
-        .get(front_start..front_start + operand_count)
-        .ok_or(HypermeshError::SurfaceArrangementFailed {
-            reason: "surface geometric facet references an absent winding cell",
-        })?;
-    let back = cell_windings
-        .get(back_start..back_start + operand_count)
-        .ok_or(HypermeshError::SurfaceArrangementFailed {
-            reason: "surface geometric facet references an absent winding cell",
-        })?;
+    // Both endpoints came from the bounded side table.
+    let [front, back] = cells.map(|cell| {
+        let start = cell as usize * operand_count;
+        &cell_windings[start..start + operand_count]
+    });
     for component in 0..operand_count {
         if front[component]
             .checked_add(transition[component])
@@ -1286,6 +1292,11 @@ fn geometric_facet_outer_cells(
     Ok(cells)
 }
 
+/// Return a single sheet’s ordered pair directly. For multiple sheets, sort packed cell
+/// and side IDs in reusable scratch and cancel front occurrences against back occurrences
+/// of the same cell. Return `None` for complete balance. Otherwise require exactly one
+/// excess on each side. This tests net incidence only and does not establish winding
+/// consistency or connectivity.
 fn geometric_facet_side_cells(
     sheet_side_cells: &[u32],
     scratch: &mut Vec<u64>,
@@ -1299,11 +1310,11 @@ fn geometric_facet_side_cells(
         return Ok(Some([*front, *back]));
     }
     scratch.clear();
-    scratch
-        .try_reserve(sheet_side_cells.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface geometric facet sheet sides",
-        })?;
+    reserve_more(
+        scratch,
+        sheet_side_cells.len(),
+        "surface geometric facet sheet sides",
+    )?;
     scratch.extend(
         sheet_side_cells
             .as_chunks::<2>()
@@ -1357,6 +1368,10 @@ fn geometric_facet_side_cells(
     }
 }
 
+/// Locate the geometric facet containing a seed sheet in sorted contribution offsets.
+/// Reduce the entire bundle’s paired sides so a seed cannot select an interior layer in
+/// place of an exterior cell. Propagate missing ranges, unrepresentable indices, scratch
+/// refusal or a branching balance. A balanced stack supplies no outer pair.
 fn surface_sheet_bundle_side_cells(
     sheet_side_cells: &[u32],
     contribution_offsets: &[u32],
@@ -1409,6 +1424,10 @@ fn surface_sheet_bundle_side_cells(
     geometric_facet_side_cells(bundle_sheets, scratch).map(|cells| (bundle, cells))
 }
 
+/// Join the two sectors of a degree-two edge by matching each sheet’s outgoing side to the
+/// other’s incoming side in cyclic order. Reject a shared ray unless retained separation
+/// settles the decision or the sole bundle cancels in every operand. Resolve both pairs of
+/// side nodes before changing the partition.
 #[allow(clippy::too_many_arguments)]
 fn assemble_two_sheet_edge(
     decisions: &DecisionContext,
@@ -1453,6 +1472,12 @@ fn assemble_two_sheet_edge(
     Ok(())
 }
 
+/// Group the validated face rows by sorted triples of distinct point IDs. Assign facets in
+/// encounter order and store each oriented source face in its facet’s offset range.
+/// Accumulate signed winding jumps per facet with checked arithmetic. The final vector
+/// holds separate per-sheet jumps only when some facet has multiple contributors. Reject
+/// absent points, repeated IDs, overflow or refused table growth before returning any of
+/// the five tables.
 fn bundle_surface_facets(
     polygons: &[ConvexPolygon],
     surface: &SurfaceCorefinement,
@@ -1470,24 +1495,16 @@ fn bundle_surface_facets(
         },
     )?;
     let mut facet_lookup = StorageHashMap::<[u32; 3], u32>::default();
-    facet_lookup
-        .try_reserve(surface.triangles.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface facet bundle index",
-        })?;
+    reserve_entries(
+        &mut facet_lookup,
+        surface.triangles.len(),
+        "surface facet bundle index",
+    )?;
     let mut facets = Vec::<PendingFacet>::new();
-    let mut transitions = Vec::<i32>::new();
-    transitions
-        .try_reserve_exact(transition_capacity)
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface facet winding transitions",
-        })?;
-    let mut pending_contributions = Vec::<PendingContribution>::new();
-    pending_contributions
-        .try_reserve_exact(surface.triangles.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface facet contributions",
-        })?;
+    let mut transitions =
+        reserved::<i32>(transition_capacity, "surface facet winding transitions")?;
+    let mut pending_contributions =
+        reserved(surface.triangles.len(), "surface facet contributions")?;
 
     for (face, polygon) in polygons.iter().enumerate() {
         for &triangle in surface.face_triangles(face) {
@@ -1511,6 +1528,7 @@ fn bundle_surface_facets(
                 facet
             } else {
                 let facet = compact_len(facets.len(), "surface facet bundle IDs")?;
+                reserve_more(&mut facets, 1, "surface facet bundles")?;
                 facets.push(PendingFacet {
                     vertices: canonical,
                 });
@@ -1544,18 +1562,11 @@ fn bundle_surface_facets(
             pending.contribution.orientation,
         )
     });
-    let mut contribution_offsets = Vec::new();
-    contribution_offsets
-        .try_reserve_exact(facets.len().saturating_add(1))
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface facet contribution offsets",
-        })?;
-    let mut contributions = Vec::new();
-    contributions
-        .try_reserve_exact(pending_contributions.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface facet contributions",
-        })?;
+    let mut contribution_offsets = reserved(
+        facets.len().saturating_add(1),
+        "surface facet contribution offsets",
+    )?;
+    let mut contributions = reserved(pending_contributions.len(), "surface facet contributions")?;
     contribution_offsets.push(0_u32);
     let mut next = 0;
     for facet in 0..facets.len() {
@@ -1588,11 +1599,11 @@ fn bundle_surface_facets(
                 operation: "surface sheet winding transitions",
             },
         )?;
-        sheet_transitions
-            .try_reserve_exact(sheet_transition_capacity)
-            .map_err(|_| HypermeshError::CapacityOverflow {
-                operation: "surface sheet winding transitions",
-            })?;
+        reserve_exact(
+            &mut sheet_transitions,
+            sheet_transition_capacity,
+            "surface sheet winding transitions",
+        )?;
         for contribution in &contributions {
             let polygon = polygons.get(contribution.face as usize).ok_or(
                 HypermeshError::SurfaceArrangementFailed {
@@ -1617,6 +1628,9 @@ fn bundle_surface_facets(
     ))
 }
 
+/// Compare two orderings of the same three distinct vertex IDs. Cyclic shifts contribute
+/// +1 and reversals contribute −1 to the winding jump. Reject a different vertex set. The
+/// caller checks distinctness.
 fn triangle_orientation(source: [u32; 3], canonical: [u32; 3]) -> HypermeshResult<i8> {
     if source == canonical
         || source == [canonical[1], canonical[2], canonical[0]]
@@ -5262,6 +5276,174 @@ mod tests {
         }
     }
 
+    /// Balanced stacks must validate the chosen representative, and
+    /// cancelled internal cells still need a complete winding row.
+    #[test]
+    fn facet_rows_reject_missing_winding_cells() {
+        let mut scratch = Vec::new();
+        for (sides, rows) in [
+            ([1, 0, 0, 1], 1),
+            ([0, 1, 1, 0], 1),
+            ([0, 1, 1, 2], 1),
+            ([0, 2, 2, 1], 2),
+        ] {
+            assert_eq!(
+                geometric_facet_outer_cells(&sides, &[0, 0][..rows], 1, &[0], &mut scratch),
+                Err(HypermeshError::SurfaceArrangementFailed {
+                    reason: "surface geometric facet references an absent winding cell"
+                })
+            );
+        }
+    }
+
+    /// A compact ID can fit usize while the exclusive row end overflows.
+    /// Check either side, including the last legal ID on the wider host.
+    #[test]
+    fn facet_rows_check_terminal_offset_before_indexing() {
+        for cells in [[u32::MAX, 0], [0, u32::MAX]] {
+            let error =
+                geometric_facet_outer_cells(&cells, &[0], 1, &[0], &mut Vec::new()).unwrap_err();
+            if usize::BITS == 32 {
+                assert_eq!(
+                    error,
+                    HypermeshError::CapacityOverflow {
+                        operation: "surface geometric facet winding rows"
+                    }
+                );
+            } else {
+                assert_eq!(
+                    error,
+                    HypermeshError::SurfaceArrangementFailed {
+                        reason: "surface geometric facet references an absent winding cell"
+                    }
+                );
+            }
+        }
+    }
+
+    /// A chain of two sheets needs temporary side counts. A refused
+    /// buffer must remain available for a retry with the same transitions.
+    #[test]
+    fn facet_rows_preserve_side_buffer_refusals() {
+        let mut scratch = Vec::new();
+        let mut classify =
+            || geometric_facet_outer_cells(&[0, 1, 1, 2], &[0, 1, 2], 1, &[2], &mut scratch);
+        crate::test_support::assert_refusal(
+            crate::test_allocation::refuse(None, 0, &mut classify),
+            "surface geometric facet sheet sides",
+        );
+        assert_eq!(classify().unwrap(), [0, 2]);
+    }
+
+    /// Keep both coincident source sheets on retry after each separate
+    /// bundle allocation. Their equal oriented contributions must add.
+    #[test]
+    fn facet_bundle_refusals_preserve_contributions() {
+        let mut polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 1);
+        polygons.extend(tetrahedron([0, 0, 0], 4, 1, 4, 0, 0, 1));
+        let decisions = crate::test_support::approximate_decisions();
+        let graph = pairwise_intersections_by_polygon(&decisions, &polygons).unwrap();
+        let surface = corefine_test_surface(&decisions, &polygons, &graph).unwrap();
+        let build = || bundle_surface_facets(&polygons, &surface, 1);
+        for (skip, stage) in [
+            "surface facet bundle index",
+            "surface facet winding transitions",
+            "surface facet contributions",
+            "surface facet bundles",
+            "surface facet contribution offsets",
+            "surface facet contributions",
+            "surface sheet winding transitions",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            crate::test_support::assert_refusal(
+                crate::test_allocation::refuse(None, skip, build),
+                stage,
+            );
+            let (facets, offsets, contributions, total, sheets) = build().unwrap();
+            assert_eq!(facets.len(), 4);
+            assert_eq!(&*offsets, &[0, 2, 4, 6, 8]);
+            assert_eq!(contributions.len(), 8);
+            assert_eq!(total.len(), 4);
+            for (facet, &transition) in total.iter().enumerate() {
+                let index = 2 * facet;
+                assert_eq!(contributions[index].face, facet as u32);
+                assert_eq!(contributions[index + 1].face, facet as u32 + 4);
+                assert_eq!(sheets[index], sheets[index + 1]);
+                assert_eq!(transition, 2 * sheets[index]);
+                assert_eq!(transition.abs(), 2);
+            }
+        }
+    }
+
+    /// Face rows must cover the entire triangle table exactly once.
+    /// Malformed offsets must fail before slicing or reserving bundles.
+    #[test]
+    fn facet_offsets_reject_invalid_ranges() {
+        let polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 1);
+        let decisions = crate::test_support::approximate_decisions();
+        let graph = pairwise_intersections_by_polygon(&decisions, &polygons).unwrap();
+        let mut surface = corefine_test_surface(&decisions, &polygons, &graph).unwrap();
+        let bvh = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
+            .unwrap()
+            .compact()
+            .unwrap();
+        for offsets in [
+            [0, u32::MAX, 2, 3, 4],
+            [0, 2, 1, 3, 4],
+            [1, 1, 2, 3, 4],
+            [0, 1, 2, 3, 3],
+        ] {
+            surface.face_offsets = Box::new(offsets);
+            let failure = assemble_surface_cells(&decisions, &polygons, &surface, &[], None, &bvh)
+                .unwrap_err();
+            assert_eq!(
+                failure,
+                HypermeshError::SurfaceArrangementFailed {
+                    reason: "surface corefinement topology is not aligned with its sources"
+                }
+            );
+        }
+    }
+
+    /// Fail the first edge allocation and each table built around it.
+    /// A fresh assembly must recover the tetrahedron and both cell labels.
+    #[test]
+    fn facet_edge_refusals_leave_the_surface_reusable() {
+        let polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 1);
+        let decisions = crate::test_support::approximate_decisions();
+        let graph = pairwise_intersections_by_polygon(&decisions, &polygons).unwrap();
+        let surface = corefine_test_surface(&decisions, &polygons, &graph).unwrap();
+        let bvh = ExactBvh::build_for_query_hierarchy_decision(&decisions, &polygons)
+            .unwrap()
+            .compact()
+            .unwrap();
+        let build = || assemble_surface_cells(&decisions, &polygons, &surface, &[], None, &bvh);
+        // Six bundle allocations and one parent table precede the edge uses.
+        for (layout, skip, stage) in [
+            (None, 8, "surface radial edges"),
+            (None, 7, "surface radial edge uses"),
+            (
+                Some(std::alloc::Layout::array::<SurfaceFacet>(4).unwrap()),
+                0,
+                "surface geometric facets",
+            ),
+        ] {
+            crate::test_support::assert_refusal(
+                crate::test_allocation::refuse(layout, skip, build),
+                stage,
+            );
+            let cells = build().unwrap();
+            assert_eq!(cells.radial_edge_count, 6);
+            assert_eq!(cells.facets.len(), 4);
+            let mut labels = cells.cell_windings.to_vec();
+            labels.sort_unstable();
+            assert_eq!(labels, [0, 1]);
+            assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+        }
+    }
+
     /// The two initial arena allocations and each identity-list reservation
     /// retain independent native causes. A retry must record exactly one alias.
     #[test]
@@ -5635,6 +5817,9 @@ mod tests {
             .collect()
     }
 
+    /// Orient each tetrahedron face away from the opposite vertex under the fixture policy
+    /// and assign a unit jump in the requested operand. Requires a decidably noncoplanar
+    /// quadruple and a valid operand index.
     fn tetrahedron_from_vertices(
         vertices: [Point3; 4],
         mesh: usize,
@@ -5720,6 +5905,8 @@ mod tests {
         polygons
     }
 
+    /// Run full arrangement with a fresh receipt under the supplied policy and return
+    /// certainty, subdivision and cells. Use for fixtures that must succeed.
     fn arranged_cells(
         polygons: &[ConvexPolygon],
         policy: hyperlimit::PredicatePolicy,
@@ -6446,6 +6633,9 @@ mod tests {
         );
     }
 
+    /// Check directed cancellation, reversal, cycles and branching independently of the
+    /// radial sort. Cross-check the aggregate jump and seed lookup through both single and
+    /// multiple contributions.
     #[test]
     fn directed_sheet_balance_recovers_only_one_geometric_outer_pair() {
         let chain = [0, 1, 1, 2];
@@ -6506,6 +6696,9 @@ mod tests {
         assert!(surface_sheet_bundle_side_cells(&side_cells, &offsets, 3, &mut scratch).is_err());
     }
 
+    /// Require one certified tetrahedron to separate winding zero from winding one across
+    /// four outward faces under both policies, with six degree-two edges and intact source
+    /// indices.
     #[test]
     fn exact_radial_tetrahedron_builds_two_reciprocal_cells() {
         let polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 1);
@@ -6579,6 +6772,9 @@ mod tests {
         }
     }
 
+    /// Two coincident operands must share four geometric facets while retaining both
+    /// sources, three winding states and the expected boundary counts for each Boolean
+    /// operation.
     #[test]
     fn coincident_shells_bundle_multiplicity_before_cell_assembly() {
         let mut polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 2);
@@ -7282,6 +7478,9 @@ mod tests {
         }
     }
 
+    /// Duplicating one orientation or reversing it in another operand cannot close a
+    /// one-ray edge. Verify rejection of both two-sheet and larger stacks without a
+    /// certainty downgrade.
     #[test]
     fn one_ray_requires_cancellation_in_each_operand() {
         for copies in [1, 2] {
@@ -7335,6 +7534,8 @@ mod tests {
         }
     }
 
+    /// An isolated triangle cannot bound a volume. Both policies must reject its one-ray
+    /// edge during cell assembly with a certified decision.
     #[test]
     fn open_surface_is_rejected_by_exact_radial_topology() {
         let polygons = vec![triangle(
@@ -7366,6 +7567,8 @@ mod tests {
         }
     }
 
+    /// Corrupt retained pair order, source IDs, operand width and point incidence
+    /// separately and check the exact assembly diagnostic for each under strict decisions.
     #[test]
     fn surface_topology_rejects_malformed_incidence_and_winding_dimensions() {
         let polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 2);
@@ -7428,6 +7631,8 @@ mod tests {
         );
     }
 
+    /// Force coincident same-operand contributions beyond the signed winding range and
+    /// require assembly to return overflow without publishing partial cells.
     #[test]
     fn coincident_facet_transition_overflow_is_reported_atomically() {
         let mut polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 1);

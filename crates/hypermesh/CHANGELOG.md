@@ -2,6 +2,9 @@
 
 ## [0.1.0] - Unreleased
 
+- Validate facet winding rows and triangle ranges before use and preserve
+  storage failures in facet assembly. See the
+  [facet migration](../../docs/MIGRATIONS.md#hypermesh-facet-assembly-2026-12-17).
 - Return storage errors for face contacts and cuts during corefinement.
   See the [storage migration](../../docs/MIGRATIONS.md#hypermesh-corefinement-storage-2026-12-17).
 - Keep the scalar cause of a failed segment-plane interpolation. See the
