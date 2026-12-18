@@ -10,6 +10,8 @@ mod surface;
 mod surface_loop;
 mod transaction;
 
+/// Keep the source trace and descendant identities needed to inspect a cut after validation.
+///
 pub use results::*;
 
 impl super::ArenaModel {

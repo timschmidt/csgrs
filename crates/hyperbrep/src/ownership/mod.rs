@@ -14,9 +14,20 @@ mod staging;
 #[cfg(feature = "tessellation")]
 pub mod tessellation;
 
+/// Resolve each edit through the source and result revisions retained for that step. Later
+/// edits can replace its descendants.
+///
 pub use changes::*;
+/// The source stays available if the staged revision fails validation.
+///
 pub use edits::*;
+/// References compare by revision and entity identity. Independent replays can have equal
+/// geometry with distinct references.
+///
 pub use references::*;
+/// A construction key belongs to one builder and the revision it publishes. A matching arena
+/// position in a different model cannot establish ownership.
+///
 pub use staging::*;
 
 /// An immutable, validated model revision.

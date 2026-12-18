@@ -203,30 +203,43 @@ pub(crate) use persistence::ImportedModel;
 /// Inspect the cause of a failed native encoding, admission or validation.
 pub use persistence::PersistenceError;
 /// Inspect a failed topology or geometry invariant during model admission.
+///
 pub use topology::BuildError;
 /// Relate a wire traversal to its stored edge.
+///
 pub use topology::Direction;
 /// Handle failure of a staged model revision.
+///
 pub use topology::EditError;
 /// Locate a mismatch at the start or end of a trim.
+///
 pub use topology::Endpoint;
 /// Interpret the arena family named by a diagnostic.
+///
 pub use topology::EntityKind;
 /// Detect an entity borrowed from an incompatible revision or builder.
+///
 pub use topology::GeometryReferenceError;
 /// Inspect arena sizes without exposing mutable storage.
+///
 pub use topology::ModelCounts;
 /// Relate a face to its support when interpreting material sides.
+///
 pub use topology::Orientation;
 /// Map a pcurve parameter to the spatial edge during construction and replay.
+///
 pub use topology::ParameterCorrespondence;
 /// Inspect failed classifications and unsupported measurements.
+///
 pub use topology::QueryError;
 /// Distinguish boundary membership from strict interior and exterior.
+///
 pub use topology::SolidPointLocation;
 /// Handle a failed split or partition without publishing a partial edit.
+///
 pub use topology::TopologyEditError;
 /// Inspect the blockers collected before a model could be published.
+///
 pub use topology::ValidationReport;
 // Arena positions are diagnostic labels only; public operations take bound references.
 /// Track an individual bridge trace within a boundary cycle.
@@ -258,57 +271,206 @@ pub(crate) use topology::ArenaSurfaceCurveFaceSplit;
 /// Track the closed chain applied as one loop split.
 pub(crate) use topology::ArenaSurfaceCurveLoopFaceSplit;
 /// Read a revision-local spatial-curve position in diagnostics.
+///
 pub use topology::Curve3Id;
 /// Connect two vertices through a restricted spatial curve.
 pub(crate) use topology::Edge;
 /// Read a revision-local edge position in diagnostics.
+///
 pub use topology::EdgeId;
 /// Attach an oriented edge to a wire with its surface correspondence.
 pub(crate) use topology::EdgeUse;
 /// Read a revision-local edge-use position in diagnostics.
+///
 pub use topology::EdgeUseId;
 /// Store a surface orientation and whole or trimmed boundary.
 pub(crate) use topology::Face;
 /// Read a revision-local face position in diagnostics.
+///
 pub use topology::FaceId;
 /// Read a revision-local pcurve position in diagnostics.
+///
 pub use topology::PcurveId;
 /// Read a revision-local shell position in diagnostics.
+///
 pub use topology::ShellId;
 /// Associate a material shell with its cavity shells.
 pub(crate) use topology::Solid;
 /// Read a revision-local solid position in diagnostics.
+///
 pub use topology::SolidId;
 /// Read a revision-local surface position in diagnostics.
+///
 pub use topology::SurfaceId;
 /// Read a revision-local vertex position in diagnostics.
+///
 pub use topology::VertexId;
 /// Read a revision-local wire position in diagnostics.
+///
 pub use topology::WireId;
 
 mod ownership;
+/// Use selected solids as a regularized union, including the empty selection.
+///
+pub use ownership::BodySet;
+/// Trace one cut through the cycle that connects distinct face boundaries.
+///
+pub use ownership::BoundaryBridgeCurveSplitRef;
+/// Inspect both faces produced by a cycle of cuts between boundary components.
+///
+pub use ownership::BoundaryBridgeFaceSplitRef;
+/// Recover how boundary edges cover a selected surface intersection.
+///
+pub use ownership::BoundarySurfaceTraceRef;
+/// Pair one interval of a boundary edge with its interval on the trace.
+///
+pub use ownership::BoundaryTraceOverlapRef;
+/// Inspect the seam and two halves of a closed cut with the faces they separate.
+///
+pub use ownership::ClosedSurfaceCurveFaceSplitRef;
+/// Select the spatial curve to restrict for an edge.
+///
+pub use ownership::Curve3Key;
+/// Borrow a spatial curve from the revision containing its edges.
+///
+pub use ownership::Curve3Ref;
+/// Retain the model after attaching an open spatial line to a planar face.
+///
+pub use ownership::CurveFaceSplit;
+/// Locate the endpoint attachments and face split for an open planar cut.
+///
+pub use ownership::CurveFaceSplitRef;
+/// Refer to a staged edge independently of the direction of any use.
+///
+pub use ownership::EdgeKey;
+/// Follow the canonical endpoints, restricted curve and occurrences of an edge.
+///
+pub use ownership::EdgeRef;
+/// Keep the revision produced by subdividing an edge and all its uses.
+///
+pub use ownership::EdgeSplit;
+/// Find the new vertex and the successor edges in a subdivision.
+///
+pub use ownership::EdgeSplitRef;
+/// Place an oriented occurrence of an edge in a staged wire.
+///
+pub use ownership::EdgeUseKey;
+/// Relate a directed edge occurrence to its wire, pcurve and parameter correspondence.
+///
+pub use ownership::EdgeUseRef;
+/// Stage replacements against the source revision and validate their combined effect on
+/// commit.
+///
+pub use ownership::Edit;
+/// Reference a staged face when assembling a shell.
+///
+pub use ownership::FaceKey;
+/// Retain the partitioned model together with the history of its cutting traces.
+///
+pub use ownership::FacePartition;
+/// Follow one source face to the final faces of a partition.
+///
+pub use ownership::FacePartitionRef;
+/// Inspect a face’s oriented surface and its whole or trimmed domain.
+///
+pub use ownership::FaceRef;
+/// Keep the model resulting from a chord cut across a trimmed planar face.
+///
+pub use ownership::FaceSplit;
+/// Inspect the two opposite uses of the chord shared by the resulting faces.
+///
+pub use ownership::FaceSplitRef;
+/// Relate an input trace to its arranged pieces and the edits or overlaps they induced.
+///
+pub use ownership::FaceTracePartitionRef;
+/// Query validated topology and its exact geometry in one immutable revision.
+///
+pub use ownership::Model;
+/// Stage geometry and incidence under one key scope and validate them together at publication.
+///
+pub use ownership::ModelBuilder;
+/// Select a curve in surface coordinates for a staged edge use.
+///
+pub use ownership::PcurveKey;
+/// Borrow a curve in the parameter chart of a surface.
+///
+pub use ownership::PcurveRef;
+/// Decode an archive under input limits and validate it separately before modeling.
+///
+pub use ownership::RawModel;
+/// Select surface faces without requiring them to enclose a volume.
+///
+pub use ownership::SheetSet;
+/// Distinguish the staged shells bounding a solid and its voids.
+///
+pub use ownership::ShellKey;
+/// Iterate over the faces of a shell and look up its solid when present.
+///
+pub use ownership::ShellRef;
+/// Resolve a staged solid in the revision published by its builder.
+///
+pub use ownership::SolidKey;
+/// Inspect outer and cavity shells, query volume or classify a point against one solid.
+///
+pub use ownership::SolidRef;
+/// Retain the model cut by an open chain of intersection curves.
+///
+pub use ownership::SurfaceCurveChainFaceSplit;
+/// Follow a cut made with a spatial intersection and its pcurve on the selected surface.
+///
+pub use ownership::SurfaceCurveFaceSplit;
+/// Inspect one trace edit on its own or as part of a grouped surface cut.
+///
+pub use ownership::SurfaceCurveFaceSplitRef;
+/// Retain the revision produced by cutting a face along a closed chain of surface curves.
+///
+pub use ownership::SurfaceCurveLoopFaceSplit;
+/// Identify the carrier surface when staging a face.
+///
+pub use ownership::SurfaceKey;
+/// Access a surface in its owning model independently of any face trim.
+///
+pub use ownership::SurfaceRef;
+/// Identify a staged vertex when constructing incident edges.
+///
+pub use ownership::VertexKey;
+/// Read a vertex point and iterate over its distinct incident edges.
+///
+pub use ownership::VertexRef;
+/// Select a staged boundary cycle for a face.
+///
+pub use ownership::WireKey;
+/// Traverse the ordered edge uses of a face boundary.
+///
+pub use ownership::WireRef;
 /// Combine validated selections or inspect the intermediate face graph.
 pub use ownership::boolean;
 /// Read one classified fragment and its witness in the edited model.
+///
 pub use ownership::boolean::ClassifiedFaceRef;
 /// Retain two source faces and the evidence from an individual query.
+///
 pub use ownership::boolean::FacePairIntersection;
 /// Borrow one candidate relation while inspecting a solid graph.
+///
 pub use ownership::boolean::FacePairIntersectionRef;
 /// Inspect partition history and fragment actions for one operand.
+///
 pub use ownership::boolean::FaceSelection;
 /// Access the original and edited revisions of a partition.
+///
 pub use ownership::boolean::PartitionedModel;
 /// Inspect candidate counts and retained relations before stitching.
+///
 pub use ownership::boolean::SolidIntersectionGraph;
 /// Transfer a supported coplanar boundary to a contained face.
+///
 pub use ownership::boolean::partition_contained_face_by_plane_region;
 /// Construct validated geometry from exact profiles, primitives and patches.
 pub use ownership::builder;
 #[cfg(feature = "tessellation")]
 /// Derive display geometry while retaining the exact model separately.
 pub use ownership::tessellation;
-pub use ownership::*;
 
 /// Handle a failed Boolean operation or intermediate graph edit.
 pub use boolean_kernel::BooleanError;

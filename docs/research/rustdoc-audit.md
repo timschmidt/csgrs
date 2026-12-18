@@ -57044,6 +57044,44 @@ Local evidence branch `rustdoc-drc-globs-20261217` at
 `15798b1c844e6b3a3f951fb0cef0d534d5f724f4` retains `docs/evidence/2026-12-17-drc-globs`
 (60 files, 2,152,862 bytes, digest `a4b2ead24fda5085984eb5addcdcc74a14f5c067e462502e512f5cdc74c335d5`).
 
+## HyperBREP revision ownership and topology bindings (17 December 2026)
+
+Compared with `16fefd9652d5ee25d677f9fb59e71a48ce0a6d70` for P6, P19, P35 and P37.
+In `crates/hyperbrep/src/lib.rs` replaced the ownership glob with
+44 named exports. Traced the four selections and carriers, split and
+partition reports, staged edits, generated builder keys and borrowed
+references back to the revision that owns them. Reviewed
+`crates/hyperbrep/src/ownership/mod.rs` with
+`crates/hyperbrep/src/ownership/changes.rs`,
+`crates/hyperbrep/src/ownership/edits.rs`,
+`crates/hyperbrep/src/ownership/references.rs` and
+`crates/hyperbrep/src/ownership/staging.rs`. Distinguished selection
+from backing storage and scoped key lookup from diagnostic indexing.
+
+Described the nine remaining glob imports including the internal paths
+in `crates/hyperbrep/src/topology/mod.rs` and
+`crates/hyperbrep/src/topology/edit/mod.rs`. Separated topology,
+correspondence and Boolean forwarding text from the defining prose.
+`scripts/test-hyperbrep-rustdoc.py` with `--inventory` found ten
+undocumented globs, 44 missing named bindings and 30 joined introductions
+in each original build. Eight introductions still failed after the first
+pass. Verified all 74 final pages, unchanged definition bodies, page
+sets and path inventories, and compared 25,112 and 25,769 private
+records outside the root bindings after normalizing IDs, spans and
+the added glob prose.
+
+A first corrected pass reused cached test binaries. Forced compilation
+of both crates before recording 32 default and 36 all-feature cases
+including doctests, with a fresh-process child counted separately in
+the logs. The STEP consumer passed 26 tests. Both documentation views,
+Clippy, formatting, 115 integration hashes, 19 audit tests and staged
+replay passed. The independent HyperDRC fix did not affect these inputs.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-brep-globs-20261217` at
+`8157e21aeec3a16d4f8d33fa6a5c30b50ced86f1` retains `docs/evidence/2026-12-17-brep-globs`
+(25 files, 575,462 bytes, digest `7b0913aa4f66e57bfb1d6d3c79d88732219809cc9acae6d79cc0b86a6e222859`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -60,17 +60,29 @@ pub(crate) use crate::geometry::certified_straight_sweep_image;
 pub(crate) use crate::geometry::certified_sweep_progress;
 /// Use angular sweep for circular arcs whose pcurve parameter is nonlinear in the edge angle.
 pub use correspondence::ParameterCorrespondence;
+/// Track the arena records created by each split or partition before binding them to the
+/// edited model.
+///
 pub use edit::*;
+/// Construction, editing and queries can fail at different stages. Keep the affected entity
+/// and the cause when reporting a failure.
+///
 pub use error::*;
 /// Compare complete circle maps including their phase and direction.
 pub(crate) use helpers::circle_data_parameterizations_equal;
 /// Order supported trace definitions for deterministic editing.
 pub(crate) use helpers::compare_curve3_exact_data;
 use helpers::*;
+/// Resolve a position only in its original arena. A position alone cannot identify an entity
+/// across revisions.
+///
 pub use ids::*;
 /// Keep construction keys bound to the builder that issued them.
 pub(crate) use model::ConstructionScope;
 use records::FaceBoundary;
+/// Use the validated incidence and orientation of the owning revision when interpreting these
+/// records.
+///
 pub use records::*;
 
 /// A positive difference of exponentials whose sign requires more precision
