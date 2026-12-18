@@ -5,6 +5,15 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperevolution division diagnostics (2026-12-17)
+
+For `GpRealExpr::eval` and `eval_gp_batch`, handle
+`GpValidationIssue::DivisionByZero` for a proved zero divisor and
+`GpValidationIssue::DivisionFailed(problem)` for other scalar failures.
+Exhaustive matches need the new variant. Keep `Problem::UnknownZero`
+unresolved even for a zero numerator. The deprecated `UnsupportedDivision`
+remains available for one release for callers handling older reports.
+
 ## Hypergraphics camera decisions (2026-12-17)
 
 Handle `Error::IndeterminatePredicate` when a zoom or projection domain

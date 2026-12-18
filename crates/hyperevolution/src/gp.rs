@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use hyperreal::{Real, RealSign};
+use hyperreal::{Problem, Real, RealSign};
 
 /// Typed GP expression over exact `Real` values.
 #[derive(Clone, Debug, PartialEq)]
@@ -95,15 +95,58 @@ pub enum GpValidationIssue {
         /// Allowed nodes.
         max_nodes: usize,
     },
-    /// A division denominator is structurally known to be zero.
+    /// Validation recognized a constant zero divisor or evaluation proved division by zero.
     DivisionByZero,
     /// Evaluation input was missing.
     MissingInput {
         /// Missing input index.
         input: usize,
     },
-    /// Exact scalar division failed.
+    /// A scalar failure other than a proved zero prevented division.
+    ///
+    /// In particular, [`Problem::UnknownZero`] leaves the nonzero condition unresolved.
+    DivisionFailed(
+        /// Original diagnostic from the checked scalar operation.
+        Problem,
+    ),
+    /// Legacy diagnostic that lost the scalar cause. Evaluation no longer emits it.
+    #[deprecated(
+        since = "0.3.0",
+        note = "handle DivisionByZero and DivisionFailed instead"
+    )]
     UnsupportedDivision,
+}
+
+impl std::fmt::Display for GpValidationIssue {
+    /// Identify the failing input, exceeded threshold or arithmetic obstruction.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InputOutOfBounds { input, arity } => {
+                write!(f, "input index {input} is outside arity {arity}")
+            }
+            Self::DepthExceeded { depth, max_depth } => {
+                write!(f, "tree depth {depth} exceeds {max_depth}")
+            }
+            Self::NodeBudgetExceeded { nodes, max_nodes } => {
+                write!(f, "node count {nodes} exceeds {max_nodes}")
+            }
+            Self::MissingInput { input } => write!(f, "missing input at index {input}"),
+            Self::DivisionByZero => f.write_str("division by zero"),
+            Self::DivisionFailed(problem) => write!(f, "division failed ({problem})"),
+            #[expect(deprecated, reason = "format legacy diagnostics during migration")]
+            Self::UnsupportedDivision => f.write_str("division failed without a recorded cause"),
+        }
+    }
+}
+
+impl std::error::Error for GpValidationIssue {
+    /// Expose a retained scalar diagnostic. Structural validation issues have no source.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::DivisionFailed(problem) => Some(problem),
+            _ => None,
+        }
+    }
 }
 
 /// Report produced before evaluating a GP expression.
@@ -157,6 +200,10 @@ impl GpRealExpr {
 
     /// Evaluate recursively using exact inputs indexed from zero. Callers that require
     /// size or arity checks must call `validate` separately.
+    ///
+    /// A proved zero divisor returns [`GpValidationIssue::DivisionByZero`].
+    /// Other division failures retain the [`Problem`] in [`GpValidationIssue::DivisionFailed`].
+    /// The divisor must be admitted even when the numerator is zero.
     pub fn eval(&self, inputs: &[Real]) -> Result<Real, GpValidationIssue> {
         self.eval_with(&|index| inputs.get(index).cloned())
     }
@@ -171,8 +218,12 @@ impl GpRealExpr {
             Self::Add(left, right) => Ok(left.eval_with(input)? + right.eval_with(input)?),
             Self::Sub(left, right) => Ok(left.eval_with(input)? - right.eval_with(input)?),
             Self::Mul(left, right) => Ok(left.eval_with(input)? * right.eval_with(input)?),
-            Self::Div(left, right) => (left.eval_with(input)? / right.eval_with(input)?)
-                .map_err(|_| GpValidationIssue::UnsupportedDivision),
+            Self::Div(left, right) => (left.eval_with(input)? / right.eval_with(input)?).map_err(
+                |problem| match problem {
+                    Problem::DivideByZero => GpValidationIssue::DivisionByZero,
+                    other => GpValidationIssue::DivisionFailed(other),
+                },
+            ),
             Self::Neg(value) => Ok(-value.eval_with(input)?),
         }
     }
@@ -262,6 +313,7 @@ impl GpRealExpr {
 
 /// Evaluate each expression against the same sparse input map and retain its result
 /// in expression order. Missing slots and failed divisions affect only that result.
+/// Division reports the same typed causes as [`GpRealExpr::eval`].
 /// Call [`GpRealExpr::validate`] separately to check tree limits and input arity.
 ///
 /// ```

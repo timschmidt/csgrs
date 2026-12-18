@@ -687,6 +687,63 @@ fn gp_real_expr_validates_arity_bloat_and_zero_division_before_eval() {
     assert!(report.issues.contains(&GpValidationIssue::DivisionByZero));
 }
 
+/// Check explicit zero, uncertain denominator, sparse lookup and successful retry.
+#[test]
+fn gp_division_preserves_scalar_failures_in_both_input_modes() {
+    let expression = GpRealExpr::Div(
+        Box::new(GpRealExpr::Input(0)),
+        Box::new(GpRealExpr::Input(1)),
+    );
+    // Addition of angles makes this expression zero, but the scalar
+    // division check cannot establish that fact within its sign budget.
+    let unresolved = (Real::e() + Real::one()).sin()
+        - Real::e().sin() * Real::one().cos()
+        - Real::e().cos() * Real::one().sin();
+    assert_eq!(
+        Real::zero() / &unresolved,
+        Err(hyperreal::Problem::UnknownZero)
+    );
+    let direct = expression.eval(&[Real::zero(), Real::zero()]);
+    let unknown = expression.eval(&[Real::zero(), unresolved.clone()]);
+    let inputs = HashMap::from([(0, Real::zero()), (1, unresolved), (2, Real::from(3))]);
+    let batch = eval_gp_batch(
+        &[
+            GpRealExpr::Div(
+                Box::new(GpRealExpr::Input(2)),
+                Box::new(GpRealExpr::Input(0)),
+            ),
+            GpRealExpr::Neg(Box::new(expression.clone())),
+            GpRealExpr::Div(
+                Box::new(GpRealExpr::Input(3)),
+                Box::new(GpRealExpr::Input(0)),
+            ),
+            GpRealExpr::Input(2),
+        ],
+        &inputs,
+    );
+    assert_eq!(
+        unknown,
+        Err(GpValidationIssue::DivisionFailed(
+            hyperreal::Problem::UnknownZero
+        ))
+    );
+    let failure = unknown.as_ref().unwrap_err();
+    assert_eq!(
+        std::error::Error::source(failure)
+            .and_then(|source| source.downcast_ref::<hyperreal::Problem>()),
+        Some(&hyperreal::Problem::UnknownZero)
+    );
+    assert_eq!(direct, Err(GpValidationIssue::DivisionByZero));
+    assert_eq!(batch[0], direct);
+    assert_eq!(batch[1], unknown);
+    assert_eq!(batch[2], Err(GpValidationIssue::MissingInput { input: 3 }));
+    assert_eq!(batch[3], Ok(Real::from(3)));
+    assert_eq!(
+        expression.eval(&[Real::from(6), Real::from(2)]),
+        Ok(Real::from(3))
+    );
+}
+
 /// Validate the supported arithmetic tree and evaluate (3 + 2) × 4.
 #[test]
 fn gp_real_expr_evaluates_exactly_after_validation() {

@@ -56365,6 +56365,33 @@ Local evidence branch `rustdoc-evolution-exports-20261217` at
 `8cbae0c39ebd313159aadc545d8f7256e83a2016` retains `docs/evidence/2026-12-17-evolution-exports`
 (26 files, 751,584 bytes, digest `96e170aafe8dc9afcbb87a9c1747fef38aff4e5ce663ff205d5406f921d6c459`).
 
+## Hyperevolution division diagnostics (17 December 2026)
+
+At `2242d89f252d7f3fb7a4a972fa4e64aa56124602` the shared evaluator in
+`crates/hyperevolution/src/gp.rs` discarded the scalar error in both
+dense and sparse calls. Reproduced four `UnsupportedDivision` results
+using an explicit zero and the sine addition identity for e and 1.
+Hyperreal left the latter zero unresolved at its division sign limit.
+
+For P6 and P37 evaluation now maps a proved zero to `DivisionByZero`
+and retains every other scalar cause in `DivisionFailed` and through
+`Error::source`. Exhaustive matches need the new variant. Kept the
+deprecated diagnostic for one release. Updated `docs/MIGRATIONS.md`,
+`crates/hyperevolution/README.md` and `crates/hyperevolution/CHANGELOG.md`.
+The regression in `crates/hyperevolution/tests/fitness.rs` checks both
+divisors, a zero numerator, nested propagation, missing input precedence,
+batch isolation and a successful retry.
+
+All-feature and default tests passed (41 and 40), along with all-target
+Clippy, public and private documentation and the fuzz manifest check.
+Both private inventories still report 160 direct derived member gaps.
+WASI passed 33 tests under Node. Formatting, 115 review hashes, 19
+audit tests and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-gp-division-20261217` at
+`3bcc58a4474b3923226b982d4e1d97455852cd11` retains `docs/evidence/2026-12-17-gp-division`
+(19 files, 675,012 bytes, digest `848532ad8f1c467f4b23681d2bc62430145ae3ff40b1cb06a7c3f741ef1a07de`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

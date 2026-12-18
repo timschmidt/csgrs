@@ -151,7 +151,10 @@ cannot silently enter the accepted archive.
   `validate` separately when admission depends on those limits.
 - `eval_gp_batch` evaluates a list of expressions against one sparse input
   map. Each expression has its own result in input order, including an error
-  for a missing slot.
+  for a missing slot. Both evaluators report a proved zero divisor as
+  `GpValidationIssue::DivisionByZero`. Other scalar failures retain their
+  cause in `DivisionFailed`. In particular, `Problem::UnknownZero` means
+  the evaluator could not establish that the divisor was nonzero.
 - `FitnessOracle::evaluate` supplies fitness, cost, dependencies, cache key
   and replay hooks. `evaluate_candidate_with_oracle` checks the returned
   candidate ID before exposing the report.
