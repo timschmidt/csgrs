@@ -58551,6 +58551,35 @@ Local evidence branch `rustdoc-wasi-listings-20261218` at
 `c40597de0c8cb5f85fe95e3260b2b584d21bb29d` retains `docs/evidence/2026-12-18-wasi-listings`
 (92 files, 1,144,058 bytes, digest `ba39ceb632ca616e1ee7cf33bed0d4e30447f59918e115c3815b7ca9d6312f4e`).
 
+## Alumina Q30 client evidence (18 December 2026)
+
+At `76d5d1032bc9f465dd1206cd4f9c5b3ebc1274a5` reproduced missing and repeated
+comparisons, incomplete or inconsistent timing rows, an overwritten
+log, missing test-command attribution and a supplementary Unicode
+path that failed TOML parsing. In
+`crates/hyperinterval/scripts/alumina_conformance.py` require an empty
+output directory, both completed test harnesses and all 300 cost rows
+in alternating order. Check sample identity, completed work, elapsed
+values and checksum agreement across both backends per operation.
+Preserve the test command and distinguish validation failure from
+process exit. Added `crates/hyperinterval/scripts/test_alumina_conformance.py`
+to `.github/workflows/hyperinterval.yml` and updated
+`crates/hyperinterval/conformance/README.md` (P26, P35–P37).
+
+Ran `crates/hyperinterval/conformance/alumina_q30.rs` and
+`crates/hyperinterval/conformance/fixed_cost.rs` with Rust 1.88.0.
+The historical pre-delegation firmware revision was absent locally.
+Used `7c23c4eddc6ae60a2865822d3cfafb4efab4b4aa` from the available
+Alumina checkout. All three comparisons passed. The original and
+updated runs matched on every sample identifier, operation count
+and checksum. No timing comparison or historical reproduction claimed.
+Four client tests, Zizmor, formatting, 22 inventory tests and 115
+integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-q30-client-20261218` at
+`e7aa1b3e26af169c7943cea521de0ac1c4e4a5b4` retains `docs/evidence/2026-12-18-q30-client`
+(21 files, 534,627 bytes, digest `76b21534e10b753c44f9cf57b9a03cc334aff5d1050c8fc0514fe1b023eefa76`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

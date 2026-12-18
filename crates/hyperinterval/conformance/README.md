@@ -18,17 +18,26 @@ python3 crates/hyperinterval/scripts/alumina_conformance.py \
   --firmware ../alumina-firmware --output /tmp/interval-alumina
 ```
 
-This creates an isolated dev-only Cargo workspace under the selected output
-directory. Firmware is not a production or normal dev dependency of the
+Use a new or empty output directory. The runner creates a separate
+development workspace there. Firmware is not a production or normal dev dependency of the
 published Hyperinterval package. The explicit output directory retains the
 manifest, lockfile and log for evidence. By default the client uses Rust 1.88.
+The runner requires successful reports for all three named comparisons.
+`result.json` records the firmware HEAD at startup, the test command, the
+last command and its exit code, any validation error and the runner status.
+Keep the firmware checkout stable. A commit ID alone cannot describe local
+edits or establish that the implementations are independent.
 
 Add `--bench` to collect 30 paired alternating samples for five Q30 operations,
 with exact output checks and separate warmup. The probe measures out-of-line
 calls on four successful input cases, including construction and materialized
 endpoints. It is not a full FOC, embedded-cycle or HIL benchmark. Raw samples
 stay in the chosen output directory; do not compare a successful row with an
-overflow/invalid row.
+overflow/invalid row. The runner reuses the generated lockfile for the
+probe. It checks all 300 rows in order, including alternating backends,
+positive elapsed nanoseconds, 65,536 operations per row and a consistent
+endpoint checksum per operation. Failed runs can leave partial evidence.
+Check the runner status before using the samples.
 
 ### Fixed-point Cartesian images
 
