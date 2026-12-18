@@ -224,12 +224,17 @@ SHA-256, so the identical package can be fetched again from crates.io:
 
 ## Adding evidence
 
-The retention budget in [`admission.md`](admission.md#7-complete-the-admission-record)
+The retention budget in [`admission.md`](admission.md#retention-budget)
 governs new records. Admission records in this repository stay short and cite
 evidence by repository path and digest. Raw material is committed to the
 evidence repository, and its record digest is added to `evidence-archive.tsv`.
-`scripts/check-repository-budget.sh` rejects archived roots and oversized files
-in this repository.
+Run `bash scripts/check-repository-budget.sh` after staging changes.
+It checks the Git index, including archived directories under individual
+crates. Multiple paths to the same blob each count toward the total.
+The board archive exception applies only to the per-file limit. Missing
+objects prevent a successful inventory. Run
+`python3 -B scripts/test-repository-budget.py` to check these rules
+in temporary repositories.
 
 ## Follow-on records
 

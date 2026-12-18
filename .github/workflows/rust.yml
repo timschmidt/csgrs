@@ -157,6 +157,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test evidence retention and size limits
+        run: python3 -B scripts/test-repository-budget.py
       - name: Keep generated evidence in the evidence repository
         run: bash scripts/check-repository-budget.sh
 

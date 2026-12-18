@@ -57810,6 +57810,30 @@ Local evidence branch `rustdoc-model-mesh-20261218` at
 `9e36fe8b7c49166695df76e00afbee1317fb11ba` retains `docs/evidence/2026-12-18-model-mesh`
 (28 files, 623,387 bytes, digest `b1a3b10598e9383aee6f35f814dd6597033c63d046c3c94692ba080cbc36707b`).
 
+## Staged evidence retention checks (18 December 2026)
+
+At `1bff49084f459db8f9e06d45c6993a0665929780` reviewed `scripts/check-repository-budget.sh`,
+the retention instructions in `docs/evidence-archive.md` and the
+budget job in `.github/workflows/rust.yml` (P6, P37, retention budget).
+Four regressions failed in `scripts/test-repository-budget.py`.
+The old command accepted nested evidence under a crate, extended
+the board exemption to a path with a trailing space, returned success
+for an unavailable object and counted one file in an empty index.
+
+Use Git's indexed sizes directly, check descendants of the crate
+evidence roots and preserve whitespace when comparing the single
+exempt path. The 4 MiB file limit and 256 MiB aggregate limit
+are unchanged. Five isolated Git tests passed and now run in CI.
+The staged total before this entry agreed with a separate recursive
+Git tree listing at 5,066 paths and 174,798,883 bytes. Passed
+ShellCheck, strict pedantic zizmor, formatting, 115 integration
+digests and 20 audit tests. Hosted CI was not run. Full workflows
+waived.
+
+Local evidence branch `rustdoc-budget-guard-20261218` at
+`fac63e931f2e0fa40cd7ec5bd5055ce502d91ef0` retains `docs/evidence/2026-12-18-budget-guard`
+(16 files, 497,137 bytes, digest `148c08b4faae7b98d395e916a7f2146c25123dc3f3c2be7e5c808805730a3525`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

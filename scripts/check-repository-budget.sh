@@ -11,6 +11,7 @@ archived_roots=(
   docs/evidence
   benchmarks/baselines
   'crates/*/docs/evidence'
+  ':(glob)crates/*/docs/evidence/**'
   crates/comparisons/audits
   crates/comparisons/integration
   crates/hyperspatial/verification
@@ -29,14 +30,21 @@ if [[ -n "${tracked}" ]]; then
   status=1
 fi
 
-sizes=$(git ls-files --format='%(objectname) %(path)' |
-  git cat-file --batch-check='%(objectsize) %(rest)')
-total=$(awk '{sum += $1} END {print sum + 0}' <<<"${sizes}")
-if ((total > max_total_bytes)); then
-  echo "error: tracked files total ${total} bytes; the budget is ${max_total_bytes}"
-  status=1
-fi
-while read -r size path; do
+# Ask Git for staged sizes directly. A missing object must fail the
+# inventory before any totals are reported. Git quotes embedded newlines.
+sizes=$(git ls-files --format='%(objectsize) %(path)')
+total=0
+count=0
+while IFS= read -r record; do
+  [[ -n "$record" ]] || continue
+  size=${record%% *}
+  path=${record#* }
+  if [[ ! "$size" =~ ^[0-9]+$ ]]; then
+    echo "error: no staged file size for ${path}" >&2
+    exit 1
+  fi
+  count=$((count + 1))
+  total=$((total + size))
   if ((size > max_file_bytes)); then
     allowed=false
     for candidate in "${allowed_large[@]}"; do
@@ -49,7 +57,11 @@ while read -r size path; do
   fi
 done <<<"${sizes}"
 
+if ((total > max_total_bytes)); then
+  echo "error: tracked files total ${total} bytes; the budget is ${max_total_bytes}"
+  status=1
+fi
 if ((status == 0)); then
-  echo "repository budget: $(wc -l <<<"${sizes}") files, ${total} bytes"
+  echo "repository budget: ${count} files, ${total} bytes"
 fi
 exit "${status}"
