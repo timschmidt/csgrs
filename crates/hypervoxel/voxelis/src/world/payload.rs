@@ -10,7 +10,7 @@ use super::{VoxChunk, VoxModel};
 use crate::{
     BlockId, VoxInterner, VoxelTrait,
     interner::{InternError, MAX_ALLOWED_DEPTH},
-    io::{consts::VTC_MAGIC, varint::decode_varint_u32_from_reader},
+    io::{consts::VTC_MAGIC, invalid, varint::decode_varint_u32_from_reader},
     spatial::VoxOpsBulkWrite,
 };
 
@@ -24,11 +24,6 @@ pub(super) struct Payload<T> {
     branches: Vec<[u32; 8]>,
     /// Distinct chunk positions and their file-local roots.
     chunks: Vec<(IVec3, u32)>,
-}
-
-/// Report an inconsistency in the serialized model record.
-fn invalid(reason: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 
 /// Read one bounded file-local pattern ID from the current stream position.

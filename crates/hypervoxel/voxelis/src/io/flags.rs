@@ -7,7 +7,7 @@ bitflags! {
   ///
   /// The reader checks the entire word with [`Self::from_bits`]. Only zero
   /// (plain bytes) and one (Zstandard) are valid. An unknown bit makes
-  /// [`Self::from_bits`] return `None` and the current file importer panics.
+  /// [`Self::from_bits`] return `None`. [`super::import::read_vtm`] reports `InvalidData`.
   /// The exporter writes [`Self::DEFAULT`], an alias of [`Self::COMPRESSED`].
   ///
   /// # Generated representation and operations

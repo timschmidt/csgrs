@@ -21,10 +21,11 @@ cell per chunk. Occupied chunks at negative and positive positions share
 the same world frame. Adjacent occupied cells hide their common face.
 The viewer draws the resulting surface with a single material.
 
-Startup requests 4 GiB for interner nodes. The importer buffers the file
-payload and decompressed bytes separately. Malformed VTM files can panic
-during decoding. At large coordinates, binary32 mesh vertices can coincide
-even when their voxel addresses differ.
+Startup requests 4 GiB for interner nodes. The viewer checks the stored
+edge length even when overriding it. Invalid files return an error before
+the window opens. The decoded payload and model tables need additional
+memory. The viewer does not cap the decoded byte count. At large coordinates,
+binary32 mesh vertices can coincide even when their voxel addresses differ.
 
 The viewer requires a graphics-capable desktop environment and its Bevy assets.
 It is a visualization adapter: the displayed primitive-float mesh is not exact

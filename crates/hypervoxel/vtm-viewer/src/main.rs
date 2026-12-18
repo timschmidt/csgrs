@@ -1,7 +1,7 @@
 //! Display a VTM model as a binary32 triangle mesh at the requested voxel resolution.
 
-use std::time::Instant;
 use std::{ffi::OsString, path::PathBuf};
+use std::{fs::File, io::BufReader, time::Instant};
 
 use bevy::color::palettes;
 use bevy::core_pipeline::Skybox;
@@ -20,7 +20,12 @@ use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin};
 use bevy_screen_diagnostics::{
     ScreenDiagnosticsPlugin, ScreenEntityDiagnosticsPlugin, ScreenFrameDiagnosticsPlugin,
 };
-use voxelis::{Lod, io::import::import_model_from_vtm, utils::mesh::MeshData, world::VoxModel};
+use voxelis::{
+    Lod,
+    io::import::{VtmReadOptions, read_vtm},
+    utils::mesh::MeshData,
+    world::VoxModel,
+};
 
 /// Install the model preview at startup and poll for wireframe changes each frame.
 struct GamePlugin;
@@ -228,8 +233,8 @@ fn arguments(
 }
 
 /// Override the stored chunk size, decode signed 32-bit voxel materials, then run the
-/// interactive viewer. The 4 GiB budget covers interner nodes. VTM decoding may panic
-/// on file, checksum or payload errors before the window opens.
+/// interactive viewer. The 4 GiB budget covers interner nodes. File, checksum and payload
+/// errors return before graphics initialization.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "tracy")]
     tracy_client::Client::start();
@@ -243,7 +248,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Using LOD level {lod}");
 
     println!("Opening VTM model {}", input.display());
-    let model = import_model_from_vtm(&input, memory_budget, Some(chunk_world_size));
+    let options = VtmReadOptions {
+        target_chunk_world_size: Some(chunk_world_size),
+        ..Default::default()
+    };
+    let model = read_vtm(BufReader::new(File::open(input)?), memory_budget, options)?;
 
     #[cfg(feature = "memory_stats")]
     {

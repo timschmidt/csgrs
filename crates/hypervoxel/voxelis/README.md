@@ -42,7 +42,10 @@ the default `numeric_voxel_impls` feature, common numeric types are supported.
 ## Features
 
 - `numeric_voxel_impls` implements `VoxelTrait` for numeric primitives.
-- `vtm` enables VTM import/export and its compression dependencies.
+- `vtm` enables model interchange. Use `io::import::read_vtm` to decode
+  one record from a reader and handle errors. Set
+  `VtmReadOptions::max_payload_bytes` to bound the uncompressed payload
+  separately from the node pool. The default leaves this length uncapped.
 - `memory_stats` records allocator/interner statistics.
 - `tracy` enables Tracy instrumentation.
 - `debug_trace_ref_counts` and `trace_greedy_timings` enable specialized

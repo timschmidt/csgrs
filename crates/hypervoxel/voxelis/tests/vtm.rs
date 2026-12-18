@@ -280,3 +280,181 @@ fn exporters_surface_final_flush_errors() {
         .is_err()
     );
 }
+
+/// Wrap explicit graph bytes in a version 1.0 header without the model writer.
+/// Nonzero reserved words and a two-byte name exercise the header offsets.
+#[cfg(feature = "numeric_voxel_impls")]
+fn vtm_frame(payload: &[u8], compressed: bool) -> Vec<u8> {
+    use md5::{Digest, Md5};
+
+    let mut frame = b"VoxTreeModel".to_vec();
+    frame.extend([1, 0, 0, u8::from(compressed), 0]);
+    frame.extend(2.5_f32.to_be_bytes());
+    frame.extend([0xff; 8]);
+    for bound in [3_i32, 2, 1] {
+        frame.extend(bound.to_be_bytes());
+    }
+    frame.extend([2, 0xc3, 0xa9]);
+    frame.extend(Md5::digest(payload));
+    let stored = if compressed {
+        zstd::encode_all(payload, 1).unwrap()
+    } else {
+        payload.to_vec()
+    };
+    frame.extend(u32::try_from(stored.len()).unwrap().to_be_bytes());
+    frame.extend(stored);
+    frame
+}
+
+/// Both encodings consume exactly one record even through one-byte refills.
+/// The decoded byte limit is inclusive and independent of stored compression.
+#[cfg(feature = "numeric_voxel_impls")]
+#[test]
+fn vtm_reader_consumes_one_frame_and_enforces_decoded_size() {
+    use voxelis::io::import::{VtmReadOptions, read_vtm};
+
+    let plain = vtm_frame(&[0; 12], false);
+    for compressed in [false, true] {
+        let frame = vtm_frame(&[0; 12], compressed);
+        let mut options = VtmReadOptions {
+            max_payload_bytes: Some(11),
+            ..Default::default()
+        };
+        assert_eq!(
+            read_vtm::<u8>(&frame[..], 4096, options)
+                .err()
+                .unwrap()
+                .kind(),
+            std::io::ErrorKind::FileTooLarge
+        );
+        options.max_payload_bytes = Some(12);
+        let pair = [frame, plain.clone()].concat();
+        let mut reader = BufReader::with_capacity(1, pair.as_slice());
+        let model = read_vtm::<u8>(&mut reader, 4096, options).unwrap();
+        assert_eq!(model.chunk_world_size, 2.5);
+        assert_eq!(model.world_bounds, glam::IVec3::new(3, 2, 1));
+        assert!(model.chunks.is_empty());
+        options.target_chunk_world_size = Some(1.25);
+        let next = read_vtm::<u8>(&mut reader, 4096, options).unwrap();
+        assert_eq!(next.chunk_world_size, 1.25);
+        assert!(reader.get_ref().is_empty());
+        assert!(reader.buffer().is_empty());
+    }
+}
+
+/// Truncation anywhere, even after a complete compressed stream with an
+/// overstated length, must fail. A declared u32 length cannot demand a buffer.
+#[cfg(feature = "numeric_voxel_impls")]
+#[test]
+fn vtm_reader_rejects_incomplete_storage_and_broken_compression() {
+    use voxelis::io::import::read_vtm;
+
+    for compressed in [false, true] {
+        let mut frame = vtm_frame(&[0; 12], compressed);
+        for end in 0..frame.len() {
+            assert!(
+                read_vtm::<u8>(&frame[..end], 4096, Default::default()).is_err(),
+                "{end}"
+            );
+        }
+        frame[60..64].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(
+            read_vtm::<u8>(&frame[..], 4096, Default::default())
+                .err()
+                .unwrap()
+                .kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+    }
+    let mut broken = vtm_frame(&[0; 12], true);
+    broken[64] ^= 1;
+    assert!(read_vtm::<u8>(&broken[..], 4096, Default::default()).is_err());
+}
+
+/// Distinguish malformed header, checksum and graph data from invalid
+/// caller choices. A scale override cannot make an invalid header valid.
+#[cfg(feature = "numeric_voxel_impls")]
+#[test]
+fn vtm_reader_checks_both_scales_and_classifies_failures() {
+    use std::io::ErrorKind::{InvalidData, InvalidInput};
+    use voxelis::io::import::{VtmReadOptions, read_vtm};
+
+    let failure = |bytes: &[u8], budget, target| {
+        let options = VtmReadOptions {
+            target_chunk_world_size: target,
+            ..Default::default()
+        };
+        read_vtm::<u8>(bytes, budget, options).err().unwrap().kind()
+    };
+    let frame = vtm_frame(&[0; 12], false);
+    for i in [0, 12, 14, 15, 16, 29, 42, 44, 64] {
+        let mut bad = frame.clone();
+        bad[i] = 0xff;
+        assert_eq!(failure(&bad, 4096, None), InvalidData, "offset {i}");
+    }
+    for size in [
+        -1.0_f32,
+        0.0,
+        -0.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ] {
+        let mut bad = frame.clone();
+        bad[17..21].copy_from_slice(&size.to_be_bytes());
+        assert_eq!(failure(&bad, 4096, Some(1.0)), InvalidData);
+        assert_eq!(failure(&frame, 4096, Some(size)), InvalidInput);
+    }
+    assert_eq!(failure(&frame, 0, None), InvalidInput);
+    assert_eq!(failure(&frame, usize::MAX, None), InvalidInput);
+    assert_eq!(failure(&vtm_frame(&[0; 13], true), 4096, None), InvalidData);
+}
+
+/// A reachable leaf needs a second slot after the empty sentinel.
+/// Retry the same file with two slots and read back its nonempty root.
+#[cfg(feature = "numeric_voxel_impls")]
+#[test]
+fn vtm_reader_propagates_pool_exhaustion_and_supports_retry() {
+    use voxelis::{VoxInterner, io::import::read_vtm, spatial::VoxOpsRead};
+
+    let mut payload = vec![0, 0, 0, 1, 1, 42, 0, 0, 0, 0, 0, 0, 0, 1];
+    payload.extend(b"VoxTreeChunk");
+    payload.extend([0; 12]);
+    payload.push(1);
+    let frame = vtm_frame(&payload, true);
+    let slot = VoxInterner::<u8>::node_size();
+    assert_eq!(
+        read_vtm::<u8>(&frame[..], slot, Default::default())
+            .err()
+            .unwrap()
+            .kind(),
+        std::io::ErrorKind::OutOfMemory
+    );
+    let model = read_vtm::<u8>(&frame[..], 2 * slot, Default::default()).unwrap();
+    let origin = glam::IVec3::ZERO;
+    assert_eq!(
+        model.chunks[&origin].get(&model.interner.read(), origin),
+        Some(42)
+    );
+}
+
+/// Invalid placement fields must be rejected before the destination opens.
+/// A positive scale override cannot repair a negative model dimension.
+#[cfg(feature = "numeric_voxel_impls")]
+#[test]
+fn vtm_export_rejects_invalid_placement_before_opening() {
+    use voxelis::{MaxDepth, io::export::export_model_to_vtm, world::VoxModel};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preserve.vtm");
+    std::fs::write(&path, b"previous model").unwrap();
+    let mut model = VoxModel::<u8>::empty(MaxDepth::new(0), 1.0, 4096);
+    for (scale, bound) in [(f32::NAN, 0), (0.0, 0), (f32::INFINITY, 1), (1.0, -1)] {
+        model.chunk_world_size = scale;
+        model.world_bounds.y = bound;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            export_model_to_vtm("model".into(), &path, &model);
+        }));
+        assert!(result.is_err(), "scale {scale}, bound {bound}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous model");
+    }
+}

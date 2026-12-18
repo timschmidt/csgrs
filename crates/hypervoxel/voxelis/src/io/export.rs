@@ -108,8 +108,9 @@ impl std::fmt::Display for ByteSize {
 /// Write a version 1.0 VTM model with big-endian header fields, a UTF-8 name,
 /// an MD5 digest of the uncompressed payload and level-seven Zstandard compression.
 /// The name must fit in 255 bytes and the stored payload length must fit in u32.
-/// Encoding and size checks precede opening the destination. I/O failures panic
-/// and can leave a partial file after writing begins.
+/// The chunk edge must be positive and finite and local dimensions nonnegative.
+/// Header validation and encoding failures panic before opening the destination.
+/// I/O failures panic and can leave a partial file after writing begins.
 pub fn export_model_to_vtm<T: VoxelTrait, P: AsRef<Path>>(
     name: String,
     path: &P,
@@ -120,6 +121,7 @@ pub fn export_model_to_vtm<T: VoxelTrait, P: AsRef<Path>>(
 
     print!("Exporting VTM model to {}", path.as_ref().display(),);
 
+    super::validate_placement(model.chunk_world_size, model.world_bounds).unwrap();
     let name_len = u8::try_from(name.len()).expect("VTM names must fit in 255 bytes");
     let flags = Flags::DEFAULT;
     let mut data = Vec::new();

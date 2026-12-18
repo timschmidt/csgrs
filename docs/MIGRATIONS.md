@@ -5,6 +5,22 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Voxelis VTM placement and read errors (2026-12-17)
+
+Use `voxelis::io::import::read_vtm` with a buffered file, the node
+budget and `VtmReadOptions` to handle a failed read as an `io::Error`.
+The optional `max_payload_bytes` applies to uncompressed data. It
+excludes decoder state, node storage and model tables. The default
+keeps the previous uncapped payload size. The existing path function
+`import_model_from_vtm` still panics on errors. Neither reader prints
+the file header.
+
+Supply positive finite chunk edge lengths, including the stored length
+when overriding placement. Negative local dimensions are invalid.
+Signed chunk positions remain supported. VTM export now rejects invalid
+placement before opening the destination. Both `vtm-export` and
+`vtm-viewer` report invalid models before export or graphics startup.
+
 ## Hypermesh face subdivision (2026-12-17)
 
 Handle `HypermeshError::TriangulationScalar(problem)` when solving for

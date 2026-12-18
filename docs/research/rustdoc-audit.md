@@ -55772,6 +55772,57 @@ Local evidence branch `rustdoc-voxel-flags-20261217` at
 `9b14d7bb5a19d8d99ae55ea9234041977eb7d3fb` retains `docs/evidence/2026-12-17-voxel-flags`
 (56 files, 1,122,254 bytes, digest `ff506d8e4564cd49307fb1c8a207a0e34ea76e17fe212e69dc05af75e601aa28`).
 
+## Voxelis VTM record and command errors (17 December 2026)
+
+Reviewed the P6, P35 and P37 boundary at `220069b7aa943e3456f149d591c29aa38b066703` in
+`crates/hypervoxel/voxelis/src/io/import.rs`, the VTM writer in
+`crates/hypervoxel/voxelis/src/io/export.rs`, the shared checks in
+`crates/hypervoxel/voxelis/src/io/mod.rs`, the flag contract in
+`crates/hypervoxel/voxelis/src/io/flags.rs`, node capacity in
+`crates/hypervoxel/voxelis/src/interner/mod.rs` and the graph parser
+and installer in `crates/hypervoxel/voxelis/src/world/payload.rs`.
+Checked both command callers in `crates/hypervoxel/vtm-export/src/main.rs`
+and `crates/hypervoxel/vtm-viewer/src/main.rs` and the three READMEs.
+
+Both parent commands panicked on six corruptions apiece. The same
+inputs returned InvalidData on both rebuilt binaries, preserving
+the OBJ destination. A valid empty record then exported successfully.
+The writer previously accepted NaN placement. It now checks the
+placement before opening the file. The existing path APIs retain
+panic behavior. The new stream reader propagates errors and accepts an
+optional decoded byte cap. Neither command sets the cap. Decoder state,
+maps and other host allocations fall outside the node pool budget.
+
+Five regressions in `crates/hypervoxel/voxelis/tests/vtm.rs` cover
+header and payload errors, every truncated prefix of two fixtures,
+maximum declared length, a one-byte reader, a following record, exact
+size limits, invalid placement and recovery with a second node slot.
+`crates/hypervoxel/vtm-export/tests/input.rs` and
+`crates/hypervoxel/vtm-viewer/tests/input.rs` check process failure
+before output or graphics startup. Both passed with default features,
+without defaults and with all features. The viewer's three unit tests
+passed in the latter two builds. ALSA development files were unpacked
+locally to link the installed runtime. No desktop session was tested.
+
+Voxelis passed 53 tests plus 30 doctests without features, 149 plus
+31 with defaults and VTM, and five and 14 VTM tests respectively
+with VTM alone and all features, plus 31 doctests each. The 14 also
+passed in release with VTM and memory statistics. Five legacy adapter
+tests and two voxelizer command tests passed. Public and private
+library docs, rendered method checks, tool private docs, all-target
+Clippy, formatting, staged replay, 115 review hashes and 19 audit tests
+passed. Full workflows were waived.
+
+All seven new VTM library declarations have attached prose. The 19
+bitflags gaps remain. Expanded test inventories found documentation on
+both new command tests, 14/14 VTM registrations and 59/91 Voxelis
+unit registrations. All 32 uncovered tests, their module and a helper
+are in the voxel tree file.
+
+Local evidence branch `rustdoc-vtm-reader-20261217` at
+`21f6f3f5f1436583953d981d3abcd436a7f05338` retains `docs/evidence/2026-12-17-vtm-reader`
+(59 files, 1,264,860 bytes, digest `625734a721d7d018b01c5cbf3416cc58994346699665d68396ce633f291487ee`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

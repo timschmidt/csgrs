@@ -115,6 +115,23 @@ impl<T: VoxelTrait> VoxInterner<T> {
     /// Initial entry reservation for each pattern table, independent of the node budget.
     const INITIAL_CAPACITY: usize = 16384;
 
+    /// Round down to complete node slots, including the empty sentinel.
+    /// The widest column must fit the host's vector layout independently
+    /// of the u32 index limit. This check does not allocate the columns.
+    pub(crate) fn node_capacity(budget: usize) -> Result<usize, &'static str> {
+        let slots = budget / Self::node_size();
+        if slots == 0 {
+            return Err("Requested budget is too small");
+        }
+        if slots >= u32::MAX as usize
+            || std::alloc::Layout::array::<Children>(slots).is_err()
+            || std::alloc::Layout::array::<T>(slots).is_err()
+        {
+            return Err("Requested budget is too large");
+        }
+        Ok(slots)
+    }
+
     /// Creates an interner whose node pools fit within `requested_budget`.
     ///
     /// The usable budget is rounded down to a whole number of node slots.
@@ -122,22 +139,14 @@ impl<T: VoxelTrait> VoxInterner<T> {
     /// # Panics
     ///
     /// Panics when the budget cannot hold one node or would require `u32::MAX`
-    /// or more slots. Map storage and release scratch are outside the pool budget.
+    /// or more slots, or a pool column exceeds the host vector size limit.
+    /// Map storage and release scratch are outside the pool budget.
     pub fn with_memory_budget(requested_budget: usize) -> Self {
         #[cfg(feature = "tracy")]
         let _span = tracy_client::span!("VoxInterner::with_memory_budget");
 
-        let single_node_size = Self::node_size();
-
-        let nodes_capacity = requested_budget / single_node_size;
-        let actual_budget = nodes_capacity * single_node_size;
-
-        assert!(nodes_capacity > 0, "Requested budget is too small");
-        assert!(actual_budget > 0, "Requested budget is too small");
-        assert!(
-            nodes_capacity < u32::MAX as usize,
-            "Requested budget is too large"
-        );
+        let nodes_capacity =
+            Self::node_capacity(requested_budget).unwrap_or_else(|reason| panic!("{reason}"));
 
         let free_indices = Vec::with_capacity(nodes_capacity);
 
@@ -181,8 +190,8 @@ impl<T: VoxelTrait> VoxInterner<T> {
         #[cfg(feature = "memory_stats")]
         let stats = InternerStats {
             requested_budget,
-            actual_budget,
-            node_size: single_node_size,
+            actual_budget: nodes_capacity * Self::node_size(),
+            node_size: Self::node_size(),
             nodes_capacity,
             total_allocations: 1,
             total_deallocations: 0,

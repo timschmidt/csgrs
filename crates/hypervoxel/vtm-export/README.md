@@ -12,9 +12,15 @@ Run it from the workspace with:
 cargo run -p vtm-export --release -- model.vtm model.obj
 ```
 
-The tool loads the model with a 1 GiB interner budget and exports a render mesh;
-OBJ output is a sampled interchange artifact, not exact source geometry. Enable
-the `tracy` feature for profiling.
+The tool checks the input before opening the OBJ destination. Invalid
+models return an error and leave any existing output intact. The 1 GiB
+budget covers interner nodes. Decoded bytes and model tables need
+additional memory. There is no decoded byte limit. The output file stem
+must be valid UTF-8 because it supplies the OBJ object name. Write failures
+can leave partial output.
+
+The OBJ mesh represents the sampled surface. Enable the `tracy` feature
+for profiling.
 
 ## References
 
