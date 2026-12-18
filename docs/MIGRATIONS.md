@@ -5,6 +5,14 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh radial scratch storage (2026-12-17)
+
+Handle `HypermeshError::ReservationFailed` if the allocator refuses
+space for a radial ring or its coincident layer boundaries. Both
+reservations now precede the side joins for that edge. A size that
+cannot fit still yields `CapacityOverflow`. Retry from the original
+operands after a refusal.
+
 ## Hypermesh facet assembly (2026-12-17)
 
 Handle `HypermeshError::ReservationFailed` for refused growth of the

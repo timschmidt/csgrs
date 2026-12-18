@@ -1649,6 +1649,9 @@ fn triangle_orientation(source: [u32; 3], canonical: [u32; 3]) -> HypermeshResul
     }
 }
 
+/// Recover the retained component and authored face of a radial crossing. Use the face
+/// itself when no component entry is available. An absent contribution cannot identify a
+/// layer.
 fn radial_source_layer(
     radial: &RadialUse,
     contributions: &[FacetContribution],
@@ -1668,6 +1671,10 @@ fn radial_source_layer(
     ))
 }
 
+/// Test the cyclic interval just after `from` through `to` inclusive. Every source
+/// component encountered must have as many entries as exits. Check distinct, in-range
+/// positions and propagate missing sheet identities. Recounting each component takes
+/// quadratic time in the interval length and no extra allocation.
 fn radial_layer_boundaries_share_stratum(
     from: u32,
     to: u32,
@@ -1713,6 +1720,13 @@ fn radial_layer_boundaries_share_stratum(
     Ok(true)
 }
 
+/// Assemble the general cyclic order for one nonempty group of edge uses. Require indexed
+/// facets, valid opposite vertices and two side nodes per sheet. Order the rays by angular
+/// half and orientation under the shared policy, reversing the component tie order on
+/// exit. Only a proved cancelling bundle may occupy a single ray. Join successive sides,
+/// then connect matching layers across adjacent rays only with source continuity and
+/// balanced crossings. Scratch is reusable. Discard the in-progress partition if topology
+/// or a decision fails.
 #[allow(clippy::too_many_arguments)]
 fn assemble_radial_ring(
     decisions: &DecisionContext,
@@ -1730,11 +1744,7 @@ fn assemble_radial_ring(
     sets: &mut CellDisjointSets,
 ) -> HypermeshResult<()> {
     radial.clear();
-    radial
-        .try_reserve(uses.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface radial ring scratch",
-        })?;
+    reserve_more(radial, uses.len(), "surface radial ring scratch")?;
     for edge_use in uses {
         let after_side = facet_side(facets, edge_use.facet, edge, true)?;
         let contribution = contributions.get(edge_use.sheet as usize).ok_or(
@@ -1769,7 +1779,11 @@ fn assemble_radial_ring(
     let coplanar = |left: &RadialUse, right: &RadialUse| {
         sheets_share_plane_class(face_planes, contributions, left.sheet, right.sheet)
     };
-    let reference = radial[0];
+    let &reference = radial
+        .first()
+        .ok_or(HypermeshError::SurfaceArrangementFailed {
+            reason: "surface radial edge has fewer than two geometric rays",
+        })?;
     for index in 1..radial.len() {
         radial[index].half = if radial[index].opposite == radial[index - 1].opposite {
             radial[index - 1].half
@@ -1837,6 +1851,14 @@ fn assemble_radial_ring(
         });
     }
 
+    // Both scratch reservations must succeed before joining any sides.
+    layer_boundaries.clear();
+    reserve_more(
+        layer_boundaries,
+        radial.len(),
+        "surface coincident layer boundaries",
+    )?;
+
     // Every contribution is one authored sheet. Equal geometric rays are a
     // zero-angle stack rather than one collapsed interface, so the ordinary
     // cyclic successor relation creates the intermediate winding strata.
@@ -1853,12 +1875,6 @@ fn assemble_radial_ring(
     // across this edge. This retained adjacency joins coincident layers across
     // triangulation and manifold edges, while a sheet that diverges simply has
     // no compatible boundary and remains distinct.
-    layer_boundaries.clear();
-    layer_boundaries
-        .try_reserve(radial.len())
-        .map_err(|_| HypermeshError::CapacityOverflow {
-            operation: "surface coincident layer boundaries",
-        })?;
     let mut group_start = 0;
     let mut ray_group = 0_u32;
     while group_start < radial.len() {
@@ -2061,6 +2077,9 @@ fn try_assemble_two_face_transverse_ring(
     Ok(true)
 }
 
+/// Borrow one contribution range from a flat table. Check both offset entries and reject
+/// reversed or out-of-bounds ranges. The caller decides whether an empty row is
+/// meaningful.
 fn checked_contribution_row<'a>(
     contribution_offsets: &[u32],
     contributions: &'a [FacetContribution],
@@ -2081,6 +2100,9 @@ fn checked_contribution_row<'a>(
     contributions.get(start..end).ok_or(MALFORMED)
 }
 
+/// Resolve both sheet contributions before looking for proof of distinct rays. A missing
+/// sheet is malformed incidence. A negative result leaves the relation to geometric
+/// predicates.
 fn sheets_have_retained_radial_separation(
     left: u32,
     right: u32,
@@ -2109,6 +2131,8 @@ fn sheets_have_retained_radial_separation(
     ))
 }
 
+/// Accept subdivisions of one source face or a canonical pair found in the sorted list of
+/// retained manifold neighbors. Distinct face IDs alone give no separation proof.
 fn source_faces_have_retained_radial_separation(
     left: u32,
     right: u32,
@@ -2122,6 +2146,9 @@ fn source_faces_have_retained_radial_separation(
         })
 }
 
+/// Find the sorted edge in the canonical triangle cycle. The sector after a forward edge
+/// is on the front and the sector before it is on the back. Reverse these sides for
+/// reverse traversal. Reject absent facets and edges.
 fn facet_side(
     facets: &[PendingFacet],
     facet: u32,
@@ -2150,6 +2177,8 @@ fn facet_side(
     Ok(if after { after_side } else { 1 - after_side })
 }
 
+/// Map an incident sheet to its front or back node in the paired side table. Check
+/// incidence and index arithmetic. The caller sizes the table from the same sheet count.
 fn facet_side_node(
     facets: &[PendingFacet],
     facet: u32,
@@ -2166,6 +2195,9 @@ fn facet_side_node(
         })
 }
 
+/// Place a valid ray in the half-turn starting at the reference ray or the one starting at
+/// its antipode. For coplanar apices use the projected dot sign to choose the boundary.
+/// Propagate unresolved predicates and reject a zero projection on this path.
 fn radial_half(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -2199,6 +2231,9 @@ fn radial_half(
     }
 }
 
+/// Order rays already assigned to the same angular half. A positive triple product puts
+/// the left ray first. Within a plane accept like directions as equal and reject antipodal
+/// or degenerate projections. Repeated apex IDs compare equal without a predicate.
 fn compare_radial_rays(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -2227,6 +2262,9 @@ fn compare_radial_rays(
     }
 }
 
+/// Recognize a shared radial direction by common apex ID or by coplanarity and a positive
+/// projected dot product. Opposite rays are distinct. A zero projected dot for coplanar
+/// distinct apices indicates degeneracy. Decisions use the caller’s certainty policy.
 fn same_radial_ray(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -2299,6 +2337,9 @@ fn radial_triple_classification(
         })
 }
 
+/// Classify the dot product of the two apex displacements perpendicular to the edge,
+/// scaled by squared edge length. Prefer the exact rational sign, then decide the factored
+/// expression under policy. Reject absent point IDs.
 fn radial_dot_classification(
     decisions: &DecisionContext,
     points: &[Point3],
@@ -2322,6 +2363,9 @@ fn radial_dot_classification(
     classify_real(decisions, &perpendicular_dot)
 }
 
+/// Sign the dot product of the two edge–apex cross products as a sum of twelve signed
+/// rational products. Return `None` if any vector component lacks a borrowed exact
+/// rational value, so the caller can use general scalar arithmetic.
 fn exact_radial_perpendicular_dot_ordering(
     direction: &Vector3,
     left: &Vector3,
@@ -2370,6 +2414,8 @@ fn exact_radial_perpendicular_dot_ordering(
     ))
 }
 
+/// Resolve an arrangement point ID or report broken topology before constructing an edge
+/// vector or a facet.
 fn point_by_id(points: &[Point3], point: u32) -> HypermeshResult<&Point3> {
     points
         .get(point as usize)
@@ -5444,6 +5490,105 @@ mod tests {
         }
     }
 
+    /// An empty edge fan has no reference direction and cannot join sides.
+    #[test]
+    fn radial_ring_rejects_empty_incidence() {
+        let decisions = crate::test_support::approximate_decisions();
+        let mut sets = CellDisjointSets::new(0).unwrap();
+        assert_eq!(
+            assemble_radial_ring(
+                &decisions,
+                &[],
+                &[],
+                [0, 1],
+                false,
+                &[],
+                &mut Vec::new(),
+                &mut Vec::new(),
+                &[],
+                &[],
+                &[],
+                None,
+                &mut sets,
+            ),
+            Err(HypermeshError::SurfaceArrangementFailed {
+                reason: "surface radial edge has fewer than two geometric rays",
+            })
+        );
+    }
+
+    /// Two coincident sheets continue across the same straight edge.
+    /// Their zero-angle stratum must still connect after a refused scratch buffer.
+    #[test]
+    fn radial_ring_refusals_allow_rebuilding_three_strata() {
+        let decisions = crate::test_support::approximate_decisions();
+        let points = [p(0, 0, 0), p(1, 0, 0), p(0, 1, 0), p(0, -1, 0)];
+        let edge = [0, 1];
+        let facets = [2, 3].map(|opposite| PendingFacet {
+            vertices: [0, 1, opposite],
+        });
+        let uses = [0, 1, 2, 3].map(|sheet| EdgeUse {
+            edge,
+            facet: sheet / 2,
+            sheet,
+            opposite: 2 + sheet / 2,
+        });
+        let contributions = [0, 1, 2, 3].map(|sheet| FacetContribution {
+            face: sheet % 2,
+            orientation: if sheet < 2 { -1 } else { 1 },
+        });
+        // Preallocate the first table when targeting the second. Their
+        // element layouts can coincide.
+        for (capacity, layout, stage) in [
+            (
+                0,
+                std::alloc::Layout::array::<RadialUse>(4).unwrap(),
+                "surface radial ring scratch",
+            ),
+            (
+                4,
+                std::alloc::Layout::array::<SheetLayerBoundary>(4).unwrap(),
+                "surface coincident layer boundaries",
+            ),
+        ] {
+            let mut radial = Vec::with_capacity(capacity);
+            let mut boundaries = Vec::new();
+            let mut build = |sets: &mut CellDisjointSets| {
+                assemble_radial_ring(
+                    &decisions,
+                    &points,
+                    &facets,
+                    edge,
+                    false,
+                    &uses,
+                    &mut radial,
+                    &mut boundaries,
+                    &contributions,
+                    &[0, 1],
+                    &[],
+                    None,
+                    sets,
+                )
+            };
+            let mut initial = CellDisjointSets::new(8).unwrap();
+            let result = crate::test_allocation::refuse(Some(layout), 0, || build(&mut initial));
+            assert_eq!(
+                initial.parents,
+                [0, 1, 2, 3, 4, 5, 6, 7],
+                "{stage}: {result:?}"
+            );
+            crate::test_support::assert_refusal(result, stage);
+            build(&mut initial).unwrap();
+            assert_eq!(
+                radial.iter().map(|r| r.sheet).collect::<Vec<_>>(),
+                [0, 1, 3, 2]
+            );
+            assert_eq!(boundaries.len(), 2);
+            assert_eq!(initial.into_cells(), (vec![0, 1, 2, 0, 1, 0, 0, 2], 3));
+            assert_eq!(decisions.certainty(), MeshCertainty::Certified);
+        }
+    }
+
     /// The two initial arena allocations and each identity-list reservation
     /// retain independent native causes. A retry must record exactly one alias.
     #[test]
@@ -5679,6 +5824,8 @@ mod tests {
         assert_eq!(work.contacts.capacity(), 0);
     }
 
+    /// Only connect zero-angle layers when the intervening crossings balance by source
+    /// component. An unrelated unmatched crossing must block the continuation.
     #[test]
     fn retained_component_balance_prevents_coincident_layer_bypass() {
         let make_radial = |components: [u32; 6], positive: [bool; 6]| {
@@ -5957,6 +6104,8 @@ mod tests {
         );
     }
 
+    /// Collect facet orientations selected by a built-in Boolean and check for a nonempty,
+    /// edge-balanced boundary.
     fn selected_facets_are_closed(
         cells: &SurfaceCellComplex,
         operation: crate::winding::BooleanOp,
@@ -5969,6 +6118,9 @@ mod tests {
         )
     }
 
+    /// Check a full row of −1, 0 and +1 selections by counting both directions of every
+    /// retained edge. Require at least one edge. This permits balanced nonmanifold
+    /// incidence and does not prove embedding.
     fn facet_classifications_are_closed(
         cells: &SurfaceCellComplex,
         classifications: &[i8],
@@ -6948,6 +7100,8 @@ mod tests {
         }
     }
 
+    /// Require two tetrahedra touching along one edge to expose three winding states and a
+    /// balanced eight-face union. Their regularized intersection has no selected facets.
     #[test]
     fn edge_tangent_closed_shells_build_one_nonmanifold_radial_component() {
         let mut polygons = tetrahedron([0, 0, 0], 4, 0, 0, 0, 0, 2);
@@ -6997,6 +7151,9 @@ mod tests {
         }
     }
 
+    /// Check the four winding states across an oppositely oriented shared triangle of
+    /// distinct operands. Verify Boolean selections in both difference directions and
+    /// materialize the reverse difference.
     #[test]
     fn opposite_side_face_coincidence_classifies_shared_interface_once() {
         let a = p(4, 0, 0);
@@ -7074,6 +7231,8 @@ mod tests {
         }
     }
 
+    /// Keep both sources of a same-operand interface while verifying its zero jump, equal
+    /// side windings and exclusion from the materialized six-face union.
     #[test]
     fn same_operand_opposite_side_coincidence_removes_the_internal_sheet_cycle() {
         let a = p(4, 0, 0);
@@ -8082,6 +8241,8 @@ mod tests {
         );
     }
 
+    /// An unresolved coplanarity decision must block strict ray equality and qualify the
+    /// accepted equality under the 512-bit terminal policy.
     #[test]
     fn radial_equality_obeys_strict_and_approximate_512_terminal_policy() {
         let symbolic_zero = terminally_unresolved_zero();
@@ -8291,6 +8452,8 @@ mod tests {
         assert_eq!(declined.into_cells().1, 8);
     }
 
+    /// Compare the signed product schedule against the factored dot identity on every
+    /// triple of vectors in the integer cube from −1 to 1, including zero directions.
     #[test]
     fn sign_only_radial_dot_matches_the_factored_exact_polynomial() {
         let mut vectors = Vec::with_capacity(27);
@@ -8326,6 +8489,8 @@ mod tests {
         }
     }
 
+    /// Distinguish equal source faces, a retained pair, an unproved pair and an
+    /// out-of-range contribution during radial separation lookup.
     #[test]
     fn retained_radial_separation_requires_shared_face_or_proved_pair() {
         let contributions = [

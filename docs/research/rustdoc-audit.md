@@ -55614,6 +55614,41 @@ Local evidence branch `rustdoc-facet-cells-20261217` at
 `0bc4086cce9315dcd1953cc7a1e6bf5abf60ca77` retains `docs/evidence/2026-12-17-facet-cells`
 (51 files, 1,595,027 bytes, digest `dc931b24b70fffb1c6f82c45f6d2940327eea83202b8b8bc1b851dfccbd84526`).
 
+## Hypermesh radial rings and layer continuity (17 December 2026)
+
+Reviewed lines 1652–2380 of `crates/hypermesh/src/surface_arrangement.rs`
+at `df09dc84a9e67798a29efbfe9b6bc8d57de309cc` for P6, P21 and P22. Traced the transverse
+shortcut, the general half-turn order, the sign of the projected dot
+product, checked contribution rows, and joins between coincident
+layers. Inspected the existing two-frame permutation comparison, the
+27³ rational dot checks, the component balance counterexample and
+interface selection through materialization.
+
+An empty internal edge group panicked while fetching its reference
+ray. Refusing either scratch table lost the allocator diagnostic.
+The parent had already joined four pairs of sides on the second
+refusal. Check for an empty ring and reserve both tables before the
+first join. Two new tests passed. The refusal test checks all eight
+parents before reusing the same partition and scratch. It checks
+sheet order, both layer boundaries and three independently expected
+cell labels. Later topology failures still require discarding the
+local partition.
+
+Fourteen library declarations closed, leaving 20 and 339 derived
+members in the hidden inventory. All 316 visible methods on 126
+pages passed rendered checks. Expanded unit registration coverage
+reached 277/299 default and 280/302 all features. The library and
+seven integration targets passed 362 and 367 tests respectively.
+Public and private Rustdoc, all-target Clippy, 41 migration names,
+csgrs library and Hypermesh fuzz bin checks, 115 review hashes,
+14 scope tests, five registration checks, formatting and staged
+replay passed. Full workflows were waived. Cell winding and per-face
+subdivision remain separate.
+
+Local evidence branch `rustdoc-radial-rings-20261217` at
+`93e986c5d22835100c25c066e6ef47b1204503c1` retains `docs/evidence/2026-12-17-radial-rings`
+(38 files, 1,540,213 bytes, digest `3b1d40b3fffde5f3c24fc06bfe019b2212f31fa2bf3662b16ee61b8ece4ebf2c`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
