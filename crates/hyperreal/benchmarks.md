@@ -29,6 +29,8 @@ The Hyperreal score is the arithmetic mean of the fastest of five wall-clock pro
 
 <!-- END promoted_slow_offender_score -->
 
+The numerical, scalar and library catalogues retain historical timings. For 33 rows previously absent or listed under obsolete names, the mean and interval come from the [complete report](#all-criterion-results) below, matched by full Criterion ID. These are not fresh measurements. The historical interval headings do not establish a confidence level.
+
 Historical tables headed “95% CI” used a fixed label. Their confidence level requires verification against the original Criterion estimates. Historical “not run” cells also include missing or unreadable data.
 
 <!-- BEGIN numerical_micro -->
@@ -38,9 +40,9 @@ Low-level `Computable` microbenchmarks for approximation kernels, caches, struct
 
 ### `computable_cache`
 
-Cold versus cached approximation of basic `Computable` expressions.
+Approximation at p=-128 on clones of retained inputs or after an explicit warmup. Cloning can share cached evidence.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `computable_cache/ratio_approx_cold_p128` | 23.10 ns | 23.02 ns - 23.18 ns | Approximates a rational value at p=-128 from a fresh clone. |
 | `computable_cache/ratio_approx_cached_p128` | 18.91 ns | 18.88 ns - 18.94 ns | Repeats an already cached rational approximation at p=-128. |
@@ -51,50 +53,50 @@ Cold versus cached approximation of basic `Computable` expressions.
 
 ### `computable_bounds`
 
-Structural sign and bound discovery for deep or perturbed computable trees.
+Sign queries and structural facts. The precision floor limits outer requests. Neither a decision nor a particular proof path is required.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
-| `computable_bounds/deep_scaled_product_sign` | not run | not run | Finds the sign of a deep scaled product. |
-| `computable_bounds/scaled_square_sign` | not run | not run | Finds the sign of repeated squaring with exact scale factors. |
-| `computable_bounds/sqrt_scaled_square_sign` | not run | not run | Finds the sign after taking a square root of a scaled square. |
-| `computable_bounds/deep_structural_bound_sign` | not run | not run | Finds sign through repeated multiply/inverse/negate structural transformations. |
-| `computable_bounds/deep_structural_bound_sign_cached` | not run | not run | Reads the cached sign of the deep structural-bound chain. |
+| `computable_bounds/deep_scaled_product_sign_until_p2000` | 5.71 ns | 5.70 ns - 5.73 ns | Asks for the sign of pi times (7/8)^200 at a floor of -2000. |
+| `computable_bounds/scaled_square_sign_until_p2000` | 5.73 ns | 5.71 ns - 5.76 ns | Queries the sign of (7 pi / 8)^64 at a floor of -2000. |
+| `computable_bounds/sqrt_scaled_square_sign_until_p2000` | 56.30 ns | 53.14 ns - 59.48 ns | Queries the sign of the square root of (7 pi / 8)^64 at a floor of -2000. |
+| `computable_bounds/deep_structural_bound_sign_until_p2000` | 5.75 ns | 5.73 ns - 5.78 ns | Queries the sign after 200 steps of x → 8/(7x) at a floor of -2000. |
+| `computable_bounds/deep_structural_bound_sign_until_cached` | 4.00 ns | 3.99 ns - 4.01 ns | Repeats the sign query at a floor of -2000 on the prequeried chain. |
 | `computable_bounds/deep_structural_bound_facts_cached` | 8.60 ns | 8.52 ns - 8.70 ns | Reads cached structural facts for the deep structural-bound chain. |
-| `computable_bounds/perturbed_scaled_product_sign` | not run | not run | Finds sign for a deeply scaled value with a tiny perturbation. |
-| `computable_bounds/perturbed_scaled_product_sign_until` | not run | not run | Refines sign for the perturbed scaled product only to p=-128. |
-| `computable_bounds/pi_minus_tiny_sign` | not run | not run | Finds sign for pi minus a tiny exact rational. |
-| `computable_bounds/pi_minus_tiny_sign_cached` | not run | not run | Reads cached sign for pi minus a tiny exact rational. |
-| `computable_bounds/exp_unknown_sign_arg_sign` | not run | not run | Finds sign for exp(1 - pi), where exp can prove positivity structurally. |
-| `computable_bounds/exp_unknown_sign_arg_sign_cached` | not run | not run | Reads cached sign for exp(1 - pi). |
-| `computable_bounds/mixed_pi_e_sign_until_p0_cold` | 605.62 ns | 599.43 ns - 611.70 ns | Certifies a fresh mixed pi/e expression with the bounded binary64 interval filter. |
-| `computable_bounds/near_pi_sign_until_p64_cold` | 525.02 ns | 517.52 ns - 532.66 ns | Certifies a fresh close pi/rational difference at its permitted p=-64 floor. |
-| `computable_bounds/near_pi_sign_until_p0_inconclusive_cold` | 867.83 ns | 859.69 ns - 876.41 ns | Preserves an inconclusive p=0 result for the same close pi/rational difference. |
-| `computable_bounds/unsupported_sin_difference_sign_until_p0_cold` | 1.029 us | 1.022 us - 1.037 us | Measures bounded-filter rejection and arbitrary-precision fallback for an unsupported sine expression. |
-| `computable_bounds/unsupported_sin_difference_sign_until_p64_cold` | 4.380 us | 4.364 us - 4.401 us | Measures algebraic-certificate rejection after ordinary refinement reaches p=-64. |
+| `computable_bounds/perturbed_scaled_product_sign_until_p2000` | 5.75 ns | 5.73 ns - 5.77 ns | Queries the sign of (pi + 1/1024) times (7/8)^200 at a floor of -2000. |
+| `computable_bounds/perturbed_scaled_product_sign_until_p128` | 5.75 ns | 5.73 ns - 5.78 ns | Queries the same perturbed product at a floor of -128. |
+| `computable_bounds/pi_minus_tiny_sign_until_p2000` | 6.09 ns | 6.05 ns - 6.14 ns | Queries the sign of pi minus 2^-200 at a floor of -2000. |
+| `computable_bounds/pi_minus_tiny_sign_until_cached` | 4.00 ns | 3.99 ns - 4.00 ns | Repeats the sign query for pi minus 2^-200 after a warmup at -2000. |
+| `computable_bounds/exp_unknown_sign_arg_sign_until_p2000` | 6.10 ns | 6.09 ns - 6.11 ns | Queries the sign of exp(1 - pi) at a floor of -2000. |
+| `computable_bounds/exp_unknown_sign_arg_sign_until_cached` | 4.01 ns | 4.00 ns - 4.02 ns | Repeats the sign query for exp(1 - pi) after a warmup at -2000. |
+| `computable_bounds/mixed_pi_e_sign_until_p0_cold` | 605.62 ns | 599.43 ns - 611.70 ns | Queries the sign of pi² − 29e/21 at a floor of zero. |
+| `computable_bounds/near_pi_sign_until_p64_cold` | 525.02 ns | 517.52 ns - 532.66 ns | Queries the sign of pi − 103993/33102 at a floor of -64. |
+| `computable_bounds/near_pi_sign_until_p0_inconclusive_cold` | 867.83 ns | 859.69 ns - 876.41 ns | Queries the same pi difference at a floor of zero, allowing an unresolved sign. |
+| `computable_bounds/unsupported_sin_difference_sign_until_p0_cold` | 1.029 us | 1.022 us - 1.037 us | Queries the sign of a close sine/rational difference at a floor of zero. |
+| `computable_bounds/unsupported_sin_difference_sign_until_p64_cold` | 4.380 us | 4.364 us - 4.401 us | Queries the same sine difference at a floor of -64. |
 
 ### `computable_algebraic_roots`
 
-Explicit bounded-degree roots and exact algebraic-zero certification.
+Root construction, interval requests and sign refinement. The historical labels do not imply a particular representation or successful certification.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `computable_algebraic_roots/root5_construct` | 193.38 ns | 193.09 ns - 193.69 ns | Constructs the non-perfect fifth root of 17. |
-| `computable_algebraic_roots/root5_interval_p128_cold` | 2.932 us | 2.920 us - 2.947 us | Computes a p=-128 certified interval for a freshly constructed fifth root. |
-| `computable_algebraic_roots/root5_interval_p2048_cold` | 98.993 us | 98.868 us - 99.162 us | Computes a p=-2048 certified interval for a freshly constructed fifth root. |
-| `computable_algebraic_roots/root9_interval_p128_cold` | 5.740 us | 5.716 us - 5.768 us | Computes a p=-128 certified interval at the explicit-root degree cap. |
-| `computable_algebraic_roots/root9_interval_p2048_cold` | 272.922 us | 272.424 us - 273.477 us | Computes a p=-2048 certified interval at the explicit-root degree cap. |
-| `computable_algebraic_roots/root10_interval_p128_fallback_cold` | 5.866 us | 5.858 us - 5.874 us | Exercises the retained exp/ln fallback just above the explicit-root degree cap. |
-| `computable_algebraic_roots/eighth_root_near_dyadic_sign_p64_cold` | 5.963 us | 5.941 us - 5.989 us | Certifies an ordinary nonzero eighth-root difference before algebraic zero metadata is needed. |
-| `computable_algebraic_roots/ramanujan_one_zero_sign_p2048_cold` | 43.311 us | 43.160 us - 43.476 us | Certifies the first archived Ramanujan radical identity as exactly zero. |
-| `computable_algebraic_roots/ramanujan_two_zero_sign_p2048_cold` | 126.520 us | 126.210 us - 126.897 us | Certifies the nested archived Ramanujan radical identity as exactly zero. |
-| `computable_algebraic_roots/many_digits_c10_zero_sign_p2048_cold` | 40.113 us | 40.029 us - 40.207 us | Certifies the archived mixed cube/fifth-root C10 identity as exactly zero. |
+| `computable_algebraic_roots/root5_interval_p128_cold` | 2.932 us | 2.920 us - 2.947 us | Requests a certified rational interval at p=-128 for the fifth root of 17. |
+| `computable_algebraic_roots/root5_interval_p2048_cold` | 98.993 us | 98.868 us - 99.162 us | Requests a certified rational interval at p=-2048 for the fifth root of 17. |
+| `computable_algebraic_roots/root9_interval_p128_cold` | 5.740 us | 5.716 us - 5.768 us | Requests a certified rational interval at p=-128 for the ninth root of 17. |
+| `computable_algebraic_roots/root9_interval_p2048_cold` | 272.922 us | 272.424 us - 273.477 us | Requests a certified rational interval at p=-2048 for the ninth root of 17. |
+| `computable_algebraic_roots/root10_interval_p128_fallback_cold` | 5.866 us | 5.858 us - 5.874 us | Requests a certified rational interval at p=-128 for the tenth root of 17. |
+| `computable_algebraic_roots/eighth_root_near_dyadic_sign_p64_cold` | 5.963 us | 5.941 us - 5.989 us | Requests sign refinement for an eighth root minus a nearby dyadic at a floor of -64. |
+| `computable_algebraic_roots/ramanujan_one_zero_sign_p2048_cold` | 43.311 us | 43.160 us - 43.476 us | Requests sign refinement for the first Ramanujan identity at a floor of -2048. |
+| `computable_algebraic_roots/ramanujan_two_zero_sign_p2048_cold` | 126.520 us | 126.210 us - 126.897 us | Requests sign refinement for the nested Ramanujan identity at a floor of -2048. |
+| `computable_algebraic_roots/many_digits_c10_zero_sign_p2048_cold` | 40.113 us | 40.029 us - 40.207 us | Requests sign refinement for the C10 radical identity at a floor of -2048. |
 
 ### `computable_compare`
 
 Ordering and absolute-comparison shortcuts.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `computable_compare/compare_to_opposite_sign` | 11.08 ns | 11.08 ns - 11.09 ns | Compares values with known opposite signs. |
 | `computable_compare/compare_to_exact_msd_gap` | 18.55 ns | 18.49 ns - 18.62 ns | Compares values with a large exact magnitude gap. |
@@ -109,7 +111,7 @@ Ordering and absolute-comparison shortcuts.
 
 Low-level approximation kernels and deep expression-tree stress cases.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `computable_transcendentals/e_constant_cold_p128` | 36.85 ns | 36.55 ns - 37.16 ns | Approximates the shared e constant from a fresh clone. |
 | `computable_transcendentals/e_constant_cached_p128` | 19.28 ns | 19.25 ns - 19.32 ns | Repeats a cached approximation of e. |
@@ -216,7 +218,7 @@ Microbenchmarks for scalar operations, structural queries, cache hits, and dense
 
 Cost of constructing common exact scalar identities and small integers.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `construction_speed/rational_one` | 3.09 ns | 3.08 ns - 3.10 ns | Constructs `Rational::one()`. |
 | `construction_speed/rational_new_one` | 3.27 ns | 3.26 ns - 3.28 ns | Constructs one through `Rational::new(1)`. |
@@ -231,9 +233,9 @@ Cost of constructing common exact scalar identities and small integers.
 
 ### `raw_cache_hit_cost`
 
-Cost of cold and cached `Computable::approx` calls for simple values.
+Requests approximations at p=-128 after warming each input at p=-256.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `raw_cache_hit_cost/zero` | 9.38 ns | 9.36 ns - 9.41 ns | Cached approximation request for exact zero. |
 | `raw_cache_hit_cost/one` | 32.26 ns | 32.17 ns - 32.37 ns | Cached approximation request for exact one. |
@@ -244,50 +246,70 @@ Cost of cold and cached `Computable::approx` calls for simple values.
 
 ### `structural_query_speed`
 
-Speed of public structural queries across exact, transcendental, and composite `Real` values.
+Queries facts and exports lossy binary64 values after requesting structural facts on each input.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `structural_query_speed/zero_zero_status` | 0.82 ns | 0.81 ns - 0.82 ns | Checks zero/nonzero facts for exact zero. |
 | `structural_query_speed/zero_sign_query` | 4.74 ns | 4.73 ns - 4.76 ns | Reads sign facts for exact zero. |
 | `structural_query_speed/zero_msd_query` | 13.53 ns | 13.51 ns - 13.56 ns | Reads magnitude facts for exact zero. |
 | `structural_query_speed/zero_structural_facts` | 8.04 ns | 8.03 ns - 8.05 ns | Computes full structural facts for exact zero. |
+| `structural_query_speed/zero_detailed_facts` | 23.70 ns | 23.63 ns - 23.79 ns | Requests detailed facts for zero. |
+| `structural_query_speed/zero_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.19 ns | Converts zero to a lossy binary64 value. |
 | `structural_query_speed/one_zero_status` | 1.08 ns | 1.08 ns - 1.08 ns | Checks zero/nonzero facts for exact one. |
 | `structural_query_speed/one_sign_query` | 11.55 ns | 11.53 ns - 11.57 ns | Reads sign facts for exact one. |
 | `structural_query_speed/one_msd_query` | 16.25 ns | 16.23 ns - 16.29 ns | Reads magnitude facts for exact one. |
 | `structural_query_speed/one_structural_facts` | 11.90 ns | 11.82 ns - 12.02 ns | Computes full structural facts for exact one. |
+| `structural_query_speed/one_detailed_facts` | 50.58 ns | 50.38 ns - 50.81 ns | Requests detailed facts for one. |
+| `structural_query_speed/one_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.19 ns | Converts one to a lossy binary64 value. |
 | `structural_query_speed/negative_zero_status` | 1.08 ns | 1.08 ns - 1.08 ns | Checks zero/nonzero facts for an exact negative integer. |
 | `structural_query_speed/negative_sign_query` | 13.32 ns | 13.24 ns - 13.42 ns | Reads sign facts for an exact negative integer. |
 | `structural_query_speed/negative_msd_query` | 17.27 ns | 17.23 ns - 17.31 ns | Reads magnitude facts for an exact negative integer. |
 | `structural_query_speed/negative_structural_facts` | 13.19 ns | 13.17 ns - 13.23 ns | Computes full structural facts for an exact negative integer. |
+| `structural_query_speed/negative_detailed_facts` | 45.69 ns | 45.56 ns - 45.86 ns | Requests detailed facts for −7. |
+| `structural_query_speed/negative_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.19 ns | Converts −7 to a lossy binary64 value. |
 | `structural_query_speed/tiny_exact_zero_status` | 1.08 ns | 1.08 ns - 1.09 ns | Checks zero/nonzero facts for a tiny exact rational. |
 | `structural_query_speed/tiny_exact_sign_query` | 17.00 ns | 16.97 ns - 17.04 ns | Reads sign facts for a tiny exact rational. |
 | `structural_query_speed/tiny_exact_msd_query` | 19.73 ns | 19.65 ns - 19.81 ns | Reads magnitude facts for a tiny exact rational. |
 | `structural_query_speed/tiny_exact_structural_facts` | 17.17 ns | 17.10 ns - 17.24 ns | Computes full structural facts for a tiny exact rational. |
+| `structural_query_speed/tiny_exact_detailed_facts` | 51.42 ns | 51.21 ns - 51.66 ns | Requests detailed facts for 2^-160. |
+| `structural_query_speed/tiny_exact_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.18 ns | Converts 2^-160 to a lossy binary64 value. |
 | `structural_query_speed/pi_zero_status` | 1.08 ns | 1.08 ns - 1.08 ns | Checks zero/nonzero facts for pi. |
 | `structural_query_speed/pi_sign_query` | 17.41 ns | 17.36 ns - 17.47 ns | Reads sign facts for pi. |
 | `structural_query_speed/pi_msd_query` | 20.40 ns | 20.33 ns - 20.49 ns | Reads magnitude facts for pi. |
 | `structural_query_speed/pi_structural_facts` | 17.33 ns | 17.29 ns - 17.38 ns | Computes full structural facts for pi. |
+| `structural_query_speed/pi_detailed_facts` | 34.83 ns | 34.75 ns - 34.93 ns | Requests detailed facts for pi. |
+| `structural_query_speed/pi_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.19 ns | Converts pi to a lossy binary64 value. |
 | `structural_query_speed/e_zero_status` | 1.08 ns | 1.08 ns - 1.09 ns | Checks zero/nonzero facts for e. |
 | `structural_query_speed/e_sign_query` | 17.66 ns | 17.54 ns - 17.80 ns | Reads sign facts for e. |
 | `structural_query_speed/e_msd_query` | 20.35 ns | 20.29 ns - 20.43 ns | Reads magnitude facts for e. |
 | `structural_query_speed/e_structural_facts` | 17.30 ns | 17.24 ns - 17.38 ns | Computes full structural facts for e. |
+| `structural_query_speed/e_detailed_facts` | 35.03 ns | 34.88 ns - 35.21 ns | Requests detailed facts for e. |
+| `structural_query_speed/e_to_f64_lossy` | 1.19 ns | 1.19 ns - 1.20 ns | Converts e to a lossy binary64 value. |
 | `structural_query_speed/tau_zero_status` | 1.09 ns | 1.09 ns - 1.09 ns | Checks zero/nonzero facts for tau. |
 | `structural_query_speed/tau_sign_query` | 21.99 ns | 21.87 ns - 22.14 ns | Reads sign facts for tau. |
 | `structural_query_speed/tau_msd_query` | 26.09 ns | 26.06 ns - 26.13 ns | Reads magnitude facts for tau. |
 | `structural_query_speed/tau_structural_facts` | 21.79 ns | 21.73 ns - 21.85 ns | Computes full structural facts for tau. |
+| `structural_query_speed/tau_detailed_facts` | 39.10 ns | 38.93 ns - 39.29 ns | Requests detailed facts for two pi. |
+| `structural_query_speed/tau_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.19 ns | Converts two pi to a lossy binary64 value. |
 | `structural_query_speed/sqrt_two_zero_status` | 1.09 ns | 1.08 ns - 1.09 ns | Checks zero/nonzero facts for sqrt(2). |
 | `structural_query_speed/sqrt_two_sign_query` | 17.41 ns | 17.35 ns - 17.48 ns | Reads sign facts for sqrt(2). |
 | `structural_query_speed/sqrt_two_msd_query` | 20.36 ns | 20.28 ns - 20.47 ns | Reads magnitude facts for sqrt(2). |
 | `structural_query_speed/sqrt_two_structural_facts` | 17.60 ns | 17.49 ns - 17.73 ns | Computes full structural facts for sqrt(2). |
+| `structural_query_speed/sqrt_two_detailed_facts` | 34.43 ns | 34.38 ns - 34.49 ns | Requests detailed facts for sqrt(2). |
+| `structural_query_speed/sqrt_two_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.19 ns | Converts sqrt(2) to a lossy binary64 value. |
 | `structural_query_speed/pi_minus_three_zero_status` | 1.08 ns | 1.08 ns - 1.08 ns | Checks zero/nonzero facts for pi - 3. |
 | `structural_query_speed/pi_minus_three_sign_query` | 17.48 ns | 17.41 ns - 17.55 ns | Reads sign facts for pi - 3. |
 | `structural_query_speed/pi_minus_three_msd_query` | 20.47 ns | 20.40 ns - 20.56 ns | Reads magnitude facts for pi - 3. |
 | `structural_query_speed/pi_minus_three_structural_facts` | 17.26 ns | 17.24 ns - 17.27 ns | Computes full structural facts for pi - 3. |
+| `structural_query_speed/pi_minus_three_detailed_facts` | 35.06 ns | 34.91 ns - 35.23 ns | Requests detailed facts for pi − 3. |
+| `structural_query_speed/pi_minus_three_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.18 ns | Converts pi − 3 to a lossy binary64 value. |
 | `structural_query_speed/dense_expr_zero_status` | 3.54 ns | 3.53 ns - 3.54 ns | Checks zero/nonzero facts for a dense composite expression. |
 | `structural_query_speed/dense_expr_sign_query` | 8.06 ns | 8.04 ns - 8.09 ns | Reads sign facts for a dense composite expression. |
 | `structural_query_speed/dense_expr_msd_query` | 15.60 ns | 15.54 ns - 15.67 ns | Reads magnitude facts for a dense composite expression. |
 | `structural_query_speed/dense_expr_structural_facts` | 10.83 ns | 10.80 ns - 10.86 ns | Computes full structural facts for a dense composite expression. |
+| `structural_query_speed/dense_expr_detailed_facts` | 24.40 ns | 24.32 ns - 24.51 ns | Requests detailed facts for (7 pi / 8 + sqrt(2)) × 3/5. |
+| `structural_query_speed/dense_expr_to_f64_lossy` | 1.18 ns | 1.18 ns - 1.19 ns | Converts (7 pi / 8 + sqrt(2)) × 3/5 to a lossy binary64 value. |
 | `structural_query_speed/structural_negation_match` | 13.08 ns | 13.04 ns - 13.12 ns | Certifies opposite rational scales over one shared exact symbolic basis. |
 | `structural_query_speed/structural_negation_miss` | 3.78 ns | 3.78 ns - 3.79 ns | Rejects an unrelated exact symbolic basis without constructing a negation. |
 
@@ -295,7 +317,7 @@ Speed of public structural queries across exact, transcendental, and composite `
 
 Core scalar algorithms that do not require high-precision transcendental approximation.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `pure_scalar_algorithm_speed/rational_add` | 8.76 ns | 8.73 ns - 8.79 ns | Adds two nontrivial rational values. |
 | `pure_scalar_algorithm_speed/rational_sub` | 9.44 ns | 9.35 ns - 9.53 ns | Subtracts two nontrivial rational values. |
@@ -335,9 +357,9 @@ Core scalar algorithms that do not require high-precision transcendental approxi
 
 ### `rational_algorithm_dispatch_speed`
 
-Cold backend algorithm families and retained rational fact dispatch selected from GMP-style operand shapes.
+Measures arithmetic candidates and selectors on fixed inputs. Equal bit widths need not imply equal operands or identical dispatch.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `rational_algorithm_dispatch_speed/dyadic_fact_cold` | 38.15 ns | 37.06 ns - 39.13 ns | Classifies a fresh non-dyadic denominator and retains the result. |
 | `rational_algorithm_dispatch_speed/dyadic_fact_retained` | 1.95 ns | 1.92 ns - 1.98 ns | Reads an already-retained non-dyadic denominator classification. |
@@ -369,26 +391,26 @@ Cold backend algorithm families and retained rational fact dispatch selected fro
 | `rational_algorithm_dispatch_speed/mul_backend_reference_1048576_bits` | 12.877 ms | 12.816 ms - 12.947 ms | Runs the native backend product on the same 1,048,576-bit operands. |
 | `rational_algorithm_dispatch_speed/mul_toom4_candidate_2097152_bits` | 32.910 ms | 32.844 ms - 32.983 ms | Runs Hyperreal's Rust-native Toom-4 candidate on balanced 2,097,152-bit operands. |
 | `rational_algorithm_dispatch_speed/mul_backend_reference_2097152_bits` | 35.604 ms | 35.531 ms - 35.684 ms | Runs the native backend product on the same 2,097,152-bit operands. |
-| `rational_algorithm_dispatch_speed/mul_selected_1048576_bits` | 10.775 ms | 10.746 ms - 10.807 ms | Runs the retained production Toom-8 selector above its balanced crossover. |
-| `rational_algorithm_dispatch_speed/mul_selected_2097152_bits` | 28.229 ms | 28.116 ms - 28.363 ms | Runs the retained production Toom-8 selector on balanced 2,097,152-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_selected_1048576_bits` | 10.775 ms | 10.746 ms - 10.807 ms | Calls the production multiplication selector on the 1,048,576-bit Toom-4 fixture. |
+| `rational_algorithm_dispatch_speed/mul_selected_2097152_bits` | 28.229 ms | 28.116 ms - 28.363 ms | Calls the production multiplication selector on the 2,097,152-bit Toom-4 fixture. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_1048576_bits` | 10.924 ms | 10.890 ms - 10.967 ms | Runs Hyperreal's eleven-product Rust-native Toom-6 candidate above its crossover. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_131072_bits` | 595.264 us | 594.525 us - 596.063 us | Runs Hyperreal's Rust-native Toom-6 candidate on balanced 131,072-bit operands. |
-| `rational_algorithm_dispatch_speed/mul_backend_reference_131072_bits` | 593.866 us | 591.529 us - 596.592 us | Runs the retained native backend selector on the same 131,072-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_backend_reference_131072_bits` | 593.866 us | 591.529 us - 596.592 us | Calls the production multiplication selector on the 131,072-bit Toom-6 fixture. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_262144_bits` | 1.586 ms | 1.581 ms - 1.592 ms | Runs Hyperreal's Rust-native Toom-6 candidate on balanced 262,144-bit operands. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_524288_bits` | 4.143 ms | 4.132 ms - 4.156 ms | Runs Hyperreal's Rust-native Toom-6 candidate on balanced 524,288-bit operands. |
-| `rational_algorithm_dispatch_speed/mul_selected_524288_bits` | 4.005 ms | 3.990 ms - 4.022 ms | Runs the retained production Toom-8 selector above its balanced crossover. |
+| `rational_algorithm_dispatch_speed/mul_selected_524288_bits` | 4.005 ms | 3.990 ms - 4.022 ms | Calls the production multiplication selector on the 524,288-bit Toom-6 fixture. |
 | `rational_algorithm_dispatch_speed/mul_toom6_candidate_2097152_bits` | 30.664 ms | 30.508 ms - 30.833 ms | Runs Hyperreal's Rust-native Toom-6 candidate on balanced 2,097,152-bit operands. |
 | `rational_algorithm_dispatch_speed/mul_selected_toom4_unbalanced_1258291_by_1048576` | 14.997 ms | 14.952 ms - 15.050 ms | Runs retained Toom-4 on a 6:5 operand pair outside Toom-6's balance band. |
 | `rational_algorithm_dispatch_speed/mul_backend_unbalanced_1258291_by_1048576` | 16.312 ms | 16.252 ms - 16.380 ms | Runs the native backend on the same 6:5 operand pair. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_262144_bits` | 1.521 ms | 1.517 ms - 1.526 ms | Runs Hyperreal's fifteen-product Rust-native Toom-8 candidate on balanced 262,144-bit operands. |
-| `rational_algorithm_dispatch_speed/mul_selected_262144_bits` | 1.524 ms | 1.520 ms - 1.528 ms | Runs the retained production Toom-8 selector at its balanced crossover. |
+| `rational_algorithm_dispatch_speed/mul_selected_262144_bits` | 1.524 ms | 1.520 ms - 1.528 ms | Calls the production multiplication selector on the 262,144-bit Toom-8 fixture. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_65536_bits` | 258.966 us | 257.922 us - 260.121 us | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 65,536-bit operands. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_131072_bits` | 603.414 us | 602.105 us - 604.917 us | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 131,072-bit operands. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_524288_bits` | 4.004 ms | 3.989 ms - 4.022 ms | Runs Hyperreal's Rust-native Toom-8 candidate at the Toom-6 crossover. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_1048576_bits` | 10.765 ms | 10.739 ms - 10.794 ms | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 1,048,576-bit operands. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_2097152_bits` | 28.297 ms | 28.199 ms - 28.407 ms | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 2,097,152-bit operands. |
 | `rational_algorithm_dispatch_speed/mul_toom8_candidate_4194304_bits` | 74.186 ms | 74.018 ms - 74.376 ms | Runs Hyperreal's Rust-native Toom-8 candidate on balanced 4,194,304-bit operands. |
-| `rational_algorithm_dispatch_speed/mul_selected_4194304_bits` | 73.811 ms | 73.707 ms - 73.933 ms | Runs the retained production Toom-8 selector on the same 4,194,304-bit operands. |
+| `rational_algorithm_dispatch_speed/mul_selected_4194304_bits` | 73.811 ms | 73.707 ms - 73.933 ms | Calls the production multiplication selector on the 4,194,304-bit Toom-8 fixture. |
 | `rational_algorithm_dispatch_speed/mul_selected_toom6_unbalanced_599186_by_524288` | 4.814 ms | 4.797 ms - 4.835 ms | Runs retained Toom-6 on an 8:7 operand pair outside Toom-8's balance band. |
 | `rational_algorithm_dispatch_speed/mul_backend_unbalanced_599186_by_524288` | 5.364 ms | 5.347 ms - 5.383 ms | Runs the native backend on the same 8:7 operand pair. |
 | `rational_algorithm_dispatch_speed/mul_ntt_candidate_262144_bits` | 16.200 ms | 16.152 ms - 16.257 ms | Runs Hyperreal's exact two-prime Rust-native NTT/CRT candidate on balanced 262,144-bit operands. |
@@ -457,7 +479,7 @@ Cold backend algorithm families and retained rational fact dispatch selected fro
 
 Borrowed versus owned operation overhead for rational and real operands.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `borrowed_op_overhead/rational_clone_pair` | 7.35 ns | 7.34 ns - 7.36 ns | Clones two rational values. |
 | `borrowed_op_overhead/rational_add_refs` | 8.78 ns | 8.75 ns - 8.81 ns | Adds rational references. |
@@ -481,7 +503,7 @@ Borrowed versus owned operation overhead for rational and real operands.
 
 Small dense algebra kernels that stress repeated exact and symbolic operations.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `dense_algebra/rational_dot_64` | 1.689 us | 1.685 us - 1.693 us | Computes a 64-element rational dot product. |
 | `dense_algebra/rational_matmul_8` | 54.981 us | 54.892 us - 55.085 us | Computes an 8x8 rational matrix multiply. |
@@ -502,7 +524,7 @@ Small dense algebra kernels that stress repeated exact and symbolic operations.
 
 Construction-time shortcuts for exact rational multiples of pi and inverse compositions.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `exact_transcendental_special_forms/sin_pi_7` | 782.38 ns | 780.01 ns - 784.94 ns | Builds the exact special form for sin(pi/7). |
 | `exact_transcendental_special_forms/cos_pi_7` | 647.14 ns | 643.94 ns - 651.10 ns | Builds the exact special form for cos(pi/7). |
@@ -533,7 +555,7 @@ Construction-time shortcuts for exact rational multiples of pi and inverse compo
 
 Public cotangent construction and cold refinement against the two compositional alternatives.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_cotangent/atan_two_direct_construct` | 34.78 ns | 34.67 ns - 34.91 ns | Folds cot(atan(2)) through the public exact inverse-trig rewrite. |
 | `real_cotangent/atan_two_quotient_construct` | 1.406 us | 1.403 us - 1.409 us | Builds cot(atan(2)) as the control expression cos(x)/sin(x). |
@@ -546,10 +568,11 @@ Public cotangent construction and cold refinement against the two compositional 
 
 Existing symbolic constant algebra cases considered for additional reductions.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `symbolic_reductions/sqrt_pi_square` | 279.51 ns | 278.29 ns - 281.04 ns | Reduces sqrt(pi^2). |
 | `symbolic_reductions/sqrt_pi_e_square` | 546.99 ns | 546.21 ns - 547.81 ns | Reduces sqrt((pi * e)^2). |
+| `symbolic_reductions/sqrt_scaled_exp_squarefree` | 857.66 ns | 852.74 ns - 863.89 ns | Constructs the square root of 18 × exp(2) from a prepared input. |
 | `symbolic_reductions/ln_scaled_e` | 60.78 ns | 60.45 ns - 61.17 ns | Reduces ln(2 * e). |
 | `symbolic_reductions/sub_pi_three` | 43.30 ns | 43.11 ns - 43.51 ns | Builds the certified pi - 3 constant-offset form. |
 | `symbolic_reductions/pi_minus_three_facts` | 17.32 ns | 17.27 ns - 17.37 ns | Reads structural facts for the cached pi - 3 offset form. |
@@ -572,7 +595,7 @@ Existing symbolic constant algebra cases considered for additional reductions.
 
 Fixed product-sum reducers used by determinant and cofactor kernels.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `exact_product_sums/signed_product_sum_lcm_6x2` | 320.79 ns | 320.38 ns - 321.29 ns | Computes an exact rational six-term signed product sum with mixed denominators. |
 | `exact_product_sums/signed_product_sum_common_scale_6x2` | 171.33 ns | 170.54 ns - 172.33 ns | Computes an exact rational six-term signed product sum through the carried common-scale reducer. |
@@ -592,7 +615,7 @@ Library-level Criterion benchmarks for public `Rational`, `Real`, and `Simple` b
 
 Formatting costs for important irrational `Real` values.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_format/pi_lower_exp_32` | 4.779 us | 4.774 us - 4.785 us | Formats pi with 32 digits in lower-exponential form. |
 | `real_format/pi_display_alt_32` | 5.369 us | 5.336 us - 5.407 us | Formats pi with alternate decimal display at 32 digits. |
@@ -602,7 +625,7 @@ Formatting costs for important irrational `Real` values.
 
 Construction cost for shared mathematical constants.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_constants/pi` | 16.57 ns | 16.56 ns - 16.59 ns | Constructs the symbolic pi value. |
 | `real_constants/e` | 21.14 ns | 21.11 ns - 21.17 ns | Constructs the symbolic Euler constant value. |
@@ -611,7 +634,7 @@ Construction cost for shared mathematical constants.
 
 Parser and evaluator costs for the `Simple` expression language.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `simple/parse_nested` | 410.44 ns | 409.34 ns - 411.85 ns | Parses a nested expression with powers, trig, and constants. |
 | `simple/eval_nested` | 1.706 us | 1.698 us - 1.718 us | Evaluates a parsed mixed symbolic/numeric expression. |
@@ -623,18 +646,19 @@ Parser and evaluator costs for the `Simple` expression language.
 
 Integer exponentiation for exact and irrational `Real` values.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_powi/exact_17` | 120.07 ns | 119.66 ns - 120.56 ns | Raises an exact rational-backed `Real` to the 17th power. |
 | `real_powi/exact_17_i64` | 77.99 ns | 77.86 ns - 78.15 ns | Raises an exact rational-backed `Real` through the machine-sized exponent API. |
 | `real_powi/irrational_17` | 153.05 ns | 151.71 ns - 154.64 ns | Raises sqrt(3) to the 17th power with symbolic simplification. |
-| `real_powi/large_exact_lazy_20000` | 48.511 us | 48.330 us - 48.717 us | Routes an oversized exact rational power to its bounded lazy exact representation. |
+| `real_powi/large_exact_lazy_20000` | 48.511 us | 48.330 us - 48.717 us | Computes 10^20000 without requiring a specific representation or materializing its digits. |
+| `real_powi/pi_negative_one` | 61.07 ns | 60.65 ns - 61.52 ns | Clones the integer exponent −1 and raises pi to that power. |
 
 ### `rational_powi`
 
 Integer exponentiation for `Rational`.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `rational_powi/exact_17` | 79.61 ns | 79.22 ns - 80.03 ns | Raises a rational value to the 17th power. |
 | `rational_powi/oversized_20000_exhausted` | 18.29 ns | 18.25 ns - 18.33 ns | Rejects eager materialization before an oversized rational power allocates its result. |
@@ -643,7 +667,7 @@ Integer exponentiation for `Rational`.
 
 Sequential and balanced exact products over a 1,000-factor Wallis corpus.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `iterator_products/rational_wallis_sequential_1000` | 53.927 ms | 53.842 ms - 54.028 ms | Multiplies borrowed rational factors with a conventional left fold. |
 | `iterator_products/rational_wallis_owned_1000` | 1.510 ms | 1.507 ms - 1.514 ms | Consumes rational factors through the balanced `Product` implementation. |
@@ -654,7 +678,7 @@ Sequential and balanced exact products over a 1,000-factor Wallis corpus.
 
 Exact and symbolic trig construction for known pi multiples.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_exact_trig/sin_pi_6` | 517.86 ns | 515.87 ns - 520.42 ns | Computes sin(pi/6) via exact shortcut. |
 | `real_exact_trig/cos_pi_3` | 429.80 ns | 428.85 ns - 430.81 ns | Computes cos(pi/3) via exact shortcut. |
@@ -664,7 +688,7 @@ Exact and symbolic trig construction for known pi multiples.
 
 General trig construction for irrational arguments.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_general_trig/tan_sqrt_2` | 411.75 ns | 410.87 ns - 412.83 ns | Builds tan(sqrt(2)). |
 | `real_general_trig/tan_pi_sqrt_2_over_5` | 1.709 us | 1.701 us - 1.720 us | Builds tangent of an irrational multiple of pi. |
@@ -673,7 +697,7 @@ General trig construction for irrational arguments.
 
 Exact inverse trig shortcuts and symbolic inverse trig recognition.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_exact_inverse_trig/asin_1_2` | 29.35 ns | 29.23 ns - 29.51 ns | Recognizes asin(1/2) as pi/6. |
 | `real_exact_inverse_trig/asin_minus_1_2` | 41.08 ns | 40.99 ns - 41.17 ns | Recognizes asin(-1/2) as -pi/6. |
@@ -690,7 +714,7 @@ Exact inverse trig shortcuts and symbolic inverse trig recognition.
 
 General inverse trig construction, domain errors, and atan range reduction.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_general_inverse_trig/asin_7_10` | 183.48 ns | 182.09 ns - 185.08 ns | Builds asin(7/10) through the rational-specialized path. |
 | `real_general_inverse_trig/asin_near_one` | 181.84 ns | 181.50 ns - 182.22 ns | Builds a deferred exact-rational asin near the positive endpoint. |
@@ -707,7 +731,7 @@ General inverse trig construction, domain errors, and atan range reduction.
 
 Inverse hyperbolic construction, exact exits, stable ln1p forms, and domain errors.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_inverse_hyperbolic/asinh_0` | 11.22 ns | 11.17 ns - 11.29 ns | Recognizes asinh(0) as zero. |
 | `real_inverse_hyperbolic/asinh_1_2` | 184.78 ns | 184.06 ns - 185.65 ns | Builds asinh(1/2) through the stable moderate-input path. |
@@ -729,7 +753,7 @@ Inverse hyperbolic construction, exact exits, stable ln1p forms, and domain erro
 
 Parsed/evaluated inverse trig and inverse hyperbolic expressions that should succeed.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `simple_inverse_functions/asin_1_2` | 66.31 ns | 66.07 ns - 66.54 ns | Evaluates `(asin 1/2)`. |
 | `simple_inverse_functions/acos_1_2` | 65.94 ns | 65.70 ns - 66.19 ns | Evaluates `(acos 1/2)`. |
@@ -746,9 +770,9 @@ Parsed/evaluated inverse trig and inverse hyperbolic expressions that should suc
 
 ### `simple_inverse_error_functions`
 
-Parsed/evaluated inverse function expressions that should fail quickly with `NotANumber`.
+Evaluates six pre-parsed inverse-function expressions. Each must return an error, including the singular case atanh(1).
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `simple_inverse_error_functions/asin_11_10` | 55.61 ns | 55.40 ns - 55.82 ns | Rejects `(asin 11/10)`. |
 | `simple_inverse_error_functions/acos_sqrt_2` | 264.09 ns | 263.16 ns - 265.20 ns | Rejects `(acos (sqrt 2))`. |
@@ -761,7 +785,7 @@ Parsed/evaluated inverse function expressions that should fail quickly with `Not
 
 Exact logarithm construction and simplification for rational inputs.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_exact_ln/ln_1024` | 82.28 ns | 81.97 ns - 82.65 ns | Recognizes ln(1024) as 10 ln(2). |
 | `real_exact_ln/ln_1_8` | 77.19 ns | 76.96 ns - 77.50 ns | Recognizes ln(1/8) as -3 ln(2). |
@@ -771,7 +795,7 @@ Exact logarithm construction and simplification for rational inputs.
 
 Exact inverse relationships among exp, ln, log2, and log10.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_exact_exp_log10/exp_ln_1000` | 63.80 ns | 63.70 ns - 63.92 ns | Simplifies exp(ln(1000)) back to 1000. |
 | `real_exact_exp_log10/exp_ln_1_8` | 67.06 ns | 66.89 ns - 67.27 ns | Simplifies exp(ln(1/8)) back to 1/8. |
@@ -786,7 +810,7 @@ Exact inverse relationships among exp, ln, log2, and log10.
 
 Stable scalar constructors that preserve small residuals, dominance, roots, rational powers, and certified integer decisions.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_stable_scalar_substrate/ln_1p_tiny` | 54.88 ns | 54.70 ns - 55.07 ns | Builds ln(1 + tiny) without first adding one generically. |
 | `real_stable_scalar_substrate/ln_1m_tiny` | 59.88 ns | 59.68 ns - 60.09 ns | Builds ln(1 - tiny) through the log1p companion path. |
@@ -814,7 +838,7 @@ Stable scalar constructors that preserve small residuals, dominance, roots, rati
 
 Geometry-facing scalar helpers for rational-turn trig, removable small-angle limits, vectors, product sums, and polynomial forms.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_geometry_polynomial_substrate/sin_pi_one_sixth` | 78.12 ns | 77.52 ns - 78.85 ns | Uses exact rational-turn sine. |
 | `real_geometry_polynomial_substrate/cos_pi_one_fourth` | 35.79 ns | 35.76 ns - 35.83 ns | Uses exact rational-turn cosine. |
@@ -842,7 +866,7 @@ Geometry-facing scalar helpers for rational-turn trig, removable small-angle lim
 
 Gaussian tail helpers and exact/finite scientific special-function forms added for higher numerical workloads.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `real_normal_scientific_substrate/erfc_zero` | 8.66 ns | 8.65 ns - 8.68 ns | Takes the exact erfc(0) exit. |
 | `real_normal_scientific_substrate/erfcx_tail` | 1.595 us | 1.591 us - 1.598 us | Builds scaled erfc in a positive tail. |
@@ -888,7 +912,7 @@ Gaussian tail helpers and exact/finite scientific special-function forms added f
 
 Parser and evaluator coverage for the newly exposed stable scalar, geometry, normal, and scientific functions.
 
-| Benchmark output | Mean | 95% CI | What it measures |
+| Benchmark output | Mean | Historical interval | What it measures |
 | --- | ---: | ---: | --- |
 | `simple_new_function_surface/stable_log_exp_bundle` | 8.792 us | 8.734 us - 8.861 us | Evaluates log1p/log1m/expm1/softplus/logaddexp/logsubexp/sigmoid/logit together. |
 | `simple_new_function_surface/geometry_bundle` | 14.188 us | 14.139 us - 14.244 us | Evaluates rational-turn trig, small-angle helpers, vector norms, product sums, and polynomials together. |

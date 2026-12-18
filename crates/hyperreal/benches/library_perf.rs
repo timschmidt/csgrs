@@ -1,8 +1,8 @@
 //! Measure public rational, exact-real and parsed-expression workflows.
 //!
 //! This `simple`-feature benchmark registers 176 cases in nineteen groups, with
-//! 175 static catalogue entries. Inputs are exact rational/symbolic constructions;
-//! formatting explicitly produces approximate decimal/scientific strings. Most
+//! one catalogue entry per case. Inputs are exact rational or symbolic values.
+//! Formatting explicitly produces approximate decimal/scientific strings. Most
 //! rows measure construction or a query without materializing a numeric enclosure
 //! or testing the exact resulting value. Successful unwrapping checks `Ok`, and
 //! error rows check `Err`, but neither establishes the expected value/error variant.
@@ -35,13 +35,11 @@ mod benchmark_report;
 
 use bench_docs::{BenchDoc, BenchGroupDoc};
 
-/// Catalogue metadata for nineteen groups and 175 rows, separate from measured assertions.
+/// Catalogue metadata for nineteen groups and 176 rows, separate from measured assertions.
 ///
-/// The registered `real_powi/pi_negative_one` case has no entry here. Descriptions
-/// of paths, bounded work, exact identities and errors express intent; the timed
-/// closures usually check only success/error polarity. In particular, the parsed
-/// inverse-error group does not require `NotANumber` for every row: atanh(1)
-/// returns an infinity error. The error bundle does not evaluate all its operands.
+/// Timed closures usually check only whether the call succeeded. The inverse
+/// error rows accept different errors, including infinity for atanh(1).
+/// The error bundle stops at the first error.
 const LIBRARY_PERF_GROUPS: &[BenchGroupDoc] = &[
     BenchGroupDoc {
         name: "real_format",
@@ -119,7 +117,11 @@ const LIBRARY_PERF_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "large_exact_lazy_20000",
-                description: "Routes an oversized exact rational power to its bounded lazy exact representation.",
+                description: "Computes 10^20000 without requiring a specific representation or materializing its digits.",
+            },
+            BenchDoc {
+                name: "pi_negative_one",
+                description: "Clones the integer exponent −1 and raises pi to that power.",
             },
         ],
     },
@@ -405,7 +407,7 @@ const LIBRARY_PERF_GROUPS: &[BenchGroupDoc] = &[
     },
     BenchGroupDoc {
         name: "simple_inverse_error_functions",
-        description: "Parsed/evaluated inverse function expressions that should fail quickly with `NotANumber`.",
+        description: "Evaluates six pre-parsed inverse-function expressions. Each must return an error, including the singular case atanh(1).",
         benches: &[
             BenchDoc {
                 name: "asin_11_10",
@@ -997,7 +999,7 @@ fn bench_simple(c: &mut Criterion) {
 /// and `pi^-1`. Bases are cloned/constructed in untimed setup; BigInt exponent
 /// cloning is inside the measured routine. Unwrap requires success, not a particular
 /// representation, value or resource path. The lazy-20000 label is not a bound on
-/// all later consumption, and the pi reciprocal row is missing from the catalogue.
+/// all later consumption.
 fn bench_real_powi(c: &mut Criterion) {
     let mut group = c.benchmark_group("real_powi");
     let exact = Real::new(Rational::fraction(7, 5).unwrap());
@@ -1549,8 +1551,8 @@ fn bench_simple_inverse_functions(c: &mut Criterion) {
 /// Evaluate six pre-parsed invalid inverse-function requests, requiring some error.
 ///
 /// The sources are asin(11/10), acos(sqrt(2)), acosh(0), acosh(-2), atanh(1)
-/// and atanh(sqrt(2)). The catalogue's blanket NotANumber description is too narrow:
-/// atanh(1) returns Infinity. The benchmark checks only `unwrap_err`, not variants.
+/// and atanh(sqrt(2)). The atanh(1) case returns `Infinity`. The benchmark
+/// accepts any error variant through `unwrap_err`.
 /// Parsing/cloning are outside timing; default-symbol-table creation and evaluation
 /// are inside, with returned error destruction deferred.
 fn bench_simple_inverse_error_functions(c: &mut Criterion) {

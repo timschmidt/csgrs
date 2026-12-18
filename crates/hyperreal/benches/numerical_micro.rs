@@ -18,8 +18,7 @@
 //! implementation thresholds or dispatch paths. Precision and loop depth are not
 //! total-work or memory bounds, and the runner adds no cancellation protocol.
 //!
-//! The static catalogue has eleven stale sign-query names. Writers use their own
-//! skip guards; benchmarks and preparatory assertions still run in smoke mode.
+//! Smoke mode skips catalogue writes but still runs benchmark setup and assertions.
 use criterion::{BatchSize, Criterion, black_box};
 use hyperreal::{Computable, Rational, Real};
 use num::bigint::{BigInt, BigUint};
@@ -36,15 +35,13 @@ use bench_docs::{BenchDoc, BenchGroupDoc};
 
 /// Describe five groups and 134 intended workloads for the generated catalogue.
 ///
-/// Eleven sign-row names differ from registration names, so absent estimates may
-/// reflect a name mismatch rather than missing execution. Descriptions of cold
-/// caches, node counts, certification, algorithm limits and selected paths express
-/// intent, not assertions. In particular, `compare_absolute` uses an absolute
-/// tolerance to order signed values; it does not compare absolute magnitudes.
+/// Cold labels describe setup. They do not guarantee empty caches. Query rows
+/// can return unresolved results. In particular, `compare_absolute` uses an
+/// absolute tolerance to order signed values, preserving their signs.
 const NUMERICAL_MICRO_GROUPS: &[BenchGroupDoc] = &[
     BenchGroupDoc {
         name: "computable_cache",
-        description: "Cold versus cached approximation of basic `Computable` expressions.",
+        description: "Approximation at p=-128 on clones of retained inputs or after an explicit warmup. Cloning can share cached evidence.",
         benches: &[
             BenchDoc {
                 name: "ratio_approx_cold_p128",
@@ -74,81 +71,81 @@ const NUMERICAL_MICRO_GROUPS: &[BenchGroupDoc] = &[
     },
     BenchGroupDoc {
         name: "computable_bounds",
-        description: "Structural sign and bound discovery for deep or perturbed computable trees.",
+        description: "Sign queries and structural facts. The precision floor limits outer requests. Neither a decision nor a particular proof path is required.",
         benches: &[
             BenchDoc {
-                name: "deep_scaled_product_sign",
-                description: "Finds the sign of a deep scaled product.",
+                name: "deep_scaled_product_sign_until_p2000",
+                description: "Asks for the sign of pi times (7/8)^200 at a floor of -2000.",
             },
             BenchDoc {
-                name: "scaled_square_sign",
-                description: "Finds the sign of repeated squaring with exact scale factors.",
+                name: "scaled_square_sign_until_p2000",
+                description: "Queries the sign of (7 pi / 8)^64 at a floor of -2000.",
             },
             BenchDoc {
-                name: "sqrt_scaled_square_sign",
-                description: "Finds the sign after taking a square root of a scaled square.",
+                name: "sqrt_scaled_square_sign_until_p2000",
+                description: "Queries the sign of the square root of (7 pi / 8)^64 at a floor of -2000.",
             },
             BenchDoc {
-                name: "deep_structural_bound_sign",
-                description: "Finds sign through repeated multiply/inverse/negate structural transformations.",
+                name: "deep_structural_bound_sign_until_p2000",
+                description: "Queries the sign after 200 steps of x → 8/(7x) at a floor of -2000.",
             },
             BenchDoc {
-                name: "deep_structural_bound_sign_cached",
-                description: "Reads the cached sign of the deep structural-bound chain.",
+                name: "deep_structural_bound_sign_until_cached",
+                description: "Repeats the sign query at a floor of -2000 on the prequeried chain.",
             },
             BenchDoc {
                 name: "deep_structural_bound_facts_cached",
                 description: "Reads cached structural facts for the deep structural-bound chain.",
             },
             BenchDoc {
-                name: "perturbed_scaled_product_sign",
-                description: "Finds sign for a deeply scaled value with a tiny perturbation.",
+                name: "perturbed_scaled_product_sign_until_p2000",
+                description: "Queries the sign of (pi + 1/1024) times (7/8)^200 at a floor of -2000.",
             },
             BenchDoc {
-                name: "perturbed_scaled_product_sign_until",
-                description: "Refines sign for the perturbed scaled product only to p=-128.",
+                name: "perturbed_scaled_product_sign_until_p128",
+                description: "Queries the same perturbed product at a floor of -128.",
             },
             BenchDoc {
-                name: "pi_minus_tiny_sign",
-                description: "Finds sign for pi minus a tiny exact rational.",
+                name: "pi_minus_tiny_sign_until_p2000",
+                description: "Queries the sign of pi minus 2^-200 at a floor of -2000.",
             },
             BenchDoc {
-                name: "pi_minus_tiny_sign_cached",
-                description: "Reads cached sign for pi minus a tiny exact rational.",
+                name: "pi_minus_tiny_sign_until_cached",
+                description: "Repeats the sign query for pi minus 2^-200 after a warmup at -2000.",
             },
             BenchDoc {
-                name: "exp_unknown_sign_arg_sign",
-                description: "Finds sign for exp(1 - pi), where exp can prove positivity structurally.",
+                name: "exp_unknown_sign_arg_sign_until_p2000",
+                description: "Queries the sign of exp(1 - pi) at a floor of -2000.",
             },
             BenchDoc {
-                name: "exp_unknown_sign_arg_sign_cached",
-                description: "Reads cached sign for exp(1 - pi).",
+                name: "exp_unknown_sign_arg_sign_until_cached",
+                description: "Repeats the sign query for exp(1 - pi) after a warmup at -2000.",
             },
             BenchDoc {
                 name: "mixed_pi_e_sign_until_p0_cold",
-                description: "Certifies a fresh mixed pi/e expression with the bounded binary64 interval filter.",
+                description: "Queries the sign of pi² − 29e/21 at a floor of zero.",
             },
             BenchDoc {
                 name: "near_pi_sign_until_p64_cold",
-                description: "Certifies a fresh close pi/rational difference at its permitted p=-64 floor.",
+                description: "Queries the sign of pi − 103993/33102 at a floor of -64.",
             },
             BenchDoc {
                 name: "near_pi_sign_until_p0_inconclusive_cold",
-                description: "Preserves an inconclusive p=0 result for the same close pi/rational difference.",
+                description: "Queries the same pi difference at a floor of zero, allowing an unresolved sign.",
             },
             BenchDoc {
                 name: "unsupported_sin_difference_sign_until_p0_cold",
-                description: "Measures bounded-filter rejection and arbitrary-precision fallback for an unsupported sine expression.",
+                description: "Queries the sign of a close sine/rational difference at a floor of zero.",
             },
             BenchDoc {
                 name: "unsupported_sin_difference_sign_until_p64_cold",
-                description: "Measures algebraic-certificate rejection after ordinary refinement reaches p=-64.",
+                description: "Queries the same sine difference at a floor of -64.",
             },
         ],
     },
     BenchGroupDoc {
         name: "computable_algebraic_roots",
-        description: "Explicit bounded-degree roots and exact algebraic-zero certification.",
+        description: "Root construction, interval requests and sign refinement. The historical labels do not imply a particular representation or successful certification.",
         benches: &[
             BenchDoc {
                 name: "root5_construct",
@@ -156,39 +153,39 @@ const NUMERICAL_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "root5_interval_p128_cold",
-                description: "Computes a p=-128 certified interval for a freshly constructed fifth root.",
+                description: "Requests a certified rational interval at p=-128 for the fifth root of 17.",
             },
             BenchDoc {
                 name: "root5_interval_p2048_cold",
-                description: "Computes a p=-2048 certified interval for a freshly constructed fifth root.",
+                description: "Requests a certified rational interval at p=-2048 for the fifth root of 17.",
             },
             BenchDoc {
                 name: "root9_interval_p128_cold",
-                description: "Computes a p=-128 certified interval at the explicit-root degree cap.",
+                description: "Requests a certified rational interval at p=-128 for the ninth root of 17.",
             },
             BenchDoc {
                 name: "root9_interval_p2048_cold",
-                description: "Computes a p=-2048 certified interval at the explicit-root degree cap.",
+                description: "Requests a certified rational interval at p=-2048 for the ninth root of 17.",
             },
             BenchDoc {
                 name: "root10_interval_p128_fallback_cold",
-                description: "Exercises the retained exp/ln fallback just above the explicit-root degree cap.",
+                description: "Requests a certified rational interval at p=-128 for the tenth root of 17.",
             },
             BenchDoc {
                 name: "eighth_root_near_dyadic_sign_p64_cold",
-                description: "Certifies an ordinary nonzero eighth-root difference before algebraic zero metadata is needed.",
+                description: "Requests sign refinement for an eighth root minus a nearby dyadic at a floor of -64.",
             },
             BenchDoc {
                 name: "ramanujan_one_zero_sign_p2048_cold",
-                description: "Certifies the first archived Ramanujan radical identity as exactly zero.",
+                description: "Requests sign refinement for the first Ramanujan identity at a floor of -2048.",
             },
             BenchDoc {
                 name: "ramanujan_two_zero_sign_p2048_cold",
-                description: "Certifies the nested archived Ramanujan radical identity as exactly zero.",
+                description: "Requests sign refinement for the nested Ramanujan identity at a floor of -2048.",
             },
             BenchDoc {
                 name: "many_digits_c10_zero_sign_p2048_cold",
-                description: "Certifies the archived mixed cube/fifth-root C10 identity as exactly zero.",
+                description: "Requests sign refinement for the C10 radical identity at a floor of -2048.",
             },
         ],
     },
@@ -1018,7 +1015,6 @@ fn bench_computable_cache(c: &mut Criterion) {
 ///
 /// Batched setup may itself evaluate; shared constants can remain warm. Neither
 /// sign outcomes, uncertainty, fact contents nor selected dispatch are asserted.
-/// Eleven catalogue names are stale relative to the registered sign-query names.
 fn bench_computable_bounds(c: &mut Criterion) {
     let mut group = c.benchmark_group("computable_bounds");
 

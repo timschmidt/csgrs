@@ -57329,6 +57329,46 @@ Local evidence branch `rustdoc-aux-targets-20261218` at
 `fb30d6f4e8ec3874a95268d45a7576cb6a81ed23` retains `docs/evidence/2026-12-18-aux-targets`
 (108 files, 3,397,130 bytes, digest `4495f3ddc9a4147f4ff01a9154cb7e1f09ac257a01c23a676b5495c4f26fead6`).
 
+## Hyperreal catalogue registration and historical rows (18 December 2026)
+
+At `f1465823b7711cce2431a1e65d78ed8cacb8bd21`, compared Criterion's actual unfiltered
+registrations with the published tables and with fresh output from the
+per-binary writers. P35 and P37 apply. The new regression
+`scripts/test-hyperreal-catalogue.py` found the same 44 discrepancies
+in both reports. Eleven outdated names each had an unmatched registration
+and an unmatched row. Another 22 registrations lacked rows entirely.
+
+* In `crates/hyperreal/benches/numerical_micro.rs`, restored eleven
+  bounded sign-query IDs. Corrected descriptions of outer precision
+  floors, warmup, optional signs and intervals. No dispatch or
+  successful certification is established by those timing calls.
+* In `crates/hyperreal/benches/library_perf.rs`, added the reciprocal
+  power case and corrected the descriptions of large powers and the
+  errors accepted by inverse-function cases.
+* In `crates/hyperreal/benches/scalar_micro.rs`, added ten detailed
+  fact queries, ten lossy exports and the root of 18 exp(2). Corrected
+  prewarming and multiplication selector descriptions. Distinct input
+  seeds limit comparisons at the same bit width.
+
+In `crates/hyperreal/benchmarks.md`, preserved all existing measured
+pairs. For the 33 newly matched IDs, copied historical means and
+intervals from the full results table by unique ID. The aggregate
+report remained byte-identical. Historical bounds have no verified
+confidence level. No new timings were collected.
+
+All 658 fixed cases, including the borrowed operations and float
+conversion controls, now match in both catalogues. A duplicate row was
+rejected. Release listings were byte-identical under `simple` before
+and after and all 658 smoke cases passed. Dynamic promotions remain
+outside the fixed catalogue test. Eight private Rustdoc inventories
+and targeted Clippy passed across applicable default, simple and all
+features. All 18 focused metadata and writer tests passed, along with
+formatting, 115 review hashes and 20 audit tests. Full workflows were waived.
+
+Local evidence branch `rustdoc-benchmark-catalogues-20261218` at
+`e34fdf2db61cafe417320e0d9354c4f3dc262be9` retains `docs/evidence/2026-12-18-benchmark-catalogues`
+(47 files, 993,263 bytes, digest `18bb881a0e77c886656c3f23def04cba7f8c52d99e8d7e40b10f9b1e5db73ce1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

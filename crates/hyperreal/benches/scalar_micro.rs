@@ -18,9 +18,8 @@
 //! not guarantee identical operands. Precision, fixed iteration sizes and limb labels
 //! are not total-work or memory limits. Unwraps/assertions panic on unmet assumptions.
 //!
-//! The static catalogue omits some registered rows and contains unchecked path
-//! claims. Its writer runs before cache rows and again in the final report callback,
-//! subject to the shared write guards.
+//! The guarded catalogue writer runs before the cache group and again in
+//! the final report callback.
 
 use criterion::{BatchSize, Criterion, black_box};
 use hyperreal::{Computable, Rational, Real};
@@ -38,10 +37,9 @@ use bench_docs::{BenchDoc, BenchGroupDoc};
 
 /// Authored descriptions used to render eleven groups, not to register or validate them.
 ///
-/// The catalogue omits the ten detailed_facts and ten to_f64_lossy structural rows,
-/// and sqrt_scaled_exp_squarefree. Cache wording mentions cold requests although
-/// all six raw-cache rows prewarm at -256. Algorithm and same-operand claims are
-/// not checked by this metadata; see the dispatch group's actual comparison scope.
+/// All six cache rows prewarm at -256. Compare candidate and reference operands
+/// in the dispatch group before using their timings. Equal widths can come
+/// from different seeds.
 const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
     BenchGroupDoc {
         name: "construction_speed",
@@ -91,7 +89,7 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
     },
     BenchGroupDoc {
         name: "raw_cache_hit_cost",
-        description: "Cost of cold and cached `Computable::approx` calls for simple values.",
+        description: "Requests approximations at p=-128 after warming each input at p=-256.",
         benches: &[
             BenchDoc {
                 name: "zero",
@@ -121,7 +119,7 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
     },
     BenchGroupDoc {
         name: "structural_query_speed",
-        description: "Speed of public structural queries across exact, transcendental, and composite `Real` values.",
+        description: "Queries facts and exports lossy binary64 values after requesting structural facts on each input.",
         benches: &[
             BenchDoc {
                 name: "zero_zero_status",
@@ -140,6 +138,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Computes full structural facts for exact zero.",
             },
             BenchDoc {
+                name: "zero_detailed_facts",
+                description: "Requests detailed facts for zero.",
+            },
+            BenchDoc {
+                name: "zero_to_f64_lossy",
+                description: "Converts zero to a lossy binary64 value.",
+            },
+            BenchDoc {
                 name: "one_zero_status",
                 description: "Checks zero/nonzero facts for exact one.",
             },
@@ -154,6 +160,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             BenchDoc {
                 name: "one_structural_facts",
                 description: "Computes full structural facts for exact one.",
+            },
+            BenchDoc {
+                name: "one_detailed_facts",
+                description: "Requests detailed facts for one.",
+            },
+            BenchDoc {
+                name: "one_to_f64_lossy",
+                description: "Converts one to a lossy binary64 value.",
             },
             BenchDoc {
                 name: "negative_zero_status",
@@ -172,6 +186,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Computes full structural facts for an exact negative integer.",
             },
             BenchDoc {
+                name: "negative_detailed_facts",
+                description: "Requests detailed facts for −7.",
+            },
+            BenchDoc {
+                name: "negative_to_f64_lossy",
+                description: "Converts −7 to a lossy binary64 value.",
+            },
+            BenchDoc {
                 name: "tiny_exact_zero_status",
                 description: "Checks zero/nonzero facts for a tiny exact rational.",
             },
@@ -186,6 +208,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             BenchDoc {
                 name: "tiny_exact_structural_facts",
                 description: "Computes full structural facts for a tiny exact rational.",
+            },
+            BenchDoc {
+                name: "tiny_exact_detailed_facts",
+                description: "Requests detailed facts for 2^-160.",
+            },
+            BenchDoc {
+                name: "tiny_exact_to_f64_lossy",
+                description: "Converts 2^-160 to a lossy binary64 value.",
             },
             BenchDoc {
                 name: "pi_zero_status",
@@ -204,6 +234,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Computes full structural facts for pi.",
             },
             BenchDoc {
+                name: "pi_detailed_facts",
+                description: "Requests detailed facts for pi.",
+            },
+            BenchDoc {
+                name: "pi_to_f64_lossy",
+                description: "Converts pi to a lossy binary64 value.",
+            },
+            BenchDoc {
                 name: "e_zero_status",
                 description: "Checks zero/nonzero facts for e.",
             },
@@ -218,6 +256,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             BenchDoc {
                 name: "e_structural_facts",
                 description: "Computes full structural facts for e.",
+            },
+            BenchDoc {
+                name: "e_detailed_facts",
+                description: "Requests detailed facts for e.",
+            },
+            BenchDoc {
+                name: "e_to_f64_lossy",
+                description: "Converts e to a lossy binary64 value.",
             },
             BenchDoc {
                 name: "tau_zero_status",
@@ -236,6 +282,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Computes full structural facts for tau.",
             },
             BenchDoc {
+                name: "tau_detailed_facts",
+                description: "Requests detailed facts for two pi.",
+            },
+            BenchDoc {
+                name: "tau_to_f64_lossy",
+                description: "Converts two pi to a lossy binary64 value.",
+            },
+            BenchDoc {
                 name: "sqrt_two_zero_status",
                 description: "Checks zero/nonzero facts for sqrt(2).",
             },
@@ -250,6 +304,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             BenchDoc {
                 name: "sqrt_two_structural_facts",
                 description: "Computes full structural facts for sqrt(2).",
+            },
+            BenchDoc {
+                name: "sqrt_two_detailed_facts",
+                description: "Requests detailed facts for sqrt(2).",
+            },
+            BenchDoc {
+                name: "sqrt_two_to_f64_lossy",
+                description: "Converts sqrt(2) to a lossy binary64 value.",
             },
             BenchDoc {
                 name: "pi_minus_three_zero_status",
@@ -268,6 +330,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Computes full structural facts for pi - 3.",
             },
             BenchDoc {
+                name: "pi_minus_three_detailed_facts",
+                description: "Requests detailed facts for pi − 3.",
+            },
+            BenchDoc {
+                name: "pi_minus_three_to_f64_lossy",
+                description: "Converts pi − 3 to a lossy binary64 value.",
+            },
+            BenchDoc {
                 name: "dense_expr_zero_status",
                 description: "Checks zero/nonzero facts for a dense composite expression.",
             },
@@ -282,6 +352,14 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             BenchDoc {
                 name: "dense_expr_structural_facts",
                 description: "Computes full structural facts for a dense composite expression.",
+            },
+            BenchDoc {
+                name: "dense_expr_detailed_facts",
+                description: "Requests detailed facts for (7 pi / 8 + sqrt(2)) × 3/5.",
+            },
+            BenchDoc {
+                name: "dense_expr_to_f64_lossy",
+                description: "Converts (7 pi / 8 + sqrt(2)) × 3/5 to a lossy binary64 value.",
             },
             BenchDoc {
                 name: "structural_negation_match",
@@ -441,7 +519,7 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
     },
     BenchGroupDoc {
         name: "rational_algorithm_dispatch_speed",
-        description: "Cold backend algorithm families and retained rational fact dispatch selected from GMP-style operand shapes.",
+        description: "Measures arithmetic candidates and selectors on fixed inputs. Equal bit widths need not imply equal operands or identical dispatch.",
         benches: &[
             BenchDoc {
                 name: "dyadic_fact_cold",
@@ -565,11 +643,11 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "mul_selected_1048576_bits",
-                description: "Runs the retained production Toom-8 selector above its balanced crossover.",
+                description: "Calls the production multiplication selector on the 1,048,576-bit Toom-4 fixture.",
             },
             BenchDoc {
                 name: "mul_selected_2097152_bits",
-                description: "Runs the retained production Toom-8 selector on balanced 2,097,152-bit operands.",
+                description: "Calls the production multiplication selector on the 2,097,152-bit Toom-4 fixture.",
             },
             BenchDoc {
                 name: "mul_toom6_candidate_1048576_bits",
@@ -581,7 +659,7 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "mul_backend_reference_131072_bits",
-                description: "Runs the retained native backend selector on the same 131,072-bit operands.",
+                description: "Calls the production multiplication selector on the 131,072-bit Toom-6 fixture.",
             },
             BenchDoc {
                 name: "mul_toom6_candidate_262144_bits",
@@ -593,7 +671,7 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "mul_selected_524288_bits",
-                description: "Runs the retained production Toom-8 selector above its balanced crossover.",
+                description: "Calls the production multiplication selector on the 524,288-bit Toom-6 fixture.",
             },
             BenchDoc {
                 name: "mul_toom6_candidate_2097152_bits",
@@ -613,7 +691,7 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "mul_selected_262144_bits",
-                description: "Runs the retained production Toom-8 selector at its balanced crossover.",
+                description: "Calls the production multiplication selector on the 262,144-bit Toom-8 fixture.",
             },
             BenchDoc {
                 name: "mul_toom8_candidate_65536_bits",
@@ -641,7 +719,7 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
             },
             BenchDoc {
                 name: "mul_selected_4194304_bits",
-                description: "Runs the retained production Toom-8 selector on the same 4,194,304-bit operands.",
+                description: "Calls the production multiplication selector on the 4,194,304-bit Toom-8 fixture.",
             },
             BenchDoc {
                 name: "mul_selected_toom6_unbalanced_599186_by_524288",
@@ -1178,6 +1256,10 @@ const SCALAR_MICRO_GROUPS: &[BenchGroupDoc] = &[
                 description: "Reduces sqrt((pi * e)^2).",
             },
             BenchDoc {
+                name: "sqrt_scaled_exp_squarefree",
+                description: "Constructs the square root of 18 × exp(2) from a prepared input.",
+            },
+            BenchDoc {
                 name: "ln_scaled_e",
                 description: "Reduces ln(2 * e).",
             },
@@ -1440,8 +1522,7 @@ fn real_matmul_6(left: &[Real], right: &[Real]) -> Vec<Real> {
 ///
 /// Zero, one, two, e, pi and tau are requested at -256 before their timed -128
 /// requests. Both precisions are absolute binary scales for integer approximations.
-/// Despite the catalogue's cold/cached wording, no cold approximation row is
-/// registered here; the results are black-boxed without accuracy assertions.
+/// The timed calls black-box their results without checking accuracy.
 fn bench_raw_cache_hit_cost(c: &mut Criterion) {
     bench_docs::write_benchmark_docs(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
@@ -3400,9 +3481,8 @@ fn bench_real_cotangent(c: &mut Criterion) {
 /// Construct twenty fixed root/log/product/quotient reductions of pi, e and radicals.
 ///
 /// Prepared sources include pi squared, (pi*e) squared, 18*exp(2), 2e, pi-3,
-/// pi^3*exp(5), pi*exp(2), sqrt(2) and sqrt(3). The extra squarefree exponential
-/// root row is absent from the static catalogue. Other expressions exercise reciprocal
-/// rationalization, cancellation and fact retrieval; their names are not assertions
+/// pi^3*exp(5), pi*exp(2), sqrt(2) and sqrt(3). The benchmarks exercise reciprocal
+/// rationalization, cancellation and fact retrieval. Their names are not assertions
 /// of canonical output or dispatch. Most setup clones and returned-output drops are
 /// outside timing, while the facts row uses ordinary iteration. No numeric evaluation
 /// or independent expected value is demanded, and retained inputs may carry caches.
