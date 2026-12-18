@@ -443,3 +443,100 @@ fn source_ring_denial_and_retry() {
         Scalar::one()
     );
 }
+
+/// A present invalid width cannot select an absent-field default, a
+/// nested substitute or a partial copper union with a valid neighbor.
+#[test]
+fn invalid_graphic_width_blocks_footprint_copper() {
+    for width in [
+        "(width invalid)",
+        "(width invalid) (stroke (width 1))",
+        "(stroke (width))",
+        "(width (value 1))",
+        "(width 1 2)",
+        "(width 1) (width 2)",
+        "(stroke (width 1) (width 2))",
+        "(width -1e-400)",
+    ] {
+        let model = board(&format!(
+            "(footprint X (fp_line (start 2 0) (end 3 0) (layer F.Cu))
+             (fp_line (start 0 0) (end 1 0) {width} (layer F.Cu)))"
+        ));
+        assert_eq!(model.copper.len(), 2, "{width}");
+        assert_eq!(model.copper[0].region.try_area().unwrap(), scalar("0.01"));
+        let error = model.copper[1].region.try_area().expect_err(width);
+        assert!(error.to_string().contains("width"), "{error}");
+        assert!(model.all_copper().is_err(), "{width}");
+    }
+}
+
+/// Invalid strokes must prevent a custom pad from reverting to its
+/// size rectangle, even when the projected width would vanish.
+#[test]
+fn invalid_graphic_width_blocks_custom_pad_fallback() {
+    for primitive in [
+        "gr_line (start 0 0) (end 1 0) (width bad)",
+        "gr_rect (start 0 0) (end 1 1) (fill no) (stroke (width bad))",
+        "gr_poly (pts (xy 0 0) (xy 2 0)) (fill no) (width bad)",
+        "gr_circle (center 0 0) (end 1 0) (fill no) (width 1e-400)",
+        "gr_arc (start 0 0) (mid 1 1) (end 2 0) (width 1e400)",
+        "gr_curve (pts (xy 0 0) (xy 1 1) (xy 2 1) (xy 3 0)) (width NaN)",
+    ] {
+        let model = board(&format!(
+            "(footprint X (pad 1 smd custom (size 9 9) (layers F.Cu) (primitives ({primitive}))))"
+        ));
+        assert_eq!(model.copper.len(), 1, "{primitive}");
+        let error = model.copper[0].region.try_area().expect_err(primitive);
+        assert!(error.to_string().contains("width"), "{error}");
+        assert!(model.all_copper().is_err(), "{primitive}");
+    }
+}
+
+/// Sampled curves require a usable projection of every positive width.
+/// Unrelated artwork and filled disks do not consume those widths.
+#[test]
+fn invalid_graphic_width_blocks_only_selected_strokes() {
+    for primitive in [
+        "fp_circle (center 0 0) (end 1 0) (fill no) (width 1e400)",
+        "fp_arc (start 0 0) (mid 1 1) (end 2 0) (stroke (width 1e-400))",
+        "fp_curve (pts (xy 0 0) (xy 1 1) (xy 2 1) (xy 3 0)) (width bad)",
+    ] {
+        let art = |layer: &str| format!("(footprint X ({primitive} (layer {layer})))");
+        assert!(board(&art("F.SilkS")).copper.is_empty());
+        let model = board(&art("F.Cu"));
+        assert_eq!(model.copper.len(), 1, "{primitive}");
+        assert!(model.all_copper().is_err(), "{primitive}");
+    }
+    let disk = board(
+        "(footprint X (fp_circle (center 0 0) (end 1 0) (fill yes) (width bad) (layer F.Cu)))",
+    );
+    assert_eq!(disk.copper[0].region.try_area().unwrap(), Scalar::pi());
+}
+
+/// Board profiling must validate a width before applying the 0.01 mm
+/// floor. Stitched Edge.Cuts lines use a fixed independent width.
+#[test]
+fn invalid_graphic_width_cannot_be_clamped_to_board_floor() {
+    for primitive in [
+        "gr_line (start 0 0) (end 1 0) (width malformed)",
+        "gr_arc (start 0 0) (mid 1 1) (end 2 0) (stroke (width NaN))",
+        "gr_curve (pts (xy 0 0) (xy 1 1) (xy 2 1) (xy 3 0)) (width -1)",
+    ] {
+        let panel = board(&format!("({primitive} (layer Panel))"))
+            .panel_features
+            .unwrap();
+        assert!(panel.try_area().is_err(), "{primitive}");
+    }
+    let model = board(
+        "(gr_line (start 0 0) (end 1 0) (layer Edge.Cuts) (width bad))
+        (gr_line (start 0 0) (end 1 0) (layer Panel))",
+    );
+    assert_eq!(
+        model.board_outline.unwrap().try_area().unwrap(),
+        scalar("0.05")
+    );
+    assert_eq!(
+        model.panel_features.unwrap().try_area().unwrap(),
+        scalar("0.05")
+    );
+}

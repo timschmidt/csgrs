@@ -55,7 +55,12 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 /// can still fail. Footprint and custom-pad straight lines and filled
 /// circles retain decimal coordinates, as do board circles, lines,
 /// rectangles, polygon vertices and zone boundaries. Malformed polygon
-/// vertices leave a failed profile. Arcs, cubics, text and some tracks pass
+/// vertices and invalid widths on consumed graphic strokes leave a failed
+/// profile. A direct width takes precedence over nested stroke widths.
+/// Only an absent width selects a default. Panel lines and sampled board
+/// curves apply a 0.01 mm minimum after validation. A positive width that
+/// cannot project for chord sampling leaves a failure as well.
+/// Arcs, cubics, text and some tracks pass
 /// through finite geometry. Loading alone cannot certify source fidelity.
 ///
 /// Missing layers can suppress pads, malformed positions can suppress vias
@@ -466,21 +471,6 @@ pub(super) fn xy_from_child(parent: &Sexp, child_name: &str) -> Option<[f64; 2]>
 pub(super) fn xy_from_child_source(parent: &Sexp, child_name: &str) -> Option<ParsedPoint2> {
     let child = parent.named_child(child_name)?;
     parsed_xy(child)
-}
-
-/// Prefer a readable direct width over a nested stroke width. Use the supplied
-/// default when both are absent or unreadable.
-pub(super) fn stroke_width(parent: &Sexp, default: f64) -> f64 {
-    parent
-        .named_child("width")
-        .and_then(|width| width.f64_at(1))
-        .or_else(|| {
-            parent
-                .named_child("stroke")
-                .and_then(|stroke| stroke.named_child("width"))
-                .and_then(|width| width.f64_at(1))
-        })
-        .unwrap_or(default)
 }
 
 /// Copy immediate atoms after the list head. A missing list returns `None`

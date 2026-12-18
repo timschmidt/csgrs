@@ -12,13 +12,13 @@ use crate::sexp::Sexp;
 use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 
 use super::graphic_primitives::{
-    circle_polygons as circle_graphic_polygons, fill_enabled,
+    Stroke, circle_polygons as circle_graphic_polygons, fill_enabled,
     polygon_polygons as polygon_graphic_polygons, rect_polygons as rect_graphic_polygons,
 };
 use super::{
     CopperFeature, CopperKind, arcs::arc_center_start_angle_source, expand_copper_layers,
-    midpoint_scalar, points_from_pts, rotate_translate_scalar, stroke_width,
-    text::text_bbox_polygon, xy_from_child_source,
+    midpoint_scalar, points_from_pts, rotate_translate_scalar, text::text_bbox_polygon,
+    xy_from_child_source,
 };
 
 /// Either all selected graphics can be placed or the board load fails.
@@ -38,7 +38,8 @@ struct Graphics<'a> {
 /// locally before applying the same KiCad placement as pad centers.
 /// An unusable required placement or missing defining point on a
 /// selected line, rectangle or circle fails the board load. A polygon
-/// failure remains attached to its feature for downstream checks.
+/// failure, including an invalid stroke width, stays attached to its
+/// feature for downstream checks.
 pub(super) fn parse_footprint_graphics(
     footprint: &Sexp,
     placement: &GraphicResult<super::pads::Placement>,
@@ -123,8 +124,7 @@ fn parse_circle_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> Graph
             continue;
         };
         let filled = fill_enabled(circle, true);
-        let width = stroke_width(circle, 0.01);
-        let polygons = circle_graphic_polygons(&center, &end, width, filled, 48);
+        let polygons = circle_graphic_polygons(&center, &end, circle, filled, 48);
         if !filled {
             log::trace!(
                 "parsed KiCad footprint unfilled circle graphic: segments={}",
@@ -160,7 +160,7 @@ fn parse_arc_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicR
         let Some(end) = xy_from_child_source(arc, "end") else {
             continue;
         };
-        let width = stroke_width(arc, 0.01);
+
         // Footprint arcs are still converted to compatibility polygons for the
         // current DRC model, but their degenerate/nondegenerate decision uses
         // retained decimal-token `Real` coordinates. Exact predicates decide
@@ -170,7 +170,9 @@ fn parse_arc_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicR
         else {
             continue;
         };
-        let polygons = arc_line_polygons(arc_center, arc_start, angle, width, 16);
+        let polygons = Stroke::Copper.sample(arc, |width| {
+            arc_line_polygons(arc_center, arc_start, angle, width, 16)
+        });
         graphics.push(
             arc,
             polygons,
@@ -212,8 +214,9 @@ fn parse_curve_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> Graphi
     for curve_name in ["fp_curve", "bezier", "gr_curve"] {
         for curve in footprint.named_children(curve_name) {
             let points = points_from_pts(curve);
-            let width = stroke_width(curve, 0.01);
-            let polygons = bezier_line_polygons(&points, width, 16);
+
+            let polygons =
+                Stroke::Copper.sample(curve, |width| bezier_line_polygons(&points, width, 16));
             if !polygons.is_empty() {
                 log::trace!(
                     "parsed KiCad footprint Bezier graphic: primitive={curve_name} control_points={} segments={}",

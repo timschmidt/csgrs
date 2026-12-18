@@ -58262,6 +58262,40 @@ Local evidence branch `rustdoc-spatial-campaigns-20261218` at
 `ce89230ecef99efbb64b73f6e20dceafe28537c2` retains `docs/evidence/2026-12-18-spatial-campaigns`
 (24 files, 577,248 bytes, digest `5733048c38352ceca4f4799197dca8880222ddffa4327fd247684081401ce0f3`).
 
+## KiCad graphic width validation (18 December 2026)
+
+At `99f09476d2820dcb45c8cc7de83b57ddd4d90766` passed 23 existing graphics tests and
+reproduced four failures through `crates/hyperdrc/src/kicad/graphic_regressions.rs`
+(P6, P26, P29–P30). Invalid widths could become ordinary default-width
+copper, vanish from the profile or pass a board minimum. Traced selection
+and checked aggregation from `crates/hyperdrc/src/kicad.rs` through
+`crates/hyperdrc/src/kicad/graphic_primitives.rs`,
+`crates/hyperdrc/src/kicad/footprint_graphics.rs`,
+`crates/hyperdrc/src/kicad/custom_pad.rs` and
+`crates/hyperdrc/src/kicad/graphics.rs`. Updated
+`crates/hyperdrc/src/kicad/README.md` including the limitations of
+text estimates and finite sampling.
+
+Retained direct-field precedence and defaults for absent widths. Check
+arity, uniqueness at the selected level, scalar parsing and sign before
+clamping or sampling. Preserve construction failures on required width
+projections, including underflow. Filled disks and fixed-width stitched
+lines need no width. The CLI reported an uncertain outline check for
+a malformed arc and passed the same arc at 0.3 mm. Chord approximation,
+unconsumed widths on skipped geometry and other malformed records remain
+outside this result. No speed or total resource claim.
+
+Passed 96 focused and 105 downstream tests, Clippy, formatting, 20 scope
+and registration tests, 115 integration digests and all-feature private
+HTML and JSON. HyperDRC documented 2,391 of 2,391 registered library tests
+and all 4,582 ordinary and 5,151 test nonderived items in these inventories.
+781 ordinary and 788 test derived members lack direct text. Full workflows
+waived.
+
+Local evidence branch `rustdoc-graphic-widths-20261218` at
+`dd4a4eda090569dfea157c5922ea42fe6f4a4527` retains `docs/evidence/2026-12-18-graphic-widths`
+(27 files, 797,104 bytes, digest `afaed57528615b64f310e7e8a12f90f8bf582ae506b1f47193e2aa9319469b6d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58299,7 +58333,7 @@ and the retained unit-interval cache across changes in certainty.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
 release policy. Check the remaining fallback after skipped custom primitives,
-short polygons, malformed stroke widths and justified text at nonzero
+short polygons and justified text at nonzero
 angles. Trace multilayer zone semantics and sampled outline traversal.
 Revisit the round-cap track cost on the same board fixtures.
 Check malformed drill fields and finite graphics placement

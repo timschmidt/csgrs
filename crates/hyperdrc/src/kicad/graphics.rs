@@ -6,10 +6,8 @@
 
 use super::{
     arcs::arc_center_start_angle_source,
-    graphic_primitives::{
-        failed, polygon_polygons, rect_polygons, source_pair, source_width, vertices,
-    },
-    points_from_pts, stroke_width, xy_from_child_source,
+    graphic_primitives::{Stroke, failed, polygon_polygons, rect_polygons, source_pair, vertices},
+    points_from_pts, xy_from_child_source,
 };
 use crate::geometry::{Polygon, arc_line_polygons, bezier_line_polygons, stroke_polygon};
 use crate::sexp::Sexp;
@@ -35,7 +33,8 @@ fn destination<'a>(
 
 /// Append board outlines and panel features in family order. Stitch
 /// Edge.Cuts components independently. Open chains use 0.05 mm strokes.
-/// Panel lines use at least 0.01 mm. Lines, disks, rectangles and
+/// Panel lines and sampled curves use at least 0.01 mm after width
+/// validation. Invalid widths leave a failed profile. Lines, disks, rectangles and
 /// polygons retain source coordinates. Arcs and cubic spans request
 /// 24 chords. Missing data, unrecognized layers and failed arc
 /// reconstruction can omit graphics.
@@ -59,12 +58,8 @@ pub(super) fn parse_graphics(
         if is_edge_cuts(line) {
             edge_lines.push([start, end]);
         } else if start != end {
-            let width = source_width(line, "0.05");
-            let floor = crate::scalar::scalar("0.01");
-            output.push(match crate::scalar::try_compare(&width, &floor) {
-                Ok(order) => {
-                    stroke_polygon(&start, &end, if order.is_lt() { &floor } else { &width })
-                }
+            output.push(match Stroke::Board.width(line) {
+                Ok(width) => stroke_polygon(&start, &end, &width),
                 Err(error) => failed(error),
             });
         }
@@ -102,7 +97,7 @@ pub(super) fn parse_graphics(
             }
         };
         output.extend(super::graphic_primitives::circle_polygons(
-            &center, &end, 0., true, 64,
+            &center, &end, circle, true, 64,
         ));
     }
 
@@ -128,12 +123,13 @@ pub(super) fn parse_graphics(
         let Some(end) = xy_from_child_source(arc, "end") else {
             continue;
         };
-        let width = stroke_width(arc, 0.05).max(0.01);
         let Some((arc_center, start, angle)) = arc_center_start_angle_source(&center, &mid, &end)
         else {
             continue;
         };
-        let polygons = arc_line_polygons(arc_center, start, angle, width, 24);
+        let polygons = Stroke::Board.sample(arc, |width| {
+            arc_line_polygons(arc_center, start, angle, width, 24)
+        });
         if is_edge_cuts(arc) {
             edge_polygons.extend(polygons);
         } else if is_panel_layer(arc) {
@@ -144,8 +140,8 @@ pub(super) fn parse_graphics(
     for curve_name in ["bezier", "gr_curve"] {
         for curve in root.named_children(curve_name) {
             let points = points_from_pts(curve);
-            let width = stroke_width(curve, 0.05).max(0.01);
-            let polygons = bezier_line_polygons(&points, width, 24);
+            let polygons =
+                Stroke::Board.sample(curve, |width| bezier_line_polygons(&points, width, 24));
             if polygons.is_empty() {
                 continue;
             }

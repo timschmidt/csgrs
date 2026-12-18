@@ -43,8 +43,8 @@ Important consequences:
   layers with positive indices. Without a table, `*.Cu` selects both
   faces and `*In.Cu` selects none. Overlapping selectors contribute
   each layer once per source primitive, in first-use order.
-- Text and some graphics are approximated conservatively as geometry proxies.
-  Exact rendering remains a known gap rather than a hidden promise.
+- Text boxes and sampled strokes estimate artwork for readiness checks.
+  They have no certified containment or distance bound.
 - Unsupported KiCad semantics should be documented as limits and added with
   focused tests when a readiness check needs them.
 
@@ -61,14 +61,14 @@ Important consequences:
 - [`arcs.rs`](arcs.rs) reconstructs circular arcs from KiCad start/mid/end
   points for board, footprint, and custom-pad graphics.
 - [`custom_pad.rs`](custom_pad.rs) parses additive custom-pad graphics such as
-  polygon, rectangle, circle, line, arc, Bezier, and conservative text bounding
+  polygon, rectangle, circle, line, arc, Bezier, and estimated text bounding
   primitives.
 - [`footprint_graphics.rs`](footprint_graphics.rs) parses copper-layer
   footprint graphics into unnetted copper features for checks that need the
   complete fabricated copper picture.
 - [`graphic_primitives.rs`](graphic_primitives.rs) keeps shared filled versus
   stroked rectangle, circle, and polygon interpretation in one place.
-- [`text.rs`](text.rs) provides conservative text bounding boxes shared by
+- [`text.rs`](text.rs) estimates text bounding boxes shared by
   custom-pad and footprint-graphics parsing.
 - [`graphics.rs`](graphics.rs) parses KiCad graphical objects for `Edge.Cuts`
   and panel-related layers such as V-score, tab-route, castellated, and
@@ -86,11 +86,11 @@ implemented checks:
 - Footprint pads, including circular, rectangular, trapezoid,
   rounded-rectangle, chamfered rounded-rectangle, oval, and common custom pad
   primitives such as polygon, rectangle, circle, line, arc, Bezier strokes, and
-  conservative text bounding boxes. Explicit unfilled rectangle, circle, and
+  estimated text bounding boxes. Explicit unfilled rectangle, circle, and
   polygon primitives are preserved as stroked outlines instead of solid copper
   fills.
 - Copper-layer footprint graphics, including line, rectangle, circle, arc,
-  polygon, Bezier/curve aliases, and conservative text bounding primitives.
+  polygon, Bezier/curve aliases, and estimated text bounding primitives.
   Explicit unfilled rectangle, circle, and polygon graphics are preserved as
   stroked outlines.
 - Pad drill declarations, including offset drill centers and conservative
@@ -99,7 +99,18 @@ implemented checks:
 - `Edge.Cuts` lines, arcs, rectangles, circles, polygons, and Bezier strokes.
 - Panel graphics on common panelization-related layer names.
 - Legacy `(width ...)` and newer `(stroke (width ...))` graphical width
-  declarations where line or arc stroke width affects the simplified geometry.
+  declarations on stroked graphics.
+
+A direct width takes precedence over a nested width. At the selected level
+the loader requires one declaration with one nonnegative scalar. Only missing
+widths use defaults. Copper strokes default to 0.01 mm. Panel lines and
+sampled board curves default to 0.05 mm and use a minimum of 0.01 mm.
+Stitched `Edge.Cuts` lines and filled figures ignore the width field.
+
+Malformed widths on consumed strokes leave a failed profile. So do positive
+widths that overflow or round to zero in a required binary64 chord sampler.
+Check the region before using it. Straight source strokes can retain a
+width such as `1e-400` mm without that projection.
 
 The model intentionally stores copper as independent features with layer, net,
 kind, region, and location. This keeps board-level checks simple: they can
@@ -113,10 +124,10 @@ used by the checks. Known limits include exact routed-slot geometry,
 subtractive custom pad primitive semantics, glyph-accurate text rendering,
 remaining non-copper KiCad graphical variants, full material stackup/rule
 parsing beyond copper-layer wildcard expansion, and schematic/PCB parity.
-Custom-pad local primitives, tracks, and graphics still use finite coordinates
-or sampled strokes. Custom-pad placement now uses the exact parsed pad frame,
-but footprint graphics still use their legacy placement adapter. Incomplete
-objects in those paths, including malformed drill fields, can still be skipped
+Footprint graphics and custom pads use their parsed placement frames.
+Arcs and cubic curves still use finite samples, and straight tracks with
+distinct endpoints use projected rectangular bodies. Incomplete objects
+in these paths, including malformed drill fields, can still be skipped
 or defaulted. A failed pad placement retains failed copper geometry and does
 not emit a drill with a fabricated center. Complete source diagnostics and
 exact routed-slot geometry remain open.

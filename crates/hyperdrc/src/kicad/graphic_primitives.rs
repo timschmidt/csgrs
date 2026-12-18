@@ -27,29 +27,91 @@ pub(super) fn source_pair(
     Ok([read(first)?, read("end")?])
 }
 
+/// Distinguish copper strokes from the minimum width of a board screen.
+pub(super) enum Stroke {
+    /// Footprint and custom-pad artwork defaults to 0.01 mm. Zero has no area.
+    Copper,
+    /// Panel lines and sampled board curves default to 0.05 mm with a 0.01 mm floor.
+    Board,
+}
+
+impl Stroke {
+    /// Select the direct declaration before nested stroke widths. A missing
+    /// declaration uses the role default. Reject duplicate declarations at
+    /// the selected level, extra operands, malformed scalars and negative
+    /// widths before applying any minimum.
+    pub(super) fn width(&self, item: &Sexp) -> Result<Scalar, PcbGeometryUncertainty> {
+        let invalid =
+            |detail| crate::operations::failure("kicad-graphic-width", item.list_name(), detail);
+        let mut direct = item.named_children("width");
+        let mut nested = item
+            .named_children("stroke")
+            .flat_map(|s| s.named_children("width"));
+        let (field, duplicate) = if let Some(field) = direct.next() {
+            (field, direct.next())
+        } else if let Some(field) = nested.next() {
+            (field, nested.next())
+        } else {
+            return Ok(crate::scalar::scalar(match self {
+                Self::Copper => "0.01",
+                Self::Board => "0.05",
+            }));
+        };
+        if duplicate.is_some() || field.children().len() != 2 {
+            return Err(invalid("expected one width with a single value"));
+        }
+        let width = field
+            .atom_at(1)
+            .and_then(crate::scalar::parse_source_scalar)
+            .ok_or_else(|| invalid("invalid width"))?;
+        if crate::scalar::try_compare(&width, &Scalar::zero())?.is_lt() {
+            return Err(invalid("negative width"));
+        }
+        if let Self::Board = self {
+            let floor = crate::scalar::scalar("0.01");
+            if crate::scalar::try_compare(&width, &floor)?.is_lt() {
+                return Ok(floor);
+            }
+        }
+        Ok(width)
+    }
+
+    /// Project only at the chord sampler. A nonzero width that overflows
+    /// or rounds to zero must leave a failed source in the profile.
+    pub(super) fn sample(
+        &self,
+        item: &Sexp,
+        draw: impl FnOnce(f64) -> Vec<Polygon>,
+    ) -> Vec<Polygon> {
+        let width = match self.width(item) {
+            Ok(width) => width,
+            Err(error) => return vec![failed(error)],
+        };
+        if width == Scalar::zero() {
+            return vec![];
+        }
+        match width.to_f64_lossy().filter(|w| w.is_finite() && *w > 0.) {
+            Some(w) => draw(w),
+            None => vec![failed(crate::operations::failure(
+                "kicad-graphic-width",
+                item.list_name(),
+                "positive width outside the finite sampler range",
+            ))],
+        }
+    }
+}
+
 /// Stroke a source line before placement. Skip coincident points and
-/// nonpositive widths. An unreadable width falls through to the nested
-/// width or the default.
+/// zero widths. Retain width failures for checked aggregation.
 pub(super) fn source_line(item: &Sexp, a: &[Scalar; 2], b: &[Scalar; 2]) -> Option<Polygon> {
     if a == b {
         return None;
     }
-    let width = source_width(item, "0.01");
-    match crate::scalar::try_compare(&width, &Scalar::zero()) {
-        Ok(order) if order.is_gt() => Some(stroke_polygon(a, b, &width)),
-        Ok(_) => None,
+    match Stroke::Copper.width(item) {
+        Ok(width) if width == Scalar::zero() => None,
+        Ok(width) => Some(stroke_polygon(a, b, &width)),
         Err(error) => Some(failed(error)),
     }
-}
-
-/// Read an exact direct or nested stroke width before using a trusted
-/// decimal default. A malformed width retains the historical fallback.
-pub(super) fn source_width(item: &Sexp, default: &str) -> Scalar {
-    let read =
-        |node: &Sexp| crate::scalar::parse_source_scalar(node.named_child("width")?.atom_at(1)?);
-    read(item)
-        .or_else(|| item.named_child("stroke").and_then(read))
-        .unwrap_or_else(|| crate::scalar::scalar(default))
 }
 
 /// Carry an unavailable graphic through aggregation without a fabricated drawing.
@@ -97,7 +159,7 @@ pub(super) fn rect_polygons(
 pub(super) fn circle_polygons(
     center: &[Scalar; 2],
     end: &[Scalar; 2],
-    width: f64,
+    item: &Sexp,
     filled: bool,
     segments: usize,
 ) -> Vec<Polygon> {
@@ -126,7 +188,10 @@ pub(super) fn circle_polygons(
             "unrepresentable chord radius",
         ))];
     };
-    arc_line_polygons([0., 0.], [r, 0.], 360., width, segments.max(16))
+    Stroke::Copper
+        .sample(item, |width| {
+            arc_line_polygons([0., 0.], [r, 0.], 360., width, segments.max(16))
+        })
         .into_iter()
         .map(|p| place_polygon(&p, center, &Scalar::zero()))
         .collect()
@@ -167,12 +232,11 @@ pub(super) fn polygon_polygons(points: &[[Scalar; 2]], item: &Sexp, filled: bool
     if points.len() < 2 {
         return vec![];
     }
-    let width = source_width(item, "0.01");
-    match crate::scalar::try_compare(&width, &Scalar::zero()) {
-        Ok(order) if order.is_gt() => {}
-        Ok(_) => return vec![],
+    let width = match Stroke::Copper.width(item) {
+        Ok(width) if width == Scalar::zero() => return vec![],
+        Ok(width) => width,
         Err(error) => return vec![failed(error)],
-    }
+    };
     let count = if points.len() == 2 { 1 } else { points.len() };
     points
         .iter()
