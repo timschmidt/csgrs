@@ -8,13 +8,14 @@ wireframe, lighting, and diagnostic controls.
 vtm-viewer <input.vtm> [chunk_size_in_m] [lod]
 ```
 
-Run it from the workspace with:
+From the HyperVoxel workspace, run
 
 ```sh
 cargo run -p vtm-viewer --release -- model.vtm 1.28 0
 ```
 
-The viewer overrides the file’s chunk edge length with a positive finite
+The viewer rejects missing input and extra arguments before opening the file.
+It overrides the file’s chunk edge length with a positive finite
 binary32 value, defaulting to `1.28` metres. LOD defaults to `0` (full
 resolution). Offsets through `255` are accepted and stop coarsening at one
 cell per chunk. Occupied chunks at negative and positive positions share
@@ -28,8 +29,8 @@ memory. The viewer does not cap the decoded byte count. At large coordinates,
 binary32 mesh vertices can coincide even when their voxel addresses differ.
 
 The viewer requires a graphics-capable desktop environment and its Bevy assets.
-It is a visualization adapter: the displayed primitive-float mesh is not exact
-source geometry. Features `memory_stats` and `tracy` enable storage statistics
+Use the original voxel model for geometric decisions. The mesh is a
+binary32 preview. Features `memory_stats` and `tracy` enable storage statistics
 and profiling.
 
 ## References

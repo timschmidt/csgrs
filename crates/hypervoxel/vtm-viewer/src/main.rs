@@ -8,6 +8,7 @@ use bevy::core_pipeline::Skybox;
 use bevy::core_pipeline::bloom::Bloom;
 use bevy::core_pipeline::experimental::taa::{TemporalAntiAliasPlugin, TemporalAntiAliasing};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::ecs::component::{Mutable, StorageType};
 use bevy::pbr::wireframe::{WireframeConfig, WireframePlugin};
 use bevy::pbr::{
     ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel, VolumetricFog,
@@ -30,9 +31,19 @@ use voxelis::{
 /// Install the model preview at startup and poll for wireframe changes each frame.
 struct GamePlugin;
 
-/// Mark the single mesh generated from all occupied chunks of the imported model.
-#[derive(Component)]
-struct Chunk;
+/// Identify the model surface separately from the ground plane. One
+/// entity carries the mesh for all occupied chunks at the selected LOD.
+struct ModelMesh;
+
+/// The marker requires no other components and uses Bevy's default
+/// entity cloning policy. Scene setup attaches the mesh and material.
+impl Component for ModelMesh {
+    /// Store the marker in the entity table with its render components.
+    const STORAGE_TYPE: StorageType = StorageType::Table;
+
+    /// Permit mutable queries even though the marker has no payload.
+    type Mutability = Mutable;
+}
 
 /// Imported integer-material voxel model retained in the app after mesh generation.
 #[derive(Resource)]
@@ -167,7 +178,7 @@ fn setup(
 
     commands
         .spawn((Mesh3d(mesh), MeshMaterial3d(mesh_material.clone())))
-        .insert(Chunk);
+        .insert(ModelMesh);
 
     println!(
         " Vertices: {}",
@@ -207,13 +218,16 @@ fn toggle_wireframe(
     }
 }
 
-/// Read the model path, optional chunk edge length in metres and optional unsigned LOD.
+/// Report the positional argument order for missing input or extra arguments.
+const USAGE: &str = "Usage: vtm-viewer <input.vtm> [chunk_size_in_m] [lod]";
+
+/// Preserve the native path and accept at most two options. The chunk
+/// edge must be positive and finite in binary32. The LOD must fit in a
+/// byte. Defaults are 1.28 metres and full resolution.
 fn arguments(
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<(PathBuf, f32, Lod), &'static str> {
-    let input = args
-        .next()
-        .ok_or("Usage: vtm-viewer <input.vtm> [chunk_size_in_m] [lod]")?;
+    let input = args.next().ok_or(USAGE)?;
     let chunk_size = match args.next() {
         Some(arg) => arg
             .to_str()
@@ -229,6 +243,9 @@ fn arguments(
             .ok_or("LOD must be an integer from 0 through 255")?,
         None => 0,
     };
+    if args.next().is_some() {
+        return Err(USAGE);
+    }
     Ok((input.into(), chunk_size, Lod::new(lod)))
 }
 
@@ -336,6 +353,25 @@ mod tests {
         assert_eq!(input.as_os_str(), path);
     }
 
+    /// Register the marker alone to check its storage, mutation and
+    /// cloning policy and ensure that it introduces no required components.
+    #[test]
+    fn model_marker_has_no_scene_dependencies() {
+        use bevy::ecs::component::ComponentCloneBehavior;
+
+        let mut world = World::new();
+        let id = world.register_component::<ModelMesh>();
+        let info = world.components().get_info(id).unwrap();
+        assert_eq!(info.layout().size(), 0);
+        assert_eq!(info.storage_type(), StorageType::Table);
+        assert!(info.mutable());
+        assert!(matches!(
+            info.clone_behavior(),
+            ComponentCloneBehavior::Default
+        ));
+        assert_eq!(info.required_components().iter_ids().count(), 0);
+    }
+
     /// Read the actual uploaded arrays for two touching filled chunks on opposite sides
     /// of x=0. Each triangle must belong to an outer plane of their combined box.
     #[test]
@@ -358,10 +394,10 @@ mod tests {
             .add_systems(Startup, setup);
         app.update();
         let world = app.world_mut();
-        let mut chunks = world.query_filtered::<&Mesh3d, With<Chunk>>();
+        let mut surfaces = world.query_filtered::<&Mesh3d, With<ModelMesh>>();
         let mesh = world
             .resource::<Assets<Mesh>>()
-            .get(&chunks.single(world).unwrap().0)
+            .get(&surfaces.single(world).unwrap().0)
             .unwrap();
         let Some(VertexAttributeValues::Float32x3(vertices)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)

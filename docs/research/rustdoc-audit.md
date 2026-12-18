@@ -57779,6 +57779,37 @@ Local evidence branch `rustdoc-last-locals-20261218` at
 `108384f46f5144d7f77a59477976b5bb74e702c7` retains `docs/evidence/2026-12-18-last-locals`
 (18 files, 668,307 bytes, digest `b4fba09f46f2b0a301e6d06e434b2c09038707e9e19f6c699a98914ca042e1c3`).
 
+## Model mesh registration and VTM command arguments (18 December 2026)
+
+At `cb205620360d49fd907e2bef6c3dc7f2c9f5d660` reviewed `crates/hypervoxel/vtm-viewer/src/main.rs`,
+`crates/hypervoxel/vtm-viewer/tests/input.rs` and
+`crates/hypervoxel/vtm-viewer/README.md` (P6, P28–P30, P35).
+The parent ignored a fourth positional argument and attempted to load
+the file. The new process test saw the invalid model marker instead
+of usage. Reject extra arguments before opening the model.
+
+The single rendered entity covers all occupied chunks. Renamed its
+private marker from `Chunk` to `ModelMesh`. Reviewed Bevy 0.16.1's
+generated component implementation and trait defaults. Specify
+table storage and mutable queries directly and inherit registration
+and clone behavior. A headless registration test passed on both
+versions, checking zero size, table storage, mutability, no required
+components and default cloning. The existing startup test still
+checks the combined mesh, signed chunk placement and shared face.
+
+The parent had four undocumented emitted members among 16 items.
+Private HTML and JSON passed with 15/15 items without defaults,
+15/15 with defaults and 16/16 with all features. Each configuration
+passed four unit tests and two process tests with matching expanded
+descriptions, plus all-target Clippy. Used scratch ALSA development
+files linked to the installed runtime. No desktop graphics session
+was exercised. Passed formatting, 115 integration digests and 20
+inventory tests. Full workflows waived.
+
+Local evidence branch `rustdoc-model-mesh-20261218` at
+`9e36fe8b7c49166695df76e00afbee1317fb11ba` retains `docs/evidence/2026-12-18-model-mesh`
+(28 files, 623,387 bytes, digest `b1a3b10598e9383aee6f35f814dd6597033c63d046c3c94692ba080cbc36707b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
