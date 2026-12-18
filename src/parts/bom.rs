@@ -3,11 +3,12 @@
 //! Quantities multiply instance counts from the root. A step marked
 //! `merge_into_parent` contributes its parts to the nearest ancestor column
 //! and does not receive a column of its own.
-//! This report has no overflow/error channel: step-count failures become zero,
-//! part-count failures omit their lines, and flat duplicate totals saturate.
-//! These are implementation limits, not evidence that every reported count is exact.
+//! Each reported quantity and each consolidated total must fit in `u64`.
+//! Failed counts stop the report before it can be used to write a manual.
 
-use super::assembly::{AssemblyDocument, AssemblyNode, NodeKind, instance_count};
+use super::assembly::{
+    AssemblyDocument, AssemblyError, AssemblyNode, NodeKind, project_quantity,
+};
 use super::metadata::NodeId;
 
 /// BOM section a line belongs to.
@@ -39,6 +40,17 @@ pub struct BomLine {
     pub node: NodeId,
 }
 
+impl BomLine {
+    /// Add one contribution to a flat, column or row total. Preserve the
+    /// contributor's ID if the addition exceeds the report's quantity range.
+    pub(super) fn add_to(&self, subtotal: &mut u64) -> Result<(), AssemblyError> {
+        *subtotal = subtotal
+            .checked_add(self.quantity)
+            .ok_or(AssemblyError::LineTotalOverflow(self.node))?;
+        Ok(())
+    }
+}
+
 /// Reference to a named child step from a hierarchical or global-column row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BomSubassembly {
@@ -47,7 +59,6 @@ pub struct BomSubassembly {
     /// Child name.
     pub name: String,
     /// Project-wide count including all ancestors, not a per-parent multiplicity.
-    /// Stored as zero if count multiplication or link lookup failed.
     pub quantity: u64,
 }
 
@@ -58,7 +69,7 @@ pub struct BomAssembly {
     pub node: NodeId,
     /// Step name.
     pub name: String,
-    /// Project-wide step count, or zero when count multiplication/link lookup failed.
+    /// Project-wide step count, including all ancestor multiplicities.
     pub quantity: u64,
     /// Parts of this step are folded into the parent column.
     pub merge_into_parent: bool,
@@ -73,7 +84,7 @@ pub struct BomAssembly {
 pub struct BomReport {
     /// Steps reached through step-only child links, in depth-first insertion order.
     pub hierarchical: Vec<BomAssembly>,
-    /// Lines merged by category/key with saturating quantities and first-source text/ID.
+    /// Lines merged by category/key with checked quantities and first-source text/ID.
     /// Sorted by category, then description text and key.
     pub flat: Vec<BomLine>,
     /// Steps that own a column in the global table.
@@ -84,55 +95,66 @@ pub struct BomReport {
 /// Traverses step children only; non-step nodes contribute lines but their
 /// descendants are not searched. Hidden parts/references are omitted, while
 /// hidden step rows remain. BOM-only parts still contribute quantities.
-/// Flat duplicate keys retain the first description/source and saturate sums;
-/// global columns concatenate merged-step lines without duplicate aggregation.
+/// Flat duplicates retain the first description and source with a checked sum.
+/// Global columns concatenate merged-step lines without duplicate aggregation.
 /// Marking the root merged removes its column without an ancestor to receive it;
 /// its hierarchical and flat lines remain.
-/// Missing/overflowed counts have no diagnostic channel. Requires a consistent
-/// acyclic document; recursion and collection growth have no declared resource bound.
-pub fn bill_of_materials(document: &AssemblyDocument) -> BomReport {
+/// Requires a consistent acyclic document. Recursion and collection growth have
+/// no declared resource bound.
+///
+/// # Errors
+///
+/// Returns [`AssemblyError`] for an invalid count or link encountered in counting,
+/// an overflowing ancestor product, or a duplicate total above `u64::MAX`.
+/// No partial rows are returned.
+pub fn bill_of_materials(document: &AssemblyDocument) -> Result<BomReport, AssemblyError> {
     let mut hierarchical = Vec::new();
-    collect_steps(document, document.root(), &mut hierarchical);
-    let flat = flatten(&hierarchical);
+    collect_steps(document, document.root(), &mut hierarchical)?;
+    let flat = flatten(&hierarchical)?;
     let columns = hierarchical
         .iter()
         .filter(|assembly| !assembly.merge_into_parent)
         .map(|assembly| column_assembly(document, &hierarchical, assembly.node))
         .collect();
-    BomReport {
+    Ok(BomReport {
         hierarchical,
         flat,
         columns,
-    }
+    })
 }
 
 /// Emits one hierarchical row per reachable step, then recurses into its direct step children.
-/// Missing/non-step roots are ignored; failed step quantities become zero. Child
-/// step references use project-wide counts, and non-step count failures omit lines.
-fn collect_steps(document: &AssemblyDocument, id: NodeId, output: &mut Vec<BomAssembly>) {
-    let Some(node) = document.node(id) else {
-        return;
-    };
+/// Child references and rows use project-wide counts. A failed lookup or count
+/// stops traversal before the caller publishes any of the accumulated rows.
+fn collect_steps(
+    document: &AssemblyDocument,
+    id: NodeId,
+    output: &mut Vec<BomAssembly>,
+) -> Result<(), AssemblyError> {
+    let node = document.node(id).ok_or(AssemblyError::InvalidLink(id))?;
     if node.kind != NodeKind::Step {
-        return;
+        return Ok(());
     }
-    let quantity = instance_count(document, id).unwrap_or(0);
+    let quantity = project_quantity(document, id)?;
     let mut lines = Vec::new();
     let mut subassemblies = Vec::new();
     let mut child_steps = Vec::new();
     for child_id in &node.children {
-        let Some(child) = document.node(*child_id) else {
-            continue;
-        };
+        let child = document
+            .node(*child_id)
+            .ok_or(AssemblyError::InvalidLink(*child_id))?;
+        if child.parent != Some(id) {
+            return Err(AssemblyError::InvalidLink(*child_id));
+        }
         if child.kind == NodeKind::Step {
-            let child_quantity = instance_count(document, *child_id).unwrap_or(0);
+            let child_quantity = project_quantity(document, *child_id)?;
             subassemblies.push(BomSubassembly {
                 node: *child_id,
                 name: child.name.clone(),
                 quantity: child_quantity,
             });
             child_steps.push(*child_id);
-        } else if let Some(line) = part_line(document, child, *child_id) {
+        } else if let Some(line) = part_line(document, child, *child_id)? {
             lines.push(line);
         }
     }
@@ -146,36 +168,41 @@ fn collect_steps(document: &AssemblyDocument, id: NodeId, output: &mut Vec<BomAs
         subassemblies,
     });
     for child in child_steps {
-        collect_steps(document, child, output);
+        collect_steps(document, child, output)?;
     }
+    Ok(())
 }
 
 /// Builds one nonhidden printed/routed/vitamin line with ancestor-multiplied quantity.
-/// References/steps and failed quantity lookup are omitted; BOM-only is not an
+/// References and steps are omitted. Failed counts propagate. BOM-only is not an
 /// exclusion. Empty descriptions fall back to the node name before key derivation.
-fn part_line(document: &AssemblyDocument, node: &AssemblyNode, id: NodeId) -> Option<BomLine> {
-    if node.bom.hidden || node.kind == NodeKind::Reference {
-        return None;
+fn part_line(
+    document: &AssemblyDocument,
+    node: &AssemblyNode,
+    id: NodeId,
+) -> Result<Option<BomLine>, AssemblyError> {
+    if node.bom.hidden {
+        return Ok(None);
     }
     let category = match node.kind {
         NodeKind::Vitamin => BomCategory::Vitamin,
         NodeKind::Printed => BomCategory::Printed,
         NodeKind::Routed => BomCategory::Routed,
-        NodeKind::Step | NodeKind::Reference => return None,
+        NodeKind::Step | NodeKind::Reference => return Ok(None),
     };
-    let quantity = instance_count(document, id)?;
+    let quantity = project_quantity(document, id)?;
     let description = if node.bom.description.is_empty() {
         node.name.clone()
     } else {
         node.bom.description.clone()
     };
-    Some(BomLine {
+    Ok(Some(BomLine {
         category,
         key: line_key(category, &node.name, &description),
         description,
         quantity,
         node: id,
-    })
+    }))
 }
 
 /// Uses a vitamin's nonempty trimmed prefix before the first colon, otherwise the node name.
@@ -217,24 +244,23 @@ fn sort_text(line: &BomLine) -> String {
     }
 }
 
-/// Aggregates matching category/key lines with saturating `u64` addition, then sorts.
-/// Keeps the first contributor's description and node ID; does not retain a full
-/// contributor list or report overflow. Lookup scans the accumulating vector.
-fn flatten(hierarchical: &[BomAssembly]) -> Vec<BomLine> {
+/// Sums matching category/key lines and sorts, retaining the first description
+/// and node ID. Reports the first contributor that would overflow a total.
+fn flatten(hierarchical: &[BomAssembly]) -> Result<Vec<BomLine>, AssemblyError> {
     let mut lines = Vec::new();
     for assembly in hierarchical {
         for line in &assembly.lines {
             if let Some(existing) = lines.iter_mut().find(|existing: &&mut BomLine| {
                 existing.category == line.category && existing.key == line.key
             }) {
-                existing.quantity = existing.quantity.saturating_add(line.quantity);
+                line.add_to(&mut existing.quantity)?;
             } else {
                 lines.push(line.clone());
             }
         }
     }
     sort_lines(&mut lines);
-    lines
+    Ok(lines)
 }
 
 /// Builds a visible step column, recursively appending lines from merged child steps.
@@ -332,11 +358,105 @@ mod tests {
         document
     }
 
+    /// Drive the same counting failure through both public reports before any drawing callback.
+    fn assert_count_error(document: &AssemblyDocument, error: AssemblyError) {
+        assert_eq!(bill_of_materials(document), Err(error));
+        assert_eq!(
+            crate::parts::assembly_manual(
+                document,
+                |_| panic!("requested exploded view for failed count"),
+                |_| panic!("requested assembled view for failed count"),
+            ),
+            Err(error)
+        );
+    }
+
+    /// Replacing nodes can bypass insertion checks. Reject zero counts, a detached
+    /// child and a parent loop before using any of them for the project total.
+    #[test]
+    fn edited_counts_and_links_cannot_create_valid_rows() {
+        use crate::parts::instance_count;
+        let mut doc = AssemblyDocument::new("Counts", "main");
+        let root = doc.root();
+        let child = doc.insert(root, AssemblyNode::step("sub")).unwrap();
+        let leaf = doc.insert(child, AssemblyNode::step("leaf")).unwrap();
+        doc.node_mut(child).unwrap().count = 0;
+        assert_eq!(instance_count(&doc, leaf), None);
+        assert_count_error(&doc, AssemblyError::ZeroCount);
+
+        *doc.node_mut(child).unwrap() = AssemblyNode::step("detached");
+        assert_eq!(instance_count(&doc, child), None);
+        assert_count_error(&doc, AssemblyError::InvalidLink(child));
+
+        *doc.node_mut(child).unwrap() = doc.node(leaf).unwrap().clone();
+        assert_eq!(instance_count(&doc, child), None);
+        assert_count_error(&doc, AssemblyError::InvalidLink(child));
+        assert_eq!(instance_count(&doc, NodeId(u32::MAX)), None);
+    }
+
+    /// Ancestor products must neither erase a printed line nor make a step disappear as zero.
+    #[test]
+    fn ancestor_product_overflow_stops_both_reports() {
+        let mut doc = AssemblyDocument::new("Counts", "main");
+        let root = doc.root();
+        doc.node_mut(root).unwrap().count = 2;
+        let mut child = AssemblyNode::step("plate");
+        child.count = u64::MAX;
+        let id = doc.insert(root, child).unwrap();
+        for kind in [NodeKind::Step, NodeKind::Printed] {
+            doc.node_mut(id).unwrap().kind = kind;
+            assert_count_error(&doc, AssemblyError::InstanceCountOverflow(id));
+        }
+
+        doc.node_mut(id).unwrap().bom.hidden = true;
+        assert!(bill_of_materials(&doc).unwrap().flat.is_empty());
+        doc.node_mut(id).unwrap().bom.hidden = false;
+        doc.node_mut(id).unwrap().count = u64::MAX / 2;
+        assert_eq!(
+            bill_of_materials(&doc).unwrap().flat[0].quantity,
+            u64::MAX - 1
+        );
+    }
+
+    /// Exercise a duplicate key within a merged column and across distinct step columns.
+    /// Exactly u64::MAX remains printable after repairing the overflowing document.
+    #[test]
+    fn duplicate_totals_reject_overflow_and_accept_the_limit() {
+        let mut doc = AssemblyDocument::new("Counts", "main");
+        let root = doc.root();
+        let step = doc.insert(root, AssemblyNode::step("sub")).unwrap();
+        let mut part = AssemblyNode::step("plate");
+        part.kind = NodeKind::Printed;
+        part.count = u64::MAX;
+        let first = doc.insert(root, part.clone()).unwrap();
+        part.count = 1;
+        let second = doc.insert(step, part).unwrap();
+        for merged in [false, true] {
+            doc.node_mut(step).unwrap().bom.merge_into_parent = merged;
+            doc.node_mut(first).unwrap().count = u64::MAX;
+            assert_count_error(&doc, AssemblyError::LineTotalOverflow(second));
+            doc.node_mut(first).unwrap().count -= 1;
+            let report = bill_of_materials(&doc).unwrap();
+            assert_eq!(report.flat.len(), 1);
+            assert_eq!(report.flat[0].quantity, u64::MAX);
+            assert_eq!(report.flat[0].node, first);
+            let manual =
+                crate::parts::assembly_manual(&doc, |_| String::new(), |_| String::new())
+                    .unwrap();
+            let row = if merged {
+                "| plate | 18446744073709551615 | 18446744073709551615 |"
+            } else {
+                "| plate | 18446744073709551614 | 1 | 18446744073709551615 |"
+            };
+            assert!(manual.markdown.lines().any(|line| line == row));
+        }
+    }
+
     /// Requires exact expected counts/order in the root column, hidden-nut omission and retained merged hierarchy.
     /// Does not cover overflow, duplicate descriptions, arbitrary mutation or cyclic documents.
     #[test]
     fn quantities_merge_and_sort() {
-        let report = bill_of_materials(&sample());
+        let report = bill_of_materials(&sample()).expect("valid sample counts");
         assert_eq!(report.columns.len(), 1);
         assert_eq!(report.columns[0].name, "main");
         let descriptions: Vec<_> = report.columns[0]

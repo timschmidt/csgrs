@@ -55969,6 +55969,48 @@ Local evidence branch `rustdoc-csgrs-exports-20261217` at
 `c5cbbad61e5f09bc130e985ecb86e951b4d19bf3` retains `docs/evidence/2026-12-17-csgrs-exports`
 (31 files, 1,489,804 bytes, digest `8506145c5c962c6c7a9c9485d213eb494264ecf7c5df685c77659dfe27ced488`).
 
+## Assembly quantity errors (17 December 2026)
+
+At `b565756e8df74b201908c0fab6f56f927c82eb05` the November BOM findings
+reproduced with positive `u64` counts in a valid two-level tree.
+A parent count of two and child count of `u64::MAX` dropped a part
+or showed zero steps. Two lines with the same key and quantities
+`u64::MAX` and one produced a saturated flat row. The manual panicked
+on addition with overflow checking and printed zero with checking off.
+
+Reviewed the count path in `src/parts/assembly.rs`, the collection and
+grouping in `src/parts/bom.rs`, table generation in `src/parts/manual.rs`
+and exports in `src/parts/mod.rs` for P6, P25 and P30. The BOM and
+manual now return `Result` with the existing assembly error type.
+Count failures stop both reports before drawing callbacks. The project-wide
+quantity follows at most one table length of stored parent links.
+Zero counts and the tested replacements with missing or cyclic links
+fail explicitly. Column, row and flat addition use the same checked
+operation. This does not establish whole-tree integrity or bound
+recursive traversal, callback work or allocations.
+
+Updated `examples/assembly_manual.rs` and `docs/MIGRATIONS.md` for
+the source change. Kept the existing report assertions. Three added
+tests exercise both reporters, including the largest representable
+total, merged and separate columns, callback exclusion, invalid links,
+hidden lines and retry. A separate public example compared 729 count
+triples against `u128` arithmetic. It matched 160 complete reports and
+manual rows, 450 product errors and 119 sum errors with contributor IDs.
+
+Minimal builds passed the 20 parts tests with overflow checking both
+on and off, all 36 library tests and 36/36 registered test descriptions.
+The two SVGs and Markdown from the minimal example matched the parent
+byte for byte. The all-feature example and 22 parts tests passed.
+Both configurations passed library and example Clippy, five doctests
+each, public and private Rustdoc and the export regression. The hidden
+inventories retain 248 and 711 direct derived gaps respectively.
+The example runner fixture, formatting, 115 review hashes, 19 audit
+tests and staged replay passed. Full workflow checks were waived.
+
+Local evidence branch `rustdoc-assembly-counts-20261217` at
+`54eb8f755eef6cc535160e0ece48586ec85ae147` retains `docs/evidence/2026-12-17-assembly-counts`
+(25 files, 927,342 bytes, digest `c0fb22d3843996824af4c8a25977195f301064264afc0be800157c601bd0cfbe`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -30,7 +30,7 @@ use hyperlattice::{Point3, Real, Vector3};
 /// SVG line presence and selected pose values do not certify the entire drawing's fidelity.
 fn main() {
     let (document, insert_id, screw_id) = build_document();
-    let bom = bill_of_materials(&document);
+    let bom = bill_of_materials(&document).expect("fixture counts fit");
     assert_eq!(bom.columns.len(), 1, "the root step owns the only column");
     let rows: Vec<_> = bom.columns[0]
         .lines
@@ -94,7 +94,8 @@ fn main() {
         &document,
         |_| exploded_name.to_string(),
         |_| assembled_name.to_string(),
-    );
+    )
+    .expect("fixture manual counts fit");
     assert!(
         manual.blockers.is_empty(),
         "instructions are present: {:?}",

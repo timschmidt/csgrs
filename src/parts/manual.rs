@@ -5,10 +5,10 @@
 //! drawing, the instructions, and the assembled drawing. Drawing paths are
 //! supplied by the caller. This function does not render pixels.
 //! Text and paths are inserted verbatim as Markdown, without escaping, file
-//! validation or renderer-specific anchor resolution. BOM quantities retain the
-//! counting limitations of [`bill_of_materials`].
+//! validation or renderer-specific anchor resolution. All counted lines and totals
+//! must fit in the quantity representation used by [`bill_of_materials`].
 
-use super::assembly::AssemblyDocument;
+use super::assembly::{AssemblyDocument, AssemblyError};
 use super::bom::{BomCategory, BomLine, BomReport, bill_of_materials};
 use super::metadata::NodeId;
 
@@ -32,15 +32,19 @@ pub struct Manual {
 /// are not resolved. No geometry, pose or instruction completeness is certified.
 ///
 /// Requires the consistent acyclic hierarchy expected by [`bill_of_materials`].
-/// Per-column duplicate quantities use ordinary `u64` addition (overflow can
-/// panic when checks are enabled or wrap otherwise); cross-column totals saturate.
 /// Allocation and callback failures have no typed diagnostic channel here.
+///
+/// # Errors
+///
+/// Propagates [`bill_of_materials`] errors and rejects any unrepresentable
+/// column or row total before calling either path function. Missing instruction
+/// text still produces a manual with entries in [`Manual::blockers`].
 pub fn assembly_manual(
     document: &AssemblyDocument,
     exploded_path: impl Fn(NodeId) -> String,
     assembled_path: impl Fn(NodeId) -> String,
-) -> Manual {
-    let report = bill_of_materials(document);
+) -> Result<Manual, AssemblyError> {
+    let report = bill_of_materials(document)?;
     let mut blockers = Vec::new();
     let mut markdown = String::new();
     markdown.push_str(&format!("# {}\n\n", document.title));
@@ -61,7 +65,7 @@ pub fn assembly_manual(
         ));
     }
     markdown.push_str("\n## Parts list\n\n");
-    write_global_table(&mut markdown, &report);
+    write_global_table(&mut markdown, &report)?;
     for assembly in &report.hierarchical {
         if assembly
             .name
@@ -123,15 +127,15 @@ pub fn assembly_manual(
             path = assembled_path(assembly.node)
         ));
     }
-    Manual { markdown, blockers }
+    Ok(Manual { markdown, blockers })
 }
 
 /// Appends one row per category/key first encountered in the retained BOM columns.
 /// Uses the first line's description, sorted by category then that full description;
-/// the report's flat lines are not used. Duplicate quantities within each column
-/// use ordinary `u64` sums, while the total across columns saturates. Even an empty
-/// column list emits the Description/Total header, with no data rows.
-fn write_global_table(markdown: &mut String, report: &BomReport) {
+/// the report's flat lines are not used. Checks each column and row sum before
+/// writing it. On error the caller discards the buffer. An empty column list
+/// still produces a Description/Total header.
+fn write_global_table(markdown: &mut String, report: &BomReport) -> Result<(), AssemblyError> {
     markdown.push_str("| Description |");
     for column in &report.columns {
         markdown.push_str(&format!(" {} |", column.name));
@@ -162,18 +166,21 @@ fn write_global_table(markdown: &mut String, report: &BomReport) {
         markdown.push_str(" |");
         let mut total = 0u64;
         for column in &report.columns {
-            let quantity: u64 = column
+            let mut quantity = 0u64;
+            for line in column
                 .lines
                 .iter()
                 .filter(|line| line.category == key.category && line.key == key.key)
-                .map(|line| line.quantity)
-                .sum();
-            total = total.saturating_add(quantity);
+            {
+                line.add_to(&mut quantity)?;
+                line.add_to(&mut total)?;
+            }
             markdown.push_str(&format!(" {quantity} |"));
         }
         markdown.push_str(&format!(" {total} |\n"));
     }
     markdown.push('\n');
+    Ok(())
 }
 
 /// Removes a vitamin's first colon-delimited prefix and trims its suffix;
@@ -279,7 +286,8 @@ mod tests {
             &document,
             |id| format!("drawings/{id}-exploded.svg", id = id.0),
             |id| format!("drawings/{id}-assembled.svg", id = id.0),
-        );
+        )
+        .expect("valid sample counts");
         assert!(manual.markdown.contains("Fit the handle."));
         assert!(manual.markdown.contains("drawings/0-exploded.svg"));
         assert!(manual.markdown.contains("drawings/0-assembled.svg"));

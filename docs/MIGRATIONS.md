@@ -5,6 +5,26 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Assembly quantities (2026-12-17)
+
+Handle the new `Result` from `csgrs::parts::bill_of_materials` and
+`csgrs::parts::assembly_manual` before accessing report fields. Both
+use `AssemblyError`. For example, use `let bom = bill_of_materials(&doc)?;`
+in a function that propagates assembly errors.
+
+Handle `InstanceCountOverflow(id)` for a step or part whose ancestor
+product exceeds `u64::MAX`, and `LineTotalOverflow(id)` for the
+contributor that exceeds the limit for a category and key. The old
+reports could omit parts, substitute zero or saturate. Manual totals
+could panic or wrap. Count errors now prevent output and drawing path
+callbacks. Missing instructions remain in a successful manual’s blockers.
+
+`InvalidLink(id)` identifies a bad link encountered in traversal.
+Counts edited to zero now yield `ZeroCount` when counted.
+`instance_count` retains its optional return type and now returns
+`None` on zero counts and broken or cyclic parent chains. Keep the document a
+consistent tree. Counting does not validate geometry or every node.
+
 ## Voxelis VTM placement and read errors (2026-12-17)
 
 Use `voxelis::io::import::read_vtm` with a buffered file, the node

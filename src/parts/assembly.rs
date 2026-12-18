@@ -12,7 +12,7 @@ use super::attachment::AttachmentFrame;
 use super::metadata::{GeometryCertainty, NodeId};
 use super::scalar::{translation, vector_is_zero};
 
-/// Failure while building an assembly document.
+/// Failure while building an assembly document or counting its parts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AssemblyError {
     /// The parent id is not in the document.
@@ -24,6 +24,24 @@ pub enum AssemblyError {
     /// A node asked for a count of zero.
     #[error("assembly instance count must be at least one")]
     ZeroCount,
+    /// A traversed link is missing, inconsistent or part of a cyclic parent chain.
+    #[error("invalid assembly link at node {id}", id = .0.0)]
+    InvalidLink(
+        /// Node with an invalid parent, missing node or node revisited in a cycle.
+        NodeId,
+    ),
+    /// The product of a node's count and its ancestors' counts exceeds `u64::MAX`.
+    #[error("instance count overflows u64 for assembly node {id}", id = .0.0)]
+    InstanceCountOverflow(
+        /// Step or part whose project-wide quantity was requested.
+        NodeId,
+    ),
+    /// A category and key would require more than `u64::MAX` units.
+    #[error("bill of materials total overflows u64 at assembly node {id}", id = .0.0)]
+    LineTotalOverflow(
+        /// Contributor whose addition would overflow the accumulated quantity.
+        NodeId,
+    ),
 }
 
 /// Which documentation pose to evaluate.
@@ -488,18 +506,39 @@ fn push_geometry(
 }
 
 /// Product of instance counts from the root through `id`, including `id`.
-/// Follows stored parent links until absence; returns `None` for a missing link
-/// or checked `u64` multiplication overflow. Counts mutated to zero produce zero.
-/// Requires an acyclic parent chain; no cycle detection or work bound is imposed.
+/// Returns `None` for a broken or cyclic parent chain, zero count or
+/// product outside `u64`. Follows at most one table length of parent links.
+/// The bill of materials preserves the failure reason for counted nodes.
 pub fn instance_count(document: &AssemblyDocument, id: NodeId) -> Option<u64> {
+    project_quantity(document, id).ok()
+}
+
+/// Follows stored parent links from the requested node, rejecting the first
+/// invalid count, missing link or overflowing product. A chain longer than the
+/// node table must repeat a node. This checks no reciprocal child links.
+pub(super) fn project_quantity(
+    document: &AssemblyDocument,
+    id: NodeId,
+) -> Result<u64, AssemblyError> {
     let mut count = 1u64;
-    let mut cursor = Some(id);
-    while let Some(current) = cursor {
-        let node = document.node(current)?;
-        count = count.checked_mul(node.count)?;
-        cursor = node.parent;
+    let mut current = id;
+    for _ in document.nodes() {
+        let node = document
+            .node(current)
+            .ok_or(AssemblyError::InvalidLink(current))?;
+        if node.count == 0 {
+            return Err(AssemblyError::ZeroCount);
+        }
+        count = count
+            .checked_mul(node.count)
+            .ok_or(AssemblyError::InstanceCountOverflow(id))?;
+        match node.parent {
+            None if current == document.root() => return Ok(count),
+            Some(parent) if current != document.root() => current = parent,
+            _ => return Err(AssemblyError::InvalidLink(current)),
+        }
     }
-    Some(count)
+    Err(AssemblyError::InvalidLink(current))
 }
 
 /// Exact small-tree witnesses for local exploded views, step freezing and suppression.

@@ -35,7 +35,7 @@ mod scalar;
 
 /// Owns a node table whose parent and child links must form a tree.
 pub use assembly::AssemblyDocument;
-/// Reports insertion under a missing parent or with zero instances.
+/// Reports invalid assembly links, zero counts and unrepresentable quantities.
 pub use assembly::AssemblyError;
 /// Groups a step or part with its local placement, count and documentation policy.
 pub use assembly::AssemblyNode;
@@ -55,7 +55,7 @@ pub use assembly::NodeKind;
 pub use assembly::PosedAssembly;
 /// Maps one source node into the selected documentation frame.
 pub use assembly::PosedPart;
-/// Multiplies ancestor and local counts, returning `None` on overflow or a missing node.
+/// Returns the ancestor product or `None` for invalid links, counts or overflow.
 pub use assembly::instance_count;
 /// Places eligible nodes once each, regardless of bill-of-materials quantities.
 pub use assembly::posed_parts;
@@ -106,7 +106,7 @@ pub use bom::BomLine;
 pub use bom::BomReport;
 /// References a child step with its count across the project.
 pub use bom::BomSubassembly;
-/// Counts parts through step links. Failed counts can omit lines and sums can saturate.
+/// Counts parts through step links, rejecting unrepresentable quantities and totals.
 pub use bom::bill_of_materials;
 
 /// Stores endpoints, a measured length and the displacement of the drawing line.
@@ -124,7 +124,7 @@ pub use dimension::dimension_z;
 
 /// Pairs generated instructions with reports of missing step text.
 pub use manual::Manual;
-/// Inserts caller-supplied text and drawing paths verbatim in step order.
+/// Checks part totals before inserting caller-supplied text and paths in step order.
 pub use manual::assembly_manual;
 
 /// Describes a named local origin and normal with optional roll information.
