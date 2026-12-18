@@ -19,15 +19,15 @@
 //! caches, or an allocation-free computation. Fixed input dimensions and the sign
 //! precision argument do not impose total work, memory or wall-clock limits.
 //!
-//! The generated `benches` function configures Criterion defaults from argv and
-//! calls the sentinel suite followed by the shared report callback. The generated
+//! The `benches` function configures Criterion defaults from argv and
+//! calls the sentinel suite followed by the shared report callback.
 //! `main` calls that group and then Criterion's final summary. There are no local
 //! sample-count or measurement-time overrides. The callback can rewrite the
 //! crate's benchmarks.md from stored results, including older or unrelated rows;
 //! setting HYPERLATTICE_SKIP_BENCHMARK_REPORTS suppresses that write but does not
 //! suppress the benchmarks or Criterion's own output files.
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::Criterion;
 use hyperlattice::{Complex, Matrix3, Matrix4, Real, SharedScaleVec, Vector3, Vector4};
 use std::hint::black_box;
 
@@ -409,9 +409,17 @@ fn bench_regression_sentinels(c: &mut Criterion) {
     });
 }
 
-criterion_group!(
-    benches,
-    bench_regression_sentinels,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Run the fixed arithmetic sentinels before the optional stored-result report.
+///
+/// All callbacks share one Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_regression_sentinels(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

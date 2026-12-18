@@ -1,7 +1,10 @@
 //! Publish the authored Hyperreal catalogue during Criterion timing runs.
 
+/// One authored row whose name selects an estimate within its Criterion group.
+pub use perf_atlas::benchmark_report::BenchDoc;
+/// A catalogue heading and ordered rows, which may be empty for run-time case names.
+pub use perf_atlas::benchmark_report::BenchGroupDoc;
 use perf_atlas::benchmark_report::write_binary_report;
-pub use perf_atlas::benchmark_report::{BenchDoc, BenchGroupDoc};
 use std::path::Path;
 
 /// Refresh this executable’s section from stored measurements when benchmark reporting

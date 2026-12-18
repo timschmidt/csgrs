@@ -9,13 +9,8 @@
 //! the measured loop. Imports unwrap construction, while exports black-box the
 //! returned `Option` without checking success or endpoint values. These fixed
 //! workloads are timing probes, not a complete correctness or resource contract.
-//!
-//! Criterion 0.5.1 generates `benches`, which configures the default runner from CLI
-//! arguments and calls the conversion group then its report callback, and `main`,
-//! which invokes that group and the final summary. Those generated functions lack
-//! attached item docs; the repository Rustdoc audit retains that coverage gap.
 
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, black_box};
 use hyperreal::{Rational, Real};
 
 /// Authored per-binary catalogue writer; reads existing estimates and logs write failures.
@@ -160,5 +155,17 @@ fn finish_benchmark_report(c: &mut Criterion) {
     benchmark_report::finish_benchmark_report(c);
 }
 
-criterion_group!(benches, bench_float_convert, finish_benchmark_report);
-criterion_main!(benches);
+/// Run the float import and enclosure cases before refreshing the catalogue and shared report.
+///
+/// All callbacks share one Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_float_convert(&mut criterion);
+    finish_benchmark_report(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

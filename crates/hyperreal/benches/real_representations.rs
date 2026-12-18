@@ -10,15 +10,10 @@
 //! refine or use symbolic float shortcuts. Prepared setup compares binary64 views
 //! within a tolerance; it does not establish exact equality or enclosure correctness.
 //! Warm objects and shared constants can retain evidence across iterations.
-//!
-//! Criterion 0.5.1 generates `benches`, configuring a default runner from CLI options
-//! and invoking the workload then the shared report callback, and `main`, invoking
-//! that group and the final summary. Those two generated functions lack attached
-//! item documentation; their coverage gap is retained in the repository audit.
 //! Sampling settings do not impose a total-work or memory bound, and no explicit
 //! MPFR cache-cleanup guard is installed by this benchmark.
 
-use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, Throughput, black_box};
 use hyperreal::{Rational, Real};
 use rug::{Float, float::Constant};
 
@@ -332,9 +327,17 @@ fn benchmark_representations(criterion: &mut Criterion) {
     prepared.finish();
 }
 
-criterion_group!(
-    benches,
-    benchmark_representations,
-    benchmark_report::finish_benchmark_report
-);
-criterion_main!(benches);
+/// Run the construction and export comparisons before the shared report callback.
+///
+/// All callbacks share one Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    benchmark_representations(&mut criterion);
+    benchmark_report::finish_benchmark_report(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

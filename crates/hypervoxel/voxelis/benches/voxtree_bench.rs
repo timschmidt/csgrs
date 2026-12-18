@@ -5,9 +5,7 @@
 //! two prebuilt patches in turn. Random edits include generating a position
 //! and preparing a one-position patch on the batch path. Read rows scan the
 //! entire cube, including empty cells. Populated clear rows time repopulation
-//! and clearing together. Criterion generates the `benches` entry point that
-//! configures these groups from the command line and the `main` harness that
-//! runs them and requests the final summary.
+//! and clearing together.
 
 #[path = "support/workload.rs"]
 mod workload;
@@ -2019,5 +2017,16 @@ fn benchmark_voxtree(c: &mut Criterion) {
     }
 }
 
-criterion::criterion_group!(benches, benchmark_voxtree);
-criterion::criterion_main!(benches);
+/// Run the octree groups selected by the environment and Criterion command-line filters.
+///
+/// The benchmark reads depth and workload settings after Criterion parses the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    benchmark_voxtree(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

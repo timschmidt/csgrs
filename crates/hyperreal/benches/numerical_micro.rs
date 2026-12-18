@@ -20,9 +20,7 @@
 //!
 //! The static catalogue has eleven stale sign-query names. Writers use their own
 //! skip guards; benchmarks and preparatory assertions still run in smoke mode.
-//! Criterion generates `benches` for callbacks and `main` for the harness; those
-//! generated items have no attached Rustdoc here.
-use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, black_box};
 use hyperreal::{Computable, Rational, Real};
 use num::bigint::{BigInt, BigUint};
 use std::ops::Neg;
@@ -2079,16 +2077,24 @@ fn bench_computable_transcendentals(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_computable_cache,
-    bench_computable_bounds,
-    bench_computable_algebraic_roots,
-    bench_computable_compare,
-    bench_computable_transcendentals,
-    finish_benchmark_report
-);
-criterion_main!(benches);
+/// Run the five numerical groups in order before the catalogue and shared report callbacks.
+///
+/// All callbacks share one Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_computable_cache(&mut criterion);
+    bench_computable_bounds(&mut criterion);
+    bench_computable_algebraic_roots(&mut criterion);
+    bench_computable_compare(&mut criterion);
+    bench_computable_transcendentals(&mut criterion);
+    finish_benchmark_report(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}
 
 /// Refresh the catalogue, then delegate final Criterion reporting to the shared writer.
 ///

@@ -10,14 +10,8 @@
 //! Results are black-boxed without an independent equality, evaluation or certainty
 //! assertion. These timings alone establish neither general correctness nor a
 //! resource/completion envelope. Criterion settings control sampling.
-//!
-//! Criterion 0.5.1 generates `benches`, which configures a default runner from CLI
-//! arguments and calls the three groups then the report callback, and `main`, which
-//! runs that group and requests the final summary. Those macro-generated functions
-//! have no attached item documentation; their remaining coverage gap is recorded
-//! in the repository Rustdoc audit.
 
-use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, black_box};
 use hyperreal::{Rational, Real};
 
 /// Authored per-binary catalogue writer; reads existing estimates and logs write failures.
@@ -289,7 +283,7 @@ fn bench_real_irrational(c: &mut Criterion) {
 
 /// Refresh this binary's catalogue, then invoke the shared report callback.
 ///
-/// Called after all three groups by the generated Criterion runner. Each writer
+/// Called after all three groups by the Criterion runner. Each writer
 /// applies its own argument/environment guard and logs write errors; report work
 /// is not part of the measured arithmetic closures. The catalogue reads whatever
 /// estimate files currently exist, not a receipt of this run's completion.
@@ -303,11 +297,19 @@ fn finish_benchmark_report(c: &mut Criterion) {
     benchmark_report::finish_benchmark_report(c);
 }
 
-criterion_group!(
-    benches,
-    bench_rational,
-    bench_real,
-    bench_real_irrational,
-    finish_benchmark_report
-);
-criterion_main!(benches);
+/// Run the rational, rational-backed and symbolic operand groups in order, then refresh reports.
+///
+/// All callbacks share one Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_rational(&mut criterion);
+    bench_real(&mut criterion);
+    bench_real_irrational(&mut criterion);
+    finish_benchmark_report(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

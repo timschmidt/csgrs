@@ -20,11 +20,9 @@
 //!
 //! The static catalogue omits some registered rows and contains unchecked path
 //! claims. Its writer runs before cache rows and again in the final report callback,
-//! subject to the shared write guards. Criterion generates benches and main, but
-//! these generated functions have no attached Rustdoc; this overview does not close
-//! those item-level coverage gaps.
+//! subject to the shared write guards.
 
-use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, black_box};
 use hyperreal::{Computable, Rational, Real};
 use num::Integer as _;
 use num::bigint::{BigInt, BigUint};
@@ -3744,22 +3742,30 @@ fn bench_exact_product_sums(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_construction_speed,
-    bench_raw_cache_hit_cost,
-    bench_structural_query_speed,
-    bench_pure_scalar_algorithm_speed,
-    bench_rational_algorithm_dispatch_speed,
-    bench_borrowed_op_overhead,
-    bench_dense_algebra,
-    bench_exact_transcendental_special_forms,
-    bench_real_cotangent,
-    bench_symbolic_reductions,
-    bench_exact_product_sums,
-    finish_benchmark_report
-);
-criterion_main!(benches);
+/// Run the scalar groups in order, including cache setup, then request the final reports.
+///
+/// All callbacks share one Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_construction_speed(&mut criterion);
+    bench_raw_cache_hit_cost(&mut criterion);
+    bench_structural_query_speed(&mut criterion);
+    bench_pure_scalar_algorithm_speed(&mut criterion);
+    bench_rational_algorithm_dispatch_speed(&mut criterion);
+    bench_borrowed_op_overhead(&mut criterion);
+    bench_dense_algebra(&mut criterion);
+    bench_exact_transcendental_special_forms(&mut criterion);
+    bench_real_cotangent(&mut criterion);
+    bench_symbolic_reductions(&mut criterion);
+    bench_exact_product_sums(&mut criterion);
+    finish_benchmark_report(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}
 
 /// Rewrite the scalar catalogue, then run the shared Criterion report finalizer.
 ///

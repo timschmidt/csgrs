@@ -57276,6 +57276,59 @@ Local evidence branch `rustdoc-curve-promotion-20261218` at
 `592b776eaeca34552f1593c16dfdaf66474f570e` retains `docs/evidence/2026-12-18-curve-promotion`
 (34 files, 1,369,154 bytes, digest `40588a8a3815afdab3a03553a050739237673269173edbbd5a54f8e9b2904bcb`).
 
+## Auxiliary targets and Criterion entry points (18 December 2026)
+
+At `07b5443a3c35aae0927cead220bea06ab7c454bd`, surveyed all 557 Cargo binaries, examples,
+benches and build scripts for P35 and P37. Replayed compiler flags for
+private hidden-inclusive Rustdoc and expansion, separating libtest
+invocations from other targets, including custom benchmark runners.
+Refreshed cached targets and resolved the two unlocked fuzz workspaces
+in scratch directories. These are workspace feature selections.
+
+| Features | Non-libtest roots | Documented non-derived | Libtest roots | Documented non-derived | Documented registrations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 424 | 9,299/9,348 | 47 | 2,850/2,854 | 237/237 |
+| All | 556 | 12,170/12,223 | 62 | 3,844/3,848 | 302/302 |
+
+These counts precede the edits below. Default omissions besides the
+blocked worker have explicit feature requirements. SynapsCAD
+`a63c4c9` lacks the worker's evidence and failure interfaces. Even
+after local dependency and call-site adaptations in a disposable copy,
+`scripts/openscad-corpus/src/main.rs` could not compile. No dependency
+substitution enters the counts. The syntax inventory parsed 3,416
+tracked Rust files separately, locating 135 block-local declarations
+without direct prose in 44 files, including three tuple slots. It does
+not expand macros or resolve out-of-line module documentation.
+
+Reviewed Criterion's expansions in the Hyperreal `borrowed_ops`,
+`float_convert`, `library_perf`, `numerical_micro`, `real_representations`
+and `scalar_micro` benchmarks, Hyperlattice `regression_sentinels`,
+Hypervoxel `grid_frame` and Voxelis `voxtree_bench`. Used the explicit
+runner pattern already in the other suites, retaining the per-group
+runner, registration sequence and separate final summary. Documented
+the two shared catalogue exports in
+`crates/hyperreal/benches/support/bench_docs.rs` for six consumers.
+`scripts/test-criterion-rustdoc.py` rejected the earlier inventories.
+Afterwards all 294 default and 334 all-feature non-derived items in
+the affected targets had direct prose. Five derived members per
+configuration are separate. The outstanding non-derived inventory
+gaps are 19 items in the HyperDRC parser benchmark and four generated
+Bevy members in each viewer configuration.
+
+All nine release registration lists matched byte for byte and all
+1,596 listed cases passed in smoke mode. Used all features except for
+the Voxelis listing and smoke run, where default features avoided
+reference-count dumps. Stopped the initial traced listing and removed
+its output. Compared normalized runner bodies in both configurations.
+No timing or binary-size claim. Targeted warning-denied Clippy, formatting,
+14 field tests, 115 review hashes and 20 audit tests passed. Full
+workflows were waived. The catalogue still needs registration checks
+for stale and omitted rows.
+
+Local evidence branch `rustdoc-aux-targets-20261218` at
+`fb30d6f4e8ec3874a95268d45a7576cb6a81ed23` retains `docs/evidence/2026-12-18-aux-targets`
+(108 files, 3,397,130 bytes, digest `4495f3ddc9a4147f4ff01a9154cb7e1f09ac257a01c23a676b5495c4f26fead6`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

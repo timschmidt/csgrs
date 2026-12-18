@@ -1,6 +1,6 @@
 //! Criterion workloads for exact voxel frames, storage, classification, surface handoff and queries.
 
-use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BatchSize, Criterion, black_box};
 use hyperreal::{Rational, Real};
 use hypervoxel::{
     ExactBox, ExactTriangle3, ExactTriangleSolid, ExactTriangleSolidMesh, ExactTriangleSurfaceMesh,
@@ -233,16 +233,24 @@ fn bench_hypermesh_exact_adapter(c: &mut Criterion) {
     }
 }
 
-criterion_group!(
-    benches,
-    bench_grid_frame_construction,
-    bench_cell_bounds,
-    bench_sparse_edits,
-    bench_exact_box_voxelization,
-    bench_svo_compaction_and_expansion,
-    bench_surface_paths,
-    bench_grid_queries,
-    bench_triangle_solid,
-    bench_hypermesh_exact_adapter,
-);
-criterion_main!(benches);
+/// Run the grid suites in order, ending with adapter cases when that feature is enabled.
+///
+/// All callbacks share one Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_grid_frame_construction(&mut criterion);
+    bench_cell_bounds(&mut criterion);
+    bench_sparse_edits(&mut criterion);
+    bench_exact_box_voxelization(&mut criterion);
+    bench_svo_compaction_and_expansion(&mut criterion);
+    bench_surface_paths(&mut criterion);
+    bench_grid_queries(&mut criterion);
+    bench_triangle_solid(&mut criterion);
+    bench_hypermesh_exact_adapter(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}

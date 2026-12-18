@@ -20,10 +20,9 @@
 //! or fixed inputs do not supply a total work, memory or cancellation contract.
 //!
 //! Catalogue/report callbacks retain their own write guards; suppressing writes
-//! does not skip workload setup. Criterion generates `benches` and `main` to invoke
-//! the callbacks and run the harness; neither generated item has attached Rustdoc
-//! here. These finite benchmarks do not establish public-API completeness.
-use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
+//! does not skip workload setup. These finite benchmarks do not establish
+//! public-API completeness.
+use criterion::{BatchSize, Criterion, black_box};
 use hyperreal::{Rational, Real, Simple};
 use num::bigint::BigInt;
 
@@ -2462,30 +2461,38 @@ fn bench_simple_new_function_surface(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_real_format,
-    bench_real_constants,
-    bench_simple,
-    bench_real_powi,
-    bench_rational_powi,
-    bench_iterator_products,
-    bench_real_exact_trig,
-    bench_real_general_trig,
-    bench_real_exact_inverse_trig,
-    bench_real_general_inverse_trig,
-    bench_real_inverse_hyperbolic,
-    bench_simple_inverse_functions,
-    bench_simple_inverse_error_functions,
-    bench_real_exact_ln,
-    bench_real_exact_exp_log10,
-    bench_real_stable_scalar_substrate,
-    bench_real_geometry_polynomial_substrate,
-    bench_real_normal_scientific_substrate,
-    bench_simple_new_function_surface,
-    finish_benchmark_report
-);
-criterion_main!(benches);
+/// Run the library groups in registration order, then refresh the catalogue and shared report.
+///
+/// All callbacks share one Criterion instance configured from the command line.
+pub fn benches() {
+    let mut criterion = Criterion::default().configure_from_args();
+    bench_real_format(&mut criterion);
+    bench_real_constants(&mut criterion);
+    bench_simple(&mut criterion);
+    bench_real_powi(&mut criterion);
+    bench_rational_powi(&mut criterion);
+    bench_iterator_products(&mut criterion);
+    bench_real_exact_trig(&mut criterion);
+    bench_real_general_trig(&mut criterion);
+    bench_real_exact_inverse_trig(&mut criterion);
+    bench_real_general_inverse_trig(&mut criterion);
+    bench_real_inverse_hyperbolic(&mut criterion);
+    bench_simple_inverse_functions(&mut criterion);
+    bench_simple_inverse_error_functions(&mut criterion);
+    bench_real_exact_ln(&mut criterion);
+    bench_real_exact_exp_log10(&mut criterion);
+    bench_real_stable_scalar_substrate(&mut criterion);
+    bench_real_geometry_polynomial_substrate(&mut criterion);
+    bench_real_normal_scientific_substrate(&mut criterion);
+    bench_simple_new_function_surface(&mut criterion);
+    finish_benchmark_report(&mut criterion);
+}
+
+/// Run the suite, then request Criterion’s final summary with the same command-line options.
+fn main() {
+    benches();
+    Criterion::default().configure_from_args().final_summary();
+}
 
 /// Refresh static descriptions and then invoke the shared final Criterion report callback.
 ///
