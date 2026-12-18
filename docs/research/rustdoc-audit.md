@@ -59176,6 +59176,31 @@ Local evidence branch `rustdoc-fixed-wasm-20261218` at
 `b520bac5b7043fc4787ac86e1cea72cbc8ed2871` retains `docs/evidence/2026-12-18-fixed-wasm`
 (25 files, 502,766 bytes, digest `320842a72bd51629d97d7bb967cd300572433fa0e00af191746db8933da5ce5b`).
 
+## Criterion evidence integrity (18 December 2026)
+
+Reviewed `crates/comparisons/scripts/analyze-criterion.mjs` and
+`crates/comparisons/scripts/measurement-status.mjs` against the four
+benchmark targets, shared registration helper and the memory report.
+At `a4554bb73f43bd6f31c7916232838ca1a98459cc` the reader overwrote duplicate IDs and ambiguous
+Hyper peers, accepted empty or malformed samples and could render
+a 95% label regardless of the reported level. Added regression cases
+in `crates/comparisons/scripts/test-analyze-criterion.mjs` and
+documented the accepted pairs in `crates/comparisons/README.md`.
+Recomputed median point estimates from paired samples and checked
+Tukey fence order, interval levels and finite ratios (P6, P35–P38).
+
+All 19 Node tests passed. Matched 85 pinned external source hashes
+and collected 48 Criterion measurements for 16 operations. For both
+native tiers all summary, TSV and Markdown bytes matched the parent.
+JSON matched except for generation time. These short samples exercise
+the report path only. The analyzer does not authenticate timestamps
+or reconstruct bootstrap distributions. Formatting, 22 inventory
+tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-criterion-pairs-20261218` at
+`1b2efa10c6ae4738726199a61428cba994536979` retains `docs/evidence/2026-12-18-criterion-pairs`
+(21 files, 638,833 bytes, digest `21f370392c63b29e3849579ea8a67531877e922d0f0543d707dbd8a80bdd7d98`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

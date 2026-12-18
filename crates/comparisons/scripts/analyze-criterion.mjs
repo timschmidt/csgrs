@@ -72,62 +72,69 @@ function geometricMean(values) {
   return Math.exp(values.reduce((sum, value) => sum + Math.log(value), 0) / values.length);
 }
 
-function normalizedSamples(directory) {
+// Criterion 0.5 computes the median on elapsed time per iteration. Read
+// those samples once for the estimate check, outlier count and row count.
+function readMeasurement(directory, id) {
   const sample = readJson(path.join(directory, "sample.json"));
-  return sample.times.map((time, index) => time / sample.iters[index]);
-}
+  const { times, iters } = sample;
+  if (!Array.isArray(times) || !Array.isArray(iters) || !times.length || times.length !== iters.length) {
+    throw new Error(`missing or unpaired samples for ${id}`);
+  }
+  const values = times.map((time, i) => {
+    if (!Number.isFinite(time) || time <= 0 || !Number.isSafeInteger(iters[i]) || iters[i] <= 0) {
+      throw new Error(`invalid sample ${i} for ${id}`);
+    }
+    return time / iters[i];
+  }).sort((a, b) => a - b);
 
-function outlierCount(directory) {
-  const [lowSevere, lowMild, highMild, highSevere] = readJson(
-    path.join(directory, "tukey.json"),
-  );
-  return normalizedSamples(directory).filter(
-    (value) =>
-      value < lowSevere ||
-      (value >= lowSevere && value < lowMild) ||
-      (value > highMild && value <= highSevere) ||
-      value > highSevere,
-  ).length;
-}
-
-function implementation(fullId) {
-  const separator = fullId.lastIndexOf("/");
+  const fences = readJson(path.join(directory, "tukey.json"));
+  if (!Array.isArray(fences) || fences.length !== 4 ||
+      fences.some((v, i) => !Number.isFinite(v) || (i > 0 && v < fences[i - 1]))) {
+    throw new Error(`invalid Tukey fences for ${id}`);
+  }
+  const median = readJson(path.join(directory, "estimates.json")).median;
+  const medianNs = median?.point_estimate;
+  const { lower_bound: lowerNs, upper_bound: upperNs, confidence_level: level } = median?.confidence_interval ?? {};
+  if (![medianNs, lowerNs, upperNs].every(v => Number.isFinite(v) && v > 0) ||
+      lowerNs > upperNs || !Number.isFinite((upperNs - lowerNs) / medianNs) ||
+      (level !== undefined && !(Number.isFinite(level) && level > 0 && level < 1))) {
+    throw new Error(`invalid median or confidence interval for ${id}`);
+  }
+  if (medianNs !== quantile(values, 0.5)) {
+    throw new Error(`median does not match samples for ${id}`);
+  }
   return {
-    operation: fullId.slice(0, separator),
-    implementation: fullId.slice(separator + 1),
+    id, medianNs, lowerNs, upperNs, level,
+    relativeCiWidth: (upperNs - lowerNs) / medianNs,
+    outliers: values.filter(value => value < fences[1] || value > fences[2]).length,
+    sampleCount: values.length,
   };
 }
 
-const measurements = new Map();
-for (const benchmarkFile of walk(criterionRoot)) {
-  const directory = path.dirname(benchmarkFile);
-  const benchmark = readJson(benchmarkFile);
-  const estimates = readJson(path.join(directory, "estimates.json"));
-  const parsed = implementation(benchmark.full_id);
-  const median = estimates.median;
-  measurements.set(benchmark.full_id, {
-    ...parsed,
-    medianNs: median.point_estimate,
-    lowerNs: median.confidence_interval.lower_bound,
-    upperNs: median.confidence_interval.upper_bound,
-    relativeCiWidth:
-      (median.confidence_interval.upper_bound - median.confidence_interval.lower_bound) /
-      median.point_estimate,
-    outliers: outlierCount(directory),
-    sampleCount: normalizedSamples(directory).length,
-  });
-}
-
+// The other native tier may coexist with the selected tier. Each full ID
+// must identify one run and each operation must have just one Rust peer.
+const seen = new Set();
 const grouped = new Map();
-for (const measurement of measurements.values()) {
-  const entry = grouped.get(measurement.operation) ?? {};
-  if (measurement.implementation === exactImplementation) {
+for (const benchmarkFile of walk(criterionRoot)) {
+  const id = readJson(benchmarkFile).full_id;
+  const parsed = typeof id === "string" && /^([^/\s]+)\/([^/\s]+)$/.exec(id);
+  if (!parsed) throw new Error(`invalid benchmark ID in ${benchmarkFile}`);
+  if (seen.has(id)) throw new Error(`duplicate benchmark ID ${id}`);
+  seen.add(id);
+  const [, operation, implementation] = parsed;
+  const entry = grouped.get(operation) ?? {};
+  const measurement = readMeasurement(path.dirname(benchmarkFile), id);
+  if (implementation === exactImplementation) {
     entry.exact = measurement;
-  } else if (measurement.implementation.startsWith("hyper")) {
+  } else if (implementation.startsWith("hyper")) {
+    if (entry.hyper) throw new Error(`multiple Hyper measurements: ${entry.hyper.id}, ${id}`);
     entry.hyper = measurement;
+  } else if (implementation !== "exactCorelib" && implementation !== "exactCorelib-retained") {
+    throw new Error(`unknown benchmark implementation in ${id}`);
   }
-  grouped.set(measurement.operation, entry);
+  grouped.set(operation, entry);
 }
+if (!grouped.size) throw new Error(`empty Criterion campaign at ${criterionRoot}`);
 
 const rows = [...grouped.entries()]
   .map(([operation, pair]) => {
@@ -135,6 +142,12 @@ const rows = [...grouped.entries()]
       throw new Error(`incomplete benchmark pair for ${operation}`);
     }
     const ratio = pair.exact.medianNs / pair.hyper.medianNs;
+    if (!Number.isFinite(ratio) || !Number.isFinite(1 / ratio)) {
+      throw new Error(`unrepresentable median ratio for ${operation}`);
+    }
+    if (pair.exact.level !== pair.hyper.level) {
+      throw new Error(`different confidence levels for ${pair.exact.id} and ${pair.hyper.id}`);
+    }
     let intervalWinner = "overlap";
     if (pair.exact.lowerNs > pair.hyper.upperNs) intervalWinner = "hyper";
     if (pair.exact.upperNs < pair.hyper.lowerNs) intervalWinner = "exactCore";
@@ -272,9 +285,10 @@ if (format === "json") {
       ? `Hyper ${row.ratio.toFixed(2)}×`
       : `exactCore ${(1 / row.ratio).toFixed(2)}×`;
 
+  const ci = rows.every(row => grouped.get(row.operation).exact.level === 0.95) ? "95% CI" : "CI";
   process.stdout.write(
-    "| Operation | Semantic status | exactCore median [95% CI] | " +
-      "Hyper median [95% CI] | Median advantage | CI result |\n",
+    `| Operation | Semantic status | exactCore median [${ci}] | ` +
+      `Hyper median [${ci}] | Median advantage | CI result |\n`,
   );
   process.stdout.write("|---|---|---:|---:|---:|---|\n");
   for (const row of rows) {

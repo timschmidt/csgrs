@@ -103,6 +103,15 @@ node scripts/analyze-criterion.mjs target/criterion markdown retained
 node scripts/analyze-criterion.mjs target/criterion summary adapter
 ```
 
+Use a nonempty directory with one Hyper measurement and one selected
+native measurement per operation. Both native tiers can coexist. The
+analyzer rejects duplicate IDs, ambiguous pairs and malformed sample
+arrays. It checks the median against elapsed time per iteration and
+requires ordered Tukey fences, positive interval bounds and matching
+confidence levels within each pair. Markdown labels intervals as 95%
+only when every pair records that level. These checks cannot reconstruct
+the bootstrap distribution or establish that both sides ran together.
+
 The analyzer uses the current polynomial and geometry qualifications.
 The [checked geometry guide](INTEGRATION.md#checked-geometry-workloads)
 lists 27 IDs that now require a `.checked` suffix and explains the

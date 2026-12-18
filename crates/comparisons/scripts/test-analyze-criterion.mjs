@@ -193,3 +193,100 @@ test("memory reports pair only identical work and accept materialized-only runs"
   assert.equal(streaming.length, 2);
   assert.deepEqual(run([...streaming, ...fixtures]).materializedOutputs, []);
 });
+
+function criterionPair(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "csgrs-pair-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const analyzer = fileURLToPath(new URL("./analyze-criterion.mjs", import.meta.url));
+  function run(format = "json") {
+    return execFileSync(process.execPath, [analyzer, root, format], {
+      encoding: "utf8", stdio: "pipe",
+    });
+  }
+  function write(label, id, edit = () => {}) {
+    const directory = path.join(root, label, "new");
+    fs.mkdirSync(directory, { recursive: true });
+    const files = {
+      benchmark: { full_id: id },
+      estimates: {
+        median: { point_estimate: 2, confidence_interval: {
+          lower_bound: 1, upper_bound: 3, confidence_level: 0.95,
+        } },
+      },
+      sample: { times: [1, 3, 4, 10], iters: [1, 1, 4, 2] },
+      tukey: [-2, 0, 4, 6],
+    };
+    edit(files);
+    for (const [name, contents] of Object.entries(files)) {
+      fs.writeFileSync(path.join(directory, name + ".json"), JSON.stringify(contents));
+    }
+  }
+  return { run, write };
+}
+
+test("empty campaigns and ambiguous Criterion identities cannot select a winner", t => {
+  const { run, write } = criterionPair(t);
+  assert.throws(() => run(), /empty/i);
+  write("exact", "rational.add/exactCorelib");
+  assert.throws(() => run(), /incomplete/);
+  write("rust", "rational.add/hyper");
+  const { overall } = JSON.parse(run());
+  assert.equal(overall.samples, 8);
+  assert.equal(overall.outliers, 2);
+  assert.equal(overall.medianRatio, 1);
+  write("extra", "rational.add/hyper");
+  assert.throws(() => run(), /duplicate/i);
+  write("extra", "rational.add/hypersolve");
+  assert.throws(() => run(), /multiple/i);
+  write("extra", "rational.add/unrelated");
+  assert.throws(() => run(), /implementation/i);
+});
+
+for (const [name, edit] of [
+  ["empty sample", f => { f.sample = { times: [], iters: [] }; }],
+  ["truncated iterations", f => f.sample.iters.pop()],
+  ["zero iterations", f => { f.sample.iters[0] = 0; }],
+  ["fractional iterations", f => { f.sample.iters[0] = 1.5; }],
+  ["string timing", f => { f.sample.times[0] = "1"; }],
+  ["negative timing", f => { f.sample.times[0] = -1; }],
+  ["missing fence", f => f.tukey.pop()],
+  ["inverted fences", f => f.tukey.reverse()],
+  ["missing estimate", f => { delete f.estimates.median.point_estimate; }],
+  ["stale estimate", f => { f.estimates.median.point_estimate = 2.5; }],
+  ["zero median", f => { f.estimates.median.point_estimate = 0; }],
+  ["reversed bounds", f => { f.estimates.median.confidence_interval.upper_bound = 0.5; }],
+  ["mixed confidence", f => { f.estimates.median.confidence_interval.confidence_level = 0.9; }],
+]) {
+  test("reject " + name + " before summarizing a Criterion pair", t => {
+    const { run, write } = criterionPair(t);
+    write("exact", "rational.add/exactCorelib");
+    write("rust", "rational.add/hyper", edit);
+    assert.throws(() => run(), /rational.add\/hyper/);
+  });
+}
+
+test("Markdown only labels a 95% interval when both reports specify it", t => {
+  const { run, write } = criterionPair(t);
+  for (const level of [undefined, 0.9, 0.95]) {
+    for (const label of ["exactCorelib", "hyper"]) {
+      write(label, "rational.add/" + label, f => {
+        f.estimates.median.confidence_interval.confidence_level = level;
+      });
+    }
+    assert.equal(run("markdown").includes("[95% CI]"), level === 0.95);
+  }
+});
+
+test("finite medians must also yield representable speed ratios", t => {
+  const { run, write } = criterionPair(t);
+  for (const [label, value] of [["exactCorelib", 1e300], ["hyper", 1e-300]]) {
+    write(label, "rational.add/" + label, f => {
+      f.sample = { times: [value, value], iters: [1, 1] };
+      f.tukey = Array(4).fill(value);
+      f.estimates.median = {
+        point_estimate: value, confidence_interval: { lower_bound: value, upper_bound: value },
+      };
+    });
+  }
+  assert.throws(() => run(), /unrepresentable median ratio/);
+});
