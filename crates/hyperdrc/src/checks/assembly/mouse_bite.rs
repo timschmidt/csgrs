@@ -30,6 +30,8 @@ pub fn mouse_bite_readiness(
     minimum_spacing: &Scalar,
     maximum_spacing: &Scalar,
 ) -> Vec<Violation> {
+    /// Group drill diameter, isolation and pitch findings under the mouse-bite rule,
+    /// including uncertainty about which holes qualify.
     const CHECK: &str = "mouse-bite-readiness";
     review_board(board, CHECK, |violations| {
         // Diagnostic decimals need absolute output precision, not a proof

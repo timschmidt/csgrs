@@ -153,6 +153,8 @@ pub(super) fn review_drills(
 /// circular drill record. Slot length and tool path are unavailable.
 /// Failed comparisons and required report coordinates stay uncertain.
 pub fn routed_slot_readiness(board: &BoardModel, minimum_route_width: &Scalar) -> Vec<Violation> {
+    /// Identify the non-plated drill diameter screen for cutter width.
+    /// The drill record alone cannot establish a slot path.
     const CHECK: &str = "routed-slot-readiness";
     review_drills(&board.drills, CHECK, &board.source, |drill| {
         if drill.plated
@@ -214,6 +216,8 @@ pub fn drill_to_copper_clearance_with_grid(
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Associate board and sidecar drill keepout errors and failed intersections
+    /// with the same copper clearance rule.
     const CHECK: &str = "drill-to-copper-clearance";
     let features = selected_copper_features(board, selected_layers);
     if features.is_empty() {
@@ -404,6 +408,8 @@ pub fn board_outline_drill_clearance_with_grid(
     min_area: &Scalar,
     grid: SourceGridFacts,
 ) -> Vec<Violation> {
+    /// Label drill keepout material beyond the outline or inside cutouts and
+    /// failures to establish containment.
     const CHECK: &str = "board-outline-drill-clearance";
     let layers = [drill_source, outline_name];
     let mut findings = Vec::new();
@@ -609,6 +615,8 @@ pub fn drill_aspect_ratio(
     board_thickness: &Scalar,
     max_aspect_ratio: &Scalar,
 ) -> Vec<Violation> {
+    /// Tie undefined and excessive thickness-to-diameter ratios and failed
+    /// measurements to the same drill review.
     const CHECK: &str = "drill-aspect-ratio";
     review_drills(drills, CHECK, source, |drill| {
         let message = if crate::scalar::try_compare(&drill.diameter, &Scalar::zero())?.is_le() {

@@ -30,6 +30,8 @@ pub fn testpoint_coverage_readiness(
     points: &[Ipc356Point],
     selected_layers: &[String],
 ) -> Vec<Violation> {
+    /// Label critical nets missing from the IPC-D-356 list and failures to place
+    /// their markers. A matching name alone says nothing about probe access.
     const CHECK: &str = "testpoint-coverage-readiness";
     review_board(board, CHECK, |findings| {
         let covered = points
@@ -93,6 +95,8 @@ pub fn testpoint_copper_clearance_readiness(
     clearance: &Scalar,
     _min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify the probe envelope check on unrelated copper, including cases
+    /// where the overlap query fails.
     const CHECK: &str = "testpoint-copper-clearance-readiness";
     review_board(board, CHECK, |violations| {
         let copper = selected_copper_features(board, selected_layers);

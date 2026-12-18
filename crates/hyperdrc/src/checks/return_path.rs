@@ -34,6 +34,8 @@ pub fn split_plane_crossing_readiness(
     search_distance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify uncovered fast traces near separated ground zone boundaries,
+    /// including failures to select or subtract those zones.
     const CHECK: &str = "split-plane-crossing-readiness";
     review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
@@ -140,6 +142,8 @@ pub fn return_path_proximity_readiness(
     selected_layers: &[String],
     maximum_return_distance: &Scalar,
 ) -> Vec<Violation> {
+    /// Attribute missing ground boundaries and failed proximity queries to the
+    /// review of fast copper features other than vias.
     const CHECK: &str = "return-path-proximity-readiness";
     review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);

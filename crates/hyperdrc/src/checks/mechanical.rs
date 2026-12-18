@@ -64,6 +64,8 @@ pub fn mounting_hole_edge_clearance_readiness(
     edge_clearance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Label the screw or washer keepout review for likely mounting holes,
+    /// including uncertainty about hole eligibility.
     const CHECK: &str = "mounting-hole-edge-clearance-readiness";
     let Some(outline) = &board.board_outline else {
         return Vec::new();
@@ -140,6 +142,8 @@ pub fn mounting_hole_distribution_readiness(
     board: &BoardModel,
     minimum_spacing: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify a lone fastener, insufficient maximum spread or a failure to
+    /// determine the distribution of likely hardware holes.
     const CHECK: &str = "mounting-hole-distribution-readiness";
     crate::checks::run_geometry_check(CHECK, &[&board.source], || {
         crate::operations::evaluate(CHECK, Some(&board.source), || {
@@ -281,7 +285,11 @@ pub fn panel_feature_outline_readiness(
     edge_distance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Group missing-outline and distant-profile warnings with any uncertainty
+    /// in the panel proximity check.
     const CHECK: &str = "panel-feature-outline-readiness";
+    /// Supply the same source label when building the profile region for distance
+    /// queries and extracting its report shapes.
     const PANEL: &str = "KiCad panel feature";
     let Some(panel_features) = &board.panel_features else {
         return Vec::new();
@@ -366,6 +374,8 @@ pub fn edge_plating_intent_readiness(
     edge_distance: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify copper beyond the outline and nearby plating candidates by net
+    /// name, retaining the rule on failed geometric queries.
     const CHECK: &str = "edge-plating-intent-readiness";
     let Some(outline) = &board.board_outline else {
         return Vec::new();

@@ -64,6 +64,8 @@ pub(super) fn dense_pad_via_spacing_readiness_with_stats(
     min_area: &Scalar,
 ) -> (Vec<Violation>, DensePadViaSpacingStats) {
     let mut stats = DensePadViaSpacingStats::default();
+    /// Identify boundary clearance findings for vias near a dense pad center,
+    /// including failures while building the warning geometry.
     const CHECK: &str = "dense-pad-via-spacing-readiness";
     let findings = review_board(board, CHECK, |violations| {
         if crate::scalar::compare(min_via_clearance, &Scalar::zero())
@@ -184,6 +186,8 @@ pub fn dense_pad_mask_bridge_readiness(
     pitch_threshold: &Scalar,
     min_mask_web: &Scalar,
 ) -> Vec<Violation> {
+    /// Label warnings and uncertainty from using pad copper spacing as a proxy
+    /// for the solder-mask web.
     const CHECK: &str = "dense-pad-mask-bridge-readiness";
     review_board(board, CHECK, |violations| {
         if crate::scalar::compare(min_mask_web, &Scalar::zero()).is_some_and(|order| order.is_le())

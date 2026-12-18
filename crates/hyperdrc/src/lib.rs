@@ -515,6 +515,8 @@ pub(crate) mod test_support {
 
         #[cfg(not(any(target_os = "android", target_os = "linux")))]
         {
+            /// Share a monotonic origin across test threads on targets that measure
+            /// elapsed time from the first clock read.
             static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
             START.get_or_init(Instant::now).elapsed()
         }

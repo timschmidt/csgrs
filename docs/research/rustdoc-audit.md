@@ -57538,6 +57538,36 @@ Local evidence branch `rustdoc-local-docs-20261218` at
 `6649d46052d0877cad7d57c9cd1b6cb95dd9ee87` retains `docs/evidence/2026-12-18-local-docs`
 (34 files, 662,940 bytes, digest `2bf1222b626028d699309951d66eb2fcb783904b8c3641e585b624ba9fc6f3dc`).
 
+## HyperDRC local declarations (18 December 2026)
+
+At `ec30b84ee61114dd88e0e412cea9bb33b2af869d` the source check covered 31 of 73 block-local
+declarations. Reviewed the 42 omissions, their enclosing functions
+in the 22 files in the patch and the attribution paths in
+`crates/hyperdrc/src/checks/mod.rs` (P6, P8, P9, P37). Documented
+38 rule identifiers, the panel profile source, two subprocess controls
+and the fallback test clock origin. Each rule appeared in both the
+compiled CLI help and the checks catalogue. Ordinary findings can use
+the rule directly. A blocked query reports `geometry-uncertainty`
+and names the requested rule in its message. The source check now
+passes 73/73. This patch adds only Rustdoc to those files.
+
+All-feature private HTML and JSON builds passed. All 4,579 ordinary
+and 5,150 test-configuration non-derived named items had documentation.
+The corresponding 781 and 788 generated trait members still lack
+direct text. All 2,383 expanded tests had descriptions and matched
+the release executable list. Passed 2,545 release tests including
+the board timers, Clippy with warnings denied, workspace formatting,
+115 integration hashes and 20 audit tests. Full workflows were waived.
+The non-Linux, non-Android clock branch was read but not run.
+
+An isolated pre-edit probe also found that the corrupt archive test
+passed after deleting an unrelated marker under a reused process ID.
+That test workspace defect needs a separate regression and fix.
+
+Local evidence branch `rustdoc-drc-locals-20261218` at
+`1a26c344cca972351527674baa884960b5774411` retains `docs/evidence/2026-12-18-drc-locals`
+(25 files, 991,690 bytes, digest `4a75758bf63a3d24ae43e32a93b338d9088f8e9233341a086dc625f380274388`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

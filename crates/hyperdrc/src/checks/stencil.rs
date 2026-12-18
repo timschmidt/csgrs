@@ -125,6 +125,8 @@ pub fn thermal_pad_paste_windowpane_readiness(
     max_single_aperture_ratio: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Label excessive pad coverage by a single paste opening and failures to
+    /// determine aperture count or coverage.
     const CHECK: &str = "thermal-pad-paste-windowpane-readiness";
     let layers = [paste_name, copper_name];
     review_layers(CHECK, &layers, |findings| {
@@ -425,6 +427,8 @@ pub fn tombstone_paste_imbalance_readiness(
     max_ratio_delta: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify paste coverage imbalance on nearby pads of comparable area,
+    /// including uncertainty in pairing or measuring them.
     const CHECK: &str = "tombstone-paste-imbalance-readiness";
     let layers = [paste_name, copper_name];
     review_layers(CHECK, &layers, |findings| {
@@ -543,6 +547,8 @@ pub fn paste_via_exposure_readiness(
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Associate paste exposure warnings and failed intersections with the via
+    /// opening review, even when via copper stands in for an unmatched drill.
     const CHECK: &str = "paste-via-exposure-readiness";
     review_layers(CHECK, &[paste_name], |findings| {
         let mut apertures = Apertures::new(paste_name, paste)?;

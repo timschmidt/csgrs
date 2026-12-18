@@ -18,6 +18,8 @@ pub fn thermal_copper_area_readiness(
     selected_layers: &[String],
     search_radius: &Scalar,
 ) -> Vec<Violation> {
+    /// Label the search for nearby same-net zone centers. The rule name refers
+    /// to thermal copper area, but this search measures placement only.
     const CHECK: &str = "thermal-copper-area-readiness";
     review(board, CHECK, |violations| {
         let features = selected_copper_features(board, selected_layers);

@@ -18,6 +18,8 @@ pub fn rf_via_fence_readiness(
     selected_layers: &[String],
     fence_distance: &Scalar,
 ) -> Vec<Violation> {
+    /// Name the RF ground via search in uncertainty reports when a nearby
+    /// same-layer center cannot be confirmed or ruled out.
     const CHECK: &str = "rf-via-fence-readiness";
     crate::checks::review_board(board, CHECK, |violations| {
         let features = selected_copper_features(board, selected_layers);

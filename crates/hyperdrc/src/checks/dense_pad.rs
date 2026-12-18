@@ -43,6 +43,8 @@ pub fn local_fiducial_readiness(
     pitch_threshold: &Scalar,
     search_radius: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify the two-target search around dense pad centers, including failed
+    /// role assignments that prevent computing a center.
     const CHECK: &str = "local-fiducial-readiness";
     review_board(board, CHECK, |violations| {
         let mut fiducials = Vec::new();
@@ -149,6 +151,8 @@ pub fn dense_pad_escape_readiness(
     pitch_threshold: &Scalar,
     via_search_radius: &Scalar,
 ) -> Vec<Violation> {
+    /// Label missing nearby escape vias and failures to establish their absence
+    /// across the selected layers.
     const CHECK: &str = "dense-pad-escape-readiness";
     review_board(board, CHECK, |violations| {
         let (pads_by_layer, vias) = dense_pad_inputs(board, selected_layers);

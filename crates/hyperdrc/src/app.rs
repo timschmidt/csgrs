@@ -6520,7 +6520,10 @@ pub(crate) mod tests {
     /// Exercise missing archives and unavailable extraction in isolated environments.
     #[test]
     fn complex_fixture_requirement_and_extractor_failures_are_explicit() {
+        /// Select one failure scenario in a child process so it runs the probe only once.
         const CHILD: &str = "HYPERDRC_FIXTURE_FAILURE_CHILD";
+        /// Presence makes a missing archive fatal, even when the value is empty.
+        /// An existing archive always requires a working extractor.
         const REQUIRED: &str = "HYPERDRC_REQUIRE_COMPLEX_FIXTURES";
         if let Some(mode) = std::env::var_os(CHILD) {
             let root = complex_zip_temp_root("fixture-failure-child");

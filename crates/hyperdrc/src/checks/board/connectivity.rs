@@ -156,6 +156,8 @@ pub fn same_net_island_readiness(
     selected_layers: &[String],
     connection_tolerance: &Scalar,
 ) -> Vec<Violation> {
+    /// Group disconnected copper warnings and failed connectivity queries by
+    /// the rule that considers each named net and layer separately.
     const CHECK: &str = "same-net-island-readiness";
     review_board(board, CHECK, |findings| {
         let mut groups = BTreeMap::new();
@@ -223,6 +225,8 @@ pub fn orphaned_zone_readiness(
     selected_layers: &[String],
     anchor_tolerance: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify unanchored zone components and failures to establish same-net
+    /// contact on the same layer.
     const CHECK: &str = "orphaned-zone-readiness";
     review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
@@ -303,6 +307,8 @@ pub fn differential_pair_return_readiness(
     selected_layers: &[String],
     guard_distance: &Scalar,
 ) -> Vec<Violation> {
+    /// Attribute ground proximity warnings and failed searches to the individual
+    /// differential side under review.
     const CHECK: &str = "differential-pair-return-readiness";
     review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);

@@ -22,6 +22,8 @@ pub fn tooling_hole_readiness(
     maximum_diameter: &Scalar,
     edge_clearance: &Scalar,
 ) -> Vec<Violation> {
+    /// Tie both the non-plated hole count and the edge clearance of each tooling
+    /// hole candidate to one registration check.
     const CHECK: &str = "tooling-hole-readiness";
     review_board(board, CHECK, |findings| {
         let sources = [board.source.as_str()];
@@ -151,6 +153,8 @@ pub fn fiducial_readiness(
     selected_layers: &[String],
     edge_clearance: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify per-layer registration target counts, edge warnings and failures
+    /// to classify or measure a potential fiducial.
     const CHECK: &str = "fiducial-readiness";
     review_board(board, CHECK, |findings| {
         let mut layers = BTreeMap::new();

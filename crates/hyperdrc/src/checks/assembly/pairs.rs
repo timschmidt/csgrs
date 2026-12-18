@@ -163,6 +163,7 @@ pub fn pad_pair_asymmetry_readiness(
     max_area_ratio: &Scalar,
     max_pad_dimension: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify the area-ratio review of nearby pads and any failure to compare them.
     const CHECK: &str = "pad-pair-asymmetry-readiness";
     review_board(board, CHECK, |findings| {
         let mut pads = Vec::new();

@@ -41,6 +41,8 @@ pub fn sensitive_return_readiness(
     selected_layers: &[String],
     guard_distance: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify missing same-layer ground for sensitive nets and failed contact
+    /// queries involving the candidate guard copper.
     const CHECK: &str = "sensitive-return-readiness";
     review_board(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);

@@ -433,6 +433,8 @@ pub fn solder_mask_sliver(
     min_width: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Group opening loss and the fallback profile width screen under one mask
+    /// rule, including failures in either step.
     const CHECK: &str = "solder-mask-sliver";
     review_layers(CHECK, &[mask_name], |findings| {
         let names = || vec![mask_name.to_owned()];

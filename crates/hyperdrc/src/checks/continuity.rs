@@ -31,6 +31,8 @@ pub fn different_net_short_readiness(
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Tie distinct-net overlap errors and uncertain intersections to the same
+    /// isolation check, even when no display shape survives the area filter.
     const CHECK: &str = "different-net-short-readiness";
     review_board(board, CHECK, |findings| {
         let mut layers = BTreeMap::new();

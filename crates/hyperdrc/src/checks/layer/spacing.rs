@@ -176,6 +176,8 @@ pub fn paste_aperture_spacing(
     min_spacing: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify conflicts between one paste aperture and its neighbors, including
+    /// failed offset or intersection queries.
     const CHECK: &str = "paste-aperture-spacing";
     review_layers(CHECK, &[paste_name], |findings| {
         let review = Spacing::new(

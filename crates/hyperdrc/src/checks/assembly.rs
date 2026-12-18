@@ -50,6 +50,8 @@ pub fn component_edge_clearance_readiness(
     selected_layers: &[String],
     clearance: &Scalar,
 ) -> Vec<Violation> {
+    /// Attribute pad-to-edge clearance warnings and failed boundary queries to the
+    /// component review, which excludes likely fiducials.
     const CHECK: &str = "component-edge-clearance-readiness";
     review_board(board, CHECK, |findings| {
         let Some(outline) = &board.board_outline else {

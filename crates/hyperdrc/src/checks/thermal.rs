@@ -33,6 +33,8 @@ pub fn thermal_relief_readiness(
     selected_layers: &[String],
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Attribute failed same-net zone intersections and report queries to the
+    /// thermal relief review of pads and vias.
     const CHECK: &str = "thermal-relief-readiness";
     review(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
@@ -98,6 +100,8 @@ pub fn thermal_pad_via_readiness(
     selected_layers: &[String],
     minimum_pad_dimension: &Scalar,
 ) -> Vec<Violation> {
+    /// Identify large power or ground pads lacking via overlap and unresolved
+    /// eligibility or intersection queries.
     const CHECK: &str = "thermal-pad-via-readiness";
     review(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);
@@ -201,6 +205,8 @@ pub fn hot_component_spacing_readiness(
     spacing: &Scalar,
     min_area: &Scalar,
 ) -> Vec<Violation> {
+    /// Attribute failed offset, overlap or distance queries to the review of
+    /// copper near a likely hot pad or zone.
     const CHECK: &str = "hot-component-spacing-readiness";
     review(board, CHECK, |findings| {
         let features = selected_copper_features(board, selected_layers);

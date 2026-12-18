@@ -45,6 +45,8 @@ pub fn power_pad_entry_readiness(
     minimum_entry_width: &Scalar,
     minimum_parallel_vias: usize,
 ) -> Vec<Violation> {
+    /// Identify the power pad review when nearby zones, vias and segment widths
+    /// fail to establish adequate same-net support.
     const CHECK: &str = "power-pad-entry-readiness";
     // A proved zero baseline can settle the rule even when a candidate
     // is unavailable. Otherwise retain all independent support alternatives.
@@ -161,6 +163,8 @@ pub fn power_via_return_readiness(
     selected_layers: &[String],
     return_distance: &Scalar,
 ) -> Vec<Violation> {
+    /// Label missing or uncertain same-layer ground proximity for a likely power
+    /// via, using copper boundaries to measure the gap.
     const CHECK: &str = "power-via-return-readiness";
     let features = selected_copper_features(board, selected_layers);
     let return_features = features
