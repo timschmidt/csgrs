@@ -59640,6 +59640,29 @@ Local evidence branch `rustdoc-rectangle-seeds-20261218` at
 `524310a5ffa778c028b1a2f0cfe70201e707bedf` retains `docs/evidence/2026-12-18-rectangle-seeds`
 (38 files, 610,732 bytes, digest `236b6add9d7d8d389913c1522e749d6ef8bb81a27693996744895d4b959b5538`).
 
+## UI display geometry regressions (18 December 2026)
+
+At `a133f4dacc9d5f47e168ba32c022755a519072f4`, three minimized radial slice cases in
+`crates/hypercurve/examples/hypercurve_ui/proptest-regressions/geometry.txt`
+already had named tests. In
+`crates/hypercurve/examples/hypercurve_ui/src/geometry.rs`, retain
+the other three directly. Check the negative offset and the near-line
+pentagon with its generated 0.05 distance for surviving simple loops
+that reject exact contour and path import. On the skewed thirteen-band
+pair require visible open pieces beyond the unsplit edge counts on
+both rings in both orders. These are display checks (P8, P9, P19).
+
+All 86 native tests passed including seven inputs for each of three
+properties with one fresh case. Clippy, private HTML, 159 documented
+declarations in the module and all expanded test registrations passed.
+JSON lists 27 derived members without separate prose. Formatting,
+22 inventory tests and 115 integration digests passed. Full workflows
+waived.
+
+Local evidence branch `rustdoc-ui-seeds-20261218` at
+`47fa405b08f5b410ccb45cf211ed011d8ee4fb81` retains `docs/evidence/2026-12-18-ui-seeds`
+(19 files, 547,678 bytes, digest `4339dec9175019bcaf51b151975e12a7432a5a9f56cfb3e25be95a9421ee0eaf`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

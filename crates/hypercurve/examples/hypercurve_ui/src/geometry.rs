@@ -2243,6 +2243,51 @@ mod tests {
         assert_valid_slice_set(&second_slices, true);
     }
 
+    /// Replay the minimized thirteen-band crossing. Each ring must be
+    /// split into more visible pieces than its original unsplit edges.
+    #[test]
+    fn saved_skewed_bands_split_both_operands() {
+        let first = alternating_band_polyline(13, -0.2822396729320754, 0.0, 1.0);
+        let second = alternating_band_polyline(
+            13,
+            -0.5264437235793004 + 0.09635435237081484,
+            0.9146525117886866,
+            -1.0,
+        );
+        for (a, b) in [(&first, &second), (&second, &first)] {
+            let (left, right) = contour_slices(a, b).unwrap();
+            for (source, pieces) in [(a, left), (b, right)] {
+                assert_valid_slice_set(&pieces, true);
+                assert!(pieces.len() > source.vertex_data.len());
+            }
+        }
+    }
+
+    /// Replay the clipped triangle and the nearly straight arc of the
+    /// pentagon. The generator maps its minimized zero distance to 0.05.
+    /// Both sampled buffers must survive and retain their display provenance.
+    #[test]
+    fn saved_radial_buffers_keep_simple_display_loops() {
+        let triangle = radial_fuzz_polyline(
+            3,
+            &[0.65, 1.0592008343858168, 0.65],
+            &[0.0, -0.20930518593300657, -0.6380424852109222],
+        );
+        let pentagon = radial_fuzz_polyline(
+            5,
+            &[0.7416602278530471, 0.65, 0.65, 0.9600842336022619, 0.65],
+            &[0.0, 0.0, 0.00021962217678880462, 0.0, 0.0],
+        );
+        for (source, distance) in [(triangle, -0.1622236109756774), (pentagon, 0.05)] {
+            let offsets = source.offsets_for_display(distance).unwrap();
+            assert_valid_offset_set(&offsets, true);
+            for wire in offsets {
+                assert!(wire.to_curve_path().is_err());
+                assert!(wire.to_contour().is_err());
+            }
+        }
+    }
+
     /// Reproduce a dense mixed-event radial fixture and require drawable fragments for both operands.
     #[test]
     fn contour_slices_keep_display_fragments_for_many_line_arc_events() {
