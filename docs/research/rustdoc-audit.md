@@ -59129,6 +59129,29 @@ Local evidence branch `rustdoc-verification-inputs-20261218` at
 `4fb43e0a1232bcd0728228c3b351e4998685534d` retains `docs/evidence/2026-12-18-verification-inputs`
 (23 files, 669,985 bytes, digest `8607412495b3c4258c22e0398ad27354f275b9b45810aeb04d61bc475cd5c719`).
 
+## Hyperreal mutation identity (18 December 2026)
+
+At `78a34609c7a099ffb8d859b7ad36343c104fa3d5`, duplicate mutation sites could reach
+Verus in the kernel and structural suites under optimized Python.
+Reproduced with `crates/hyperreal/verification/test_acceptance.py`.
+One shared guard now requires a unique site and a changed source in
+`crates/hyperreal/verification/test_rejections.py`,
+`crates/hyperreal/verification/test_bound_rejections.py`,
+`crates/hyperreal/verification/test_cache_rejections.py` and
+`crates/hyperreal/verification/test_structural_rejections.py`.
+Updated `crates/hyperreal/verification/README.md` (P6, P35–P38).
+
+All 16 guard tests passed in normal and optimized Python. In optimized
+mode Verus verified the original 614 units with zero errors, then
+rejected 97 kernel and theorem mutations, one assumption bypass,
+39 bound method, 17 denotation, 19 cache and 21 public carrier
+mutations. The 13 open proof groups remain open. Formatting, 22
+inventory tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-proof-rejections-20261218` at
+`618672dc880b3e963050187c14f2e365e2be0854` retains `docs/evidence/2026-12-18-proof-rejections`
+(14 files, 513,571 bytes, digest `5ecdd5ceb868751f5d043ad213ff0f0ce8c80f72274319d13d1a37bb304f0416`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

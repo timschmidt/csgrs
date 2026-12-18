@@ -377,7 +377,11 @@ No project assumptions were added to cover these operations.
 `test_rejections.py` copies the checked production sources and mathematical models
 into temporary directories, first verifies the unmodified proofs, and then
 requires rejection of incorrect implementations, false mathematical claims and
-an attempted assumption bypass. The model guards reject reversed comparison
+an attempted assumption bypass. Each edit must change one uniquely matched
+fragment within the selected source file or method body. Missing or ambiguous
+fragments and unchanged replacements fail the harness even under optimized
+Python. A failing process alone is insufficient. The harness also requires
+the expected diagnostic for the mutation category. The model guards reject reversed comparison
 corrections, overlapping adjacent binary intervals, invalid approximation bounds
 and false sign, reciprocal, square-root and zero certificates. This guards
 against a proof job that silently stops checking executable behavior. Runtime

@@ -10,7 +10,7 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from verify_verus import ROOT, verifier  # noqa: E402
-from test_bound_rejections import main as reject_bound_mutations  # noqa: E402
+from test_bound_rejections import main as reject_bound_mutations, mutate_once  # noqa: E402
 from test_cache_rejections import main as reject_cache_mutations  # noqa: E402
 from test_structural_rejections import main as reject_structural_mutations  # noqa: E402
 
@@ -163,6 +163,7 @@ MUTATIONS = [
 
 
 def main():
+    """Verify the original kernels and reject each arithmetic, model and assumption mutation."""
     verus = verifier()
     with tempfile.TemporaryDirectory(prefix="hyperreal-proof-rejections-") as temporary:
         root = Path(temporary)
@@ -173,19 +174,18 @@ def main():
         paths = {name: (root / name if name in MODEL_FILES else source / name)
                  for name, _, _ in MUTATIONS}
         originals = {name: path.read_text() for name, path in paths.items()}
-        for name, before, _ in MUTATIONS:
-            if originals[name].count(before) != 1:
-                sys.exit(f"Mutation no longer uniquely matches {name}: {before}")
+        changes = [(name, after, mutate_once(originals[name], before, after, name))
+                   for name, before, after in MUTATIONS]
         (root / "lib.rs").write_text(
             "#![feature(proc_macro_hygiene)]\nmod verified;\nmod magnitude_model;\nmod integer_approximation_model;\nmod real_approximation_model;\n")
         command = [str(verus), "--edition=2024", "--crate-type=lib", "--no-cheating", str(root / "lib.rs")]
         baseline = subprocess.run(command, capture_output=True, text=True)
         if baseline.returncode:
             sys.exit(f"Unmutated kernel proofs failed:\n{baseline.stdout}{baseline.stderr}")
-        for name, before, after in MUTATIONS:
+        for name, after, changed in changes:
             path = paths[name]
             original = originals[name]
-            path.write_text(original.replace(before, after))
+            path.write_text(changed)
             result = subprocess.run(command, capture_output=True, text=True)
             path.write_text(original)
             failures = ["postcondition not satisfied", "invariant not satisfied"]
@@ -199,7 +199,7 @@ def main():
         path = source / "word.rs"
         original = path.read_text()
         before = "let left = left_numerator.checked_mul(right_denominator)?;"
-        path.write_text(original.replace(before, "proof! { assume(false); }\n" + before))
+        path.write_text(mutate_once(original, before, "proof! { assume(false); }\n" + before, path.name))
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode == 0 or "not allowed" not in result.stderr:
             sys.exit(f"Expected rejection of assume(false):\n{result.stdout}{result.stderr}")

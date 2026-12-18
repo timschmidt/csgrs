@@ -10,7 +10,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from verify_verus import ROOT, PIN, REPORTS, verifier  # noqa: E402
 from verus_dependencies import prepare_dependencies, check_dependency_identity  # noqa: E402
-from test_bound_rejections import mutate_body  # noqa: E402
+from test_bound_rejections import mutate_body, mutate_once  # noqa: E402
 
 MUTATIONS = [
     ('encode_bound', 'BoundCache::Valid(BoundInfo::Zero) => Self::TAG_ZERO,',
@@ -56,6 +56,7 @@ MODEL_MUTATIONS = [
 
 
 def main():
+    """Verify the baseline cache codecs, then check each production or model edit in isolation."""
     verus = verifier()
     args, evidence = prepare_dependencies(ROOT, PIN, REPORTS / 'cache-rejections')
     with tempfile.TemporaryDirectory(prefix='hyperreal-cache-rejections-') as temporary:
@@ -86,9 +87,7 @@ def main():
         changes = [(production, method, mutate_body(originals[production], method, before, after))
                    for method, before, after in MUTATIONS]
         for name, before, after in MODEL_MUTATIONS:
-            if originals[model].count(before) != 1:
-                raise RuntimeError('Cache model mutation anchor is not unique: ' + name)
-            changes.append((model, name, originals[model].replace(before, after)))
+            changes.append((model, name, mutate_once(originals[model], before, after, name)))
         for path, name, changed in changes:
             path.write_text(changed)
             result = subprocess.run(command, capture_output=True, text=True)

@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -10,8 +11,38 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import check_verification_acceptance as acceptance  # noqa: E402
+import test_rejections as kernels  # noqa: E402
+import test_structural_rejections as structural  # noqa: E402
 # Keep dependency identity checks on the existing CI acceptance-test entry point.
 from test_dependency_identity import DependencyIdentityTests  # noqa: E402,F401
+
+
+class MutationTests(unittest.TestCase):
+    """Check the mutation harness independently of any real proof outcome."""
+
+    def test_missing_and_unchanged_mutations(self):
+        with self.assertRaisesRegex(RuntimeError, "not unique"):
+            kernels.mutate_once("source", "absent", "changed", "fixture")
+        with self.assertRaisesRegex(RuntimeError, "no effect"):
+            kernels.mutate_once("source", "source", "source", "fixture")
+        self.assertEqual(kernels.mutate_once("a + b", "+", "-", "fixture"), "a - b")
+
+    def test_ambiguous_mutations_stop_before_verifying_changed_source(self):
+        for suite, target, anchor in [
+            (structural, "structural.rs", "pub const NONE: Self = Self(0);"),
+            (kernels, "verified/word.rs", "let left = left_numerator.checked_mul(right_denominator)?;"),
+        ]:
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "src" / target
+                source.parent.mkdir(parents=True)
+                source.write_text((anchor + "\n") * 2)
+                baseline = subprocess.CompletedProcess([], 0, "", "")
+                with (patch.object(suite, "ROOT", root), patch.object(suite, "MUTATIONS", []),
+                      patch.object(kernels, "MODEL_FILES", set()), patch.object(suite, "verifier", return_value="fixture"),
+                      patch.object(subprocess, "run", side_effect=[baseline, AssertionError("ran ambiguous mutation")])):
+                    with self.assertRaisesRegex(RuntimeError, "not unique"):
+                        suite.main()
 
 
 class AcceptanceTests(unittest.TestCase):

@@ -101,6 +101,15 @@ MODEL_MUTATIONS = [
 ]
 
 
+def mutate_once(source, before, after, label):
+    """Require a single targeted edit even when Python assertions are disabled."""
+    if source.count(before) != 1:
+        raise RuntimeError(f'Mutation anchor is not unique in {label}: {before}')
+    if before == after:
+        raise RuntimeError(f'Mutation has no effect in {label}: {before}')
+    return source.replace(before, after)
+
+
 def mutate_body(source, method, before, after):
     """Replace a unique fragment inside the named method body while retaining its production contract."""
     anchor = 'fn ' + method + '('
@@ -111,10 +120,7 @@ def mutate_body(source, method, before, after):
     while depth:
         depth += (source[end] == '{') - (source[end] == '}')
         end += 1
-    body = source[start:end]
-    if body.count(before) != 1:
-        raise RuntimeError('Bound mutation anchor is not unique: ' + method)
-    return source[:start] + body.replace(before, after) + source[end:]
+    return source[:start] + mutate_once(source[start:end], before, after, method) + source[end:]
 
 
 def run_rejections(verus, dependency_args):
@@ -154,9 +160,7 @@ def run_rejections(verus, dependency_args):
             print(f'Rejected incorrect BoundInfo::{method}: {after}', flush=True)
         original = denotation.read_text()
         for name, before, after in MODEL_MUTATIONS:
-            if original.count(before) != 1:
-                raise RuntimeError('Bound denotation mutation anchor is not unique: ' + name)
-            denotation.write_text(original.replace(before, after))
+            denotation.write_text(mutate_once(original, before, after, name))
             result = subprocess.run(command, capture_output=True, text=True)
             denotation.write_text(original)
             failures = ['postcondition not satisfied', 'assertion failed',

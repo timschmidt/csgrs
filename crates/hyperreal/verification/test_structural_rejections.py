@@ -9,7 +9,7 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from verify_verus import ROOT, verifier  # noqa: E402
-from test_bound_rejections import mutate_body  # noqa: E402
+from test_bound_rejections import mutate_body, mutate_once  # noqa: E402
 
 MUTATIONS = [
     ('CertifiedRealSign', 'sign', 'Some(sign)', 'None'),
@@ -30,6 +30,7 @@ MUTATIONS = [
 
 
 def mutate_impl(source, typename, method, before, after):
+    """Restrict a method mutation to the carrier's first inherent implementation."""
     start = source.index('impl ' + typename + ' {')
     cursor = source.index('{', start) + 1
     depth = 1
@@ -41,6 +42,7 @@ def mutate_impl(source, typename, method, before, after):
 
 
 def main():
+    """Require each certificate or dependency mask defect to violate a postcondition."""
     verus = verifier()
     with tempfile.TemporaryDirectory(prefix='hyperreal-structural-rejections-') as temporary:
         root = Path(temporary)
@@ -57,9 +59,8 @@ def main():
         for name, expression in [('NONE', '0'), ('PI', '1 << 0'), ('EXP', '1 << 1'),
                                  ('SQRT', '1 << 2'), ('LOG', '1 << 3'), ('TRIG', '1 << 4'), ('OPAQUE', '1 << 15')]:
             before = f'pub const {name}: Self = Self({expression});'
-            assert original.count(before) == 1
             after = f'pub const {name}: Self = Self({1 if name == "NONE" else 0});'
-            changes.append(('SymbolicDependencyMask::' + name, original.replace(before, after)))
+            changes.append(('SymbolicDependencyMask::' + name, mutate_once(original, before, after, name)))
         for name, changed in changes:
             path.write_text(changed)
             result = subprocess.run(command, capture_output=True, text=True)
