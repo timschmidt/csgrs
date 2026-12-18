@@ -356,9 +356,25 @@ fn affine_row(
 #[cfg(feature = "coordinate-transition")]
 mod transition;
 #[cfg(feature = "coordinate-transition")]
-pub use transition::{CoordinateTransition, CoordinateTransitionError};
+/// The target inverse acts on both the incoming basis and the difference of origins.
+///
+pub use transition::CoordinateTransition;
+#[cfg(feature = "coordinate-transition")]
+/// Transitions require matching variable order as well as matching definitions.
+///
+pub use transition::CoordinateTransitionError;
 
 #[cfg(feature = "qr-coordinates")]
 mod qr;
 #[cfg(feature = "qr-coordinates")]
-pub use qr::{QrCoordinateError, QrCoordinateProgram, QrCoordinateRequest};
+/// A failed reconstruction test retains its decision separately from shape errors.
+///
+pub use qr::QrCoordinateError;
+#[cfg(feature = "qr-coordinates")]
+/// The changes of basis use the computed orthogonal frame and its transpose.
+///
+pub use qr::QrCoordinateProgram;
+#[cfg(feature = "qr-coordinates")]
+/// Basis columns keep their input order during orthogonalization.
+///
+pub use qr::QrCoordinateRequest;

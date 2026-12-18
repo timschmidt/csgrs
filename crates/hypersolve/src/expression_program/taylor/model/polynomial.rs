@@ -761,4 +761,6 @@ mod combination;
 #[cfg(feature = "taylor-composition")]
 mod composition;
 #[cfg(feature = "taylor-combination")]
+/// Generated operands contribute their final outputs and keep their earlier stages.
+///
 pub use combination::TaylorOperand;

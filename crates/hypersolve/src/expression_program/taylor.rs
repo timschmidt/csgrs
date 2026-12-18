@@ -6,9 +6,24 @@ use super::{
 };
 use crate::SymbolId;
 use hyperreal::{Rational, Real};
-pub use model::{
-    OdeBinding, TaylorModel, TaylorRemainder, TaylorRemainderTerm, TaylorRequest, TaylorTerm,
-};
+/// Each binding selects the independent variable or one indexed state lane.
+///
+pub use model::OdeBinding;
+/// The certified domain constrains subsequent enclosure queries.
+///
+pub use model::TaylorModel;
+/// The adaptive first-order rule may intersect two independent remainder bounds.
+///
+pub use model::TaylorRemainder;
+/// An adaptive result can retain contributions from both estimates.
+///
+pub use model::TaylorRemainderTerm;
+/// A precision exponent sets the outward grid without guaranteeing final width.
+///
+pub use model::TaylorRequest;
+/// The request index identifies the output and sparse powers for this scalar.
+///
+pub use model::TaylorTerm;
 use num::BigInt;
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
@@ -428,18 +443,60 @@ impl From<hyperinterval::IntervalError> for TaylorError {
 }
 
 #[cfg(feature = "taylor-affine")]
-pub use model::{
-    TaylorAffineError, TaylorAffineMap, TaylorAffineModel, TaylorAffineRange, TaylorAffineRow,
-    TaylorAffineTerm,
-};
+/// Map width errors identify the first row that disagrees with the declared input count.
+///
+pub use model::TaylorAffineError;
+#[cfg(feature = "taylor-affine")]
+/// The number of outputs can differ from the input dimension.
+///
+pub use model::TaylorAffineMap;
+#[cfg(feature = "taylor-affine")]
+/// Repeated maps retain their association with the original output errors.
+///
+pub use model::TaylorAffineModel;
+#[cfg(feature = "taylor-affine")]
+/// An empty list of bounds alone does not identify the empty set.
+///
+pub use model::TaylorAffineRange;
+#[cfg(feature = "taylor-affine")]
+/// Weights address the immediately preceding output order.
+///
+pub use model::TaylorAffineRow;
+#[cfg(feature = "taylor-affine")]
+/// The constant term includes any additive translation.
+///
+pub use model::TaylorAffineTerm;
 
 #[cfg(feature = "taylor-polynomial")]
-pub use model::{
-    TaylorPolynomialError, TaylorPolynomialModel, TaylorPolynomialProduct, TaylorPolynomialTerms,
-    TaylorRange,
-};
+/// The map input count must match the preceding output count.
+///
+pub use model::TaylorPolynomialError;
+#[cfg(feature = "taylor-polynomial")]
+/// Earlier stages remain available for domain checks and replay.
+///
+pub use model::TaylorPolynomialModel;
+#[cfg(feature = "taylor-polynomial")]
+/// The truncation bound applies to the original full parameter box.
+///
+pub use model::TaylorPolynomialProduct;
+#[cfg(feature = "taylor-polynomial")]
+/// The keys refer to original source symbols across transformed stages.
+///
+pub use model::TaylorPolynomialTerms;
+#[cfg(feature = "taylor-polynomial")]
+/// The intervals bound the requested output rows independently.
+///
+pub use model::TaylorRange;
 
-#[cfg(feature = "taylor-combination")]
-pub use model::TaylorOperand;
 #[cfg(feature = "taylor-noise")]
-pub use model::{TaylorNoiseColumn, TaylorNoiseModel};
+/// The term index refers to the source affine model.
+///
+pub use model::TaylorNoiseColumn;
+#[cfg(feature = "taylor-noise")]
+/// Omitted monomial contributions remain in output residual bounds.
+///
+pub use model::TaylorNoiseModel;
+#[cfg(feature = "taylor-combination")]
+/// The receiving center can differ from the original expansion center.
+///
+pub use model::TaylorOperand;

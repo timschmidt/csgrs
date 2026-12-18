@@ -975,23 +975,64 @@ mod recurrence;
 #[cfg(feature = "taylor-affine")]
 mod affine;
 #[cfg(feature = "taylor-affine")]
-pub use affine::{
-    TaylorAffineError, TaylorAffineMap, TaylorAffineModel, TaylorAffineRange, TaylorAffineRow,
-    TaylorAffineTerm,
-};
+/// Budget and domain errors remain available through the underlying Taylor diagnostic.
+///
+pub use affine::TaylorAffineError;
+#[cfg(feature = "taylor-affine")]
+/// The declared input count is meaningful even for a map with no rows.
+///
+pub use affine::TaylorAffineMap;
+#[cfg(feature = "taylor-affine")]
+/// Shared residual weights preserve exact cancellation under subsequent maps.
+///
+pub use affine::TaylorAffineModel;
+#[cfg(feature = "taylor-affine")]
+/// The empty flag describes the input product even when no rows are requested.
+///
+pub use affine::TaylorAffineRange;
+#[cfg(feature = "taylor-affine")]
+/// Coefficients and offset are data to validate when applying the map.
+///
+pub use affine::TaylorAffineRow;
+#[cfg(feature = "taylor-affine")]
+/// The monomial's powers identify the term across all outputs.
+///
+pub use affine::TaylorAffineTerm;
 
 #[cfg(feature = "taylor-polynomial")]
 mod polynomial;
 #[cfg(feature = "taylor-polynomial")]
+/// The polynomial and affine paths use a single representation of empty products.
+///
 pub use affine::TaylorAffineRange as TaylorRange;
 #[cfg(feature = "taylor-polynomial")]
-pub use polynomial::{
-    TaylorPolynomialError, TaylorPolynomialModel, TaylorPolynomialProduct, TaylorPolynomialTerms,
-};
+/// A failed transformation leaves the original model available for retry.
+///
+pub use polynomial::TaylorPolynomialError;
+#[cfg(feature = "taylor-polynomial")]
+/// The domain and expansion center come from the retained source certificate.
+///
+pub use polynomial::TaylorPolynomialModel;
+#[cfg(feature = "taylor-polynomial")]
+/// The exact discarded coefficients remain available alongside the interval estimate.
+///
+pub use polynomial::TaylorPolynomialProduct;
+#[cfg(feature = "taylor-polynomial")]
+/// A stored coefficient can vanish without removing its key.
+///
+pub use polynomial::TaylorPolynomialTerms;
 
 #[cfg(feature = "taylor-noise")]
-pub use affine::{TaylorNoiseColumn, TaylorNoiseModel};
+/// Variation bounds rank monomials for retention across all rows.
+///
+pub use affine::TaylorNoiseColumn;
+#[cfg(feature = "taylor-noise")]
+/// Independent ranging is confined to enclosure evaluation.
+///
+pub use affine::TaylorNoiseModel;
 #[cfg(feature = "taylor-combination")]
+/// Parameter matching uses symbol identity across the two source graphs.
+///
 pub use polynomial::TaylorOperand;
 
 #[cfg(test)]

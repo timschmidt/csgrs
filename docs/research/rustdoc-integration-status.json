@@ -749,45 +749,45 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "8277743b038930c5385e38b935b529b5ec3c19ffe769be4a9277dbbb09c7969c",
-      "review_base_revision": "00387b5eb",
-      "reviewed_sha256": "692d88fe5ff31d5f1f254844c78afdf46ccd8577435413bfcd0b3e297c12efcd",
-      "generated_scope": "Private graph storage, traversal and scalar dispatch, shape diagnostics, public operation variants and feature reexports reviewed. All-feature nightly counted 90 of 90 documented items. Checked rendered private methods, fields and serde implementation. Reviewed the integer exponent, source scalar and symbol payloads and the original duplicate-binding, missing-symbol and interval matrix error data. Checked the local diagnostic formatting and wrapped error sources."
+      "review_base_revision": "2f0b6ea1d",
+      "reviewed_sha256": "53f240fc04eaf9fd706b90ec429384396e9c2e9775b6191718b29b28a282b930",
+      "generated_scope": "Private graph storage, traversal and scalar dispatch, shape diagnostics, public operation variants and feature reexports reviewed. All-feature nightly counted 90 of 90 documented items. Checked rendered private methods, fields and serde implementation. Reviewed the integer exponent, source scalar and symbol payloads and the original duplicate-binding, missing-symbol and interval matrix error data. Checked the local diagnostic formatting and wrapped error sources. Reviewed all 40 individual expression exports against the source and rendered public summaries, including the two range names."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "d3c34e7bbd56c2fabb611b69cddf4bf5e86f9d094b1d87b8919412265b666081",
-      "review_base_revision": "00387b5eb",
-      "reviewed_sha256": "bc8ff39236c779d2889ac167ecae6e2e106b1ed6db4174d74dd0a6b29fb86099",
-      "generated_scope": "Reviewed sparse input validation, duplicate requests, factorial normalization, derivative task scheduling, workspace charges and diagnostic positions. All-feature nightly counted 44 of 44 documented items. Checked private derivative and public generated trait implementations. Checked the retained interval and expression diagnostics on the two wrapped failure paths. Checked the local diagnostic formatting and wrapped error sources."
+      "review_base_revision": "2f0b6ea1d",
+      "reviewed_sha256": "bc73f2f7d5925913afcae72965c1db4e552a07b635985ff230274a7529289602",
+      "generated_scope": "Reviewed sparse input validation, duplicate requests, factorial normalization, derivative task scheduling, workspace charges and diagnostic positions. All-feature nightly counted 44 of 44 documented items. Checked private derivative and public generated trait implementations. Checked the retained interval and expression diagnostics on the two wrapped failure paths. Checked the local diagnostic formatting and wrapped error sources. Reviewed 20 Taylor re-exports for center, remainder and output semantics across enabled feature sets."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "80306e14cea695c8e1f713e0919d0cda6a92c61485470460d6c925376414b3d0",
-      "review_base_revision": "9a7653890",
-      "reviewed_sha256": "b4acdedb183f3ebcaa70b9c162b0b29d96f831a136ff4470f84260833fd3d47d",
-      "generated_scope": "Private model and public request, remainder and ODE entries rendered. Checked serde serialization/deserialization entries under all features, and selected derived and authored methods. Nested affine and polynomial implementations have separate file records. Checked subgrid monomial rounding and remaining arithmetic work on native and WASI Preview 1. Verified degree-one endpoint field values, higher-order recurrence refusal and the solution-existence condition. Checked the pair-table entry contract for both the Lagrange model and the ODE series. Verified the per-table coordinate and coefficient limits and the conditional width guarantee of the adaptive remainder. Checked that scalar interruption exits before generated formulas can spend additional graph work."
+      "review_base_revision": "2f0b6ea1d",
+      "reviewed_sha256": "e3df117e2bfc37461046af9d3c771fdae665639bd506c8f82939fe61c4d14fd4",
+      "generated_scope": "Private model and public request, remainder and ODE entries rendered. Checked serde serialization/deserialization entries under all features, and selected derived and authored methods. Nested affine and polynomial implementations have separate file records. Checked subgrid monomial rounding and remaining arithmetic work on native and WASI Preview 1. Verified degree-one endpoint field values, higher-order recurrence refusal and the solution-existence condition. Checked the pair-table entry contract for both the Lagrange model and the ODE series. Verified the per-table coordinate and coefficient limits and the conditional width guarantee of the adaptive remainder. Checked that scalar interruption exits before generated formulas can spend additional graph work. Reviewed 14 mapping and range re-exports for empty products, bounds and staged replay."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/affine.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "39f97e7587b80b579bda179668d7a909e8e85685c4a3707f47d60902ba545433",
-      "review_base_revision": "cc91d1610",
-      "reviewed_sha256": "b032015e98ac4f7174d2868d2cdfdde0f2110a2ac380faaaca8d5d7ae9f9b140",
-      "generated_scope": "Reviewed exact affine projection, error shape, transformed residuals, empty products and replay of the original remainder selection. Native all-feature private/hidden library inventory 45/45. Rechecked row composition, subdomain transport and final intersection. All 47 declarations and five hand-written trait methods have attached private Rustdoc in the host all-feature inventory. Replay compares each supported remainder form against its authored chain."
+      "review_base_revision": "2f0b6ea1d",
+      "reviewed_sha256": "690911207150d9957e1bf5c671ea0b1849792f56efc46395b06632284588c3e9",
+      "generated_scope": "Reviewed exact affine projection, error shape, transformed residuals, empty products and replay of the original remainder selection. Native all-feature private/hidden library inventory 45/45. Rechecked row composition, subdomain transport and final intersection. All 47 declarations and five hand-written trait methods have attached private Rustdoc in the host all-feature inventory. Replay compares each supported remainder form against its authored chain. Reviewed both noise re-exports against source term identity and residual handling."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/polynomial.rs",
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "a8ce9959eef38d18f520c0646b0e1aaaaf86034dbca9245a664b34b97b80f7f1",
-      "review_base_revision": "cc91d1610",
-      "reviewed_sha256": "3583eb6b9d553a0f67241b76caf9c823a103794cb08de50f21cac1cd25f64c84",
-      "generated_scope": "Reviewed sparse arithmetic, demand and value tables, stage inspection, join and composition consumers and enclosure intersection. Native all-feature private/hidden library inventory 61/61. Reviewed the nested Taylor error payload and its source-preserving propagation. Checked the local diagnostic formatting and wrapped error sources."
+      "review_base_revision": "2f0b6ea1d",
+      "reviewed_sha256": "ad3be09bdb0c95df2c2d8728f8b1bf113a32918e3b99728fdb9d4d4a8c8d371d",
+      "generated_scope": "Reviewed sparse arithmetic, demand and value tables, stage inspection, join and composition consumers and enclosure intersection. Native all-feature private/hidden library inventory 61/61. Reviewed the nested Taylor error payload and its source-preserving propagation. Checked the local diagnostic formatting and wrapped error sources. Reviewed the operand re-export and retention of transformed stages when joining models."
     },
     {
       "path": "crates/hypersolve/src/expression_program/taylor/model/polynomial/composition.rs",

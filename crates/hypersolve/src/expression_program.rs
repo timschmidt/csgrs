@@ -20,12 +20,23 @@ use crate::{Expr, SymbolId, SymbolRef, work_budget::CancellationToken};
 #[cfg(feature = "interval-program")]
 mod dyadic;
 #[cfg(feature = "interval-lattice")]
+/// Stores partial derivative bounds by row with the regularity evidence used to obtain them.
+///
 pub use dyadic::JacobianMatrix;
 #[cfg(feature = "interval-program")]
+/// Retains continuity and selected derivative bounds on a specified argument box.
+///
 pub use dyadic::RegularJacobianEnclosure;
 mod affine;
-pub use affine::{AffineParameterization, AffineProgram};
+/// Changes one input affinely and scales every derivative output by the same factor.
+///
+pub use affine::AffineParameterization;
+/// Links a transformed graph to its original definition and parameter substitution.
+///
+pub use affine::AffineProgram;
 mod jacobian;
+/// Keeps the source outputs ahead of the generated partials to preserve domain checks.
+///
 pub use jacobian::JacobianProgram;
 mod bivariate;
 
@@ -675,44 +686,154 @@ impl UnaryOperation {
 #[cfg(feature = "float-proposal-program")]
 mod proposal;
 #[cfg(feature = "float-proposal-program")]
-pub use proposal::{FloatProposalError, FloatProposalProgram};
+/// Reports why a floating-point estimate failed without deciding the exact source domain.
+///
+pub use proposal::FloatProposalError;
+#[cfg(feature = "float-proposal-program")]
+/// Estimates outputs using rounded arithmetic while retaining the exact graph for verification.
+///
+pub use proposal::FloatProposalProgram;
 
 #[cfg(feature = "taylor-model")]
 mod taylor;
 #[cfg(feature = "taylor-model")]
-pub use taylor::{
-    CoefficientProgram, CoefficientRequest, OdeBinding, TaylorError, TaylorModel, TaylorRemainder,
-    TaylorRemainderTerm, TaylorRequest, TaylorTerm,
-};
+/// Evaluates normalized mixed partials after the original outputs in the same graph.
+///
+pub use taylor::CoefficientProgram;
+#[cfg(feature = "taylor-model")]
+/// Selects one output and a sparse multi-index for differentiation with factorial scaling.
+///
+pub use taylor::CoefficientRequest;
+#[cfg(feature = "taylor-model")]
+/// Feeds time or a selected state component into a differential equation input.
+///
+pub use taylor::OdeBinding;
+#[cfg(feature = "taylor-model")]
+/// Identifies invalid derivative requests and failures in source evaluation or model construction.
+///
+pub use taylor::TaylorError;
+#[cfg(feature = "taylor-model")]
+/// Encloses each source output by a centered polynomial and a bounded residual on one box.
+///
+pub use taylor::TaylorModel;
+#[cfg(feature = "taylor-model")]
+/// Selects how to bound omitted terms, including a first-order mean-value option.
+///
+pub use taylor::TaylorRemainder;
+#[cfg(feature = "taylor-model")]
+/// Records a bounded contribution to one output's remainder on the certified domain.
+///
+pub use taylor::TaylorRemainderTerm;
+#[cfg(feature = "taylor-model")]
+/// Specifies a dyadic center, bounding box, total order and enclosure precision.
+///
+pub use taylor::TaylorRequest;
+#[cfg(feature = "taylor-model")]
+/// Associates a normalized partial at the center with its coefficient request.
+///
+pub use taylor::TaylorTerm;
 
 #[cfg(feature = "taylor-affine")]
-pub use taylor::{
-    TaylorAffineError, TaylorAffineMap, TaylorAffineModel, TaylorAffineRange, TaylorAffineRow,
-    TaylorAffineTerm,
-};
+/// Distinguishes invalid affine dimensions from failures computing the image.
+///
+pub use taylor::TaylorAffineError;
+#[cfg(feature = "taylor-affine")]
+/// Combines model outputs using exact linear weights and translations.
+///
+pub use taylor::TaylorAffineMap;
+#[cfg(feature = "taylor-affine")]
+/// Retains an exact affine transformation of the source polynomial and its residuals.
+///
+pub use taylor::TaylorAffineModel;
+#[cfg(feature = "taylor-affine")]
+/// Carries outer bounds for the mapped rows and records empty input separately.
+///
+pub use taylor::TaylorAffineRange;
+#[cfg(feature = "taylor-affine")]
+/// Specifies the weights and offset for one transformed output.
+///
+pub use taylor::TaylorAffineRow;
+#[cfg(feature = "taylor-affine")]
+/// Groups coefficients of one centered monomial across the transformed rows.
+///
+pub use taylor::TaylorAffineTerm;
 
 #[cfg(feature = "coordinate-program")]
 mod coordinates;
 #[cfg(feature = "coordinate-program")]
-pub use coordinates::{CoordinateChange, CoordinateError, CoordinateProgram};
+/// Specifies the origin, ordered variables and both matrices of a proposed chart.
+///
+pub use coordinates::CoordinateChange;
+#[cfg(feature = "coordinate-program")]
+/// Separates malformed charts from unsuccessful inverse checks and computation errors.
+///
+pub use coordinates::CoordinateError;
+#[cfg(feature = "coordinate-program")]
+/// Retains the transformed derivative graph together with strict inverse evidence.
+///
+pub use coordinates::CoordinateProgram;
 
 mod composition;
-pub use composition::{CompositionError, CompositionProgram};
+/// Describes incompatible input selections and failures building a composed graph.
+///
+pub use composition::CompositionError;
+/// Evaluates all inner outputs before the outer function, including unused arguments.
+///
+pub use composition::CompositionProgram;
 
 #[cfg(feature = "taylor-polynomial")]
-pub use taylor::{
-    TaylorPolynomialError, TaylorPolynomialModel, TaylorPolynomialProduct, TaylorPolynomialTerms,
-    TaylorRange,
-};
+/// Reports invalid polynomial maps and failures transporting the source model.
+///
+pub use taylor::TaylorPolynomialError;
+#[cfg(feature = "taylor-polynomial")]
+/// Carries the retained terms, bounded residuals and history of polynomial transformations.
+///
+pub use taylor::TaylorPolynomialModel;
+#[cfg(feature = "taylor-polynomial")]
+/// Accounts for discarded high powers and products involving one or both residuals.
+///
+pub use taylor::TaylorPolynomialProduct;
+#[cfg(feature = "taylor-polynomial")]
+/// Maps sparse powers of source variables to exact coefficients in canonical order.
+///
+pub use taylor::TaylorPolynomialTerms;
+#[cfg(feature = "taylor-polynomial")]
+/// Provides the same Cartesian enclosure as the affine range for polynomial images.
+///
+pub use taylor::TaylorRange;
 
 #[cfg(feature = "taylor-combination")]
+/// Supplies a base or transformed model for a join over shared parameter symbols.
+///
 pub use taylor::TaylorOperand;
 
 #[cfg(feature = "coordinate-transition")]
-pub use coordinates::{CoordinateTransition, CoordinateTransitionError};
+/// Maps coordinates between two validated charts of the same source.
+///
+pub use coordinates::CoordinateTransition;
+#[cfg(feature = "coordinate-transition")]
+/// Identifies differing source definitions or variable orders and failures composing charts.
+///
+pub use coordinates::CoordinateTransitionError;
 
 #[cfg(feature = "qr-coordinates")]
-pub use coordinates::{QrCoordinateError, QrCoordinateProgram, QrCoordinateRequest};
+/// Distinguishes a proved dependent column from a norm that could not be certified.
+///
+pub use coordinates::QrCoordinateError;
+#[cfg(feature = "qr-coordinates")]
+/// Retains an exact unpivoted factorization and the corresponding orthonormal chart.
+///
+pub use coordinates::QrCoordinateProgram;
+#[cfg(feature = "qr-coordinates")]
+/// Supplies ordered variables, a square basis and the frame origin for exact QR.
+///
+pub use coordinates::QrCoordinateRequest;
 
 #[cfg(feature = "taylor-noise")]
-pub use taylor::{TaylorNoiseColumn, TaylorNoiseModel};
+/// Tracks a selected shared monomial and its bounded contribution to output variation.
+///
+pub use taylor::TaylorNoiseColumn;
+#[cfg(feature = "taylor-noise")]
+/// Encloses an affine model with a limited number of independently ranged monomials.
+///
+pub use taylor::TaylorNoiseModel;

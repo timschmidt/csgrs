@@ -56835,6 +56835,40 @@ Local evidence branch `rustdoc-convex-boundaries-20261217` at
 `6e7ff13c5f8097ce75d9a8dabb5993afd6565e53` retains `docs/evidence/2026-12-17-convex-boundaries`
 (46 files, 1,224,430 bytes, digest `fbebcd5090f2fdff1ea40a4ca4ca220cfc304b39a215c6a07ee4664fc6159132`).
 
+## Hypersolve expression program exports (17 December 2026)
+
+At `2f0b6ea1dd98fac6f27df6947e6cc53606655afd`, P9, P19 and P37 apply to the
+public graph and enclosure bindings in `crates/hypersolve/src/expression_program.rs`.
+Checked original output guards, inverse and QR evidence, estimate failures,
+Jacobian regularity and matrix order. Reviewed the intermediate bindings
+in `crates/hypersolve/src/expression_program/coordinates.rs`,
+`crates/hypersolve/src/expression_program/dyadic.rs`,
+`crates/hypersolve/src/expression_program/taylor.rs`,
+`crates/hypersolve/src/expression_program/taylor/model.rs`,
+`crates/hypersolve/src/expression_program/taylor/model/affine.rs` and
+`crates/hypersolve/src/expression_program/taylor/model/polynomial.rs`
+against parameter matching, exact coefficients, residual identity,
+empty products and replay. Both names of the shared range type remain.
+
+| Features | Binding instances | Public pages | Derived member gaps | Tests passed |
+| --- | ---: | ---: | ---: | ---: |
+| expression-program | 5 | 5 | 1,484 | 747 |
+| taylor-combination and qr-coordinates | 68 | 33 | 1,550 | 853 |
+| All | 84 | 40 | 1,593 | 898 |
+
+All 157 attachment and 78 introduction failures now pass. Compared
+public descriptions, defining bodies, page paths and six public and private
+JSON indexes. Only binding prose, source positions and import ordering
+and IDs changed. The remaining 584 named gaps are outside these modules.
+Each build passed public and private docs, all-target Clippy, library,
+program integration and doc tests. WASI passed 40 tests and Hyperdynamics
+passed 60. Formatting, 115 review hashes, 19 audit tests and staged replay
+passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-solve-exports-20261217` at
+`9d42adae421f0280823e19bde560a2db0e65c54d` retains `docs/evidence/2026-12-17-solve-exports`
+(40 files, 5,853,730 bytes, digest `7a7ae3256d438c95fd3a4ae5a6131d1a5f1540521b892300ecbe5971b22f6839`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

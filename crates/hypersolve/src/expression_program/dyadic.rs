@@ -9,11 +9,15 @@ use super::{
 
 /// Additional smooth-domain checks for source-bound Jacobian enclosures.
 mod regularity;
+/// The derivative domain check can remain inconclusive at a removable singularity.
+///
 pub use regularity::RegularJacobianEnclosure;
 /// Read column-major partials as interval matrix entries.
 #[cfg(feature = "interval-lattice")]
 mod matrix;
 #[cfg(feature = "interval-lattice")]
+/// Columns follow the chosen derivative variables even if binding order differs.
+///
 pub use matrix::JacobianMatrix;
 
 impl ExpressionProgram {

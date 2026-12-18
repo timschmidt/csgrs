@@ -456,4 +456,10 @@ impl TaylorAffineRange {
 mod noise;
 
 #[cfg(feature = "taylor-noise")]
-pub use noise::{TaylorNoiseColumn, TaylorNoiseModel};
+/// Equal bounds do not identify two source terms.
+///
+pub use noise::TaylorNoiseColumn;
+#[cfg(feature = "taylor-noise")]
+/// The column limit leaves the original residual coordinates available.
+///
+pub use noise::TaylorNoiseModel;
