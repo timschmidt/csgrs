@@ -1,3 +1,7 @@
+//! Exercise exact curve evaluation, region admission and corner edits on lines,
+//! arcs, Bézier curves and splines. Check source restrictions and contacts
+//! separately from the certainty of decisions used to select them.
+
 mod support;
 use hypercurve::{
     CircularArc2, Classification, CubicBezier2, Curve2, CurveCornerMode2, CurveCornerNoSolution2,
@@ -9,18 +13,24 @@ use hypercurve::{ContourPointLocation, CurveCertainty};
 use hyperreal::CertifiedRealEquality;
 use proptest::prelude::*;
 
+/// Lift a signed fixture integer to an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form an exact ratio, panicking on a zero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Build a point with exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Clamp quadratic B-splines and NURBS to `[0, 2]` in both directions.
+/// Certify sampled span points and both values at the triple knot. Automatic
+/// selection there must block, and closing the ends cannot repair the jump.
 #[test]
 fn clamped_splines_preserve_discontinuous_knot_sides_and_span_images() {
     use hypercurve::{CurveParameterSide2, NurbsCurve2, PolynomialSplineCurve2};
@@ -122,6 +132,9 @@ fn clamped_splines_preserve_discontinuous_knot_sides_and_span_images() {
     }
 }
 
+/// Require at least one path and an arc in each. Certify the outer endpoints
+/// against the source and every internal join, then return the candidates for
+/// contact checks. Connectivity alone does not establish tangency.
 fn assert_fillet_candidates(
     solutions: hypercurve::CurveCornerSolutions2<CurvePath2>,
     source: &CurvePath2,
@@ -157,6 +170,8 @@ fn assert_fillet_candidates(
     candidates
 }
 
+/// Encode the incoming horizontal or outgoing vertical leg of a right angle.
+/// Each leg has length two. Reject families outside the seven straight fixtures.
 fn linear_family_curve(family: CurveFamily2, vertical: bool) -> Curve2 {
     let (start, middle, end) = if vertical {
         (p(0, 0), p(0, 1), p(0, 2))
@@ -193,6 +208,8 @@ fn linear_family_curve(family: CurveFamily2, vertical: bool) -> Curve2 {
     }
 }
 
+/// Trace a triangle as one degree-one B-spline or NURBS under the given policy.
+/// Use unequal weights for the rational case. Other families are fixture errors.
 fn closed_linear_spline(family: CurveFamily2, policy: &PredicatePolicy) -> Curve2 {
     let controls = vec![p(0, 0), p(2, 0), p(0, 2), p(0, 0)];
     let knots = vec![r(0), r(0), r(1), r(2), r(3), r(3)];
@@ -209,7 +226,9 @@ fn closed_linear_spline(family: CurveFamily2, policy: &PredicatePolicy) -> Curve
     .into_value()
 }
 
-fn every_family_open_chain() -> Vec<Curve2> {
+/// Join eight explicit curve families from (0,0) to (16,0). Analytic parallels
+/// and selected implicit branches are outside this fixture.
+fn mixed_open_chain() -> Vec<Curve2> {
     vec![
         Curve2::from(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap()),
         Curve2::from(CircularArc2::from_bulge(p(1, 0), p(3, 0), r(1)).unwrap()),
@@ -245,8 +264,9 @@ fn every_family_open_chain() -> Vec<Curve2> {
     ]
 }
 
-fn every_family_closed_path() -> CurvePath2 {
-    let mut curves = every_family_open_chain();
+/// Close the mixed chain with three straight edges passing below it at y = −3.
+fn mixed_closed_path() -> CurvePath2 {
+    let mut curves = mixed_open_chain();
     curves.extend([
         Curve2::from(LineSeg2::try_new(p(16, 0), p(16, -3)).unwrap()),
         Curve2::from(LineSeg2::try_new(p(16, -3), p(0, -3)).unwrap()),
@@ -255,6 +275,8 @@ fn every_family_closed_path() -> CurvePath2 {
     CurvePath2::try_new(curves).unwrap()
 }
 
+/// Turn left at the origin with two equal positive integer lengths.
+/// Zero would make both segments degenerate.
 fn right_angle_line_path(length: i32) -> CurvePath2 {
     CurvePath2::try_new(vec![
         Curve2::from(LineSeg2::try_new(p(-length, 0), p(0, 0)).unwrap()),
@@ -263,9 +285,10 @@ fn right_angle_line_path(length: i32) -> CurvePath2 {
     .unwrap()
 }
 
+/// Require each of the eight constructed curves to retain its family in order.
 #[test]
-fn top_level_curve_carries_every_public_family() {
-    let curves = every_family_open_chain();
+fn top_level_curve_preserves_eight_explicit_families() {
+    let curves = mixed_open_chain();
 
     assert_eq!(
         curves.iter().map(Curve2::family).collect::<Vec<_>>(),
@@ -281,14 +304,14 @@ fn top_level_curve_carries_every_public_family() {
         ]
     );
 }
+
+/// Compare signed area across a clone, test inside, outside and boundary points,
+/// and keep cache details out of debug output. Recheck a square through its clone.
 #[test]
 fn top_level_curve_region_classifies_points_and_shares_results() {
     let policy = PredicatePolicy::STRICT;
     let region = crate::support::under(&policy, || {
-        CurveRegion2::try_from_boundary_paths(
-            &[every_family_closed_path()],
-            hypercurve::FillRule::EvenOdd,
-        )
+        CurveRegion2::try_from_boundary_paths(&[mixed_closed_path()], hypercurve::FillRule::EvenOdd)
     })
     .unwrap()
     .into_value();
@@ -350,6 +373,9 @@ fn top_level_curve_region_classifies_points_and_shares_results() {
     );
 }
 
+/// Close a symbolic seam only with the 512-bit terminal. Check the distinct
+/// strict blockers for arrangement and classification, and require a repeated
+/// inside query to report the cached approximation.
 #[test]
 fn curve_path_boundary_and_classification_report_terminal_closure() {
     let (start_x, end_x) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -405,6 +431,8 @@ fn curve_path_boundary_and_classification_report_terminal_closure() {
     assert_eq!(repeated.value, approximate.value);
 }
 
+/// Require an open one-line boundary to identify construction, the line family
+/// and the open-path cause in the returned error.
 #[test]
 fn top_level_curve_region_rejects_open_boundary_paths_with_context() {
     let path = CurvePath2::try_new(vec![Curve2::from(
@@ -427,6 +455,9 @@ fn top_level_curve_region_rejects_open_boundary_paths_with_context() {
         }
     ));
 }
+
+/// Evaluate line and quadratic midpoints at 1/2 and a spline midpoint at 1.
+/// Check the line and spline domains and sharing of the latter across a clone.
 #[test]
 fn top_level_curve_evaluates_native_and_spline_parameters() {
     let half = (r(1) / r(2)).unwrap();
@@ -493,9 +524,11 @@ fn top_level_curve_evaluates_native_and_spline_parameters() {
     ));
 }
 
+/// Compare both domain ends with retained points for eight carriers. Also
+/// compare interior rational Bézier evaluation with the underlying curve.
 #[test]
 fn top_level_curve_reuses_retained_native_endpoints() {
-    for curve in every_family_open_chain() {
+    for curve in mixed_open_chain() {
         assert_eq!(
             crate::support::under(&PredicatePolicy::STRICT, || curve
                 .point_at(curve.parameter_domain().start()))
@@ -541,6 +574,8 @@ fn top_level_curve_reuses_retained_native_endpoints() {
     );
 }
 
+/// Check horizontal midpoint speeds of two on the line and quadratic and one
+/// on the doubled spline domain. Compare clone and underlying spline evaluations.
 #[test]
 fn top_level_curve_derivatives_preserve_parameter_domains_and_share_evaluators() {
     let half = (r(1) / r(2)).unwrap();
@@ -628,6 +663,8 @@ fn top_level_curve_derivatives_preserve_parameter_domains_and_share_evaluators()
     );
 }
 
+/// For the weighted segment `x(t) = 12t/(1+2t)`, require the first three
+/// horizontal derivatives at 1/2 to be 3, −6 and 18.
 #[test]
 fn top_level_curve_exposes_exact_higher_derivatives() {
     let curve = Curve2::from(
@@ -660,8 +697,11 @@ fn top_level_curve_exposes_exact_higher_derivatives() {
         &r(18)
     );
 }
+
+/// Trim all 49 ordered pairs of straight carriers. Require one unit fillet
+/// with contacts (−1,0) and (0,1) and the original families on both sides.
 #[test]
-fn mixed_curve_path_fillet_accepts_every_non_arc_family_pair() {
+fn mixed_curve_path_fillet_preserves_seven_straight_carriers_in_both_slots() {
     let families = [
         CurveFamily2::Line,
         CurveFamily2::QuadraticBezier,
@@ -804,6 +844,8 @@ fn mixed_curve_path_fillet_preserves_arc_family_and_exact_tangency() {
     assert_eq!(reversed_fillet.curves()[2].family(), CurveFamily2::Line);
 }
 
+/// Edit vertex zero of a square. Both paths must close at (0,1). Check the
+/// leading unit arc of the fillet and admit the result as a filled region.
 #[test]
 fn closed_curve_path_corner_edits_support_the_start_end_seam() {
     let path = CurvePath2::try_new(vec![
@@ -851,6 +893,9 @@ fn closed_curve_path_corner_edits_support_the_start_end_seam() {
     CurveRegion2::try_from_boundary_paths(&[solved_fillet], hypercurve::FillRule::EvenOdd).unwrap();
 }
 
+/// Trim a closed triangular spline at its seam in both directions. Require
+/// one middle interval for two positive setbacks and allow a second path
+/// retracing the chord for one zero setback. Certify the unique unit fillet.
 #[test]
 fn one_curve_closed_spline_corner_edits_retain_one_middle_interval() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -978,6 +1023,9 @@ fn one_curve_closed_spline_corner_edits_retain_one_middle_interval() {
     }
 }
 
+/// Extend a triangular spline past one or both incident legs. Require one
+/// retained spline per candidate and check for the expected three- or four-piece
+/// reconstruction, including a radius-three fillet with both extensions.
 #[test]
 fn one_curve_closed_spline_extensions_materialize_each_cell_once() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1059,6 +1107,8 @@ fn one_curve_closed_spline_extensions_materialize_each_cell_once() {
     }
 }
 
+/// Trim a right angle with unit setbacks or radius. Require the same two cuts
+/// and check that the unique fillet turns counterclockwise about (−1,1).
 #[test]
 fn line_corner_solvers_derive_unique_trimmed_fillet_and_chamfer() {
     let path = right_angle_line_path(4);
@@ -1116,6 +1166,9 @@ fn line_corner_solvers_derive_unique_trimmed_fillet_and_chamfer() {
     assert!(!arc.is_clockwise());
 }
 
+/// Reflect the outgoing leg of a 3–4–5 corner. The unit chamfer cuts lie one
+/// unit from the vertex, the unit fillet contacts half a unit away. Check
+/// both centers and the reversal of the circular sweep.
 #[test]
 fn oblique_line_corner_solvers_preserve_exact_orientation() {
     for (next_y, next_cut_y, center_y, clockwise) in
@@ -1164,6 +1217,9 @@ fn oblique_line_corner_solvers_preserve_exact_orientation() {
     }
 }
 
+/// Trim a line–arc pair and an arc pair using Euclidean chord setbacks. Check
+/// the four line–circle extension choices, including retention of the old corner,
+/// and reject a trim that would consume the entire arc.
 #[test]
 fn exact_chamfer_solver_handles_native_line_arc_and_arc_arc_carriers() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1325,6 +1381,9 @@ fn exact_chamfer_solver_handles_native_line_arc_and_arc_arc_carriers() {
     }
 }
 
+/// Locate both unit-chord cuts on a clockwise major arc and recover their
+/// public parameters. Require two trims, one for a diameter setback and none
+/// for a setback longer than the diameter.
 #[test]
 fn exact_arc_chamfer_solver_preserves_both_major_sweep_cuts() {
     let major_arc =
@@ -1628,6 +1687,9 @@ fn exact_native_arc_fillet_solver_handles_every_native_pair_order() {
     }
 }
 
+/// On a line meeting a circular rational quadratic or its degree-five elevation,
+/// certify the chamfer and fillet contacts and check fillet midpoint radii.
+/// Reversing must preserve four extended chamfers. Zero designs yield no solution.
 #[test]
 fn retained_circular_conics_share_the_native_corner_kernel() {
     let native_arc = CircularArc2::try_from_center(p(0, 0), p(1, 1), p(1, 0), true).unwrap();
@@ -1819,6 +1881,9 @@ fn retained_circular_conics_share_the_native_corner_kernel() {
     }
 }
 
+/// Pair circular conics before and after degree elevation and reverse the path.
+/// Extension must increase the number of half-radius fillets from one to two
+/// on the open path and admit additional solutions on the reconstructed loop.
 #[test]
 fn retained_circular_conic_pairs_extend_on_native_supports() {
     let previous = CircularArc2::try_from_center(p(-1, -1), p(0, 0), p(0, -1), true).unwrap();
@@ -1936,6 +2001,9 @@ fn retained_circular_conic_pairs_extend_on_native_supports() {
     }
 }
 
+/// Hide a zero in the horizontal coordinate of a conic control. Check that
+/// strict filleting identifies the blocked rational quadratic and that the
+/// single terminal solution reports its approximate decision.
 #[test]
 fn retained_circular_corner_recognition_uses_the_shared_approximate_terminal() {
     let native_arc = CircularArc2::try_from_center(p(0, 0), p(1, 1), p(1, 0), true).unwrap();
@@ -2113,6 +2181,9 @@ fn exact_native_arc_fillet_uses_only_the_shared_approximate_terminal() {
     }
 }
 
+/// Encode a right angle with two diagonal quadratic Bézier segments. The unique
+/// half-radius fillet must retain both families and certify squared distances
+/// of 1/4 for both cuts and the inserted arc radius.
 #[test]
 fn radical_line_image_fillets_preserve_retained_families() {
     let path = CurvePath2::try_new(vec![
@@ -2164,6 +2235,8 @@ fn radical_line_image_fillets_preserve_retained_families() {
     ));
 }
 
+/// Fix the trim-or-extend order of all four unit-setback pairings and the
+/// centers and opposite sweeps of the two unit fillets.
 #[test]
 fn line_corner_solvers_enumerate_extensions_deterministically() {
     let path = right_angle_line_path(4);
@@ -2235,6 +2308,8 @@ fn line_corner_solvers_enumerate_extensions_deterministically() {
     );
 }
 
+/// Extend the parabola to (1,1) for a √2 chord setback from the origin.
+/// Check uniqueness, certification and quadratic storage in both traversals.
 #[test]
 fn polynomial_chamfer_materializes_represented_incident_extension() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -2287,6 +2362,9 @@ fn polynomial_chamfer_materializes_represented_incident_extension() {
     }
 }
 
+/// Extend the weighted parabola from (1,1) to (3,9) on the incident side
+/// of the pole. The √68 chord must give one certified rational Bézier edit
+/// in either direction.
 #[test]
 fn rational_chamfer_materializes_the_incident_projective_cell() {
     let half = q(1, 2);
@@ -2343,6 +2421,9 @@ fn rational_chamfer_materializes_the_incident_projective_cell() {
     }
 }
 
+/// For a clamped B-spline and a NURBS, require one certified four-piece path
+/// with exactly one copy of the source family. Locate the expected extended
+/// endpoint in both traversals.
 #[test]
 fn spline_chamfer_materializes_only_the_incident_extension_cell() {
     let knots = || vec![r(0), r(0), r(0), r(1), r(1), r(1)];
@@ -2439,6 +2520,9 @@ fn spline_chamfer_materializes_only_the_incident_extension_cell() {
     }
 }
 
+/// Fillet an oblique line and parabola at radius 299/125 with extension
+/// allowed. Require certified joins in both directions and at least one
+/// solution containing an exact piece without a directly stored native image.
 #[test]
 fn line_parabola_mixed_exact_algebraic_fillet_is_an_exact_open_path() {
     let half = q(1, 2);
@@ -2487,6 +2571,8 @@ fn line_parabola_mixed_exact_algebraic_fillet_is_an_exact_open_path() {
     }
 }
 
+/// Distinguish infeasible trims, zero designs, parallel tangents and coincident
+/// cuts from invalid negative inputs and an edit at the end of an open path.
 #[test]
 fn line_corner_solvers_report_exact_no_solution_and_invalid_options() {
     let path = right_angle_line_path(4);
@@ -2597,6 +2683,9 @@ fn line_corner_solvers_report_exact_no_solution_and_invalid_options() {
     );
 }
 
+/// Verify certified joins for quadratic-pair and spline–line fillets and
+/// reject zero designs on the spline. A unit chord on the second parabola
+/// requires a selected cut that must remain connected in the returned path.
 #[test]
 fn automatic_corner_solver_reconstructs_selected_pairs() {
     let path = CurvePath2::try_new(vec![
@@ -2701,6 +2790,9 @@ fn automatic_corner_solver_reconstructs_selected_pairs() {
     }
 }
 
+/// With four Bézier encodings of (t², 2t), find the radius-15/4 fillet about
+/// (−39/16, 15/4) and a unique chamfer from (−1,0) to (9/16, 3/2). Check
+/// family retention and both traversals under both policies.
 #[test]
 fn represented_line_bezier_corners_use_the_general_incidence_kernel() {
     let conic = RationalQuadraticBezier2::try_new(
@@ -2847,6 +2939,9 @@ fn represented_line_bezier_corners_use_the_general_incidence_kernel() {
     }
 }
 
+/// On a two-span spline with knots at 2, 5 and 9, check the chamfer cut at
+/// 17/4 and its reversed parameter 27/4. Check the far end of the retained
+/// domain and the forward fillet center for B-splines and NURBS.
 #[test]
 fn spline_incident_spans_reuse_represented_bezier_corner_incidence() {
     let controls = vec![p(0, 0), p(0, 1), p(1, 2), p(2, 1), p(4, 2)];
@@ -2979,6 +3074,9 @@ fn spline_incident_spans_reuse_represented_bezier_corner_incidence() {
     }
 }
 
+/// Pair cubic B-splines and NURBS in all four orders. The unit fillet about
+/// (−1,1) must trim the straight spans at parameters 17/4 and 8 on the
+/// respective domains `[2, 5]` and `[7, 11]`.
 #[test]
 fn spline_incident_span_pairs_reuse_exact_ph_fillet_fast_path() {
     let make_spline =
@@ -3075,6 +3173,8 @@ fn spline_incident_span_pairs_reuse_exact_ph_fillet_fast_path() {
     }
 }
 
+/// Check symmetric quadratic chamfer cuts at (±9/16, 3/2). Separately trim
+/// two straight cubics with a unit fillet about (−1,1), preserving both families.
 #[test]
 fn represented_bezier_pairs_use_independent_chamfer_and_exact_ph_fillet_routes() {
     let next = QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2));
@@ -3160,6 +3260,9 @@ fn represented_bezier_pairs_use_independent_chamfer_and_exact_ph_fillet_routes()
     }
 }
 
+/// Extend the two quadratics to parameters 6/5 and −1. In each traversal,
+/// certify both contacts and compare the intervening pieces with a reference
+/// arc for full coverage and consistent orientation.
 #[test]
 fn direct_bezier_pair_fillet_retains_both_incident_extensions() {
     // P(t) = (t, t^2) and
@@ -3299,6 +3402,8 @@ fn direct_bezier_pair_fillet_retains_both_incident_extensions() {
     }
 }
 
+/// Find a unit fillet about (1,−1) with cuts at (1,0) and (0,−1) in either
+/// traversal. Require four pieces with just one copy of the spline family.
 #[test]
 fn spline_line_fillet_preserves_the_authored_spline_and_adds_its_incident_cell() {
     let knots = || vec![r(0), r(0), r(0), r(1), r(1), r(1)];
@@ -3374,6 +3479,9 @@ fn spline_line_fillet_preserves_the_authored_spline_and_adds_its_incident_cell()
     }
 }
 
+/// Extend adjacent charts of one parabola. A continuous family of centers
+/// requires a constraint. Check that three specified contact pairs, including
+/// coincident cuts, give certified empty solution sets.
 #[test]
 fn independently_parameterized_bezier_continuation_is_an_incident_fillet_component() {
     // These are adjacent parameter spans of the same non-PH parabola:
@@ -3436,6 +3544,9 @@ fn independently_parameterized_bezier_continuation_is_an_incident_fillet_compone
     }
 }
 
+/// Use the same closed cubic twice. The radius-six solution at parameters
+/// 2 and −1 must survive removal of the diagonal. Check the center at
+/// (22/3, −22/3) and the swapped cuts on reversal.
 #[test]
 fn same_bezier_support_fillet_removes_the_projective_parameter_diagonal() {
     // This regular closed cubic has P(2) = (22/3, -4/3) with tangent
@@ -3495,6 +3606,9 @@ fn same_bezier_support_fillet_removes_the_projective_parameter_diagonal() {
     }
 }
 
+/// Require an exact rational parallel for a Pythagorean-hodograph cubic.
+/// Check the extended contacts at 3/2 and −1/2 and the fillet center
+/// (0, 17√3/48) in both directions.
 #[test]
 fn same_ph_bezier_support_fillet_reuses_rational_projective_self_contact() {
     // With x=t-1/2 and b=sqrt(3)/6, this closed PH cubic is
@@ -3566,6 +3680,9 @@ fn same_ph_bezier_support_fillet_reuses_rational_projective_self_contact() {
     }
 }
 
+/// Fillet a circular arc and four encodings of a parabola at radius 5/4.
+/// Require a solution about (−7/16, 9/4) with both families retained in
+/// each traversal.
 #[test]
 fn represented_arc_bezier_fillets_use_circle_incidence() {
     let source_center = Point2::new(-q(7, 16), q(207, 512));
@@ -3667,6 +3784,8 @@ fn represented_arc_bezier_fillets_use_circle_incidence() {
     }
 }
 
+/// Keep the incoming cut at the vertex. A unit chord on the cubic must
+/// produce three outgoing cuts in parameter order 1/4, 1/2, 3/4.
 #[test]
 fn represented_bezier_chamfer_retains_more_than_two_exact_cuts() {
     // This regular cubic meets the unit circle about its start at t = 1/4,
@@ -3782,7 +3901,7 @@ fn represented_bezier_corner_incidence_uses_the_shared_approximate_terminal() {
     );
 }
 
-/// A clamped quadratic on [2,5] maps the contact back to 17/4.
+/// A clamped quadratic on `[2, 5]` maps the contact back to 17/4.
 /// Unit NURBS weights must give the same cuts and qualification.
 #[test]
 fn spline_corner_incidence_uses_the_shared_approximate_terminal() {
@@ -3845,6 +3964,9 @@ fn spline_corner_incidence_uses_the_shared_approximate_terminal() {
     }
 }
 
+/// Hide a zero in the radius or the outgoing slope. Require strict sign
+/// blockers and qualified no-solution reasons for zero radius and parallel
+/// tangents respectively.
 #[test]
 fn automatic_corner_solver_obeys_strict_and_approximate_512_once() {
     let path = right_angle_line_path(4);
@@ -3910,6 +4032,9 @@ fn automatic_corner_solver_obeys_strict_and_approximate_512_once() {
 }
 
 proptest! {
+    /// Vary an integer radius and two positive remainders independently from
+    /// 1 to 31. At a right angle the unique fillet and equal-setback chamfer
+    /// must cut the legs at the same points.
     #[test]
     fn exact_line_corner_design_edits_hold_across_source_lengths(
         radius in 1_i32..32,
@@ -4018,6 +4143,9 @@ candidates.pop().unwrap()
     }
 }
 
+/// Check derivative signs without materializing the vector coordinates.
+/// Evaluate two quadratics at √(1/2) and the arch on a doubled knot domain
+/// at √2 under both policies.
 #[test]
 fn derivatives_at_selected_parameters_stay_exact() {
     use crate::support::decided;

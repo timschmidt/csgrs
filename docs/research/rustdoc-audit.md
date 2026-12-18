@@ -57177,6 +57177,32 @@ Local evidence branch `rustdoc-integration-recheck-20261218` at
 `a542744b6985b8b71f836282b1f585a32324c076` retains `docs/evidence/2026-12-18-integration-recheck`
 (65 files, 2,994,837 bytes, digest `3cb3a8c1c054c711556807c7ad5c90a7bbf4274c190ec2f90412eefe9c0d685b`).
 
+## Hypercurve evaluation and corner fixtures (18 December 2026)
+
+At `ec7132596befb48384f4e6b7013ea1d919cf2c86`, reviewed
+`crates/hypercurve/tests/hypercurve_curve.rs` through the final
+selected-derivative case. P12–P20 and P37. Distinguished direct
+coordinates from selected locations, seam and knot behavior, isolated
+and continuous fillet solutions, extension cells, exact contacts and
+qualified no-solution outcomes. The mixed chain exercises eight families.
+The pair matrix uses seven straight carriers in 49 ordered pairs.
+Corrected both test names and the chain helper names to match that scope.
+Quoted a knot interval to avoid interpreting it as a link.
+
+The expanded test check failed at 7/49 before editing. In default and
+all-feature release builds 49/49 registrations match the executable
+and have descriptions, including both property tests. Private
+hidden-inclusive Rustdoc JSON moved from 25/35 to 35/35 non-derived
+items including support. The derived support formatter remains separate.
+Verified unchanged assertions after accounting for names and formatting.
+All 49 cases passed in each build. Clippy with warnings denied, formatting,
+115 review digests and 20 audit checks passed. No production changes.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-curve-fixtures-20261218` at
+`3acef620130556dac8a13fe4d8e5c53da1816466` retains `docs/evidence/2026-12-18-curve-fixtures`
+(29 files, 774,770 bytes, digest `5b167c1e02c79bdbef82a8c500656c8f64178672d04e315b1a1dee93e43e856d`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
