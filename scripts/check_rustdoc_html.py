@@ -1,6 +1,9 @@
 """Check rendered Rustdoc introductions on inlined re-export pages."""
 
+import argparse
 from html.parser import HTMLParser
+import json
+from pathlib import Path
 
 
 class Introduction(HTMLParser):
@@ -35,8 +38,8 @@ class Introduction(HTMLParser):
             self.in_docs = False
 
 
-def check_introduction(page):
-    """Report an absent or repeated opening block, ignoring inline HTML markup."""
+def check_introduction(page, summary=None):
+    """Check for missing or repeated introductions and optionally match an export summary."""
     intro = Introduction()
     intro.feed(page.read_text())
     intro.close()
@@ -45,4 +48,50 @@ def check_introduction(page):
         return f"{page} has no introduction"
     elif any(lines[:n] == lines[n : 2 * n] for n in range(1, len(lines) // 2 + 1)):
         return f"{page} repeats its introduction"
+    if summary is not None:
+        # Rustdoc applies smart punctuation to prose and renders inline code.
+        expected = summary.replace("`", "").replace("’", "'").split()
+        actual = "".join(intro.text).replace("’", "'").split()
+        if not expected or expected != actual:
+            return f"{page}: expected only the export summary in the first paragraph"
     return None
+
+
+def export_errors(report, pages, module=None, *, allow_links=False):
+    """Check named exports with plain or inline-code summaries in one inlined module.
+
+    Rustdoc joins docs from a chain of imports to the defining prose. A
+    paragraph boundary keeps that material out of the public one-line summary.
+    Module links and wildcard exports have no single item page to compare.
+    """
+    index = report["index"]
+    scope = module if module is not None else index[str(report["root"])]
+    listing = (pages / "index.html").read_text() if allow_links else ""
+    checked = 0
+    for key in scope["inner"]["module"]["items"]:
+        item = index[str(key)]
+        binding = item["inner"].get("use")
+        if not binding or item["visibility"] != "public" or binding["is_glob"]:
+            continue
+        name = binding["name"]
+        kind = report["paths"][str(binding["id"])]["kind"]
+        if kind == "module" or f'id="reexport.{name}"' in listing:
+            continue
+        prefix = {"function": "fn", "type_alias": "type"}.get(kind, kind)
+        page = pages / f"{prefix}.{name}.html"
+        summary = (item["docs"] or "").strip().split("\n\n", 1)[0]
+        if error := check_introduction(page, summary):
+            yield error
+        checked += 1
+    if not checked:
+        yield f"{pages}: no inlined exports checked"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("inventory", type=Path, help="private Rustdoc JSON")
+    parser.add_argument("html", type=Path, help="matching public crate directory")
+    args = parser.parse_args()
+    errors = list(export_errors(json.loads(args.inventory.read_text()), args.html))
+    if errors:
+        raise SystemExit("\n".join(errors))

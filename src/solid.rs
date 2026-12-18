@@ -52,12 +52,15 @@ pub type SliceResult = (
 
 #[cfg(feature = "metaballs")]
 /// Supplies one inverse-square source to the solid field sampler.
+///
 pub use crate::implicit::metaballs::MetaBall;
 #[cfg(feature = "metaballs")]
 /// Reports normalized field samples and mesh counts for a metaball extraction.
+///
 pub use crate::implicit::metaballs::MetaballDiagnostics;
 #[cfg(feature = "sdf")]
 /// Reports signs relative to the isovalue and extrema of the unshifted field.
+///
 pub use crate::implicit::sdf::SdfDiagnostics;
 
 /// Classify a primitive parameter under strict policy, preserving undecided failure.

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from check_rustdoc_html import check_introduction
+from check_rustdoc_html import export_errors
 from check_rustdoc_items import diagnostics, item_coverage
 
 
@@ -35,24 +35,21 @@ def check(report, html):
             if not (repo / guide).is_file():
                 yield f"{item['name']}: missing repository guide {guide}"
 
-    parts = next(index[str(key)] for key in root["inner"]["module"]["items"]
-                 if index[str(key)]["name"] == "parts")
-    checked = 0
-    for key in parts["inner"]["module"]["items"]:
-        item = index[str(key)]
-        binding = item["inner"].get("use")
-        if not binding or binding["is_glob"] or item["visibility"] != "public":
-            continue
-        # The parts modules are private, so Rustdoc inlines these exports.
-        target = index[str(binding["id"])]
-        kind = next(iter(target["inner"]))
-        prefix = "fn" if kind == "function" else kind
-        page = html / "parts" / f"{prefix}.{binding['name']}.html"
-        if error := check_introduction(page):
-            yield error
-        checked += 1
-    if not checked:
-        yield "no inlined parts pages checked"
+    # Some root and adapter bindings link to their original public pages.
+    yield from export_errors(report, html, allow_links=True)
+    modules = {
+        tuple(path["path"][1:]): index[key] for key, path in report["paths"].items()
+        if path["crate_id"] == root["crate_id"] and path["kind"] == "module"
+    }
+    for name in ("parts", "adapter"):
+        yield from export_errors(report, html / name, modules[(name,)], allow_links=name == "adapter")
+    for names in (("solid",), ("io", "svg")):
+        module = modules.get(names)
+        if module and any(
+            "use" in index[str(key)]["inner"] and index[str(key)]["visibility"] == "public"
+            for key in module["inner"]["module"]["items"]
+        ):
+            yield from export_errors(report, html.joinpath(*names), module)
 
 
 if __name__ == "__main__":

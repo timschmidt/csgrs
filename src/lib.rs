@@ -98,10 +98,13 @@ pub use context::GeometryContext;
 /// Carries a value and its local certainty independently of prior mesh history.
 pub use context::GeometryOutcome;
 /// Summarizes inherited mesh qualifications, including sampling and projection.
+///
 pub use hypermesh::ConstructionEvidence;
 /// Stores the native indexed triangles used by solid modeling and interchange.
+///
 pub use hypermesh::TriangleMesh;
 /// Represents native scalar values whose comparisons can remain undecided.
+///
 pub use hyperreal::Real;
 /// Applies one modeling policy and accumulates the receipts recorded in the session.
 pub use session::Csg;

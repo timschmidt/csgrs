@@ -56153,6 +56153,38 @@ Local evidence branch `rustdoc-real-exports-20261217` at
 `3af5be22eb2c6553fb105988d8df43e3023a4524` retains `docs/evidence/2026-12-17-real-exports`
 (62 files, 2,262,800 bytes, digest `12531f3e7bfefc3a0cabfaf6bbfd2b0f89a6c4fd3e244bc384b175374de4b9c2`).
 
+## Inlined interval, lattice and modeling summaries (17 December 2026)
+
+Rechecked P37 at `ff00ee5f789cc7d9b4383fad0b7ab2b3199d3f01` in
+`crates/hyperinterval/src/lib.rs`, `crates/hyperlattice-interval/src/lib.rs`,
+`crates/hyperlattice/src/lib.rs`, `src/lib.rs`, `src/adapter/mod.rs`,
+`src/io/svg.rs`, `src/parts/mod.rs` and `src/solid.rs`. Rustdoc joined
+each export sentence to the next forwarding or definition paragraph.
+Inserted paragraph breaks on 27, 13, 89 and 67 inlined pages respectively
+across the four crates. All 196 failed the initial comparison and passed
+afterwards. The item descriptions retained their complete text, allowing
+for whitespace. Private JSON indices matched after removing source
+positions, including those in feature traces, and exactly one added
+newline on each affected binding. Local path IDs and all path description
+multisets matched.
+
+Reviewed the shared check in `scripts/check_rustdoc_html.py` and its
+callers in `scripts/test-csgrs-rustdoc.py` and
+`scripts/test-hyperreal-rustdoc.py`. The comparison covers prose with
+inline code and allows smart apostrophes as rendered on the SVG page.
+`scripts/test-rustdoc-fields.py` now checks joined and separated paragraphs.
+Direct module links and wildcard bindings need separate review.
+
+All-feature public and private docs, library Clippy and 39 doctests
+passed. Reran the rendered checks on all-feature Hyperreal and minimal
+csgrs as well. Formatting, 115 review hashes, 31 audit tests and staged
+replay passed. Full workflows were waived. Generated member gaps remain
+as recorded in the preceding crate reviews.
+
+Local evidence branch `rustdoc-inline-summaries-20261217` at
+`95e28c1e4edbe482a18bd9ee9468e2e740c4b798` retains `docs/evidence/2026-12-17-inline-summaries`
+(29 files, 680,243 bytes, digest `3af73b7df7570af6c596230b5cf875ef40e6e22a7ab2eba7b456e68e1837147f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

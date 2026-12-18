@@ -26,6 +26,7 @@ pub use curve::RawCurveRegion;
 /// Selects host scalar conversions while retaining the native filled region.
 pub use curve::ScalarCurve;
 /// Provides the native coordinate type shared by the mesh and region adapters.
+///
 pub use hyperreal::Real;
 /// Shares flat-shaded display data without carrying source fidelity guarantees.
 pub use mesh::GraphicsMesh;

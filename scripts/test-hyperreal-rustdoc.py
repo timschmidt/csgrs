@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from check_rustdoc_html import Introduction
+from check_rustdoc_html import export_errors
 from check_rustdoc_items import diagnostics, item_coverage
 
 
@@ -41,28 +41,7 @@ def check(report, pages):
         if not body or body[1].count(forwarding[0].strip()) != 1:
             yield f"{page}: expected the intermediate format description exactly once"
 
-    checked = 0
-    for key in root["inner"]["module"]["items"]:
-        item = index[str(key)]
-        binding = item["inner"].get("use")
-        if not binding or item["visibility"] != "public" or binding["is_glob"]:
-            continue
-        name = binding["name"]
-        target = index[str(binding["id"])]
-        kind = next(iter(target["inner"]))
-        prefix = "fn" if kind == "function" else kind
-        page = pages / f"{prefix}.{name}.html"
-        # Root introductions are plain sentences. A missing paragraph break
-        # lets Rustdoc append intermediate glob prose and the definition.
-        summary = (item["docs"] or "").strip().split("\n\n", 1)[0]
-        intro = Introduction()
-        intro.feed(page.read_text())
-        intro.close()
-        if not summary or summary.split() != "".join(intro.text).split():
-            yield f"{page}: expected only the root export summary in the first paragraph"
-        checked += 1
-    if not checked:
-        yield "no public re-export introductions checked"
+    yield from export_errors(report, pages)
 
 
 if __name__ == "__main__":

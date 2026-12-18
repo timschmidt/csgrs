@@ -32,6 +32,21 @@ class IntroductionTests(unittest.TestCase):
             page.write_text(start + intro + '\nOne Visit\non a curve.' + end)
             self.assertEqual(check_introduction(page), f"{page} repeats its introduction")
 
+    def test_export_summary_stops_before_definition(self):
+        """A forwarding sentence belongs in a separate paragraph below the export summary."""
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "enum.ScientificCase.html"
+            summary = "Selects the format's `e` or `E` marker."
+            first = '<details class="top-doc"><p>Selects the format’s <code>e</code> or <code>E</code> marker.'
+            rest = "Formats scientific notation.</p></details>"
+            page.write_text(first + "\n" + rest)
+            self.assertEqual(
+                check_introduction(page, summary),
+                f"{page}: expected only the export summary in the first paragraph",
+            )
+            page.write_text(first + "</p><p>" + rest)
+            self.assertIsNone(check_introduction(page, summary))
+
 
 class DerivedMethodTests(unittest.TestCase):
     """Keep a compiler-derived equality method separate from handwritten overloads."""

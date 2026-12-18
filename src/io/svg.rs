@@ -12,6 +12,7 @@ use hypercurve::{
 
 /// Native configuration for callers using Hypercurve's explicit-options entry points.
 /// This module's convenience functions always use its default value.
+///
 pub use hypercurve::SvgOptions;
 
 /// Maps native SVG diagnostics without erasing scalar, exact-curve or topology causes.
