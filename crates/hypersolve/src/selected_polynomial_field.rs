@@ -15,10 +15,21 @@
 //! do not decide equality of arbitrary algebraic values.
 
 mod definition;
-pub use definition::{
-    SelectedPolynomialDefinition, SelectedPolynomialDefinitionNode, SelectedPolynomialNodeLimit,
-    SelectedPolynomialReplayError, SelectedPolynomialRootDefinition,
-};
+/// Carries shared scalar definitions for replay without geometric incidence history.
+///
+pub use definition::SelectedPolynomialDefinition;
+/// References earlier records to preserve dependencies among selected values.
+///
+pub use definition::SelectedPolynomialDefinitionNode;
+/// Reports that the graph cannot fit within the inclusive record allowance.
+///
+pub use definition::SelectedPolynomialNodeLimit;
+/// Rejects incomplete or incompatible definitions before releasing any replayed output.
+///
+pub use definition::SelectedPolynomialReplayError;
+/// Retains the polynomial and selection data needed to recheck a native root.
+///
+pub use definition::SelectedPolynomialRootDefinition;
 
 mod filter;
 mod inverse;
@@ -26,8 +37,12 @@ mod normalize;
 mod witness;
 
 mod bounds;
+/// Bounds a retained field element without changing its exact representation.
+///
 pub use bounds::SelectedPolynomialEnclosure;
 mod join;
+/// Embeds both operand fields in a common field while preserving generator relations.
+///
 pub use join::SelectedPolynomialJoin;
 
 use std::{cmp::Ordering, sync::Arc};

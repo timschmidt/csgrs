@@ -6,10 +6,12 @@
 //! not be collapsed into a primitive element to replay a polynomial relation.
 
 mod complete;
-pub use complete::{
-    isolate_ordered_field_polynomial_roots_complete,
-    isolate_ordered_field_polynomial_roots_complete_with_config,
-};
+/// Uses Sturm counts to separate distinct roots on a closed interval of positive width.
+///
+pub use complete::isolate_ordered_field_polynomial_roots_complete;
+/// Applies a local subdivision limit to both root separation and refinement.
+///
+pub use complete::isolate_ordered_field_polynomial_roots_complete_with_config;
 
 use std::cmp::Ordering;
 

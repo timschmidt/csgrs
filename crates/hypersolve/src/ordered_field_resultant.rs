@@ -405,12 +405,23 @@ pub fn ordered_field_resultant_bivariate<C: Clone, F: OrderedFieldPolynomialCont
 }
 
 mod bounded;
-pub use bounded::{
-    BoundedOrderedFieldResultantError, OrderedFieldResultant, OrderedFieldResultantConfig,
-    resultant_bivariate_ordered_field,
-};
+/// Reports why elimination stopped before a complete polynomial was available.
+///
+pub use bounded::BoundedOrderedFieldResultantError;
+/// Pairs the exact eliminant with the number of calls to the coefficient field.
+///
+pub use bounded::OrderedFieldResultant;
+/// Caps coefficient calls and the nominal Sylvester matrix size independently.
+///
+pub use bounded::OrderedFieldResultantConfig;
+/// Eliminates the second variable under explicit size and operation limits.
+///
+pub use bounded::resultant_bivariate_ordered_field;
 
 mod pencil;
-pub use pencil::{
-    OrderedFieldResultantPerturbation, resultant_bivariate_perturbation_ordered_field,
-};
+/// Identifies the leading nonvanishing term in ascending perturbation order.
+///
+pub use pencil::OrderedFieldResultantPerturbation;
+/// Extracts contact candidates by perturbing the second equation when the resultant vanishes.
+///
+pub use pencil::resultant_bivariate_perturbation_ordered_field;

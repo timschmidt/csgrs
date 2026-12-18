@@ -1,8 +1,23 @@
-//! Iterative constraint solving experiments built on `hyperreal`.
+//! Symbolic constraints, exact polynomial computations and candidate certification.
 //!
-//! Its public seams include symbolic expressions with variable leaves,
-//! residual evaluation, a linear-solver facade, a predicate/classification
-//! facade, and a small iterative solver skeleton.
+//! Build a [`Problem`] from [`Expr`] residuals and inspect its structure with
+//! [`ProblemAnalysis`]. The [`direct`] solvers recognize particular equation
+//! families. [`solve_damped_least_squares`] produces numerical proposals.
+//! Convergence alone cannot establish feasibility. Check a candidate against
+//! the original constraints and their domains with [`certification`] and
+//! [`domain_certification`], retaining unresolved decisions and their reasons.
+//!
+//! [`root_isolation`] locates univariate roots. [`represented_root`] and
+//! [`algebraic_fiber`] support further arithmetic and sign queries on selected
+//! roots. A defining polynomial can have several real solutions. Retain the
+//! isolating interval, point witness when present and required source relations
+//! when passing a result to another operation. Each query specifies which
+//! selection proofs the caller supplies and which checks it repeats.
+//!
+//! Inspect [`PredicateOutcome`] for the certainty of a local decision.
+//! The optional `expression-program` feature adds owned evaluation graphs.
+//! Graph limits, enclosure precision and [`work_budget`] counters cover
+//! different resources. None gives a total time or memory bound.
 
 pub mod active_set;
 pub mod affine;
@@ -278,21 +293,27 @@ pub use failed_constraints::{
 };
 /// Qualification of a single decision. Exact and filtered decisions both certify
 /// their value. An approximate decision records use of an authorized terminal.
+///
 pub use hyperlimit::Certainty as PredicateCertainty;
 /// Carries a decided value with its certainty and escalation stage, or the
 /// refinement need and stage reached by an unresolved predicate.
+///
 pub use hyperlimit::PredicateOutcome;
 /// Selects certified-only decisions or permits a terminal at precision −512.
 /// Cumulative refinement and promotion allowances belong to [`work_budget`].
+///
 pub use hyperlimit::PredicatePolicy;
 /// Three-way sign returned with predicate certainty. A terminal zero can mean
 /// that the enclosure contains zero, so exact equality requires a certified decision.
+///
 pub use hyperlimit::Sign as PredicateSign;
 /// Classify a scalar relative to zero under the supplied policy, retaining
 /// the certainty or refinement need in the returned [`PredicateOutcome`].
+///
 pub use hyperlimit::classify_real_sign as classify_real_sign_predicate;
 /// Order two scalars under the supplied policy. Inspect the returned certainty
 /// when consuming equality, especially on the approximate terminal path.
+///
 pub use hyperlimit::compare_reals as compare_real_predicate;
 pub use interval::{
     AffineIntervalError, AffineKrawczykReport, AffineKrawczykStatus, AffineKrawczykVariableStep,
@@ -325,6 +346,8 @@ pub use polynomial::{
 pub use predicates::{Classification, PredicateBackend, PredicateReport};
 pub use rank::{ExactAffineRankReport, ExactAffineRankStatus, analyze_exact_affine_rank};
 pub use real_interval::RealInterval;
+/// Reuse isolated roots for refinement, interval bounds and selected tensor sign queries.
+///
 pub use represented_root::*;
 pub use residual_replay::{
     DenseResidualReplayError, DenseResidualReplayReport, SparseLinearSystem,
@@ -360,11 +383,27 @@ pub use root_isolation::{
     subdivide_bernstein_univariate_polynomial_interval_expr,
     subdivide_bernstein_univariate_polynomial_interval_roots,
 };
-pub use root_sign::{
-    ordered_field_count_roots, ordered_field_count_roots_between_values,
-    ordered_field_polynomial_sign_at_value, ordered_field_sign_at_selected_root,
-    ordered_field_vanishes_at_selected_root, sign_at_selected_root, sign_at_selected_tuple,
-};
+/// Counts distinct roots between nonroot endpoints, keeping a failed count separate from zero.
+///
+pub use root_sign::ordered_field_count_roots;
+/// Uses endpoints in the coefficient field directly to count distinct interior roots.
+///
+pub use root_sign::ordered_field_count_roots_between_values;
+/// Evaluates ascending powers at a field element and asks the same field for the sign.
+///
+pub use root_sign::ordered_field_polynomial_sign_at_value;
+/// Applies a signed remainder chain at a root whose uniqueness the caller certifies.
+///
+pub use root_sign::ordered_field_sign_at_selected_root;
+/// Tests vanishing by a common factor and can decline when the evidence is inconclusive.
+///
+pub use root_sign::ordered_field_vanishes_at_selected_root;
+/// Queries a polynomial sign on an isolated root without isolating the query's own zeros.
+///
+pub use root_sign::sign_at_selected_root;
+/// Uses exact point witnesses to reduce a tensor sign query to at most one unresolved axis.
+///
+pub use root_sign::sign_at_selected_tuple;
 pub use simplex_projection::{
     SimplexProjectionConfig, SimplexProjectionError, SimplexProjectionReport,
     SimplexProjectionStatus, project_origin_onto_simplex, project_origin_onto_simplex_with_config,

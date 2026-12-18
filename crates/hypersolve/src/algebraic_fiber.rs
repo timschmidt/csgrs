@@ -13,8 +13,15 @@ use std::{borrow::Cow, cell::RefCell, cmp::Ordering, sync::Arc};
 
 mod refinement;
 mod subresultant;
+/// Keeps one selected field and its sign and Sturm data available across refinement requests.
+///
 pub use refinement::AlgebraicFiberRootRefiner;
-pub use subresultant::{AlgebraicFiberSubresultantError, subresultant_in_algebraic_fiber};
+/// Separates invalid source evidence, polynomial shape and order from undecided or denied work.
+///
+pub use subresultant::AlgebraicFiberSubresultantError;
+/// Reduces a determinant modulo the retained base and fiber equations without projecting globally.
+///
+pub use subresultant::subresultant_in_algebraic_fiber;
 
 use hyperlimit::{Certainty, PredicateOutcome, PredicatePolicy, compare_reals};
 use hyperreal::{Real, RealSign, ZeroKnowledge};

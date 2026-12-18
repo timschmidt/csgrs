@@ -864,7 +864,12 @@ fn bspline_blossom_homogeneous_point(
 }
 
 mod basis;
-pub use basis::{bernstein_scalar_power_basis, bspline_span_basis_power_basis};
+/// Rewrites scalar Bernstein data in ascending powers while preserving the coefficient count.
+///
+pub use basis::bernstein_scalar_power_basis;
+/// Expands active basis functions in the original knot coordinate on a positive-length span.
+///
+pub use basis::bspline_span_basis_power_basis;
 
 /// Expand a nonempty Bernstein sequence of native degree in ascending powers, including trailing zeros.
 fn bernstein_scalars_to_power_basis(values: &[Real]) -> Vec<Real> {

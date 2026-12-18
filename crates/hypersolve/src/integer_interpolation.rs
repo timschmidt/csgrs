@@ -7,6 +7,7 @@
 //! identities over the integers before returning a reconstructed GCD or inverse.
 
 mod bivariate;
+/// Supply positively scaled subresultant rows until the fiber callback stops.
 pub(crate) use bivariate::rational_fiber_subresultants;
 
 use hyperreal::{Rational, Real};

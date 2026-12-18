@@ -56869,6 +56869,45 @@ Local evidence branch `rustdoc-solve-exports-20261217` at
 `9d42adae421f0280823e19bde560a2db0e65c54d` retains `docs/evidence/2026-12-17-solve-exports`
 (40 files, 5,853,730 bytes, digest `7a7ae3256d438c95fd3a4ae5a6131d1a5f1540521b892300ecbe5971b22f6839`).
 
+## Hypersolve field and root bindings (17 December 2026)
+
+At `f0f79e077111a2feff6bcbcb6ccb857ad26886fc`, the crate overview described an
+iterative skeleton. Updated `crates/hypersolve/src/lib.rs` to distinguish
+solving, proposal, candidate and domain checks, selected roots and
+synchronous accounting. For P8, P9, P19 and P37 reviewed the root sign
+aliases, the internal chain and endpoint exports in
+`crates/hypersolve/src/root_sign.rs`, and the subresultant path through
+`crates/hypersolve/src/integer_interpolation.rs` and
+`crates/hypersolve/src/algebraic_fiber.rs`. Checked count failure versus
+zero, singleton preconditions, endpoint ownership and retained coefficients.
+
+The related imports in `crates/hypersolve/src/bivariate_topology.rs`,
+`crates/hypersolve/src/curve_substitution.rs`,
+`crates/hypersolve/src/ordered_field_resultant.rs`,
+`crates/hypersolve/src/ordered_field_roots.rs`,
+`crates/hypersolve/src/recursive_quadratic_field.rs` and
+`crates/hypersolve/src/selected_polynomial_field.rs` cover vertical
+content, multiplicity, basis order, projection, work limits and field replay.
+Rustdoc displays a module link for the represented-root glob. Checked both
+the overview and glob links and 44 documented public targets. The glob
+description itself is present in JSON.
+
+Default and combined builds each failed 34 attachments and 40 inlined
+introductions before the change. Both now pass. Compared page paths and
+defining bodies, the 12 overview links and four JSON indexes excluding
+source positions, overview and binding prose. Each still has 551 named
+gaps. Derived gaps are 1,455 and 1,593. Public and private docs, all-target
+Clippy and 866 and 874 library, selected integration and doc tests passed.
+WASI passed 67 cases. Hypercurve passed 40 with default features. The
+fiber incidence target ran zero tests there and passed 56 with SVG enabled,
+including fresh-process replay and further operations. Formatting,
+115 review hashes, 19 audit tests and staged replay passed. Full workflows
+were waived.
+
+Local evidence branch `rustdoc-solve-fields-20261217` at
+`87e965d258a10432618e0878821b4268d518e764` retains `docs/evidence/2026-12-17-solve-fields`
+(32 files, 3,533,611 bytes, digest `82b9857a3d2517b9400fc4e8c2f564caec85f8ca086f692c1198b7af83c845d4`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

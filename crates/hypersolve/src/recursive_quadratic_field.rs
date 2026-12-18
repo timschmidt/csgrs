@@ -25,10 +25,13 @@ mod polynomial;
 /// Projective ratios over retained tower values and their denominator predicates.
 mod projective_scalar;
 /// Substitute three polynomial coordinates in one selected field, retaining homogeneous factors.
+///
 pub use polynomial::compose_bivariate_homogeneous_polynomial;
 /// Evaluate a homogeneous equation at three coordinates in the same selected field.
+///
 pub use polynomial::evaluate_bivariate_homogeneous_polynomial;
 /// A field quotient whose use as a curve parameter requires a certified positive denominator.
+///
 pub use projective_scalar::RecursiveQuadraticProjectiveScalar;
 
 /// Observe scoped exhaustion before invoking a proof and before using its result.

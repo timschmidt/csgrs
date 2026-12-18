@@ -7,9 +7,13 @@
 mod endpoints;
 mod prepared;
 use endpoints::FieldEndpoint;
-pub use endpoints::{
-    ordered_field_count_roots_between_values, ordered_field_polynomial_sign_at_value,
-};
+/// A root at either endpoint prevents this open-interval count from succeeding.
+///
+pub use endpoints::ordered_field_count_roots_between_values;
+/// The empty polynomial gives zero without consulting the field context.
+///
+pub use endpoints::ordered_field_polynomial_sign_at_value;
+/// Share a signed remainder sequence across interval counts for the same polynomial.
 pub(crate) use prepared::PreparedSturmChain;
 
 use std::cmp::Ordering;

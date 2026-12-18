@@ -45,9 +45,19 @@ use crate::root_isolation::{
 use crate::work_budget::{self, WorkKind};
 
 mod multiplicity;
-pub use multiplicity::{BivariateMultiplicityFactor, BivariateRepeatedFactorization};
+/// Groups factors by exponent in the defining equation, independently of local contact order.
+///
+pub use multiplicity::BivariateMultiplicityFactor;
+/// Retains the original scale and powers alongside the reduced support.
+///
+pub use multiplicity::BivariateRepeatedFactorization;
 mod vertical;
-pub use vertical::{BivariateVerticalComponent, BivariateVerticalContent};
+/// Associates a complete vertical slice of the query box with an event parameter.
+///
+pub use vertical::BivariateVerticalComponent;
+/// Separates the factor depending only on the first coordinate from the residual equation.
+///
+pub use vertical::BivariateVerticalContent;
 
 /// Require exact decisions for projection, isolation and strip incidence.
 const STRICT: PredicatePolicy = PredicatePolicy::STRICT;
