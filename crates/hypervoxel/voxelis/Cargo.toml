@@ -4,7 +4,6 @@ version = "25.5.0"
 authors = ["Artur Wyszyński <artur.wyszynski@wildpixelgames.com>"]
 license = "MIT OR Apache-2.0"
 description = "Sparse Voxel Octree DAG engine for building worlds, shaping matter, and mastering 3D space — powered by pure Rust."
-homepage = "https://github.com/WildPixelGames/voxelis"
 repository = "https://github.com/WildPixelGames/voxelis"
 documentation = "https://docs.rs/voxelis"
 edition = "2024"

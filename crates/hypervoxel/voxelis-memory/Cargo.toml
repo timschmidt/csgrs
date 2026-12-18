@@ -5,7 +5,6 @@ authors = ["Artur Wyszyński <artur.wyszynski@wildpixelgames.com>"]
 license = "MIT OR Apache-2.0"
 description = "Memory utilities for the Voxelis voxel engine."
 edition = "2024"
-homepage = "https://github.com/WildPixelGames/voxelis"
 repository = "https://github.com/WildPixelGames/voxelis"
 documentation = "https://docs.rs/voxelis-memory"
 readme = "README.md"

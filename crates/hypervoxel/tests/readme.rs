@@ -49,3 +49,32 @@ fn readme_release_metadata_matches_the_manifest() {
         );
     }
 }
+
+/// Each supported switch needs a feature-table row with its default and purpose.
+#[test]
+fn guide_lists_optional_features() {
+    let section = README
+        .split_once("## Feature flags\n")
+        .unwrap()
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap();
+    for feature in [
+        "dispatch-trace",
+        "hypermesh-adapter",
+        "interval-enclosure",
+        "legacy-voxelis",
+    ] {
+        let prefix = format!("| `{feature}` | no |");
+        let mut rows = section
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix));
+        assert!(
+            rows.next()
+                .is_some_and(|s| !s.trim_end_matches('|').trim().is_empty()),
+            "{feature}"
+        );
+        assert!(rows.next().is_none(), "duplicate row for {feature}");
+    }
+}

@@ -73,13 +73,8 @@ harness = false
 [workspace.package]
 version = "25.5.0"
 authors = ["Artur Wyszyński <artur.wyszynski@wildpixelgames.com>"]
-edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Sparse Voxel Octree DAG engine for building worlds, shaping matter, and mastering 3D space — powered by pure Rust."
-homepage = "https://github.com/WildPixelGames/voxelis"
 repository = "https://github.com/WildPixelGames/voxelis"
-documentation = "https://docs.rs/voxelis"
-readme = "README.md"
 keywords = [
   "voxel",
   "voxel-engine",
@@ -99,14 +94,12 @@ categories = [
   "rendering",
   "simulation",
 ]
-rust-version = "1.88"
 
 [workspace.dependencies]
 voxelis = { version = "25.5.0", path = "voxelis" }
 voxelis-math = { version = "25.5.0", path = "voxelis-math" }
 voxelis-voxelize = { version = "25.5.0", path = "voxelis-voxelize" }
 
-ahash = "0.8"
 bitflags = "2.9"
 byteorder = "1.5"
 crossbeam = { version = "0.8" }
@@ -123,7 +116,6 @@ parking_lot = "0.12"
 rand = { version = "0.9", features = ["small_rng"] }
 rayon = "1.10"
 rustc-hash = "2.1"
-serde = "1.0"
 tracy-client = "0.18"
 wide = "0.7"
 zstd = "0.13"

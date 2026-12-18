@@ -18,7 +18,7 @@ pub struct DistanceSample {
     pub occupied: bool,
 }
 
-/// Exact signed integer distance sample.
+/// Nearest-site distance stored as a signed integer, with zero at any site.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedDistanceSample {
     /// Sampled address.
@@ -50,7 +50,7 @@ pub struct DistanceFieldPreview {
     pub exact_address_distance_ready: bool,
 }
 
-/// Signed distance-field preview over a query region.
+/// Nearest-site preview using signed integer storage over a query region.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedDistanceFieldPreview {
     /// Region sampled.
@@ -229,10 +229,14 @@ fn relax_line(distances: &mut [u64], start: usize, length: usize, stride: usize)
     }
 }
 
-/// Samples signed address-space Manhattan distances in a query region.
+/// Store the same nearest-site distances as [`sample_manhattan_distance_field`]
+/// in signed integers. Every occupied sample is a distance site, so its
+/// distance is zero even inside a filled block. No sample is negative.
+/// Without a site at the query depth every distance is absent.
 ///
-/// This is still an integer lattice preview: it is useful for masks and
-/// process fixtures, but it is not a continuous signed distance field.
+/// This lattice preview inherits the unsigned transform’s source qualifications
+/// and errors and reserves another dense output buffer for the signed rows.
+/// It provides no continuous distance or distance to the boundary.
 pub fn sample_signed_manhattan_distance_field(
     grid: &SparseVoxelGrid,
     region: QueryRegion,

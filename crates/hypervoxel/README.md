@@ -29,7 +29,7 @@ This README describes `hypervoxel` version `0.3.0`.
 | `SparseVoxelGrid`, `VoxelEditBatch` | Canonical sparse editing and replay layer |
 | `VoxelAggregateFacts`, `VoxelSpatialAggregateFacts` | Conservative summaries over cells and hierarchy |
 | `ExactBox`, `ExactHalfSpace`, `ExactConvexHalfSpaceSet` | Exact analytic voxelization inputs |
-| `ExactTriangleSurfaceMesh`, `ExactTriangleSolidMesh`, `ExactTriangleSolid` | Exact triangle carriers with increasing topology guarantees |
+| `ExactTriangleSurfaceMesh`, `ExactTriangleSolidMesh`, `ExactTriangleSolid` | Retained facets, producer closure evidence and cached bounds |
 | `ChunkPagedSparseGrid`, `SvoVoxelGrid` | Replayable compressed storage |
 | `VoxelizationReport`, `VoxelPredicateCertificateReport` | Classification and exact-readiness evidence |
 | `VoxelSideTables` | Material, field-sample, and process-state domain records |
@@ -198,8 +198,11 @@ Valid incompatible shapes and absent envelopes retain explicit unknown results.
 - Region aggregate, connected-component, broad-phase AABB, and Manhattan-band
   queries are available on `ChunkPagedSparseGrid`.
 - `sample_manhattan_distance_field` and
-  `sample_signed_manhattan_distance_field` return explicitly named preview
-  distance samples.
+  `sample_signed_manhattan_distance_field` measure distance in grid steps
+  to the nearest stored address at the query depth, including sites outside
+  the query box. Both return zero at stored sites, positive distances at
+  other addresses and `None` without a site. The signed variant stores
+  those values as `i64`. It cannot measure depth inside a solid.
 - `extract_exposed_faces`, `greedy_face_patches`, and
   `exact_voxel_surface_triangle_mesh_from_faces` build lattice-aligned surface
   evidence. Greedy merging validates the input lattice addresses before projecting their faces.
@@ -234,9 +237,12 @@ Valid incompatible shapes and absent envelopes retain explicit unknown results.
   supported grid-space transforms.
 - With `legacy-voxelis`,
   `materialize_legacy_voxelis_u8_chunk_paged_storage` and
-  `materialize_legacy_voxelis_u8_exact_surface_triangle_mesh` expose sampled
-  interoperability. Legacy samples remain marked adapter data and are not
-  promoted to source geometry.
+  `materialize_legacy_voxelis_u8_exact_surface_triangle_mesh` read the
+  finest level using the tree’s owning interner. Zero denotes empty space
+  and each nonzero byte becomes a material ID. The supplied frame assigns
+  physical coordinates to those cells. Exact surface checks apply to the
+  imported lattice. Keep the source and sampling history separately because
+  the returned grid and mesh carry no legacy adapter marker.
 
 ## Guarantees and boundaries
 
@@ -263,7 +269,8 @@ geometry guarantees.
 | --- | --- | --- |
 | `dispatch-trace` | no | Forward Hyperreal exact-dispatch instrumentation |
 | `hypermesh-adapter` | no | Validate/import Hypermesh exact solids |
-| `legacy-voxelis` | no | Materialize sampled data in harvested Voxelis storage |
+| `interval-enclosure` | no | Enclose transformed cell bounds with a shared dyadic budget |
+| `legacy-voxelis` | no | Import Voxelis byte trees into chunk pages and lattice meshes |
 
 ## Repository layout
 
@@ -275,8 +282,12 @@ API does not require a rendering package.
 
 ## Validation and performance
 
+Run these commands from `crates/hypervoxel`. The Cargo warning check
+includes workspace manifests and the optional adapters.
+
 ```sh
 cargo fmt --all -- --check
+cargo --config 'build.warnings="deny"' check -p hypervoxel --all-features --locked
 cargo test -p hypervoxel --all-features --locked
 cargo clippy -p hypervoxel --all-targets --all-features --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc -p hypervoxel --all-features --no-deps --locked

@@ -277,3 +277,58 @@ fn support_rows_and_crossings_are_independent_of_target_chunk_width() {
         assert_eq!(report.support, expected);
     }
 }
+
+/// The center of a filled 3×3×3 block is a site even though it has no exposed face.
+/// An additional qualified site limits evidence even outside the query box.
+#[test]
+fn signed_storage_uses_site_distance_even_in_the_interior() {
+    let mut grid = SparseVoxelGrid::new(GridFrame::unit(3).unwrap());
+    let region = QueryRegion {
+        depth: 3,
+        min: [1, 1, 1],
+        max: [4, 1, 1],
+    };
+    let sample = |grid: &SparseVoxelGrid| {
+        hypervoxel::sample_signed_manhattan_distance_field(grid, region.clone()).unwrap()
+    };
+    grid.set(VoxelAddress::root(), VoxelCell::unknown())
+        .unwrap();
+    let empty = sample(&grid);
+    assert_eq!(empty.samples.len(), 4);
+    assert!(!empty.has_distance_source && !empty.exact_address_distance_ready);
+    assert!(
+        empty
+            .samples
+            .iter()
+            .all(|s| s.signed_manhattan_distance.is_none() && !s.occupied)
+    );
+    for x in 0..3 {
+        for y in 0..3 {
+            for z in 0..3 {
+                grid.set(
+                    VoxelAddress::new(3, [x, y, z]).unwrap(),
+                    VoxelCell::material(MaterialRegionId(7)),
+                )
+                .unwrap();
+            }
+        }
+    }
+    let block = sample(&grid);
+    assert_eq!(block.source_cells, 27);
+    assert!(block.exact_address_distance_ready && !block.continuous_sdf_ready);
+    assert_eq!(block.samples.len(), 4);
+    for (row, (x, distance)) in block.samples.iter().zip([(1, 0), (2, 0), (3, 1), (4, 2)]) {
+        assert_eq!(row.address, VoxelAddress::new(3, [x, 1, 1]).unwrap());
+        assert_eq!(row.signed_manhattan_distance, Some(distance));
+        assert_eq!(row.occupied, x <= 2);
+    }
+    grid.set(
+        VoxelAddress::new(3, [5, 1, 1]).unwrap(),
+        VoxelCell::unknown(),
+    )
+    .unwrap();
+    let qualified = sample(&grid);
+    assert_eq!(qualified.source_cells, 28);
+    assert!(!qualified.exact_address_distance_ready && !qualified.continuous_sdf_ready);
+    assert_eq!(qualified.samples[3].signed_manhattan_distance, Some(1));
+}

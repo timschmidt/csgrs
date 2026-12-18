@@ -893,9 +893,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "216b696d2756ac37b937337c4e28882bb9d62ff63ee811d63bad4a32f519e686",
-      "review_base_revision": "dc7751da8",
-      "reviewed_sha256": "9040a728073365eace991a07d09e4c1be18de908da79f6577d98b74e61538d08",
-      "generated_scope": "Nested workspace membership, default members, adapter and legacy features, profiles and discovered atlas target reviewed. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. Checked package-level test selection and the native and WASI development dependencies. WASI uses in-process Proptest and single-threaded Criterion. The direct Hyperreal dependency enables Serde for cache-independent density and sample recipes in every feature configuration. Removed the two unused dependency aliases for egui_extras and voxelis-bevy. The Bevy examples remain workspace members through their package, and the viewer retains the existing transitive logging filters."
+      "review_base_revision": "4456314e8",
+      "reviewed_sha256": "bdc03c8f606d3c79199cfca27c926cfd13015c6f16c1544641b835a0d30168a5",
+      "generated_scope": "Nested workspace membership, default members, adapter and legacy features, profiles and discovered atlas target reviewed. Checked target paths, required features and atlas development dependency against locked Cargo metadata. Target source reviews are tracked separately. Checked package-level test selection and the native and WASI development dependencies. WASI uses in-process Proptest and single-threaded Criterion. The direct Hyperreal dependency enables Serde for cache-independent density and sample recipes in every feature configuration. Removed the two unused dependency aliases for egui_extras and voxelis-bevy. The Bevy examples remain workspace members through their package, and the viewer retains the existing transitive logging filters. Verified inherited settings across nine members and all 649 resolved packages after removing unused workspace entries. The two repeated homepage fields were the only effective changes to package metadata."
     },
     {
       "path": "crates/hypervoxel/examples/perf_atlas.rs",

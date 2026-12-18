@@ -56722,6 +56722,42 @@ Local evidence branch `rustdoc-voxel-exports-20261217` at
 `d4c0e9ef100d414b1baf192f28e63d6e22c8e7f6` retains `docs/evidence/2026-12-17-voxel-exports`
 (51 files, 3,034,779 bytes, digest `76cc3868a5834b1620bbc635054d9d648137d995edec06a2b67b4ff2bf88e109`).
 
+## Hypervoxel workspace metadata and guide (17 December 2026)
+
+Cargo 1.100 rejected the all-feature check with build warnings denied
+at `4456314e84c18f1a0f63a9ce8a3adcafb4b5899e`. The feature-table test also
+failed for interval enclosures. For P37, removed unused dependency
+aliases and unconsumed package defaults from
+`crates/hypervoxel/Cargo.toml`. Removed the homepage duplicating the
+repository in `crates/hypervoxel/voxelis/Cargo.toml` and
+`crates/hypervoxel/voxelis-memory/Cargo.toml`. All 649 frozen package
+records, nine workspace members and the resolution matched after
+normalizing checkout roots and those two homepage values. The nested
+lockfile matched byte for byte.
+
+Reviewed `crates/hypervoxel/README.md` against the optional exports and
+`crates/hypervoxel/src/voxelis_adapter.rs`. Legacy byte import maps
+nonzero values to material IDs. The caller retains any sampling history.
+In `crates/hypervoxel/src/distance.rs` the signed preview stores
+distance to a site in a signed integer. Even at the center of a filled
+block the sample is zero. `crates/hypervoxel/tests/cell_evidence.rs`
+now checks interior and exterior values, no sites and a qualified
+site outside the query. `crates/hypervoxel/tests/readme.rs` checks
+the four optional feature rows.
+
+The Cargo warning regression passed, as did 163 all-feature tests,
+11 default regressions, 38 WASI tests, all-target Clippy and both
+documented examples. All 11 expanded tests and their private harness
+declarations have prose. Hypervoxel public and private docs passed
+in both configurations with 584 default and 586 combined direct
+derived member gaps. Private docs for both Voxelis libraries passed.
+Formatting, 115 review hashes, 19 audit tests and staged replay
+passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-voxel-manifests-20261217` at
+`5abd1d316ff8c1d1748308c34c77c5f4c1951c9c` retains `docs/evidence/2026-12-17-voxel-manifests`
+(29 files, 876,968 bytes, digest `7963de74749e6a2fbe28281454499c08c159b3c7c98adfa2f7c54971230d0984`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
