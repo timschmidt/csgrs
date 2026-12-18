@@ -68,7 +68,11 @@ pub mod adapter;
 #[cfg(feature = "attributed")]
 pub mod attributed;
 #[cfg(feature = "attributed")]
-pub use attributed::{AttributeAlignmentError, AttributedMesh};
+/// Reports face metadata or vertex normal counts that disagree with the mesh.
+pub use attributed::AttributeAlignmentError;
+#[cfg(feature = "attributed")]
+/// Pairs native geometry with face metadata and optional per-position normals.
+pub use attributed::AttributedMesh;
 pub mod context;
 #[cfg(feature = "curve")]
 pub mod curve;
@@ -87,11 +91,34 @@ pub mod solid_expr;
 
 pub mod voxels;
 
-pub use context::{GeometryCertainty, GeometryContext, GeometryOutcome};
-pub use hypermesh::{ConstructionEvidence, TriangleMesh};
+/// Records the weakest predicate decision consumed by an operation.
+pub use context::GeometryCertainty;
+/// Selects the predicate policy before a modeling operation starts.
+pub use context::GeometryContext;
+/// Carries a value and its local certainty independently of prior mesh history.
+pub use context::GeometryOutcome;
+/// Summarizes inherited mesh qualifications, including sampling and projection.
+pub use hypermesh::ConstructionEvidence;
+/// Stores the native indexed triangles used by solid modeling and interchange.
+pub use hypermesh::TriangleMesh;
+/// Represents native scalar values whose comparisons can remain undecided.
 pub use hyperreal::Real;
-pub use session::{Csg, Error, IntoReal, Result, decimal, ratio};
-pub use solid_expr::{SolidExpr, SolidExprChild};
+/// Applies one modeling policy and accumulates the receipts recorded in the session.
+pub use session::Csg;
+/// Distinguishes numeric input failures from errors raised during modeling.
+pub use session::Error;
+/// Converts supported inputs exactly, preserving the binary value of finite floats.
+pub use session::IntoReal;
+/// Returns a session value or the modeling error that prevented completion.
+pub use session::Result;
+/// Parses a decimal, fraction or scientific literal directly into an exact scalar.
+pub use session::decimal;
+/// Divides signed 64-bit integers exactly, rejecting a zero denominator.
+pub use session::ratio;
+/// Collects transforms and Booleans for evaluation in a shared arrangement.
+pub use solid_expr::SolidExpr;
+/// Identifies one operand along the path to a failing expression occurrence.
+pub use solid_expr::SolidExprChild;
 
 /// Strict policy shared by boundary helpers that do not accept a caller context.
 /// Context-bearing modeling operations forward their explicitly selected policy

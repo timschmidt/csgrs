@@ -55936,6 +55936,39 @@ Local evidence branch `rustdoc-packaged-image-20261217` at
 `cb0efa69bd1759ecbef8727625faf212af3e44b1` retains `docs/evidence/2026-12-17-packaged-image`
 (30 files, 841,127 bytes, digest `28e8a1191d22392b4a2fd0659dc7557f1ec310d0f66c41027a6cad285d58fbd2`).
 
+## csgrs modeling and assembly exports (17 December 2026)
+
+Compared against `0f852563ef0b62e8c18f609e646022a63fddf173` for P37.
+Reviewed the export declarations in `src/lib.rs`, `src/adapter/mod.rs`,
+`src/curve/mod.rs`, `src/parts/mod.rs`, `src/solid.rs` and
+`src/solid/cache.rs`. Checked their roles against definitions and
+consumers, including the two distinct certainty types, finite adapter
+outputs, sampling diagnostics, step counts, visibility evidence and
+drawing limits. Documented the private cache glob at source. Rustdoc
+omits that import from the inventory.
+
+The new `scripts/test-csgrs-rustdoc.py` reproduced 100 missing named
+export summaries, the uncovered curve glob and the missing inline
+`PCB_MIGRATION.md` reference. The module now directs PCB authors to
+the layout feature of Hypercircuit. The checker covers authored items,
+export summaries, inline Markdown guide filenames and introductions
+on inlined parts pages. It passed with all, default and minimal features.
+The three configurations respectively have 102/102, 98/98 and 88/88
+documented named exports. Direct text remains absent on 711, 331 and
+248 derived members. Those are tracked separately.
+
+All six public and hidden item indices matched after excluding spans,
+including coordinates in feature traces, and the edited documentation.
+Local path IDs and all path description multisets matched. Public and
+private Rustdoc, library Clippy, five doctests per configuration and
+30 selected all-feature unit tests passed. Formatting, 115 integration
+hashes, 19 audit tests and staged patch replay passed. Full workflows
+were waived.
+
+Local evidence branch `rustdoc-csgrs-exports-20261217` at
+`c5cbbad61e5f09bc130e985ecb86e951b4d19bf3` retains `docs/evidence/2026-12-17-csgrs-exports`
+(31 files, 1,489,804 bytes, digest `8506145c5c962c6c7a9c9485d213eb494264ecf7c5df685c77659dfe27ced488`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

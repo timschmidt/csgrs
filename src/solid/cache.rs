@@ -25,6 +25,7 @@
 use std::cell::RefCell;
 
 mod storage;
+/// Share typed cache keys and accessors within the solid grammar.
 pub(super) use storage::*;
 
 /// Maximum retained entries in each grammar cache, on the current thread.

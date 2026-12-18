@@ -11,15 +11,52 @@ pub mod mesh;
 pub mod scalar;
 
 #[cfg(feature = "curve")]
-pub use curve::{
-    CurveRegionF32, CurveRegionF64, CurveRegionI128, RawCurveRegion, ScalarCurve,
-};
+/// Accepts finite binary32 inputs exactly and can round exported region coordinates.
+pub use curve::CurveRegionF32;
+#[cfg(feature = "curve")]
+/// Accepts finite binary64 inputs exactly and can round exported region coordinates.
+pub use curve::CurveRegionF64;
+#[cfg(feature = "curve")]
+/// Accepts integer inputs and can fail to express a region coordinate as an integer.
+pub use curve::CurveRegionI128;
+#[cfg(feature = "curve")]
+/// Keeps native real coordinates on both sides of the region adapter.
+pub use curve::RawCurveRegion;
+#[cfg(feature = "curve")]
+/// Selects host scalar conversions while retaining the native filled region.
+pub use curve::ScalarCurve;
+/// Provides the native coordinate type shared by the mesh and region adapters.
 pub use hyperreal::Real;
-pub use mesh::{
-    GraphicsMesh, IndexedMeshBuffers, MeshVertex, RawTriangleMesh, ScalarMesh,
-    TriangleMeshF32, TriangleMeshF64, TriangleMeshI128,
-};
-pub use scalar::{AdapterError, AdapterResult, F32, F64, I128, RawReal, ScalarAdapter};
+/// Shares flat-shaded display data without carrying source fidelity guarantees.
+pub use mesh::GraphicsMesh;
+/// Pairs exported host positions with triangle indices, omitting normals and receipts.
+pub use mesh::IndexedMeshBuffers;
+/// Pairs one display position with its flat-shading normal.
+pub use mesh::MeshVertex;
+/// Keeps native real coordinates on both sides of the mesh adapter.
+pub use mesh::RawTriangleMesh;
+/// Selects host scalar conversions while retaining the native triangle mesh.
+pub use mesh::ScalarMesh;
+/// Accepts exact finite binary32 values and permits rounding on mesh export.
+pub use mesh::TriangleMeshF32;
+/// Accepts exact finite binary64 values and permits rounding on mesh export.
+pub use mesh::TriangleMeshF64;
+/// Accepts integer inputs and requires representable integers on coordinate export.
+pub use mesh::TriangleMeshI128;
+/// Distinguishes scalar conversion failures from geometry and graphics errors.
+pub use scalar::AdapterError;
+/// Propagates adapter failures across conversion and modeling steps.
+pub use scalar::AdapterResult;
+/// Imports finite `f32` values exactly and requests a lossy binary32 view on export.
+pub use scalar::F32;
+/// Imports finite `f64` values exactly, so `0.1_f64` differs from the ratio 1/10.
+pub use scalar::F64;
+/// Exports only recognized rational values that fit exactly in a signed 128-bit integer.
+pub use scalar::I128;
+/// Passes native reals through without projection, cloning on export.
+pub use scalar::RawReal;
+/// Defines how host values enter native geometry and how to convert results back.
+pub use scalar::ScalarAdapter;
 
 /// Axis-aligned bounds expressed in the adapter's host scalar type.
 ///
