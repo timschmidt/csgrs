@@ -1,8 +1,8 @@
-#![cfg(feature = "curve")]
 //! Sampling fidelity is separate from a certified topology decision.
 //! These witnesses check selected polygonal rounded rectangles through exact area,
 //! tangent vertices, composition, policy transitions and optional format boundaries.
 //! They do not establish analytic circular-boundary fidelity for arbitrary sampling.
+#![cfg(feature = "curve")]
 /// Shared unresolved-expression fixtures for testing certainty and strict retries.
 #[path = "support/uncertainty.rs"]
 mod uncertainty;

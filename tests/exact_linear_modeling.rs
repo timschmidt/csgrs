@@ -1,7 +1,7 @@
-#![cfg(feature = "curve")]
 //! Exact line profiles keep their meaning across triangulation and extrusion.
 //! Rational area/volume and allowed-coordinate witnesses cover a rectangle with
 //! a square hole, both at the origin and translated beyond binary64 range.
+#![cfg(feature = "curve")]
 #[path = "support/uncertainty.rs"]
 /// Proved scalar control and independent unresolved-zero fixture for adapter failures.
 mod uncertainty;

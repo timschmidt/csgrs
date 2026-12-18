@@ -1,6 +1,6 @@
-#![cfg(feature = "wasm")]
 //! Host Rust witnesses for JS-facing receipt and query-state wrappers.
 //! These exercise native wrapper methods, not generated JavaScript or a browser runtime.
+#![cfg(feature = "wasm")]
 
 /// Shared unresolved-expression fixtures for strict/terminal-policy transitions.
 #[path = "support/uncertainty.rs"]

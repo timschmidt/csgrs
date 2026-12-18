@@ -1,3 +1,7 @@
+//! Check joint evaluation of sn, cn, dn and Jacobi epsilon. Compare separate
+//! calls, exact shared identities and endpoint forms, then exercise parameter
+//! admission and cancellation during refinement.
+
 use hyperreal::{Rational, Real};
 /// Shared twenty-two scalar recipes for combined-output equivalence and relation checks.
 #[path = "support/representations.rs"]

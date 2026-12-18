@@ -1,5 +1,5 @@
-#![cfg(feature = "taylor-evolution")]
 //! Compare default Taylor-mode ODE recurrence with explicitly selected stage formulas.
+#![cfg(feature = "taylor-evolution")]
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::{EvolutionOptions, EvolutionRequest},

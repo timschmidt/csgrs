@@ -1,6 +1,6 @@
-#![cfg(all(feature = "curve", feature = "metaballs"))]
 //! Public planar metaball failures and independently derived sampled geometry.
 //! Exact expectations concern normalized-field marching-squares chords, not the continuous level set.
+#![cfg(all(feature = "curve", feature = "metaballs"))]
 #[path = "support/uncertainty.rs"]
 /// Shared proved-zero control and independently unresolved identity for radius validation.
 mod uncertainty;

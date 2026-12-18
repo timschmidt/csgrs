@@ -1,5 +1,5 @@
-#![cfg(feature = "qr-evolution")]
 //! Automatic frame choices, exact source projections and publication under shared budgets.
+#![cfg(feature = "qr-evolution")]
 use hyperdynamics::field::{
     EnclosedVectorField, EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     coordinates::{

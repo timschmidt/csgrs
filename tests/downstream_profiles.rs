@@ -1,4 +1,3 @@
-#![cfg(feature = "curve")]
 //! Curved, offset and twisted profiles (families 2, 3 and 4).
 //!
 //! Downstream CAD workloads migrated into acceptance gates: each test
@@ -10,6 +9,7 @@
 //! independently derived exact oracle where one is feasible. A binary64
 //! tolerance or a sampled-profile bound is a smoke check, labelled as such,
 //! never an exactness certificate.
+#![cfg(feature = "curve")]
 
 /// Shared strict geometry, evidence-flag and index-topology test helpers.
 #[allow(dead_code)]

@@ -8,6 +8,28 @@ import unittest
 from check_rustdoc_tests import test_coverage
 
 
+class IntegrationSummaries(unittest.TestCase):
+    """Guard crate documentation when Cargo builds an empty feature-gated harness."""
+
+    def test_summary_precedes_crate_gate(self):
+        """Rustdoc drops inner comments following a false crate-level cfg."""
+        root = Path(__file__).resolve().parents[1]
+        sources = [*root.glob("tests/*.rs"), *root.glob("crates/**/tests/*.rs")]
+        misplaced = []
+        for source in sorted(sources):
+            if not (source.parents[1] / "Cargo.toml").is_file():
+                continue
+            lines = source.read_text(encoding="utf-8").splitlines()
+            for line in lines:
+                if line.startswith("//!") and line[3:].strip():
+                    break
+                if line.startswith("#![cfg("):
+                    if any(comment.startswith("//!") for comment in lines):
+                        misplaced.append(str(source.relative_to(root)))
+                    break
+        self.assertEqual(misplaced, [], "move //! summaries above #![cfg(...)]")
+
+
 class ExpandedTests(unittest.TestCase):
     """Check function documentation independently of generated descriptors."""
 

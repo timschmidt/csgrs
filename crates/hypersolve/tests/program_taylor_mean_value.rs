@@ -1,7 +1,7 @@
-#![cfg(feature = "taylor-model")]
 //! The mean-value remainder for order-one Taylor models encloses the function
 //! at every sampled point, reuses the regular Jacobian, and is refused at
 //! other orders.
+#![cfg(feature = "taylor-model")]
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::{Rational, Real};
 use hypersolve::{

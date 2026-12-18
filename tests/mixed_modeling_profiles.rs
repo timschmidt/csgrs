@@ -1,9 +1,9 @@
-#![cfg(feature = "curve")]
 //! R04: an unrelated curved component must not quantize an exact line member.
 //!
 //! The circular sibling is deliberately sampled by these modeling operations.
 //! Its construction qualification must coexist with the other component's exact
 //! authored coordinates. This does not claim an analytic circular mesh.
+#![cfg(feature = "curve")]
 
 use csgrs::{
     GeometryCertainty, GeometryContext, GeometryOutcome, Real, TriangleMesh, curve, solid,

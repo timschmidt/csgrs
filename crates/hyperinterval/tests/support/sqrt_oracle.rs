@@ -4,6 +4,8 @@ use rug::{Complete, Float, Rational as Q, float::Round};
 
 #[path = "dyadic_oracle.rs"]
 mod dyadic_oracle;
+/// Transfer dyadic inputs and candidate square roots exactly for rational squaring.
+///
 pub use dyadic_oracle::q;
 
 /// Verify tight outward grid bounds for a nonempty, clipped input `[a,b]`.

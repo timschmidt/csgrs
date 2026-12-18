@@ -4,7 +4,12 @@ use rug::Rational;
 #[path = "grid_oracle.rs"]
 /// Exact binary scale conversion and directed rational grid rounding.
 mod grid_oracle;
-pub use grid_oracle::{bounds, q};
+/// Round rational component bounds outward to multiples of the requested power of two.
+///
+pub use grid_oracle::bounds;
+/// Recover the exact rational value of a finite dyadic endpoint.
+///
+pub use grid_oracle::q;
 /// Total ordering for rational values with the two infinite bound directions.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum End {

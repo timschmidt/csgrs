@@ -1,10 +1,10 @@
-#![cfg(any(feature = "truetype-text", feature = "hershey-text"))]
 //! Native text boundary witnesses for exact placement, typed failures and composition.
 //!
 //! Synthetic font data supplies independent square/arch/layout expectations;
 //! retained real-font and Hershey workloads add coverage without replacing those
 //! oracles. Optional STL checks compare the format's quantized position set, not
 //! fidelity to the original exact font outlines.
+#![cfg(any(feature = "truetype-text", feature = "hershey-text"))]
 
 /// Shared certified-zero control and independently unresolved sine-addition fixture.
 #[path = "support/uncertainty.rs"]

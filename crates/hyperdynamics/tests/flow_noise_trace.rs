@@ -1,5 +1,5 @@
-#![cfg(all(feature = "flow-noise", feature = "dispatch-trace"))]
 //! Dispatch regression for the shipped manually stepped affine shear example.
+#![cfg(all(feature = "flow-noise", feature = "dispatch-trace"))]
 #[path = "../examples/flow_noise.rs"]
 /// Run the same example entry point that users execute.
 mod shipped_example;

@@ -1,3 +1,7 @@
+//! Check unwrapped real inverses of Legendre F and E against independent
+//! MPFR references and exact composition identities. Exercise quarter periods,
+//! tiny displacements and uncertainty about the parameter domain.
+
 use hyperreal::{Problem, Rational, Real, RealSign};
 use std::sync::{
     Arc,

@@ -1,5 +1,5 @@
-#![cfg(feature = "flow-sensitivity")]
 //! Certified initial-state sensitivity against independent references.
+#![cfg(feature = "flow-sensitivity")]
 use std::sync::Arc;
 
 use hyperdynamics::field::{

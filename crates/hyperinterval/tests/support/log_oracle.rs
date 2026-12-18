@@ -4,6 +4,8 @@ use rug::{Float, Rational, float::Round};
 /// Exact rational scaling and directed rounding for the fixture’s output grid.
 #[path = "grid_oracle.rs"]
 mod grid_oracle;
+/// Supply exact rational endpoints for the logarithm and its clipped domain.
+///
 pub use grid_oracle::q;
 /// Check the grid-rounded logarithm of rational endpoints with positive upper
 /// bound using 4096-bit directed MPFR. A nonpositive lower bound requires a

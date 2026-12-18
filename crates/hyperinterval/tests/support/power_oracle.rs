@@ -4,7 +4,18 @@ use rug::{Rational, ops::Pow};
 /// Convert public components into ordered GMP endpoints for independent comparison.
 #[path = "set_oracle.rs"]
 mod set_oracle;
-pub use set_oracle::{End, Source, actual, q};
+/// Include infinite directions when comparing one-sided power and root limits.
+///
+pub use set_oracle::End;
+/// Supply ordered endpoints for one power input, with `None` for empty.
+///
+pub use set_oracle::Source;
+/// Read power image components in returned order, rejecting empty components.
+///
+pub use set_oracle::actual;
+/// Convert signed dyadic fixtures to rationals before splitting the domain at zero.
+///
+pub use set_oracle::q;
 /// Return the finite origin used to partition the source.
 fn zero() -> End {
     End::Value(0.into())

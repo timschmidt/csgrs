@@ -4,6 +4,8 @@ use rug::{Float, Rational, float::Round};
 /// Exact rational scaling and directed rounding for the fixture’s output grid.
 #[path = "grid_oracle.rs"]
 mod grid_oracle;
+/// Scale integer fixtures by a binary exponent before directed exponential evaluation.
+///
 pub use grid_oracle::q;
 
 /// Compare both finite bounds against 4096-bit directed MPFR exponentials

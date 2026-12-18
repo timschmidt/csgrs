@@ -1,9 +1,8 @@
-#![cfg(feature = "serde")]
-
 //! Native graph-domain rejection and checked Real replay composition fixtures.
 //! Invalid partial functions must remain errors beneath outer identities and
 //! collections; valid recipes retain exact wire structure and remain consumable.
 //! This finite corpus does not prove arbitrary imported graph validity.
+#![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real};
 use serde_json::{Value, json};

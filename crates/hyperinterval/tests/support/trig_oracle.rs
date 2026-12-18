@@ -4,10 +4,14 @@ use rug::{Float, Rational, float::Round};
 /// Convert directed rational endpoints into exact bounds on the output grid.
 #[path = "grid_oracle.rs"]
 mod grid_oracle;
+/// Form exact rational arguments for sine and cosine bounds.
+///
 pub use grid_oracle::q;
 /// Independent quarter-turn bounds and phase-index selection.
 #[path = "phase_oracle.rs"]
 mod phase_oracle;
+/// Bracket π/2 with directed 4096-bit MPFR values for locating extrema.
+///
 pub use phase_oracle::half_pi;
 use phase_oracle::index;
 /// Enclose the function at a rational input by evaluating the rounded MPFR input in both directions.

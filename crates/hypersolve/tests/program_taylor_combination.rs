@@ -1,5 +1,5 @@
-#![cfg(feature = "taylor-combination")]
 //! Independent Taylor operands joined by symbol, including exact truncation, subdomain queries and bounded retries.
+#![cfg(feature = "taylor-combination")]
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::Real;
 use hypersolve::{

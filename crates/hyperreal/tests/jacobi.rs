@@ -1,3 +1,7 @@
+//! Check real Jacobi sn, cn and dn against independent inverse-integral
+//! references, quarter-period values and retained identities. Exercise the
+//! positive dn branch, mismatched arguments and unresolved parameter bounds.
+
 use hyperreal::{Problem, Rational, Real, RealSign};
 use std::sync::{
     Arc,

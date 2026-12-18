@@ -1,6 +1,6 @@
-#![cfg(feature = "metaballs")]
 //! Preserve the published rendering and benchmark workloads through exact extraction.
 //! Native sample decisions and bounded mesh invariants do not certify the continuous field's surface.
+#![cfg(feature = "metaballs")]
 use csgrs::{
     GeometryCertainty, GeometryContext, Real,
     solid::{self, MetaBall},

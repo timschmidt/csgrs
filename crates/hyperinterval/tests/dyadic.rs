@@ -1,5 +1,5 @@
-#![cfg(feature = "dyadic")]
 //! Independent integer and rational expectations for grid arithmetic, exact set operations and replay.
+#![cfg(feature = "dyadic")]
 use hyperinterval::{DyadicBudget, DyadicInterval, IntervalError, SignSet};
 use num_bigint::BigInt;
 

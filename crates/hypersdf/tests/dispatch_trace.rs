@@ -1,5 +1,5 @@
-#![cfg(feature = "dispatch-trace")]
 //! Predicate dispatch counts for field point and cell queries.
+#![cfg(feature = "dispatch-trace")]
 
 use hyperlattice::{Matrix4, Vector3};
 use hyperlimit::Point3;

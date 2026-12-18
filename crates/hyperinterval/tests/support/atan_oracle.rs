@@ -7,6 +7,8 @@ use rug::{
 /// Convert directed rational endpoints into exact bounds on the output grid.
 #[path = "grid_oracle.rs"]
 mod grid_oracle;
+/// Transfer dyadic arctangent inputs and result bounds to exact GMP rationals.
+///
 pub use grid_oracle::q;
 /// Check that a nonempty finite result equals the given rational bounds rounded outward to the requested grid.
 pub fn finite(result: &DyadicInterval, lower: Rational, upper: Rational, precision: i32) {

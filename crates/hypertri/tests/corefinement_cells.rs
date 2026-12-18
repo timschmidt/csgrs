@@ -1,8 +1,7 @@
-#![cfg(feature = "cdt")]
-
 //! Common-cell regression extracted from the retained 26-box Boolean fixture.
 //! Coordinates are exact integer multiples of its x=3 projection. Outside
 //! constraints differ; the bounded five-vertex cell and its vertex order agree.
+#![cfg(feature = "cdt")]
 
 use hypertri::{
     Constraint, ExactPoint, PredicatePolicy, Real, TriangulationCertainty, TriangulationContext,

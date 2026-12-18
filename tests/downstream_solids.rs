@@ -1,4 +1,3 @@
-#![cfg(feature = "curve")]
 //! Near-coincident rotations and the viral planter (families 5 and 6).
 //!
 //! Downstream CAD workloads migrated into acceptance gates: each test
@@ -10,6 +9,7 @@
 //! independently derived exact oracle where one is feasible. A binary64
 //! tolerance or a sampled-profile bound is a smoke check, labelled as such,
 //! never an exactness certificate.
+#![cfg(feature = "curve")]
 
 /// Shared exact scalar, native validity, topology and signed-volume assertions.
 #[allow(dead_code)]

@@ -3,9 +3,18 @@ use hyperinterval::{DomainCoverage, DyadicInterval, IntervalError, IntervalSet2,
 #[path = "set_oracle.rs"]
 /// Convert the returned components to independently ordered rational endpoints.
 mod set_oracle;
-pub use set_oracle::{End, Source, actual};
-// Fuzz and cost consumers also construct exact scaled source values.
+/// Order finite quotient endpoints between the two infinite limits.
+///
+pub use set_oracle::End;
+/// Represent a connected numerator or denominator by its bounds, with `None` for empty.
+///
+pub use set_oracle::Source;
+/// Read quotient components in returned order, rejecting empty components.
+///
+pub use set_oracle::actual;
 #[allow(unused_imports)]
+/// Scale source mantissas exactly for the division cost and fuzz fixtures.
+///
 pub use set_oracle::q;
 /// The exact rational origin in the extended ordering.
 fn zero() -> End {

@@ -4,10 +4,23 @@ use rug::{Float, Integer, Rational, float::Round};
 #[path = "set_oracle.rs"]
 /// Exact outward grid rounding and extraction of ordered component endpoints.
 mod set_oracle;
-pub use set_oracle::{End, Source, actual, q};
+/// Order finite branch endpoints and infinite limits at poles.
+///
+pub use set_oracle::End;
+/// Supply one connected argument range, with `None` for empty.
+///
+pub use set_oracle::Source;
+/// Read tangent or cotangent components in returned order, rejecting empty components.
+///
+pub use set_oracle::actual;
+/// Convert dyadic inputs and bounds to exact rationals for branch comparisons.
+///
+pub use set_oracle::q;
 #[path = "phase_oracle.rs"]
 /// Directed π/2 bounds for independent quarter-turn indices.
 mod phase_oracle;
+/// Use directed 4096-bit MPFR bounds on π/2 to locate tangent and cotangent poles.
+///
 pub use phase_oracle::half_pi;
 /// Number the branches between consecutive poles using the floor of the
 /// signed quarter-turn index (shifted by one for tangent) divided by two.

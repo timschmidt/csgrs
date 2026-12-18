@@ -1,6 +1,6 @@
-#![cfg(feature = "metaballs")]
 //! Invalid metaballs and failed samples must not publish successful geometry.
 //! Independent coordinate/volume expectations describe normalized-field Surface Nets output.
+#![cfg(feature = "metaballs")]
 #[path = "support/uncertainty.rs"]
 /// Shared proved-zero control and independently unresolved radius witness.
 mod uncertainty;

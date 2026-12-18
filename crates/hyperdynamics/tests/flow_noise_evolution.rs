@@ -1,5 +1,5 @@
-#![cfg(feature = "flow-noise-evolution")]
 //! End-to-end flow enclosures, resource failures and replay from independent source data.
+#![cfg(feature = "flow-noise-evolution")]
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition,
     evolution::EvolutionOptions,

@@ -1,8 +1,7 @@
-#![cfg(feature = "serde")]
-
 //! Checked Real replay validates operand domains and the ranges required by
 //! stored kernels, visiting children first. Raw Computable decoding can admit
 //! opaque operands whose domain it cannot refute.
+#![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real};
 use serde_json::{Value, json};

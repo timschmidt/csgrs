@@ -34,7 +34,7 @@ fn policy() -> PredicatePolicy {
     PredicatePolicy::STRICT
 }
 
-/// Build the positively oriented square [0,4]².
+/// Build the positively oriented square `[0, 4]²`.
 fn rectangle() -> Contour2 {
     Contour2::from_bulge_vertices(&[
         vertex(0, 0, 0),

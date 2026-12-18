@@ -1,6 +1,6 @@
-#![cfg(feature = "sdf")]
 //! An unresolved or invalid sampled field must not publish successful geometry.
 //! Field expression evaluation, meshing policy, diagnostics and sampled geometry have separate contracts.
+#![cfg(feature = "sdf")]
 #[path = "support/uncertainty.rs"]
 /// Shared proved-zero control and independently unresolved sample/branch witness.
 mod uncertainty;

@@ -1,4 +1,3 @@
-#![cfg(feature = "curve")]
 //! Constant-section enclosures through the public modeling API.
 //!
 //! An enclosure here is a planar outer region, an inner region obtained by a
@@ -16,6 +15,7 @@
 //! binary64 volume smoke bound. Empty symmetric differences check agreement
 //! between modeling paths through the production kernel, not an independent
 //! universal set oracle.
+#![cfg(feature = "curve")]
 
 /// Shared exact scalar, native validity, evidence-flag and index-topology checks.
 #[allow(dead_code)]

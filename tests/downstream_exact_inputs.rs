@@ -1,4 +1,3 @@
-#![cfg(feature = "curve")]
 //! Exact literals, and line and circle relations (families 1, 7 and 8).
 //!
 //! Downstream CAD workloads migrated into acceptance gates: each test
@@ -10,6 +9,7 @@
 //! independently derived exact oracle where one is feasible. A binary64
 //! tolerance or a sampled-profile bound is a smoke check, labelled as such,
 //! never an exactness certificate.
+#![cfg(feature = "curve")]
 
 /// Shared strict scalar, bounds, topology and winding-volume assertions.
 #[allow(dead_code)]

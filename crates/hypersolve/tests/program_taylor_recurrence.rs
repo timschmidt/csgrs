@@ -1,5 +1,5 @@
-#![cfg(feature = "taylor-model")]
 //! Integral remainders bounded by interval Taylor-mode recurrences.
+#![cfg(feature = "taylor-model")]
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hyperreal::Real;
 use hypersolve::{

@@ -1,5 +1,5 @@
-#![cfg(feature = "taylor-flow")]
 //! Closure and resource witnesses for Taylor endpoints with shared affine uncertainty.
+#![cfg(feature = "taylor-flow")]
 
 use hyperdynamics::field::{
     EnclosureBudget, EnclosurePolicy, ExpressionField, FieldDefinition, picard::PicardProposal,

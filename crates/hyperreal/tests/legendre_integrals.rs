@@ -1,3 +1,7 @@
+//! Check complete and incomplete real Legendre integrals of both kinds.
+//! Compare independent series and AGM references and test that full turns
+//! and small offsets survive amplitude reduction.
+
 use hyperreal::{Problem, Rational, Real, RealSign};
 use std::sync::{
     Arc,

@@ -1,4 +1,3 @@
-#![cfg(feature = "curve")]
 //! Exact line profiles keep their coordinates through sweep, twisted extrusion
 //! and segmented revolution, as they already do through ordinary extrusion.
 //!
@@ -10,6 +9,7 @@
 //! Finite query grids and volume comparisons are scoped regression witnesses,
 //! not general proofs of set equality or closure for arbitrary profiles.
 //! Optional STL replay is explicitly qualified as coordinate projection.
+#![cfg(feature = "curve")]
 
 use csgrs::errors::{ValidationError, ValidationErrorKind};
 use csgrs::{GeometryCertainty, GeometryContext, Real, TriangleMesh, curve, solid};

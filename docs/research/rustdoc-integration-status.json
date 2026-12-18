@@ -317,7 +317,7 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "4cc91b7d7e57350fd567f63a8e350b298aeb046a005143b313590860d1a1e1d4",
       "review_base_revision": "cc612d08c",
-      "reviewed_sha256": "bddcda55356161dc419c87fbc9a76d9f7281cd30ccf5befb4f1d267c63031523",
+      "reviewed_sha256": "b371b86ec183ac665c1862af9f17464fbcd670bf98b8abe504e53984904bffb8",
       "generated_scope": "All-feature test harness executed. Generated harness and PartialEq implementation documentation remain open."
     },
     {
@@ -335,7 +335,7 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "6af73c2ead87d8e85c8fd39b430a016d88fb6875a5213fc8a74199b14663c517",
       "review_base_revision": "cc91d1610",
-      "reviewed_sha256": "0b96ca906a7794c776f7c4cb67cd9f462e6e3bfd998718589219efe6b360203d",
+      "reviewed_sha256": "e0479f206d9e7fba7a16555ee740c233cf894c8e421c6b8e4d318ae221600e03",
       "generated_scope": "Reviewed all fixtures and support declarations. Fifteen tests registered in the expanded native harness and passed, including fresh-process replay, omitted policy fields, maximum cutoff and exact rational endpoint containment."
     },
     {
@@ -344,7 +344,7 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "eb552168f08062c8fefae70fe409487817ba3d1f0db7daa2f50b3521bfb23183",
       "review_base_revision": "3598a9cc1",
-      "reviewed_sha256": "88d5ef5294397fc2c581f6af969a3eee2568575391bcaacdfe0a3ce2f2fd6ae3",
+      "reviewed_sha256": "2a34df13b68ca6a1971eb4817934f80abb728da6aaa8b6f8a309e8ad4e370f3a",
       "generated_scope": "Reviewed both stepwise and automatic two-rate trajectories, independent whole-tube bounds, shared columns, residuals, retry, history destruction, and file-based source replay. Checked the native and guest harnesses, including a native small-stack thread test and native-parent/WASI-child replay."
     },
     {
@@ -353,7 +353,7 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "27300f72ea147834f4e30ea9209fb048d35871611fdb1420791822efbe597e6a",
       "review_base_revision": "3598a9cc1",
-      "reviewed_sha256": "af064f382a2eaa4acebe3569362048e587a751c0a7fe0da0f94eb9dbe0feea7a",
+      "reviewed_sha256": "cfc2530c7a159124328729a8861b7e7d25a1a6dcc5eb08869fcd2171ee21d9d8",
       "generated_scope": "Reviewed all source-specific derivative assertions, analytic series brackets, conjugations, budget boundaries and fresh replays. Exclusion tests now compare the complete closed rational reference interval with the exact dyadic output. Verified all-feature and minimal sensitivity harnesses. Checked the fixed-grid shear regression at three horizons. It requires the exact dyadic numerator to grow from one to four bits at a fixed binary exponent."
     },
     {
@@ -362,7 +362,7 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "a46513edb9b8ce901760159387bab10d5a24ba3523c60463bc142586e5913127",
       "review_base_revision": "3598a9cc1",
-      "reviewed_sha256": "beae9a6096362afb40c65aa6b614209c8e39c5914c9426b25358673be0ba229e",
+      "reviewed_sha256": "0c67c62374e49a80e7ce558561f40d39efbcb2253952813db635524754d83084",
       "generated_scope": "Reviewed the analytic, transport, replay, budget and schedule witnesses. Verified complete and interrupted deferred windows, downstream prefix differentiation, successful retry and manual benchmark iteration validation. Checked expanded registrations and native and WASI results."
     },
     {
@@ -813,7 +813,7 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b45d0e80063c5fbedaeacfb42e5fcd2b8fc75862f5800bb322675fdb1426f1b1",
       "review_base_revision": "2a63b397d",
-      "reviewed_sha256": "afd204b327958af6848d0c2866708d8e7cac1ddeb27c04fe335f3cf6d7225db1",
+      "reviewed_sha256": "ca4a2f03271b9166ade0eca518479943d2d4d44baa31ffea5c87bc8785503c93",
       "generated_scope": "Reviewed the full current harness, including the exact square oracle below, at and above the inclusive adaptive threshold. Checked output and monomial associations, all four Jacobian keys, and the exact intersection of both remainder forms. All seven tests passed on native and WASI. Verified private test-body rendering after quoting interval notation. Checked the adaptive and Lagrange bounds for the second output x² − y as exact dyadic intervals at half-width 2⁻¹². Rendered all fourteen authored functions."
     },
     {
@@ -831,7 +831,7 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "7347c47755a9fe8f55d08e5499d9fbd4f057c66161e6a0836f7302f0e5217c5b",
       "review_base_revision": "2a63b397d",
-      "reviewed_sha256": "1cbcb804c6788e701f85582970134d7733cdecf0fe35cb50b5c38318f36c33d8",
+      "reviewed_sha256": "61ae10c39aef10f26b3b1e13b9b92344ec12f38d4b2dfceaf152a4bcb6a2dc41",
       "generated_scope": "Seven helpers rendered. Eight test functions executed on native and WASI. Rustdoc omits test-harness functions from the standalone HTML. Verified both exact endpoint rows, the degree-two refusal and both out-of-domain cases on native and WASI. Reproduced the fourteen-entry overshoot and checked the six coefficients of the exact Riccati solution with fifteen entries. Checked twelve reachable coefficient slots under a repeated output and a dead source node. Both exact output rows are preserved. Rendered all eighteen authored functions."
     },
     {
@@ -840,7 +840,7 @@
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "b209be8b8abd5c5893d003c7f654092594556e0174bd66094b76ce9a074cc4da",
       "review_base_revision": "9a7653890",
-      "reviewed_sha256": "6f32b4038e25eca295cc3c8fe481ce4db6cf928e88205df9dc1ade5f69587d6a",
+      "reviewed_sha256": "6a8d585a1e9b205c6644580f1aacedf34778e9f12470c25923c39da565d4092a",
       "generated_scope": "Twelve helpers rendered. Five tests executed in the native test harness. Standalone HTML omits the test functions. Reproduced the bivariate convolution-table overshoot and checked exact evaluation of the successful retry at the inclusive limit. Checked warm retry and the six independently derived square-root coefficients. The nonrational formula comparison rejects a 2⁻¹⁰⁰ scratch perturbation."
     },
     {

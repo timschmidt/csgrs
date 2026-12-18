@@ -1,5 +1,5 @@
-#![cfg(feature = "serde")]
 //! Replay regressions for rational atanh range reduction and typed rejection of invalid graphs.
+#![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Problem, Rational, Real, RealSign};
 use serde_json::{Value, json};

@@ -57131,6 +57131,52 @@ Local evidence branch `rustdoc-harness-audit-20261217` at
 `0ed14ab0938f6408712a279858c6989b0079a340` retains `docs/evidence/2026-12-17-harness-audit`
 (71 files, 3,101,006 bytes, digest `a9471ea47ea0ca61811cb49ed04868b21f13e3a773794db515e31b5212ac100c`).
 
+## Integration summaries, exports and registrations (18 December 2026)
+
+At `11b097daa9839f7353f89be14abcedcd1c1d15ae`, inspected private hidden-inclusive
+test Rustdoc and expanded harnesses for P37. Used individual package
+features. The three comparisons targets require explicit features.
+Counted an empty harness only with an empty libtest entry point and no
+descriptors, including 71 expansions with trailing comments. Corrected
+the scratch wrapper to preserve jobserver descriptors and recognize
+dep-info records, then forced fresh compilation of changed targets.
+
+* Both feature selections rejected the square bounds as a link in
+  `crates/hypercurve/tests/hypercurve_contour.rs`. Quoted the bounds.
+  Added five missing Hyperreal elliptic test introductions and documented
+  22 named exports in ten `crates/hyperinterval/tests/support` oracle files.
+* In 31 harnesses, crate gates before the summary left disabled builds
+  without crate documentation. Verified all 31 failures with the gate
+  off and all 31 corrections under the same condition. Added a regression
+  to `scripts/test-rustdoc-tests.py`. Checked the original bytes and the
+  exact movements, including one formula quoted for Rustdoc, before
+  updating eight digests in `docs/research/rustdoc-integration-status.json`.
+* Matched registered names and multiplicities before and after in 46
+  affected targets, 277 default and 395 all-feature registrations.
+  These targets now have direct descriptions for every registration
+  and non-derived item in both inventories.
+
+| Features | Targets | Empty | Documented registrations | Documented non-derived items |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 884 | 147 | 6,983/7,187 | 11,870/11,958 |
+| All | 887 | 0 | 8,419/8,623 | 13,202/13,290 |
+
+The remaining 204 registration and 88 non-derived item gaps are in the
+three Hypercurve suites for curves, intersections and region promotion.
+Derived members are separate. This inventory combines fresh affected
+reports with unchanged baseline reports. It does not establish semantic
+review of the full population.
+
+Passed 59 default and 128 all-feature release cases in the first 15
+targets, 111 all-feature debug cases in 12 targets and 153 release
+cases in 19 targets with the relevant features, plus both ignored solids
+cases run separately. Formatting, 115 review hashes and 20 audit tests
+passed. No production changes. Full workflows were waived.
+
+Local evidence branch `rustdoc-integration-recheck-20261218` at
+`a542744b6985b8b71f836282b1f585a32324c076` retains `docs/evidence/2026-12-18-integration-recheck`
+(65 files, 2,994,837 bytes, digest `3cb3a8c1c054c711556807c7ad5c90a7bbf4274c190ec2f90412eefe9c0d685b`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

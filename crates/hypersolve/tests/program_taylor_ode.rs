@@ -1,5 +1,5 @@
+//! Taylor-mode ODE coefficients `x_(k+1) = [f(t, x)]_k / (k + 1)` over boxes.
 #![cfg(feature = "taylor-model")]
-//! Taylor-mode ODE coefficients x_(k+1) = [f(t, x)]_k / (k + 1) over boxes.
 use hyperinterval::{DyadicBudget, DyadicInterval};
 use hypersolve::{
     Expr, SymbolId,

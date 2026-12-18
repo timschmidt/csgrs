@@ -1,3 +1,7 @@
+//! Check Carlson RF and RD on finite real fixtures, including coincident
+//! arguments and extreme scales. Compare independent integrand series and
+//! AGM values, and exercise invalid domains, refinement and replay.
+
 use hyperreal::{Problem, Rational, Real, RealSign};
 use rug::{Float, float::Constant};
 use std::sync::{

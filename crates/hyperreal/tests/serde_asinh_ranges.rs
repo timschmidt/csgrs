@@ -1,5 +1,5 @@
-#![cfg(feature = "serde")]
 //! Replay regressions for asinh range rechecking, signed bounds, and subsequent arithmetic.
+#![cfg(feature = "serde")]
 
 use hyperreal::{Computable, Rational, Real, RealSign};
 use serde_json::{Value, json};
