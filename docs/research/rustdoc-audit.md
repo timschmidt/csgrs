@@ -59427,6 +59427,44 @@ Local evidence branch `rustdoc-manifest-docs-20261218` at
 `632184192d5e5b498c5dde33f4eb1bbad58a1f3e` retains `docs/evidence/2026-12-18-manifest-docs`
 (40 files, 719,565 bytes, digest `5fa68bfa97788b3f01e339c0f6f7c68c9e636e6b0f6a4ec3119995fd7ef0ae04`).
 
+## VTM converter argument and file errors (18 December 2026)
+
+At `8be8f732674f78d5ca3d0ec784f4bdf340b38879`, both converters ignored extra arguments
+and panicked on file creation errors. Missing and malformed OBJ files,
+root paths and a non-UTF-8 operand also panicked in the voxelizer.
+A newline in an OBJ destination name emitted an extra vertex record.
+
+In `crates/hypervoxel/voxelis/src/io/export.rs` the file writers
+now return header, compression and I/O errors including failed flushes.
+The existing panic wrappers delegate to those writers. OBJ names with
+CR or LF are rejected before opening the file. Updated
+`crates/hypervoxel/voxelis/tests/vtm.rs`,
+`crates/hypervoxel/vtm-export/src/main.rs`,
+`crates/hypervoxel/vtm-export/README.md`,
+`crates/hypervoxel/vtm-voxelize/src/main.rs` and
+`crates/hypervoxel/vtm-voxelize/README.md` for argument admission,
+buffered OBJ errors and destination preservation (P6, P35–P38).
+Partial writes remain possible. The sampler and graph serializer
+retain their grid, resource and invariant panic boundaries.
+
+Twelve CLI failures returned status 1. A native non-UTF-8 source path
+succeeded. The relative-index fixture produced byte-identical VTM and
+OBJ output to the parent and six oriented squares. The first probe
+confused 24 face-local records with eight distinct corners. Checked
+multiplicity, normals, winding and shared diagonals on retry.
+
+Passed 200 combined tests including doctests, seven minimal CLI tests,
+five VTM-only tests, 21 release tests and five legacy-adapter tests.
+Private HTML and JSON checked the changed Rust sources in minimal
+(with VTM enabled for Voxelis) and all-feature builds. Expanded lists
+covered 54 and 112 test registrations. All-target all-feature Clippy
+for Voxelis and both CLIs, formatting, 22 inventory tests and 115
+integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-vtm-errors-20261218` at
+`69362da211254fa5bd147713d721e726cc42ed40` retains `docs/evidence/2026-12-18-vtm-errors`
+(50 files, 607,804 bytes, digest `332d70e3bbe64bfb27342be6cfdf6f413910be7d91159bb8853817ca463e8e78`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

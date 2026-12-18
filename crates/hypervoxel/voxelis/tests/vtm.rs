@@ -151,6 +151,8 @@ fn invalid_name_preserves_existing_destination() {
         )))
         .is_err()
     );
+    let error = voxelis::io::export::write_vtm(&"é".repeat(128), &path, &model).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     assert_eq!(std::fs::read(path).unwrap(), b"previous model");
 }
 
@@ -180,6 +182,10 @@ fn exported_header_and_reloaded_sites() {
     let name = format!("{}x", "é".repeat(127));
     export_model_to_vtm(name.clone(), &path, &model);
     let bytes = std::fs::read(&path).unwrap();
+    let checked = dir.path().join("checked.vtm");
+    let size = voxelis::io::export::write_vtm(&name, &checked, &model).unwrap();
+    assert_eq!(size, bytes.len() as u64);
+    assert_eq!(std::fs::read(checked).unwrap(), bytes);
     assert_eq!(&bytes[..12], b"VoxTreeModel");
     assert_eq!(&bytes[12..17], &[1, 0, 0, 1, 1]);
     assert_eq!(&bytes[17..21], &4.0_f32.to_be_bytes());
@@ -262,6 +268,8 @@ fn exporters_surface_final_flush_errors() {
         return;
     }
     let model = VoxModel::<u8>::empty(MaxDepth::new(0), 1.0, 4096);
+    assert!(voxelis::io::export::write_obj("model", full, &model, Lod::new(0)).is_err());
+    assert!(voxelis::io::export::write_vtm("model", full, &model).is_err());
     assert!(
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| export_model_to_obj(
             "model".into(),
@@ -455,6 +463,27 @@ fn vtm_export_rejects_invalid_placement_before_opening() {
             export_model_to_vtm("model".into(), &path, &model);
         }));
         assert!(result.is_err(), "scale {scale}, bound {bound}");
+        let error = voxelis::io::export::write_vtm("model", &path, &model).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(std::fs::read(&path).unwrap(), b"previous model");
     }
+}
+
+/// A name must not add geometry records. Rejected names preserve the old file
+/// and a valid Unicode name can still be written on the next attempt.
+#[cfg(feature = "numeric_voxel_impls")]
+#[test]
+fn obj_name_is_one_record() {
+    use voxelis::{Lod, MaxDepth, io::export::write_obj, world::VoxModel};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.obj");
+    std::fs::write(&path, b"previous model").unwrap();
+    let model = VoxModel::<u8>::empty(MaxDepth::new(0), 1.0, 4096);
+    for bad in ["x\nv 0 0 0", "x\rf 1 2 3"] {
+        let error = write_obj(bad, &path, &model, Lod::new(0)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous model");
+    }
+    write_obj("café", &path, &model, Lod::new(0)).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "o café\n");
 }

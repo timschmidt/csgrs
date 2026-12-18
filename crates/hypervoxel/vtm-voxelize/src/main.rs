@@ -1,10 +1,13 @@
 //! Sample an OBJ triangle surface on a voxel grid and save its VTM model.
 
-use std::path::Path;
+use std::{ffi::OsString, fs::File, io::BufReader, path::Path};
 
 use voxelis::{
     MaxDepth,
-    io::{Obj, export::export_model_to_vtm},
+    io::{
+        Obj,
+        export::{ByteSize, write_vtm},
+    },
 };
 use voxelis_voxelize::Voxelizer;
 
@@ -31,21 +34,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "tracy")]
     let _span = tracy_client::span!("vtm-voxelize");
 
-    if std::env::args().len() < 5 {
-        eprintln!(
-            "Usage: {} <max_depth> <chunk_size_in_m> <input.obj> <output.vtm>",
-            std::env::args().next().unwrap()
+    run(&std::env::args_os().skip(1).collect::<Vec<_>>())
+}
+
+/// Validate the four operands before loading the triangle records. Only the
+/// numeric arguments and embedded model name need UTF-8. File and OBJ syntax
+/// errors propagate. Unrepresentable chunk indices or pool exhaustion can
+/// still panic inside the sampler.
+fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
+    let [depth, size, input, output] = args else {
+        return Err(
+            "Usage: vtm-voxelize <max_depth> <chunk_size_in_m> <input.obj> <output.vtm>".into(),
         );
-        std::process::exit(1);
+    };
+    let max_depth = parse_depth(depth.to_str().ok_or("invalid decimal depth")?)?;
+    let chunk_size = parse_chunk_size(size.to_str().ok_or("invalid chunk size")?)?;
+    let input = Path::new(input);
+    let output = Path::new(output);
+    let name = output
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("output path needs a UTF-8 file stem")?;
+    if name.len() > u8::MAX as usize {
+        return Err("VTM names must fit in 255 bytes".into());
     }
-
-    let max_depth = std::env::args().nth(1).unwrap();
-    let chunk_size = std::env::args().nth(2).unwrap();
-    let input = std::env::args().nth(3).unwrap();
-    let output = std::env::args().nth(4).unwrap();
-
-    let max_depth = parse_depth(&max_depth)?;
-    let chunk_size = parse_chunk_size(&chunk_size)?;
 
     let memory_budget = usize::try_from(16_u64 << 30)
         .map_err(|_| "the 16 GiB interner budget exceeds the host address width")?;
@@ -55,25 +67,87 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Chunk size: {chunk_size}m");
     println!("Memory budget: {memory_budget} bytes");
 
-    let input = Path::new(&input);
-    let output = Path::new(&output);
-
-    let name = output.file_stem().unwrap().to_str().unwrap().to_string();
-
-    let obj = Obj::parse(&input);
+    println!("Parsing obj file: {}", input.display());
+    let obj = Obj::read(BufReader::new(File::open(input)?))?;
+    println!("Parsed obj file: {}", input.display());
+    println!("Vertices: {}", obj.vertices.len());
+    println!("Faces: {}", obj.faces.len());
+    println!("Size: {:?}", obj.size);
+    println!("AABB: {:?}, {:?}", obj.aabb.0, obj.aabb.1);
 
     let mut voxelizer = Voxelizer::empty(max_depth, chunk_size, obj, memory_budget);
     voxelizer.voxelize();
 
-    export_model_to_vtm(name, &output, &voxelizer.model);
+    let bytes = write_vtm(name, output, &voxelizer.model)?;
+    println!(
+        "Exported VTM model to {} ({})",
+        output.display(),
+        ByteSize(usize::try_from(bytes)?)
+    );
     Ok(())
 }
 
-/// CLI depth values must have the same domain as tree depths even when the
-/// supplied decimal integer is wider than a byte.
+/// Check the command line before a mesh or node pool is allocated.
 #[cfg(test)]
 mod tests {
-    use super::{parse_chunk_size, parse_depth};
+    use super::{parse_chunk_size, parse_depth, run};
+
+    /// Invalid syntax and unencodable model names take precedence over input I/O.
+    #[test]
+    fn validate_operands_before_file_access() {
+        let mut args = ["1", "1", "Cargo.toml/mesh.obj", "out.vtm"]
+            .map(std::ffi::OsString::from)
+            .to_vec();
+        assert!(
+            run(&args[..3])
+                .unwrap_err()
+                .to_string()
+                .starts_with("Usage:")
+        );
+        args.push("extra".into());
+        assert!(run(&args).unwrap_err().to_string().starts_with("Usage:"));
+        args.pop();
+        assert!(run(&args).unwrap_err().is::<std::io::Error>());
+        args[3] = ".".into();
+        assert!(run(&args).unwrap_err().to_string().contains("file stem"));
+        args[3] = "é".repeat(128).into();
+        assert!(run(&args).unwrap_err().to_string().contains("255 bytes"));
+    }
+
+    /// An invalid vertex is an input error before any destination access.
+    #[test]
+    fn malformed_obj_preserves_parser_error() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("vtm-bad-{}.obj", std::process::id()));
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        writeln!(file, "v bad 0 0").unwrap();
+        drop(file);
+        let result = run(&[
+            "1".into(),
+            "1".into(),
+            path.clone().into_os_string(),
+            "Cargo.toml/out.vtm".into(),
+        ]);
+        std::fs::remove_file(path).unwrap();
+        let error = result.unwrap_err().downcast::<std::io::Error>().unwrap();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("line 1"));
+    }
+
+    /// Invalid native bytes are allowed in paths but cannot supply a model name or a number.
+    #[cfg(unix)]
+    #[test]
+    fn native_operands_are_checked_without_unicode_panics() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+        for position in 0..4 {
+            let mut args = ["1", "1", "Cargo.toml/input", "out.vtm"].map(OsString::from);
+            args[position] = OsString::from_vec(b"Cargo.toml/\xff".to_vec());
+            assert_eq!(
+                run(&args).unwrap_err().is::<std::io::Error>(),
+                position == 2
+            );
+        }
+    }
 
     /// The first excluded byte and whole-byte wraparounds cannot select depth zero.
     #[test]

@@ -13,7 +13,16 @@ Depth ranges from 0 through 6. The chunk edge length must be positive and finite
 cargo run -p vtm-voxelize --release -- 6 1.0 model.obj model.vtm
 ```
 
-The current CLI reserves a 16 GiB interner budget. Voxelization uses
+Supply exactly four arguments. The reader accepts UTF-8 OBJ text with finite
+Cartesian vertices and triangular faces using signed position indices.
+Texture or normal indices on faces are unsupported. The output file stem
+becomes the VTM name and must fit in 255 UTF-8 bytes. Argument and input
+errors leave an existing destination intact. Output errors are reported
+and can leave partial files.
+
+The CLI reserves a 16 GiB interner budget. Face scheduling, compression
+and other temporary buffers consume additional memory. Unrepresentable
+chunk indices and node exhaustion can still cause a panic. Voxelization uses
 floating-point triangle/cube tests and produces sampled storage rather than an
 exact source-geometry certificate. Enable `memory_stats` (default) for allocator
 statistics or `tracy` for profiling.

@@ -6,7 +6,7 @@
 vtm-export <input.vtm> <output.obj>
 ```
 
-Run it from the workspace with:
+Run it from the workspace. Supply exactly two paths.
 
 ```sh
 cargo run -p vtm-export --release -- model.vtm model.obj
@@ -16,8 +16,9 @@ The tool checks the input before opening the OBJ destination. Invalid
 models return an error and leave any existing output intact. The 1 GiB
 budget covers interner nodes. Decoded bytes and model tables need
 additional memory. There is no decoded byte limit. The output file stem
-must be valid UTF-8 because it supplies the OBJ object name. Write failures
-can leave partial output.
+must be valid UTF-8 without carriage returns or line feeds because it
+supplies one OBJ object record. Write failures return an error and can
+leave partial output.
 
 The OBJ mesh represents the sampled surface. Enable the `tracy` feature
 for profiling.
