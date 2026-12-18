@@ -88,7 +88,7 @@ pub fn mounting_hole_edge_clearance_readiness(
                 let disk =
                     super::drill::drill_keepout_region(drill, radius, "mounting-hole keepout")?;
                 differences += 1;
-                let outside = disk.try_difference(outline)?;
+                let outside = super::difference_for_review(&disk, outline)?;
                 let shapes = super::board::component_shapes_above(
                     outside.exact_component_regions()?,
                     &board.source,
@@ -995,6 +995,24 @@ mod tests {
         assert_eq!(hits[0].check, "geometry-uncertainty");
     }
 
+    /// An invalid outline cannot certify containment or yield a successful empty difference.
+    /// Keep the board and check in the error, then retry with the valid rectangle.
+    #[test]
+    fn mounting_edge_preserves_outline_failure() {
+        let mut board = board_with(vec![], vec![npth([5., 5.], 2.)]);
+        board.board_outline =
+            Some(outline().with_exact_construction_error("invalid outline fixture"));
+        let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &0.into());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].check, "geometry-uncertainty");
+        assert_eq!(hits[0].layers, [board.source.as_str()]);
+        let message = hits[0].message.as_deref().unwrap();
+        assert!(message.contains("mounting-hole-edge-clearance-readiness"));
+        assert!(message.contains("invalid outline fixture"));
+        board.board_outline = Some(outline());
+        assert!(mounting_hole_edge_clearance_readiness(&board, &0.into(), &0.into()).is_empty());
+    }
+
     /// A square cutout inside the disk is the entire outside component.
     /// Reject equality at its exact unit area and report all four corners below it.
     #[test]
@@ -1004,7 +1022,8 @@ mod tests {
             vec![crate::geometry::rect_polygon([5., 5.], [1., 1.], 0.)],
             None,
         );
-        board.board_outline = Some(outline().try_difference(&cut).unwrap());
+        board.board_outline =
+            Some(super::difference_for_check(&outline(), &cut, "fixture", vec![]).unwrap());
         assert!(mounting_hole_edge_clearance_readiness(&board, &0.into(), &1.into()).is_empty());
         let hits = mounting_hole_edge_clearance_readiness(&board, &0.into(), &scalar("0.999"));
         assert_eq!(hits.len(), 1);

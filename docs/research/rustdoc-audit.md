@@ -57004,6 +57004,46 @@ Local evidence branch `rustdoc-library-recheck-20261217` at
 `3492eff04e58cc846d894fc76f2cf63f664098ff` retains `docs/evidence/2026-12-17-library-recheck`
 (68 files, 1,524,705 bytes, digest `4bfab43ed8fe315ded359cb46642d2aa25f4fd3342e588fca5ab3dbf89ce9970`).
 
+## HyperDRC check bindings and Boolean review (17 December 2026)
+
+At `4870d1602f2f8d209f9538cdcf4c52dc9bcc824c`, checked P6, P19, P30 and P37.
+In `crates/hyperdrc/src/checks/mod.rs`, documented 17 module globs
+and replaced three globs from private modules with 11 named summaries.
+Separated the forwarded stackup text in
+`crates/hyperdrc/src/checks/constraints.rs`.
+`scripts/test-hyperdrc-rustdoc.py` rejected 20 undocumented globs and
+11 missing named bindings in each original build. Checked the forwarded
+IDs including stackup, the public pages and their introductions, both
+public path sets and 28,123 unaffected private records in each final
+build. Checked 2,382 expanded test registrations. The private test
+inventory found no missing text except 788 derived members.
+
+The original Boolean audit failed on
+`crates/hyperdrc/src/checks/mechanical.rs`. Routed the mounting disk
+and cutout fixture through the check gateways. The production subtraction
+already returned uncertainty. The shared helper preserves it for the
+existing board review and the new test checks attribution and retry.
+This exposed a second failure. The audit still expected an obsolete
+`bom_known_refs` operand in `crates/hyperdrc/src/checks/artifacts.rs`.
+Reviewed the six reference-set loops. Match their headers once each and
+reject duplicate, bare, stale and wrong-path uses. Removed stale exceptions,
+including one from the pair-layer checks.
+
+Stopped the early unoptimized run after the smoke test exceeded its CPU
+budget with two timing cases outstanding. Under high concurrency the
+prepared-boundary debug and dense-pad release checks exceeded elapsed
+limits. Both passed individually in release. One eight-thread debug run
+failed to launch a temporary test converter. The message omitted the OS
+cause. Four-thread retries passed 2,379 debug library cases excluding the
+three project timers, all 2,549 all-feature release cases including all
+timers and 26 additional default integration cases. No timing threshold
+changed. Clippy, formatting, 115 review hashes, 19 audit tests and staged
+replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-drc-globs-20261217` at
+`15798b1c844e6b3a3f951fb0cef0d534d5f724f4` retains `docs/evidence/2026-12-17-drc-globs`
+(60 files, 2,152,862 bytes, digest `a4b2ead24fda5085984eb5addcdcc74a14f5c067e462502e512f5cdc74c335d5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

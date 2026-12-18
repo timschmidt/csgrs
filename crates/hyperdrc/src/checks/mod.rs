@@ -95,25 +95,93 @@ fn has_ascii_token(text: &str, tokens: &[&str]) -> bool {
         .any(|token| tokens.contains(&token))
 }
 
-pub use artifacts::*;
+/// Supply the drawing path and byte count for package review without parsing its contents.
+///
+pub use artifacts::FileArtifact;
+/// Pair sidecar text with the source path used in package findings.
+///
+pub use artifacts::TextArtifact;
+/// Choose the table schema and diagnostic prefix for a sidecar.
+///
+pub use artifacts::TextArtifactParserKind;
+/// Cross-check parts, placements, net tables, release notes and drawing metadata for package
+/// conflicts.
+///
+pub use artifacts::production_artifact_readiness;
+/// Locate structural and numeric issues in a table while retaining physical line numbers.
+///
+pub use artifacts::text_artifact_parser_diagnostics;
+/// Review assembly and fixture access using the available board and sidecar evidence.
+///
 pub use assembly::*;
+/// Check copper and drill placement against board boundaries, nets and manufacturing intent.
+///
 pub use board::*;
-pub use constraints::*;
+/// Identify target, applicability and mismatch findings from the impedance screen.
+///
+pub use constraints::NET_IMPEDANCE_TARGET_READINESS_CHECK;
+/// Apply scoped routing limits to selected copper, retaining uncertainty in the measurements.
+///
+pub use constraints::net_constraint_readiness;
+/// Compare a supplied stackup with board layers and process limits, skipping absent
+/// specifications.
+///
+pub use constraints::stackup_readiness;
+/// Look for different-net shorts and interruptions of same-net copper near drilled holes.
+///
 pub use continuity::*;
+/// Screen fine-pitch clusters for mask separation, via clearance, registration and escape
+/// geometry.
+///
 pub use dense_pad::*;
+/// Inspect inferred differential pairs for spacing, width, skew and via risks.
+///
 pub use differential::*;
+/// Compare drill and slot records with copper, plating intent and board edges.
+///
 pub use drill::*;
-pub use excellon::*;
+/// Compare declared units and hit multisets across reports and check conflicting plating
+/// intent.
+///
+pub use excellon::excellon_batch_readiness;
+/// Map parser issues to warnings independently of drill coverage.
+///
+pub use excellon::excellon_issue_severity;
+/// Report parser issues, empty reports and unusual diameters among recovered round hits.
+///
+pub use excellon::excellon_readiness;
+/// Check material, contours and spacing on individual layers and between selected layer pairs.
+///
 pub use layer::*;
+/// Check whether the discovered files satisfy the supplied package requirements.
+///
 pub use manifest::*;
+/// Inspect mounting features, keepouts and panel geometry for mechanical conflicts.
+///
 pub use mechanical::*;
+/// Flag switching-node and inductor keepout risks inferred from copper and net names.
+///
 pub use power::*;
+/// Inspect copper supporting power pads and the return paths near power vias.
+///
 pub use power_integrity::*;
+/// Look for split references and distant return copper near selected signal routes.
+///
 pub use return_path::*;
+/// Review likely RF and antenna regions for keepout intrusions and via-fence gaps.
+///
 pub use rf::*;
+/// Screen board spacing and protective paths for high-voltage, surge and ESD concerns.
+///
 pub use safety::*;
+/// Check sensitive copper for nearby interference and missing return or guard support.
+///
 pub use signal::*;
+/// Screen paste openings and pad pairs for printing and assembly risks.
+///
 pub use stencil::*;
+/// Inspect copper, vias and relief geometry for possible heat-spreading problems.
+///
 pub use thermal::*;
 
 use crate::report::{Severity, Violation};
@@ -402,6 +470,15 @@ pub(crate) fn intersection_for_check(
     })
 }
 
+/// Subtract under STRICT inside a review that already owns error attribution.
+/// Keep the uncertainty intact until the caller records the affected inputs.
+fn difference_for_review(
+    left: &PcbRegion,
+    right: &PcbRegion,
+) -> Result<PcbRegion, PcbGeometryUncertainty> {
+    left.try_difference(right)
+}
+
 /// Subtract the right region from the left under STRICT. Preserve left
 /// metadata on success and identify the requesting layers on failure.
 pub(crate) fn difference_for_check(
@@ -410,7 +487,7 @@ pub(crate) fn difference_for_check(
     requested_check: &str,
     layers: Vec<String>,
 ) -> Result<PcbRegion, Box<Violation>> {
-    left.try_difference(right).map_err(|uncertainty| {
+    difference_for_review(left, right).map_err(|uncertainty| {
         Box::new(geometry_uncertainty_violation(
             requested_check,
             layers,
@@ -577,26 +654,22 @@ mod exact_math_audit_tests {
         let mut code = source.split_whitespace().collect::<String>();
         let sets: &[&str] = if path == Path::new("artifacts.rs") {
             &[
-                "bom_refs.difference(&centroid_refs)",
-                "bom_refs.union(&bom_not_populated_refs)",
-                "centroid_refs.difference(&bom_known_refs)",
-                "bom_not_populated_refs.intersection(&centroid_refs)",
-                "netlist_refs.difference(&bom_refs)",
-                "bom_refs.difference(&netlist_refs)",
-                "centroid_refs.difference(&netlist_refs)",
+                "for reference in bom_refs.difference(&centroid_refs) {",
+                "for reference in centroid_refs.difference(&bom_refs) {",
+                "for reference in bom_not_populated_refs.intersection(&centroid_refs) {",
+                "for reference in netlist_refs.difference(&bom_refs) {",
+                "for reference in bom_refs.difference(&netlist_refs) {",
+                "for reference in centroid_refs.difference(&netlist_refs) {",
             ]
         } else if path == Path::new("constraints.rs") {
-            &[
-                "pair_use.positive.layers.union(&pair_use.negative.layers)",
-                "usage.positive.layers.union(&usage.negative.layers)",
-            ]
+            &["pair_use.positive.layers.union(&pair_use.negative.layers)"]
         } else if path == Path::new("differential/vias.rs") {
             &["self.positive.layers.union(&self.negative.layers)"]
         } else {
             &[]
         };
         for set in sets {
-            code = code.replace(set, "");
+            code = code.replacen(&set.replace(' ', ""), "", 1);
         }
         ["union", "intersection", "difference", "xor"]
             .iter()
@@ -621,6 +694,22 @@ mod exact_math_audit_tests {
                 }
             }
         }
+    }
+
+    /// Each reviewed table loop consumes one exception. A bare operation, a duplicate,
+    /// an obsolete operand or the same loop in another file still requires review.
+    #[test]
+    fn artifact_set_exceptions_match_the_reviewed_loops_once() {
+        let path = Path::new("artifacts.rs");
+        let current = "for reference in centroid_refs.difference(&bom_refs) {}";
+        assert!(!direct_boolean(path, current));
+        assert!(direct_boolean(path, &current.repeat(2)));
+        assert!(direct_boolean(path, "centroid_refs.difference(&bom_refs)"));
+        assert!(direct_boolean(
+            path,
+            "for reference in centroid_refs.difference(&bom_known_refs) {}"
+        ));
+        assert!(direct_boolean(Path::new("nested/artifacts.rs"), current));
     }
 
     /// Nested modules cannot inherit a root file's exceptions by basename.

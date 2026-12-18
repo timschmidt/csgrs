@@ -34,6 +34,7 @@ use crate::scalar::scalar;
 /// Inspect stack construction, process metadata and fabrication limits.
 mod stackup;
 /// Expose construction and fabrication review alongside the net-class checks.
+///
 pub use stackup::stackup_readiness;
 
 /// Stable check identity for target-impedance metadata, applicability, and mismatch findings.
