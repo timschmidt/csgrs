@@ -53,8 +53,9 @@ pub struct QueryEvidence {
 pub struct QueryCandidate<T> {
     /// Candidate payload.
     pub value: T,
-    /// Higher rank sorts earlier.
-    pub rank: i32,
+    /// Higher scores sort earlier. [`crate::PartGraph::query_parts`] adds the
+    /// weight of every matched constraint, including repeated requests.
+    pub rank: isize,
     /// Evidence for the candidate.
     pub evidence: QueryEvidence,
 }

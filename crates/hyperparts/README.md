@@ -175,6 +175,10 @@ RoHS/REACH evidence is not treated as timeless.
 ### Queries
 
 - `PartGraph::query_parts` returns family IDs that satisfy every constraint.
+  The `isize` rank counts each matching name or ID substring for ten points,
+  interface or geometry presence for five and a capability target for three.
+  Repetitions count. All matches for the same query tie and appear in
+  ascending family ID order.
   A capability-target match carries the sources, facts and review status of the
   first graph-wide declaration for that handle. Its score reflects the presence
   of the declaration. Use `capabilities_for_target` to inspect every matching

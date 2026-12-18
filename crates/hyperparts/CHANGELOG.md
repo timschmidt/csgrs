@@ -23,8 +23,10 @@ their owning crates.
   `PartGraph::safe_connection` reports power-to-ground as unsafe, requires
   known power envelopes to overlap, and returns `ConnectionDecision::Unknown`
   when polarity or voltage facts are missing.
-- `PartGraph::query_parts` and the domain-specific query types return ranked
-  candidates with separate evidence, conflicts, and unknowns.
+- `PartGraph::query_parts` returns ranked candidates with evidence and
+  unknowns. Domain-specific query types describe requests for adapters.
+  `QueryCandidate::rank` changed from `i32` to `isize` so repeated
+  constraints cannot overflow the score on 64-bit targets.
 - `GeometryHandoffReport` and `PhysicsHandoffReport` reference geometry and
   physics artifacts by stable handles and report downstream readiness.
   Capability, tool, and manufacturing-route records support direct lookup

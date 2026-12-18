@@ -56457,6 +56457,40 @@ Local evidence branch `rustdoc-parts-exports-20261217` at
 `f97135a8c503f2e74e32fa07a4c86198f8a7b5db` retains `docs/evidence/2026-12-17-parts-exports`
 (26 files, 1,187,528 bytes, digest `ee00e4bed7ef862b6b6da2cc469334ea653903e1fadbf5420b313cd56bff26b1`).
 
+## Hyperparts query score range (17 December 2026)
+
+At `b939f074f942f93b6b829104ba42de5e44c138a1`, adding ten points to the
+score of 214,748,364 prior name matches overflowed the signed 32-bit
+result. Reproduced in a public score calculation and by seeding the
+actual accumulator in `crates/hyperparts/src/graph.rs` with that prefix.
+The probes avoided allocating the full query and its evidence.
+
+For P6 and P37 `QueryCandidate::rank` in `crates/hyperparts/src/query.rs`
+now uses `isize`. Each constraint occupies at least ten bytes on the
+tested targets and contributes at most ten points. A constraint vector
+is limited to `isize::MAX` bytes. The test in
+`crates/hyperparts/tests/part_graph.rs` checks the maximum possible
+vector length against the observed weight, repeated matches, retained
+notes and family ID order. With the same seed both families now score
+2,147,483,650. This bound concerns score arithmetic only. Evidence
+storage still scales with the query and result size.
+
+Updated `crates/hyperparts/README.md`, `crates/hyperparts/CHANGELOG.md`
+and `docs/MIGRATIONS.md` for explicit integer conversions and query
+scope. All-feature and default tests passed (51 and 49), plus four
+example tests, the quick start and 48 WASI tests. Both public and
+private docs and all-target Clippy passed. Both private inventories
+still have 524 direct derived member gaps. The fuzz package ignores its
+lockfile. After a locked check failed without it, generated a temporary
+lock offline and passed the locked check and fuzz Clippy. The benchmark
+completed eight workloads without a comparative claim. Formatting,
+115 review hashes, 19 audit tests and staged replay passed. Full
+workflows were waived.
+
+Local evidence branch `rustdoc-query-rank-20261217` at
+`c45da3dbd84cda04f46665b5229b66f4f337a993` retains `docs/evidence/2026-12-17-query-rank`
+(28 files, 850,157 bytes, digest `e70dd7e0a73f259bad2f545b3cf88c92092537007597b41046e66358d161b900`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

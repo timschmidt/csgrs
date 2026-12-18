@@ -2150,3 +2150,39 @@ fn geometry_query_requires_a_known_handle() {
             .any(|f| f.contains("body:board"))
     );
 }
+
+/// A repeated ten-point match can exceed i32 before a constraint vector fills a 64-bit address space.
+#[test]
+fn query_rank_covers_repeated_constraints() {
+    let mut graph = PartGraph::default();
+    graph.insert_family(PartFamily::new(part("part:b"), "Board"));
+    graph.insert_family(PartFamily::new(part("part:a"), "Board"));
+    let constraint = PartConstraint::FamilyNameContains("Board".into());
+    let matches = graph.query_parts(&PartQuery {
+        constraints: vec![constraint.clone()],
+    });
+    let score = matches.candidates[0].rank;
+    assert_eq!(score, 10);
+    let repeated = graph.query_parts(&PartQuery {
+        constraints: vec![constraint; 3],
+    });
+    assert_eq!(repeated.candidates.len(), 2);
+    for (entry, name) in repeated.candidates.iter().zip(["part:a", "part:b"]) {
+        assert_eq!(entry.value, part(name));
+        assert_eq!(entry.rank, 30);
+        assert_eq!(entry.evidence.notes.len(), 3);
+    }
+
+    // Bound the score for every possible input vector without allocating its evidence.
+    let capacity = isize::MAX as usize / size_of::<PartConstraint>();
+    assert_eq!(
+        score
+            .checked_mul(capacity.try_into().unwrap())
+            .map(|n| n as i128),
+        Some(10 * capacity as i128),
+    );
+    if capacity >= 214_748_365 {
+        let prefix = score * 214_748_364;
+        assert_eq!((prefix + score) as i128, 2_147_483_650);
+    }
+}

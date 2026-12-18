@@ -425,8 +425,9 @@ impl PartGraph {
     /// of the requested metadata. Use [`Self::capabilities_for_target`] to inspect all
     /// applicable declarations and their conditions.
     ///
-    /// Sort by descending score, breaking ties by ascending family ID. An empty query
-    /// selects every family at zero. Unsupported constraints and unusable shape assertions
+    /// Repeated constraints score separately. All matches for one query therefore
+    /// tie and appear in ascending family ID order. An empty query selects every
+    /// family at zero. Unsupported constraints and unusable shape assertions
     /// can yield unknowns alongside matches. An empty result with no specific unknown
     /// gets a general no-match reason.
     pub fn query_parts(&self, query: &PartQuery) -> QueryResult<PartId> {
@@ -447,6 +448,8 @@ impl PartGraph {
             })
             .collect();
         for family in self.families.values() {
+            // A Vec occupies at most isize::MAX bytes. Each constraint occupies
+            // at least as many bytes as the largest score increment (ten).
             let mut rank = 0;
             let mut notes = Vec::new();
             let mut evidence = PartQueryEvidence::default();

@@ -5,6 +5,13 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hyperparts query scores (2026-12-17)
+
+`QueryCandidate::rank` now uses `isize` to hold the score of any
+representable constraint vector. Use `isize::try_from` when assigning
+an existing integer and `i32::try_from` when sending the score to a
+32-bit field. The weights and family ID tie breaker are unchanged.
+
 ## Hyperevolution interval admission (2026-12-17)
 
 Handle the new `InvalidIntervalBounds` variant of `SelectionError` and
