@@ -58568,7 +58568,8 @@ to `.github/workflows/hyperinterval.yml` and updated
 
 Ran `crates/hyperinterval/conformance/alumina_q30.rs` and
 `crates/hyperinterval/conformance/fixed_cost.rs` with Rust 1.88.0.
-The historical pre-delegation firmware revision was absent locally.
+The pre-delegation revision was absent from the first firmware checkout.
+The later independent replay below used a second local repository.
 Used `7c23c4eddc6ae60a2865822d3cfafb4efab4b4aa` from the available
 Alumina checkout. All three comparisons passed. The original and
 updated runs matched on every sample identifier, operation count
@@ -58671,6 +58672,57 @@ these standalone clients. Lockfiles include optional packages.
 Local evidence branch `rustdoc-lattice-transcripts-20261218` at
 `6ecef4f0a261541bae7e89317aad17006133eb35` retains `docs/evidence/2026-12-18-lattice-transcripts`
 (45 files, 599,502 bytes, digest `6305d273f3694382582320d9b3359451fffcd99870e84ced972f3143a940dd19`).
+
+## Independent Q30 replay and exact measurement endpoints (18 December 2026)
+
+At `e35044e06201882bf49ef04748963f789fa2b832`, found the historical firmware in a second local
+repository. Corrected the earlier availability note. On pre-delegation
+`cb92f80c08ba13cb732dd2a3a4ad63ccdee5e1cd`, all three Rust 1.88
+differential tests and validation of 300 paired rows passed. No speed
+comparison. Used Interface `ef5061183e4ccb741bb0e85fda253d1921232170`
+and firmware `2d68e82b7341db7b747b20e4ad1455a4c1113a00` for the
+standalone clients below. Reconciled all four lockfiles with Cargo
+metadata and checked 196 registry archive checksums counting repetitions.
+
+For P8, P26 and P35–P37, the original `measurement` digest cannot
+distinguish colliding endpoint strings or distinguish a digest from
+a status sentinel. The new test failed against the original guest.
+`crates/hyperinterval/conformance/alumina-measurements/wasm/src/lib.rs`
+now also exposes a separate status, signs and reduced magnitudes.
+`crates/hyperinterval/conformance/alumina-measurements/wasm/check.mjs`
+compares every field to BigInt expectations. Across two instances,
+6,030 successful measurements, 48 zero denominators and 2,660 negative
+uncertainties retained all 8,738 original return words. All three invalid
+requests trapped. Six independent field mutations on each of three
+fixtures were rejected with unchanged digests. The test module grew from
+958,804 to 960,475 bytes. Updated `crates/hyperinterval/conformance/alumina-measurements/README.md`.
+Rust 1.95 private HTML and JSON passed with direct documentation on
+all eight guest declarations. Five native tests and both Clippy runs passed.
+
+For the transform client, reviewed the common seed walk in
+`crates/hyperlattice-interval/conformance/alumina-foc/src/bin/probe_body.inc`,
+the host in `crates/hyperlattice-interval/conformance/alumina-foc/wasm/check.mjs`
+and its independent Q30 bounds in
+`crates/hyperlattice-interval/conformance/alumina-foc/wasm/oracle.mjs` against
+`crates/hyperlattice-interval/conformance/alumina-foc/README.md`. Seven native
+tests, Clippy, private HTML and the Thumb check passed. Both Wasm orders
+agreed on all 4,391 calls. Four simulated Cortex-M4 states each ran both
+cold and warm, 35,128 calls total. No board timing claim.
+Four Q30 runner tests, formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+- `crates/hyperinterval/conformance/alumina-measurements/Cargo.toml` and
+  `crates/hyperinterval/conformance/alumina-measurements/Cargo.lock`
+- `crates/hyperinterval/conformance/alumina-measurements/wasm/Cargo.toml` and
+  `crates/hyperinterval/conformance/alumina-measurements/wasm/Cargo.lock`
+- `crates/hyperlattice-interval/conformance/alumina-foc/Cargo.toml` and
+  `crates/hyperlattice-interval/conformance/alumina-foc/Cargo.lock`
+- `crates/hyperlattice-interval/conformance/alumina-foc/wasm/Cargo.toml` and
+  `crates/hyperlattice-interval/conformance/alumina-foc/wasm/Cargo.lock`
+
+Local evidence branch `rustdoc-alumina-replay-20261218` at
+`014e5557617331f45e645958d58eaffb8dbd37eb` retains `docs/evidence/2026-12-18-alumina-replay`
+(44 files, 775,764 bytes, digest `1d6de41cff6eab4de9cd55ac2642a662e29f8e3911f294db817713fde2669cd9`).
 
 ## Next work
 

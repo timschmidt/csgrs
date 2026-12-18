@@ -40,11 +40,25 @@ When overriding `CARGO_TARGET_DIR`, give this manifest a separate destination
 from the primitive layout experiment. Both publish a native executable named
 `cost` under the profile directory.
 
-The Wasm export hashes complete exact endpoint text. Zero denotes negative
-uncertainty, `u64::MAX` denotes an invalid denominator, and `u64::MAX - 1` denotes
-an unexpected kernel error that the oracle must reject. The Node runner checks the linked module against exact BigInt endpoints and both
-failure sentinels, with the case order reversed in a second instance. Supply
-the WASM path as its argument when using a custom Cargo target directory.
+The Wasm runner compares both exact endpoints with independently reduced
+BigInt ratios. The `measurement_word` export takes the same three arguments
+as `measurement` and a fourth selector. Read each i64 result as unsigned.
+Selector 0 returns 0 for success, 1 for a zero denominator, 2 for negative
+uncertainty and 3 for any unexpected boundary failure. Zero denominator
+takes precedence. On success, selector 1 returns the lower and upper sign
+bits in positions 0 and 1 (set for negative). Selectors 2–5 give numerator
+magnitude and positive denominator for the lower bound, then the upper.
+Each read recomputes the exact measurement. Asking for a missing field
+or using an unknown selector traps.
+
+The original `measurement` export hashes the endpoint text and unit.
+Zero denotes negative uncertainty, `u64::MAX` an invalid denominator
+and `u64::MAX - 1` an unexpected error. The runner still checks the
+digest and failure sentinels. Only the separate status distinguishes
+a sentinel from a colliding result. Rebuild the guest before running
+the updated verifier. It runs the cases in reverse order on a second
+fresh instance and isolates invalid requests on disposable instances.
+Supply the WASM path as its argument when using a custom Cargo target directory.
 The original Python Fraction oracle and fuel observations live in the evidence archive.
 The raw module includes binding imports from Interface's dependencies; the
 measurement path must execute without calling them. This does not substitute for
