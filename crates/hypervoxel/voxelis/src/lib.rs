@@ -17,5 +17,17 @@ pub mod spatial;
 pub mod utils;
 pub mod world;
 
-pub use core::{Batch, BlockId, Lod, MaxDepth, TraversalDepth, VoxelTrait};
+/// Group edits at one tree depth and apply the last write at each local address.
+pub use core::Batch;
+/// Refer to a node in the interner that issued its slot and generation.
+pub use core::BlockId;
+/// Select full resolution with zero or skip fine levels with a positive offset.
+pub use core::Lod;
+/// Set the finest tree level, from zero through six.
+pub use core::MaxDepth;
+/// Track the current descent level and its inclusive limit together.
+pub use core::TraversalDepth;
+/// Define a material’s empty value, byte encoding and reduction to coarser cells.
+pub use core::VoxelTrait;
+/// Own the shared node pool and its references for trees of one material type.
 pub use interner::VoxInterner;

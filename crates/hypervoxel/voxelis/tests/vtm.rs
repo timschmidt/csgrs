@@ -7,6 +7,62 @@ use voxelis::io::varint::{
     encode_varint_u32,
 };
 
+/// VTM 1.0 admits exactly the two low-bit words. Raw retention,
+/// truncation, complementation and subtraction have distinct domains.
+#[test]
+fn vtm_flags_preserve_the_header_word_and_reject_reserved_bits() {
+    use voxelis::io::Flags;
+
+    assert_eq!(Flags::NONE.bits().to_be_bytes(), [0, 0]);
+    assert_eq!(Flags::DEFAULT.bits().to_be_bytes(), [0, 1]);
+    assert_eq!(Flags::DEFAULT, Flags::COMPRESSED);
+    for word in 0..=u16::MAX {
+        let flags = Flags::from_bits_retain(word);
+        assert_eq!(flags.bits(), word);
+        assert_eq!(Flags::from_bits(word), (word <= 1).then_some(flags));
+        assert_eq!(Flags::from_bits_truncate(word).bits(), word & 1);
+        assert_eq!(flags.contains(Flags::COMPRESSED), word & 1 != 0);
+        assert_eq!((flags - Flags::COMPRESSED).bits(), word & !1);
+        assert_eq!((!flags).bits(), !word & 1);
+        assert_eq!((flags ^ Flags::COMPRESSED).bits(), word ^ 1);
+        assert_eq!((flags | Flags::COMPRESSED).bits(), word | 1);
+        assert_eq!((flags & Flags::COMPRESSED).bits(), word & 1);
+        assert_eq!(flags.into_iter().collect::<Flags>(), flags);
+    }
+}
+
+/// The encoding alias has a name but does not produce a second
+/// iteration item. An unknown high bit survives numeric formatting.
+#[test]
+fn vtm_flags_distinguish_declared_names_and_iteration() {
+    use voxelis::io::Flags;
+
+    let names = <Flags as bitflags::Flags>::FLAGS
+        .iter()
+        .map(|flag| (flag.name(), flag.value().bits()))
+        .collect::<Vec<_>>();
+    assert_eq!(names, [("NONE", 0), ("COMPRESSED", 1), ("DEFAULT", 1)]);
+    assert_eq!(Flags::from_name("DEFAULT"), Some(Flags::COMPRESSED));
+    assert_eq!(Flags::NONE.into_iter().next(), None);
+    let flags = <Flags as bitflags::Flags>::from_bits_retain(0xa001);
+    assert_eq!(<Flags as bitflags::Flags>::bits(&flags), 0xa001);
+    assert_eq!(
+        flags.iter_names().collect::<Vec<_>>(),
+        [("COMPRESSED", Flags::COMPRESSED)]
+    );
+    assert_eq!(
+        flags
+            .into_iter()
+            .map(|item| item.bits())
+            .collect::<Vec<_>>(),
+        [1, 0xa000]
+    );
+    assert_eq!(format!("{flags:b}"), "1010000000000001");
+    assert_eq!(format!("{flags:o}"), "120001");
+    assert_eq!(format!("{flags:x}"), "a001");
+    assert_eq!(format!("{flags:X}"), "A001");
+}
+
 /// Both u32 input adapters must consume exactly the current field, including
 /// its first impossible group. A one-byte reader buffer exercises refills.
 #[test]

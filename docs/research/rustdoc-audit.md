@@ -55726,6 +55726,52 @@ Local evidence branch `rustdoc-face-projection-20261217` at
 `bf1240e4034499ebb24623f47b05729b9fcc6673` retains `docs/evidence/2026-12-17-face-projection`
 (46 files, 1,538,648 bytes, digest `4fffe4297c8a1004984a8a616f29e6c7c875b783f94ae2deedb0d84f8e01e9db`).
 
+## Voxelis exports and VTM flag semantics (17 December 2026)
+
+Reviewed the re-exports in `crates/hypervoxel/voxelis/src/lib.rs`,
+`crates/hypervoxel/voxelis/src/core/mod.rs` and
+`crates/hypervoxel/voxelis/src/spatial/mod.rs` at
+`6868dd605b278687f1b3cff32f7b8a5f82ea0c2a`. Traced the generated operations in
+`crates/hypervoxel/voxelis/src/io/flags.rs` through bitflags 2.11.1
+and the VTM import and export paths. Two tests added to
+`crates/hypervoxel/voxelis/tests/vtm.rs` pin the existing behavior
+before and after documentation changes (P35, P37). They cover all
+65,536 header words, big-endian conversion, strict, retaining and
+truncating construction, formatting, set operations and the difference
+between looking up DEFAULT and iterating COMPRESSED.
+
+Each configuration gained docs for 32 named re-exports. Public
+Rustdoc indices match after accounting for source spans, the edited
+prose, links and linked path descriptors, and item ID changes.
+The private and hidden library scan counts direct attachments below.
+The documented glob in the interner is separate.
+
+| Features | Declarations | Non-derived trait members | Named exports | Rendered derived methods |
+| --- | ---: | ---: | ---: | ---: |
+| None | 413/413 | 62/62 | 36/36 | 26 |
+| Default | 431/431 | 110/110 | 36/36 | 26 |
+| VTM alone | 499/500 | 82/100 | 38/38 | 32 |
+| Default and VTM | 517/518 | 130/148 | 38/38 | 32 |
+| All | 563/564 | 130/148 | 39/39 | 37 |
+
+The macro emits a private field and 18 trait members without direct
+prose in VTM builds. The public and private Flags pages now explain
+those items together. They remain direct coverage gaps. Derived members
+are also counted separately from direct coverage.
+
+Public and private docs, rendered checks, all-target Clippy and
+30 or 31 doctests passed in each build. Library and integration
+runs passed 53 tests without features and 144 with default and VTM.
+The VTM target also passed five tests with VTM alone and nine with
+all features. The evidence retains an initial failed check against
+HTML removed by JSON generation and the successful rebuilds. Both
+format checks, 115 review hashes, 14 scope tests, five registration
+tests and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-voxel-flags-20261217` at
+`9b14d7bb5a19d8d99ae55ea9234041977eb7d3fb` retains `docs/evidence/2026-12-17-voxel-flags`
+(56 files, 1,122,254 bytes, digest `ff506d8e4564cd49307fb1c8a207a0e34ea76e17fe212e69dc05af75e601aa28`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
