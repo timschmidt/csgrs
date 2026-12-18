@@ -57899,6 +57899,33 @@ Local evidence branch `rustdoc-geometry-drivers-20261218` at
 `772115b535285195b8375e45663d19567e5933fb` retains `docs/evidence/2026-12-18-geometry-drivers`
 (22 files, 561,792 bytes, digest `81f1b537515ff2b1d180b3610ddc6ba27f973ca780991b9532ca5757f96ef812`).
 
+## Interval scan and split Jacobian fixtures (18 December 2026)
+
+At `15a1346d2e09b5359ff634617e76eca11fe57319` checked `scripts/interval_inventory.py` and
+`scripts/test-interval-inventory.py` against sections 7 and 12 of
+`docs/INTERVAL_REFACTOR_PLAN.md` (P35–P37). A fresh scan missed six
+functions in `crates/hypersolve/src/jacobian_tests.rs` loaded by
+`crates/hypersolve/src/jacobian.rs`. Three regressions failed for the
+split test module, a package below a directory named tests and
+provisional roles inferred from directory names. Use the nearest
+manifest and package-relative source paths for these checks.
+
+Refreshed `interval-inventory.tsv` twice with clean Alumina Interface
+`ef5061183e4ccb741bb0e85fda253d1921232170` and firmware
+`9c874b2b8f9e10e7ab7fcbe6fe3d325add525fb7`. Both scans produced
+identical bytes with 7,589 lexical candidates and all 439 historical
+reviews in order. Compared to a fresh parent scan, the six Jacobian
+declarations are the only addition, with no removed rows. The earlier
+checked-in snapshot also needed line and membership updates. All
+external records matched. This scan does not certify body review or
+cover macro expansions. Passed eleven scanner tests, six Jacobian
+unit tests with dispatch tracing, formatting, 115 integration digests
+and 20 audit tests. Full workflows waived.
+
+Local evidence branch `rustdoc-interval-scanner-20261218` at
+`dd76494b32ebf4af0f55daaee0e1b412d6dcb588` retains `docs/evidence/2026-12-18-interval-scanner`
+(18 files, 4,705,177 bytes, digest `d79e5d286f2fb86b4588a4c86ccd3797283a45694a8cc2333845bc61aa089911`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

@@ -44,7 +44,7 @@ SEED_FILES = {
         "src/interval.rs", "src/real_interval.rs", "src/jacobian.rs", "src/linalg.rs",
         "src/alpha.rs", "src/root_isolation.rs", "src/certification.rs", "src/residual_replay.rs",
         # Test modules included by these owners with an explicit #[path].
-        "src/root_isolation_monic_tests.rs", "src/interval_migration/root_isolation.rs",
+        "src/jacobian_tests.rs", "src/root_isolation_monic_tests.rs", "src/interval_migration/root_isolation.rs",
         "src/interval_migration/algebraic.rs",
     },
     "alumina-interface-core": {
@@ -64,21 +64,21 @@ SEED_DIRECTORIES = {
 }
 
 
-# These are disposition rules, not claims that every matched body was reviewed.
-def disposition(repository, path, name):
+def disposition(repository, owner, relative, name):
+    """Suggest a provisional role from the package and its source layout."""
     if repository == "alumina-firmware":
         return "domain set / evidence", "retain wrapper; review fixed arithmetic for delegation"
     if repository == "alumina-interface":
         return "domain uncertainty / evidence", "retain units and evidence; review rational arithmetic"
-    if "/hyperreal/" in path:
+    if owner == "hyperreal":
         return "point enclosure implementation", "retain point authority; consume neutral bridge"
-    if "/hyperlimit/" in path:
+    if owner == "hyperlimit":
         return "predicate / certified filter", "retain policy and decision authority"
-    if "/hyperpath/" in path:
+    if owner == "hyperpath":
         return "path domain", "review dynamic extraction; retain static geometry"
-    if path.endswith("hypersolve/src/real_interval.rs"):
-        return "exact Real proof adapter", "retain strict symbolic adapter; review rational helpers"
-    if "/hypersolve/" in path:
+    if owner == "hypersolve":
+        if relative == Path("src/real_interval.rs"):
+            return "exact Real proof adapter", "retain strict symbolic adapter; review rational helpers"
         if name == "rational_interval_product":
             return "exact rational set hull", "move arithmetic to hyperinterval after differential gates"
         return "solver set / certificate", "retain solver semantics; review generic arithmetic extraction"
@@ -86,12 +86,14 @@ def disposition(repository, path, name):
 
 
 def scan(root, repository, reviewed_names):
+    """Yield lexical candidates in file order, or one row for an unavailable checkout."""
     if not root.is_dir():
         yield {"repository": repository, "review_status": UNAVAILABLE}
         return
 
     @cache
     def package(directory):
+        """Use the nearest named Cargo package and keep its checkout-relative manifest path."""
         manifest = directory / "Cargo.toml"
         if manifest.is_file():
             with manifest.open("rb") as stream:
@@ -118,7 +120,7 @@ def scan(root, repository, reviewed_names):
         # Section 7 includes the algebraic*.rs family and its split Rust modules.
         algebraic_module = (owner == "hypersolve" and len(relative.parts) >= 2
                             and relative.parts[0] == "src" and relative.parts[1].startswith("algebraic"))
-        if "tests" in parts and not (algebraic_module and "tests" in relative.parts[2:]):
+        if "tests" in relative.parts and not (algebraic_module and "tests" in relative.parts[2:]):
             continue
         seed = (
             algebraic_module or relative.as_posix() in SEED_FILES.get(owner, ())
@@ -138,7 +140,7 @@ def scan(root, repository, reviewed_names):
                 or (repository, filename, name) in reviewed_names
             ):
                 continue
-            semantics, action = disposition(repository, filename, name)
+            semantics, action = disposition(repository, owner, relative, name)
             position = match.start("name")
             line += source.count("\n", previous, position)
             previous = position
@@ -153,6 +155,7 @@ def scan(root, repository, reviewed_names):
 
 
 def review_rows(path):
+    """Validate the schema and keep only user reviews, including removed symbols."""
     if not path.exists():
         return []
     with path.open(newline="") as stream:
@@ -171,6 +174,7 @@ def review_rows(path):
 
 
 def refresh(workspace, csgrs, output):
+    """Merge historical rows and recheck them before replacing the output with a fresh scan."""
     output = output.resolve()
     # Include additional hand reviews from an out-of-place destination. A
     # matching name or line number alone cannot transfer a historical review.
@@ -202,6 +206,7 @@ def refresh(workspace, csgrs, output):
 
 
 def main():
+    """Scan the current worktree or a named workspace and write the requested TSV."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, help="parent of the named checkouts")
     parser.add_argument("--output", type=Path, required=True)
