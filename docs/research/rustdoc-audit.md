@@ -56430,6 +56430,33 @@ Local evidence branch `rustdoc-fitness-bounds-20261217` at
 `6365aed8f660c8d1cdff382792494711064677e0` retains `docs/evidence/2026-12-17-fitness-bounds`
 (31 files, 725,296 bytes, digest `c029e83e12d6da7ac789f3fc01d772d949b6eaa79b3f602e811068a6fe31aa86`).
 
+## Hyperparts root exports (17 December 2026)
+
+Reviewed the 143 bindings in `crates/hyperparts/src/lib.rs` at
+`f93735f5b6e3b0c43b0b5de4674e983dada28e02` for P37. Checked the generated
+identifier types, source and assertion records, imported pin roles,
+voltage checks, geometry authority, physical readiness, manufacturing
+claims, family ranking and evidence passed to other domains. The
+domain-specific query structs express requests. The graph evaluates
+the constraints of `PartQuery`. The width of the ranking accumulator
+needs a boundary check.
+
+The original inventories found no attached summaries on these bindings.
+Both builds now pass the 142 definition link checks and the inlined
+scalar introduction check. Four public and private JSON comparisons
+matched excluding locations and import documentation. Local path IDs,
+all path description multisets and rendered page paths matched. Both
+private inventories retain 524 direct derived member gaps.
+
+All-target Clippy, public and private docs, 50 all-feature and 48
+default tests including the doctest passed. Formatting, 115 review
+hashes, 19 audit tests and staged replay passed. Full workflows were
+waived.
+
+Local evidence branch `rustdoc-parts-exports-20261217` at
+`f97135a8c503f2e74e32fa07a4c86198f8a7b5db` retains `docs/evidence/2026-12-17-parts-exports`
+(26 files, 1,187,528 bytes, digest `ee00e4bed7ef862b6b6da2cc469334ea653903e1fadbf5420b313cd56bff26b1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
