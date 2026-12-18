@@ -56185,6 +56185,39 @@ Local evidence branch `rustdoc-inline-summaries-20261217` at
 `95e28c1e4edbe482a18bd9ee9468e2e740c4b798` retains `docs/evidence/2026-12-17-inline-summaries`
 (29 files, 680,243 bytes, digest `3af73b7df7570af6c596230b5cf875ef40e6e22a7ab2eba7b456e68e1837147f`).
 
+## Individual curve export descriptions (17 December 2026)
+
+At `f14b32f2079970303a87695bcf9cede7c246fdc7`, the `src/curve/mod.rs` glob
+prefixed all 93 inlined descriptions with a sentence about constructors,
+even for mesh translation, bounds and membership. Rechecked public
+definitions in `src/curve/native.rs` against their exported names, feature
+guards and documentation under P37. Replaced the glob with documented
+bindings grouped by purpose. The summaries distinguish sampled outlines,
+retained paths, decision receipts, finite projection, mesh validation
+and solid regularization. Construction algorithms are unchanged.
+
+The new `scripts/test-csgrs-rustdoc.py` checks require each public native
+definition to have its own binding to the same Rustdoc ID, a unique
+summary and a matching rendered introduction. The original glob failed
+for all 93 names with all or default features and 86 with only curve.
+Those configurations and the minimal build now pass. Every public HTML
+path matched and the original HTML following the shared prefix survived
+byte for byte. All eight public and private JSON comparisons matched
+after expanding the old glob, accounting for its private module wrapper
+in the public view, the new imports, module prose, locations and ID
+renumbering. Matched path descriptors one to one, including repeated
+external paths.
+
+Public and private docs and library Clippy passed in all four builds.
+The all-feature run passed five doctests and 23 native curve tests.
+Formatting, 115 review hashes, 19 audit tests and staged replay passed.
+Direct derived member gaps remain at 711, 331, 257 and 248 respectively.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-curve-exports-20261217` at
+`5cbd255230a5f22153da3ba12ce4b900c18d3850` retains `docs/evidence/2026-12-17-curve-exports`
+(46 files, 1,587,093 bytes, digest `a72abb1e0df2ad48b1fb12fb2f4b6f4c5ed0075ae8b046a69883df95bccb1666`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

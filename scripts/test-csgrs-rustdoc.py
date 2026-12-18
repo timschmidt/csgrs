@@ -10,8 +10,35 @@ from check_rustdoc_html import export_errors
 from check_rustdoc_items import diagnostics, item_coverage
 
 
+def curve_exports(report, pages, curve, native):
+    """Keep each public native definition available by its own name and summary."""
+    index = report["index"]
+    definitions = {
+        key: index[str(key)]["name"] for key in native["inner"]["module"]["items"]
+        if index[str(key)]["visibility"] == "public"
+    }
+    seen = set()
+    summaries = set()
+    for key in curve["inner"]["module"]["items"]:
+        item = index[str(key)]
+        binding = item["inner"].get("use")
+        if not binding or item["visibility"] != "public":
+            continue
+        target = binding["id"]
+        if target not in definitions or binding["name"] != definitions[target]:
+            continue
+        seen.add(target)
+        summary = (item["docs"] or "").strip().split("\n\n", 1)[0]
+        if summary in summaries:
+            yield f"{binding['name']}: repeated curve export summary"
+        summaries.add(summary)
+    for target in sorted(definitions.keys() - seen):
+        yield f"missing named curve export for {definitions[target]}"
+    yield from export_errors(report, pages, curve)
+
+
 def check(report, html):
-    """Require local prose, real repository guide references and distinct parts introductions."""
+    """Require local prose, real repository guide references and distinct export introductions."""
     coverage = item_coverage(report, set())
     if coverage["crate"] != "csgrs":
         raise ValueError("expected csgrs library JSON")
@@ -41,6 +68,10 @@ def check(report, html):
         tuple(path["path"][1:]): index[key] for key, path in report["paths"].items()
         if path["crate_id"] == root["crate_id"] and path["kind"] == "module"
     }
+    if ("curve",) in modules:
+        yield from curve_exports(
+            report, html / "curve", modules[("curve",)], modules[("curve", "native")]
+        )
     for name in ("parts", "adapter"):
         yield from export_errors(report, html / name, modules[(name,)], allow_links=name == "adapter")
     for names in (("solid",), ("io", "svg")):
