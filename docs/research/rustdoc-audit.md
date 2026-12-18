@@ -56050,6 +56050,41 @@ Local evidence branch `rustdoc-assembly-links-20261217` at
 `4e2ee066c93707fdb2f03bd3e76d68327e3c7d53` retains `docs/evidence/2026-12-17-assembly-links`
 (29 files, 793,182 bytes, digest `9dc54d7f0c2a31d5ae83a498f033056c5991a13381cd4b0853c92eb3e28736fa`).
 
+## Scalar and Cartesian interval exports (17 December 2026)
+
+Reviewed exports in `crates/hyperinterval/src/lib.rs`,
+`crates/hyperinterval/src/bounds.rs`,
+`crates/hyperlattice-interval/src/lib.rs` and
+`crates/hyperlattice-interval/src/affine.rs` against
+`cf90bf52efc4038236b4f535fffa1780c410601a` for P37. Checked scalar and
+Cartesian definitions including generated proposal, enclosure,
+width and centered forms. Distinguished endpoint grids from integer
+sets, enclosure authority from finite estimates and retained affine
+parameters from Cartesian projection. Documented both crate-local
+macro imports, which are absent from the JSON export counts.
+
+With all features, direct summaries went from zero to 27/27 and
+16/16. The two Cartesian forwarding imports have separate descriptions
+at the outer and inner boundaries. Default and fixed builds also
+covered every named export. All 12 public and hidden indices matched
+apart from spans, including feature trace coordinates, and import docs.
+Local path IDs and all path multisets matched. Each inlined page retained
+the original introduction after the new summaries. The all-feature
+hidden inventories still show 111 and 44 direct derived gaps.
+
+All three configurations passed public and private Rustdoc, library
+Clippy and respectively 32, 10 and 16 doctests for all, default and
+fixed features. Rust 1.88 private builds passed with defaults and
+with fixed support. Selected all-feature suites passed 24 scalar,
+40 Cartesian and seven downstream Hyperlattice tests. Hyperlattice
+private docs, formatting, 115 hashes, 19 audit tests and staged replay
+passed. The source copies preceded only the last evidence rows.
+Full workflow checks were waived.
+
+Local evidence branch `rustdoc-interval-exports-20261217` at
+`0ccfc2142aeaf4c45be9463fda552f952cec964a` retains `docs/evidence/2026-12-17-interval-exports`
+(44 files, 947,222 bytes, digest `965f031c51bb2059fb93bd200816d52659c50ce2d71f87eca443b1abf7de7b90`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

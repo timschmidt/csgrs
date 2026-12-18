@@ -64,12 +64,33 @@ mod vector;
 /// Exact coordinate-width queries and widest-axis selection.
 mod widths;
 
-pub use affine::{AffineBox, AffineChain, AffineImage, AffineMap, AffineSource, TranslatedBox};
+/// Keeps a box and its point map together so output coordinates share parameters.
+pub use affine::AffineBox;
+/// Retains a runtime sequence of square maps up to a fixed inline capacity.
+pub use affine::AffineChain;
+/// Preserves the source and map through composition before Cartesian projection.
+pub use affine::AffineImage;
+/// Uses singleton coefficients to define a single affine transformation.
+pub use affine::AffineMap;
+/// Exposes the original parameter domain for restriction through retained maps.
+pub use affine::AffineSource;
+/// Expresses each point as the retained center plus a permitted offset.
+pub use affine::TranslatedBox;
+/// Shares a scalar backend and its arithmetic context across all coordinates.
 pub use backend::IntervalArithmetic;
-pub use centered::{CenteredMatrix, CenteredVector};
+/// Defines each matrix entry by an authored center and nonnegative radius.
+pub use centered::CenteredMatrix;
+/// Accepts centers and radii without requiring representable absolute endpoints.
+pub use centered::CenteredVector;
+/// Provides the scalar intervals, budgets and error types used by Cartesian operations.
 pub use hyperinterval;
+/// Allows matrix entries to vary independently within their respective intervals.
 pub use matrix::IntervalMatrix;
-pub use midpoint_radius::{MidpointRadiusMatrix, MidpointRadiusVector};
+/// Retains the source bounds for each entry’s exact midpoint and half-width.
+pub use midpoint_radius::MidpointRadiusMatrix;
+/// Preserves lane bounds even when an exact midpoint lies between grid points.
+pub use midpoint_radius::MidpointRadiusVector;
+/// Represents a Cartesian product where one empty coordinate makes the set empty.
 pub use vector::IntervalVector;
 
 /// An axis-aligned box, with the same Cartesian semantics as an interval vector.

@@ -12,7 +12,9 @@ use crate::{IntervalArithmetic, IntervalLatticeError, IntervalMatrix, IntervalVe
 /// Runtime-length affine composition with a fixed inline map capacity.
 mod chain;
 mod translated;
+/// Apply stored maps in insertion order and pull enclosure coefficients back in reverse.
 pub use chain::AffineChain;
+/// Restrict offsets from the center in the source parameter space.
 pub use translated::TranslatedBox;
 
 // One internal traversal. Coefficients may acquire outward bounds during

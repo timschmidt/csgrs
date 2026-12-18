@@ -345,6 +345,7 @@ macro_rules! set_relations {
 }
 
 #[cfg(any(feature = "integer", feature = "fixed"))]
+/// Share empty-aware set operations between integer ranges and fixed-point intervals.
 pub(crate) use set_relations;
 
 /// Compute the rounded lattice midpoint from an unsigned endpoint distance. For
@@ -370,4 +371,5 @@ macro_rules! lattice_midpoint {
     }};
 }
 #[cfg(any(feature = "integer", feature = "fixed"))]
+/// Apply the requested rounding rule even across the full signed endpoint range.
 pub(crate) use lattice_midpoint;
