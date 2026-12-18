@@ -141,7 +141,7 @@ pub const COMPARABLE_OPERATION_IDS: &[&str] = &[
     "polynomial.isolate_cubic",
     "bivariate.difference_at_3_7",
     "bivariate.eliminate_second_at_7",
-    "triangulation.delaunay_complex",
+    "triangulation.delaunay_complex.checked",
     "curve.line_length.checked",
     "curve.line_side.checked",
     "curve.line_contains_point.checked",

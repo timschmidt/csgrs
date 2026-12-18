@@ -127,6 +127,17 @@ fn exhaustive_empty_circle_delaunay_cells_match() {
     }
 }
 
+/// The interior site 5 forms a fan with all five hull edges. Each of these
+/// circles excludes the three remaining sites strictly. Exercise both
+/// implementations against that fixed set, including the original indices.
+#[test]
+fn six_site_fixture_has_the_five_expected_cells() {
+    let points = [[0, 0], [6, 0], [7, 4], [3, 7], [-2, 4], [2, 3]];
+    let fan = BTreeSet::from([[0, 1, 5], [0, 4, 5], [1, 2, 5], [2, 3, 5], [3, 4, 5]]);
+    assert_eq!(canonical_core(&points), fan);
+    assert_eq!(canonical_hyper_complex(&points), fan);
+}
+
 #[test]
 /// Require the unique planar triangulation to realize exactly the enumerated empty-circle triples.
 fn ordinary_hypertri_delaunay_equals_core_when_the_complex_is_simplicial() {

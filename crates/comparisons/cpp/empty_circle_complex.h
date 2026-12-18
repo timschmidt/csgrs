@@ -11,7 +11,11 @@ namespace exactcore_hyper_comparison {
 
 // Enumerate every nondegenerate point triple whose open circumcircle contains
 // no other input point. Cocircular triples are retained, so the result is a
-// Delaunay cell complex rather than a tie-broken triangulation.
+// Delaunay complex whose cells may overlap. Append three original indices
+// per cell in lexicographic order. Duplicate coordinates keep their own
+// indices. Both callers supply small equal-length arrays with indices fitting
+// uint32_t. Unequal coordinate lengths give an empty vector. The exhaustive
+// scan takes O(n^4) predicates and can retain O(n^3) indices.
 inline std::vector<std::uint32_t> exhaustive_empty_circle_complex(
     const std::vector<CORE::Expr> &x,
     const std::vector<CORE::Expr> &y) {

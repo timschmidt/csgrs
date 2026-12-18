@@ -150,6 +150,16 @@ separate even where the input coordinates agree.
 | [Mesh](src/mesh_benchmark.rs) | Certified plane incidence and triangle membership, closed and strict results at a vertex, transverse segment from (4,4,0) to (9,4,0) and the other polygon index | CORE tests nonempty contact. The known unsafe coplanar clipping case stays excluded. |
 | [Path](src/path_benchmark.rs) | Reversal, lengths, directed order, full-circle membership, two diameter crossings and circle separation | The native axis test supplies no length. Betweenness establishes order only for the selected sites. A negative minimum distance excess allows [zero, one or two crossings](tests/paths.rs). |
 
+Also select `triangulation.delaunay_complex.checked` for the six-site
+planar fixture. This 28th replacement adds result checks to all three
+timing paths and both memory workers. The one-shot and retained native
+adapters must return exactly five empty-circle triples, one for each
+hull edge with interior site 5. The [Rust runner](src/planar_benchmark.rs)
+checks the same original indices in lexicographic enumeration order,
+the dimension, retained sites and certified predicate receipt. The two
+implementations return different carriers, so the comparison remains
+adapted. Results for the retired unsuffixed ID remain historical.
+
 The circle adapter now imports both radii as exact integers. Previously
 a radius of 2⁵³ + 1 rounded down by one before subtraction, so a point one
 unit inside could appear incident. Only the one-shot metric result crosses

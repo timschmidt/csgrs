@@ -1347,7 +1347,7 @@ const QUICK_OPERATION_IDS: &[&str] = &[
     "geometry3.triangle_intersects_triangle",
     "polynomial.shared_factor_resultant",
     "bivariate.eliminate_second_at_7",
-    "triangulation.delaunay_complex",
+    "triangulation.delaunay_complex.checked",
     "curve.segment_dispatch.checked",
     "mesh.triangle_triangle_intersection.checked",
     "path.circle_segment_intersection.checked",

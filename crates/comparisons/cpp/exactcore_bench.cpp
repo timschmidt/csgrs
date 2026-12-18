@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -1453,13 +1454,19 @@ struct DelaunayState {
 };
 
 ec_benchmark_fixture *delaunay_fixture(const std::string &id) {
-  if (!is(id, "triangulation.delaunay_complex"))
+  if (!is(id, "triangulation.delaunay_complex.checked"))
     return 0;
   const std::shared_ptr<DelaunayState> state(new DelaunayState());
   return fixture([state]() {
     const std::vector<std::uint32_t> triangles =
         exactcore_hyper_comparison::exhaustive_empty_circle_complex(state->x,
                                                                     state->y);
+    // Five hull edges meet site 5. Compare all indices in enumeration order
+    // before allowing the latency or allocation sample to complete.
+    static const std::uint32_t fan[] = {0, 1, 5, 0, 4, 5, 1, 2, 5, 2, 3, 5, 3, 4, 5};
+    if (triangles.size() != sizeof(fan) / sizeof(fan[0]) ||
+        !std::equal(triangles.begin(), triangles.end(), fan))
+      throw std::runtime_error("unexpected retained Delaunay cells");
     benchmark_observe(triangles);
   });
 }

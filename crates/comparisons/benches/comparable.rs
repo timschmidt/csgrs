@@ -11,16 +11,15 @@ use exactcore_hyper_comparison::{
     ComplexBinary, ExprBinary, ExprUnary, LinearBinary, RELATION_BENCHMARKS, RationalBinary,
     RationalUnary, TriangleBenchmark, area2, bivariate_eval, bivariate_resultant_eval,
     circle2_distance, circle2_relation, complex_binary, complex_norm_squared, cubic_benchmark,
-    delaunay_dt4, expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary,
-    incircle2, line2_intersection, line2_point_distance, line3_point_distance, matrix_adjugate,
-    matrix_binary, matrix_determinant, matrix_transpose, orientation2, orientation3,
-    plane3_point_distance, point2_distance, point3_distance, polynomial_binary_eval,
-    polynomial_derivative_eval, polynomial_discriminant, polynomial_eval, polynomial_gcd_degree,
-    polynomial_isolate_roots, polynomial_resultant, polynomial_root_count,
-    polynomial_root_count_interval, polynomial_square_free_degree, rational_binary,
-    rational_compare, rational_parts, rational_unary, segment2_point_distance,
-    segment3_point_distance, triangle3_relation, vector_binary, vector_cross3, vector_dot,
-    vector_norm, volume3,
+    expr_binary, expr_constant, expr_floor_ceil, expr_sign_unary, expr_unary, incircle2,
+    line2_intersection, line2_point_distance, line3_point_distance, matrix_adjugate, matrix_binary,
+    matrix_determinant, matrix_transpose, orientation2, orientation3, plane3_point_distance,
+    point2_distance, point3_distance, polynomial_binary_eval, polynomial_derivative_eval,
+    polynomial_discriminant, polynomial_eval, polynomial_gcd_degree, polynomial_isolate_roots,
+    polynomial_resultant, polynomial_root_count, polynomial_root_count_interval,
+    polynomial_square_free_degree, rational_binary, rational_compare, rational_parts,
+    rational_unary, segment2_point_distance, segment3_point_distance, triangle3_relation,
+    vector_binary, vector_cross3, vector_dot, vector_norm, volume3,
 };
 use hyperlattice::{Complex, Matrix3, Matrix4, Point3, Vector2, Vector3, Vector4};
 use hyperlimit::{
@@ -28,13 +27,10 @@ use hyperlimit::{
     point_plane_value,
 };
 use hyperreal::{Rational, Real, RealSign};
-use hypertri::{PointD, TriangulationContext};
 
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
 /// certainty than an exact result, so running a fixture alone proves no accuracy claim.
 const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
-/// Use the same predicate policy when assembling the six-point Delaunay complex.
-const TRI_CONTEXT: TriangulationContext = TriangulationContext::new(POLICY);
 
 /// Shared timing and retained-fixture setup.
 mod support;
@@ -841,19 +837,13 @@ fn polynomial_benchmarks(criterion: &mut Criterion) {
     );
 }
 
-/// Build native empty-circle cells and the Rust Delaunay complex for six
-/// fixed planar points. Either construction error aborts the benchmark.
+/// Require all five cells in the six-site fan and a certified Rust receipt.
 fn triangulation_benchmarks(criterion: &mut Criterion) {
-    let points = [[0, 0], [6, 0], [7, 4], [3, 7], [-2, 4], [2, 3]];
-    let hyper_points = points
-        .iter()
-        .map(|point| PointD::new(vec![r(point[0]), r(point[1])]))
-        .collect::<Vec<_>>();
     pair(
         criterion,
-        "triangulation.delaunay_complex",
-        || delaunay_dt4(&points).unwrap(),
-        || hypertri::nd::delaunay_complex(&TRI_CONTEXT, &hyper_points).unwrap(),
+        "triangulation.delaunay_complex.checked",
+        planar_benchmark::native_delaunay,
+        planar_benchmark::delaunay(POLICY),
     );
 }
 

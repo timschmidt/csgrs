@@ -59201,6 +59201,47 @@ Local evidence branch `rustdoc-criterion-pairs-20261218` at
 `1b2efa10c6ae4738726199a61428cba994536979` retains `docs/evidence/2026-12-18-criterion-pairs`
 (21 files, 638,833 bytes, digest `21f370392c63b29e3849579ea8a67531877e922d0f0543d707dbd8a80bdd7d98`).
 
+## Delaunay fixture completion (18 December 2026)
+
+At `e854f28e9201ab09ca4e110edc718973826395cc` the six-site benchmark accepted a missing
+native triangle in both tiers and an approximate Hypertri receipt.
+Reviewed the enumeration in `crates/comparisons/cpp/empty_circle_complex.h`,
+its two callers in `crates/comparisons/cpp/exactcore_oracle.cpp` and
+`crates/comparisons/cpp/exactcore_bench.cpp`, and the fixture boundary in
+`crates/comparisons/cpp/exactcore_bench.h`. Independently checked all
+20 triples by integer determinants. Require the five hull edges with
+site 5 in the builders' enumeration order and verify Rust dimension,
+sites and certainty (P6, P8, P35–P38).
+
+Shared the Rust check in `crates/comparisons/src/planar_benchmark.rs`
+between `crates/comparisons/benches/comparable.rs` and
+`crates/comparisons/src/memory_operations.rs`. Updated
+`crates/comparisons/src/operation_catalog.rs`,
+`crates/comparisons/src/bin/memory_sweep.rs` and
+`crates/comparisons/scripts/measurement-status.mjs`. The new
+`triangulation.delaunay_complex.checked` ID separates the changed
+workload from the retired measurements. See
+`crates/comparisons/INTEGRATION.md` and `crates/comparisons/README.md`.
+
+The changed smoke runs rejected all three injected faults. Exercised
+`crates/comparisons/tests/coverage_manifest.rs`,
+`crates/comparisons/tests/triangulation.rs` and
+`crates/comparisons/scripts/test-analyze-criterion.mjs`.
+Serialized default selections passed 43 with one ignore. All features
+passed 139 with 18 ignores including the duplicate-site discrepancy.
+All 480 dev Criterion cases, two isolated memory workers, 19 Node
+tests and all-feature Clippy passed. No speed or memory comparison.
+Private HTML and JSON checks covered both feature selections and the
+memory worker where enabled. All counted non-derived items had direct
+text. The library and memory worker still show 23 and 19 derived gaps
+respectively. Expanded tests matched 44 default and 61 all-feature
+registrations. Formatting, 22 inventory tests and 115 integration
+digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-delaunay-fixtures-20261218` at
+`137d08a2ec6842949dcd797bb8fd73f56c6f9015` retains `docs/evidence/2026-12-18-delaunay-fixtures`
+(51 files, 701,115 bytes, digest `f0995c09675a44812e5beacc1796bac202c1fe4b5fb2fb32b4b5455336d42bc0`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

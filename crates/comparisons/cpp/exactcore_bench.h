@@ -32,7 +32,9 @@ ec_benchmark_fixture *ec_benchmark_triangle_new(int operation,
                                                 const int64_t *coordinates,
                                                 int expected);
 
-/* Run the retained native operation `iterations` times. */
+/* Run the retained native operation `iterations` times. Zero iterations
+ * perform no checks. Return 0 on completion, -1 for a null fixture or -2 on
+ * an exception, including a failed result check in a checked workload. */
 int ec_benchmark_fixture_run(ec_benchmark_fixture *fixture,
                              uint64_t iterations);
 

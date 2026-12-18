@@ -9,6 +9,10 @@ export function measurementWarning(operation, tier = "retained") {
       operation === "curve.line_side" || operation.startsWith("mesh.triangle_") ||
       operation === "path.circle_segment_intersection") return "divergent-family";
 
+  // The independent planar oracle returns triples. Hypertri also returns
+  // the input sites, dimension and predicate certainty.
+  if (operation === "triangulation.delaunay_complex") return "adapted";
+
   // A native dimension, metric or betweenness test can omit the actual
   // parameters, boundary witnesses or order delivered by the Rust API.
   if ([

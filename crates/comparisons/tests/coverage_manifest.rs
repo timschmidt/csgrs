@@ -425,6 +425,12 @@ fn every_native_oracle_entry_point_is_mapped_tested_and_benchmarked() {
     let mut benches = source_tree(&root.join("benches"));
     assert!(benches.contains("query.oracle()"));
     benches.push_str(&fs::read_to_string(root.join("src/relation_benchmark.rs")).unwrap());
+    assert!(benches.contains("planar_benchmark::native_delaunay,"));
+    let planar = fs::read_to_string(root.join("src/planar_benchmark.rs")).unwrap();
+    let (_, native) = planar.split_once("pub fn native_delaunay()").unwrap();
+    let (body, _) = native.split_once("\n}").unwrap();
+    assert!(body.contains("crate::delaunay_dt4(&SITES)"));
+    benches.push_str(body);
     for symbol in declared {
         let wrapper = match symbol.as_str() {
             "ec_bivariate_resultant" => "bivariate_resultant_eval",
@@ -564,5 +570,6 @@ fn checked_geometry_fixtures_replace_the_unchecked_runs() {
             }
         }
     }
-    assert_eq!(count, 27);
+    assert!(COMPARABLE_OPERATION_IDS.contains(&"triangulation.delaunay_complex.checked"));
+    assert_eq!(count, 28);
 }

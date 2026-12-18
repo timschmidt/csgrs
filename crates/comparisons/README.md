@@ -114,7 +114,7 @@ the bootstrap distribution or establish that both sides ran together.
 
 The analyzer uses the current polynomial and geometry qualifications.
 The [checked geometry guide](INTEGRATION.md#checked-geometry-workloads)
-lists 27 IDs that now require a `.checked` suffix and explains the
+lists 28 IDs that now require a `.checked` suffix and explains the
 differences between native and Rust witnesses.
 The [polynomial guide](INTEGRATION.md#polynomial-arithmetic-and-elimination)
 maps the arithmetic and elimination IDs and explains which operations

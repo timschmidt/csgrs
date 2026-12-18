@@ -13,7 +13,6 @@ use hyperlimit::{
 };
 use hypermesh::MeshContext;
 use hyperreal::{Rational, Real, RealSign};
-use hypertri::{PointD, TriangulationContext};
 
 use crate::{
     COMPARABLE_OPERATION_IDS, ComplexBinary, ExprBinary, ExprUnary, RationalBinary, RationalUnary,
@@ -24,8 +23,6 @@ use crate::{
 /// Allow the −512 terminal where supported. Individual outcomes can carry weaker
 /// certainty than an exact result, so running a fixture alone proves no accuracy claim.
 const POLICY: PredicatePolicy = PredicatePolicy::APPROXIMATE_512;
-/// Use the same predicate policy when assembling the six-point Delaunay complex.
-const TRI_CONTEXT: TriangulationContext = TriangulationContext::new(POLICY);
 /// Carry the selected predicate policy through mesh construction and queries.
 const MESH_CONTEXT: MeshContext = MeshContext::new(POLICY);
 
@@ -600,21 +597,10 @@ fn polynomial_runner(id: &str) -> Option<Runner> {
     }
 }
 
-/// Retain six planar points and construct a fresh Delaunay complex per call.
-/// A failed construction panics.
+/// Use the same certified six-site fan as the latency runner.
 fn triangulation_runner(id: &str) -> Option<Runner> {
-    if id != "triangulation.delaunay_complex" {
-        return None;
-    }
-    let points = [[0, 0], [6, 0], [7, 4], [3, 7], [-2, 4], [2, 3]]
-        .into_iter()
-        .map(|point| PointD::new(vec![r(point[0]), r(point[1])]))
-        .collect::<Vec<_>>();
-    Some(Box::new(move || {
-        drop(black_box(
-            hypertri::nd::delaunay_complex(&TRI_CONTEXT, &points).unwrap(),
-        ));
-    }))
+    (id == "triangulation.delaunay_complex.checked")
+        .then(|| measured(planar_benchmark::delaunay(POLICY)))
 }
 
 /// Use the checked curve timing closures with identical retained operands.

@@ -10,6 +10,8 @@ test("polynomial and geometric eligibility survives Criterion report generation"
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "csgrs-criterion-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const expected = {
+    "triangulation.delaunay_complex": "adapted",
+    "triangulation.delaunay_complex.checked": "adapted",
     "geometry2.between": "historical-mismatch",
     "geometry2.line_relation_3": "historical-proxy",
     "geometry2.segment_relation_3": "historical-proxy",
@@ -136,6 +138,7 @@ test("both memory tables qualify archived polynomial and geometry workloads", ()
   check("mesh.triangle_boundary_point", "divergent-family");
   check("path.line_axis_classification", "adapted");
   check("path.circle_segment_intersection", "divergent-family");
+  check("triangulation.delaunay_complex", "adapted");
   check("geometry2.between", "historical-mismatch");
   for (const [prefix, count] of [
     ["geometry2.line", 7], ["geometry2.segment", 4], ["geometry3.line", 5],
