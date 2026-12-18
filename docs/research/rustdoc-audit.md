@@ -57926,6 +57926,41 @@ Local evidence branch `rustdoc-interval-scanner-20261218` at
 `dd76494b32ebf4af0f55daaee0e1b412d6dcb588` retains `docs/evidence/2026-12-18-interval-scanner`
 (18 files, 4,705,177 bytes, digest `d79e5d286f2fb86b4588a4c86ccd3797283a45694a8cc2333845bc61aa089911`).
 
+## Conic scale diagnostics (18 December 2026)
+
+At `800c8ea19510d6fa7c4d5457bb555e9483f8cd5c` traced `crates/hyperbrep/src/geometry/transform.rs`
+through `crates/hyperbrep/src/geometry.rs`, model transforms and
+the plane-projection consumer (P4, P6, P8, P14, P30). The earlier
+30 radical cancellations through 2⁻⁴⁰⁹⁶ on `38bd50995` all admitted
+the strict sign and square root. They did not exhaust refinement.
+A different input reproduces lost evidence. With t = 10⁻²⁰⁰⁰, use
+diagonal factors 2, 2 and 2 + exp(π + 2t) − exp(π + t). Orientation
+is positive. Comparing the last squared length with four returned
+`PredicateUnresolved` (RealRefinement, Undecided). The curve and public
+model returned `UnsupportedTransform` after rejecting the nonunit plane.
+Separately, injecting a cached exhaustion into the original helper
+returned success on unit axes. That checks the cache boundary only.
+
+Retain the scale diagnostic if plane isometry is disproved. Propagate
+terminal failures before the fallback. Keep independent isometry success
+for an unresolved normal and for internal projections that collapse
+the unused axis. No broader transform support is claimed. Regressions
+cover circles and ellipses, strict and provisional callers, cached
+retry, unchanged source bytes, validated native replay and subsequent
+uniform scaling. Thirteen focused tests passed in debug and release,
+and 52 release integrations passed across six suites.
+
+All-feature Clippy on the library, private HTML and JSON passed.
+The expanded harness has 443/443 documented registrations. All
+5,216 ordinary and 5,374 test nonderived items had direct prose.
+841 derived members in each inventory lacked direct text. Passed
+formatting, 115 integration digests and 20 audit tests. Full
+workflows waived.
+
+Local evidence branch `rustdoc-arc-scale-20261218` at
+`c85edd65b3859dda179924c7a77279f6d80197f6` retains `docs/evidence/2026-12-18-arc-scale`
+(23 files, 580,365 bytes, digest `b9b3c3f8eedfb3f113e182d8d45e2672ec6139e31b1f86afdd9ddf21fdce747e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -57937,10 +57972,6 @@ check the cost of Sturm fallback as frame degree increases. Investigate the gene
 for multiple covers and mixed spherical cap walls in distinct frames.
 Check repeated folds and holes in planar
 revolution charts beyond the rectangular regression cases.
-The `TransformMetric::arc_frame` scale fallback remains open. Thirty
-small positive squared norms with radical cancellations through
-`2⁻⁴⁰⁹⁶` all admitted the strict sign and square root on `38bd50995`.
-That probe did not reproduce a resource failure.
 Reproduce each diagnostic on the target before changing it.
 Trace chart availability through atlas results and mixed components
 before claiming both operand images are usable for trimming.

@@ -21075,6 +21075,87 @@ mod tests {
         );
     }
 
+    /// A failed plane-isometry test cannot decide an unresolved similarity comparison.
+    #[test]
+    fn conic_frame_retains_unresolved_scale_unless_the_plane_is_isometric() {
+        let tiny: Real = "1e-2000".parse().unwrap();
+        let first = (Real::pi() + &tiny + &tiny).exp().unwrap();
+        let second = (Real::pi() + tiny).exp().unwrap();
+        let gap = first - second;
+        let half_pi = (Real::pi() / r(2)).unwrap();
+        let circle = Curve3::circle_arc(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            r(2),
+            r(0),
+            half_pi.clone(),
+        )
+        .unwrap();
+        let ellipse = Curve3::ellipse_arc(
+            Point3::origin(),
+            Vector3::x(),
+            Vector3::y(),
+            r(3),
+            r(2),
+            r(0),
+            half_pi,
+        )
+        .unwrap();
+        // The tiny displacement is confined to the unused normal. The
+        // determinant sign is clear even though equality of scales is not.
+        for factor in [1, 2] {
+            let transform =
+                Matrix4::affine_nonuniform_scale([r(factor), r(factor), r(factor) + &gap]);
+            assert_eq!(
+                affine_transform_orientation(&transform),
+                Ok(Ordering::Greater)
+            );
+            let metric = TransformMetric::new(&transform);
+            let failure = metric.scale().unwrap_err();
+            assert!(matches!(failure, GeometryError::PredicateUnresolved { .. }));
+            for (arc, scaled_x) in [(&circle, 4), (&ellipse, 6)] {
+                let mut builder = crate::ModelBuilder::new();
+                builder.curve(arc.clone()).unwrap();
+                let model = builder.finish().unwrap();
+                let archive = model.to_json().unwrap();
+                let outcome = model.transformed(&transform);
+                let provisional = hypercurve::provisional(|| model.transformed(&transform));
+                assert_eq!(
+                    provisional.certainty(),
+                    hypercurve::CurveCertainty::Certified
+                );
+                let repeated = provisional.into_unverified();
+                let cached = arc.transformed_with_metric(&metric);
+                if factor == 1 {
+                    let moved = outcome.unwrap();
+                    assert_eq!(moved.to_json().unwrap(), archive);
+                    assert_eq!(repeated.unwrap().to_json().unwrap(), archive);
+                    let image = cached.unwrap();
+                    assert_eq!(image.kind(), arc.kind());
+                    assert_points_equal(&image.start().unwrap(), &arc.start().unwrap());
+                    assert_points_equal(&image.end().unwrap(), &arc.end().unwrap());
+                } else {
+                    assert_eq!(outcome.unwrap_err(), failure);
+                    assert_eq!(repeated.unwrap_err(), failure);
+                    assert_eq!(cached.unwrap_err(), failure);
+                }
+                assert_eq!(metric.scale().unwrap_err(), failure);
+                assert_eq!(model.to_json().unwrap(), archive);
+                let restored =
+                    crate::RawModel::from_json(&archive, &crate::ArchiveLimits::default())
+                        .unwrap()
+                        .validate()
+                        .unwrap();
+                let scaled = restored
+                    .transformed(&Matrix4::affine_nonuniform_scale([r(2), r(2), r(2)]))
+                    .unwrap();
+                let start = scaled.curves().next().unwrap().geometry().start().unwrap();
+                assert_points_equal(&start, &p(scaled_x, 0, 0));
+            }
+        }
+    }
+
     /// Check quarter-turn endpoints, parameter identity across circle trims and rejection of a three-π sweep.
     #[test]
     fn named_circle_and_ellipse_arcs_retain_exact_angle_semantics() {

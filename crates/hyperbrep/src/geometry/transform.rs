@@ -90,8 +90,10 @@ impl<'a> TransformMetric<'a> {
         ]))
     }
 
-    /// Preserve affine maps that were already isometries on this curve's
-    /// plane, even when their action on the unused normal is not a similarity.
+    /// Transport unit arc axes by a certified similarity or an independent
+    /// isometry on their plane. A projection may collapse the unused normal.
+    /// If the plane is not isometric, retain an undecided scale comparison.
+    /// Terminal arithmetic and resource failures propagate immediately.
     pub(crate) fn arc_frame(
         &self,
         x: &Vector3,
@@ -99,12 +101,16 @@ impl<'a> TransformMetric<'a> {
     ) -> GeometryResult<(Vector3, Vector3, Real)> {
         let x = self.matrix.transform_direction3(x);
         let y = self.matrix.transform_direction3(y);
-        // A batch shares this proof across all analytic curves, surfaces and
-        // certificates. Only a map outside the global similarity domain needs
-        // the legacy curve-plane isometry proof below.
-        if let Ok(scale) = self.scale() {
-            return Ok((self.normalize(x)?, self.normalize(y)?, scale.clone()));
-        }
+        let rejection = match self.scale() {
+            Ok(scale) => return Ok((self.normalize(x)?, self.normalize(y)?, scale.clone())),
+            // A failed plane check proves lack of support only when global
+            // similarity has already been excluded.
+            Err(GeometryError::UnsupportedTransform | GeometryError::SingularTransform) => {
+                GeometryError::UnsupportedTransform
+            }
+            Err(error) if error.allows_alternative_proof() => error,
+            Err(error) => return Err(error),
+        };
         let checks = [
             x.norm_squared() - Real::one(),
             y.norm_squared() - Real::one(),
@@ -118,7 +124,7 @@ impl<'a> TransformMetric<'a> {
                     crate::STRICT_PREDICATES,
                 ))? != Ordering::Equal
             {
-                return Err(GeometryError::UnsupportedTransform);
+                return Err(rejection);
             }
         }
         Ok((x, y, Real::one()))
@@ -172,5 +178,38 @@ impl Surface {
             SurfaceGeometry::Extrusion(surface) => surface.profile.reversal_pivot(),
             _ => Real::zero(),
         }
+    }
+}
+
+#[cfg(test)]
+/// Distinguish an unavailable global similarity from a stopped proof.
+mod tests {
+    use super::*;
+
+    /// Inject a terminal scale error at the cache boundary. Even unit axes cannot erase it.
+    #[test]
+    fn arc_frame_propagates_cached_resource_failure() {
+        let matrix = Matrix4::affine_translation([Real::zero(), Real::zero(), Real::zero()]);
+        let metric = TransformMetric::new(&matrix);
+        let exhausted = GeometryError::Numeric(hyperreal::Problem::Exhausted);
+        metric.scale.set(Err(exhausted.clone())).unwrap();
+        assert_eq!(
+            metric.arc_frame(&Vector3::x(), &Vector3::y()).unwrap_err(),
+            exhausted
+        );
+    }
+
+    /// A projection can preserve a plane even when it annihilates the first column.
+    #[test]
+    fn arc_frame_accepts_only_preserved_axes_of_a_projection() {
+        let projection = Matrix4::affine_nonuniform_scale([Real::zero(), Real::one(), Real::one()]);
+        let metric = TransformMetric::new(&projection);
+        assert_eq!(metric.scale(), Err(GeometryError::SingularTransform));
+        let (x, y, scale) = metric.arc_frame(&Vector3::y(), &Vector3::z()).unwrap();
+        assert_eq!((x, y, scale), (Vector3::y(), Vector3::z(), Real::one()));
+        assert_eq!(
+            metric.arc_frame(&Vector3::x(), &Vector3::y()).unwrap_err(),
+            GeometryError::UnsupportedTransform
+        );
     }
 }
