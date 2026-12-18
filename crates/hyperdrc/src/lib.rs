@@ -529,7 +529,7 @@ mod zz_complex_project_performance_tests {
     #[test]
     /// Check the Gerber package smoke suite against its wall-clock limit.
     fn gerber_package_completes_smoke_check_suite() {
-        crate::app::tests::complex_project_gerber_package_completes_smoke_check_suite();
+        crate::app::tests::gerber_smoke_suite(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
     }
 
     #[test]

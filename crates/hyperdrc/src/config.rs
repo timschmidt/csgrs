@@ -506,21 +506,20 @@ mod tests {
     /// Propagate malformed JSON from a file through the public loader.
     #[test]
     fn rejects_malformed_config_json() {
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-bad-config-{}.json", std::process::id()));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-bad-config.json");
         fs::write(&path, "{not-json").unwrap();
 
         let result = RuleConfig::load(&path);
 
         assert!(result.is_err());
-        let _ = fs::remove_file(path);
     }
 
     /// Ignore an unknown key while preserving explicit exclusions and a copper layer filter.
     #[test]
     fn loads_config_with_unknown_fields_ignored() {
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-config-{}.json", std::process::id()));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-config.json");
         fs::write(
             &path,
             r#"{
@@ -566,7 +565,6 @@ mod tests {
         assert_eq!(config.required_layers.top_silkscreen, Some(false));
         assert_eq!(config.required_layers.bottom_silkscreen, Some(false));
         assert_eq!(config.kicad_copper_layers, vec!["F.Cu"]);
-        let _ = fs::remove_file(path);
     }
 
     /// Select fabrication documents and drill data without requiring assembly inputs.
@@ -703,10 +701,8 @@ mod tests {
     /// Retain stackup limits, assembly overrides, region selection and differential constraints.
     #[test]
     fn loads_stackup_and_net_class_sections() {
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-constraints-config-{}.json",
-            std::process::id()
-        ));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-constraints-config.json");
         fs::write(
             &path,
             r#"{
@@ -967,6 +963,5 @@ mod tests {
             config.net_classes[1].impedance_tolerance_ohms,
             Some(crate::scalar::scalar("10.0"))
         );
-        let _ = fs::remove_file(path);
     }
 }

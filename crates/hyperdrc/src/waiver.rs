@@ -441,14 +441,13 @@ mod tests {
     #[test]
     /// Return an import error for a syntactically incomplete JSON object.
     fn rejects_malformed_waiver_json() {
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-bad-waiver-{}.json", std::process::id()));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-bad-waiver.json");
         fs::write(&path, "{bad").unwrap();
 
         let result = load_waivers(&path);
 
         assert!(result.is_err());
-        let _ = fs::remove_file(path);
     }
 
     #[test]

@@ -788,9 +788,8 @@ fn has_any(haystack: &str, needles: &[&str]) -> bool {
 #[cfg(test)]
 /// Check filename precedence, traversal depth, ordering and report origins.
 mod tests {
-    use std::fs::{create_dir_all, remove_dir_all, write};
+    use std::fs::{create_dir_all, write};
     use std::path::PathBuf;
-    use std::process::id;
 
     use super::{
         IoAdapter, IoRole, SourceRecord, discover_gerber_dir, discover_package_sidecars,
@@ -810,14 +809,13 @@ mod tests {
     /// Preserve the containing directory on path-sorted layer records.
     #[test]
     fn gerber_directory_discovery_is_sorted_and_records_origin() {
-        let dir = std::env::temp_dir().join(format!("hyperdrc-io-dir-{}", id()));
-        let _ = remove_dir_all(&dir);
-        create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
         write(dir.join("z-bottom.gbl"), "%").unwrap();
         write(dir.join("a-top.gtl"), "%").unwrap();
         write(dir.join("notes.txt"), "not gerber").unwrap();
 
-        let files = discover_gerber_dir(&dir).unwrap();
+        let files = discover_gerber_dir(dir).unwrap();
 
         assert_eq!(files[0].path, dir.join("a-top.gtl"));
         assert_eq!(files[1].path, dir.join("z-bottom.gbl"));
@@ -827,33 +825,30 @@ mod tests {
             files[0].source.origin.as_deref(),
             Some(dir.to_str().unwrap())
         );
-        let _ = remove_dir_all(&dir);
     }
 
     /// An ordinary directory scan must leave nested artwork to tree discovery.
     #[test]
     fn discover_gerber_dir_skips_directory_nodes_and_non_matching_files() {
-        let dir = std::env::temp_dir().join(format!("hyperdrc-io-dir-skip-{}", id()));
-        let _ = remove_dir_all(&dir);
-        create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
         write(dir.join("top-layer.gtl"), "%").unwrap();
         write(dir.join("README.md"), "notes").unwrap();
         create_dir_all(dir.join("subdir")).unwrap();
         write(dir.join("subdir").join("inner.gbr"), "nope").unwrap();
 
-        let files = discover_gerber_dir(&dir).unwrap();
+        let files = discover_gerber_dir(dir).unwrap();
 
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, dir.join("top-layer.gtl"));
         assert_eq!(files[0].source.role, IoRole::GerberLayer);
-        let _ = remove_dir_all(&dir);
     }
 
     /// Keep the missing directory path in the listing failure.
     #[test]
     fn discover_gerber_dir_reports_read_error_when_directory_is_missing() {
-        let dir = std::env::temp_dir().join(format!("hyperdrc-io-dir-missing-{}", id()));
-        let _ = remove_dir_all(&dir);
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path().join("missing");
 
         let err = discover_gerber_dir(&dir).unwrap_err().to_string();
 
@@ -864,9 +859,8 @@ mod tests {
     /// Route a mixed release inventory to the expected sidecar lists by name.
     #[test]
     fn package_sidecar_discovery_classifies_common_release_files() {
-        let dir = std::env::temp_dir().join(format!("hyperdrc-sidecars-{}", id()));
-        let _ = remove_dir_all(&dir);
-        create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path().to_path_buf();
         for name in [
             "board-top.gtl",
             "board.drl",
@@ -921,15 +915,13 @@ mod tests {
             sidecars.bom_files[0].source.origin.as_deref(),
             Some(dir.to_str().unwrap())
         );
-        let _ = remove_dir_all(dir);
     }
 
     /// Classify JSON and spreadsheet paths without requiring parseable contents.
     #[test]
     fn package_sidecar_discovery_classifies_structured_table_files() {
-        let dir = std::env::temp_dir().join(format!("hyperdrc-structured-sidecars-{}", id()));
-        let _ = remove_dir_all(&dir);
-        create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path().to_path_buf();
         write(dir.join("project_bom.json"), "[]").unwrap();
         write(dir.join("project_positions.xlsx"), "x").unwrap();
         write(dir.join("netlist.ods"), "x").unwrap();
@@ -939,16 +931,14 @@ mod tests {
         assert_eq!(sidecars.bom_files.len(), 1);
         assert_eq!(sidecars.centroid_files.len(), 1);
         assert_eq!(sidecars.netlist_files.len(), 1);
-        let _ = remove_dir_all(dir);
     }
 
     /// Retain the converter input as origin for a drill in nested output.
     #[test]
     fn converted_sidecar_discovery_recurses_and_marks_conversion_origin() {
-        let source = std::env::temp_dir().join(format!("hyperdrc-conv-source-{}", id()));
-        let dir = std::env::temp_dir().join(format!("hyperdrc-conv-sidecars-{}", id()));
-        let _ = remove_dir_all(&source);
-        let _ = remove_dir_all(&dir);
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().join("input");
+        let dir = fixture.path().join("output");
         create_dir_all(&source).unwrap();
         create_dir_all(dir.join("nested")).unwrap();
         write(dir.join("nested").join("board.drl"), "M48\nMETRIC\nM30\n").unwrap();
@@ -965,8 +955,6 @@ mod tests {
             sidecars.excellon_files[0].source.origin.as_deref(),
             Some(source.to_str().unwrap())
         );
-        let _ = remove_dir_all(source);
-        let _ = remove_dir_all(dir);
     }
 
     /// Gerber names take priority. Duplicate paths keep their archive order.

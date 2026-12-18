@@ -263,22 +263,10 @@ fn temp_root() -> Result<PathBuf> {
 /// Exercise path selection, extracted bytes and workspace ownership with real archives.
 #[cfg(test)]
 mod tests {
-    use std::fs::{File, create_dir_all, read_to_string, remove_dir_all, write};
+    use std::fs::{File, create_dir_all, read_to_string, write};
     use std::io::Write;
 
     use super::{ExtractedPackages, safe_archive_name, safe_relative_path};
-
-    /// Distinguish fixture paths by process ID and wall-clock nanoseconds.
-    fn id() -> String {
-        format!(
-            "{}-{:?}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )
-    }
 
     /// Check relative paths, backslash normalization and invalid ZIP member names.
     #[test]
@@ -294,9 +282,8 @@ mod tests {
     /// Preserve nested Gerber bytes and skip the parent-directory ZIP entry.
     #[test]
     fn extracts_zip_packages() {
-        let dir = std::env::temp_dir().join(format!("hyperdrc-zip-source-{}", id()));
-        let _ = remove_dir_all(&dir);
-        create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
         let archive_path = dir.join("package.zip");
         {
             let file = File::create(&archive_path).unwrap();
@@ -318,14 +305,13 @@ mod tests {
             read_to_string(package.directory.join("gerbers/top.gtl")).unwrap(),
             "%MOMM*%\nM02*\n"
         );
-        let _ = remove_dir_all(dir);
     }
 
     /// Find the nested bottom layer under its TAR member path.
     #[test]
     fn extracts_tar_packages() {
-        let dir = std::env::temp_dir().join(format!("hyperdrc-tar-source-{}", id()));
-        let _ = remove_dir_all(&dir);
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
         create_dir_all(dir.join("input")).unwrap();
         write(dir.join("input/bottom.gbl"), "%MOMM*%\nM02*\n").unwrap();
         let archive_path = dir.join("package.tar");
@@ -346,7 +332,6 @@ mod tests {
                 .join("gerbers/bottom.gbl")
                 .exists()
         );
-        let _ = remove_dir_all(dir);
     }
 
     /// Exercise temporary directory selection in a fresh process without

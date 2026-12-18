@@ -303,9 +303,8 @@ mod tests {
             summary: report_summary(&active, 1),
             violations: active,
         };
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-report-{}.sqlite", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-report.sqlite");
 
         write_report_sqlite(&report, &path).unwrap();
 
@@ -343,7 +342,8 @@ mod tests {
         assert_eq!(input_count, 1);
         assert_eq!(diagnostic_count, 1);
         assert_eq!(geometry_hash_count, 2);
-        let _ = std::fs::remove_file(path);
+        connection.close().unwrap();
+        fixture.close().unwrap();
     }
 
     /// Opening a pre-hash database must install the column before its index.

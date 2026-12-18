@@ -57568,6 +57568,44 @@ Local evidence branch `rustdoc-drc-locals-20261218` at
 `1a26c344cca972351527674baa884960b5774411` retains `docs/evidence/2026-12-18-drc-locals`
 (25 files, 991,690 bytes, digest `4a75758bf63a3d24ae43e32a93b338d9088f8e9233341a086dc625f380274388`).
 
+## HyperDRC fixture ownership and package-only smoke tests (18 December 2026)
+
+At `0e0ad8fe5638c168531e6385a5704500dad7ada4` the real libtest and KiCad integration binaries
+removed all ten pre-existing markers under isolated temporary roots.
+Both smoke tests also leaked their extraction roots on forced extractor
+failure. Reviewed the affected fixture creation, use and cleanup in
+the 13 Rust files in the patch, the ownership runner
+`scripts/test-hyperdrc-fixture-workspace.py` and the test commands in
+`crates/hyperdrc/docs/testing.md` (P6, P35, P37). Reused the existing
+temporary directory dependency in 72 test locations. Removed two
+sequence counters and PID and clock based naming. Normal cleanup
+remains inside the smoke limits. Drop also handles unwinding. This
+does not cover abrupt process termination. No production paths changed.
+
+The Gerber test still failed on an absent optional archive after the
+ownership fix. Reproduced by moving only the ZIP in the scratch copy.
+Count every declared outline as completed or explicitly missing under
+the optional policy. Require a nonempty Gerber catalogue. Exercise
+the empty archive directory in the isolated optional child. Retried
+with the scratch ZIP absent. An empty requirement value failed as
+required, while an unset variable allowed the skip. Restored both
+archives byte for byte and required them in the all-feature release
+run. Passed 2,545 tests and five doctests including all three timing
+checks. No limits or board inputs changed.
+
+All five workspace tests passed on Linux, including the 12 new
+subcases. Private HTML and JSON, Clippy with warnings denied,
+71/71 local descriptions, 115 integration hashes, 20 audit tests
+and workspace formatting passed. All 2,383 library, 33 pad and
+39 track registrations matched documented expansions. All 4,579
+ordinary and 5,148 test non-derived named items had documentation.
+The 781 and 788 derived members still lack direct prose.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-fixture-isolation-20261218` at
+`94cad5d416aead51e410dbaba7f97a3d89220db7` retains `docs/evidence/2026-12-18-fixture-isolation`
+(36 files, 1,079,728 bytes, digest `9826433c11a710cb24061f74e41318b66d19ab96124e21ce3b2e16c6ef9e4ae5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

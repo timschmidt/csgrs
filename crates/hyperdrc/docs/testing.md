@@ -4,16 +4,23 @@
 are intentionally descriptive: the part before `::tests::` names the subsystem,
 and the function name states the condition that should pass or fail.
 
-Run the suite:
+From the repository root, run the suite in release mode to exercise the
+board timing limits.
 
 ```sh
-cargo test
+cargo test --locked -p hyperdrc --release
 ```
 
-List every current test name:
+On POSIX, check fixture ownership and cleanup with
+`python3 scripts/test-hyperdrc-fixture-workspace.py -v`. The test puts
+markers at former fixture paths in isolated temporary directories.
+It also runs the Gerber and KiCad smoke tests without an extractor
+and checks that neither leaves a workspace behind.
+
+List the registered tests without running them.
 
 ```sh
-cargo test -- --list
+cargo test --locked -p hyperdrc --release -- --list
 ```
 
 The full suite currently covers parser behavior, geometry construction,

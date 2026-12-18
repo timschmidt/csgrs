@@ -646,7 +646,8 @@ mod tests {
     /// Check that a mixed board yields copper, a via drill and an outline.
     #[test]
     fn parses_basic_kicad_board_features() {
-        let path = std::env::temp_dir().join("hyperdrc-basic.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-basic.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -669,13 +670,13 @@ mod tests {
         assert!(!board.copper.is_empty());
         assert_eq!(board.drills.len(), 1);
         assert!(board.board_outline.is_some());
-        let _ = fs::remove_file(path);
     }
 
     /// Check the placed anchor and nonempty projection of a custom polygon pad.
     #[test]
     fn parses_custom_pad_primitives() {
-        let path = std::env::temp_dir().join("hyperdrc-custom-pad.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-custom-pad.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -708,13 +709,15 @@ mod tests {
                 .0
                 .is_empty()
         );
-        let _ = fs::remove_file(path);
     }
 
     /// Bound the projected area and piece count of hollow custom pad strokes.
     #[test]
     fn parses_custom_pad_unfilled_primitives_as_stroked_geometry() {
-        let path = std::env::temp_dir().join("hyperdrc-custom-pad-unfilled.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-custom-pad-unfilled.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -767,13 +770,13 @@ mod tests {
         }));
         assert!(total_area > 1.0);
         assert!(total_area < 1.8);
-        let _ = fs::remove_file(path);
     }
 
     /// Check the sampled arc pieces and rotated pad anchor together.
     #[test]
     fn parses_custom_pad_arc_primitives() {
-        let path = std::env::temp_dir().join("hyperdrc-custom-pad-arc.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-custom-pad-arc.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -819,13 +822,15 @@ mod tests {
                     && feature.layer == "F.Cu")
         );
         assert!(total_area > 0.15);
-        let _ = fs::remove_file(path);
     }
 
     /// Check that curve strokes and the text proxy inherit pad ownership.
     #[test]
     fn parses_custom_pad_bezier_and_text_primitives() {
-        let path = std::env::temp_dir().join("hyperdrc-custom-pad-bezier-text.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-custom-pad-bezier-text.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -875,13 +880,13 @@ mod tests {
                     && feature.location == [2.0, 2.0])
         );
         assert!(total_area > 0.45);
-        let _ = fs::remove_file(path);
     }
 
     /// Measure nested stroke widths through both pad and panel projections.
     #[test]
     fn parses_modern_stroke_width_for_graphics_and_custom_pad_primitives() {
-        let path = std::env::temp_dir().join("hyperdrc-stroke-widths.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-stroke-widths.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -924,13 +929,13 @@ mod tests {
         assert!(pad_area < 0.21);
         assert!(panel_area > 3.99);
         assert!(panel_area < 4.01);
-        let _ = fs::remove_file(path);
     }
 
     /// Check the projected effect of the corner radius and retain the pad net.
     #[test]
     fn parses_roundrect_pads_with_rratio() {
-        let path = std::env::temp_dir().join("hyperdrc-roundrect-pad.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-roundrect-pad.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -960,13 +965,13 @@ mod tests {
         assert_eq!(board.copper[0].net.as_deref(), Some("GND"));
         assert!(area > 1.94);
         assert!(area < 1.95);
-        let _ = fs::remove_file(path);
     }
 
     /// Locate all four displaced trapezoid corners in the projected outline.
     #[test]
     fn parses_trapezoid_pads_with_rect_delta() {
-        let path = std::env::temp_dir().join("hyperdrc-trapezoid-pad.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-trapezoid-pad.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -999,13 +1004,13 @@ mod tests {
                     .any(|point| (point.x - x).abs() < 1.0e-9 && (point.y - y).abs() < 1.0e-9)
             );
         }
-        let _ = fs::remove_file(path);
     }
 
     /// Verify exact mixed-corner area and boundary incidence before comparing the report.
     #[test]
     fn parses_chamfered_roundrect_pads() {
-        let path = std::env::temp_dir().join("hyperdrc-chamfered-pad.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-chamfered-pad.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1047,13 +1052,13 @@ mod tests {
                 .classify_xy(crate::scalar::scalar("-0.8"), crate::scalar::scalar("-0.5")),
             Ok(hypercurve::RegionPointLocation::Boundary)
         );
-        let _ = fs::remove_file(path);
     }
 
     /// Check the drilled center, diameter and net after applying a local offset.
     #[test]
     fn parses_pad_drill_offsets_in_rotated_pad_coordinates() {
-        let path = std::env::temp_dir().join("hyperdrc-pad-drill-offset.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-pad-drill-offset.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1078,13 +1083,13 @@ mod tests {
         assert_eq!(board.drills[0].location[0], crate::scalar::scalar("10"));
         assert_eq!(board.drills[0].location[1], crate::scalar::scalar("17.6"));
         assert_eq!(board.drills[0].net.as_deref(), Some("GND"));
-        let _ = fs::remove_file(path);
     }
 
     /// Check both outer copies of a rotated pad and their projected area.
     #[test]
     fn parses_rotated_footprint_and_pad_geometry_on_expanded_copper_layers() {
-        let path = std::env::temp_dir().join("hyperdrc-rotated-pad.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-rotated-pad.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1126,13 +1131,15 @@ mod tests {
                     < 1.0e-9
             );
         }
-        let _ = fs::remove_file(path);
     }
 
     /// Exclude the degenerate line while retaining both rotated primitives.
     #[test]
     fn custom_pad_primitives_skip_degenerate_lines_and_rotate_shapes() {
-        let path = std::env::temp_dir().join("hyperdrc-custom-pad-antagonistic.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-custom-pad-antagonistic.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1168,13 +1175,15 @@ mod tests {
                 .unsigned_area()
                 > 0.0
         }));
-        let _ = fs::remove_file(path);
     }
 
     /// Check the placement, ownership and kinds of unnetted front graphics.
     #[test]
     fn parses_footprint_copper_graphics() {
-        let path = std::env::temp_dir().join("hyperdrc-footprint-copper-graphics.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-footprint-copper-graphics.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1255,7 +1264,6 @@ mod tests {
                 .any(|feature| feature.kind == CopperKind::Zone)
         );
         assert!(total_area > 3.0);
-        let _ = fs::remove_file(path);
     }
 
     /// A pad that names a face twice still contributes one land on that face.
@@ -1305,7 +1313,10 @@ mod tests {
     /// Count four copies each of a pad, graphic and via with just one drill hit.
     #[test]
     fn expands_wildcard_copper_layers_from_declared_kicad_layers() {
-        let path = std::env::temp_dir().join("hyperdrc-declared-copper-layers.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-declared-copper-layers.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1377,13 +1388,15 @@ mod tests {
             4
         );
         assert_eq!(board.drills.len(), 1);
-        let _ = fs::remove_file(path);
     }
 
     /// Check that both curve spellings produce positive-area front strokes.
     #[test]
     fn parses_footprint_bezier_alias_graphics() {
-        let path = std::env::temp_dir().join("hyperdrc-footprint-bezier-alias.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-footprint-bezier-alias.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1419,13 +1432,15 @@ mod tests {
                 .unsigned_area()
                 > 0.0
         }));
-        let _ = fs::remove_file(path);
     }
 
     /// Bound the area of unfilled graphic strokes and check their unnetted ownership.
     #[test]
     fn parses_footprint_unfilled_copper_graphics_as_strokes() {
-        let path = std::env::temp_dir().join("hyperdrc-footprint-unfilled-graphics.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-footprint-unfilled-graphics.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1475,13 +1490,13 @@ mod tests {
         }));
         assert!(total_area > 1.0);
         assert!(total_area < 1.8);
-        let _ = fs::remove_file(path);
     }
 
     /// Check that arc graphics contribute a panel profile.
     #[test]
     fn parses_panel_arcs() {
-        let path = std::env::temp_dir().join("hyperdrc-panel-arc.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-panel-arc.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1498,13 +1513,13 @@ mod tests {
 
         let board = load_kicad_pcb(&path).unwrap();
         assert!(board.panel_features.is_some());
-        let _ = fs::remove_file(path);
     }
 
     /// Require a positive projected panel area from the curve strokes.
     #[test]
     fn parses_panel_bezier_graphics() {
-        let path = std::env::temp_dir().join("hyperdrc-panel-bezier.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-panel-bezier.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1526,13 +1541,13 @@ mod tests {
             .unsigned_area();
 
         assert!(panel_area > 0.8);
-        let _ = fs::remove_file(path);
     }
 
     /// Separate board and panel polygon areas by their declared layers.
     #[test]
     fn parses_graphic_polygons_for_edge_and_panel_layers() {
-        let path = std::env::temp_dir().join("hyperdrc-graphic-polygons.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-graphic-polygons.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1567,13 +1582,13 @@ mod tests {
 
         assert!((outline_area - 12.0).abs() < 1.0e-9);
         assert!((panel_area - 1.0).abs() < 1.0e-9);
-        let _ = fs::remove_file(path);
     }
 
     /// Check slot diameter proxies and plating alongside a round hit.
     #[test]
     fn parses_oval_and_rect_drills_as_slot_keepouts() {
-        let path = std::env::temp_dir().join("hyperdrc-slot-drills.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-slot-drills.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1611,13 +1626,13 @@ mod tests {
         assert_eq!(board.drills[1].diameter, crate::scalar::scalar("2.1"));
         assert!(!board.drills[1].plated);
         assert_eq!(board.drills[2].diameter, crate::scalar::scalar("0.9"));
-        let _ = fs::remove_file(path);
     }
 
     /// Require multiple panel outlines from the accepted layer aliases.
     #[test]
     fn parses_common_panelization_layer_names() {
-        let path = std::env::temp_dir().join("hyperdrc-panel-layer-names.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-panel-layer-names.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1648,13 +1663,15 @@ mod tests {
         let panel_features = board.panel_features.unwrap();
 
         assert!(panel_features.try_to_multipolygon().unwrap().0.len() >= 4);
-        let _ = fs::remove_file(path);
     }
 
     /// Join shuffled edges into one projected outline of the expected area.
     #[test]
     fn unordered_edge_lines_are_stitched_into_single_outline_polygon() {
-        let path = std::env::temp_dir().join("hyperdrc-unordered-edge-lines.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-unordered-edge-lines.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1672,13 +1689,13 @@ mod tests {
 
         assert_eq!(outline.0.len(), 1);
         assert!((outline.unsigned_area() - 50.0).abs() < 1.0e-9);
-        let _ = fs::remove_file(path);
     }
 
     /// Keep distinct nearby endpoints separate during outline stitching.
     #[test]
     fn near_endpoint_edge_lines_are_not_stitched_by_float_tolerance() {
-        let path = std::env::temp_dir().join("hyperdrc-near-edge-lines.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-near-edge-lines.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1698,7 +1715,6 @@ mod tests {
             outline.0.len() > 1,
             "near but unequal outline endpoints must remain unstiched fallback geometry"
         );
-        let _ = fs::remove_file(path);
     }
 
     /// Preserve trailing decimal places in grid facts alongside exact coordinates.
@@ -1719,7 +1735,10 @@ mod tests {
     /// Verify disk area and point classifications on the original mixed fixture.
     #[test]
     fn coincident_track_keeps_its_disk_without_non_copper_fallback_shapes() {
-        let path = std::env::temp_dir().join("hyperdrc-degenerate-geometry.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-degenerate-geometry.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1764,13 +1783,13 @@ mod tests {
             Ok(hypercurve::RegionPointLocation::Outside)
         );
         assert!(board.panel_features.is_none());
-        let _ = fs::remove_file(path);
     }
 
     /// Skip a short zone outline while retaining the valid polygon and its net.
     #[test]
     fn zones_skip_underdefined_polygons_and_keep_valid_area() {
-        let path = std::env::temp_dir().join("hyperdrc-zone-antagonistic.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-zone-antagonistic.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1803,25 +1822,25 @@ mod tests {
                 .abs()
                 < 1.0e-9
         );
-        let _ = fs::remove_file(path);
     }
 
     /// Reject a board whose outer expression never closes.
     #[test]
     fn malformed_kicad_file_returns_error() {
-        let path = std::env::temp_dir().join("hyperdrc-malformed.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-malformed.kicad_pcb");
         fs::write(&path, "(kicad_pcb (net 1 GND)").unwrap();
 
         let result = load_kicad_pcb(&path);
 
         assert!(result.is_err());
-        let _ = fs::remove_file(path);
     }
 
     /// Allow a board without copper, drill hits or an outline.
     #[test]
     fn minimal_empty_board_is_valid_and_empty() {
-        let path = std::env::temp_dir().join("hyperdrc-empty.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-empty.kicad_pcb");
         fs::write(&path, "(kicad_pcb)").unwrap();
 
         let board = load_kicad_pcb(&path).unwrap();
@@ -1829,13 +1848,13 @@ mod tests {
         assert!(board.copper.is_empty());
         assert!(board.drills.is_empty());
         assert!(board.board_outline.is_none());
-        let _ = fs::remove_file(path);
     }
 
     /// Check the terminal segment error separately from guarded pad uncertainty.
     #[test]
     fn incomplete_track_rejects_load_while_pad_failure_remains_guarded() {
-        let path = std::env::temp_dir().join("hyperdrc-incomplete.kicad_pcb");
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-incomplete.kicad_pcb");
         fs::write(
             &path,
             r#"
@@ -1877,7 +1896,6 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].check, "geometry-uncertainty");
         assert!(drills.is_empty());
-        let _ = fs::remove_file(path);
     }
 }
 

@@ -2,24 +2,18 @@
 use hypercurve::RegionPointLocation;
 use hyperdrc::Scalar;
 use hyperdrc::kicad::{BoardModel, TrackLoadError, TrackLoadFailure, load_kicad_pcb};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Load a temporary front-copper segment and remove its file even on a parse error.
 fn board(fields: &str) -> anyhow::Result<BoardModel> {
-    /// Allocate a separate fixture name for each concurrent load in this process.
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hyperdrc-track-failure-{}-{}.kicad_pcb",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("hyperdrc-track-failure.kicad_pcb");
     std::fs::write(
         &path,
         format!("(kicad_pcb (net 1 signal) (segment (layer F.Cu) (net 1) {fields}))"),
     )
     .unwrap();
     let result = load_kicad_pcb(&path);
-    std::fs::remove_file(path).unwrap();
+    fixture.close().unwrap();
     result
 }
 
@@ -458,10 +452,8 @@ fn second_segment_failure_does_not_publish_the_valid_prefix() {
 /// Even with findings allowed, require exit code one, no report and a one-based source diagnostic.
 #[test]
 fn cli_preserves_source_diagnostic_and_cannot_allow_a_failed_load() {
-    let path = std::env::temp_dir().join(format!(
-        "hyperdrc-track-cli-{}.kicad_pcb",
-        std::process::id()
-    ));
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("hyperdrc-track-cli.kicad_pcb");
     std::fs::write(
         &path,
         "(kicad_pcb (segment (start 10 20) (end 12 20) (width 2)) (segment (start 0 0) (end 2 0)))",
@@ -479,7 +471,7 @@ fn cli_preserves_source_diagnostic_and_cannot_allow_a_failed_load() {
         ])
         .output()
         .unwrap();
-    std::fs::remove_file(&path).unwrap();
+    fixture.close().unwrap();
     assert_eq!(result.status.code(), Some(1));
     assert!(
         result.stdout.is_empty(),

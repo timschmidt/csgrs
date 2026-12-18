@@ -106,9 +106,8 @@ mod tests {
             summary: report_summary(&active, 1),
             violations: active,
         };
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-report-{}.parquet", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-report.parquet");
 
         write_report_parquet(&report, &path).unwrap();
 
@@ -128,7 +127,6 @@ mod tests {
             .unwrap();
         assert_eq!(record_type.value(0), "summary");
         assert_eq!(record_type.value(4), "finding");
-        let _ = std::fs::remove_file(path);
     }
 
     /// Read the physical file and retain repeated findings and uncertain coverage.

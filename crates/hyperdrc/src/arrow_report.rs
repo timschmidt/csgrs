@@ -475,9 +475,8 @@ mod tests {
             summary: report_summary(&active, 1),
             violations: active,
         };
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-report-{}.arrow", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-report.arrow");
 
         write_report_arrow(&report, &path).unwrap();
 
@@ -516,7 +515,6 @@ mod tests {
         assert!(geometry_hash.is_null(0));
         assert_eq!(geometry_hash.value(3), id.value(3));
         assert_eq!(geometry_hash.value(4), id.value(4));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Read the physical file and retain repeated findings and uncertain coverage.

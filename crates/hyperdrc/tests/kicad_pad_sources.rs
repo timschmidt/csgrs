@@ -8,7 +8,6 @@ use hypercurve::RegionPointLocation;
 use hyperdrc::Scalar;
 use hyperdrc::geometry::{SourceScalar, SourceUnit};
 use hyperdrc::kicad::{BoardModel, load_kicad_pcb};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Parse the fixture literal as an exact millimeter value and reject invalid test data.
 fn scalar(token: &str) -> Scalar {
@@ -40,19 +39,14 @@ fn bounds(region: &hyperdrc::PcbRegion) -> [Scalar; 4] {
 
 /// Load a temporary one-pad footprint and remove its file before inspecting the result.
 fn board(footprint_at: &str, shape: &str, details: &str) -> BoardModel {
-    /// Distinguish concurrent fixture files within the current process.
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hyperdrc-pad-source-{}-{}.kicad_pcb",
-        std::process::id(),
-        SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("hyperdrc-pad-source.kicad_pcb");
     std::fs::write(
         &path,
         format!("(kicad_pcb (footprint fixture {footprint_at} (pad 1 thru_hole {shape} (layers F.Cu) {details})))"),
     ).unwrap();
     let result = load_kicad_pcb(&path);
-    std::fs::remove_file(path).unwrap();
+    fixture.close().unwrap();
     result.unwrap()
 }
 

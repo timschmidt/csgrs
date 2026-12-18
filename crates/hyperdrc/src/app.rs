@@ -6452,18 +6452,9 @@ pub(crate) mod tests {
         },
     ];
 
-    /// Separate process-local scratch paths by fixture test label.
-    fn complex_zip_temp_root(label: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "hyperdrc-complex-project-{label}-{}",
-            std::process::id()
-        ))
-    }
-
     /// Extract a trusted fixture. Only an absent optional archive may be skipped.
     /// Any value of `HYPERDRC_REQUIRE_COMPLEX_FIXTURES` makes absence fatal.
-    fn extract_complex_project_zip(root: &Path, label: &str, zip_path: &str) -> Option<PathBuf> {
-        let zip_path = Path::new(env!("CARGO_MANIFEST_DIR")).join(zip_path);
+    fn extract_complex_project_zip(root: &Path, label: &str, zip_path: &Path) -> Option<PathBuf> {
         if !zip_path.try_exists().expect("inspect fixture archive") {
             assert!(
                 std::env::var_os("HYPERDRC_REQUIRE_COMPLEX_FIXTURES").is_none(),
@@ -6482,7 +6473,7 @@ pub(crate) mod tests {
         let output = process::Command::new("unzip")
             .arg("-q")
             .arg("-o")
-            .arg(&zip_path)
+            .arg(zip_path)
             .arg("-d")
             .arg(&package_dir)
             .output()
@@ -6506,7 +6497,8 @@ pub(crate) mod tests {
     /// the extraction root for the lifetime of the returned paths.
     pub(crate) fn complex_project_boards(root: &Path) -> impl Iterator<Item = PathBuf> + '_ {
         COMPLEX_PROJECT_FIXTURES.iter().filter_map(move |fixture| {
-            let package = extract_complex_project_zip(root, fixture.label, fixture.zip_path)?;
+            let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture.zip_path);
+            let package = extract_complex_project_zip(root, fixture.label, &archive)?;
             let board = package.join(fixture.board_path);
             assert!(
                 board.is_file(),
@@ -6526,26 +6518,26 @@ pub(crate) mod tests {
         /// An existing archive always requires a working extractor.
         const REQUIRED: &str = "HYPERDRC_REQUIRE_COMPLEX_FIXTURES";
         if let Some(mode) = std::env::var_os(CHILD) {
-            let root = complex_zip_temp_root("fixture-failure-child");
-            fs::create_dir_all(&root).unwrap();
-            let archive = root.join("fixture.zip");
+            let root = tempfile::tempdir().unwrap();
+            let archive = root.path().join("fixture.zip");
             if mode == "unavailable-extractor" || mode == "optional-unavailable-extractor" {
                 // The extractor must be invoked for an existing input. Its
                 // absence is independent of whether these bytes form a zip.
                 fs::write(&archive, b"fixture input").unwrap();
             }
             let result = std::panic::catch_unwind(|| {
-                extract_complex_project_zip(&root, "out", archive.to_str().unwrap())
+                extract_complex_project_zip(root.path(), "out", &archive)
             });
-            fs::remove_dir_all(&root).unwrap();
             if mode == "optional-missing" {
                 assert_eq!(result.unwrap(), None);
+                assert_eq!(gerber_smoke_suite(root.path()), 0);
             } else {
                 let failure = result.expect_err("required fixture work was silently skipped");
                 let message = failure.downcast_ref::<String>().unwrap();
                 assert!(message.contains("complex project fixture"), "{message}");
                 assert!(message.contains(archive.to_str().unwrap()), "{message}");
             }
+            root.close().unwrap();
             return;
         }
         let mut failures = Vec::new();
@@ -6614,12 +6606,11 @@ pub(crate) mod tests {
     #[test]
     fn complex_fixture_corruption_fails_and_valid_extraction_retains_contents() {
         use std::io::Write as _;
-        let root = complex_zip_temp_root("fixture-corruption");
-        fs::create_dir_all(&root).unwrap();
-        let archive = root.join("fixture.zip");
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("fixture.zip");
         fs::write(&archive, b"not a zip archive").unwrap();
         let failed = std::panic::catch_unwind(|| {
-            extract_complex_project_zip(&root, "corrupt", archive.to_str().unwrap())
+            extract_complex_project_zip(root.path(), "corrupt", &archive)
         });
         let failure_message = failed
             .err()
@@ -6633,10 +6624,9 @@ pub(crate) mod tests {
         .unwrap();
         zip.write_all(b"exact fixture payload\n").unwrap();
         zip.finish().unwrap();
-        let extracted =
-            extract_complex_project_zip(&root, "valid", archive.to_str().unwrap()).unwrap();
+        let extracted = extract_complex_project_zip(root.path(), "valid", &archive).unwrap();
         let contents = fs::read(extracted.join("nested/board.kicad_pcb")).unwrap();
-        fs::remove_dir_all(&root).unwrap();
+        root.close().unwrap();
         let message = failure_message.expect("malformed fixture was silently skipped");
         assert!(message.contains("complex project fixture"), "{message}");
         assert!(message.contains(archive.to_str().unwrap()), "{message}");
@@ -6761,12 +6751,10 @@ pub(crate) mod tests {
         let _geometry_guard = super::COMPLEX_PROJECT_GEOMETRY_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let root = complex_zip_temp_root("kicad-smoke-suite");
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = tempfile::tempdir().unwrap();
 
         let started = PerformanceTimer::now();
-        for pcb_path in complex_project_boards(&root) {
+        for pcb_path in complex_project_boards(root.path()) {
             let cli = Cli::parse_from([
                 "hyperdrc",
                 "--kicad-pcb",
@@ -6793,7 +6781,7 @@ pub(crate) mod tests {
             assert!(!outcome.report.inputs.is_empty());
         }
 
-        let _ = fs::remove_dir_all(&root);
+        root.close().unwrap();
         let elapsed = started.elapsed();
         assert!(
             elapsed < Duration::from_secs(120),
@@ -6801,17 +6789,19 @@ pub(crate) mod tests {
         );
     }
 
-    /// Run the Gerber smoke suite on packages with artwork and a declared outline.
-    pub(crate) fn complex_project_gerber_package_completes_smoke_check_suite() {
+    /// Count packages under `archive_root` whose declared Gerber outline passed
+    /// the layer sanity run. Only an absent optional ZIP can skip extraction.
+    /// Require a nonempty catalogue and include cleanup in the 120 second limit.
+    pub(crate) fn gerber_smoke_suite(archive_root: &Path) -> usize {
         let _geometry_guard = super::COMPLEX_PROJECT_GEOMETRY_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let root = complex_zip_temp_root("gerber-smoke-suite");
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
+        let root = tempfile::tempdir().unwrap();
 
         let started = Instant::now();
-        let mut covered_gerber_fixture = false;
+        let mut declared = 0;
+        let mut missing = 0;
+        let mut completed = 0;
         for fixture in COMPLEX_PROJECT_FIXTURES {
             let Some(gerber_dir_name) = fixture.gerber_dir else {
                 continue;
@@ -6819,9 +6809,12 @@ pub(crate) mod tests {
             let Some(edge_cuts_name) = fixture.edge_cuts else {
                 continue;
             };
+            declared += 1;
+            let archive = archive_root.join(fixture.zip_path);
             let Some(package_dir) =
-                extract_complex_project_zip(&root, fixture.label, fixture.zip_path)
+                extract_complex_project_zip(root.path(), fixture.label, &archive)
             else {
+                missing += 1;
                 continue;
             };
             let gerber_dir = package_dir.join(gerber_dir_name);
@@ -6856,35 +6849,35 @@ pub(crate) mod tests {
                 );
             });
             assert!(!outcome.report.inputs.is_empty());
-            covered_gerber_fixture = true;
+            completed += 1;
         }
-        let _ = fs::remove_dir_all(&root);
+        root.close().unwrap();
 
-        assert!(covered_gerber_fixture);
+        assert!(declared > 0, "no Gerber smoke fixtures declared");
+        assert_eq!(completed + missing, declared);
         assert!(
             started.elapsed() < Duration::from_secs(120),
             "complex project Gerber smoke suite took {:?}",
             started.elapsed()
         );
+        completed
     }
 
     /// Return artwork in path order and omit unrelated directory entries.
     #[test]
     fn gerber_directory_loader_discovers_supported_extensions_in_stable_order() {
-        let dir = std::env::temp_dir().join(format!("hyperdrc-gerber-dir-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
         std::fs::write(dir.join("z-bottom.gbl"), "%").unwrap();
         std::fs::write(dir.join("a-top.gtl"), "%").unwrap();
         std::fs::write(dir.join("notes.txt"), "not gerber").unwrap();
 
-        let files = discover_gerber_dir(&dir).unwrap();
+        let files = discover_gerber_dir(dir).unwrap();
 
         assert_eq!(
             files.into_iter().map(|file| file.path).collect::<Vec<_>>(),
             vec![dir.join("a-top.gtl"), dir.join("z-bottom.gbl")]
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Accept mixed-case artwork names while excluding drill and text files.
@@ -6965,8 +6958,8 @@ pub(crate) mod tests {
     /// Preserve rule identifiers, severity and both KiCad message spellings.
     #[test]
     fn parser_diagnostics_collect_kicad_drc_report_entries() {
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-kicad-drc-{}.json", std::process::id()));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-kicad-drc.json");
         std::fs::write(
             &path,
             r#"{
@@ -6988,7 +6981,7 @@ pub(crate) mod tests {
         let conversion_output = crate::conversion::ConversionOutput {
             source_dir: PathBuf::from("board.kicad_pcb"),
             gerber_dir: PathBuf::from("converted"),
-            drc_report: Some(path.clone()),
+            drc_report: Some(path),
             input_hash: "hyperdrc-input-v1:test".to_string(),
             steps: Vec::new(),
             version: None,
@@ -7013,18 +7006,16 @@ pub(crate) mod tests {
                 && diagnostic.severity == crate::report::Severity::Warning
                 && diagnostic.message == "Silkscreen overlaps pad"
         }));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Report an empty conversion directory even without a separate DRC report.
     #[test]
     fn parser_diagnostics_collect_converter_output_manifest_issues() {
-        let dir =
-            std::env::temp_dir().join(format!("hyperdrc-empty-conversion-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
         let conversion_output = crate::conversion::ConversionOutput {
             source_dir: PathBuf::from("board.kicad_pcb"),
-            gerber_dir: dir.clone(),
+            gerber_dir: dir.to_path_buf(),
             drc_report: None,
             input_hash: "hyperdrc-input-v1:test".to_string(),
             steps: Vec::new(),
@@ -7044,7 +7035,6 @@ pub(crate) mod tests {
             diagnostic.code == "converter::output-dir-empty"
                 && diagnostic.message.contains("contains no Gerber layers")
         }));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Run the actual file reader and keep its source checks separate from
@@ -7335,12 +7325,8 @@ pub(crate) mod tests {
     /// image readers with known record counts, extrema and source names.
     #[test]
     fn parser_diagnostics_collect_manufacturing_handoff_issues() {
-        let dir = std::env::temp_dir().join(format!(
-            "hyperdrc-manufacturing-handoff-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path();
         let ipc2581_path = dir.join("ipc2581.xml");
         let odb_path = dir.join("odb_output.zip");
         let gencad_path = dir.join("fixture_gencad.cad");
@@ -7786,17 +7772,15 @@ pub(crate) mod tests {
                 && diagnostic.message.contains("pixels=786432")
                 && diagnostic.message.contains("aspect=1.333333")
         }));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Keep BOM header and row width problems distinct from a placement coordinate
     /// error in another file.
     #[test]
     fn parser_diagnostics_collect_text_sidecar_table_issues() {
-        let process_id = std::process::id();
-        let bom_path = std::env::temp_dir().join(format!("hyperdrc-bom-diag-{process_id}.csv"));
-        let centroid_path =
-            std::env::temp_dir().join(format!("hyperdrc-centroid-diag-{process_id}.csv"));
+        let fixture = tempfile::tempdir().unwrap();
+        let bom_path = fixture.path().join("hyperdrc-bom-diag.csv");
+        let centroid_path = fixture.path().join("hyperdrc-centroid-diag.csv");
         std::fs::write(&bom_path, "Reference,Reference\nR1\n").unwrap();
         std::fs::write(
             &centroid_path,
@@ -7831,8 +7815,6 @@ pub(crate) mod tests {
                 && diagnostic.line == Some(2)
                 && diagnostic.message.contains("x coordinate")
         }));
-        let _ = std::fs::remove_file(bom_path);
-        let _ = std::fs::remove_file(centroid_path);
     }
 
     /// Exercise the drawing role, file reader and diagnostic attribution together.
@@ -8303,18 +8285,14 @@ pub(crate) mod tests {
     /// dimensions, command counts and the presence-only binary CAD warning.
     #[test]
     fn parser_diagnostics_collect_drawing_sidecar_parser_evidence() {
-        let process_id = std::process::id();
-        let svg_path = std::env::temp_dir().join(format!("hyperdrc-fab-drawing-{process_id}.svg"));
-        let pdf_path = std::env::temp_dir().join(format!("hyperdrc-fab-drawing-{process_id}.pdf"));
-        let dxf_path = std::env::temp_dir().join(format!("hyperdrc-panel-route-{process_id}.dxf"));
-        let hpgl_path =
-            std::env::temp_dir().join(format!("hyperdrc-panel-route-{process_id}.hpgl"));
-        let dwg_path =
-            std::env::temp_dir().join(format!("hyperdrc-assembly-fixture-{process_id}.dwg"));
-        let eps_path =
-            std::env::temp_dir().join(format!("hyperdrc-assembly-plot-{process_id}.eps"));
-        let png_path =
-            std::env::temp_dir().join(format!("hyperdrc-assembly-preview-{process_id}.png"));
+        let fixture = tempfile::tempdir().unwrap();
+        let svg_path = fixture.path().join("hyperdrc-fab-drawing.svg");
+        let pdf_path = fixture.path().join("hyperdrc-fab-drawing.pdf");
+        let dxf_path = fixture.path().join("hyperdrc-panel-route.dxf");
+        let hpgl_path = fixture.path().join("hyperdrc-panel-route.hpgl");
+        let dwg_path = fixture.path().join("hyperdrc-assembly-fixture.dwg");
+        let eps_path = fixture.path().join("hyperdrc-assembly-plot.eps");
+        let png_path = fixture.path().join("hyperdrc-assembly-preview.png");
         std::fs::write(
             &svg_path,
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><g id="fab" class="notes" transform="translate(1 2)"><path style="stroke:black" d="M0 0H1V1Z"/><text>REV A</text></g></svg>"#,
@@ -8422,23 +8400,14 @@ pub(crate) mod tests {
                 && diagnostic.message.contains("pixels=76800")
                 && diagnostic.message.contains("aspect=1.333333")
         }));
-        let _ = std::fs::remove_file(svg_path);
-        let _ = std::fs::remove_file(pdf_path);
-        let _ = std::fs::remove_file(dxf_path);
-        let _ = std::fs::remove_file(hpgl_path);
-        let _ = std::fs::remove_file(dwg_path);
-        let _ = std::fs::remove_file(eps_path);
-        let _ = std::fs::remove_file(png_path);
     }
 
     /// Even with a usable cached result, a formula needs an explicit review
     /// warning.
     #[test]
     fn parser_diagnostics_collect_spreadsheet_formula_warnings() {
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-formula-bom-diag-{}.xlsx",
-            std::process::id()
-        ));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-formula-bom-diag.xlsx");
         write_formula_xlsx(&path);
         let package_inputs = PackageInputs {
             bom_files: explicit_package_inputs(
@@ -8459,17 +8428,14 @@ pub(crate) mod tests {
             diagnostic.code == "artifact-table::bom::spreadsheet-binary-numbers"
                 && diagnostic.message.contains("binary values")
         }));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Retain the formula, sheet name and cell address above the cached value used
     /// for table checks.
     #[test]
     fn text_artifact_loader_preserves_workbook_formula_comments() {
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-formula-comments-bom-{}.xlsx",
-            std::process::id()
-        ));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-formula-comments-bom.xlsx");
         write_formula_xlsx(&path);
 
         let artifacts = load_text_artifacts(std::slice::from_ref(&path)).unwrap();
@@ -8481,18 +8447,16 @@ pub(crate) mod tests {
         );
         assert!(artifacts[0].text.contains("Reference\tQuantity\tMPN"));
         assert!(artifacts[0].text.contains("R1\t2\tRC0603"));
-
-        let _ = std::fs::remove_file(path);
     }
 
     /// Exercise workbook structure, formatting and media evidence omitted from
     /// flattened table values.
     #[test]
     fn parser_diagnostics_collect_workbook_semantics_warnings() {
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-workbook-semantics-bom-diag-{}.xlsx",
-            std::process::id()
-        ));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-workbook-semantics-bom-diag.xlsx");
         write_workbook_semantics_xlsx(&path);
         let package_inputs = PackageInputs {
             bom_files: explicit_package_inputs(
@@ -8527,7 +8491,6 @@ pub(crate) mod tests {
                 "missing diagnostic {code}: {diagnostics:#?}"
             );
         }
-        let _ = std::fs::remove_file(path);
     }
 
     /// Check that Gerber metadata problems reach the parser diagnostics with their source evidence.
@@ -8984,22 +8947,21 @@ pub(crate) mod tests {
     /// reader cannot open.
     #[test]
     fn text_artifact_loader_keeps_binary_spreadsheets_non_fatal() {
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-binary-bom-{}.xlsx", std::process::id()));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-binary-bom.xlsx");
         std::fs::write(&path, [0xff, 0xfe, b'B', b'O', b'M']).unwrap();
 
         let artifacts = load_text_artifacts(std::slice::from_ref(&path)).unwrap();
 
         assert_eq!(artifacts[0].path, path.display().to_string());
         assert!(artifacts[0].text.contains("BOM"));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Load the header and representative part cells from a single worksheet.
     #[test]
     fn text_artifact_loader_extracts_xlsx_tables() {
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-table-bom-{}.xlsx", std::process::id()));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-table-bom.xlsx");
         write_minimal_xlsx(
             &path,
             &[
@@ -9017,16 +8979,13 @@ pub(crate) mod tests {
         assert!(artifacts[0].text.contains("R1"));
         assert!(artifacts[0].text.contains("1"));
         assert!(artifacts[0].text.contains("RC0603"));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Default selection combines compatible rows under a single header.
     #[test]
     fn text_artifact_loader_merges_workbook_sheets_with_matching_headers() {
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-multisheet-bom-{}.xlsx",
-            std::process::id()
-        ));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-multisheet-bom.xlsx");
         write_two_sheet_xlsx(
             &path,
             &[&["Reference", "Quantity", "MPN"], &["R1", "1", "RC0603"]],
@@ -9044,16 +9003,13 @@ pub(crate) mod tests {
                 .count(),
             1
         );
-        let _ = std::fs::remove_file(path);
     }
 
     /// An explicit back sheet excludes front data and keeps its own column names.
     #[test]
     fn text_artifact_loader_extracts_selected_workbook_sheet() {
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-selected-sheet-bom-{}.xlsx",
-            std::process::id()
-        ));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-selected-sheet-bom.xlsx");
         write_two_sheet_xlsx(
             &path,
             &[&["Reference", "Quantity", "MPN"], &["R1", "1", "RC0603"]],
@@ -9068,17 +9024,16 @@ pub(crate) mod tests {
         assert!(artifacts[0].text.contains("C1\tCC0603"));
         assert!(!artifacts[0].text.contains("Reference\tQuantity\tMPN"));
         assert!(!artifacts[0].text.contains("R1\t1\tRC0603"));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Align designator aliases and pad missing part and variant fields in both
     /// directions.
     #[test]
     fn text_artifact_loader_merges_selected_workbook_sheets_with_different_headers() {
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-selected-mixed-sheet-bom-{}.xlsx",
-            std::process::id()
-        ));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture
+            .path()
+            .join("hyperdrc-selected-mixed-sheet-bom.xlsx");
         write_two_sheet_xlsx(
             &path,
             &[&["Reference", "Quantity", "MPN"], &["R1", "1", "RC0603"]],
@@ -9099,15 +9054,14 @@ pub(crate) mod tests {
         assert!(artifacts[0].text.contains("R1\t1\tRC0603\t\t"));
         assert!(artifacts[0].text.contains("R1\t\t\tProto\tNo"));
         assert_eq!(artifacts[0].text.matches("Reference").count(), 1);
-        let _ = std::fs::remove_file(path);
     }
 
     /// Project a named component array into a table with numeric quantities and
     /// part identifiers.
     #[test]
     fn text_artifact_loader_extracts_json_tables() {
-        let path =
-            std::env::temp_dir().join(format!("hyperdrc-table-bom-{}.json", std::process::id()));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-table-bom.json");
         std::fs::write(
             &path,
             r#"{"components":[{"Reference":"R1","Quantity":1,"MPN":"RC0603"},{"Reference":"C1","Quantity":2,"MPN":"CC0603"}]}"#,
@@ -9122,17 +9076,14 @@ pub(crate) mod tests {
         assert!(artifacts[0].text.contains("R1"));
         assert!(artifacts[0].text.contains("1"));
         assert!(artifacts[0].text.contains("RC0603"));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Search through release metadata and flatten nested manufacturer names and
     /// part numbers.
     #[test]
     fn text_artifact_loader_extracts_nested_json_tables_and_flattened_fields() {
-        let path = std::env::temp_dir().join(format!(
-            "hyperdrc-nested-table-bom-{}.json",
-            std::process::id()
-        ));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-nested-table-bom.json");
         std::fs::write(
             &path,
             r#"{
@@ -9156,7 +9107,6 @@ pub(crate) mod tests {
         assert!(artifacts[0].text.contains("Acme"));
         assert!(artifacts[0].text.contains("IC-1"));
         assert!(artifacts[0].text.contains("R-0603"));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Check that explicit package inputs reach the report with their expected file
@@ -9671,10 +9621,8 @@ pub(crate) mod tests {
     /// Discovered files contribute both to manifest counts and to directory provenance.
     #[test]
     fn gerber_directory_sidecars_feed_manifest_and_provenance() {
-        let dir =
-            std::env::temp_dir().join(format!("hyperdrc-package-sidecars-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let dir = fixture.path().to_path_buf();
         std::fs::write(
             dir.join("board.drl"),
             "M48\nMETRIC\nT01C0.6\n%\nT01\nX0Y0\nM30\n",
@@ -9699,21 +9647,17 @@ pub(crate) mod tests {
                 && source.adapter == IoAdapter::GerberDirectory
                 && source.origin.as_deref() == Some(dir.to_str().unwrap())
         }));
-
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Preserve channel order and the conversion source, hash and command history.
     #[test]
     fn load_all_layers_discovers_all_input_channels_and_marks_conversion_origin() {
-        let process_id = process::id();
-        let workspace = std::env::temp_dir().join(format!("hyperdrc-load-all-layers-{process_id}"));
+        let fixture = tempfile::tempdir().unwrap();
+        let workspace = fixture.path();
         let direct_path = workspace.join("direct.gbr");
         let gerber_dir = workspace.join("in");
         let conversion_source_dir = workspace.join("conversion-source");
         let conversion_gerber_dir = workspace.join("conversion-output");
-        let _ = fs::remove_dir_all(&workspace);
-        fs::create_dir_all(&workspace).unwrap();
         fs::create_dir_all(&gerber_dir).unwrap();
         fs::create_dir_all(&conversion_source_dir).unwrap();
         fs::create_dir_all(&conversion_gerber_dir).unwrap();
@@ -9779,17 +9723,13 @@ pub(crate) mod tests {
                 "kicad-cli pcb export gerbers board.kicad_pcb".to_string()
             ]
         );
-
-        let _ = fs::remove_dir_all(workspace);
     }
 
     /// Trace artwork in a nested archive directory back to the package path.
     #[test]
     fn load_all_layers_discovers_extracted_package_archives_recursively() {
-        let workspace =
-            std::env::temp_dir().join(format!("hyperdrc-archive-layers-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&workspace);
-        fs::create_dir_all(&workspace).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let workspace = fixture.path();
         let archive_path = workspace.join("release.zip");
         {
             let file = fs::File::create(&archive_path).unwrap();
@@ -9812,14 +9752,13 @@ pub(crate) mod tests {
             layers[0].source.origin.as_deref(),
             Some(archive_path.to_str().unwrap())
         );
-        let _ = fs::remove_dir_all(workspace);
     }
 
     /// Trace a region arc from its source grid into the layer while preserving X2 manifest fields.
     #[test]
     fn load_layers_preserves_gerber_x2_file_metadata_for_manifest() {
-        let process_id = process::id();
-        let path = std::env::temp_dir().join(format!("hyperdrc-x2-metadata-{process_id}.gbr"));
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("hyperdrc-x2-metadata.gbr");
         fs::write(
             &path,
             "%TF.FileFunction,Copper,L1,Top*%\n%TF.FilePolarity,Positive*%\n%TF.SameCoordinates,PX1*%\n%TO.N,GND*%\n%TO.C,U1*%\n%TO.P,U1,1*%\n%TD.N*%\n%TD*%\n%LPD*%\n%SRX2Y1I5.0J0.0*%\nG04 trace*\n%MOMM*%\n%FSLAX46Y46*%\n%AMTHERM*1,1,0.5,0,0,0*%\n%ADD10C,1*%\nD10*\nG75*\nG36*\nG01X0Y0D02*\nG02X4000000Y0I2000000J0D01*\nG37*\n%SR*%\nM02*\n",
@@ -9915,18 +9854,13 @@ pub(crate) mod tests {
             manifest.gerber_layers[0].coordinate_format.as_deref(),
             Some("4:6")
         );
-
-        let _ = fs::remove_file(path);
     }
 
     /// Keep the offending path when a Gerber import fails after reading.
     #[test]
     fn load_all_layers_wraps_parse_errors_with_file_path_context() {
-        let process_id = process::id();
-        let workspace =
-            std::env::temp_dir().join(format!("hyperdrc-load-all-layers-parse-{process_id}"));
-        let _ = fs::remove_dir_all(&workspace);
-        fs::create_dir_all(&workspace).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let workspace = fixture.path();
         let invalid_file = workspace.join("invalid.gbr");
         fs::write(&invalid_file, "this is not a gerber file\n").unwrap();
 
@@ -9936,7 +9870,5 @@ pub(crate) mod tests {
         let message = format!("{error}");
         assert!(message.contains("failed to parse Gerber"));
         assert!(message.contains("invalid.gbr"));
-
-        let _ = fs::remove_dir_all(workspace);
     }
 }

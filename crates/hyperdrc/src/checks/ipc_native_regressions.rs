@@ -439,15 +439,8 @@ fn unresolved_coverage_becomes_a_blocking_readiness_receipt() {
 #[test]
 fn cli_retains_annotation_error_and_does_not_emit_a_report_summary() {
     use clap::Parser;
-    let root = std::env::temp_dir().join(format!(
-        "hyperdrc-ipc-annotation-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-    ));
-    std::fs::create_dir(&root).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
     let board_path = root.join("board.kicad_pcb");
     let ipc_path = root.join("board.ipc");
     let summary_path = root.join("summary.json");
@@ -476,7 +469,7 @@ fn cli_retains_annotation_error_and_does_not_emit_a_report_summary() {
     assert_eq!(uncertainty.source.as_deref(), board_path.to_str());
     assert!(uncertainty.detail.contains("negative drill diameter"));
     assert!(!summary_path.exists());
-    std::fs::remove_dir_all(root).unwrap();
+    fixture.close().unwrap();
 }
 
 /// An unnamed point can supply a diameter, never an invented net or
