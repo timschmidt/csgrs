@@ -60,6 +60,21 @@ class DependencyIdentityTests(unittest.TestCase):
         unpack_archive(archive, destination)
         self.assertEqual((destination / 'verus-x86-linux/verus').read_bytes(), b'verifier fixture')
 
+    def test_crate_local_lock_cannot_override_workspace(self):
+        """Only the workspace lock selects production pins for a member package."""
+        crate = self.root / 'crates/hyperreal'
+        folder = crate / 'verification/dependencies'
+        folder.mkdir(parents=True)
+        (self.root / 'Cargo.toml').write_text('[workspace]\nmembers = ["crates/*"]\n')
+        lock = '[[package]]\nname="num"\nversion="0.4.3"\nsource="registry+fixture"\nchecksum="original"\n'
+        (self.root / 'Cargo.lock').write_text(lock)
+        for directory in [folder, crate]:
+            (directory / 'Cargo.lock').write_text(lock.replace('original', 'changed'))
+        with patch.object(dependencies.subprocess, 'check_output', side_effect=AssertionError('ran Cargo')) as cargo:
+            with self.assertRaisesRegex(RuntimeError, 'does not match production lock'):
+                dependencies.prepare_dependencies(crate, {'rust_toolchain': 'fixture'}, self.root / 'reports')
+            cargo.assert_not_called()
+
     def test_wrong_pin_is_rejected_before_cargo(self):
         """Reject a changed dependency checksum before attempting dependency resolution or compilation."""
         folder = self.root / 'verification/dependencies'

@@ -59098,6 +59098,37 @@ Local evidence branch `rustdoc-migration-index-20261218` at
 `19148ea80853e4aee326adea0a29ca86e6ce5027` retains `docs/evidence/2026-12-18-migration-index`
 (18 files, 504,633 bytes, digest `58f42a2a1548c5c3561bc9948273cd4e5ab5b6f556101537e0dd7a674375d80f`).
 
+## Hyperreal qualification and proof inputs (18 December 2026)
+
+Reviewed `crates/hyperreal/scripts/check_verification_acceptance.py`,
+`crates/hyperreal/scripts/verus_dependencies.py`,
+`crates/hyperreal/scripts/verify_verus.py`,
+`crates/hyperreal/verification/test_acceptance.py` and
+`crates/hyperreal/verification/test_dependency_identity.py` against
+`crates/hyperreal/verification/README.md`,
+`crates/hyperreal/verification/acceptance.json`,
+`crates/hyperreal/verification/toolchain.json` and the workflow.
+At `c47b579b3f479d22fc3e293522f5cef8be28bf99` the 210 proof input hashes omitted the
+workspace lockfile. A stray local lockfile also took precedence over
+the production pins. Reproduced these gaps, stale qualification after
+workspace, workload and fixture changes, duplicate fields and noninteger
+schema acceptance (P6, P35–P38).
+
+Both inventories now cover the same 411 inputs (344 previously in
+qualification), including 42 fuzz seeds and the benchmark dependency.
+The proof report also binds the assessment itself. Checked all 412
+digests. All 14 acceptance and dependency tests and 48 directed tests
+passed in normal and optimized Python. Pinned Verus verified 614 units
+with zero errors before and after, covering 95 production contracts
+and 119 model theorems. The completion gate still rejects 13 open groups
+and pending baseline qualification. No whole-crate proof or empirical
+parity claim. Formatting, 22 inventory tests and 115 integration digests
+passed. Full workflows waived.
+
+Local evidence branch `rustdoc-verification-inputs-20261218` at
+`4fb43e0a1232bcd0728228c3b351e4998685534d` retains `docs/evidence/2026-12-18-verification-inputs`
+(23 files, 669,985 bytes, digest `8607412495b3c4258c22e0398ad27354f275b9b45810aeb04d61bc475cd5c719`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

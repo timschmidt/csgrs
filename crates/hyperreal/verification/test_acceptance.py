@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 """Exercise the completion gate's stale, missing and invalid evidence boundaries."""
 import copy
-import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import check_verification_acceptance as acceptance  # noqa: E402
 # Keep dependency identity checks on the existing CI acceptance-test entry point.
-from test_dependency_identity import DependencyIdentityTests  # noqa: F401
-
-MODULE = Path(__file__).resolve().parents[1] / "scripts/check_verification_acceptance.py"
-SPEC = importlib.util.spec_from_file_location("acceptance", MODULE)
-acceptance = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(acceptance)
+from test_dependency_identity import DependencyIdentityTests  # noqa: E402,F401
 
 
 class AcceptanceTests(unittest.TestCase):
@@ -41,10 +38,15 @@ class AcceptanceTests(unittest.TestCase):
 
     def test_complete_fixture_and_self_reference_exclusion(self):
         self.check()
-        self.assertEqual(acceptance.qualification_inputs(self.root), self.report["candidate_sources"])
+        inputs = self.report["candidate_sources"]
+        self.assertEqual(acceptance.qualification_inputs(self.root), inputs)
+        assessment = "verification/acceptance.json"
+        self.assertEqual(acceptance.qualification_inputs(self.root, include_assessment=True),
+                         inputs | {assessment: acceptance.sha256(self.root / assessment)})
 
     def test_status_reference_order_and_unresolved_items(self):
-        for key, value in [("schema", 2), ("baseline", "0" * 40), ("priority_order", list(reversed(acceptance.PRIORITIES))),
+        for key, value in [("schema", 2), ("schema", True), ("schema", 1.0),
+                           ("baseline", "0" * 40), ("priority_order", list(reversed(acceptance.PRIORITIES))),
                            ("status", "pending"), ("unresolved", ["timing regression"]), ("unresolved", None)]:
             with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
                 report = copy.deepcopy(self.report)
@@ -67,7 +69,11 @@ class AcceptanceTests(unittest.TestCase):
             self.check()
 
     def test_workload_and_build_changes_invalidate_evidence(self):
-        for name in ["benches/input.rs", "tests/oracle.rs", "fuzz/fuzz_targets/real.rs", "Cargo.toml", "scripts/check.sh", ".github/workflows/ci.yml", ".cargo/config.toml", "verification/dependencies/Cargo.lock", "verification/dependencies/src/lib.rs"]:
+        for name in ["fuzz/directed/campaign.py", "proptest-regressions/real/convert.txt",
+                     "fuzz/corpus/string_parsing/integer", "README.md", "benchmarks.md",
+                     "benches/input.rs", "tests/oracle.rs", "fuzz/fuzz_targets/real.rs", "Cargo.toml",
+                     "scripts/check.sh", ".github/workflows/ci.yml", ".cargo/config.toml",
+                     "verification/dependencies/Cargo.lock", "verification/dependencies/src/lib.rs"]:
             with self.subTest(name=name):
                 path = self.root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +81,40 @@ class AcceptanceTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "stale"):
                     self.check()
                 path.unlink()
+
+    def test_duplicate_fields_are_ambiguous(self):
+        for field in ['"status": "accepted"', '"rationale": "Schema test fixture only."']:
+            with self.subTest(field=field):
+                text = json.dumps(self.report).replace(field, field + ", " + field, 1)
+                (self.root / "verification/acceptance.json").write_text(text)
+                with self.assertRaisesRegex(RuntimeError, "Duplicate"):
+                    acceptance.check_acceptance(self.root)
+
+    def test_workspace_and_benchmark_inputs(self):
+        workspace = self.root / "project"
+        crate = workspace / "crates/hyperreal"
+        crate.mkdir(parents=True)
+        (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n')
+        for name in ["src", "verification", "measurements.json"]:
+            (self.root / name).rename(crate / name)
+        self.root = crate
+        self.report["candidate_sources"] = acceptance.qualification_inputs(crate)
+        self.check()
+        for name in ["../../Cargo.toml", "../../Cargo.lock", "../../.cargo/config.toml",
+                     "../../rust-toolchain.toml", "../../.github/workflows/hyperreal.yml",
+                     "../perf-atlas/Cargo.toml", "../perf-atlas/src/scalars.rs"]:
+            with self.subTest(name=name):
+                path = crate / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                previous = path.read_bytes() if path.exists() else None
+                path.write_bytes((previous or b"") + b"# changed\n")
+                with self.assertRaisesRegex(RuntimeError, "stale"):
+                    self.check()
+                if previous is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(previous)
+        self.check()
 
     def test_source_edit_during_artifact_check_is_rejected(self):
         original = acceptance.sha256

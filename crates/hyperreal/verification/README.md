@@ -57,12 +57,23 @@ The completion gate also checks [`acceptance.json`](acceptance.json) against the
 immutable baseline and priority order. Acceptance requires no unresolved items,
 assessments for all six priorities with explanations and evidence references,
 matching hashes of the current implementation/proof/test/workload/build inputs,
-and intact repository-local evidence artifacts. Generate the input inventory
-with `python3 scripts/check_verification_acceptance.py --sources`; the command
+and intact evidence artifacts within the crate. Use integer schema version
+`1` and unique JSON keys throughout. Generate the input inventory with
+`python3 scripts/check_verification_acceptance.py --sources`. The command
 without `--sources` checks empirical acceptance independently of the proofs.
-Frozen fuzz corpora and consumer snapshots belong in the hashed evidence.
-The gate validates the recorded assessment and its source binding; it does not
-derive performance parity from JSON fields, function counts or a single run.
+
+The inventory uses paths relative to Hyperreal. In the csgrs workspace
+it includes the workspace manifest, production lockfile, Cargo configuration,
+toolchain files and Hyperreal workflow under `../../`, plus the benchmark
+helper under `../perf-atlas/`. A member-local lockfile cannot override the
+workspace pins. Standalone builds use the crate's own production lockfile.
+The separate proof dependency lockfile must agree with the production pins.
+
+The inventory includes local fuzz seeds, directed workload scripts, saved
+property regressions and the Markdown files embedded by tests. Collect it
+with the corpus fixed. Adding a seed also invalidates an earlier inventory.
+Retain frozen corpora and consumer snapshots as hashed evidence. File
+identity alone cannot establish performance parity.
 The measurement and source audits in [BASELINE.md](BASELINE.md) remain required.
 The assessment record is excluded from its own input hash to avoid a circular
 reference; the Verus evidence separately hashes that record and the checker.

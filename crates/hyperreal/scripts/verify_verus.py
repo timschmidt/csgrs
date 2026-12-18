@@ -2,7 +2,6 @@
 """Install the pinned verifier or check Hyperreal's current production proofs."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,8 +12,8 @@ import sys
 import tempfile
 import zipfile
 
-from check_verification_acceptance import check_acceptance
-from verus_dependencies import prepare_dependencies, check_dependency_identity
+from check_verification_acceptance import check_acceptance, qualification_inputs
+from verus_dependencies import prepare_dependencies, check_dependency_identity, sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = json.loads((ROOT / "verification/toolchain.json").read_text())
@@ -22,12 +21,6 @@ SCOPE = json.loads((ROOT / "verification/scope.json").read_text())
 INSTALL = ROOT / "target/verus" / PIN["version"]
 DEFAULT_VERUS = INSTALL / "verus-x86-linux/verus"
 REPORTS = ROOT / "target/verification"
-
-
-def sha256(path):
-    """Hash the file bytes for comparison with a release pin or a verification snapshot."""
-    with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def verifier():
@@ -102,14 +95,10 @@ def install(archive):
 def verify(require_complete):
     """Verify the connected production kernels and models, check proof and dependency identity, and write the report. The completion gate additionally requires baseline qualification."""
     path = verifier()
+
     def source_hashes():
-        """Snapshot production, proof and build inputs so an edit during verification invalidates the report."""
-        sources = sorted(ROOT.glob("src/**/*.rs")) + sorted(ROOT.glob("verification/**/*"))
-        sources += [Path(__file__).resolve(), ROOT / "scripts/check_verification_acceptance.py",
-                    ROOT / "scripts/verus_dependencies.py",
-                    ROOT / "Cargo.toml", ROOT / "Cargo.lock"]
-        return {str(p.relative_to(ROOT)): sha256(p) for p in sources if p.is_file()
-                and not {"target", "__pycache__"}.intersection(p.relative_to(ROOT).parts)}
+        """Bind the assessment itself alongside the inputs it must qualify."""
+        return qualification_inputs(ROOT, include_assessment=True)
 
     before = source_hashes()
     REPORTS.mkdir(parents=True, exist_ok=True)

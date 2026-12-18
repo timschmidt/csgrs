@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
 """Build pinned external datatypes for Verus without assuming their operations."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import tomllib
-import hashlib
+
+
+def production_root(root):
+    """Select the csgrs workspace for its Hyperreal member, or the standalone crate."""
+    if root.parent.name == 'crates' and root.name == 'hyperreal':
+        workspace = root.parent.parent
+        manifest = workspace / 'Cargo.toml'
+        if manifest.is_file() and 'workspace' in tomllib.loads(manifest.read_text()):
+            return workspace
+    return root
 
 
 def sha256(path):
+    """Hash the bytes used for pin, evidence and verification comparisons."""
     with path.open('rb') as source:
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
 def dependency_sources(packages):
+    """Inventory resolved external package files by Cargo ID, excluding build and Git state."""
     return {
         package['id']: {
             str(path.relative_to(Path(package['manifest_path']).parent)): sha256(path)
@@ -26,12 +38,10 @@ def dependency_sources(packages):
 
 
 def prepare_dependencies(root, pin, reports):
+    """Check production pins, build the locked num library and record its inputs and artifacts."""
     manifest = root / 'verification/dependencies/Cargo.toml'
     lock = tomllib.loads(manifest.with_name('Cargo.lock').read_text())
-    # The production lock is the nearest one above the crate: the workspace
-    # lock in the monorepo, or the crate's own lock when built standalone.
-    production_lock = next(directory / 'Cargo.lock' for directory in [root, *root.parents]
-                           if (directory / 'Cargo.lock').is_file())
+    production_lock = production_root(root) / 'Cargo.lock'
     production = tomllib.loads(production_lock.read_text())
     identity = lambda package: tuple(package.get(k) for k in ('name', 'version', 'source', 'checksum'))
     production_pins = {identity(package) for package in production['package']}
@@ -81,6 +91,7 @@ def prepare_dependencies(root, pin, reports):
 
 
 def check_dependency_identity(evidence):
+    """Reject source tree or recorded build artifact changes since dependency preparation."""
     if evidence['sources'] != dependency_sources(evidence['packages']):
         raise RuntimeError('Proof dependency sources changed during verification')
     if any(sha256(Path(name)) != expected for name, expected in evidence['artifacts'].items()):
