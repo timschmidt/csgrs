@@ -41,6 +41,14 @@ With Node and `uv` on the host, run this command from the CSGRS root.
 uv run crates/hyperlattice-interval/conformance/alumina-foc/check-thumb.py
 ```
 
+Before simulation, `thumb_replay.py` checks the two complete call sequences,
+including the raw wrap selectors, range boundaries and argument counts.
+It requires canonical signed return strings, valid range statuses and
+agreement on repeated calls. The Node driver supplies the numerical
+expectations. Run the schedule and transport tests without a firmware
+checkout or emulator using
+`python3 -B crates/hyperlattice-interval/conformance/alumina-foc/test_thumb_replay.py`.
+
 The simulator builds both targets, replays every oracle-checked call on the
 Thumb ELF, and checks the return value, stack pointer and r4–r11 registers
 at the function boundary. Each call has a one-million-instruction limit; the whole

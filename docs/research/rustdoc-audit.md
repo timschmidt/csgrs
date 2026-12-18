@@ -58970,6 +58970,39 @@ Local evidence branch `rustdoc-atlas-contract-20261218` at
 `8678462fa0c2f3d70fd7c93b513aa6f93e121d2c` retains `docs/evidence/2026-12-18-atlas-contract`
 (55 files, 804,013 bytes, digest `3a2ac43a28ea9f727051218b67034407682d4724229014b7b6959e0978333a8c`).
 
+## FOC replay schedule and signed returns (18 December 2026)
+
+Reviewed `crates/hyperlattice-interval/conformance/alumina-foc/check-thumb.py`
+through target builds, linking, segment and symbol checks, simulated
+registers, touched stack observations and CLI output. At
+`8f3ba255b64bd822cf17bc8ac1afef902e9ce67f` the simulator accepted a changed call log.
+Two repeated calls replaced a wrap control and a range case, a fourth
+argument disappeared at register assignment and a digest changed by
+2^64 survived truncation. The actual Node output was correct.
+
+Checked `crates/hyperlattice-interval/conformance/alumina-foc/thumb_replay.py`
+against `crates/hyperlattice-interval/conformance/alumina-foc/wasm/check.mjs`
+and `crates/hyperlattice-interval/conformance/alumina-foc/wasm/lib.rs`. Both complete
+sequences, return encodings and repeated observations are checked before
+simulation. The independent numerical oracle remains in Node. Updated
+`crates/hyperlattice-interval/conformance/alumina-foc/README.md` and
+`.github/workflows/hyperlattice.yml`. All four individual changes
+were rejected, as was their combination. Seven tests in
+`crates/hyperlattice-interval/conformance/alumina-foc/test_thumb_replay.py`
+passed under normal and optimized Python (P35–P38).
+
+Rust 1.88.0 and Node 24.22.3 with the same sibling revisions as the
+Alumina client review produced identical call logs and linked images
+before and after the change. Each full run checked 35,128 simulated
+calls. Verified symlink invocation and refusal of an existing output
+directory. No physical board or universal stack claim. Formatting,
+workflow paths, strict zizmor, 22 inventory tests and 115 review
+hashes passed. Full workflows waived.
+
+Local evidence branch `rustdoc-thumb-replay-20261218` at
+`f5a48ae888a8fc331808c1954fac1047cbaf3446` retains `docs/evidence/2026-12-18-thumb-replay`
+(28 files, 998,640 bytes, digest `10dc2a9bb1fd3dbc95966a5b9c28095612ff1e1b90c2ebca74e76f2e8278e31e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

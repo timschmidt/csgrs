@@ -13,7 +13,6 @@
 # when an overall deadline is required.
 
 import argparse
-from collections import Counter
 from hashlib import sha256
 import json
 import os
@@ -21,6 +20,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from thumb_replay import CALLS, validate_orders
 from elftools.elf.elffile import ELFFile
 from unicorn import (
     Uc, UcError, UC_ARCH_ARM, UC_MODE_MCLASS, UC_MODE_THUMB,
@@ -53,8 +53,6 @@ ARGUMENTS = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2)
 SAVED = (UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
          UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11)
 SAVED_VALUES = tuple(0x44440000 + n for n in range(len(SAVED)))
-# Per order: 165 fixtures x five actions, endpoint/tag/wrap queries and range cases.
-CALLS = {"conformance_probe": 825, "output_word": 3315, "range_probe": 251}
 
 
 # Build the actual guest twice and obtain expectations from its independent Wasm
@@ -172,23 +170,17 @@ def replay_order(segments, entries, calls, pattern):
 
 
 # Build/validate two replay orders and run each with two fills, on four fresh CPUs
-# with two passes apiece: 35,128 simulated calls. Validate call-name counts and the
-# forward/reverse digest argument sequence; other arguments/results are trusted
-# output from check.mjs, not independently authenticated by this function.
+# with two passes apiece: 35,128 simulated calls. Require the complete ordered
+# argument lists, canonical ABI values and consistent repeated observations
+# before starting the first replay. The Node host supplies the oracle.
 # Print observed touched spans, linked load extent (including address gaps), and
 # SHA256 of the whole ELF. A successful report concerns this compiled fixture and
 # corpus, not deployment fit or a new mathematical proof of the transform domain.
 def run(directory, target):
     image, orders = build(directory, target)
+    validate_orders(orders)
     segments, entries = load_image(image)
-    if len(orders) != 2:
-        raise ValueError("expected forward and reverse WASM replays")
     for order, calls in enumerate(orders):
-        indices = range(165) if order == 0 else reversed(range(165))
-        digests = [args for name, args, _ in calls if name == "conformance_probe"]
-        if (Counter(name for name, _, _ in calls) != CALLS
-                or digests != [[index, action] for index in indices for action in range(5)]):
-            raise ValueError("incomplete FOC call corpus")
         for pattern in (0x55, 0xaa):
             cold, warm = replay_order(segments, entries, calls, pattern)
             print(f"order {order}, fill {pattern:#04x}, {len(calls)} calls per pass, "

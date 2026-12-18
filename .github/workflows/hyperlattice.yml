@@ -100,6 +100,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the FOC replay schedule and ABI
+        if: matrix.rust == 'stable'
+        run: python3 -B crates/hyperlattice-interval/conformance/alumina-foc/test_thumb_replay.py
       - name: Install compiler and targets
         run: rustup toolchain install "$LATTICE_RUST" --profile minimal --component clippy --component rustfmt --target thumbv7em-none-eabihf --target wasm32-unknown-unknown
       - name: Check isolated features and composition
