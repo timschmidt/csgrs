@@ -58235,6 +58235,33 @@ Local evidence branch `rustdoc-ci-coverage-20261218` at
 `c859295fc74bae10e50d61957e4300cdcee09663` retains `docs/evidence/2026-12-18-ci-coverage`
 (16 files, 501,138 bytes, digest `7aff1da04a08f2c24c16ae5df0b32f554db059f413266bd2ac8b6e904d829660`).
 
+## HyperSpatial sanitizer campaign evidence (18 December 2026)
+
+At `87aa0e424892b3fb989807c8c03e2c7413dbe3fa` reviewed `crates/hyperspatial/scripts/fuzz-smoke.py`
+and `crates/hyperspatial/scripts/test_fuzz_smoke.py` against the locked
+libFuzzer driver and six-byte target adapters (P33, P35–P38).
+Reproduced 23 failing subcases. Require a single ordered initialization,
+completion and matching driver total. Record the actual seed and check
+explicit seeds, unique targets, integer flag ranges and directed input
+lengths. Include Hyperlimit and local manifests in source hashes.
+All eight tests passed. A simulated comparison of all thirteen workflow
+targets preserved every unique initial case and duration. The real
+nightly ASan normal-offset run with cargo-fuzz 0.13.2 took 45 input files
+and advanced from 55 to 118 executions. Runs can include short inputs
+that skip geometry. This does not establish geometric coverage.
+
+Reviewed `crates/hyperspatial/scripts/source-consumer.py` and passed its
+eight offline README consumers. Checked the four feature selections of
+`crates/hyperspatial/scripts/representation-checks.sh` with Cargo tree
+and checked shell syntax and ShellCheck. Passed four directed tests,
+seven function coverage tests, 20 scope and registration tests, formatting
+and 115 integration digests. Remaining sanitizer targets, complete
+representation runs and full workflows waived. No Rust changes.
+
+Local evidence branch `rustdoc-spatial-campaigns-20261218` at
+`ce89230ecef99efbb64b73f6e20dceafe28537c2` retains `docs/evidence/2026-12-18-spatial-campaigns`
+(24 files, 577,248 bytes, digest `5733048c38352ceca4f4799197dca8880222ddffa4327fd247684081401ce0f3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

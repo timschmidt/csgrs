@@ -20,42 +20,66 @@ INVERSE_ISOMETRIC_REGRESSIONS = (
 )
 
 
+# Command-line prefix for each directed workload. The forward grid has no selector.
+DIRECTED = {
+    "normal_offset": "selected", "mercator": "mercator", "inverse_isometric": "isometric",
+    "ellipsoidal_mercator": "ellipsoidal", "transverse_mercator": "transverse",
+    "elliptic": "elliptic", "inverse_legendre": "inverse_legendre", "jacobi": "jacobi",
+    "complex_jacobi": "complex_jacobi", "jacobi_epsilon": "epsilon",
+    "complex_atanh": "atanh", "parameter_encodings": "encodings",
+}
+TARGETS = ("forward_local", *DIRECTED)
+
+
 def snapshot(directory):
+    """Record each file by name and exact bytes before and after the campaign."""
     return {p.name: p.read_bytes().hex() for p in sorted(directory.iterdir()) if p.is_file()}
 
 
+def source_hashes():
+    """Fingerprint local library trees, manifests, shared cases and fuzz drivers."""
+    files = [ROOT / "Cargo.toml", CRATE / "README.md", CRATE / "fuzz/Cargo.toml",
+             CRATE / "fuzz/Cargo.lock", Path(__file__).resolve(),
+             ROOT / "crates/hyperreal/tests/support/representations.rs"]
+    for name in ("hyperspatial", "hyperreal", "hyperlattice", "hyperlimit"):
+        package = ROOT / "crates" / name
+        files.append(package / "Cargo.toml")
+        files.extend((package / "src").rglob("*.rs"))
+    files.extend((CRATE / "fuzz/fuzz_targets").glob("*.rs"))
+    files.extend(CRATE / "dev" / f"{target}.rs" for target in DIRECTED)
+    return {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(files)}
+
+
 def mutation_evidence(log):
-    """A successful exit alone can mean that only the seed corpus ran."""
+    """Require one ordered run with matching final counts after initialization.
+
+    Extra executions can include short inputs skipped by the target. This
+    measures entry into mutation, not new coverage or geometric completion.
+    """
+    events = re.findall(
+        r"^#([0-9]+)[ \t]+(INITED|DONE)(?=[ \t]|$)|^Done ([0-9]+) runs in [0-9]+ second\(s\)$",
+        log, re.MULTILINE,
+    )
     initialized = completed = None
-    for event in re.finditer(r"^#(\d+)\s+(INITED|DONE)\b", log, re.MULTILINE):
-        count = int(event[1])
-        if event[2] == "INITED":
-            initialized = count
-            completed = None
-        elif initialized is not None:
-            completed = count
+    if [kind for _, kind, _ in events] == ["INITED", "DONE", ""]:
+        initialized = int(events[0][0])
+        completed = int(events[1][0])
     return {
         "initialized_runs": initialized,
         "completed_runs": completed,
-        "mutated": initialized is not None and completed is not None and completed > initialized,
+        "mutated": (initialized is not None and 0 < initialized < completed
+                    and completed == int(events[2][2])),
     }
 
 
 def main():
+    """Check campaign inputs, then retain logs and stop on the first failed target."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "target/hyperspatial-asan")
-    parser.add_argument("--selected-corpus", type=Path)
-    parser.add_argument("--mercator-corpus", type=Path)
-    parser.add_argument("--isometric-corpus", type=Path)
-    parser.add_argument("--ellipsoidal-corpus", type=Path)
-    parser.add_argument("--transverse-corpus", type=Path)
-    parser.add_argument("--elliptic-corpus", type=Path)
-    parser.add_argument("--inverse-legendre-corpus", type=Path)
-    parser.add_argument("--jacobi-corpus", type=Path)
-    parser.add_argument("--complex-jacobi-corpus", type=Path)
-    parser.add_argument("--epsilon-corpus", type=Path)
-    parser.add_argument("--atanh-corpus", type=Path)
-    parser.add_argument("--encodings-corpus", type=Path)
+    for prefix in DIRECTED.values():
+        parser.add_argument("--" + prefix.replace("_", "-") + "-corpus", type=Path,
+                            help="directory of selected six-byte inputs")
     parser.add_argument("--seconds", type=int, default=60)
     parser.add_argument("--isometric-seconds", type=int, default=900,
                         help="inverse campaign budget; its full seed replay is more expensive")
@@ -73,36 +97,52 @@ def main():
                         help="complex continuation budget, including full seed replay and mutations")
     parser.add_argument("--epsilon-seconds", type=int, default=1800,
                         help="epsilon budget, including full seed replay and mutations")
-    parser.add_argument("--targets", nargs="+",
-                        choices=("forward_local", "normal_offset", "mercator", "inverse_isometric", "ellipsoidal_mercator", "transverse_mercator", "elliptic", "inverse_legendre", "jacobi", "complex_jacobi", "jacobi_epsilon", "complex_atanh", "parameter_encodings"),
-                        default=("forward_local", "normal_offset", "mercator", "inverse_isometric", "ellipsoidal_mercator", "transverse_mercator", "elliptic", "inverse_legendre", "jacobi", "complex_jacobi", "jacobi_epsilon", "complex_atanh", "parameter_encodings"))
-    parser.add_argument("--seed", type=int, default=20261018)
+    parser.add_argument("--targets", nargs="+", action="extend", choices=TARGETS)
+    parser.add_argument("--seed", type=int, default=20261018,
+                        help="unsigned 32-bit libFuzzer seed (zero generates a seed per target)")
     parser.add_argument("--toolchain", default="nightly")
     args = parser.parse_args()
-    if min(args.seconds, args.isometric_seconds, args.ellipsoidal_seconds, args.transverse_seconds, args.elliptic_seconds, args.inverse_legendre_seconds, args.jacobi_seconds, args.complex_jacobi_seconds, args.epsilon_seconds) < 1:
-        parser.error("positive campaign duration required")
+    targets = args.targets or TARGETS
+    if len(set(targets)) != len(targets):
+        parser.error("each target may be requested only once")
+    if not 0 <= args.seed < 2**32:
+        parser.error("expected an unsigned 32-bit seed")
+    if any(not 0 < value < 2**31 for key, value in vars(args).items() if key.endswith("seconds")):
+        parser.error("positive signed 32-bit campaign duration required")
+
+    directed = {}
+    durations = {}
+    for target in targets:
+        if target == "forward_local":
+            durations[target] = args.seconds
+            continue
+        prefix = DIRECTED[target]
+        durations[target] = getattr(args, f"{prefix}_seconds", args.seconds)
+        selected = getattr(args, f"{prefix}_corpus")
+        if selected is not None:
+            if not selected.is_dir():
+                parser.error(f"expected a corpus directory for {target}: {selected}")
+            cases = [p.read_bytes() for p in sorted(selected.iterdir()) if p.is_file()]
+            if not cases or any(len(case) != 6 for case in cases):
+                parser.error(f"expected a nonempty corpus of six-byte inputs for {target}: {selected}")
+            directed[target] = cases
+
+    args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     report = {
-        "seed": args.seed, "sanitizer": "address",
-        "campaign_seconds": {target: {"inverse_isometric": args.isometric_seconds, "ellipsoidal_mercator": args.ellipsoidal_seconds, "transverse_mercator": args.transverse_seconds, "elliptic": args.elliptic_seconds, "inverse_legendre": args.inverse_legendre_seconds, "jacobi": args.jacobi_seconds, "complex_jacobi": args.complex_jacobi_seconds, "jacobi_epsilon": args.epsilon_seconds}.get(target, args.seconds)
-                             for target in args.targets},
+        "seed": args.seed, "sanitizer": "address", "campaign_seconds": durations,
         "seconds_per_input": 10, "rss_limit_mib": 2048, "max_input_bytes": 6,
         "compiler": subprocess.check_output(["rustc", "+" + args.toolchain, "-vV"], text=True),
         "cargo_fuzz": subprocess.check_output(["cargo", "+" + args.toolchain, "fuzz", "--version"], text=True),
         "source_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-        "source_sha256": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
-                          for p in sorted((CRATE / "src").glob("*.rs")) +
-                          sorted((CRATE / "fuzz/fuzz_targets").glob("*.rs")) +
-                          [CRATE / "dev/normal_offset.rs", CRATE / "dev/mercator.rs", CRATE / "dev/ellipsoidal_mercator.rs", CRATE / "dev/inverse_isometric.rs", CRATE / "dev/transverse_mercator.rs", CRATE / "dev/elliptic.rs", CRATE / "dev/inverse_legendre.rs", CRATE / "dev/jacobi.rs", CRATE / "dev/complex_jacobi.rs", CRATE / "dev/jacobi_epsilon.rs", CRATE / "dev/complex_atanh.rs", CRATE / "dev/parameter_encodings.rs", CRATE / "fuzz/Cargo.lock",
-                           Path(__file__).resolve(),
-                           ROOT / "crates/hyperreal/tests/support/representations.rs"] +
-                          sorted((ROOT / "crates/hyperreal/src").rglob("*.rs")) +
-                          sorted((ROOT / "crates/hyperlattice/src").rglob("*.rs"))},
-        "limitations": "External timeout/RSS containment, not native resource bounds. Counter/feature coverage is for the instrumented binary, not production line/branch coverage.",
+        "source_sha256": source_hashes(),
+        "limitations": ("External timeout/RSS containment, not native resource bounds. "
+                        "Post-initialization runs may skip short inputs. Instrumented counters "
+                        "do not establish production line or branch coverage."),
         "campaigns": [],
     }
     failed = False
-    for target in args.targets:
+    for target in targets:
         seconds = report["campaign_seconds"][target]
         corpus = args.output / (target + "-corpus")
         corpus.mkdir(exist_ok=True)
@@ -130,15 +170,7 @@ def main():
                 seeds += [bytes(data) for data in ([0, 0, 2, 2, 0, 0],
                                                   [0, 0, 2, 2, 1, 0],
                                                   [0, 7, 127, 39, 0, 0])]
-            selected = {"normal_offset": args.selected_corpus, "mercator": args.mercator_corpus,
-                        "inverse_isometric": args.isometric_corpus,
-                        "ellipsoidal_mercator": args.ellipsoidal_corpus,
-                        "transverse_mercator": args.transverse_corpus,
-                        "elliptic": args.elliptic_corpus,
-                        "inverse_legendre": args.inverse_legendre_corpus, "jacobi": args.jacobi_corpus,
-                        "complex_jacobi": args.complex_jacobi_corpus, "jacobi_epsilon": args.epsilon_corpus, "complex_atanh": args.atanh_corpus, "parameter_encodings": args.encodings_corpus}[target]
-            if selected:
-                seeds += [p.read_bytes() for p in sorted(selected.iterdir()) if p.is_file()]
+            seeds.extend(directed.get(target, ()))
         for seed in seeds:
             (corpus / seed.hex()).write_bytes(seed)
         command = ["cargo", "+" + args.toolchain, "fuzz", "run", target,
@@ -159,9 +191,13 @@ def main():
         campaign["output_corpus"] = snapshot(corpus)
         campaign["artifacts"] = snapshot(artifact_dir) if artifact_dir.exists() else {}
         report["campaigns"].append(campaign)
-        campaign["mutation_evidence"] = mutation_evidence(
-            (args.output / (target + ".log")).read_text(errors="replace"))
-        failed |= campaign["returncode"] != 0 or not campaign["mutation_evidence"]["mutated"]
+        transcript = (args.output / (target + ".log")).read_text(errors="replace")
+        seeds_used = re.findall(r"^INFO: Seed: ([0-9]+)$", transcript, re.MULTILINE)
+        actual = int(seeds_used[0]) if len(seeds_used) == 1 else None
+        campaign["actual_seed"] = actual
+        campaign["mutation_evidence"] = mutation_evidence(transcript)
+        failed = (campaign["returncode"] != 0 or not campaign["mutation_evidence"]["mutated"]
+                  or actual is None or actual >= 2**32 or args.seed not in (0, actual))
         (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         if failed:
             break
