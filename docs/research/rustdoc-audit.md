@@ -58623,6 +58623,55 @@ Local evidence branch `rustdoc-wasm-oracle-20261218` at
 `8b9472b8a18fa94008a4d8043311ef10c6a89ab0` retains `docs/evidence/2026-12-18-wasm-oracle`
 (48 files, 2,637,442 bytes, digest `3e167dd68f257a03dd82f9cffde6f0a2fa41ccce140c0ca8464849a9fd811fd7`).
 
+## WASI lattice test listings and authored receipts (18 December 2026)
+
+At `beaf74ad6fd7bcf4e7503e76e019f5fa722606df`, the inline checks in
+`scripts/check_interval_wasm.py` accepted eleven damaged records.
+They included missing, repeated and failed cases, truncated output,
+inflated totals and contradictory source receipts. Match each ordinary
+harness to its own guest listing and require a completed test with both
+original source payloads for each centered replay. Keep named minima
+and distinguish individual empty harnesses from empty selections.
+Reused `crates/hyperinterval/conformance/wasi_libtest.py` and added
+two regressions to `crates/hyperinterval/conformance/test_wasi_libtest.py`.
+Updated `crates/hyperinterval/conformance/README.md`. Checked
+`crates/hyperlattice-interval/conformance/run-wasi-test.mjs`,
+`crates/hyperlattice-interval/tests/centered_replay.rs`,
+`crates/hyperlattice-interval/tests/support/replay.rs` and
+`crates/hyperinterval/tests/support/replay_receipt.rs` (P26, P35–P37).
+
+Stable, 1.95.0 and 1.88.0 passed 105 guest cases across 13 selections
+each. Rechecked the recorded runs after restoring command names in
+diagnostics. The final readers rejected 76 damaged variations. Seven
+reader tests, four Q30 tests, workflow path checks, formatting, 22
+inventory tests and 115 integration digests passed. Used a temporary
+verified WASI standard library for 1.88. The real bridge requires 1.95
+and ran on both eligible toolchains. Full workflows waived.
+
+Reviewed `crates/hyperinterval/conformance/wasm-dyadic/README.md`,
+`crates/hyperinterval/conformance/wasm-real-bridge/check.mjs`
+and `crates/hyperlattice-interval/conformance/primitive-layouts/README.md`.
+Checked package versions and sources against locked all-feature
+metadata and verified 71 registry checksums counting repetitions in
+these standalone clients. Lockfiles include optional packages.
+
+- `crates/hyperinterval/conformance/wasm-dyadic/Cargo.toml` and
+  `crates/hyperinterval/conformance/wasm-dyadic/Cargo.lock`
+- `crates/hyperinterval/conformance/wasm-real-bridge/Cargo.toml` and
+  `crates/hyperinterval/conformance/wasm-real-bridge/Cargo.lock`
+- `crates/hyperlattice-interval/conformance/primitive-layouts/Cargo.toml` and
+  `crates/hyperlattice-interval/conformance/primitive-layouts/Cargo.lock`
+- `crates/hyperlattice-interval/conformance/primitive-layouts/wasm/Cargo.toml` and
+  `crates/hyperlattice-interval/conformance/primitive-layouts/wasm/Cargo.lock`
+- `crates/hyperlattice-interval/conformance/fixed-wasm/Cargo.toml` and
+  `crates/hyperlattice-interval/conformance/fixed-wasm/Cargo.lock`
+- `crates/hyperlattice-interval/conformance/centered-wasm/Cargo.toml` and
+  `crates/hyperlattice-interval/conformance/centered-wasm/Cargo.lock`
+
+Local evidence branch `rustdoc-lattice-transcripts-20261218` at
+`6ecef4f0a261541bae7e89317aad17006133eb35` retains `docs/evidence/2026-12-18-lattice-transcripts`
+(45 files, 599,502 bytes, digest `6305d273f3694382582320d9b3359451fffcd99870e84ced972f3143a940dd19`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

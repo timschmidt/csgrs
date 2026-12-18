@@ -106,5 +106,59 @@ class Evidence(unittest.TestCase):
                 self.assertFalse(driver.completed(malformed, {"a"}))
 
 
+class LatticeEvidence(unittest.TestCase):
+    """Match concatenated guest suites and the two authored-source receipts."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wasm = runpy.run_path(str(driver.ROOT / "scripts/check_interval_wasm.py"))
+
+    def test_grouped_suites(self):
+        """Zero-test harnesses remain explicit and other suites may reuse a name."""
+        count = self.wasm["lattice_count"]
+        one = "a: test\n\n1 test, 0 benchmarks\n"
+        empty = "0 tests, 0 benchmarks\n"
+        listing = one + empty + one
+        row = "test a ... ok\n"
+        good = ("\nrunning 1 test\n" + row + "\ntest result: ok. 1 passed; 0 failed; "
+                "0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n")
+        zero = good.replace(row, "").replace("1 test\n", "0 tests\n").replace("1 passed", "0 passed")
+        transcript = good + zero + good
+        self.assertEqual(count("fixture", listing, transcript, {"a"}), 2)
+        for inventory, output in [
+            (empty, zero), (listing, good * 2), (listing, transcript * 2),
+            (listing, zero + good * 2), (one, good.replace(row, "")),
+            (one, good.replace(row, row * 2)), (one, good.replace("... ok", "... FAILED")),
+            (one, good.replace("1 passed", "99 passed")), (one, good.split(" 0 ignored")[0]),
+            (one, good.replace("test a", "test b")), (one, row + good),
+            (one + "lost: test\n", good), (one.replace("1 test,", "2 tests,"), good),
+        ]:
+            with self.subTest(inventory=inventory, output=output), self.assertRaises(SystemExit):
+                count("fixture", inventory, output, set())
+        with self.assertRaises(SystemExit):
+            count("fixture", listing, transcript, {"absent"})
+
+    def test_centered_replay(self):
+        """Record each source once inside the sole passing test, in either order."""
+        check = self.wasm["check_centered_replay"]
+        wires = {"FIXED": "[1]", "FLOAT": "[2]"}
+        fixed = "HYPERINTERVAL_REPLAYED child FIXED=[1]\n"
+        ieee = "HYPERINTERVAL_REPLAYED child FLOAT=[2]\n"
+        start = "\nrunning 1 test\ntest child ... "
+        end = ("ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
+               "1 filtered out; finished in 0.01s\n")
+        good = start + ieee + fixed + end
+        check("fixture", good, "child", wires)
+        check("fixture", start + fixed + ieee + end, "child", wires)
+        for damaged in [
+            good.replace("\nok\n", "\nFAILED\n"), good.replace("test child ... ", ""),
+            good.split(" 0 ignored")[0], good.replace(ieee, ""), good.replace(fixed, fixed * 2),
+            good.replace(fixed, fixed + fixed.replace("[1]", "[2]")), good + ieee,
+            fixed + start + ieee + end, good.replace("FLOAT=[2]", "FLOAT=[3]"),
+        ]:
+            with self.subTest(transcript=damaged), self.assertRaises(SystemExit):
+                check("fixture", damaged, "child", wires)
+
+
 if __name__ == "__main__":
     unittest.main()

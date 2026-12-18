@@ -42,14 +42,19 @@ def build_tests(cargo, selection, env):
 def test_names(command):
     """Reject partial or duplicated listings. Callers decide which empty suites are legal."""
     listing = subprocess.check_output([*command, "--list"], cwd=ROOT, text=True, stderr=subprocess.PIPE)
+    return listed_names(listing, command)
+
+
+def listed_names(listing, source):
+    """Parse exactly one test-only libtest listing, preserving explicit empty runs."""
     if listing.rstrip() == "0 tests, 0 benchmarks":
         return set()
     try:
         counts = libtest_names(listing)
     except ValueError as error:
-        raise SystemExit(f"Invalid test inventory for {command}: {error}") from error
+        raise SystemExit(f"Invalid test inventory for {source}: {error}") from error
     if any(count != 1 for count in counts.values()):
-        raise SystemExit(f"Duplicate test names for {command}")
+        raise SystemExit(f"Duplicate test names for {source}")
     return set(counts)
 
 

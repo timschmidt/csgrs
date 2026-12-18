@@ -47,6 +47,14 @@ exports in two fresh instances. The affine-chain oracle follows all four
 source corners through each step. See the per-client results under
 `fixed_lattice` in the runner's `report.json`.
 
+With `--target wasm32-wasip1`, `scripts/check_interval_wasm.py` also
+runs the Hyperlattice interval test suites. Each ordinary selection
+produces a `wasi-lattice-*-list.log` with the guest registrations and a
+matching run log. Cargo may include empty harnesses for disabled features.
+Every listed test must pass in its own harness. An entirely empty
+selection fails. The two centered replay logs each require one passing
+child and one receipt for each original fixed and binary64 source.
+
 ### Real-to-dyadic cancellation and retry
 
 The native and bare-WASM consumers run the same exact checks on

@@ -13,7 +13,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "crates/hyperinterval/conformance"))
+from wasi_libtest import completed, listed_names
 
 
 def forbidden_operations(assembly, *, imports, memory_growth):
@@ -43,6 +48,44 @@ def floating_operations(assembly):
     return forbidden_operations(assembly, imports=False, memory_growth=False)
 
 
+def lattice_count(log, listing, transcript, required):
+    """Match each Cargo harness with its own guest inventory, including empty harnesses."""
+    suites = []
+    start = 0
+    for end in re.finditer(r"^\d+ tests?, 0 benchmarks\n", listing, re.MULTILINE):
+        suites.append(listed_names(listing[start:end.end()], log))
+        start = end.end()
+    if not suites or listing[start:].strip():
+        raise SystemExit(f"Incomplete guest inventory in {log}")
+    # Cargo concatenates libtest stdout in executable order. Names may repeat
+    # between harnesses. A wholly gated target can have zero registrations.
+    runs = re.split(r"(?=^running \d+ tests?$)", transcript, flags=re.MULTILINE)
+    if runs[0].strip() or len(runs) != len(suites) + 1:
+        raise SystemExit(f"Unexpected number of guest test runs in {log}")
+    for index, (names, output) in enumerate(zip(suites, runs[1:]), 1):
+        if not completed(output, names):
+            raise SystemExit(f"Incomplete guest test run {index} in {log}")
+    missing = required.difference(*suites)
+    if missing:
+        raise SystemExit(f"Missing required guest tests in {log}: {sorted(missing)}")
+    count = sum(map(len, suites))
+    if not count:
+        raise SystemExit(f"No passing guest tests in {log}")
+    return count
+
+
+def check_centered_replay(log, transcript, case, wires):
+    """Require one completed child with exactly one in-test receipt per authored source."""
+    if not completed(transcript, {case}):
+        raise SystemExit(f"Incomplete authored replay in {log}")
+    prefix = f"test {case} ... "
+    marker = "HYPERINTERVAL_REPLAYED "
+    expected = sorted(f"{marker}{case} {key}={value}" for key, value in wires.items())
+    body = transcript.split(prefix, 1)[1].split("\nok\n", 1)[0].strip().splitlines()
+    if sorted(body) != expected or transcript.count(marker) != len(expected):
+        raise SystemExit(f"Invalid authored replay receipts in {log}")
+
+
 def main():
     """Build the linked clients and record completed runtime, codegen and guest checks."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -50,7 +93,7 @@ def main():
     parser.add_argument("--target", choices=("wasm32-unknown-unknown", "wasm32-wasip1"), default="wasm32-unknown-unknown")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1]
+    root = ROOT
     client = root / "crates/hyperinterval/conformance/wasm-float"
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -217,17 +260,12 @@ def main():
             ("unqualified_layout", layout_package, "", ["--lib", "--test", "layouts"]),
         ]:
             log = f"wasi-lattice-{name}"
+            command = [*test_command, *guest_runner(), *package, "--features", features, *selection, "--"]
+            run(log + "-list", [*command, "--list"])
             # A guest panic can trap before libtest flushes its captured diagnostics.
-            run(log, [*test_command, *guest_runner(), *package, "--features", features, *selection,
-                      "--", "--test-threads=1", "--nocapture"])
-            transcript = (output / f"{log}.log").read_text()
-            completed = set(re.findall(r"^test (\S+) \.\.\. ok$", transcript, re.MULTILINE))
-            missing = required.get(name, set()) - completed
-            if missing:
-                raise SystemExit(f"Missing required guest tests in {log}: {sorted(missing)}")
-            passed[name] = sum(map(int, re.findall(r"^test result: ok\. (\d+) passed;", transcript, re.MULTILINE)))
-            if not passed[name]:
-                raise SystemExit(f"No passing guest tests in {log}")
+            run(log, [*command, "--test-threads=1", "--nocapture"])
+            passed[name] = lattice_count(log, (output / f"{log}-list.log").read_text(),
+                                         (output / f"{log}.log").read_text(), required.get(name, set()))
         # Exercise the original child assertions with both payloads in one fresh guest.
         case = "authored_definition_replays_in_fresh_process"
         fixed_max = 2**63 - 1
@@ -241,10 +279,7 @@ def main():
             run(log, [*test_command, *guest_runner(*options), *lattice_package, "--features", f"fixed,serde,{backend}",
                       "--test", "centered_replay", "--", "--exact", case, "--test-threads=1", "--nocapture"])
             transcript = (output / f"{log}.log").read_text()
-            lines = {line.removeprefix(f"test {case} ... ") for line in transcript.splitlines()}
-            if "test result: ok. 1 passed;" not in transcript or any(
-                    f"HYPERINTERVAL_REPLAYED {case} {key}={value}" not in lines for key, value in wires.items()):
-                raise SystemExit(f"Missing authored replay result or payload receipt in {log}")
+            check_centered_replay(log, transcript, case, wires)
             passed[f"{name}_centered_replay"] = 1
         report["lattice_guest_tests"] = passed
         print(f"WASI Preview 1 lattice tests: {sum(passed.values())} passed")
