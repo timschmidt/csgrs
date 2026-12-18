@@ -293,3 +293,45 @@ test("finite medians must also yield representable speed ratios", t => {
   }
   assert.throws(() => run(), /unrepresentable median ratio/);
 });
+
+test("memory reports reject corrupt counters before producing a summary", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "csgrs-counters-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const input = path.join(root, "rows.tsv");
+  const analyzer = fileURLToPath(new URL("./analyze-memory.mjs", import.meta.url));
+  const archive = new URL("../results/memory-sweep-2026-08-21.tsv", import.meta.url);
+  const [header, exact, hyper] = fs.readFileSync(archive, "utf8").split("\n");
+  const columns = header.split("\t");
+  function run(changes, labels = columns) {
+    const rows = [exact, hyper].map(line => line.split("\t").map(
+      (value, i) => changes[columns[i]] ?? value,
+    ));
+    fs.writeFileSync(input, [labels, ...rows].map(row => row.join("\t")).join("\n"));
+    return JSON.parse(execFileSync(process.execPath, [analyzer, input, "json"], {
+      encoding: "utf8", stdio: "pipe",
+    }));
+  }
+  assert.equal(run({}).pairedConfigurations, 1);
+  for (const value of ["", " ", "NaN", "Infinity", "0.5", "1e2", "0x10", "-1", "9007199254740993"]) {
+    assert.throws(() => run({ operation_allocated_bytes: value }), /operation_allocated_bytes/, value);
+  }
+  for (const [key, value] of Object.entries({
+    mode: "unknown", workload: "", fixture_live_bytes: "-4", checksum: "1.5",
+    operation_peak_growth_bytes: "12", operation_ephemeral_peak_bytes: "7",
+    operation_live_delta_bytes: "-1", residual_live_bytes: "88",
+  })) {
+    assert.throws(() => run({ [key]: value }), new RegExp(key));
+  }
+  assert.throws(() => run({
+    operation_allocated_bytes: "9007199254740991", operation_reallocated_bytes: "1",
+  }), /traffic/);
+  for (const label of ["", "fixture_live_bytes", "misspelled"]) {
+    assert.throws(() => run({}, columns.map(c => c === "checksum" ? label : c)), /header/);
+  }
+  const shrinking = run({
+    fixture_live_bytes: "12", operation_live_bytes: "5", operation_peak_live_bytes: "14",
+    operation_peak_growth_bytes: "2", operation_ephemeral_peak_bytes: "2",
+    operation_live_delta_bytes: "-7",
+  });
+  assert.equal(shrinking.largestStreaming[0].operationGrowth.exactBytes, -7);
+});

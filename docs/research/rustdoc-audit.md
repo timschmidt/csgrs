@@ -59513,6 +59513,30 @@ Local evidence branch `rustdoc-comparison-records-20261218` at
 `c6336bdfded2d17f6f4b60a64db811ff1236c087` retains `docs/evidence/2026-12-18-comparison-records`
 (42 files, 650,560 bytes, digest `b530f58ebf0a6c7132f6651be54b90cf178fe4fce21ed2a365a031ff5e3a5b73`).
 
+## Memory report field validation (18 December 2026)
+
+At `0bef436afb65e7baef4c111baac863db73bdf0a5`, `crates/comparisons/scripts/analyze-memory.mjs`
+accepted eight malformed tables including a blank traffic field counted
+as zero, an unsafe integer rounded on input and a peak inconsistent
+with both endpoints. Replayed with the first two archived streaming
+rows. Added `crates/comparisons/scripts/test-analyze-criterion.mjs`
+cases and documented the boundary in `crates/comparisons/INTEGRATION.md`.
+
+Require unique, complete worker columns, nonblank workload names and valid modes,
+safe decimal counters, representable operation traffic and the four
+derived byte totals from `crates/comparisons/src/bin/memory_sweep.rs`
+(P6, P35–P38). A negative live-byte change remains valid. All 20
+Node tests passed. Archived Markdown and summary were byte-identical.
+JSON for 392 rows matched apart from generation time, also with reversed
+column order and CRLF after excluding the changed input path.
+Internal arithmetic agreement cannot establish worker correctness.
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-memory-tables-20261218` at
+`c36d918bce9ad7af44487d4fccad8253490dddcc` retains `docs/evidence/2026-12-18-memory-tables`
+(14 files, 497,863 bytes, digest `6021b90a3cbfd7a4c46fe82dd7f1c9256b16e0542296ac0f487dc1887c9740a9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

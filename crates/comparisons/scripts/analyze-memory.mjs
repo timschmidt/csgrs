@@ -9,13 +9,45 @@ const format = process.argv[3] ?? "summary";
 
 const lines = fs
   .readFileSync(input, "utf8")
-  .trim()
   .split(/\r?\n/)
   .filter(Boolean);
 if (lines.length < 2) throw new Error(`no measurements in ${input}`);
 
 const columns = lines[0].split("\t");
-const textColumns = new Set(["library", "workload", "mode"]);
+// Mirror MeasurementRow::tsv. Read by name so reordered columns remain valid.
+const allocatorFields = [
+  "allocation_count", "reallocation_count", "deallocation_count",
+  "allocated_bytes", "reallocated_bytes", "deallocated_bytes", "live_bytes", "peak_live_bytes",
+];
+const required = [
+  "library", "workload", "mode", "cases", "repetitions", "work_items",
+  ...["fixture", "operation", "drop"].flatMap(phase => allocatorFields.map(key => phase + "_" + key)),
+  "operation_peak_growth_bytes", "operation_ephemeral_peak_bytes", "operation_live_delta_bytes",
+  "residual_live_bytes",
+  ...["rss", "pss", "private"].flatMap(metric =>
+    ["baseline", "fixture", "operation", "final"].map(phase => phase + "_" + metric + "_bytes"),
+  ),
+  "baseline_vm_hwm_bytes", "final_vm_hwm_bytes", "checksum",
+];
+const names = new Set(columns);
+if (columns.some(c => !c.trim()) || names.size !== columns.length || required.some(c => !names.has(c))) {
+  throw new Error("invalid memory-sweep header: blank, duplicate or missing column");
+}
+
+function readField(column, value, line) {
+  if (column === "library") return value;
+  if (column === "workload") {
+    if (value.trim() && !value.includes("\0")) return value;
+  } else if (column === "mode") {
+    if (value === "streaming" || value === "materialized") return value;
+  } else {
+    const integer = column === "operation_live_delta_bytes" ? /^-?\d+$/ : /^\d+$/;
+    const number = Number(value);
+    if (integer.test(value) && Number.isSafeInteger(number)) return number;
+  }
+  throw new Error(`invalid ${column} on row ${line}: ${JSON.stringify(value)}`);
+}
+
 const rows = lines.slice(1).map((line, rowIndex) => {
   const values = line.split("\t");
   if (values.length !== columns.length) {
@@ -23,12 +55,25 @@ const rows = lines.slice(1).map((line, rowIndex) => {
       `row ${rowIndex + 2} has ${values.length} fields; expected ${columns.length}`,
     );
   }
-  return Object.fromEntries(
-    columns.map((column, index) => [
-      column,
-      textColumns.has(column) ? values[index] : Number(values[index]),
-    ]),
+  const row = Object.fromEntries(
+    columns.map((column, index) => [column, readField(column, values[index], rowIndex + 2)]),
   );
+  if (!Number.isSafeInteger(operationTraffic(row))) {
+    throw new Error(`unrepresentable operation traffic on row ${rowIndex + 2}`);
+  }
+  const start = row.fixture_live_bytes;
+  const end = row.operation_live_bytes;
+  const peak = row.operation_peak_live_bytes;
+  const derived = {
+    operation_peak_growth_bytes: Math.max(0, peak - start),
+    operation_ephemeral_peak_bytes: Math.max(0, peak - Math.max(start, end)),
+    operation_live_delta_bytes: end - start,
+    residual_live_bytes: row.drop_live_bytes,
+  };
+  for (const [field, expected] of Object.entries(derived)) {
+    if (row[field] !== expected) throw new Error(`inconsistent ${field} on row ${rowIndex + 2}`);
+  }
+  return row;
 });
 
 function key(row) {

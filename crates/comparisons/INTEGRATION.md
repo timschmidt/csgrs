@@ -125,6 +125,14 @@ the largest streaming and materialized samples use the same size and
 repetition count. A materialized-only run still supplies the full paired
 table. Peak differences also reflect temporary storage and cache behavior.
 
+Keep every column from the worker TSV header exactly once. Column order can
+change. Counts, byte totals and checksums must be decimal integers within
+JavaScript’s safe integer range. Only `operation_live_delta_bytes` can be
+negative. The analyzer rejects unrepresentable operation traffic and
+recomputes peak growth, ephemeral peak, live change and residual storage
+from the phase counters before reporting a pair. These checks establish
+internal consistency only. A worker can still measure the wrong operation.
+
 ## Checked geometry workloads
 
 Use a fresh results directory. Append `.checked` to each archived `curve.*`,
