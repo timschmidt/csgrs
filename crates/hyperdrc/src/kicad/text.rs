@@ -1,36 +1,27 @@
 //! Estimate occupied KiCad text space for readiness checks.
 //! The rectangle neither reproduces glyphs nor guarantees containment.
 
-use crate::geometry::{Polygon, rect_polygon, transform_polygon};
+use crate::Scalar;
+use crate::geometry::{Polygon, exact_real};
 use crate::sexp::Sexp;
-
-use super::xy_from_child;
 
 /// Estimate width from 0.65 times the font width per Unicode scalar
 /// on the longest line and height from the line count. Count at least
 /// one row and column. Add one stroke thickness to both dimensions.
-/// Missing metrics default to height 1 mm, width equal to height and
-/// thickness 15% of height. Missing position and angles default to zero.
+/// Take absolute metrics. Missing or unparseable values default
+/// to height 1 mm, width equal to height and thickness 15% of height.
 ///
-/// Shift the local center for justification, rotate the rectangle about
-/// that center, then apply the enclosing placement. Return `None` for
-/// missing or empty text or nonpositive or nonfinite dimensions. Check
-/// the polygon separately for rectangle or placement failure.
-pub(super) fn text_bbox_polygon(
-    primitive: &Sexp,
-    origin: [f64; 2],
-    origin_angle_degrees: f64,
-) -> Option<Polygon<f64>> {
+/// Return an unrotated box relative to the insertion point. Import
+/// the binary64 size estimate before halving either side. The caller
+/// places both justification and corners with one KiCad rotation.
+/// Missing or empty text and nonpositive or nonfinite dimensions give
+/// `None`. Polygon construction failures stay on the returned polygon.
+pub(super) fn text_bbox_polygon(primitive: &Sexp) -> Option<Polygon> {
     let text = text_value(primitive)?;
     if text.is_empty() {
         return None;
     }
 
-    let text_at = xy_from_child(primitive, "at").unwrap_or([0.0, 0.0]);
-    let text_angle = primitive
-        .named_child("at")
-        .and_then(|at| at.f64_at(3))
-        .unwrap_or(0.0);
     let effects = primitive.named_child("effects");
     let font = effects.and_then(|effects| effects.named_child("font"));
     let text_height = font
@@ -65,20 +56,15 @@ pub(super) fn text_bbox_polygon(
         return None;
     }
 
-    let local_center = justified_text_center(primitive, text_at, [bbox_width, bbox_height]);
-    let local = rect_polygon(local_center, [bbox_width, bbox_height], text_angle);
-    // This intentionally models a readability/coverage envelope rather than
-    // glyph strokes.
-    let transformed = transform_polygon(&local, origin, origin_angle_degrees);
-    log::trace!(
-        "parsed KiCad text primitive: location=({:.3},{:.3}) chars={} bbox=({:.3},{:.3})",
-        origin[0],
-        origin[1],
-        max_chars,
-        bbox_width,
-        bbox_height
-    );
-    Some(transformed)
+    let justify = effects.and_then(|effects| effects.named_child("justify"));
+    let [x0, x1] = justified_extent(justify, bbox_width, "left", "right");
+    let [y0, y1] = justified_extent(justify, bbox_height, "top", "bottom");
+    Some(Polygon::from_source_ring(&[
+        [x0.clone(), y0.clone()],
+        [x1.clone(), y0],
+        [x1, y1.clone()],
+        [x0, y1],
+    ]))
 }
 
 /// Prefer the payload after the footprint text kind. If absent, fall
@@ -92,50 +78,23 @@ fn text_value(primitive: &Sexp) -> Option<&str> {
     }
 }
 
-/// Shift by half a box along each justified axis before rotation.
-/// Left and top win conflicting flags. An unspecified axis stays centered.
-/// Mirror flags and the text angle do not enter this displacement.
-fn justified_text_center(primitive: &Sexp, at: [f64; 2], size: [f64; 2]) -> [f64; 2] {
-    let justify = primitive
-        .named_child("effects")
-        .and_then(|effects| effects.named_child("justify"));
-    let horizontal = justify.and_then(|justify| {
-        if justify
-            .children()
-            .iter()
-            .any(|item| item.as_atom() == Some("left"))
-        {
-            Some(1.0)
-        } else if justify
-            .children()
-            .iter()
-            .any(|item| item.as_atom() == Some("right"))
-        {
-            Some(-1.0)
-        } else {
-            None
-        }
-    });
-    let vertical = justify.and_then(|justify| {
-        if justify
-            .children()
-            .iter()
-            .any(|item| item.as_atom() == Some("top"))
-        {
-            Some(1.0)
-        } else if justify
-            .children()
-            .iter()
-            .any(|item| item.as_atom() == Some("bottom"))
-        {
-            Some(-1.0)
-        } else {
-            None
-        }
-    });
-
-    [
-        at[0] + horizontal.unwrap_or(0.0) * size[0] / 2.0,
-        at[1] + vertical.unwrap_or(0.0) * size[1] / 2.0,
-    ]
+/// An anchor at the low edge wins conflicting flags. Center the
+/// interval when neither flag occurs. Ignore mirror and upright rules.
+fn justified_extent(justify: Option<&Sexp>, size: f64, low: &str, high: &str) -> [Scalar; 2] {
+    let has = |flag| {
+        justify.is_some_and(|list| {
+            list.children()
+                .iter()
+                .any(|item| item.as_atom() == Some(flag))
+        })
+    };
+    let length = exact_real(size);
+    if has(low) {
+        [Scalar::zero(), length]
+    } else if has(high) {
+        [-length, Scalar::zero()]
+    } else {
+        let half = crate::scalar::half(&length);
+        [-&half, half]
+    }
 }

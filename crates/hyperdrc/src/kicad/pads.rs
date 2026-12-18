@@ -16,14 +16,16 @@ type SourceResult<T> = Result<T, PcbGeometryUncertainty>;
 pub(super) struct Placement {
     /// Millimetres relative to the parent, or board coordinates after placement.
     pub center: [Scalar; 2],
-    /// KiCad degrees toward negative Y. A pad already gives its board angle.
+    /// KiCad degrees toward negative Y. Pads and legacy footprint text
+    /// already give board angles. Custom-pad primitives use local angles.
     pub angle: Scalar,
 }
 
 impl Placement {
     /// Use the first `at` list. An absent list gives the origin with zero
     /// rotation. A present list needs two source coordinates and at most
-    /// one angle. Report malformed fields with their caller-supplied name.
+    /// one angle. Allow a trailing legacy `unlocked` flag on `fp_text`.
+    /// Report malformed fields with their caller-supplied name.
     pub fn parse(parent: &Sexp, field: &str) -> SourceResult<Self> {
         let Some(at) = parent.named_child("at") else {
             return Ok(Self {
@@ -31,14 +33,18 @@ impl Placement {
                 angle: Scalar::zero(),
             });
         };
-        if !(3..=4).contains(&at.children().len()) {
+        let mut fields = at.children().len();
+        if parent.list_name() == Some("fp_text") && at.atom_at(fields - 1) == Some("unlocked") {
+            fields -= 1;
+        }
+        if !(3..=4).contains(&fields) {
             return Err(failure(format!(
                 "{field} requires two coordinates and an optional angle"
             )));
         }
         Ok(Self {
             center: [number(at, 1, field)?, number(at, 2, field)?],
-            angle: if at.children().len() == 4 {
+            angle: if fields == 4 {
                 number(at, 3, field)?
             } else {
                 Scalar::zero()
@@ -46,9 +52,8 @@ impl Placement {
         })
     }
 
-    /// Move the local pad center into board space, preserving the absolute pad angle.
+    /// Place a local pad or text anchor, preserving its absolute board angle.
     pub fn in_footprint(&self, footprint: &Self) -> Self {
-        // KiCad stores local pad coordinates but an absolute board-frame angle.
         Self {
             center: rotate_translate_scalar(&self.center, &footprint.center, &footprint.angle),
             angle: self.angle.clone(),

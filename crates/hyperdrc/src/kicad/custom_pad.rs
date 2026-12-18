@@ -4,7 +4,9 @@
 //! approximations have no certified error or containment guarantee.
 //! The pad loader applies native board placement after collection.
 
-use crate::geometry::{Polygon, arc_line_polygons, bezier_line_polygons, transform_polygon};
+use crate::geometry::{
+    Polygon, arc_line_polygons, bezier_line_polygons, place_polygon, transform_polygon,
+};
 use crate::sexp::Sexp;
 
 use super::graphic_primitives::{
@@ -19,12 +21,12 @@ use super::{
 /// Read the first primitives list using a default stroke width of
 /// 0.01 mm. Closed figures default to filled. Unfilled circles request
 /// 48 chords, arcs and complete cubic spans request 16, and text uses
-/// an estimated box. Lines, rectangles, polygons and filled disks use source
-/// coordinates before placement. Arc orientation uses the decimal triple
-/// before sampling the projected arc.
+/// an estimated box rotated about its local insertion. Lines, rectangles,
+/// polygons and filled disks use source coordinates before placement.
+/// Arc orientation uses the decimal triple before sampling the projected arc.
 ///
-/// A malformed line, rectangle, circle or polygon vertex blocks the
-/// pad. A consumed invalid width or a failed width projection also blocks
+/// A malformed line, rectangle, circle, polygon vertex or text placement
+/// blocks the pad. A consumed invalid width or a failed width projection also blocks
 /// the pad. Unrecognized primitives, unusable arcs and skipped curve
 /// points can omit or alter geometry. The caller uses the pad size as
 /// a rectangular fallback for an empty list. A failed polygon in a
@@ -142,8 +144,12 @@ pub(super) fn custom_pad_polygons(
                 );
             }
             Some("gr_text" | "fp_text") => {
-                if let Some(polygon) = text_bbox_polygon(primitive, location, angle_degrees) {
-                    polygons.push(polygon);
+                if let Some(polygon) = text_bbox_polygon(primitive) {
+                    let placed = match super::pads::Placement::parse(primitive, "text at") {
+                        Ok(at) => place_polygon(&polygon, &at.center, &(-at.angle)),
+                        Err(error) => super::graphic_primitives::failed(error),
+                    };
+                    polygons.push(transform_polygon(&placed, location, angle_degrees));
                 }
             }
             _ => {}

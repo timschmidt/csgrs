@@ -44,7 +44,17 @@ Important consequences:
   faces and `*In.Cu` selects none. Overlapping selectors contribute
   each layer once per source primitive, in first-use order.
 - Text boxes and sampled strokes estimate artwork for readiness checks.
-  They have no certified containment or distance bound.
+  They have no certified containment or distance bound. Following the
+  [KiCad 9.0.5 parser](https://github.com/KiCad/kicad-source-mirror/blob/9.0.5/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp#L3270-L3287),
+  footprint text uses a local insertion point and an absolute angle
+  (zero if omitted). The loader rotates the justified box about the
+  [text origin](https://github.com/KiCad/kicad-source-mirror/blob/9.0.5/pcbnew/pcb_text.cpp#L319-L328).
+  Custom-pad text uses a local position and angle before pad placement.
+  Both paths keep decimal placement even when a display coordinate
+  would overflow. Font metrics still use binary64. Mirroring, automatic
+  upright adjustments and newer affine footprint conventions are outside
+  this estimate. For a usable box, malformed placement fails the selected
+  footprint copper load or leaves a failed custom pad.
 - Unsupported KiCad semantics should be documented as limits and added with
   focused tests when a readiness check needs them.
 

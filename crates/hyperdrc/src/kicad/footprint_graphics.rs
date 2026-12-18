@@ -37,7 +37,7 @@ struct Graphics<'a> {
 /// Collect unnetted footprint artwork in board space. Parse geometry
 /// locally before applying the same KiCad placement as pad centers.
 /// An unusable required placement or missing defining point on a
-/// selected line, rectangle or circle fails the board load. A polygon
+/// selected line, rectangle, circle or text box fails the board load. A polygon
 /// failure, including an invalid stroke width, stays attached to its
 /// feature for downstream checks.
 pub(super) fn parse_footprint_graphics(
@@ -239,21 +239,31 @@ fn parse_curve_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> Graphi
     Ok(())
 }
 
-/// Place the estimated text rectangle with its insertion point as anchor.
-/// Missing text or unusable box dimensions produce no feature.
+/// Interpret the KiCad 9 footprint format. The insertion point is local
+/// but the angle is already in board coordinates, defaulting to zero.
+/// Place the whole justified box about that point. Skip unselected
+/// layers, missing text and unusable dimensions. Require a valid
+/// placement for each remaining box. This loader does not select
+/// newer affine footprint conventions by file version.
 fn parse_text_graphics(footprint: &Sexp, graphics: &mut Graphics<'_>) -> GraphicResult<()> {
     for text in footprint.named_children("fp_text") {
-        let Some(polygon) = text_bbox_polygon(text, [0., 0.], 0.) else {
+        let layers = graphics.selected_layers(text);
+        if layers.is_empty() {
+            continue;
+        }
+        let Some(polygon) = text_bbox_polygon(text) else {
             continue;
         };
-        let location = super::exact_xy_from_child(text, "at").unwrap_or_else(super::exact_origin);
-        graphics.push(
-            text,
-            vec![polygon],
+        let footprint = graphics.placement.as_ref().map_err(Clone::clone)?;
+        let at = super::pads::Placement::parse(text, "text at")?.in_footprint(footprint);
+        let placed = place_polygon(&polygon, &at.center, &(-at.angle));
+        graphics.push_placed(
+            layers,
+            [placed],
             CopperKind::Zone,
-            location,
+            at.center,
             "KiCad footprint text",
-        )?;
+        );
     }
     Ok(())
 }
@@ -297,10 +307,26 @@ impl Graphics<'_> {
         let placement = self.placement.as_ref().map_err(Clone::clone)?;
         let location = rotate_translate_scalar(&location, &placement.center, &placement.angle);
         let angle = -&placement.angle;
-        let regions = polygons
+        let placed = polygons
             .iter()
-            .map(|p| {
-                let placed = place_polygon(p, &placement.center, &angle);
+            .map(|p| place_polygon(p, &placement.center, &angle));
+        self.push_placed(layers, placed, kind, location, metadata_name);
+        Ok(())
+    }
+
+    /// Share each board-space profile and marker across the selected layers.
+    /// Keep a failed profile available to the checked aggregation path.
+    fn push_placed(
+        &mut self,
+        layers: Vec<String>,
+        polygons: impl IntoIterator<Item = Polygon>,
+        kind: CopperKind,
+        location: [Scalar; 2],
+        metadata_name: &str,
+    ) {
+        let regions = polygons
+            .into_iter()
+            .map(|placed| {
                 polygons_to_profile(
                     vec![placed],
                     Some(LayerMetadata {
@@ -320,6 +346,5 @@ impl Graphics<'_> {
                 });
             }
         }
-        Ok(())
     }
 }

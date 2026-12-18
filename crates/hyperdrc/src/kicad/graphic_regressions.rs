@@ -610,3 +610,110 @@ fn short_graphic_polygon_depends_on_fill_and_selected_layer() {
         assert!(model.all_copper().is_err(), "{fill} {points}");
     }
 }
+
+/// The estimated box for one scalar is 7 by 2.5 mm. Compare the
+/// complete placed set against independently specified board corners.
+fn check_text_box(items: &str, anchor: [&str; 2], corners: &str) {
+    let model = board(items);
+    assert_eq!(model.copper.len(), 1);
+    assert_eq!(model.copper[0].location, anchor.map(scalar));
+    let region = model.all_copper().unwrap();
+    let expected = board(&format!("(gr_rect {corners} (layer Edge.Cuts))"))
+        .board_outline
+        .unwrap();
+    assert!(
+        region.try_xor(&expected).unwrap().try_is_empty().unwrap(),
+        "{items}"
+    );
+}
+
+/// KiCad positive rotation turns rightward writing toward negative Y.
+/// Rotate the justification offset along with all four box corners.
+#[test]
+fn text_anchor_rotates_justification() {
+    for (justify, corners) in [
+        ("left top", "(start 3 -3) (end 5.5 4)"),
+        ("right bottom", "(start 0.5 4) (end 3 11)"),
+        ("", "(start 1.75 0.5) (end 4.25 7.5)"),
+    ] {
+        check_text_box(
+            &format!(
+                "(footprint X (fp_text user A (at 3 4 90) (layer F.Cu)
+            (effects (font (size 2 10) (thickness 0.5)) (justify {justify}))))"
+            ),
+            ["3", "4"],
+            corners,
+        );
+    }
+}
+
+/// The local insertion (3,4) maps to (14,17). A missing board angle
+/// is zero even on a rotated footprint. Legacy unlocked flags are valid.
+#[test]
+fn text_anchor_separates_parent_and_board_angle() {
+    for (angle, corners) in [
+        ("", "(start 14 17) (end 21 19.5)"),
+        ("unlocked", "(start 14 17) (end 21 19.5)"),
+        ("90 unlocked", "(start 14 10) (end 16.5 17)"),
+    ] {
+        check_text_box(
+            &format!(
+                "(footprint X (at 10 20 90) (fp_text user A (at 3 4 {angle}) (layer F.Cu)
+            (effects (font (size 2 10) (thickness 0.5)) (justify left top))))"
+            ),
+            ["14", "17"],
+            corners,
+        );
+    }
+}
+
+/// A large source coordinate cannot swallow the displacement to the
+/// box center. The insertion itself stays on the justified boundary.
+#[test]
+fn text_anchor_survives_report_projection() {
+    for x in ["100000000000000000001.1", "1e400"] {
+        let model = board(&format!(
+            "(footprint X (fp_text user A (at {x} 0) (layer F.Cu)
+            (effects (font (size 2 10) (thickness 0.5)) (justify left top))))"
+        ));
+        assert_eq!(model.copper[0].location, [scalar(x), 0.into()]);
+        let region = model.all_copper().unwrap();
+        assert_eq!(
+            region.classify_xy(scalar(x), 0.into()),
+            Ok(hypercurve::RegionPointLocation::Boundary)
+        );
+        assert_eq!(
+            region.classify_xy(scalar(x) + Scalar::from(7), scalar("2.5")),
+            Ok(hypercurve::RegionPointLocation::Boundary)
+        );
+    }
+}
+
+/// Pad primitives use local coordinates and angles before pad placement.
+/// The feature marker remains the pad center.
+#[test]
+fn text_anchor_custom_pad_composes_local_rotation() {
+    check_text_box(
+        "(footprint X (pad 1 smd custom (at 10 20 90) (size 8 8) (layers F.Cu)
+        (primitives (gr_text A (at 3 4 -90)
+            (effects (font (size 2 10) (thickness 0.5)) (justify left top))))))",
+        ["10", "20"],
+        "(start 14 17) (end 21 19.5)",
+    );
+}
+
+/// A present, invalid insertion must not move artwork to the origin
+/// or cause a custom pad to fall back to its size rectangle.
+#[test]
+fn text_anchor_invalid_fields_block_selected_copper() {
+    for at in ["3", "bad 4", "3 4 wrong", "3 4 5 6"] {
+        let art = |layer: &str| format!("(footprint X (fp_text user A (at {at}) (layer {layer})))");
+        assert!(load(&art("F.Cu")).is_err(), "{at}");
+        assert!(board(&art("F.SilkS")).copper.is_empty());
+        let pad = board(&format!(
+            "(footprint X (pad 1 smd custom (size 8 8) (layers F.Cu)
+            (primitives (gr_text A (at {at})))))"
+        ));
+        assert!(pad.all_copper().is_err(), "{at}");
+    }
+}

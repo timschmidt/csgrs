@@ -58421,6 +58421,35 @@ Local evidence branch `rustdoc-representation-drivers-20261218` at
 `dca7fc5d014e2ed3d57cd5741049476143997636` retains `docs/evidence/2026-12-18-representation-drivers`
 (33 files, 579,814 bytes, digest `850e33d3da7572a935d8bf1eecd9c1011fc6e9a4e0bcefb8e7f746b438e962db`).
 
+## KiCad text insertion and board angles (18 December 2026)
+
+At `5abe83fd1b0bd9b24583af06ed74e7d38df8438c` all five new tests in
+`crates/hyperdrc/src/kicad/graphic_regressions.rs` failed (P6, P26,
+P30). The old rectangle rotated about a displaced center, added
+the footprint angle to an absolute angle and rounded the anchor.
+Checked the [9.0.5 parser](https://github.com/KiCad/kicad-source-mirror/blob/9.0.5/pcbnew/pcb_io/kicad_sexpr/pcb_io_kicad_sexpr_parser.cpp#L3270-L3287)
+and [rotation origin](https://github.com/KiCad/kicad-source-mirror/blob/9.0.5/pcbnew/pcb_text.cpp#L319-L328).
+In `crates/hyperdrc/src/kicad/text.rs` justify the estimated box about
+zero before placing it. In `crates/hyperdrc/src/kicad/pads.rs` and
+`crates/hyperdrc/src/kicad/footprint_graphics.rs` retain decimal insertion
+and board angle. In `crates/hyperdrc/src/kicad/custom_pad.rs` apply local
+rotation before pad placement. Reject malformed placement on selected
+boxes. Documented limits in `crates/hyperdrc/src/kicad.rs` and
+`crates/hyperdrc/src/kicad/README.md`. No glyph containment guarantee.
+
+Compared complete sets against independent rectangles and checked
+boundary positions beyond binary64 range. The CLI passed a containing
+outline and reported the expected 2.5 mm² strip and (3, 4) marker on a
+crossing. Passed 104 focused and 105 downstream tests, Clippy, formatting,
+22 inventory tests, 115 integration digests and all-feature private HTML
+and JSON. Documented all 2,399 registered library tests and all 4,582
+ordinary and 5,152 test nonderived items. 781 ordinary and 788 test
+derived members lack direct text. Full workflows waived.
+
+Local evidence branch `rustdoc-text-anchors-20261218` at
+`e2927fc181c1ed1a92dd7a2a26764cdefe5f2333` retains `docs/evidence/2026-12-18-text-anchors`
+(23 files, 791,733 bytes, digest `01707711f558a5ab3aac7a5f813e0aedd4f04bf031ed37c1fa4dc8a5aac2ce3f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58457,9 +58486,9 @@ Check collinear collapse, optional represented-center projection failures
 and the retained unit-interval cache across changes in certainty.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
-release policy. Check the remaining fallback after skipped custom primitives
-and justified text at nonzero
-angles. Trace multilayer zone semantics and sampled outline traversal.
+release policy. Check the remaining fallback after skipped custom primitives,
+text metrics, mirror and upright flags, and newer affine placement.
+Trace multilayer zone semantics and sampled outline traversal.
 Revisit the round-cap track cost on the same board fixtures.
 Check malformed drill fields and finite graphics placement
 under the KiCad loader contract. Review the remaining board

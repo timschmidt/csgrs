@@ -63,7 +63,14 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 /// Only an absent width selects a default. Panel lines and sampled board
 /// curves apply a 0.01 mm minimum after validation. A positive width that
 /// cannot project for chord sampling leaves a failure as well.
-/// Arcs, cubics, text and some tracks pass
+///
+/// Text uses estimated boxes without a glyph containment bound. Rotate
+/// the justified box about its decimal insertion. Footprint text uses
+/// KiCad 9 local coordinates and board angles even when a newer file
+/// declares a different format. Custom-pad text uses local angles.
+/// A malformed insertion on an estimated custom-pad box fails the pad.
+/// Mirror and automatic upright adjustments are ignored.
+/// Arcs, cubics, text sizes and some tracks pass
 /// through finite geometry. Loading alone cannot certify source fidelity.
 ///
 /// Missing layers can suppress pads, malformed positions can suppress vias
@@ -459,11 +466,6 @@ pub(super) fn points_from_pts_source(parent: &Sexp) -> Vec<ParsedPoint2> {
         .flat_map(|pts| pts.named_children("xy"))
         .filter_map(parsed_xy)
         .collect()
-}
-
-/// Read a named coordinate pair for finite graphics, dropping its exact values and grid.
-pub(super) fn xy_from_child(parent: &Sexp, child_name: &str) -> Option<[f64; 2]> {
-    Some(xy_from_child_source(parent, child_name)?.approximate)
 }
 
 /// Parse a KiCad two-coordinate child while retaining source-token exactness.
