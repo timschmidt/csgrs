@@ -489,6 +489,15 @@ fn compile(
 
 mod primitive;
 mod subdivision;
-pub use subdivision::{
-    SdfSubdivision, SdfSubdivisionCell, SdfSubdivisionOptions, SdfUnresolvedCell,
-};
+/// Child boxes cover their parent and share its splitting facet.
+///
+pub use subdivision::SdfSubdivision;
+/// Internal nodes preserve their enclosures as well as the indices of both children.
+///
+pub use subdivision::SdfSubdivisionCell;
+/// The cell budget counts internal nodes as well as leaves.
+///
+pub use subdivision::SdfSubdivisionOptions;
+/// A terminal cell can lack a definite sign even when construction completed.
+///
+pub use subdivision::SdfUnresolvedCell;

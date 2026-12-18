@@ -31,56 +31,252 @@ mod status;
 mod transform;
 mod voxel;
 
-pub use dual_contour::{
-    SdfDualCellReport, SdfDualCellTopologyStatus, SdfDualContouringBlocker,
-    SdfDualContouringReport, SdfDualContouringSource, SdfDualEdgeCrossingKind,
-    SdfDualEdgeCrossingRecord, SdfDualEdgeRootEvidence, SdfDualGridEdgeAxis,
-    SdfDualGridSampleRecord, SdfDualNormalEvidence, SdfDualQefTerm, SdfDualVertexPlacementStatus,
-};
+/// Collects local edge crossings, Hermite constraints, vertex proposal and blockers.
+///
+pub use dual_contour::SdfDualCellReport;
+/// Qualifies cell activity, zero touches, ambiguous connectivity and unresolved interiors.
+///
+pub use dual_contour::SdfDualCellTopologyStatus;
+/// Identifies why a dual contour proposal lacks evidence for validation.
+///
+pub use dual_contour::SdfDualContouringBlocker;
+/// Collects grid signs, crossing evidence and cell proposals for downstream validation.
+///
+pub use dual_contour::SdfDualContouringReport;
+/// Distinguishes retained field replay from input consisting only of signed samples.
+///
+pub use dual_contour::SdfDualContouringSource;
+/// Distinguishes sign changes from one or two zero endpoints.
+///
+pub use dual_contour::SdfDualEdgeCrossingKind;
+/// Relates the two endpoint samples to any root, position and normal evidence.
+///
+pub use dual_contour::SdfDualEdgeCrossingRecord;
+/// Distinguishes proved roots and uniqueness from sample signs and unresolved edges.
+///
+pub use dual_contour::SdfDualEdgeRootEvidence;
+/// Names the positive coordinate direction of a grid edge.
+///
+pub use dual_contour::SdfDualGridEdgeAxis;
+/// Retains grid indices, location, available scalar values and the reported sign.
+///
+pub use dual_contour::SdfDualGridSampleRecord;
+/// Identifies a symbolic normal direction or the absence of one.
+///
+pub use dual_contour::SdfDualNormalEvidence;
+/// Associates an edge crossing with a point and normal for a quadratic error objective.
+///
+pub use dual_contour::SdfDualQefTerm;
+/// Distinguishes affine candidates with zero residual from proposals and blocked cells.
+///
+pub use dual_contour::SdfDualVertexPlacementStatus;
+/// Separates invalid field domains, unresolved decisions and scalar failures.
+///
 pub use evaluation::SdfEvaluationError;
-pub use expr::{SdfCoordinate, SdfExpr};
+/// Selects one Cartesian component of the query point.
+///
+pub use expr::SdfCoordinate;
+/// Retains primitive fields, arithmetic, set operations and coordinate transforms as a tree.
+///
+pub use expr::SdfExpr;
+/// Summarizes expression structure, parameter arithmetic and available field guarantees.
+///
 pub use facts::SdfFacts;
-pub use gradient::{SdfGradientReport, SdfNormalReport};
-pub use gradient_contour::{
-    SdfApproxGradientRecord, SdfContourConnectivityEdge, SdfContourConnectivityStatus,
-    SdfContourProjectionFilterStatus, SdfFiniteDifferenceStencil, SdfGradientContourBlocker,
-    SdfGradientContourReport, SdfGradientContourSampleRecord, SdfGradientContourSampleSign,
-    SdfGradientContourSource, SdfProjectedSurfacePointRecord,
-};
+/// Pairs a query point with any certified symbolic derivative and its evidence.
+///
+pub use gradient::SdfGradientReport;
+/// Returns an unnormalized gradient direction when its nonzero length is certified.
+///
+pub use gradient::SdfNormalReport;
+/// Associates a sampled gradient with the finite difference stencils used on each axis.
+///
+pub use gradient_contour::SdfApproxGradientRecord;
+/// Proposes an adjacency between two projections from sampled face crossings.
+///
+pub use gradient_contour::SdfContourConnectivityEdge;
+/// Labels connectivity inferred from a sampled face as provisional.
+///
+pub use gradient_contour::SdfContourConnectivityStatus;
+/// Reports whether a cell projection survived the gradient and containment checks.
+///
+pub use gradient_contour::SdfContourProjectionFilterStatus;
+/// Names the central or one-sided difference used, or marks a missing derivative.
+///
+pub use gradient_contour::SdfFiniteDifferenceStencil;
+/// Records a sampling, differentiation, projection or connectivity limitation.
+///
+pub use gradient_contour::SdfGradientContourBlocker;
+/// Collects approximate gradients, filtered surface proposals and provisional connectivity.
+///
+pub use gradient_contour::SdfGradientContourReport;
+/// Locates a sampled value and its sign in both grid and spatial coordinates.
+///
+pub use gradient_contour::SdfGradientContourSampleRecord;
+/// Classifies a preview value by sign with an explicit unknown state.
+///
+pub use gradient_contour::SdfGradientContourSampleSign;
+/// Identifies retained field sampling or an external signed grid as the proposal source.
+///
+pub use gradient_contour::SdfGradientContourSource;
+/// Retains corner data and the outcome of projecting a cell center toward the surface.
+///
+pub use gradient_contour::SdfProjectedSurfacePointRecord;
+/// Exposes the native Hypervoxel diagnostic for continuous field transport.
+///
 #[cfg(feature = "hypervoxel-adapter")]
-pub use hypervoxel_adapter::{SdfHypervoxelAdapterError, continuous_field_batch_from_sdf};
+pub use hypervoxel_adapter::SdfHypervoxelAdapterError;
+/// Covers a Hypervoxel frame with source-bound ranges in x-fast order.
+///
 #[cfg(all(feature = "hypervoxel-adapter", feature = "enclosure-program"))]
-pub use hypervoxel_adapter::{
-    SdfVoxelEnclosureBatch, SdfVoxelEnclosureCell, SdfVoxelEnclosureError, SdfVoxelEnclosureOptions,
-};
-pub use interval::{SdfInterval, SdfIntervalReport};
+pub use hypervoxel_adapter::SdfVoxelEnclosureBatch;
+/// Associates a native voxel address with its continuous field enclosure.
+///
+#[cfg(all(feature = "hypervoxel-adapter", feature = "enclosure-program"))]
+pub use hypervoxel_adapter::SdfVoxelEnclosureCell;
+/// Retains native failures and distinguishes exhaustion of the voxel record limit.
+///
+#[cfg(all(feature = "hypervoxel-adapter", feature = "enclosure-program"))]
+pub use hypervoxel_adapter::SdfVoxelEnclosureError;
+/// Sets range precision and the maximum number of retained voxel records.
+///
+#[cfg(all(feature = "hypervoxel-adapter", feature = "enclosure-program"))]
+pub use hypervoxel_adapter::SdfVoxelEnclosureOptions;
+/// Check frame agreement and transport the supplied cell labels into Hypervoxel.
+///
+#[cfg(feature = "hypervoxel-adapter")]
+pub use hypervoxel_adapter::continuous_field_batch_from_sdf;
+/// Records lower and upper field bounds together with the source metric claim.
+///
+pub use interval::SdfInterval;
+/// Associates a query cell with its optional field range and decision evidence.
+///
+pub use interval::SdfIntervalReport;
+/// Retains the queried box and any bound on field variation with its evidence.
+///
 pub use lipschitz::SdfLipschitzReport;
-pub use mesh::{
-    SdfMeshPreviewBackend, SdfMeshPreviewReport, SdfPreviewNormalStatus, SdfPreviewTriangle,
-    SdfPreviewVertex,
-};
-pub use metaball::{Metaball, MetaballField};
+/// Identifies the mesher used to produce display geometry from a sampled grid.
+///
+pub use mesh::SdfMeshPreviewBackend;
+/// Carries preview geometry, sample provenance, topology limits and output counts.
+///
+pub use mesh::SdfMeshPreviewReport;
+/// Distinguishes omitted normals from approximate finite difference normals.
+///
+pub use mesh::SdfPreviewNormalStatus;
+/// Refers to three vertices by index in a preview mesh.
+///
+pub use mesh::SdfPreviewTriangle;
+/// Stores a display position and associated preview normal data.
+///
+pub use mesh::SdfPreviewVertex;
+/// Represents an inverse-square influence with a pole at the source center.
+///
+pub use metaball::Metaball;
+/// Borrows validated sources for a continuous normalized field that preserves the level sign.
+///
+pub use metaball::MetaballField;
+/// Describes a native implicit shape with family-specific domain checks and field formulas.
+///
 pub use primitive::SdfPrimitive;
-pub use sampling::{
-    SdfGridSampleSign, SdfGridSamplingError, SdfGridSamplingReport, SdfPreviewGrid,
-    SdfPreviewSample, SdfSampleTopologyStatus, SdfSamplingPrecision, SdfSamplingReport,
-};
+/// Reports a sign from retained scalar evidence or a finite stored preview value.
+///
+pub use sampling::SdfGridSampleSign;
+/// Identifies an empty grid axis or a point count that cannot be materialized.
+///
+pub use sampling::SdfGridSamplingError;
+/// Associates a regular grid with its ordered preview samples and sign counts.
+///
+pub use sampling::SdfGridSamplingReport;
+/// Describes exact sample coordinates by origin, per-axis step and point counts.
+///
+pub use sampling::SdfPreviewGrid;
+/// Keeps the query point with its optional lossy field value.
+///
+pub use sampling::SdfPreviewSample;
+/// Qualifies the use of samples as preview data or evidence for a replayed purpose.
+///
+pub use sampling::SdfSampleTopologyStatus;
+/// Selects binary32 or binary64 conversion for preview values.
+///
+pub use sampling::SdfSamplingPrecision;
+/// Counts unavailable projections separately from unresolved signs and retains the samples.
+///
+pub use sampling::SdfSamplingReport;
+/// Couples a retained field expression to its structural facts and evidence-bearing queries.
+///
 pub use sdf::Sdf;
-pub use shader::{SdfShaderExportReport, SdfShaderLanguage};
-pub use solver::{
-    SdfProjectionProposal, SdfProjectionProposalKind, SdfProjectionReplayReport,
-    SdfProjectionReplayStatus,
-};
-pub use status::{
-    SdfCellClassificationReport, SdfCellLocation, SdfDomainStatus, SdfEvidenceStatus,
-    SdfGradientStatus, SdfLipschitzStatus, SdfMetricStatus, SdfNormalStatus,
-    SdfPointClassificationReport, SdfPointLocation,
-};
-pub use transform::{SdfTransform, SdfTransformError};
-pub use voxel::{
-    SdfVoxelBatch, SdfVoxelCell, SdfVoxelCellGrid, SdfVoxelGridError, SdfVoxelLengthUnit,
-    SdfVoxelOccupancy,
-};
+/// Records preview source, numeric precision and unsupported or nonfinite inputs.
+///
+pub use shader::SdfShaderExportReport;
+/// Identifies the shading language targeted by preview export.
+///
+pub use shader::SdfShaderLanguage;
+/// Pairs an external candidate with the query, proposal kind and source.
+///
+pub use solver::SdfProjectionProposal;
+/// Names the task that produced a candidate for zero-level replay.
+///
+pub use solver::SdfProjectionProposalKind;
+/// Reports candidate membership and squared displacement without asserting optimality.
+///
+pub use solver::SdfProjectionReplayReport;
+/// Distinguishes certified boundary membership, rejection, inconsistency and uncertainty.
+///
+pub use solver::SdfProjectionReplayStatus;
+/// Retains the query corners, conservative location, metric claim and decision evidence.
+///
+pub use status::SdfCellClassificationReport;
+/// Distinguishes whole-cell sign conclusions from boundary cases and unresolved cells.
+///
+pub use status::SdfCellLocation;
+/// Reports whether the checked field parameters meet their domain requirements.
+///
+pub use status::SdfDomainStatus;
+/// Preserves decision certainty or unresolved refinement needs with the predicate stage.
+///
+pub use status::SdfEvidenceStatus;
+/// Describes structural differentiation support before a query selects a branch.
+///
+pub use status::SdfGradientStatus;
+/// Distinguishes global, local and unavailable bounds on field variation.
+///
+pub use status::SdfLipschitzStatus;
+/// Separates Euclidean distance from sign equivalence, bounds and weaker field claims.
+///
+pub use status::SdfMetricStatus;
+/// Distinguishes a certified direction from a zero gradient or unresolved normal.
+///
+pub use status::SdfNormalStatus;
+/// Retains a point location, optional scalar, metric qualification and predicate evidence.
+///
+pub use status::SdfPointClassificationReport;
+/// Classifies a query as inside, on the boundary, outside or unresolved.
+///
+pub use status::SdfPointLocation;
+/// Maps queries into child coordinates using translation or a retained affine inverse.
+///
+pub use transform::SdfTransform;
+/// Identifies a nonaffine matrix or inverse and preserves matrix inversion failures.
+///
+pub use transform::SdfTransformError;
+/// Combines the source cell grid with its indexed occupancy records.
+///
+pub use voxel::SdfVoxelBatch;
+/// Associates an integer cell address with a conservative occupancy classification.
+///
+pub use voxel::SdfVoxelCell;
+/// Specifies cell counts, origin, pitches and length units for voxel classification.
+///
+pub use voxel::SdfVoxelCellGrid;
+/// Identifies invalid dimensions, capacity problems or unproved positive cell pitches.
+///
+pub use voxel::SdfVoxelGridError;
+/// Declares the length convention used for a voxel frame.
+///
+pub use voxel::SdfVoxelLengthUnit;
+/// Separates filled and empty cells from boundary and unknown cases.
+///
+pub use voxel::SdfVoxelOccupancy;
 
 /// Exercises exact field queries, retained evidence, and the explicitly lossy preview adapters.
 #[cfg(test)]
@@ -1371,8 +1567,31 @@ mod tests {
 /// Native source-bound whole-cell and Taylor enclosures.
 #[cfg(feature = "enclosure-program")]
 pub mod enclosure;
+/// Retains the compiled source, query box, range and optional Taylor model.
+///
 #[cfg(feature = "enclosure-program")]
-pub use enclosure::{
-    SdfCellEnclosure, SdfProgram, SdfProgramError, SdfSubdivision, SdfSubdivisionCell,
-    SdfSubdivisionOptions, SdfUnresolvedCell,
-};
+pub use enclosure::SdfCellEnclosure;
+/// Compiles supported field expressions into a shared native proof program.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfProgram;
+/// Reports unsupported structure, proof failures and exhaustion of subdivision capacity.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfProgramError;
+/// Retains a complete closed cover whose terminal cells may still have unresolved signs.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfSubdivision;
+/// Holds a visited range proof with its split or terminal status.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfSubdivisionCell;
+/// Sets enclosure precision, depth and retained cell limits for adaptive subdivision.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfSubdivisionOptions;
+/// Identifies a depth limit or singleton that stopped sign refinement.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfUnresolvedCell;

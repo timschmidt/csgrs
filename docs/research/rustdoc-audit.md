@@ -56520,6 +56520,45 @@ Local evidence branch `rustdoc-physics-exports-20261217` at
 `cfaa1af038d9864995e7ef824dd0097d92fc4270` retains `docs/evidence/2026-12-17-physics-exports`
 (30 files, 1,070,608 bytes, digest `9a400b5b8cc363587bdc9eb29b1eb22e4382e7c43253c8ca23d18eb606e1edd5`).
 
+## Hypersdf field and preview exports (17 December 2026)
+
+On `cb6364000d1280de46c0da6afc816c70e3c6352f`, reviewed the root in
+`crates/hypersdf/src/lib.rs` with re-exports in
+`crates/hypersdf/src/enclosure.rs` and
+`crates/hypersdf/src/hypervoxel_adapter.rs` for P37. Traced primitive
+and symbolic fields, independent metric and predicate status, unnormalized
+normal directions, loss during sampling, edge uniqueness, contour proposals,
+native cover semantics and transport into a voxel frame. The public
+mutation boundary of contour readiness needs further checks.
+
+All 330 binding instances lacked summaries. The rendered introduction
+guard failed on 312 pages. It now passes, including the second layer of
+docs on voxel enclosures and the separate subdivision pages. Checked
+the linked root entries as well. Retained HTML bodies and page paths
+matched. All eight public and private JSON indices matched after mapping
+the import order change in the combined build and excluding source
+locations and import documentation. Local path IDs and all path
+description multisets matched.
+
+| Features | Documented bindings | Direct derived member gaps | Tests passed |
+| --- | ---: | ---: | ---: |
+| Default | 74 | 237 | 178 |
+| Voxel adapter | 76 | 237 | 187 |
+| Enclosure program | 85 | 254 | 212 |
+| All | 95 | 264 | 244 |
+
+All four builds passed all-target Clippy and public and private docs.
+WASI passed 114 tests across the library, adversarial and torus targets.
+Release csgrs diagnostics passed all five metaball and nine SDF/TPMS
+tests. Stopped the redundant debug run in the fifth metaball test
+after both release targets passed.
+Formatting, 115 review hashes, 19 audit tests and staged replay passed.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-sdf-exports-20261217` at
+`99832d73fe38daa3f0dc94377c6d21530bc2b07a` retains `docs/evidence/2026-12-17-sdf-exports`
+(46 files, 1,567,698 bytes, digest `95900eee17f7bc90c69ce6242b501696450ae93b1e0f8e5f6389c1d29215ebbc`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

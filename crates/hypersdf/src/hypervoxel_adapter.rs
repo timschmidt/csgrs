@@ -18,10 +18,22 @@ use crate::{SdfVoxelBatch, SdfVoxelLengthUnit, SdfVoxelOccupancy};
 
 #[cfg(feature = "enclosure-program")]
 mod enclosure;
+/// Successful construction retains every cell before publishing the batch.
+///
 #[cfg(feature = "enclosure-program")]
-pub use enclosure::{
-    SdfVoxelEnclosureBatch, SdfVoxelEnclosureCell, SdfVoxelEnclosureError, SdfVoxelEnclosureOptions,
-};
+pub use enclosure::SdfVoxelEnclosureBatch;
+/// The enclosure refers back to the compiled field and exact query box.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfVoxelEnclosureCell;
+/// A failed construction publishes no partial coverage.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfVoxelEnclosureError;
+/// The cell cap bounds output count independently of scalar work.
+///
+#[cfg(feature = "enclosure-program")]
+pub use enclosure::SdfVoxelEnclosureOptions;
 
 /// Converts an SDF voxel batch into a `hypervoxel` continuous-field batch.
 ///
