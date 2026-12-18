@@ -58076,6 +58076,46 @@ Local evidence branch `rustdoc-release-cache-20261218` at
 `6a4091f69ea034b42fec3610a9526041ae953d56` retains `docs/evidence/2026-12-18-release-cache`
 (18 files, 504,382 bytes, digest `fcf6eba736f00476a5ac0235462715cbf12a87271101e06447d15c374390f6c0`).
 
+## Corpus inputs and reference handoff (18 December 2026)
+
+At `8ac619d4c28cbadbcf5b53265d1918aa6e0e0123` reviewed `scripts/openscad-corpus/run.py`,
+`scripts/openscad-corpus/reference.py`, `scripts/openscad-corpus/native.py`
+and `scripts/openscad-corpus/README.md` (P30, P33–P37). Reproduced
+ambiguous JSON accepted as agreement, source metadata copied into
+outcomes, malformed manifest errors and native startup on cancelled
+or inconsistent reports. Require unique JSON fields and finite numeric
+values throughout. Transfer only path and digest from each manifest
+entry. Pair every outcome from a completed reference collection with
+its original source before creating native output. Preserve reported
+failures. Promoted 27 failing subcases into
+`scripts/openscad-corpus/test_manifest.py` and
+`scripts/openscad-corpus/test_protocol.py`. All 39 tests passed with
+a checksum-verified GNU time in scratch space.
+
+Checked all 524 names and digest formats in
+`scripts/openscad-corpus/corpus.json`. Compared
+`scripts/openscad-corpus/controls/cube.scad` and
+`scripts/openscad-corpus/controls/square.scad` with
+`scripts/openscad-corpus/controls/cube.obj.fixture` and
+`scripts/openscad-corpus/controls/square.svg.fixture`.
+Checked oriented edges and face areas before and after subdivision
+and opposite planar windings. A two-source pinned Git fixture with
+stand-in processes retained both native failures.
+
+Checked workspace dependencies, local versions, lock references,
+registry checksum syntax and ignored products in
+`scripts/openscad-corpus/Cargo.toml`, `scripts/openscad-corpus/Cargo.lock`,
+`scripts/openscad-corpus/.gitignore`, `scripts/validated-dynamics/Cargo.toml`,
+`scripts/validated-dynamics/Cargo.lock` and `scripts/validated-dynamics/.gitignore`.
+Locked offline dynamics metadata passed. The missing sibling openscad-rs
+and synaps-cad trees prevent full worker verification and comparison
+with original pinned files. No source conformance claim. Formatting,
+115 integration hashes and 20 audit tests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-corpus-inputs-20261218` at
+`42138247428b50172645aaffb77f5b97a1c98b60` retains `docs/evidence/2026-12-18-corpus-inputs`
+(20 files, 577,148 bytes, digest `46e4e696502607ab5f58cc3cc25ca330cc6a25d486c28a0c4eb256b1301b2d45`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

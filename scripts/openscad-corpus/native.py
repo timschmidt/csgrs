@@ -63,7 +63,7 @@ def classify(receipt, source, reference):
     if not receipt.exists():
         return {"status": "native_receipt_missing"}
     try:
-        value = json.loads(receipt.read_text())
+        value = COLLECTOR.read_record(receipt)
         if (type(value["protocol_version"]) is not int or value["protocol_version"] != 1 or value["policy"] != "STRICT"
                 or value["source"] != str(source) or not isinstance(value["result"], dict)):
             raise ValueError("invalid protocol envelope")
@@ -179,14 +179,29 @@ def case(item, reference_row):
     return row
 
 
-def main():
-    OUT.mkdir(exist_ok=False)
-    raw = json.loads(REFERENCE_RESULTS.read_text())["rows"]
-    references = {x["path"]: dict(x, audited_status=x["status"]) for x in raw}
-    if set(references) != {x["path"] for x in MANIFEST["files"]} or len(raw) != len(references):
+def reference_outcomes(path, files):
+    """Pair each pinned source with one outcome from a completed reference collection."""
+    report = COLLECTOR.read_record(path)
+    if (not isinstance(report, dict) or report.get("cancelled") is not False
+            or type(report.get("count")) is not int or report["count"] != len(files)
+            or not isinstance(report.get("rows"), list) or len(report["rows"]) != len(files)):
+        raise ValueError("incomplete or cancelled reference collection")
+    references = {}
+    for row in report["rows"]:
+        if (not isinstance(row, dict) or not isinstance(row.get("path"), str)
+                or not isinstance(row.get("status"), str) or row["path"] in references):
+            raise ValueError("invalid or duplicate reference outcome")
+        references[row["path"]] = dict(row, audited_status=row["status"])
+    if references.keys() != {item["path"] for item in files}:
         raise ValueError("every native case requires its original reference outcome")
-    if any(references[x["path"]]["sha256"] != x["sha256"] for x in MANIFEST["files"]):
+    if any(references[item["path"]].get("sha256") != item["sha256"] for item in files):
         raise ValueError("native and reference source hashes differ")
+    return references
+
+
+def main():
+    references = reference_outcomes(REFERENCE_RESULTS, MANIFEST["files"])
+    OUT.mkdir(exist_ok=False)
     signal.signal(signal.SIGTERM, COLLECTOR.stop)
     signal.signal(signal.SIGINT, COLLECTOR.stop)
     save(OUT / "start.json", {"pid": os.getpid(), "started": time.time(),

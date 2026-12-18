@@ -5,7 +5,6 @@ Completion means outcome collection, not source conformance. Reference exports
 are adopted models with no established error bound to the original source.
 """
 import argparse
-import json
 import resource
 from pathlib import Path
 import subprocess
@@ -15,25 +14,32 @@ import native
 
 
 def load_manifest(path, root, expected_count):
-    manifest = json.loads(path.read_text())
+    """Verify source identities without letting manifest metadata populate outcome fields."""
+    manifest = native.COLLECTOR.read_record(path)
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
+        raise ValueError("expected a corpus manifest with a files list")
     files = manifest["files"]
-    if manifest["count"] != expected_count or len(files) != expected_count:
+    if (type(manifest.get("count")) is not int or manifest["count"] != expected_count
+            or len(files) != expected_count):
         raise ValueError("corpus count differs from the declared qualification envelope")
-    selected = set()
+    selected = {}
     for item in files:
+        if (not isinstance(item, dict) or not isinstance(item.get("path"), str)
+                or not isinstance(item.get("sha256"), str)):
+            raise ValueError("expected a corpus entry with a path and SHA-256 digest")
         relative = Path(item["path"])
         if relative.is_absolute() or ".." in relative.parts or relative.suffix != ".scad":
             raise ValueError("corpus paths must be relative SCAD paths inside the source root")
         source = (root / relative).resolve()
         if not source.is_relative_to(root) or item["path"] in selected:
             raise ValueError("escaped or duplicate corpus source")
-        selected.add(item["path"])
+        selected[item["path"]] = {"path": item["path"], "sha256": item["sha256"]}
         if native.digest(source) != item["sha256"]:
             raise ValueError(f"source hash changed: {item['path']}")
     discovered = {x.relative_to(root).as_posix() for x in root.rglob("*.scad") if x.is_file()}
-    if selected != discovered:
+    if selected.keys() != discovered:
         raise ValueError("the manifest must enumerate the entire source corpus without a skiplist")
-    return dict(manifest, root=str(root))
+    return dict(manifest, root=str(root), files=list(selected.values()))
 
 
 def positive(value):

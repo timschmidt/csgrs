@@ -42,6 +42,27 @@ class ProtocolTests(unittest.TestCase):
         self.receipt.write_text("{broken")
         self.assertEqual(self.classify()["status"], "native_receipt_invalid")
 
+    def test_conflicting_json_cannot_certify_a_comparison(self):
+        self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": True})
+        valid = self.receipt.read_text()
+        for field, earlier in (("policy", '"APPROXIMATE_512"'),
+                               ("curve_principal_certainty", '"Approximate512Consumed"'),
+                               ("failures", '[{"kind": "unsupported"}]'),
+                               ("continuation_identity_empty", "false"),
+                               ("status", '"failed"')):
+            with self.subTest(field=field):
+                key = json.dumps(field) + ":"
+                self.receipt.write_text(valid.replace(key, f"{key} {earlier}, {key}"))
+                self.assertEqual(self.classify()["status"], "native_receipt_invalid")
+
+    def test_nonfinite_json_cannot_certify_a_comparison(self):
+        self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": True})
+        valid = self.receipt.read_text()
+        for token in ("NaN", "Infinity", "-Infinity", "1e9999"):
+            with self.subTest(token=token):
+                self.receipt.write_text('{"elapsed": ' + token + ', ' + valid[1:])
+                self.assertEqual(self.classify()["status"], "native_receipt_invalid")
+
     def test_wrong_source_is_failure(self):
         self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": True})
         result = NATIVE.classify(self.receipt, self.folder / "other.scad", self.reference)
@@ -155,6 +176,30 @@ class ProtocolTests(unittest.TestCase):
                          "native_receipt_invalid")
         self.assertEqual(NATIVE.classify(self.receipt, self.source, self.folder / "model.empty")["status"],
                          "represented_sets_equal")
+
+    def test_incomplete_reference_campaign_cannot_feed_native(self):
+        item = {"path": self.source.name, "sha256": NATIVE.digest(self.source)}
+        row = dict(item, status="reference_reported_empty")
+        report = json.dumps({"count": 1, "cancelled": False, "rows": [row]})
+        self.receipt.write_text(report)
+        self.assertEqual(NATIVE.reference_outcomes(self.receipt, [item]),
+                         {item["path"]: dict(row, audited_status=row["status"])})
+        for invalid in (
+                report.replace('"count": 1', '"count": 2'),
+                report.replace('"count": 1', '"count": true'),
+                report.replace('"cancelled": false', '"cancelled": true'),
+                report.replace('"rows":', '"rows": [], "rows":'),
+                report.replace('"status":', '"status": "reference_process_failed", "status":'),
+                report.replace(item["path"], "other.scad"),
+                report.replace(item["sha256"], "wrong")):
+            with self.subTest(report=invalid):
+                self.receipt.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    NATIVE.reference_outcomes(self.receipt, [item])
+        other = dict(item, path="other.scad")
+        self.receipt.write_text(json.dumps({"count": 2, "cancelled": False, "rows": [row, row]}))
+        with self.assertRaises(ValueError):
+            NATIVE.reference_outcomes(self.receipt, [item, other])
 
     def test_missing_timer_stops_before_launch(self):
         with patch.dict("os.environ", {"PATH": str(self.folder)}):

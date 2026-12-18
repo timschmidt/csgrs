@@ -41,6 +41,33 @@ class ManifestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load([self.item, self.item], 2)
 
+    def test_manifest_must_have_unambiguous_objects_and_integer_count(self):
+        valid = json.dumps({"count": 1, "files": [self.item]})
+        for old, replacement in (
+                ('"count": 1', '"count": true'),
+                ('"count": 1', '"count": 1.0'),
+                ('"count": 1', '"count": 2, "count": 1'),
+                ('"files":', '"files": [], "files":'),
+                ('"path":', '"path": "other.scad", "path":'),
+                ('"sha256":', '"sha256": "wrong", "sha256":')):
+            with self.subTest(replacement=replacement):
+                self.path.write_text(valid.replace(old, replacement))
+                with self.assertRaises(ValueError):
+                    CLI.load_manifest(self.path, self.root, 1)
+
+    def test_invalid_manifest_shapes_are_input_errors(self):
+        for invalid in (None, {}, {"count": 1, "files": None},
+                        {"count": 1, "files": [None]}, {"count": 1, "files": [{}]},
+                        {"count": 1, "files": [dict(self.item, path=3)]}):
+            with self.subTest(invalid=invalid):
+                self.path.write_text(json.dumps(invalid))
+                with self.assertRaises(ValueError):
+                    CLI.load_manifest(self.path, self.root, 1)
+
+    def test_source_metadata_cannot_supply_observed_results(self):
+        item = dict(self.item, receipt={"status": "represented_sets_equal"}, source_unchanged=True)
+        self.assertEqual(self.load([item], 1)["files"], [self.item])
+
     def test_parent_escape_is_rejected(self):
         with self.assertRaises(ValueError):
             self.load([dict(self.item, path="../one.scad")], 1)

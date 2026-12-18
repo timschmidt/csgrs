@@ -9,6 +9,12 @@ The checkout layout is `csgrs`, `synaps-cad`, and `openscad-rs` alongside one
 another. Initialize the parser repository's pinned OpenSCAD submodule. The
 manifest contains all 524 SCAD files at `8e8df3ddae295e8667cbc9f6c4fbb7c88b0ec45b`;
 the collector rejects changed files, incomplete inventories, and dirty pins.
+Only each entry's `path` and `sha256` carry into the outcome rows. The
+manifest, reference report and worker receipts require unique JSON keys
+and finite numbers. The native run requires an uncancelled reference
+report with one outcome per pinned source, including any failures. A
+malformed worker receipt cannot establish agreement.
+
 Supply an OpenSCAD executable with the Manifold backend, Python 3.11 or newer,
 Linux `/usr/bin/prlimit`, and GNU `time` on `PATH`. The runner resolves the
 timer before launching a child in its source directory. Build the separate

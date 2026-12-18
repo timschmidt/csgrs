@@ -6,6 +6,7 @@ Runs use the original source directory so relative includes/imports keep meaning
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -30,6 +31,26 @@ STOP = threading.Event()
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_record(path):
+    """Read evidence without overwriting duplicate fields or importing infinities."""
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate JSON field: {key}")
+            result[key] = value
+        return result
+
+    def finite_number(token):
+        number = float(token)
+        if not math.isfinite(number):
+            raise ValueError(f"nonfinite JSON number: {token}")
+        return number
+
+    return json.loads(path.read_text(), object_pairs_hook=unique_object,
+                      parse_constant=finite_number, parse_float=finite_number)
 
 
 def save(path, value):
