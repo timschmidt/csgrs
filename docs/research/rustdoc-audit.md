@@ -56342,6 +56342,29 @@ Local evidence branch `rustdoc-camera-order-20261217` at
 `db9192df5bdfdf08619ddec80807296671b59ce2` retains `docs/evidence/2026-12-17-camera-order`
 (22 files, 660,007 bytes, digest `0c55bafb504f524638253262f87f8650d741ff7a742bea4053e1ca70f6e03c55`).
 
+## Hyperevolution search and replay exports (17 December 2026)
+
+Rechecked `crates/hyperevolution/src/lib.rs` at
+`f1d933ca73559e683180c211544f848e327eabc5` for P37. Checked the public
+names against replay ownership, cache labels, surrogate qualification,
+fitness comparison, candidate identity, pair counting and the limits of
+tree validation. Evaluation has a separate division diagnostic under
+review. Both native configurations lacked all 56 export descriptions.
+All now have attached summaries. Checked the 55 linked definitions
+and the inlined scalar description in each build.
+
+All four JSON indices matched after removing positions and import
+documentation. Local path IDs, all path description multisets and
+rendered page paths matched. Both builds still have 160 direct derived
+member gaps. Public and private docs, all-target Clippy, 40 all-feature
+and 39 default tests including doctests passed. Formatting, 115 review
+hashes, 19 audit tests and staged replay passed. Full workflows were
+waived.
+
+Local evidence branch `rustdoc-evolution-exports-20261217` at
+`8cbae0c39ebd313159aadc545d8f7256e83a2016` retains `docs/evidence/2026-12-17-evolution-exports`
+(26 files, 751,584 bytes, digest `96e170aafe8dc9afcbb87a9c1747fef38aff4e5ce663ff205d5406f921d6c459`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
