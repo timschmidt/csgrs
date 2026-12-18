@@ -155,11 +155,11 @@
     "historical_rejection_ns_samples": [1141.328, 1163.047, 1131.484, 1146.016, 1136.328, 1129.297, 1146.797, 1138.047, 1122.578],
     "current_exact_ns_samples": [1655483.906, 1665654.312, 1649348.219, 1674995.078, 1653421.875, 1658440.266, 1659802.672, 1650041.156, 1650094.891],
     "cavalier_f64_ns_samples": [1052.266, 1043.359, 1033.828, 989.000, 1039.453, 979.000, 1029.453, 1069.625, 1038.359],
-    "historical_rejection_median_ns": 1136.328,
+    "historical_rejection_median_ns": 1138.047,
     "current_exact_median_ns": 1655483.906,
     "cavalier_f64_median_ns": 1038.359,
     "current_over_cavalier_context_ratio": 1594.327112,
-    "current_over_historical_rejection_context_ratio": 1456.871525,
+    "current_over_historical_rejection_context_ratio": 1454.670946,
     "interpretation": "Current completes exact geometry in 1.655 ms. Historical and Cavalier values are non-equivalent context: one rejects and the other computes binary64 polyline geometry without Hypercurve's proof obligations."
   },
   "capability_deterministic_perf": {

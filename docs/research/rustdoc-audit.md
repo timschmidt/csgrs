@@ -59694,6 +59694,203 @@ Local evidence branch `rustdoc-parser-rounding-20261218` at
 `b1cf27532ffda08567e218f704bd53b5a9d7ecca` retains `docs/evidence/2026-12-18-parser-rounding`
 (24 files, 1,157,596 bytes, digest `e798fbf380a947aabfe41052123b1ddc3ff28b4322babc08321df1a299007b29`).
 
+## Historical Hypercurve median audit (18 December 2026)
+
+At `51935e1b784c9713c2935bde57df04bc24856ec2`, the original heap check passed. New cases
+in `scripts/test-hypercurve-checkpoints.py` exposed six failures.
+Recompute the two July line overlap medians as 8.458 and 2.357 µs,
+their percentage changes and speedups, and the August historical
+rejection median as 1138.047 ns with its context ratio. A rejection
+and a completed operation are different workloads (P35–P38).
+
+Four tests passed. Reinstating any one of the eight old numbers
+failed independently. A separate exact rational check found 2,369
+matched medians and eight context ratios. Odd samples use their
+middle value. Even samples may have a rounded final decimal.
+All 3,398 numeric arrays retained their original values. Read the
+historical invocation notes in
+`crates/hypercurve/benchmarks/baselines/2026-07-31/README.md`
+against the comparative and pathological benchmark targets.
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-checkpoint-medians-20261218` at
+`7edf4b841f79bb48c455ea7695d21ea71f46d38f` retains `docs/evidence/2026-12-18-checkpoint-medians`
+(15 files, 529,995 bytes, digest `265f54f09f21de5201af787cf0857e9e566f8c9bfac810b91bf6a3a6cca89765`).
+
+### Reports checked for structure and recorded arithmetic
+
+These references identify the files scanned for duplicate keys,
+capture dates where supplied, and matching sample and median fields.
+See `checkpoints.tsv` for the scope per file. This review cannot
+establish historical measurement provenance or current performance.
+
+- `crates/hypercurve/benchmarks/baselines/2026-07-31/baseline.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-affine-curve-region-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-authoritative-curve-region-boolean-batch.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-authoritative-line-image-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-circular-conic-curve-region-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-closed-curve-path-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-compact-curve-region-carrier.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-curve-intersection-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-curve-region-construction-outcomes.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-curve-region-measurement-outcomes.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-curve-region-mutation-outcomes.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-curve-region-query-outcomes.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-even-multiplicity-fiber-sturm.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-exact-rational-bezier-parallel-carrier.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-finite-projection-outcomes.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-general-pair-curve-region-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-higher-order-edit-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-hypersolve-interpolation-policy-bridge.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-lower-dimensional-boolean-ownership.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-materialized-boundary-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-mixed-line-conic-curve-region-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-multiple-turning-implicit-graphs.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-native-circular-boolean-publication.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-native-curve-topology-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-one-byte-curve-context.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-one-pass-certainty.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-overlap-parameter-correspondence.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-parallel-contact-fiber-replay.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-policy-explicit-curve-region-construction.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-projective-cubic-shared-component.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-rational-parallel-overlap.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-rational-parameter-component.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-regular-implicit-component-cells.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-regular-implicit-parameter-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-repeated-cubic-common-fibers.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-retained-overlap-clipping.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-rootless-axis-saturation.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-specialized-common-fiber.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-spline-construction-interpolation-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-spline-edit-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-spline-evaluation-decomposition-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-spline-subdivision-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-split-quadratic-common-fibers.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-07-31-split-rational-component-residual.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-01-exact-parallel-similarity-export.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-01-isolated-branch-zero-partition.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-01-isolated-singular-implicit-vertices.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-01-point-image-parameter-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-01-smooth-implicit-component-cells.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-01-square-free-implicit-parameter-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-01-supported-nonrational-parameter-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-01-zero-selected-parameter-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cross-map-cusp-cuts.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-analytic-parallel-intersections.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-arrangement-topology.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-overlap-arrangement.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-parallel-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-parallel-partial-clipping.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-rational-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-region-classification.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-semicircle-overlaps.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-semicircle-pairs.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-subfragment-winding.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-cusp-subfragments.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-parameter-policy-ordering.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-algebraic-partition-exact-offset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-analytic-parallel-curve-region-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-authoritative-exact-curve-region-offset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-cyclic-algebraic-offset-seam.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-exact-parallel-pair-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-exact-rational-cross-field-cusp-cuts.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-general-algebraic-cusp-point-images.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-monotone-exact-offset-topology.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-nonlinear-algebraic-region-classification.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-radical-cusp-exact-offset-topology.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-rational-bezier-self-regularization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-rational-image-interval-proof-performance.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-rational-image-map-reuse.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-represented-range-repeated-exact-offset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-stationary-algebraic-image-intervals.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-02-topology-backed-carrier-aliases.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-affine-distinct-field-winding.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-cusp-pair-overlap-rational-transport.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-distinct-field-algebraic-cusp-winding.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-exact-quadratic-trivariate-factorization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-exact-quartic-trivariate-factorization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-exact-quintic-trivariate-factorization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-exact-repeated-cubic-trivariate-factorization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-exact-septic-trivariate-factorization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-exact-sextic-trivariate-factorization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-exact-square-free-cubic-trivariate-factorization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-exact-trivariate-axis-content.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-independent-algebraic-cusp-winding.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-linear-axis-distinct-field-winding.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-nonlinear-analytic-cusp-map-transport.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-nonlinear-rational-cusp-map-transport.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-resource-bounded-rational-multi-affine-factorization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-selected-root-binary-relations.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-03-selected-root-quotient-reduction.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-04-exact-line-corner-solver.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-04-native-arc-chamfer-solver.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-04-native-arc-fillet-solver.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-04-represented-bezier-corner-incidence.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-04-retained-rational-circle-corner-carriers.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-04-spline-corner-span-promotion.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-algebraic-chord-contact-regularization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-algebraic-curve-region-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-algebraic-curve-region-chamfer.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-axis-aligned-algebraic-chord-offset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-exact-orthogonal-algebraic-erosion.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-independent-field-algebraic-chord-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-noninjective-algebraic-chord-overlap.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-selected-algebraic-circle-chord-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-selected-algebraic-round-offset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-05-strict-interior-algebraic-chord-boolean.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-06-correlated-endpoint-reentry-xor-reuse.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-06-shared-chord-circle-ordering.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-06-shared-chord-collinear-reentry.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-06-shared-chord-line-reentry.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-cardinal-convex-reoffset-regularization-bypass.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-cardinal-selected-circle-endpoint-translation.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-correlated-chord-pair-transform-offset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-correlated-circle-partition-offset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-cusp-chord-boundary-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-derived-circle-incidence-identity.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-general-oblique-cusp-chord-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-mapped-circle-similarity-transport.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-nonendpoint-analytic-parallel-mapped-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-nonendpoint-rational-mapped-cap-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-oblique-tensor-fusion.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-07-retained-selected-circle-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-08-circle-pair-mapped-lens-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-08-nested-chord-mapped-cap-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-08-nonendpoint-analytic-parallel-pair-mapped-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-08-08-retained-oblique-chord-reoffset.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-02-exact-point-payload-alias-reconciliation.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-02-exact-real-algebraic-image-bridge.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-04-authoritative-polynomial-evaluation.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-04-retained-aabb-scheduling.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-04-retained-sign-refinement.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-04-shared-parameter-refinement.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-04-sturm-reconstruction-reuse.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-04-unbounded-sturm-isolation.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-active-radical-projection.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-certified-projective-scalar-bounds.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-dyadic-bernstein-isolation.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-native-affine-offsets.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-native-local-field-signs.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-native-polynomial-kernel.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-native-scalar-api.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-owned-local-field-identities.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-retained-normal-form-sign-proofs.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-05-root-evidence-api.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-06-angular-query-kernel.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-06-authored-circle-components.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-06-certified-contact-replay.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-06-late-exact-fiber-refinement.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-06-mapped-circle-policy.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-06-native-fiber-specialization.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-06-ordered-field-subdivision.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-06-shared-fiber-seeding.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-07-recursive-transformed-bounds.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-07-retained-chord-affine-kernel.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-08-selected-radial-affine-kernel.json`
+- `crates/hypercurve/benchmarks/checkpoints/2026-09-28-exact-composition-replay.json`
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

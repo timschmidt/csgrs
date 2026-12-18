@@ -52,9 +52,9 @@
         "baseline_samples_microseconds": [53.513, 53.661, 53.014, 52.986, 53.403],
         "candidate_samples_microseconds": [8.216, 8.566, 8.458, 8.519, 8.241],
         "baseline_median_microseconds": 53.403,
-        "candidate_median_microseconds": 8.459,
-        "median_change_percent": -84.160066,
-        "speedup": 6.313
+        "candidate_median_microseconds": 8.458,
+        "median_change_percent": -84.161938,
+        "speedup": 6.314
       },
       "warm_ph_overlap_candidates": {
         "iterations_per_process": 10,

@@ -83,9 +83,9 @@
         "historical_samples_microseconds": [154.547, 158.637, 85.432, 83.185, 87.012],
         "candidate_samples_microseconds": [2.357, 2.355, 2.326, 2.409, 2.383],
         "historical_median_microseconds": 87.012,
-        "candidate_median_microseconds": 2.383,
-        "median_change_percent": -97.261297,
-        "speedup": 36.513638
+        "candidate_median_microseconds": 2.357,
+        "median_change_percent": -97.291178,
+        "speedup": 36.916419
       },
       "line_overlap_contacts": {
         "iterations_per_process": 1000,
