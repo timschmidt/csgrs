@@ -55504,6 +55504,48 @@ Local evidence branch `rustdoc-pair-scratch-20261217` at
 `efae4a55cdc7606defe7e72ab0dae4f297ebf891` retains `docs/evidence/2026-12-17-pair-scratch`
 (35 files, 1,770,658 bytes, digest `25e7919887bd4269e8c9eebc70c64bd979cd18c4a5284aa343fd578db0c36a0a`).
 
+## Hypermesh deferred polygon crossings (17 December 2026)
+
+Reviewed the remaining portions of `crates/hypermesh/src/intersection.rs`
+against `7ead6fde4ce5ee274b022528573efe793517150a` including the pair entry points, forward and reverse
+support tests, affine and deferred extrema, enclosure filters, ratio
+comparison, construction selection, crease intersection, fallback and
+test fixtures. Together with the graph and coplanar reviews this covers
+the file. Checked the diagnostic through `crates/hypermesh/src/error.rs`,
+`src/errors.rs` and `tests/scalar_certificate_failures.rs`.
+
+For P6, the parent discarded a dyadic division failure and reported no
+scalar source. The new `SegmentPlaneScalar` error preserves the Hyperreal
+problem for both interpolation paths. Internal tests distinguish zero
+and unresolved denominators and check a valid midpoint. These negative
+tests inject divisors directly. They do not exhibit a valid crossing
+with a zero denominator. All four modeling tests passed, including
+source-chain and category checks for ten scalar problems.
+
+For P8 and P9, asserting the position in the earlier synthetic ratio
+test failed because its two endpoint placeholders were the origin.
+Retained that ordering fixture and added genuine crossings at x = 1
+with affine and ratio inputs in all four combinations. Check strict
+refusal, qualified equality and the actual selected position. The
+axis test also checks an explicitly inconclusive first component and
+a certified later component under both policies.
+
+Both library inventories close 82 declarations, leaving 76 in
+`crates/hypermesh/src/surface_arrangement.rs` and 339 derived members
+without local prose. All 316 visible derived methods on 126 pages passed
+the rendered checks. Expanded tests cover 246/285 and 249/288 with
+no remaining registration or handwritten item gaps in the reviewed file.
+The library and seven integration targets passed 348 default and
+353 all-feature tests. Public and private Rustdoc, all-target
+Clippy, 41 migration names, downstream csgrs Clippy and private docs,
+Hypermesh fuzz bin checks, 115 review hashes, 14 scope tests, five
+registration checks, formatting and staged replay passed. Full workflow
+checks were waived.
+
+Local evidence branch `rustdoc-crossing-scalars-20261217` at
+`498c4a0c43bbd81f8455aaaafa483af426464e40` retains `docs/evidence/2026-12-17-crossing-scalars`
+(41 files, 1,683,376 bytes, digest `b210a433de9e1da6a6676daeea848d081a50b54896ea71da9e87a2375c96c6b3`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

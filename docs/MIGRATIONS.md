@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypermesh segment-plane interpolation (2026-12-17)
+
+Include `HypermeshError::SegmentPlaneScalar(problem)` in exhaustive
+matches. A failed crossing interpolation previously returned
+`UnknownClassification`. The original Hyperreal problem now remains
+available through `Error::source()`. The modeling layer classifies
+`UnknownZero` as `Undecided` and `DivideByZero` as `InvalidInput`.
+A failed optional three-plane construction can still fall back to
+interpolation without reporting an error if interpolation succeeds.
+
 ## Hypermesh polygon intersection storage (2026-12-17)
 
 Handle `HypermeshError::ReservationFailed` for addressable reservations

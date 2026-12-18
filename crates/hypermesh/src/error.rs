@@ -95,6 +95,11 @@ pub enum HypermeshError {
         /// Scalar failure propagated by the projected triangulation.
         hyperreal::Problem,
     ),
+    /// Interpolation of a retained segment crossing with a plane failed.
+    SegmentPlaneScalar(
+        /// Original Hyperreal failure while forming the parameter or coordinates.
+        hyperreal::Problem,
+    ),
     /// Scalar construction of a transverse section edge's parameter failed.
     SectionEdgeScalar {
         /// Source position indices in the parameter's increasing-index order.
@@ -283,6 +288,9 @@ impl fmt::Display for HypermeshError {
             Self::TriangulationScalar(problem) => {
                 write!(f, "triangulation coordinate construction failed: {problem}")
             }
+            Self::SegmentPlaneScalar(problem) => {
+                write!(f, "segment-plane interpolation failed: {problem}")
+            }
             Self::SectionEdgeScalar { vertices, source } => {
                 write!(
                     f,
@@ -414,6 +422,7 @@ impl Error for HypermeshError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::TriangulationScalar(problem)
+            | Self::SegmentPlaneScalar(problem)
             | Self::ProjectiveScalar(problem)
             | Self::SectionEdgeScalar {
                 source: problem, ..

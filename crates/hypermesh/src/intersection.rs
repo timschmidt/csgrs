@@ -127,14 +127,22 @@ impl DeferredCoplanarPoint<'_> {
     }
 }
 
+/// A coordinate used as a one-dimensional parameter on the common line of two nonparallel
+/// supports. The corresponding cross-product component must be nonzero under the decision
+/// policy.
 #[derive(Clone, Copy, Debug)]
 enum SupportLineAxis {
+    /// Use the x direction selected by the yz minor.
     X,
+    /// Use the y direction selected by the zx minor.
     Y,
+    /// Use the z direction selected by the xy minor.
     Z,
 }
 
 impl SupportLineAxis {
+    /// Return the zero-based coordinate index expected by the rational intersection
+    /// filter.
     const fn index(self) -> usize {
         match self {
             Self::X => 0,
@@ -143,6 +151,7 @@ impl SupportLineAxis {
         }
     }
 
+    /// Borrow the selected component for all comparisons on this support line.
     fn coordinate(self, point: &Point3) -> &Real {
         match self {
             Self::X => &point.x,
@@ -152,21 +161,32 @@ impl SupportLineAxis {
     }
 }
 
+/// Borrow the data for one slice endpoint. The selected coordinate suffices for interval
+/// clipping before the surviving point is built.
 #[derive(Clone, Debug)]
 enum DeferredIntersectionGeometry<'a> {
     /// An authored on-plane vertex remains borrowed until interval clipping
     /// proves that it survives into the constructed intersection.
     Affine {
+        /// Materialized vertex classified on the cutting plane.
         point: &'a Point3,
+        /// Coordinate shared by both slices for interval comparisons.
         axis: SupportLineAxis,
+        /// Optional certified bounds on the selected coordinate.
         enclosure: Option<[f64; 2]>,
     },
-    /// A proper segment/plane crossing whose exact coordinate is constructed
-    /// only when its certified enclosure cannot answer a comparison.
+    /// A proper segment/plane crossing. The eager schedule already stores
+    /// the exact ratio. Lazy comparisons can use certified bounds alone.
     SegmentPlane {
+        /// Eager numerator data or the cutting plane and axis needed to compute it later.
         ratio: DeferredSegmentPlaneRatio<'a>,
+        /// Optional certified bounds on the crossing coordinate used to short-circuit
+        /// order tests.
         enclosure: Option<[f64; 2]>,
+        /// Endpoint classified on the positive side, even when the authored edge runs the
+        /// other way.
         start: &'a Point3,
+        /// Endpoint classified on the negative side.
         end: &'a Point3,
         /// Two retained distinct support planes that meet exactly in the
         /// segment's line, when the segment is a source crease.
@@ -174,29 +194,51 @@ enum DeferredIntersectionGeometry<'a> {
     },
 }
 
+/// How to obtain the coordinate ratio and interpolation parameter of a proper crossing.
+/// Both use the difference between positive and negative support values as denominator.
 #[derive(Clone, Debug)]
 enum DeferredSegmentPlaneRatio<'a> {
+    /// Retain products formed while visiting the edge.
     Exact {
+        /// Positive support times the negative endpoint coordinate minus negative support
+        /// times the positive endpoint coordinate.
         coordinate_numerator: Real,
+        /// Positive endpoint support minus negative endpoint support.
         denominator: Real,
+        /// Support value at the positive endpoint, for interpolation toward the negative
+        /// endpoint.
         parameter_numerator: Real,
+        /// Cutting plane used for crease intersection and exact axis-coordinate recovery.
         plane: &'a Plane,
     },
+    /// Retain a recipe so a successful filter comparison can avoid forming exact products.
     Lazy {
+        /// Plane whose values at the two endpoints determine the crossing.
         plane: &'a Plane,
+        /// Component needed to order the crossing against the other slice.
         axis: SupportLineAxis,
     },
 }
 
+/// Choose per polygon slice whether to form crossing products immediately or try certified
+/// rational bounds first.
 enum PolygonPlaneCrossingSchedule<'a> {
+    /// Use retained support values if supplied, otherwise evaluate the endpoints on
+    /// demand.
     Eager,
+    /// Use an expensive rational cutting plane’s filter with all three source queries for
+    /// a triangle with two proper crossings.
     Lazy {
+        /// Certified schedule for the cutting plane.
         filter: RationalLinearForm4Filter,
+        /// Point queries aligned with the three vertices in authored traversal order.
         queries: [&'a RationalLinearForm4Query; 3],
     },
 }
 
 impl DeferredSegmentPlaneRatio<'_> {
+    /// Return the selected coordinate as numerator and denominator. Lazy crossings
+    /// recompute both from the endpoints in positive-to-negative order.
     fn exact_coordinate_ratio(&self, start: &Point3, end: &Point3) -> (Real, Real) {
         match self {
             Self::Exact {
@@ -211,6 +253,8 @@ impl DeferredSegmentPlaneRatio<'_> {
     }
 }
 
+/// For opposite support values p and n, return the interpolation fraction p/(p − n) as a
+/// pair without division.
 fn exact_segment_plane_parameter_ratio(
     plane: &Plane,
     positive_endpoint: &Point3,
@@ -222,6 +266,8 @@ fn exact_segment_plane_parameter_ratio(
     (positive_support, denominator)
 }
 
+/// Return the selected coordinate at the proper crossing as a signed product difference
+/// over the positive support difference.
 fn exact_segment_plane_coordinate_ratio(
     plane: &Plane,
     positive_endpoint: &Point3,
@@ -241,21 +287,33 @@ fn exact_segment_plane_coordinate_ratio(
     (numerator, denominator)
 }
 
+/// One candidate for an extreme of a polygon’s closed slice on the common line.
 #[derive(Clone, Debug)]
 struct DeferredIntersectionPoint<'a> {
+    /// Source position or crossing recipe retained through comparisons.
     geometry: DeferredIntersectionGeometry<'a>,
+    /// Optional incidence recipe, possibly chosen from another equal candidate.
     identity: Option<ConstructionVertexIdentity>,
+    /// Forward slice before reverse slice, then the edge that first encounters the
+    /// contact. Break ties and order the output with this key.
     discovery_order: (bool, usize),
 }
 
+/// Extrema of one convex polygon slice, ordered along the axis shared by both polygons.
 #[derive(Default)]
 struct DeferredIntersectionSpan<'a> {
+    /// First retained coordinate in axis order. Absence denotes an empty slice.
     minimum: Option<DeferredIntersectionPoint<'a>>,
+    /// Last distinct coordinate. A minimum alone represents a point.
     maximum: Option<DeferredIntersectionPoint<'a>>,
 }
 
+/// A selected endpoint borrowing the geometric description while owning the recipe chosen
+/// across coincident bounds.
 struct DeferredIntersectionEndpoint<'span, 'point> {
+    /// Candidate selected for materialization, respecting discovery order on ties.
     source: &'span DeferredIntersectionPoint<'point>,
+    /// Least available construction identity of the equal candidates.
     identity: Option<ConstructionVertexIdentity>,
 }
 
@@ -1428,10 +1486,9 @@ pub fn intersect_polygons(
     Ok(decisions.finish(intersection))
 }
 
-/// Computes a pairwise intersection from affine vertices already materialized
-/// for both polygons. Subdivision compares each polygon with many candidates,
-/// so retaining these exact points at that boundary avoids repeatedly solving
-/// the same adjacent plane triples.
+/// Adapt the public query’s two materialized vertex cycles to the pair
+/// classifier. Use fresh scratch, omit internal plane labels and keep
+/// authored shared points in the closed-set result.
 pub(crate) fn intersect_polygons_with_vertices(
     decisions: &DecisionContext,
     polygon: &ConvexPolygon,
@@ -1494,6 +1551,8 @@ fn classify_polygon_vertex_with_plane_predicate_decision(
     )
 }
 
+/// Classify the triangle’s three vertices against a shared plane predicate, reusing a
+/// supplied on-plane incidence. Stop on the first required decision error.
 #[inline]
 fn classify_triangle_vertices_with_plane_predicate_decision(
     decisions: &DecisionContext,
@@ -1518,6 +1577,8 @@ fn classify_triangle_vertices_with_plane_predicate_decision(
     Ok(classes)
 }
 
+/// Probe the two remaining corners of a triangle without permitting a terminal
+/// approximation. Decline on a missing position or unresolved sign.
 #[inline]
 fn probe_triangle_vertices_with_plane_predicate_strict(
     decisions: &DecisionContext,
@@ -1540,12 +1601,23 @@ fn probe_triangle_vertices_with_plane_predicate_strict(
     Some(classes)
 }
 
+/// Result of checking whether an authored shared vertex accounts for a triangle pair’s
+/// entire intersection.
 enum RetainedSharedVertexSchedule {
+    /// Use ordinary polygon classification without reusing partial probes.
     Unavailable,
+    /// The shared point is the entire contact and can be omitted from arrangement events.
     PointOnly,
-    Classified([[Classification; 3]; 2]),
+    /// Both sign triples are available for the ordinary intersection pass.
+    Classified(
+        /// Left vertices against the right support followed by the reverse test.
+        [[Classification; 3]; 2],
+    ),
 }
 
+/// Reset the pair buffers, test for empty operands and dispatch by support-plane relation.
+/// Only the arrangement path can suppress a proved shared source point. Both materialized
+/// cycles must match their polygons.
 fn intersect_polygons_with_vertices_constructed<'point>(
     decisions: &DecisionContext,
     polygon: &'point ConvexPolygon,
@@ -1630,6 +1702,9 @@ fn intersect_polygons_with_vertices_constructed<'point>(
     )
 }
 
+/// Clip the closed slices on the common support line. For two triangles, try the forward
+/// separator before preparing the reverse schedule and reuse the decided signs when
+/// collecting crossings.
 fn intersect_nonparallel_polygons_constructed<'point>(
     decisions: &DecisionContext,
     polygon: &'point ConvexPolygon,
@@ -2954,6 +3029,8 @@ fn intersect_deferred_spans<'point>(
     }
 }
 
+/// Borrow the two interval bounds, repeating the only point of a singleton slice. An empty
+/// slice has no interval.
 fn deferred_span_interval<'span, 'point>(
     span: &'span DeferredIntersectionSpan<'point>,
 ) -> Option<[&'span DeferredIntersectionPoint<'point>; 2]> {
@@ -2962,6 +3039,8 @@ fn deferred_span_interval<'span, 'point>(
     Some([minimum, maximum])
 }
 
+/// Choose the larger lower bound. Equal coordinates combine recipes while keeping the
+/// earlier geometric source.
 fn deferred_point_maximum<'span, 'point>(
     decisions: &DecisionContext,
     left: &'span DeferredIntersectionPoint<'point>,
@@ -2974,6 +3053,8 @@ fn deferred_point_maximum<'span, 'point>(
     })
 }
 
+/// Choose the smaller upper bound, reconciling coincident candidates by recipe and
+/// discovery order.
 fn deferred_point_minimum<'span, 'point>(
     decisions: &DecisionContext,
     left: &'span DeferredIntersectionPoint<'point>,
@@ -2986,6 +3067,8 @@ fn deferred_point_minimum<'span, 'point>(
     })
 }
 
+/// Extend the closed span with one candidate, coalescing ties at either end and dropping
+/// strictly interior candidates. Propagate undecided comparisons.
 fn extend_deferred_span<'point>(
     decisions: &DecisionContext,
     span: &mut DeferredIntersectionSpan<'point>,
@@ -3037,6 +3120,8 @@ fn extend_deferred_span<'point>(
     Ok(())
 }
 
+/// Order candidates on one shared axis. For affine pairs, try their certified bounds
+/// before comparing the actual selected coordinates under the operation policy.
 #[inline]
 fn compare_deferred_points(
     decisions: &DecisionContext,
@@ -3072,6 +3157,8 @@ fn compare_deferred_points(
     compare_deferred_points_with_segment(decisions, left, right)
 }
 
+/// Compare at least one segment crossing. If bounds overlap, compare positive-denominator
+/// ratios by cross products or compare a ratio with the affine coordinate.
 #[inline(never)]
 fn compare_deferred_points_with_segment(
     decisions: &DecisionContext,
@@ -3182,6 +3269,8 @@ fn compare_deferred_points_with_segment(
     }
 }
 
+/// Decide order from strictly separated closed bounds or matching singleton bounds.
+/// Touching or otherwise overlapping nonsingleton intervals require another proof.
 fn certified_enclosure_ordering(left: [f64; 2], right: [f64; 2]) -> Option<std::cmp::Ordering> {
     if left[1] < right[0] {
         Some(std::cmp::Ordering::Less)
@@ -3194,6 +3283,8 @@ fn certified_enclosure_ordering(left: [f64; 2], right: [f64; 2]) -> Option<std::
     }
 }
 
+/// Bound a stored dyadic by its exact binary64 value if possible, otherwise try a stored
+/// rational enclosure. Leave other expressions to scalar comparison.
 fn certified_real_enclosure(value: &Real) -> Option<[f64; 2]> {
     if let Some(exact) = value.to_f64_exact_dyadic() {
         return Some([exact, exact]);
@@ -3201,6 +3292,7 @@ fn certified_real_enclosure(value: &Real) -> Option<[f64; 2]> {
     value.exact_rational_ref()?.to_f64_enclosure()
 }
 
+/// Borrow an on-plane vertex with any certified bounds for the chosen coordinate.
 fn affine_deferred_geometry(
     point: &Point3,
     axis: SupportLineAxis,
@@ -3213,6 +3305,9 @@ fn affine_deferred_geometry(
     }
 }
 
+/// Bound the quotient using all four corner divisions and outward binary64 neighbors.
+/// Decline if input bounds are missing, the denominator lower bound is nonpositive or a
+/// quotient is NaN.
 fn certified_ratio_enclosure(numerator: &Real, denominator: &Real) -> Option<[f64; 2]> {
     let numerator = certified_real_enclosure(numerator)?;
     let denominator = certified_real_enclosure(denominator)?;
@@ -3233,6 +3328,8 @@ fn certified_ratio_enclosure(numerator: &Real, denominator: &Real) -> Option<[f6
     Some([lower.next_down(), upper.next_up()])
 }
 
+/// Compare a positive-denominator ratio with an affine value by the sign of numerator
+/// minus denominator times value. Stored rational operands have a direct sign test.
 fn compare_ratio_to_affine(
     decisions: &DecisionContext,
     numerator: &Real,
@@ -3257,6 +3354,7 @@ fn compare_ratio_to_affine(
     Ok(classification_ordering(classification))
 }
 
+/// Interpret the classified sign of a difference as a comparison of its operands.
 fn classification_ordering(classification: Classification) -> std::cmp::Ordering {
     match classification {
         Classification::Negative => std::cmp::Ordering::Less,
@@ -3265,6 +3363,8 @@ fn classification_ordering(classification: Classification) -> std::cmp::Ordering
     }
 }
 
+/// Select a single bound, retaining its source by reference and cloning its recipe for
+/// possible reconciliation.
 fn deferred_endpoint<'span, 'point>(
     point: &'span DeferredIntersectionPoint<'point>,
 ) -> DeferredIntersectionEndpoint<'span, 'point> {
@@ -3274,6 +3374,8 @@ fn deferred_endpoint<'span, 'point>(
     }
 }
 
+/// For tied source candidates choose the earlier geometry and the least available recipe
+/// independently.
 fn merge_equal_deferred_sources<'span, 'point>(
     left: &'span DeferredIntersectionPoint<'point>,
     right: &'span DeferredIntersectionPoint<'point>,
@@ -3288,6 +3390,8 @@ fn merge_equal_deferred_sources<'span, 'point>(
     }
 }
 
+/// Collapse equal clipped bounds to one contact, keeping the earliest source and the least
+/// of the already reconciled recipes.
 fn merge_equal_deferred_endpoints<'span, 'point>(
     mut left: DeferredIntersectionEndpoint<'span, 'point>,
     mut right: DeferredIntersectionEndpoint<'span, 'point>,
@@ -3302,6 +3406,8 @@ fn merge_equal_deferred_endpoints<'span, 'point>(
     }
 }
 
+/// Merge a candidate into an equal span extremum, replacing the geometry only for earlier
+/// discovery and retaining the least available identity.
 fn merge_equal_deferred_point<'point>(
     existing: &mut DeferredIntersectionPoint<'point>,
     mut candidate: DeferredIntersectionPoint<'point>,
@@ -3316,6 +3422,8 @@ fn merge_equal_deferred_point<'point>(
     }
 }
 
+/// Clone the least present recipe in structural order. If neither candidate has a recipe,
+/// leave the identity absent.
 fn canonical_deferred_identity(
     left: Option<&ConstructionVertexIdentity>,
     right: Option<&ConstructionVertexIdentity>,
@@ -3328,6 +3436,9 @@ fn canonical_deferred_identity(
     }
 }
 
+/// Clone an affine survivor or construct a crossing from the crease planes when possible,
+/// otherwise interpolate with the retained or recomputed ratio. Preserve the selected
+/// recipe and compact derived coordinates.
 fn materialize_deferred_point(
     point: DeferredIntersectionEndpoint<'_, '_>,
 ) -> HypermeshResult<ConstructedIntersectionPoint> {
@@ -3385,6 +3496,8 @@ fn materialize_deferred_point(
     })
 }
 
+/// Compare x, then y, then z under the pair policy. Return at the first unequal component
+/// or propagate an unresolved comparison.
 fn compare_points_lexicographically(
     decisions: &DecisionContext,
     left: &Point3,
@@ -3403,10 +3516,13 @@ fn compare_points_lexicographically(
     Ok(std::cmp::Ordering::Equal)
 }
 
+/// A closed triangle meets a plane unless all three corners lie strictly on one side.
 fn triangle_reaches_plane([c0, c1, c2]: [Classification; 3]) -> bool {
     c0 == Classification::On || c0 != c1 || c1 != c2
 }
 
+/// Two proper crossings require both strict sides and no corner on the plane, allowing all
+/// three endpoint support values to be shared.
 fn triangle_has_two_proper_plane_crossings([c0, c1, c2]: [Classification; 3]) -> bool {
     c0 != Classification::On
         && c1 != Classification::On
@@ -3604,6 +3720,9 @@ fn collect_polygon_plane_slice<'point>(
     Ok(span)
 }
 
+/// Emit an on-plane start vertex once or record a strict crossing from positive to
+/// negative side. Retain the discovery edge, any available incidence recipe and a schedule
+/// for comparing the crossing coordinate.
 #[inline]
 fn extend_polygon_plane_slice_edge<'point>(
     decisions: &DecisionContext,
@@ -3726,6 +3845,7 @@ fn extend_polygon_plane_slice_edge<'point>(
     )
 }
 
+/// Recover the vertex recipe at this cycle position if the polygon retained it.
 fn polygon_vertex_identity(
     polygon: &ConvexPolygon,
     vertex: usize,
@@ -3733,6 +3853,8 @@ fn polygon_vertex_identity(
     polygon.known_vertex_identities()?.get(vertex)
 }
 
+/// Combine the authored edge identity with the cutting plane identity. Incomplete inputs
+/// leave the crossing unlabelled.
 fn edge_plane_intersection_identity(
     polygon: &ConvexPolygon,
     edge: usize,
@@ -3750,6 +3872,8 @@ fn edge_plane_intersection_identity(
 /// counts as deeper than any complete one.
 const CREASE_DEPTH_NODE_LIMIT: usize = 1 << 12;
 
+/// Take the maximum expression depth across coordinates, with zero for no inputs. Treat
+/// any traversal exceeding the per-value node limit as maximal depth.
 fn construction_depth<'a>(values: impl IntoIterator<Item = &'a Real>) -> usize {
     values
         .into_iter()
@@ -3765,6 +3889,8 @@ fn construction_depth<'a>(values: impl IntoIterator<Item = &'a Real>) -> usize {
         .unwrap_or(0)
 }
 
+/// Borrow the three normal components followed by the additive offset to measure the
+/// support’s expression depth.
 fn plane_coefficients(plane: &Plane) -> [&Real; 4] {
     [
         &plane.normal.x,
@@ -3783,14 +3909,11 @@ fn plane_coefficients(plane: &Plane) -> [&Real; 4] {
 /// interpolation between the segment's endpoints. Built from the planes, its
 /// expression does not grow with the endpoints' construction history.
 ///
-/// The planes are used only when the endpoints' expression graphs are deeper
-/// than the crease planes', which happens when the endpoints were derived by
-/// earlier operations; rational endpoints and endpoints that are still source
-/// vertices interpolate as before. A coordinate both endpoints store as one
-/// expression is constant along the segment and keeps that expression, and
-/// one an exact axis-aligned plane fixes keeps its exact rational. `None`
-/// leaves the caller to interpolate, also when the division by the
-/// determinant does not decide.
+/// Compare the deepest endpoint coordinate to the deepest coefficient of
+/// the two crease planes. Only a strictly deeper endpoint triggers this
+/// route. Source provenance alone does not choose the schedule. Keep shared
+/// expressions and recover exact axis-plane coordinates. If a required
+/// determinant division fails, return `None` so the caller can interpolate.
 fn crease_plane_crossing(
     start: &Point3,
     end: &Point3,
@@ -3832,6 +3955,9 @@ fn crease_plane_crossing(
     Some(point)
 }
 
+/// Interpolate the selected edge at the supplied numerator over denominator. Use fused
+/// rational interpolation for stored dyadics and reuse equal coordinates on the general
+/// path. Preserve division errors as [HypermeshError::SegmentPlaneScalar].
 fn intersect_segment_plane_from_ratio(
     start: &Point3,
     end: &Point3,
@@ -3857,10 +3983,10 @@ fn intersect_segment_plane_from_ratio(
             numerator,
             denominator,
         )
-        .map_err(|_| HypermeshError::UnknownClassification)?;
+        .map_err(HypermeshError::SegmentPlaneScalar)?;
         return Ok(Point3::new(x, y, z));
     }
-    let t = (numerator / denominator).map_err(|_| HypermeshError::UnknownClassification)?;
+    let t = (numerator / denominator).map_err(HypermeshError::SegmentPlaneScalar)?;
     // A coordinate both endpoints store as one expression is constant along
     // the segment; keeping it lets later comparisons decide it structurally.
     let coordinate = |start: &Real, end: &Real| {
@@ -3878,6 +4004,9 @@ fn intersect_segment_plane_from_ratio(
     ))
 }
 
+/// Choose a nonzero component of the cross product of the support normals. Try all needed
+/// strict probes before any terminal decision. Return no axis for parallelism or a
+/// predicate error if undecided.
 fn support_line_order_axis(
     decisions: &DecisionContext,
     left: &Plane,
@@ -3937,6 +4066,8 @@ fn support_line_order_axis(
     Ok(None)
 }
 
+/// Try the sign of a·b − c·d with the rational kernel and then strict scalar refinement.
+/// An unresolved sign leaves later components eligible to settle parallelism.
 fn probe_two_product_difference_strict(
     decisions: &DecisionContext,
     a: &Real,
@@ -3960,6 +4091,8 @@ fn probe_two_product_difference_strict(
         })
 }
 
+/// Decide the two-product difference directly for four stored rationals. Decline other
+/// representations.
 fn classify_exact_two_product_difference(
     a: &Real,
     b: &Real,
@@ -3978,6 +4111,8 @@ fn classify_exact_two_product_difference(
     )
 }
 
+/// Use the stored rational difference sign when possible, otherwise classify the symbolic
+/// signed sum under the caller’s policy.
 fn classify_two_product_difference(
     decisions: &DecisionContext,
     a: &Real,
@@ -3994,6 +4129,8 @@ fn classify_two_product_difference(
     )
 }
 
+/// Hash a recipe to choose a collision chain. The graph builder checks the full identity
+/// before sharing a point.
 fn construction_identity_fingerprint(identity: &ConstructionVertexIdentity) -> u64 {
     let mut hasher = StorageIdentityHasher::default();
     identity.hash(&mut hasher);
@@ -4037,6 +4174,8 @@ fn dedup_deferred_coplanar_points(
     Ok(())
 }
 
+/// Closed polygon contacts, support-line schedules, construction identities and
+/// arrangement graph regressions.
 #[cfg(test)]
 mod tests {
     use hyperlattice::{Point3, Real};
@@ -4334,15 +4473,58 @@ mod tests {
         }
     }
 
-    /// A crossing plane that fixes no coordinate, so retained ratios alone
-    /// determine the materialized point.
+    /// Dyadic interpolation and ordinary division both preserve the
+    /// original cause. An undecided denominator has a different diagnostic
+    /// from a denominator known to vanish.
+    #[test]
+    fn crossing_interpolation_preserves_scalar_causes() {
+        use hyperreal::Problem;
+        use std::error::Error;
+
+        let start = Point3::origin();
+        let end = Point3::new(Real::one(), Real::zero(), Real::zero());
+        for (numerator, denominator, expected) in [
+            (Real::one(), Real::zero(), Problem::DivideByZero),
+            (Real::pi(), Real::zero(), Problem::DivideByZero),
+            (
+                Real::one(),
+                terminally_unresolved_zero(),
+                Problem::UnknownZero,
+            ),
+        ] {
+            let error =
+                super::intersect_segment_plane_from_ratio(&start, &end, &numerator, &denominator)
+                    .unwrap_err();
+            assert_eq!(error, HypermeshError::SegmentPlaneScalar(expected));
+            assert_eq!(
+                error.source().and_then(|e| e.downcast_ref::<Problem>()),
+                Some(&expected)
+            );
+        }
+        let midpoint =
+            super::intersect_segment_plane_from_ratio(&start, &end, &Real::one(), &Real::from(2))
+                .unwrap();
+        assert_eq!(
+            midpoint,
+            Point3::new(
+                Real::new(hyperlattice::Rational::fraction(1, 2).unwrap()),
+                Real::zero(),
+                Real::zero()
+            )
+        );
+    }
+
+    /// An oblique placeholder plane for synthetic ratio fixtures. No axis
+    /// coordinate is overwritten during materialization.
     fn unaligned_test_plane() -> &'static Plane {
+        /// Shared support with normal (1, 1, 1) and zero offset.
         static PLANE: std::sync::OnceLock<Plane> = std::sync::OnceLock::new();
         PLANE.get_or_init(|| {
             Plane::from_coefficients(Real::one(), Real::one(), Real::one(), Real::zero())
         })
     }
 
+    /// Encode a singleton interval with only its minimum populated.
     fn deferred_point_span<'point>(
         point: DeferredIntersectionPoint<'point>,
     ) -> DeferredIntersectionSpan<'point> {
@@ -4352,12 +4534,15 @@ mod tests {
         }
     }
 
+    /// Check a proved trigonometric zero before returning the independent sine-addition
+    /// residual that resists strict classification.
     fn terminally_unresolved_zero() -> Real {
         let sine = Real::e().sin();
         let cosine = Real::e().cos();
         crate::test_uncertainty::terminal_zero(&sine * &sine + &cosine * &cosine - Real::one())
     }
 
+    /// Retain the supplied distinct bounds of a test interval in axis order.
     fn deferred_segment_span<'point>(
         minimum: DeferredIntersectionPoint<'point>,
         maximum: DeferredIntersectionPoint<'point>,
@@ -4368,6 +4553,8 @@ mod tests {
         }
     }
 
+    /// Cap the inline point and span sizes independently of the expression graphs they
+    /// reference.
     #[test]
     fn deferred_support_line_carrier_stays_stack_compact() {
         let point_bytes = core::mem::size_of::<DeferredIntersectionPoint<'static>>();
@@ -4382,6 +4569,8 @@ mod tests {
         );
     }
 
+    /// Enumerate all 27 sign triples to check closed triangle reachability against an
+    /// independent side test.
     #[test]
     fn triangle_plane_prepass_rejects_only_one_open_halfspace() {
         let values = [
@@ -4402,6 +4591,8 @@ mod tests {
         }
     }
 
+    /// Compare the isolated-corner shortcut to the unique on-plane vertex with both other
+    /// signs equal and strict.
     #[test]
     fn retained_vertex_slice_proof_covers_every_triangle_classification() {
         let values = [
@@ -4433,6 +4624,8 @@ mod tests {
         }
     }
 
+    /// Count actual strict side changes around each classified triangle to check
+    /// eligibility for shared support values.
     #[test]
     fn triangle_support_values_are_shared_only_across_two_proper_crossings() {
         let values = [
@@ -4463,6 +4656,8 @@ mod tests {
         }
     }
 
+    /// Compare direct two-product signs to the classified materialized difference on 512
+    /// integer inputs.
     #[test]
     fn sign_only_two_product_difference_matches_materialized_value() {
         let decisions = crate::test_support::approximate_decisions();
@@ -4481,6 +4676,8 @@ mod tests {
         }
     }
 
+    /// Check 1,024 rational comparisons against divided exact values. Require more than
+    /// 900 certified enclosure decisions.
     #[test]
     fn certified_deferred_ratio_order_matches_materialized_exact_rationals() {
         let decisions = crate::test_support::approximate_decisions();
@@ -4555,6 +4752,8 @@ mod tests {
         assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
     }
 
+    /// When the only possible nonzero cross-product component resists proof, distinguish
+    /// strict refusal from qualified parallelism.
     #[test]
     fn symbolic_support_parallelism_obeys_terminal_policy() {
         let left_value = Real::one();
@@ -4583,11 +4782,19 @@ mod tests {
         );
     }
 
+    /// A proved nonzero y component must keep the axis selection certified under either
+    /// policy.
     #[test]
     fn later_certified_support_component_avoids_terminal_approximation() {
         let first = Real::pi() + Real::e();
         let equivalent = Real::e() + Real::pi();
-        let left = Plane::from_coefficients(Real::one(), first, equivalent, Real::zero());
+        let original = Plane::from_coefficients(Real::one(), first, equivalent, Real::zero());
+        let unresolved = Plane::from_coefficients(
+            Real::one(),
+            Real::one(),
+            Real::one() + terminally_unresolved_zero(),
+            Real::zero(),
+        );
         let right = Plane::from_coefficients(Real::zero(), Real::one(), Real::one(), Real::zero());
 
         for policy in [
@@ -4596,16 +4803,32 @@ mod tests {
         ] {
             let context = MeshContext::new(policy);
             let decisions = DecisionContext::new(&context);
-            assert!(matches!(
-                support_line_order_axis(&decisions, &left, &right),
-                Ok(Some(super::SupportLineAxis::Y))
-            ));
+            assert_eq!(
+                super::probe_two_product_difference_strict(
+                    &decisions,
+                    &unresolved.normal.y,
+                    &right.normal.z,
+                    &unresolved.normal.z,
+                    &right.normal.y
+                ),
+                None
+            );
+            for left in [&original, &unresolved] {
+                assert!(matches!(
+                    support_line_order_axis(&decisions, left, &right),
+                    Ok(Some(super::SupportLineAxis::Y))
+                ));
+            }
             assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
         }
     }
 
+    /// Check empty, point and interval intersections in both operand orders and both
+    /// policies for affine and ratio bounds.
     #[test]
     fn exact_closed_slice_intervals_cover_every_overlap_dimension_and_order() {
+        /// Represent the indexed x coordinate directly or as a unit-denominator ratio with
+        /// the same materialization.
         fn point<'point>(
             positions: &'point [Point3; 6],
             x: i64,
@@ -4634,6 +4857,7 @@ mod tests {
             }
         }
 
+        /// Map an optional closed interval to empty, singleton or two-bound storage.
         fn span<'point>(
             positions: &'point [Point3; 6],
             interval: Option<(i64, i64)>,
@@ -4709,6 +4933,8 @@ mod tests {
         }
     }
 
+    /// When an eager ratio ties an affine vertex, use the earlier ratio and recover the
+    /// exact midpoint.
     #[test]
     fn surviving_deferred_crossing_materializes_from_its_retained_ratio() {
         let start = Point3::origin();
@@ -4753,6 +4979,8 @@ mod tests {
         assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
     }
 
+    /// Check on-demand parameter reconstruction at x = 5 against an affine vertex under
+    /// both policies.
     #[test]
     fn surviving_lazy_crossing_constructs_the_exact_ratio_on_demand() {
         let positive = Point3::new(Real::from(10), Real::zero(), Real::zero());
@@ -4817,6 +5045,8 @@ mod tests {
         Plane::from_coefficients(Real::one(), Real::one(), Real::one(), offset)
     }
 
+    /// Evaluate the authored crease at the specified y coordinate for exact point
+    /// comparisons.
     fn crease_point(parameter: Real) -> Point3 {
         let root = Real::from(2).sqrt().unwrap();
         Point3::new(&root * &parameter, parameter, Real::from(3))
@@ -4824,6 +5054,7 @@ mod tests {
 
     /// Two crease points after `generations` interpolations, each between
     /// the previous generation's points, as successive cuts build them.
+    /// The fourth generation reverses the two parameter positions.
     fn derived_crease_endpoints(generations: usize) -> [Point3; 2] {
         let root = (Real::from(3).sqrt().unwrap() / Real::from(10)).unwrap();
         let [mut low, mut high] = [crease_point(Real::zero()), crease_point(Real::from(8))];
@@ -4841,10 +5072,14 @@ mod tests {
         [low, high]
     }
 
+    /// Measure the deepest coordinate expression with the same traversal limit used by the
+    /// crease selector.
     fn point_depth(point: &Point3) -> usize {
         super::construction_depth([&point.x, &point.y, &point.z])
     }
 
+    /// Compare repeated interpolation to the authored crease point and the three-plane
+    /// construction across four generations, including depth and certainty.
     #[test]
     fn crease_crossing_from_planes_equals_interpolation_without_its_history() {
         let [top, wall] = crease_planes();
@@ -4898,6 +5133,8 @@ mod tests {
         assert!(depths[0].1 < depths[0].0, "{depths:?}");
     }
 
+    /// Decline the three-plane shortcut for shallow endpoints and when the determinant
+    /// cannot be used as a divisor.
     #[test]
     fn crease_crossing_from_planes_is_used_only_where_it_is_shallower() {
         let [top, wall] = crease_planes();
@@ -4930,6 +5167,8 @@ mod tests {
         );
     }
 
+    /// Check the materialized point against the compacted three-plane result, exact
+    /// interpolation and the expression depth bound.
     #[test]
     fn surviving_crease_crossing_materializes_from_its_planes() {
         let [top, wall] = crease_planes();
@@ -5020,12 +5259,15 @@ mod tests {
         .point
     }
 
-    /// An expression deeper than any plane coefficient below.
+    /// A nested radical expression to exceed the fixture’s crease-plane depth.
     fn deep_positive() -> Real {
         let root = |value: i64| Real::from(value).sqrt().unwrap();
         ((root(2) + root(3)) * root(5) + root(7)) * root(11) + root(13)
     }
 
+    /// A tiny opaque determinant blocks direct division even though both endpoint sides
+    /// can be certified. Interpolation must retain the crease coordinates and the bounded
+    /// x residual.
     #[test]
     fn crease_crossing_with_an_undecided_cramer_division_interpolates() {
         // The crease y = 0, z = 1 of two axis planes, cut by a plane through
@@ -5105,6 +5347,8 @@ mod tests {
         assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
     }
 
+    /// Both crossing routes must preserve the shared radical y coordinate and constant z
+    /// coordinate.
     #[test]
     fn crease_crossing_keeps_a_shared_symbolic_coordinate() {
         // The supports z - a y + a t = 0 and z - b y + b t = 0, with a, b and
@@ -5376,6 +5620,8 @@ mod tests {
         assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
     }
 
+    /// Equal singleton slices must choose the lesser source recipe in either insertion
+    /// order.
     #[test]
     fn equal_slice_endpoints_choose_the_canonical_construction_identity() {
         let identity = |vertex| ConstructionVertexIdentity::Source { mesh: 0, vertex };
@@ -5402,8 +5648,91 @@ mod tests {
         assert_eq!(decisions.certainty(), crate::MeshCertainty::Certified);
     }
 
+    /// Unlike the synthetic ratio keys, these are proper crossings of
+    /// y = 0 or z = 0 landing on the x axis. Check the actual selected
+    /// position after terminal equality for every storage combination.
+    #[test]
+    fn symbolic_crossing_equality_retains_the_first_position() {
+        let axis = super::SupportLineAxis::X;
+        let left_plane =
+            Plane::from_coefficients(Real::zero(), Real::zero(), Real::one(), Real::zero());
+        let right_plane =
+            Plane::from_coefficients(Real::zero(), Real::one(), Real::zero(), Real::zero());
+        let left = Point3::new(Real::one(), Real::zero(), Real::zero());
+        let right = Point3::new(
+            Real::one() + terminally_unresolved_zero(),
+            Real::zero(),
+            Real::zero(),
+        );
+        let left_edge = [1, -1].map(|z| Point3::new(left.x.clone(), Real::zero(), Real::from(z)));
+        let right_edge = [1, -1].map(|y| Point3::new(right.x.clone(), Real::from(y), Real::zero()));
+        let point = |reverse, ratio| {
+            let (affine, [start, end], plane) = if reverse {
+                (&right, &right_edge, &right_plane)
+            } else {
+                (&left, &left_edge, &left_plane)
+            };
+            deferred_point_span(DeferredIntersectionPoint {
+                geometry: if ratio {
+                    let (coordinate_numerator, denominator) =
+                        super::exact_segment_plane_coordinate_ratio(plane, start, end, axis);
+                    DeferredIntersectionGeometry::SegmentPlane {
+                        ratio: DeferredSegmentPlaneRatio::Exact {
+                            coordinate_numerator,
+                            denominator,
+                            parameter_numerator: Real::one(),
+                            plane,
+                        },
+                        enclosure: None,
+                        start,
+                        end,
+                        crease: None,
+                    }
+                } else {
+                    affine_deferred_geometry(affine, axis)
+                },
+                identity: None,
+                discovery_order: (reverse, 0),
+            })
+        };
+        for left_ratio in [false, true] {
+            for right_ratio in [false, true] {
+                let intersect = |decisions: &DecisionContext| {
+                    intersect_deferred_spans(
+                        decisions,
+                        point(false, left_ratio),
+                        point(true, right_ratio),
+                    )
+                };
+                let strict =
+                    DecisionContext::new(&MeshContext::new(hyperlimit::PredicatePolicy::STRICT));
+                assert!(matches!(
+                    intersect(&strict),
+                    Err(HypermeshError::PredicateUndecided { .. })
+                ));
+                assert_eq!(strict.certainty(), crate::MeshCertainty::Certified);
+                let approximate = crate::test_support::approximate_decisions();
+                let ConstructedPairwiseIntersection::NonCoplanarPoint(contact) =
+                    intersect(&approximate).unwrap()
+                else {
+                    panic!("expected a single point")
+                };
+                assert_eq!(contact.point, left);
+                assert_eq!(
+                    approximate.certainty(),
+                    crate::MeshCertainty::Approximate512Consumed
+                );
+            }
+        }
+    }
+
+    /// Probe strict refusal and qualified point classification for synthetic affine and
+    /// ratio keys. The ratio payloads use placeholder endpoints, so this test checks only
+    /// the decision and receipt.
     #[test]
     fn symbolic_slice_endpoint_equality_obeys_terminal_policy() {
+        /// Build a synthetic singleton for ordering. The ratio’s key comes from the affine
+        /// position while its materialization uses the origin.
         fn point<'point>(
             origin: &'point Point3,
             affine: &'point Point3,

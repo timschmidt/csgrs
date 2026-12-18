@@ -94,6 +94,7 @@ fn scalar_sources_and_categories_survive_curve_and_modeling_wrappers() {
         );
         for wrapper in [
             ValidationError::from(projective),
+            ValidationError::from(hypermesh::HypermeshError::SegmentPlaneScalar(problem)),
             error,
             ValidationError::from(curve),
             ValidationError::from(problem),
