@@ -46,7 +46,11 @@ int write_string(const std::string &value, char *out, std::size_t out_len) {
 }
 
 CORE::BigRat rational(const char *text) {
-    CORE::BigRat value(text);
+    // The pinned string constructor discards the parse status and calls
+    // canonicalize even on a zero denominator. Keep its GMP base detection.
+    CORE::BigRat value;
+    if (!text || value.set(text, 0) != 0 || mpz_sgn(mpq_denref(value.mp())) == 0)
+        throw std::invalid_argument("invalid rational input");
     value.canonicalize();
     return value;
 }
@@ -210,6 +214,22 @@ static UnaryStatus unary_expression(int operation, const char *text, std::uint32
                                     CORE::Expr &result) {
     if (operation == 4 && root_degree == 0) return UnaryStatus::Invalid;
     const CORE::BigRat input = rational(text);
+    // CORE exits on domain errors, bypassing the adapter's exception handler.
+    switch (operation) {
+        case 2: case 4: // square and even-degree roots
+            if ((operation == 2 || root_degree % 2 == 0) && input < 0)
+                return UnaryStatus::Invalid;
+            break;
+        case 6: case 7: case 8: // logarithms
+            if (input <= 0) return UnaryStatus::Invalid;
+            break;
+        case 12: case 13: // asin and acos
+            if (input < -1 || input > 1) return UnaryStatus::Invalid;
+            break;
+        case 18: // zero is the only rational multiple of pi
+            if (input == 0) return UnaryStatus::Invalid;
+            break;
+    }
     switch (operation) {
         case 0: case 1: case 2: case 3: case 4: case 15: // algebraic
         case 9: case 11: case 12: case 14: // sin, tan, asin, atan
@@ -265,8 +285,17 @@ extern "C" double ec_expr_binary(
     const char *right,
     std::int64_t integer_parameter) {
     try {
-        const CORE::Expr a = expression(left);
-        const CORE::Expr b = expression(right);
+        const CORE::BigRat base = rational(left);
+        const CORE::BigRat other = rational(right);
+        if (operation == 3 && other == 0)
+            return std::numeric_limits<double>::quiet_NaN();
+        // CORE takes the absolute exponent in a signed long.
+        if (operation == 4 && ((base == 0 && integer_parameter < 0) ||
+                               integer_parameter <= std::numeric_limits<long>::min() ||
+                               integer_parameter > std::numeric_limits<long>::max()))
+            return std::numeric_limits<double>::quiet_NaN();
+        const CORE::Expr a(base);
+        const CORE::Expr b(other);
         CORE::Expr result;
         switch (operation) {
             case 0: result = a + b; break;

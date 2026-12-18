@@ -5,9 +5,11 @@
 //! with the corresponding Hyper APIs. Run native tests with one test thread.
 //! The external geometry implementation has failed under concurrent use.
 //!
-//! Inputs are small, valid comparison fixtures. Supply rational strings CORE
-//! can parse, without interior NULs, and respect each operation's mathematical
-//! domain. Interior NULs and violated shape assertions panic. Native assertions
+//! Inputs are small comparison fixtures. Rational text uses GMP base detection,
+//! including octal for a leading zero. A parse error or zero denominator yields
+//! status −4 for text outputs, −2 for comparison and unary sign, or NaN for
+//! floating observations. Respect each operation's mathematical domain.
+//! Interior NULs and violated shape assertions panic. Native assertions
 //! and process failures are outside the adapter's exception handling.
 //!
 //! Text outputs have a 65,536-byte limit including the terminator. A negative
@@ -138,7 +140,7 @@ unsafe extern "C" {
         denominator: *mut c_char,
         denominator_len: usize,
     ) -> c_int;
-    /// Approximate one rational-based expression. A zero nth-root degree gives NaN.
+    /// Approximate one rational-based expression. Invalid text, degree or domain gives NaN.
     fn ec_expr_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_double;
     /// Parse both strings, using the separate signed exponent for integer power.
     fn ec_expr_binary(
@@ -149,7 +151,7 @@ unsafe extern "C" {
     ) -> c_double;
     /// Convert π or e to binary64. Unknown selectors return NaN.
     fn ec_expr_constant(operation: c_int) -> c_double;
-    /// Return a sign, −2 on invalid selector, zero root degree or exception, or −3 on unproved zero.
+    /// Return a sign, −2 on invalid input or exception, or −3 on unproved zero.
     fn ec_expr_sign_unary(operation: c_int, value: *const c_char, root_degree: u32) -> c_int;
     /// Write integer text after floor for selector zero or ceiling otherwise.
     fn ec_expr_floor_ceil(
@@ -668,14 +670,17 @@ pub fn rational_parts(value: &str) -> Result<(String, String), OracleError> {
 
 /// Recognize exact zeros on rational inputs before constructing the unary
 /// expression, including acos(1). Otherwise return CORE's binary64 projection,
-/// which may underflow. A zero nth-root degree or caught exception yields NaN.
+/// which may underflow. Invalid text, degree or real domain and caught exceptions give NaN.
 pub fn expr_unary(operation: ExprUnary, value: &str, root_degree: u32) -> f64 {
     let value = c_string(value);
     // SAFETY: the C string lives through the call.
     unsafe { ec_expr_unary(operation as i32, value.as_ptr(), root_degree) }
 }
 
-/// Convert a binary CORE expression to binary64. Integer power uses the separate exponent.
+/// Convert a binary CORE expression to binary64. Invalid text, division by zero
+/// and negative powers of zero give NaN. Integer power parses both inputs and
+/// uses the separate exponent. Its magnitude must fit a C++ long or the result
+/// is NaN. Keep it small because CORE builds a factor per repetition.
 pub fn expr_binary(operation: ExprBinary, left: &str, right: &str, integer_parameter: i64) -> f64 {
     let left = c_string(left);
     let right = c_string(right);
@@ -700,7 +705,8 @@ pub fn expr_constant(operation: i32) -> f64 {
 /// rational argument identities establish zeros. Other signs come from
 /// CORE before binary64 projection. CORE can assert a conditional zero at
 /// its refinement limit. Such a zero returns −3, while an invalid root
-/// degree or caught exception returns −2. Neither code denotes a sign.
+/// degree, domain violation, invalid text or caught exception returns −2.
+/// Neither code denotes a sign.
 /// CORE supplies no separate certainty receipt and can log diagnostics.
 pub fn expr_sign_unary(operation: ExprUnary, value: &str, root_degree: u32) -> i32 {
     let value = c_string(value);

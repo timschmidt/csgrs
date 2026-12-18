@@ -8,16 +8,24 @@
 extern "C" {
 #endif
 
-/* All string-returning functions return the byte count, or a negative status. */
+/* The caller supplies live NUL-terminated rationals in GMP base-zero syntax.
+ * Parse failure and zero denominators are rejected before normalization.
+ * A single text output returns its byte count excluding NUL, a pair returns
+ * zero. Discard both outputs on error. Text buffer refusal returns -2 and
+ * caught exceptions (including invalid fractions) return -4. Comparison
+ * uses -2 for an exception, keeping -1 available for strictly less. */
 int ec_rational_binary(int operation, const char *left, const char *right, char *out, size_t out_len);
 int ec_rational_unary(int operation, const char *value, char *out, size_t out_len);
 int ec_rational_compare(const char *left, const char *right);
 int ec_rational_parts(const char *value, char *numerator, size_t numerator_len, char *denominator, size_t denominator_len);
 
+/* Binary64 observations use NaN for invalid text, real domain errors and
+ * caught exceptions. Power parses both arguments and requires an absolute
+ * exponent representable in long. Keep exponents small for CORE's product. */
 double ec_expr_unary(int operation, const char *value, uint32_t root_degree);
 double ec_expr_binary(int operation, const char *left, const char *right, int64_t integer_parameter);
 double ec_expr_constant(int operation);
-/* Rational input. Return -1, 0 or 1, -2 on invalid selector/degree or
+/* Rational input. Return -1, 0 or 1, -2 on invalid input or
    exception, and -3 for a native zero without an exact zero witness. */
 int ec_expr_sign_unary(int operation, const char *value, uint32_t root_degree);
 int ec_expr_floor_ceil(int operation, const char *value, char *out, size_t out_len);

@@ -59343,6 +59343,37 @@ Local evidence branch `rustdoc-native-memory-20261218` at
 `f6da59903e23f3ba7958499d3d58349a26f708bc` retains `docs/evidence/2026-12-18-native-memory`
 (27 files, 570,331 bytes, digest `139252120f56ede28c509e524eaa1de0e49bb525c1450c052fec45ab329bb4cb`).
 
+## Native scalar input and domain checks (18 December 2026)
+
+Reviewed the declarations in `crates/comparisons/cpp/exactcore_oracle.h`
+against `crates/comparisons/cpp/exactcore_oracle.cpp` and the wrappers
+in `crates/comparisons/src/lib.rs`. At `145f3e4674019cde009965f1ab476f9fbb1b7603`, the
+pinned rational constructor ignored parse failures. Malformed inputs
+returned ordinary numbers and a zero denominator caused SIGFPE. All
+18 invalid domain probes terminated their individual processes.
+Reproduced the Rust failures in `crates/comparisons/tests/scalars.rs`.
+
+Check the base-zero parser status and raw denominator before
+canonicalization. Reject invalid roots, logarithms, inverse sine and
+cosine, cotangent of zero, division by zero and negative powers of
+zero before construction. Reject exponents whose magnitude exceeds
+the signed long used by the native product. The existing status or
+NaN channels now carry those failures (P6, P35–P38). Large valid
+exponents remain outside practical small-fixture use. This does not
+certify CORE projections or other native input domains.
+
+C probes returned five text errors, eight failed signs and ten NaNs.
+Valid prefixed and signed fractions survived. All 13 scalar tests passed
+in both feature sets. Serial comparison suites passed 103 default and
+141 all-feature tests with 13 and 18 existing ignores, respectively.
+Private HTML, JSON, expanded tests, Clippy, formatting, 22 inventory
+tests and 115 integration digests passed. Each library inventory still
+has 23 derived gaps. Full workflows waived.
+
+Local evidence branch `rustdoc-oracle-inputs-20261218` at
+`3915204d3244a23868200b934913ae578cd23a22` retains `docs/evidence/2026-12-18-oracle-inputs`
+(36 files, 610,980 bytes, digest `89d95701ca102a4e4f23c092cffb3b1e800d3d9843d42fe5edd0439961c29495`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

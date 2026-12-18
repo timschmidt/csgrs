@@ -469,3 +469,64 @@ fn native_unary_zeros_follow_the_exact_input() {
     assert_eq!(expr_sign_unary(ExprUnary::Cos, "0", 0), 1);
     assert_eq!(expr_sign_unary(ExprUnary::Exp, "0", 0), 1);
 }
+
+/// Incomplete fractions and zero denominators must never reach canonicalization.
+/// Keep GMP's base detection, signed denominators and legitimate zeros.
+#[test]
+fn rational_text_must_parse_before_normalization() {
+    use exactcore_hyper_comparison::{ComplexBinary, complex_binary, complex_norm_squared};
+    for bad in ["x", "", "1x", "1/", "0/0", "4/00", "7/-0"] {
+        assert_eq!(rational_parts(bad).unwrap_err().status, -4, "{bad:?}");
+        assert_eq!(rational_compare("0", bad).unwrap_err().status, -2);
+        assert_eq!(
+            rational_binary(RationalBinary::Add, "1", bad)
+                .unwrap_err()
+                .status,
+            -4
+        );
+        assert_eq!(
+            rational_unary(RationalUnary::Absolute, bad)
+                .unwrap_err()
+                .status,
+            -4
+        );
+        assert_eq!(expr_floor_ceil(false, bad).unwrap_err().status, -4);
+        assert_eq!(
+            complex_binary(ComplexBinary::Add, ("0", "0"), (bad, "1"))
+                .unwrap_err()
+                .status,
+            -4
+        );
+        assert_eq!(complex_norm_squared("1", bad).unwrap_err().status, -4);
+        assert!(expr_unary(ExprUnary::Negate, bad, 0).is_nan());
+        assert!(expr_binary(ExprBinary::IntegerPower, "2", bad, 2).is_nan());
+        assert_eq!(expr_sign_unary(ExprUnary::Sin, bad, 0), -2);
+    }
+    assert_eq!(rational_parts("0x10/02").unwrap(), ("8".into(), "1".into()));
+    assert_eq!(rational_parts("3/-9").unwrap(), ("-1".into(), "3".into()));
+    assert_eq!(rational_parts("0/7").unwrap(), ("0".into(), "1".into()));
+}
+
+/// Reject rational inputs outside the real operation's domain before
+/// the pinned CORE implementation terminates the process.
+#[test]
+fn native_expression_domain_checks_precede_construction() {
+    for (operation, text) in [
+        (ExprUnary::Sqrt, "-1"),
+        (ExprUnary::RootN, "-3"),
+        (ExprUnary::Ln, "0"),
+        (ExprUnary::Log2, "-1"),
+        (ExprUnary::Log10, "0"),
+        (ExprUnary::Asin, "-2"),
+        (ExprUnary::Acos, "2"),
+        (ExprUnary::Cot, "0"),
+    ] {
+        assert!(expr_unary(operation, text, 2).is_nan());
+        assert_eq!(expr_sign_unary(operation, text, 2), -2);
+    }
+    assert!(expr_binary(ExprBinary::Divide, "1", "0", 0).is_nan());
+    assert!(expr_binary(ExprBinary::IntegerPower, "0", "0", -1).is_nan());
+    assert!(expr_binary(ExprBinary::IntegerPower, "1", "1", i64::MIN).is_nan());
+    assert_eq!(expr_binary(ExprBinary::IntegerPower, "0", "0", 0), 1.0);
+    assert_eq!(expr_unary(ExprUnary::RootN, "-8", 3), -2.0);
+}
