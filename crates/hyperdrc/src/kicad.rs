@@ -56,7 +56,10 @@ use crate::{LayerMetadata, PcbGeometryUncertainty, Scalar};
 /// circles retain decimal coordinates, as do board circles, lines,
 /// rectangles, polygon vertices and zone boundaries. Malformed polygon
 /// vertices and invalid widths on consumed graphic strokes leave a failed
-/// profile. A direct width takes precedence over nested stroke widths.
+/// profile. Filled graphic polygons require at least three positions
+/// excluding a repeated closing point. Open strokes require two. Short
+/// zone outlines are handled separately and still skipped.
+/// A direct width takes precedence over nested stroke widths.
 /// Only an absent width selects a default. Panel lines and sampled board
 /// curves apply a 0.01 mm minimum after validation. A positive width that
 /// cannot project for chord sampling leaves a failure as well.

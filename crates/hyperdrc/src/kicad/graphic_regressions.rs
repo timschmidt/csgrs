@@ -540,3 +540,73 @@ fn invalid_graphic_width_cannot_be_clamped_to_board_floor() {
         scalar("0.05")
     );
 }
+
+/// An incomplete filled polygon cannot disappear into another part of
+/// the board or leave that part as the entire accepted profile.
+#[test]
+fn short_graphic_polygon_invalidates_board_profile() {
+    for layer in ["Panel", "Edge.Cuts"] {
+        for points in ["", "(xy 1 0)", "(xy 1 0) (xy 2 0)"] {
+            let model = board(&format!(
+                "(gr_rect (start 2 2) (end 4 4) (layer {layer}))
+                (gr_poly (pts {points}) (layer {layer}))"
+            ));
+            let profile = if layer == "Panel" {
+                model.panel_features
+            } else {
+                model.board_outline
+            };
+            let profile = profile.unwrap();
+            assert!(profile.try_area().is_err(), "{layer} {points}");
+            assert!(profile.try_is_empty().is_err());
+        }
+    }
+}
+
+/// Require the minimum number of source positions for the selected
+/// fill or stroke before considering any custom pad fallback rectangle.
+#[test]
+fn short_graphic_polygon_prevents_custom_pad_substitution() {
+    for art in [
+        "(fill yes) (pts (xy 1 1) (xy 2 2))",
+        "(fill no) (pts (xy 1 1))",
+        "(fill yes)",
+    ] {
+        for prior in ["", "(gr_line (start 0 0) (end 0 2) (width 1))"] {
+            let model = board(&format!(
+                "(footprint X (pad 1 smd custom (size 8 8) (layers F.Cu)
+                    (primitives {prior} (gr_poly {art}))))"
+            ));
+            assert_eq!(model.copper.len(), 1);
+            assert!(model.copper[0].region.try_area().is_err(), "{prior} {art}");
+            assert!(model.all_copper().is_err());
+        }
+    }
+}
+
+/// An open two-point stroke has one butt-ended strip. A filled pair
+/// or a lone vertex cannot define the requested copper geometry.
+#[test]
+fn short_graphic_polygon_depends_on_fill_and_selected_layer() {
+    let pair = "(xy 1 1) (xy 3 1)";
+    let art = |layer: &str, fill: &str, points: &str| {
+        format!(
+            "(footprint X (at 10 20 90)
+            (fp_poly (pts {points}) (width 0.2) (fill {fill}) (layer {layer})))"
+        )
+    };
+    let strip = board(&art("F.Cu", "no", pair));
+    assert_eq!(strip.copper.len(), 1);
+    let region = strip.all_copper().unwrap();
+    assert_eq!(region.try_area().unwrap(), scalar("0.4"));
+    assert_eq!(
+        region.classify_xy(scalar("11.1"), 18.into()),
+        Ok(hypercurve::RegionPointLocation::Boundary)
+    );
+    for (fill, points) in [("yes", pair), ("no", "(xy 1 1)"), ("no", "")] {
+        assert!(board(&art("F.SilkS", fill, points)).copper.is_empty());
+        let model = board(&art("F.Cu", fill, points));
+        assert_eq!(model.copper.len(), 1);
+        assert!(model.all_copper().is_err(), "{fill} {points}");
+    }
+}

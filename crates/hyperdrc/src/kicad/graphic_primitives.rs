@@ -220,17 +220,19 @@ pub(super) fn vertices(item: &Sexp) -> Result<Vec<[Scalar; 2]>, PcbGeometryUncer
 /// Require three positions for a filled polygon. For an unfilled path,
 /// stroke the source sides with perpendicular ends and a positive width.
 /// Keep a two-point line open. Close longer paths once, skipping repeated
-/// neighbors. Separate rectangles can leave gaps at turns.
+/// neighbors. Separate rectangles can leave gaps at turns. A short
+/// path leaves a failed source so a pad cannot use its fallback size
+/// or publish only the other primitives.
 pub(super) fn polygon_polygons(points: &[[Scalar; 2]], item: &Sexp, filled: bool) -> Vec<Polygon> {
     if filled {
-        return if points.len() < 3 {
-            vec![]
-        } else {
-            vec![Polygon::from_source_ring(points)]
-        };
+        return vec![Polygon::from_source_ring(points)];
     }
     if points.len() < 2 {
-        return vec![];
+        return vec![failed(crate::operations::failure(
+            "kicad-polygon",
+            item.list_name(),
+            "a stroked path requires at least two positions",
+        ))];
     }
     let width = match Stroke::Copper.width(item) {
         Ok(width) if width == Scalar::zero() => return vec![],

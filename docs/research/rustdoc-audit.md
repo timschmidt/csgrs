@@ -58296,6 +58296,34 @@ Local evidence branch `rustdoc-graphic-widths-20261218` at
 `dd4a4eda090569dfea157c5922ea42fe6f4a4527` retains `docs/evidence/2026-12-18-graphic-widths`
 (27 files, 797,104 bytes, digest `afaed57528615b64f310e7e8a12f90f8bf582ae506b1f47193e2aa9319469b6d`).
 
+## Underdefined KiCad graphic polygons (18 December 2026)
+
+At `4bc2ddd5a1fffad274bbee65cd9b672809f69728`, three new probes through
+`crates/hyperdrc/src/kicad/graphic_regressions.rs` reproduced an
+accepted partial board profile, a substituted custom pad and missing
+footprint copper (P6, P26, P30). In
+`crates/hyperdrc/src/kicad/graphic_primitives.rs` route filled polygons
+through the same native ring validation for every length. Keep a failed
+source for a stroked path with fewer than two positions. Verified the
+area and boundary of a rotated open two-point stroke and exclusion of
+artwork confined to noncopper layers. Documented the distinction in
+`crates/hyperdrc/src/kicad.rs` and
+`crates/hyperdrc/src/kicad/README.md`. The separate rule for short
+zone outlines is unchanged. Degenerate strokes and other skipped
+custom primitives still require separate review.
+
+The CLI recorded uncertainty for a two-point filled outline and passed
+a complete triangle. Passed 99 focused and 105 downstream tests, Clippy,
+formatting, 20 scope and registration tests, 115 integration digests
+and all-feature private HTML and JSON. HyperDRC documented 2,394 of
+2,394 registered library tests and all 4,582 ordinary and 5,151 test
+nonderived items in these inventories. 781 ordinary and 788 test derived
+members lack direct text. Full workflows waived.
+
+Local evidence branch `rustdoc-short-graphics-20261218` at
+`50d2df821912a87938adcbe31ea7997ef5583ae2` retains `docs/evidence/2026-12-18-short-graphics`
+(21 files, 763,713 bytes, digest `53a8ab4a345f3c3460c0f4e74c0d22a384e18c80bd3643f1da8b56dc04121cde`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
@@ -58332,8 +58360,8 @@ Check collinear collapse, optional represented-center projection failures
 and the retained unit-interval cache across changes in certainty.
 Review IPC-D-356 source association in mixed fabrication packages,
 access-side alias handling and propagation of rejected rows through
-release policy. Check the remaining fallback after skipped custom primitives,
-short polygons and justified text at nonzero
+release policy. Check the remaining fallback after skipped custom primitives
+and justified text at nonzero
 angles. Trace multilayer zone semantics and sampled outline traversal.
 Revisit the round-cap track cost on the same board fixtures.
 Check malformed drill fields and finite graphics placement

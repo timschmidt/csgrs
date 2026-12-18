@@ -112,6 +112,11 @@ widths that overflow or round to zero in a required binary64 chord sampler.
 Check the region before using it. Straight source strokes can retain a
 width such as `1e-400` mm without that projection.
 
+A filled graphic polygon needs at least three positions before closure.
+Two positions can define a single open stroke on unfilled artwork.
+Too few positions leave a failed profile, including on custom pads.
+Zone outlines have a separate rule that skips lists shorter than three.
+
 The model intentionally stores copper as independent features with layer, net,
 kind, region, and location. This keeps board-level checks simple: they can
 filter by layer, compare nets, aggregate copper by layer, and report point
