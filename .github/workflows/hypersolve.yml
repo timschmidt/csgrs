@@ -6,6 +6,7 @@ on:
     paths:
       - "crates/hypersolve/**"
       - "crates/hyperinterval/**"
+      - "scripts/check_rustdoc_tests.py"
       - "crates/hyperlattice-interval/**"
       - "crates/hyperlattice/**"
       - "crates/hyperlimit/**"
@@ -17,6 +18,7 @@ on:
     paths:
       - "crates/hypersolve/**"
       - "crates/hyperinterval/**"
+      - "scripts/check_rustdoc_tests.py"
       - "crates/hyperlattice-interval/**"
       - "crates/hyperlattice/**"
       - "crates/hyperlimit/**"

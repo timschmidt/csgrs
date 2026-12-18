@@ -47,6 +47,8 @@ jobs:
         run: python3 -B scripts/test-size-artifacts.py
       - name: Check cross-stack gate coverage and phase selection
         run: python3 -B scripts/test-prepared-gate.py
+      - name: Test Cargo and libtest evidence for native and WASI suites
+        run: python3 -B crates/hyperinterval/conformance/test_wasi_libtest.py
       - name: Check documentation inside Rust blocks
         shell: bash
         run: |

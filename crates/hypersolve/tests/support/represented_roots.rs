@@ -339,6 +339,35 @@ fn assert_selects_impl(
     value: &Real,
     minimal: Option<&[Rational]>,
 ) {
+    match check_selection(representation, value, minimal) {
+        Ok(()) => {}
+        Err(OwnershipError::ExcludedLowerEndpoint) => {
+            panic!("the expected value is the excluded lower endpoint")
+        }
+        Err(OwnershipError::RootCount(count)) => panic!("owned distinct-root count: {count}"),
+    }
+}
+
+/// Two failures deliberately exercised on targets without panic unwinding.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnershipError {
+    /// The expected value is not strictly above an unwitnessed lower bound.
+    ExcludedLowerEndpoint,
+    /// The number of owned rational-polynomial roots differs from one.
+    RootCount(
+        /// Distinct roots including the lower endpoint only for closed brackets.
+        usize,
+    ),
+}
+
+/// Run the same selection oracle on positive and negative fixtures. Return
+/// the two ownership failures under test. Invalid structure, failed incidence,
+/// inconclusive signs and the other violated invariants still panic.
+pub fn check_selection(
+    representation: &AlgebraicRootRepresentation,
+    value: &Real,
+    minimal: Option<&[Rational]>,
+) -> Result<(), OwnershipError> {
     assert!(representation.is_valid(), "{:?}", representation.validation);
     assert_eq!(
         validate_algebraic_root_representation(representation, PredicatePolicy::STRICT).status,
@@ -376,24 +405,19 @@ fn assert_selects_impl(
         assert_equal(point, value);
     }
     if certified_sign(&(&interval.upper - &interval.lower)) == RealSign::Zero {
-        return; // Polynomial incidence and singleton containment were checked above.
+        return Ok(()); // Polynomial incidence and singleton containment were checked above.
     }
-    if witness.is_none() {
-        assert_eq!(
-            certified_sign(&(value - &interval.lower)),
-            RealSign::Positive,
-            "the expected value is the excluded lower endpoint"
-        );
+    if witness.is_none() && certified_sign(&(value - &interval.lower)) != RealSign::Positive {
+        return Err(OwnershipError::ExcludedLowerEndpoint);
     }
     if let Some(polynomial) = rational_polynomial {
         let [lower, _] = interval.lower.certified_rational_interval(-160).unwrap();
         let [_, upper] = interval.upper.certified_rational_interval(-160).unwrap();
         let include_lower = witness.is_some() && evaluate_rational(&polynomial, &lower).is_zero();
-        assert_eq!(
-            sturm_root_count(&polynomial, &lower, &upper) + usize::from(include_lower),
-            1,
-            "owned distinct-root count"
-        );
+        let count = sturm_root_count(&polynomial, &lower, &upper) + usize::from(include_lower);
+        if count != 1 {
+            return Err(OwnershipError::RootCount(count));
+        }
     } else if coefficients.len() != 2 {
         // A quadratic over an irrational coefficient field has at most one other root.
         assert_eq!(coefficients.len(), 3, "oracle supports linear or quadratic");
@@ -407,6 +431,7 @@ fn assert_selects_impl(
             "a second root lies in the isolator"
         );
     }
+    Ok(())
 }
 
 /// Extract a decided result and report any unexpected uncertainty.

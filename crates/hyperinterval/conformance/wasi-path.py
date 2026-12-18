@@ -11,6 +11,11 @@ from wasi_libtest import ROOT, RUNNER, TARGET, build_tests, completed, execute, 
 
 
 def main():
+    """Require matching nonempty inventories, two seeded passes and identical schedule bytes.
+
+    Use a fresh report directory. A failed run can leave per-suite transcripts
+    there. The JSON report is written only after the example comparison.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", default="stable")
     parser.add_argument("--output", type=Path, required=True)

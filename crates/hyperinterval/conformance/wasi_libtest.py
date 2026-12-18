@@ -5,37 +5,87 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts"))
+from check_rustdoc_tests import libtest_names
+
 RUNNER = ROOT / "crates/hyperlattice-interval/conformance/run-wasi-test.mjs"
 TARGET = "wasm32-wasip1"
 
 
 def build_tests(cargo, selection, env):
+    """Select distinct test executables from one successful Cargo invocation."""
     output = subprocess.check_output([*cargo, *selection, "--no-run", "--message-format=json-render-diagnostics"],
                                      env=env, cwd=ROOT, text=True)
     executables = {}
+    finished = False
     for row in map(json.loads, output.splitlines()):
-        if row.get("executable") and row["profile"]["test"]:
+        if finished:
+            raise SystemExit("Unexpected Cargo output after build completion")
+        if row["reason"] == "build-finished":
+            if row.get("success") is not True:
+                raise SystemExit("Unsuccessful Cargo test build")
+            finished = True
+        elif row["reason"] == "compiler-artifact" and row.get("executable") and row["profile"]["test"] is True:
             name = row["target"]["name"]
-            if name in executables:
+            if name in executables or row["executable"] in executables.values():
                 raise SystemExit(f"Duplicate test executable for {name}")
             executables[name] = row["executable"]
+    if not finished or not executables:
+        raise SystemExit("Incomplete or empty Cargo test build")
     return executables
 
 
 def test_names(command):
+    """Reject partial or duplicated listings. Callers decide which empty suites are legal."""
     listing = subprocess.check_output([*command, "--list"], cwd=ROOT, text=True, stderr=subprocess.PIPE)
-    return set(re.findall(r"^(\S+): test$", listing, re.MULTILINE))
+    if listing.rstrip() == "0 tests, 0 benchmarks":
+        return set()
+    try:
+        counts = libtest_names(listing)
+    except ValueError as error:
+        raise SystemExit(f"Invalid test inventory for {command}: {error}") from error
+    if any(count != 1 for count in counts.values()):
+        raise SystemExit(f"Duplicate test names for {command}")
+    return set(counts)
 
 
 def completed(transcript, expected):
-    return (f"test result: ok. {len(expected)} passed; 0 failed; 0 ignored;" in transcript
-            and set(re.findall(r"^test (\S+) \.\.\. ", transcript, re.MULTILINE)) == expected)
+    """Check one libtest run including its counts, unique cases and final statuses.
+
+    Callers check process exit separately. The maintained suites print ordinary
+    libtest rows or single-threaded evidence ending in a separate ok line.
+    Platform probes may intentionally select zero tests. Filter counts depend
+    on the caller's exact selection. This checks structure, not evidence content.
+    """
+    count = len(expected)
+    starts = list(re.finditer(r"^running (\d+) tests?$", transcript, re.MULTILINE))
+    ends = list(re.finditer(r"^test result: .*$", transcript, re.MULTILINE))
+    if len(starts) != 1 or len(ends) != 1 or int(starts[0][1]) != count:
+        return False
+    start, end = starts[0], ends[0]
+    if start.end() >= end.start() or not re.fullmatch(
+        rf"test result: ok\. {count} passed; 0 failed; 0 ignored; 0 measured; "
+        r"\d+ filtered out; finished in \d+(?:\.\d+)?s", end[0]
+    ):
+        return False
+    rows = list(re.finditer(r"^test (\S+)(?: - should panic)? \.\.\. ", transcript, re.MULTILINE))
+    if len(rows) != count or {row[1] for row in rows} != expected:
+        return False
+    for row, following in zip(rows, [*rows[1:], end]):
+        if not start.end() < row.start() < end.start():
+            return False
+        status = transcript[row.end():following.start()].rstrip()
+        if status != "ok" and not status.endswith("\nok"):
+            return False
+    return True
 
 
 def execute(command, log, env=None):
+    """Retain merged output on disk and return the exit status and decoded transcript."""
     # Node's WASI stdout can return EAGAIN on a full pipe. Write large trace
     # transcripts directly to a regular file so guest println! completes.
     with log.open("w") as stream:

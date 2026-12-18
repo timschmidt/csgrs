@@ -46,8 +46,8 @@ def function_documented(tail, name):
     return documented
 
 
-def check_test_list(rows, listing):
-    """Compare qualified names and multiplicities with a complete test-only libtest listing."""
+def libtest_names(listing):
+    """Count qualified names in a complete nonempty test-only libtest listing."""
     lines = listing.splitlines()
     summary = lines and re.fullmatch(r"(\d+) tests?, 0 benchmarks", lines[-1])
     if not summary or len(lines) < 3 or lines[-2] != "":
@@ -60,6 +60,12 @@ def check_test_list(rows, listing):
         names[name] += 1
     if sum(names.values()) != int(summary[1]):
         raise ValueError("libtest --list count disagrees with its entries")
+    return names
+
+
+def check_test_list(rows, listing):
+    """Compare qualified names and multiplicities with a complete test-only libtest listing."""
+    names = libtest_names(listing)
     expanded = Counter(row[0] for row in rows)
     if names != expanded:
         raise ValueError(f"libtest names disagree: missing from expansion {dict(names - expanded)}, "

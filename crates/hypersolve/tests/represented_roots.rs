@@ -184,9 +184,18 @@ fn repeated_partition_endpoint_keeps_the_selected_root() {
 /// An unwitnessed positive-width partition cannot select its lower endpoint,
 /// even when that endpoint solves the defining equation exactly.
 #[test]
-#[should_panic(expected = "the expected value is the excluded lower endpoint")]
+#[cfg_attr(
+    panic = "unwind",
+    should_panic(expected = "the expected value is the excluded lower endpoint")
+)]
 fn oracle_rejects_an_excluded_lower_root() {
-    assert_selects(&unchecked_root(ints(&[0, 1]), int(0), int(1)), &int(0));
+    let root = unchecked_root(ints(&[0, 1]), int(0), int(1));
+    assert_eq!(
+        check_selection(&root, &int(0), None),
+        Err(OwnershipError::ExcludedLowerEndpoint)
+    );
+    #[cfg(panic = "unwind")]
+    assert_selects(&root, &int(0));
 }
 
 /// Check singleton and half-open uniqueness over irrational coefficients
@@ -206,10 +215,15 @@ fn oracle_distinguishes_repeated_and_excluded_quadratic_roots() {
 /// An exact witness includes a root at the lower end of a closed bracket.
 /// A second root at its upper end makes the claimed count invalid.
 #[test]
-#[should_panic(expected = "owned distinct-root count")]
+#[cfg_attr(panic = "unwind", should_panic(expected = "owned distinct-root count"))]
 fn oracle_rejects_a_witnessed_box_with_two_roots() {
     let mut both = unchecked_root(ints(&[0, -1, 1]), int(0), int(1));
     both.interval.exact_root = Some(int(0));
+    assert_eq!(
+        check_selection(&both, &int(0), None),
+        Err(OwnershipError::RootCount(2))
+    );
+    #[cfg(panic = "unwind")]
     assert_selects(&both, &int(0));
 }
 

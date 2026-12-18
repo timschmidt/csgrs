@@ -58504,6 +58504,53 @@ Local evidence branch `rustdoc-prepared-gate-20261218` at
 `833ea6cf1b760c7e36dc75cf900afd9586015536` retains `docs/evidence/2026-12-18-prepared-gate`
 (23 files, 532,075 bytes, digest `5a152be74aa3c27e269d197008d5be5c3209dd568a166563046f27e18101f12c`).
 
+## WASI test evidence and solver coverage (18 December 2026)
+
+At `be6b954ee67aae34771268f83d323738d5fef6aa` reproduced 26 failures in the initial
+conformance reader probes. `crates/hyperinterval/conformance/wasi_libtest.py`
+now requires completed Cargo records, distinct executables, a complete
+listing and one passing result for every expected case (P26, P35–P37).
+Reuse the count parser in `scripts/check_rustdoc_tests.py`. Keep explicit
+empty listings for callers that allow them. Documented
+`crates/hyperinterval/conformance/wasi-path.py` and added
+`crates/hyperinterval/conformance/test_wasi_libtest.py` to
+`.github/workflows/workspace.yml`. Covered the shared parser in
+`scripts/test-workflow-paths.py`, `.github/workflows/hyperinterval.yml`,
+`.github/workflows/hyperdynamics.yml` and `.github/workflows/hypersolve.yml`.
+
+The full solver replay first stopped at the 32-bit degree-overflow test in
+`crates/hypersolve/src/modular_gcd.rs` (709 host and 710 guest registrations)
+and then at six affine replies against an expected two.
+`crates/hyperinterval/conformance/wasi-solver.py` requires the overflow
+witness on 32-bit targets. Require two identical native-matched rows per
+Lagrange, mean-value and adaptive form from
+`crates/hypersolve/tests/program_taylor_affine.rs`. The aborting
+guest skipped both panic-based oracle regressions. In
+`crates/hypersolve/tests/support/represented_roots.rs` expose excluded
+lower endpoints and incorrect root counts as test-only errors. Assert
+both exact outcomes in `crates/hypersolve/tests/represented_roots.rs`
+and retain the panic checks when unwinding is available. All 78 root
+tests now run on WASI. The completed solver run passed 1,981 direct
+guest tests, 18 fresh replay cases and seven native platform cases.
+All 4,212 Horner dispatch windows matched. Across the eight affected
+all-feature harnesses, 181 native tests passed, 181 expanded registrations
+and 819 non-derived items have prose. 119 derived members lack direct
+prose. Clippy and private HTML and JSON builds passed.
+
+Used Node 24.22.3 with stable Rust. Rust 1.95.0 and stable had identical
+Hyperpath inventories (633 tests) and schedule output.
+`crates/hyperinterval/conformance/wasi-dynamics.py` passed 203 direct
+guest tests, 21 fresh replay cases and three native platform cases.
+`crates/hyperinterval/conformance/wasi-tests.py` passed 315 guest,
+nine native and five fresh replays with Clang 19 after correcting the
+local linker path. This checks the maintained transcripts, not arbitrary
+test output. Five reader tests, workflow path checks, Zizmor, formatting,
+22 inventory tests and 115 integration digests passed. Full workflows waived.
+
+Local evidence branch `rustdoc-wasi-listings-20261218` at
+`c40597de0c8cb5f85fe95e3260b2b584d21bb29d` retains `docs/evidence/2026-12-18-wasi-listings`
+(92 files, 1,144,058 bytes, digest `ba39ceb632ca616e1ee7cf33bed0d4e30447f59918e115c3815b7ca9d6312f4e`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

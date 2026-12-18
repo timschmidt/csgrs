@@ -1,4 +1,4 @@
-"""Guard the repository's explicit path lists for host library checks.
+"""Guard the repository's explicit path lists for host libraries and WASI drivers.
 
 Read the double-quoted block lists used in hyper*.yml. This checks the
 paths selected for push and pull_request, independently of branch filters.
@@ -54,9 +54,12 @@ class WorkflowPaths(unittest.TestCase):
         self.assertTrue(workflows)
         for workflow in workflows:
             required = required_paths(workflow.stem)
+            source = workflow.read_text()
+            if "hyperinterval/conformance/wasi-" in source:
+                required.update({"crates/hyperinterval/**", "scripts/check_rustdoc_tests.py"})
             for event in ("push", "pull_request"):
                 with self.subTest(workflow=workflow.name, event=event):
-                    selected = event_paths(workflow.read_text(), event)
+                    selected = event_paths(source, event)
                     self.assertFalse(required - selected, sorted(required - selected))
 
 

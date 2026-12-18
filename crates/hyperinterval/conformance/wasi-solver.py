@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -17,6 +18,9 @@ INTERVAL_SUITES = {
     "krawczyk_multivariate_certainty", "krawczyk_univariate_algebraic", "program_jacobian_trace",
     "real_interval_enclosures", "real_interval_migration_contract", "trivariate_arithmetic",
 }
+
+# program_taylor_affine replays the same composed map twice per remainder form.
+AFFINE_FORMS = ("Lagrange", "MeanValue", "Adaptive")
 
 # Native parents retain their input generation, invalid-input checks and output assertions.
 # Each row specifies the exact guest child, the input it consumes and the expected call count.
@@ -40,7 +44,8 @@ REPLAYS = {
     "program_jacobian": {
         "fresh_process_replay_regenerates_partials_from_source_and_variables": (None, "HYPERSOLVE_JACOBIAN_REPLAY", 1)},
     "program_taylor_affine": {
-        "fresh_process_replay_validates_source_and_composed_map": (None, "HYPERSOLVE_TAYLOR_AFFINE_REPLAY", 2)},
+        "fresh_process_replay_validates_source_and_composed_map": (
+            None, "HYPERSOLVE_TAYLOR_AFFINE_REPLAY", 2 * len(AFFINE_FORMS))},
     "program_taylor_composition": {
         "fresh_process_replay_rebuilds_both_certificates_and_generated_chain": (
             None, "HYPERSOLVE_TAYLOR_COMPOSITION_REPLAY", 2)},
@@ -132,6 +137,17 @@ def replay_child(args):
             print(json.dumps(actual), file=evidence)
 
 
+def check_affine_records(records):
+    """Require two identical native-matched rows per form, including work counters."""
+    if len(records) != 2 * len(AFFINE_FORMS):
+        raise SystemExit("Incomplete Taylor affine replay")
+    for index, form in enumerate(AFFINE_FORMS):
+        first, second = records[2 * index:2 * index + 2]
+        if (len(first) != 1 or first != second or not first[0].startswith("AFFINE ")
+                or json.loads(first[0].removeprefix("AFFINE "))[0]["form"] != form):
+            raise SystemExit(f"Missing or inconsistent {form} affine replay")
+
+
 def run_parent(output, suite, case, child, key, count, guest, host):
     stem = output / f"{suite}.{case}"
     receipt = Path(str(stem) + ".children")
@@ -150,8 +166,26 @@ def run_parent(output, suite, case, child, key, count, guest, host):
         records = [json.loads(line) for line in receipt.with_suffix(".records.jsonl").read_text().splitlines()]
         if len(records) != count or not all(records):
             raise SystemExit(f"Missing native/WASI evidence records for {case}")
+        if key == "HYPERSOLVE_TAYLOR_AFFINE_REPLAY":
+            check_affine_records(records)
         return sum(map(len, records))
     return 0
+
+
+# This test constructs a degree bound of 2^32. Its overflow precondition
+# holds on wasm32 and other 32-bit targets, not on 64-bit hosts.
+DEGREE_OVERFLOW = "modular_gcd::tests::extension_resultant_degree_does_not_wrap_to_a_constant"
+
+
+def check_inventory(suite, guest, host, host32):
+    """Require the overflow witness on each 32-bit target and exact agreement elsewhere."""
+    if suite == "hypersolve":
+        if DEGREE_OVERFLOW not in guest or (DEGREE_OVERFLOW in host) != host32:
+            raise SystemExit("Missing or misplaced 32-bit resultant degree witness")
+        if not host32:
+            host = host | {DEGREE_OVERFLOW}
+    if not guest or guest != host:
+        raise SystemExit(f"Empty or unequal inventories for {suite}: {guest ^ host}")
 
 
 def main():
@@ -167,7 +201,9 @@ def main():
     selection = ["--lib", "--tests"]
     guests = build_tests([*cargo, "--target", TARGET], selection, env)
     hosts = build_tests(cargo, selection, env | {"HYPERSOLVE_REPLAY_DRIVER": str(Path(__file__).resolve())})
-    required = INTERVAL_SUITES | REPLAYS.keys() | HOST_CASES.keys()
+    cfg = subprocess.check_output(["rustc", f"+{args.toolchain}", "--print", "cfg"], text=True)
+    host32 = 'target_pointer_width="32"' in cfg.splitlines()
+    required = {"hypersolve"} | INTERVAL_SUITES | REPLAYS.keys() | HOST_CASES.keys()
     if set(hosts) != set(guests) or not required <= guests.keys():
         raise SystemExit("Missing test binaries or incompatible native and guest inventories")
     report = {"guest": {}, "fresh_replays": {}, "host_only": {}, "dispatch_windows": {}, "replay_records": {}}
@@ -175,8 +211,7 @@ def main():
         command = ["node", str(RUNNER), guest]
         names = test_names(command)
         host_names = test_names([hosts[suite]])
-        if not names or names != host_names:
-            raise SystemExit(f"Empty or unequal inventories for {suite}: {names ^ host_names}")
+        check_inventory(suite, names, host_names, host32)
         replays = REPLAYS.get(suite, {})
         host_cases = HOST_CASES.get(suite, {})
         modes = HORNER if suite == "hypersolve" else {}
