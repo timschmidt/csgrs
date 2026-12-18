@@ -57203,6 +57203,37 @@ Local evidence branch `rustdoc-curve-fixtures-20261218` at
 `3acef620130556dac8a13fe4d8e5c53da1816466` retains `docs/evidence/2026-12-18-curve-fixtures`
 (29 files, 774,770 bytes, digest `5b167c1e02c79bdbef82a8c500656c8f64178672d04e315b1a1dee93e43e856d`).
 
+## Hypercurve contacts and source correspondence (18 December 2026)
+
+At `98b2af5e3150a8dc7633dd5a6bbfabee1fbd2822`, reviewed all of
+`crates/hypercurve/tests/hypercurve_curve_intersection.rs` for
+P12–P20 and P37. Recorded which fixtures compare both parameter charts,
+recover contacts on split pieces, distinguish a shared component from
+isolated parameter pairs or check only completion, area or counts.
+The four finite parallel charts include one whose native pole lies
+outside the retained domain. The test verifies the tangent cross sign
+when present. Corrected its success message to report the certified
+contact and location replay that every successful case actually checks.
+
+The irrational point query for (√2, 2) on (2t, 4t²) previously checked
+only cardinality. Retained that check and required a certified comparison
+to √(1/2), certified evaluation and certified coincidence under both
+policies. Used the shared receipt assertion after an initial compile
+failure from an unimported certainty type.
+
+Both Linux x86-64 release configurations went from 9/65 to 65/65
+documented registrations and from 28/57 to 57/57 documented non-derived
+items in private hidden-inclusive Rustdoc. The support formatter is
+derived. Compared the expanded registrations with both executable lists.
+All 65 cases passed in each configuration, including the 64-case finite
+chart test. The existing 32-bit path-pair overflow case was reviewed but
+is outside these builds. Clippy with warnings denied, formatting, 115
+integration digests and 20 audit tests passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-curve-intersections-20261218` at
+`543d5b3fe0a7185362d1e6a659c8e15574d06297` retains `docs/evidence/2026-12-18-curve-intersections`
+(29 files, 797,372 bytes, digest `f0ca2f3bac0c9fd1de2d5ef09281cdb655923baea0250a40d52761032b9b7ce5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

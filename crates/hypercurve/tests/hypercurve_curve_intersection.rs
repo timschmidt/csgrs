@@ -1,3 +1,7 @@
+//! Check curve and path intersections, split topology and reuse of selected
+//! parameters. Keep isolated contacts distinct from shared components and
+//! check both source charts when reversing or restricting a curve.
+
 mod support;
 use hypercurve::{
     BezierParameter2, CurveCertainty, CurveFamily2, CurveOperation2, ExactCurveError,
@@ -9,18 +13,23 @@ use hypercurve::{
     Point2, PredicatePolicy, RationalBezier2, Real,
 };
 
+/// Lift a signed fixture integer to an exact scalar.
 fn r(value: i32) -> Real {
     value.into()
 }
 
+/// Form an exact ratio, panicking on a zero denominator.
 fn q(numerator: i32, denominator: i32) -> Real {
     (r(numerator) / r(denominator)).unwrap()
 }
 
+/// Build a point with exact integer coordinates.
 fn p(x: i32, y: i32) -> Point2 {
     Point2::new(r(x), r(y))
 }
 
+/// Join the origin to (width, 1) around a unit-height rectangle, starting
+/// along the horizontal edge. Expect all four segments to construct.
 fn symbolic_rectangle_path(width: Real) -> CurvePath2 {
     let points = [
         Point2::new(Real::zero(), Real::zero()),
@@ -46,6 +55,9 @@ fn symbolic_rectangle_path(width: Real) -> CurvePath2 {
 
 use crate::support::decided;
 
+/// Compare an unresolved representation of zero with literal zero. Terminal
+/// equality must leave strict comparison uncertain while self-comparison
+/// still certifies equality.
 #[test]
 fn curve_parameter_comparison_reports_terminal_certainty() {
     let zero = hypercurve::CurveParameter2::from(Real::zero());
@@ -80,6 +92,8 @@ fn curve_parameter_comparison_reports_terminal_certainty() {
     );
 }
 
+/// Promote a single material loop with even-odd fill under the requested
+/// policy. Panic on error and return only the region for geometry checks.
 fn path_region(path: &CurvePath2, policy: &PredicatePolicy) -> CurveRegion2 {
     crate::support::under(policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -92,6 +106,8 @@ fn path_region(path: &CurvePath2, policy: &PredicatePolicy) -> CurveRegion2 {
     .into_value()
 }
 
+/// Promote each input separately and apply the region Boolean under one
+/// policy. Expect success and return the geometry without its receipt.
 fn boolean_paths(
     first: &CurvePath2,
     second: &CurvePath2,
@@ -105,6 +121,8 @@ fn boolean_paths(
     .into_value()
 }
 
+/// Compare lossy approximations within an absolute tolerance, panicking
+/// if either conversion fails. This check cannot certify exact equality.
 fn assert_real_close(left: &Real, right: &Real, tolerance: f64) {
     let left = left.to_f64_lossy().expect("left Real is approximable");
     let right = right.to_f64_lossy().expect("right Real is approximable");
@@ -114,6 +132,8 @@ fn assert_real_close(left: &Real, right: &Real, tolerance: f64) {
     );
 }
 
+/// Intersect a unit-weight parabola with y = 1/4. The unique contact at
+/// (1/2, 1/4) must bisect both parameter domains and split both curves.
 #[test]
 fn top_level_rational_intersection_immediately_returns_sources_and_topology() {
     let first = Curve2::new(CurveGeometry2::RationalBezier(
@@ -169,6 +189,8 @@ fn top_level_rational_intersection_immediately_returns_sources_and_topology() {
     assert_eq!(topology.first().len() + topology.second().len(), 4);
 }
 
+/// Intersect a nodal cubic with its middle four fifths. Keep both transverse
+/// parameter pairs in addition to the continuous overlap under both policies.
 #[test]
 fn top_level_retained_noninjective_overlap_keeps_isolated_branch_contacts() {
     let controls = vec![p(9, 0), p(-7, 3), p(-7, -10), p(9, 9)];
@@ -197,6 +219,8 @@ fn top_level_retained_noninjective_overlap_keeps_isolated_branch_contacts() {
     }
 }
 
+/// Require a certified transverse crossing of a rational quarter circle
+/// and a vertical cubic line at x = 3/5.
 #[test]
 fn top_level_intersection_retains_implicit_conic_transversality() {
     let conic = Curve2::from(
@@ -220,6 +244,8 @@ fn top_level_intersection_retains_implicit_conic_transversality() {
     assert!(result.contacts()[0].is_certified_transverse());
 }
 
+/// Count the peak of a two-span linear NURBS at y = 1 only once. The
+/// knot parameter 1 and line parameter 1/2 must each give two pieces.
 #[test]
 fn top_level_nurbs_intersection_deduplicates_a_shared_knot_contact() {
     let spline = Curve2::try_nurbs(
@@ -264,6 +290,9 @@ fn top_level_nurbs_intersection_deduplicates_a_shared_knot_contact() {
     assert_eq!(topology.first().len() + topology.second().len(), 4);
 }
 
+/// Intersect four encodings of x = t² with x = 1/2 in both orders and
+/// directions. Recover √(1/2) in the appropriate chart from curve and path
+/// contacts, evaluate the point and certify both ends introduced by splitting.
 #[test]
 fn selected_intersection_locations_reenter_evaluation_and_subdivision() {
     // x(t) = t^2 meets x = 1/2 at the positive root sqrt(1/2).
@@ -391,6 +420,9 @@ fn selected_intersection_locations_reenter_evaluation_and_subdivision() {
     }
 }
 
+/// Retain the parabola above y = 1/2. Across four encodings, exclude the
+/// x = 1/2 crossing, recover the selected end and split at x = 3/4. Compare
+/// curve and path contacts in both orders and traversals.
 #[test]
 fn retained_source_intersections_clip_contacts_and_reuse_selected_locations() {
     // Q(t) = (t, t^2). Keep the selected root of y = 1/2 as the
@@ -584,6 +616,9 @@ fn retained_source_intersections_clip_contacts_and_reuse_selected_locations() {
     }
 }
 
+/// Compare a selected tail with two independently constructed restrictions
+/// and its complementary prefix. Distinguish closed oriented overlaps from
+/// the single shared endpoint and evaluate each operand’s own range.
 #[test]
 fn retained_source_overlaps_preserve_independent_ranges_and_singleton_contacts() {
     let root = q(1, 2).sqrt().unwrap();
@@ -715,6 +750,9 @@ fn retained_source_overlaps_preserve_independent_ranges_and_singleton_contacts()
     }
 }
 
+/// Compare the unit-chamfer tail with a quadratic built from the positive
+/// root of `s⁴ + 4s² = 1`. Check the oriented closed overlap and evaluate
+/// both ends of each chart against the independent endpoints.
 #[test]
 fn generated_chamfer_tails_reuse_paired_overlap_boundaries() {
     use hypercurve::{CurveCornerMode2, CurveCornerSolutions2};
@@ -805,6 +843,9 @@ fn generated_chamfer_tails_reuse_paired_overlap_boundaries() {
     }
 }
 
+/// Return the line joining the two unit-setback cuts of a line–parabola
+/// corner. Require a unique certified chamfer and no direct native geometry
+/// on the generated chord.
 fn generated_parabola_chord(policy: &PredicatePolicy) -> Curve2 {
     let path = CurvePath2::try_new(vec![
         Curve2::from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap()),
@@ -830,6 +871,9 @@ fn generated_parabola_chord(policy: &PredicatePolicy) -> Curve2 {
     chord
 }
 
+/// Require two connected pieces preserving the outer endpoints and meeting
+/// at the prescribed contact. Check certified evaluation at both ends of each
+/// domain and reconstruction as a path.
 fn assert_single_contact_curve_pieces(
     source: &Curve2,
     pieces: &[Curve2],
@@ -868,6 +912,9 @@ fn assert_single_contact_curve_pieces(
         .expect("the returned pieces preserve the continuous source");
 }
 
+/// Cut the generated chord at x = −1/2 in every operand order and direction.
+/// Check four reusable pieces from curve and path topology and re-intersect
+/// each curve piece with the opposite operand.
 #[test]
 fn generated_chord_topology_publishes_reusable_curve_pieces() {
     let squared = r(5).sqrt().unwrap() - r(2);
@@ -960,6 +1007,9 @@ fn generated_chord_topology_publishes_reusable_curve_pieces() {
     }
 }
 
+/// Split the horizontal image x = t² at x = 1/2, then intersect the tail at
+/// x = 3/4. Check certified curve and path subdivisions for direct and reversed
+/// Bézier and spline tails, including nonunit knot domains.
 #[test]
 fn selected_tail_topology_keeps_reversed_and_nonunit_source_charts() {
     let controls = vec![p(0, 0), p(0, 0), p(1, 0)];
@@ -1055,6 +1105,9 @@ fn selected_tail_topology_keeps_reversed_and_nonunit_source_charts() {
     }
 }
 
+/// At a triple knot keep the distinct limits (2,0) and (10,0) in traversal
+/// order. Split the line into three, then recover one contact from each of
+/// the two B-spline or NURBS pieces.
 #[test]
 fn split_topology_preserves_both_sides_of_a_discontinuous_spline_knot() {
     use hypercurve::{NurbsCurve2, PolynomialSplineCurve2};
@@ -1159,6 +1212,9 @@ fn split_topology_preserves_both_sides_of_a_discontinuous_spline_knot() {
     }
 }
 
+/// Check the two endpoints, an interior crossing and a miss on the generated
+/// chord. Evaluate both source locations from curve and path contacts and
+/// reuse the interior parameters for certified splits.
 #[test]
 fn generated_chords_keep_open_contacts_and_general_locations() {
     let squared = r(5).sqrt().unwrap() - r(2);
@@ -1284,6 +1340,9 @@ fn generated_chords_keep_open_contacts_and_general_locations() {
     }
 }
 
+/// Match the generated chord to an independent line, a fresh chord and a
+/// tail cut at √(1/2). Check paired range ends under independent reversals.
+/// Only the partial overlap should introduce an interior split.
 #[test]
 fn generated_chord_overlaps_retain_independent_and_selected_boundaries() {
     let squared = r(5).sqrt().unwrap() - r(2);
@@ -1491,6 +1550,9 @@ fn generated_chord_overlaps_retain_independent_and_selected_boundaries() {
     }
 }
 
+/// Transfer a chord cut at x = −1/2 to an independent line via the overlap
+/// range. Complementary pieces must meet at one evaluable contact with zero
+/// tangent cross product and require no further splitting.
 #[test]
 fn generated_chord_cuts_reenter_collinear_endpoint_intersections() {
     let squared = r(5).sqrt().unwrap() - r(2);
@@ -1655,6 +1717,8 @@ fn generated_chord_cuts_reenter_collinear_endpoint_intersections() {
     }
 }
 
+/// Trim a linear spline at √(1/2). Recover the shared knot at 2 once and
+/// the two interior parameters 3/2 and 5/2 at height 1/2, even after reversal.
 #[test]
 fn reversed_retained_spline_charts_deduplicate_seams_and_map_interior_contacts() {
     let selecting = Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0)));
@@ -1780,6 +1844,9 @@ fn reversed_retained_spline_charts_deduplicate_seams_and_map_interior_contacts()
     }
 }
 
+/// Separate the node parameters 1/4 and 3/4 by a cut at √(1/2). Require two
+/// contacts and recover the transverse one at the origin. Swapping operands
+/// or reversing one traversal must flip its tangent cross sign.
 #[test]
 fn retained_noninjective_domains_keep_off_diagonal_contacts_and_traversal_signs() {
     let controls = vec![p(9, 0), p(-7, 3), p(-7, -10), p(9, 9)];
@@ -1914,6 +1981,9 @@ fn retained_noninjective_domains_keep_off_diagonal_contacts_and_traversal_signs(
     }
 }
 
+/// Intersect the quarter-radius fillet with three horizontal line encodings
+/// in both orders. Certify one tangency at the arc start, zero tangent cross
+/// product, replay on both sources and complete split topology.
 #[test]
 fn selected_circle_tangency_reuses_retained_normal_evidence() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -1994,6 +2064,9 @@ fn selected_circle_tangency_reuses_retained_normal_evidence() {
     }
 }
 
+/// Cross a quarter-radius fillet with (−t², t). Certify the unique transverse
+/// contact on both sources, compare coordinates in both orders and recover
+/// the crossing from each piece after splitting.
 #[test]
 fn selected_circle_crossings_replay_the_retained_rational_source() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -2127,6 +2200,9 @@ fn selected_circle_crossings_replay_the_retained_rational_source() {
     }
 }
 
+/// Restrict opposite ends of `x = 4t(1−t)` to isolate the reversed pairing.
+/// Recheck the paired endpoints through eight restrictions and intersect
+/// fresh subcurves, including an independent degree-five representation.
 #[test]
 fn native_retraced_overlaps_survive_independent_restriction() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -2213,6 +2289,9 @@ fn native_retraced_overlaps_survive_independent_restriction() {
     }
 }
 
+/// At (3,0) retain both ordered pairs of visits alongside the overlap of a
+/// cubic with itself or its reversal. Require three pieces per operand and
+/// complete intersections on replay of the first three.
 #[test]
 fn native_nodal_overlap_keeps_transverse_parameter_pairs_and_topology() {
     // x=12(2t-1)^2, y=12((2t-1)^3-(2t-1)/4).
@@ -2296,6 +2375,9 @@ fn native_nodal_overlap_keeps_transverse_parameter_pairs_and_topology() {
     }
 }
 
+/// On the authored knot interval `[2, 6]`, recover the nodal parameter pairs
+/// (3,5) and (5,3) for cubic B-spline and NURBS operands in either order.
+/// Evaluate both locations of each contact.
 #[test]
 fn native_nodal_spline_contacts_retain_authored_charts() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -2371,6 +2453,8 @@ fn native_nodal_spline_contacts_retain_authored_charts() {
     }
 }
 
+/// Split a retraced quadratic at √(1/2). Require one overlap and one contact,
+/// check paired range ends, then re-intersect the pieces in both orders.
 #[test]
 fn retained_retraced_domains_retain_every_parameter_component() {
     let selecting = Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 0), p(1, 0)));
@@ -2434,6 +2518,8 @@ fn retained_retraced_domains_retain_every_parameter_component() {
     }
 }
 
+/// A line and its clone must share one equally oriented overlap with no
+/// isolated contacts. Require one piece per operand and replay the overlap.
 #[test]
 fn top_level_shared_component_retains_certified_overlap() {
     let first = Curve2::from(LineSeg2::try_new(p(0, 0), p(2, 0)).unwrap());
@@ -2458,6 +2544,9 @@ fn top_level_shared_component_retains_certified_overlap() {
     );
 }
 
+/// Rebuild a degree-five elevation from homogeneous controls. Require one
+/// same-direction overlap covering both full domains of the rebuilt curve
+/// and the weighted quadratic.
 #[test]
 fn independently_rebuilt_degree_elevated_rational_image_is_a_complete_overlap() {
     let base =
@@ -2510,6 +2599,9 @@ fn independently_rebuilt_degree_elevated_rational_image_is_a_complete_overlap() 
     );
 }
 
+/// Compare the first and last three quarters of a weighted cubic. Check the
+/// local overlap ranges `[1/3, 1]` and `[0, 2/3]`, then replay the overlap
+/// on the two matching pieces.
 #[test]
 fn top_level_partial_nonlinear_overlap_splits_at_retained_ranges() {
     let policy = PredicatePolicy::STRICT;
@@ -2556,6 +2648,9 @@ fn top_level_partial_nonlinear_overlap_splits_at_retained_ranges() {
     assert_pieces_share_one_overlap(&topology.first()[1], &topology.second()[0], &policy);
 }
 
+/// For `x = (t + t²)/2`, retain the algebraic parameter at x = 1/2 where
+/// a linear overlap starts. Only the quadratic should split in either curve
+/// or path topology.
 #[test]
 fn top_level_line_image_overlap_preserves_algebraic_split_boundary() {
     let first = Curve2::new(CurveGeometry2::RationalBezier(
@@ -2600,6 +2695,9 @@ fn top_level_line_image_overlap_preserves_algebraic_split_boundary() {
     assert_eq!(path_topology.second()[0].curves().len(), 1);
 }
 
+/// Join a unit square to a rectangle below its right half. The shared edge
+/// starts at an algebraic parameter on the square. Require a single boundary
+/// loop after strict union.
 #[test]
 fn promoted_region_boolean_consumes_algebraic_line_image_overlap_boundary() {
     let parameterized_bottom = Curve2::new(CurveGeometry2::RationalBezier(
@@ -2642,6 +2740,9 @@ fn promoted_region_boolean_consumes_algebraic_line_image_overlap_boundary() {
     assert_eq!(region.boundary_loops().len(), 1);
 }
 
+/// Unite regions sharing a parabolic arc with different parameterizations.
+/// Check the algebraic overlap start on the reversed quartic and certify
+/// boundary export retaining at least one piece without direct geometry.
 #[test]
 fn promoted_region_boolean_consumes_irrational_polynomial_graph_overlap() {
     let partial_parabola = Curve2::new(CurveGeometry2::RationalBezier(
@@ -2706,6 +2807,9 @@ fn promoted_region_boolean_consumes_irrational_polynomial_graph_overlap() {
     );
 }
 
+/// Promote two rectangles with terminally equal symbolic widths. Strict
+/// union must block at the Boolean. The authorized terminal must produce
+/// one loop and report its use.
 #[test]
 fn region_boolean_reports_terminal_use_after_explicit_path_promotion() {
     let (first_x, second_x) = support::terminally_equal_pair(Real::pi() + Real::e());
@@ -2735,6 +2839,9 @@ fn region_boolean_reports_terminal_use_after_explicit_path_promotion() {
     assert_eq!(region.value.boundary_loops().len(), 1);
 }
 
+/// Check both local ranges and the two pieces per operand for overlapping
+/// cubic trims. Reversing the second trim must change its overlap to run
+/// from 1 to 1/3.
 #[test]
 fn top_level_polynomial_trims_reuse_certified_source_lineage() {
     let source = Curve2::new(CurveGeometry2::CubicBezier(CubicBezier2::new(
@@ -2799,6 +2906,8 @@ fn top_level_polynomial_trims_reuse_certified_source_lineage() {
     );
 }
 
+/// Two horizontal unit segments separated vertically by two must yield a
+/// complete disjoint result with no contacts or blockers.
 #[test]
 fn top_level_disjoint_curves_produce_a_complete_empty_evidence() {
     let first = Curve2::from(LineSeg2::try_new(p(0, 0), p(1, 0)).unwrap());
@@ -2811,6 +2920,8 @@ fn top_level_disjoint_curves_produce_a_complete_empty_evidence() {
     assert!(evidence.blockers().is_empty());
 }
 
+/// Across four span pairs of two radius-five semicircles, retain only the
+/// crossing at (4,3) with scalar local parameters on both operands.
 #[test]
 fn top_level_arc_dispatch_filters_circle_witnesses_and_retains_exact_parameters() {
     let first =
@@ -2830,6 +2941,9 @@ fn top_level_arc_dispatch_filters_circle_witnesses_and_retains_exact_parameters(
     assert_eq!(topology.result().contacts().len(), 1);
 }
 
+/// Hide a zero in the arc center. Require a qualified single contact for
+/// curve, topology and path queries. Strict retries must still block on sign
+/// after approximate use of the arc.
 #[test]
 fn curve_and_path_intersections_report_terminal_use_without_upgrading_arc_caches() {
     let undecidable_zero = support::terminally_unresolved_zero();
@@ -2902,6 +3016,9 @@ fn curve_and_path_intersections_report_terminal_use_without_upgrading_arc_caches
     ));
 }
 
+/// Intersect x = 4 with an upper semicircle at (4,3). Keep the line parameter
+/// 7/8 and a scalar local arc parameter in either operand order. Check the
+/// split counts for the line-first query.
 #[test]
 fn native_line_arc_dispatch_preserves_operand_order_and_exact_parameters() {
     let line = Curve2::from(LineSeg2::try_new(p(4, -4), p(4, 4)).unwrap());
@@ -3314,6 +3431,9 @@ fn native_arc_dispatch_retains_partial_same_circle_overlap_ranges() {
     );
 }
 
+/// Compare a half disk with a contained circular segment sharing one arc.
+/// Check loop contents and area availability for all four Booleans. Compare
+/// lossy area values within an absolute tolerance of 1e−10.
 #[test]
 fn promoted_region_boolean_resolves_partial_same_circle_arc_boundaries() {
     let first = CurvePath2::try_new(vec![
@@ -3363,6 +3483,8 @@ fn promoted_region_boolean_resolves_partial_same_circle_arc_boundaries() {
     }
 }
 
+/// Walk the four sides between opposite integer corners, horizontal first.
+/// Expect distinct x and y bounds so every segment constructs.
 fn rectangle(x0: i32, y0: i32, x1: i32, y1: i32) -> CurvePath2 {
     let points = [p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)];
     CurvePath2::try_new(
@@ -3378,6 +3500,8 @@ fn rectangle(x0: i32, y0: i32, x1: i32, y1: i32) -> CurvePath2 {
     .unwrap()
 }
 
+/// Close a curve with vertical legs to a horizontal baseline at `lower_y`.
+/// Require native endpoint coordinates and nondegenerate connecting edges.
 fn closed_under_curve(curve: Curve2, lower_y: i32) -> CurvePath2 {
     let start = curve.start().clone();
     let end = curve.end().clone();
@@ -3410,6 +3534,9 @@ fn closed_under_curve(curve: Curve2, lower_y: i32) -> CurvePath2 {
     .unwrap()
 }
 
+/// Close two overlapping cubic trims at different heights. Check the local
+/// range boundaries at 1/3 and 2/3 and require nonempty loops and a
+/// represented area for each strict Boolean.
 #[test]
 fn promoted_region_boolean_consumes_partial_nonlinear_shared_boundary() {
     let policy = PredicatePolicy::STRICT;
@@ -3506,6 +3633,8 @@ fn path_pair_count_overflow_precedes_intersection_and_topology() {
     }
 }
 
+/// Intersect two offset squares. Of sixteen authored edge pairs only two
+/// should remain candidates. Check two contacts and six pieces per square.
 #[test]
 fn path_pair_immediate_topology_splits_each_authored_curve_once() {
     let first = rectangle(0, 0, 2, 2);
@@ -3539,6 +3668,9 @@ fn path_pair_immediate_topology_splits_each_authored_curve_once() {
     assert_eq!(path_piece_count(&topology), 12);
 }
 
+/// Compare the four edge orientations of a square against its clone and
+/// reversal. Both orders of traversal must give areas 4 for union and
+/// intersection and 0 for difference and symmetric difference.
 #[test]
 fn path_overlap_orientation_feeds_canonical_region_boolean_side_logic() {
     let first = rectangle(0, 0, 2, 2);
@@ -3587,6 +3719,9 @@ fn path_overlap_orientation_feeds_canonical_region_boolean_side_logic() {
     }
 }
 
+/// Check a half-length overlap between horizontal lines, two contacts and
+/// two pieces per operand. Reversing the second line must pair 1 with 1/2
+/// in descending order on its chart.
 #[test]
 fn native_line_dispatch_retains_partial_overlap_ranges_and_split_endpoints() {
     let first = Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap());
@@ -3624,6 +3759,8 @@ fn native_line_dispatch_retains_partial_overlap_ranges_and_split_endpoints() {
     );
 }
 
+/// Join two rectangles along the middle half of a vertical edge. Check the
+/// opposing parameter ranges and the four regularized Boolean areas.
 #[test]
 fn promoted_region_boolean_resolves_partial_reversed_shared_line_boundaries() {
     let first = rectangle(0, 0, 2, 4);
@@ -3655,6 +3792,8 @@ fn promoted_region_boolean_resolves_partial_reversed_shared_line_boundaries() {
     }
 }
 
+/// For two squares of area four sharing a unit square, check the four
+/// regularized areas and reject empty loops. Repeat the union area check.
 #[test]
 fn promoted_region_boolean_materializes_exact_regularized_operation_matrix() {
     let first = rectangle(0, 0, 2, 2);
@@ -3692,6 +3831,8 @@ fn promoted_region_boolean_materializes_exact_regularized_operation_matrix() {
     );
 }
 
+/// Count four complete edge overlaps on coincident squares. Check areas of
+/// 4 for union and intersection and 0 for difference and symmetric difference.
 #[test]
 fn promoted_region_boolean_consumes_complete_shared_boundaries() {
     let first = rectangle(0, 0, 2, 2);
@@ -3716,6 +3857,8 @@ fn promoted_region_boolean_consumes_complete_shared_boundaries() {
     }
 }
 
+/// Promote unit circles four units apart. Require two union boundary loops
+/// and an empty intersection.
 #[test]
 fn promoted_region_boolean_preserves_disjoint_exact_conic_boundaries() {
     let circle = |center_x: i32| {
@@ -3744,6 +3887,9 @@ fn promoted_region_boolean_preserves_disjoint_exact_conic_boundaries() {
     assert!(intersection.is_empty());
 }
 
+/// With unit circles one unit apart, check scalar local parameters for both
+/// crossings and a single loop without algebraic fragments for both union
+/// and intersection.
 #[test]
 fn promoted_region_boolean_traverses_overlapping_circles_with_exact_radical_splits() {
     let circle = |center_x: i32| {
@@ -3785,6 +3931,9 @@ fn promoted_region_boolean_traverses_overlapping_circles_with_exact_radical_spli
     }
 }
 
+/// Split the parabola at (±√2, 2). For difference and symmetric difference,
+/// check retained algebraic fragments and three point classifications before
+/// and after reflection, nonuniform scaling and translation.
 #[test]
 fn path_difference_and_xor_reverse_algebraic_parabola_contacts_exactly() {
     let first = CurvePath2::try_new(vec![
@@ -3859,6 +4008,8 @@ fn path_difference_and_xor_reverse_algebraic_parabola_contacts_exactly() {
     }
 }
 
+/// Encode y = x² from x = −2 to 2 in six families, including a cubic degree
+/// elevation, two rational Bézier forms and two clamped spline forms.
 fn equivalent_parabola_curves() -> Vec<(CurveFamily2, Curve2)> {
     let controls = [p(-2, 4), p(0, -4), p(2, 4)];
     let elevated_controls = [
@@ -3931,6 +4082,9 @@ fn equivalent_parabola_curves() -> Vec<(CurveFamily2, Curve2)> {
     ]
 }
 
+/// For six encodings of the same parabola, close the upper chord and require
+/// two contacts with a rectangle. Exercise all four strict Booleans for
+/// completion only.
 #[test]
 fn equivalent_top_level_families_complete_independent_region_booleans() {
     let cutter = rectangle(-3, 2, 3, 5);
@@ -4170,24 +4324,37 @@ fn generated_fillet_arcs_keep_tangent_contacts_with_their_trimmed_neighbors() {
     }
 }
 
+/// Intersect a selected circular fillet with equivalent finite restrictions
+/// of a normal parallel, including a rational source with a pole outside
+/// the retained interval.
 mod finite_selected_circle_domains {
     use hypercurve::*;
 
+    /// Form an exact ratio, panicking on a zero denominator.
     fn q(n: i32, d: i32) -> Real {
         (Real::from(n) / Real::from(d)).unwrap()
     }
+
+    /// Construct a fixture point from two integer values.
     fn p(x: i32, y: i32) -> Point2 {
         Point2::from_values(x, y)
     }
+
+    /// Extract a decided value or panic with the uncertainty reason. This does
+    /// not check whether the policy consumed an approximation.
     fn exact<T>(value: Classification<T>) -> T {
         match value {
             Classification::Decided(value) => value,
             Classification::Uncertain(reason) => panic!("{reason:?}"),
         }
     }
+
+    /// Require a certified predicate receipt before extracting its payload.
     fn certified<T>(value: impl crate::support::IntoCertified<T>) -> T {
         value.into_certified()
     }
+
+    /// Require certified, decided point coincidence under the supplied policy.
     fn same(first: &CurvePoint2, second: &CurvePoint2, policy: &PredicatePolicy) {
         assert_eq!(
             certified(crate::support::under_outcome_classification(policy, || {
@@ -4196,6 +4363,9 @@ mod finite_selected_circle_domains {
             Classification::Decided(true)
         );
     }
+
+    /// Extract the selected arc of a unique certified radius-1/4 fillet between
+    /// a line and a parabola. Require the retained construction.
     fn circle(policy: &PredicatePolicy) -> Curve2 {
         let path = CurvePath2::try_new(vec![
             LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap().into(),
@@ -4227,6 +4397,10 @@ mod finite_selected_circle_domains {
         assert!(circle.geometry().is_none());
         circle
     }
+
+    /// Build the left parallel at distance 1/64 to `(t² − 1/8, t)` for t in
+    /// `[0, 1/8]`. Charts 0 and 1 are polynomial, 2 and 3 rational. The fourth
+    /// keeps only `[2, 5/2]`, away from its pole. Other indices are invalid.
     fn cap(chart: u8, policy: &PredicatePolicy) -> Curve2 {
         // The four increasing charts cover P(t)=(-1/8+t^2,t), 0<=t<=1/8.
         // The last chart has a genuine unused native pole at s=1/2.
@@ -4302,6 +4476,8 @@ mod finite_selected_circle_domains {
             .unwrap()
             .into_value()
     }
+
+    /// Clone the input or require a certified reversal under the requested policy.
     fn oriented(curve: &Curve2, reverse: bool, policy: &PredicatePolicy) -> Curve2 {
         if reverse {
             certified(crate::support::under(policy, || curve.reversed()).unwrap())
@@ -4314,6 +4490,9 @@ mod finite_selected_circle_domains {
     // f(0)>25/4096, f(1/8)<-111/4096 and f'<-695/4096.
     // Thus there is exactly one interior transverse contact. Changing the
     // finite parameter chart, traversal or operand order cannot change it.
+    /// Check one certified contact in all 64 combinations of chart, traversal,
+    /// operand order and policy. Replay both source parameters and check the
+    /// tangent cross sign whenever reported.
     #[test]
     fn retained_fillet_intersects_finite_analytic_parallel_in_all_charts() {
         let (mut cases, mut contacts, mut replays, mut failures) = (0, 0, 0, 0);
@@ -4381,7 +4560,7 @@ mod finite_selected_circle_domains {
                                     }
                                     contacts += 1;
                                     println!(
-                                        "{label}: exact transverse contact and public location replay"
+                                        "{label}: certified contact and public location replay"
                                     );
                                 }
                                 other => {
@@ -4402,6 +4581,7 @@ mod finite_selected_circle_domains {
     }
 }
 
+/// Count all split curves across the per-edge results of both paths.
 fn path_piece_count(topology: &hypercurve::CurvePathIntersectionTopology2) -> usize {
     topology
         .first()
@@ -4411,6 +4591,8 @@ fn path_piece_count(topology: &hypercurve::CurvePathIntersectionTopology2) -> us
         .sum()
 }
 
+/// Intersect the returned pieces again. Require one certified overlap,
+/// complete evidence and no isolated contacts.
 fn assert_pieces_share_one_overlap(first: &Curve2, second: &Curve2, policy: &PredicatePolicy) {
     let replay = crate::support::under(policy, || first.intersect_curve(second)).unwrap();
     assert_eq!(replay.certainty, CurveCertainty::Certified);
@@ -4419,13 +4601,19 @@ fn assert_pieces_share_one_overlap(first: &Curve2, second: &Curve2, policy: &Pre
     assert_eq!(replay.value.overlaps().len(), 1);
 }
 
+/// Exercise inverse point queries on authored and generated curves. Distinguish
+/// finite visits, repeated endpoint parameters and constant images.
 mod point_locations {
     use super::{p, q, r};
+    use crate::support::IntoCertified;
     use hypercurve::{
         Classification, CubicBezier2, Curve2, CurveParameter2, CurvePoint2, CurvePointLocations2,
         Point2, PredicatePolicy, QuadraticBezier2, RationalBezier2, Real,
     };
 
+    /// Collect decided public parameters in reported order. Expect a finite list
+    /// and fail on a blocked query or a continuous component. This helper does
+    /// not inspect the policy receipt.
     fn locations(curve: &Curve2, point: Point2, policy: &PredicatePolicy) -> Vec<CurveParameter2> {
         let outcome =
             crate::support::under(policy, || curve.point_locations(&CurvePoint2::from(point)))
@@ -4446,6 +4634,7 @@ mod point_locations {
             .collect()
     }
 
+    /// Clone scalar parameters in order, panicking if any lacks a scalar form.
     fn scalars(parameters: &[CurveParameter2]) -> Vec<Real> {
         parameters
             .iter()
@@ -4453,6 +4642,8 @@ mod point_locations {
             .collect()
     }
 
+    /// Check a miss and rational and irrational visits to y = x². For a closed
+    /// cubic keep both endpoint visits to the origin and a single midpoint visit.
     #[test]
     fn point_locations_report_every_exact_visit() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -4462,9 +4653,21 @@ mod point_locations {
             assert!(locations(&parabola, p(1, 2), &policy).is_empty());
             // An irrational query point keeps an exact, unrounded parameter.
             let root_two = Real::from(2).sqrt().unwrap();
-            assert_eq!(
-                locations(&parabola, Point2::new(root_two, r(2)), &policy).len(),
-                1
+            let point = Point2::new(root_two, r(2));
+            let visits = locations(&parabola, point.clone(), &policy);
+            assert_eq!(visits.len(), 1);
+            let expected = CurveParameter2::from(q(1, 2).sqrt().unwrap());
+            let order = crate::support::under(&policy, || visits[0].compare(&expected))
+                .unwrap()
+                .into_certified();
+            assert_eq!(order, std::cmp::Ordering::Equal);
+            let replay = crate::support::under(&policy, || parabola.point_at(&visits[0]))
+                .unwrap()
+                .into_certified();
+            assert!(
+                crate::support::under(&policy, || replay.coincides_with(&point.into()))
+                    .unwrap()
+                    .into_certified()
             );
 
             // x = 3t(1-t), y = t(1-t)(2t-1) passes (0,0) at t = 0 and t = 1,
@@ -4483,6 +4686,8 @@ mod point_locations {
         }
     }
 
+    /// Count a shared linear spline knot once while retaining the two distinct
+    /// end parameters at the retraced point.
     #[test]
     fn point_locations_report_continuous_spline_seams_once() {
         for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -4501,6 +4706,9 @@ mod point_locations {
         }
     }
 
+    /// Distinguish an entire constant curve from the unique preimage √(1/2)
+    /// of a selected intersection point without stored coordinates. Evaluate
+    /// that parameter back on the parabola.
     #[test]
     fn constant_and_unrepresented_queries_keep_exact_locations() {
         let policy = PredicatePolicy::STRICT;
@@ -4554,6 +4762,9 @@ mod point_locations {
         );
     }
 
+    /// Check hits and misses on an analytic parallel and a finite chord. Locate
+    /// every directly represented start of a round lens offset on its own curve
+    /// and require at least one such start.
     #[test]
     fn generated_curves_locate_their_exact_points() {
         use hypercurve::{
@@ -4631,6 +4842,8 @@ mod point_locations {
     }
 }
 
+/// Distinguish self-crossings and closed seams from ordinary span joints
+/// on polynomial cubics and their knot-refined NURBS representations.
 mod self_intersections {
     use super::{p, q, r};
     use hypercurve::{
@@ -4638,6 +4851,8 @@ mod self_intersections {
         NurbsCurve2, Point2, PredicatePolicy, Real,
     };
 
+    /// Require certified complete self-intersection evidence without overlaps.
+    /// Leave the contact count and transversality to the caller.
     fn self_contacts(curve: &Curve2, policy: &PredicatePolicy) -> CurveIntersectionResult2 {
         let outcome = crate::support::under(policy, || curve.self_intersections()).unwrap();
         assert_eq!(outcome.certainty, CurveCertainty::Certified);
@@ -4675,6 +4890,8 @@ mod self_intersections {
         [p(-1, 0), p(2, 3), p(-2, 3), p(1, 0)]
     }
 
+    /// Require one transverse crossing on the cubic loop with a nonscalar first
+    /// local parameter and no directly stored point coordinates.
     #[test]
     fn authored_loop_reports_one_unordered_crossing() {
         let policy = PredicatePolicy::STRICT;
@@ -4688,6 +4905,8 @@ mod self_intersections {
         assert!(contact.point().coordinates().is_none());
     }
 
+    /// Refine the loop to two or four spans. Only the transverse crossing should
+    /// remain, ordered by increasing span index.
     #[test]
     fn span_joints_are_the_identity_not_contacts() {
         let policy = PredicatePolicy::STRICT;
@@ -4702,6 +4921,8 @@ mod self_intersections {
         }
     }
 
+    /// Before and after knot insertion, count the closed seam as one contact
+    /// with distinct public parameters 0 and 1.
     #[test]
     fn closed_seams_join_distinct_parameters() {
         let policy = PredicatePolicy::STRICT;
@@ -4728,6 +4949,8 @@ mod self_intersections {
         }
     }
 
+    /// Require complete self-intersection results with no contacts for a line
+    /// and a knot-refined cubic arch with increasing x.
     #[test]
     fn injective_curves_are_disjoint() {
         let policy = PredicatePolicy::STRICT;
