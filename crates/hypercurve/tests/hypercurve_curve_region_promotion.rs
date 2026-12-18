@@ -1,3 +1,7 @@
+//! Exercise promotion of exact contours and paths into filled regions. Check
+//! loop roles, winding, retained source restrictions and reuse after corner
+//! edits, offsets, Booleans and transformations.
+
 mod support;
 use hypercurve::{
     BezierAlgebraicParameter2, BezierParameterInterval, BezierParameterPolynomial, CurvePoint2,
@@ -12,58 +16,75 @@ use hypercurve::{
 use hyperreal::SymbolicDependencyMask;
 use support::IntoCertified;
 
+/// Build an exact point from signed integer coordinates.
 fn p(x: i64, y: i64) -> Point2 {
     Point2::new(Real::from(x), Real::from(y))
 }
 
+/// Form an exact ratio, panicking on a zero denominator.
 fn q(numerator: i64, denominator: i64) -> Real {
     (Real::from(numerator) / Real::from(denominator)).unwrap()
 }
 
+/// Match a curve family only when its native geometry is directly available.
 fn is_native(curve: &Curve2, family: CurveFamily2) -> bool {
     curve.geometry().is_some() && curve.family() == family
 }
 
+/// Compare stored coordinates at the start or end with the supplied point.
+/// A selected endpoint without direct coordinates does not match.
 fn represented_at(curve: &Curve2, start: bool, point: &Point2) -> bool {
     let endpoint = if start { curve.start() } else { curve.end() };
     endpoint.coordinates() == Some(point)
 }
 
+/// Recognize a retained rational Bézier without native geometry whose
+/// domain cannot expose both bounds as scalars.
 fn has_retained_rational_domain(curve: &Curve2) -> bool {
     curve.family() == CurveFamily2::RationalBezier
         && curve.geometry().is_none()
         && curve.parameter_domain().scalar_endpoints().is_none()
 }
 
+/// Accept the line family even when its endpoints are selected points.
 fn is_line(curve: &Curve2) -> bool {
     curve.family() == CurveFamily2::Line
 }
 
-fn is_circle_join(curve: &Curve2) -> bool {
+/// Identify the circular arc family without requiring native geometry.
+fn is_circular_arc(curve: &Curve2) -> bool {
     curve.family() == CurveFamily2::CircularArc
 }
 
+/// Identify an analytic parallel by family, independently of its trim.
 fn is_analytic_parallel(curve: &Curve2) -> bool {
     curve.family() == CurveFamily2::AnalyticParallel
 }
 
+/// Find an adjacent analytic parallel and a line or directly represented
+/// curve in either order. This selects candidate vertices by storage alone.
 fn is_parallel_support(previous: &Curve2, next: &Curve2) -> bool {
     let support = |curve: &Curve2| is_line(curve) || curve.geometry().is_some();
     (is_analytic_parallel(previous) && support(next))
         || (support(previous) && is_analytic_parallel(next))
 }
 
+/// Recognize the two expected join encodings in these fixtures, a native
+/// rational quadratic or a circular arc. This does not test circularity.
 fn is_round_join(curve: &Curve2) -> bool {
-    is_native(curve, CurveFamily2::RationalQuadraticBezier) || is_circle_join(curve)
+    is_native(curve, CurveFamily2::RationalQuadraticBezier) || is_circular_arc(curve)
 }
 
+/// Request a miter with limit 1,000 for the sharp-corner fixtures.
 fn sharp_offset() -> OffsetCornerStyle2 {
     OffsetCornerStyle2::Miter {
         limit: Real::from(1_000),
     }
 }
 
-fn square(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> Contour2 {
+/// Connect the corners of an axis-aligned rectangle, beginning along the
+/// bottom edge. Expect strictly increasing integer bounds on each axis.
+fn rectangle(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> Contour2 {
     Contour2::try_new(vec![
         Segment2::Line(LineSeg2::try_new(p(min_x, min_y), p(max_x, min_y)).unwrap()),
         Segment2::Line(LineSeg2::try_new(p(max_x, min_y), p(max_x, max_y)).unwrap()),
@@ -73,6 +94,8 @@ fn square(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> Contour2 {
     .unwrap()
 }
 
+/// Form a counterclockwise circle from two semicircles. Use a positive
+/// radius and require both horizontal extremes to fit in `i64`.
 fn circle(center_x: i64, center_y: i64, radius: i64) -> Contour2 {
     let right = p(center_x + radius, center_y);
     let left = p(center_x - radius, center_y);
@@ -87,6 +110,8 @@ fn circle(center_x: i64, center_y: i64, radius: i64) -> Contour2 {
     .unwrap()
 }
 
+/// Connect radius-five lobes centered at (±5,0) with horizontal segments
+/// at y = ±3, traversing both major arcs clockwise.
 fn curved_dumbbell() -> Contour2 {
     let left_top = p(-1, 3);
     let right_top = p(1, 3);
@@ -105,6 +130,7 @@ fn curved_dumbbell() -> Contour2 {
     .unwrap()
 }
 
+/// Reverse segment order and direction together, retaining the fill rule.
 fn reversed(contour: &Contour2) -> Contour2 {
     Contour2::try_new_with_fill_rule(
         contour
@@ -118,6 +144,8 @@ fn reversed(contour: &Contour2) -> Contour2 {
     .unwrap()
 }
 
+/// Split the lower side of a four-unit square at its midpoint to introduce
+/// a collinear vertex.
 fn square_with_redundant_edge() -> Contour2 {
     let points = [p(0, 0), p(2, 0), p(4, 0), p(4, 4), p(0, 4), p(0, 0)];
     Contour2::try_new(
@@ -131,6 +159,8 @@ fn square_with_redundant_edge() -> Contour2 {
     .unwrap()
 }
 
+/// Trace a counterclockwise right triangle with legs of length four along
+/// the positive axes.
 fn right_isosceles_triangle() -> Contour2 {
     let points = [p(0, 0), p(4, 0), p(0, 4), p(0, 0)];
     Contour2::try_new(
@@ -144,6 +174,8 @@ fn right_isosceles_triangle() -> Contour2 {
     .unwrap()
 }
 
+/// Traverse the same ten-unit square twice in the positive direction so
+/// the selected fill rule must account for winding two.
 fn double_wound_square(fill_rule: FillRule) -> Contour2 {
     let corners = [p(0, 0), p(10, 0), p(10, 10), p(0, 10), p(0, 0)];
     let segments = corners
@@ -154,6 +186,8 @@ fn double_wound_square(fill_rule: FillRule) -> Contour2 {
     Contour2::try_new_with_fill_rule(segments, fill_rule).unwrap()
 }
 
+/// Clone each line or arc in order into a path. Fill semantics are supplied
+/// separately when promoting the path.
 fn path_from_contour(contour: &Contour2) -> CurvePath2 {
     CurvePath2::try_new(
         contour
@@ -168,6 +202,8 @@ fn path_from_contour(contour: &Contour2) -> CurvePath2 {
     .unwrap()
 }
 
+/// Close two counterclockwise semicircles about the origin. Expect a
+/// positive radius.
 fn full_circle_path(radius: i64) -> CurvePath2 {
     CurvePath2::try_new(vec![
         Curve2::from(
@@ -180,12 +216,16 @@ fn full_circle_path(radius: i64) -> CurvePath2 {
     .unwrap()
 }
 
+/// Walk the parabola from (−2,4) to (2,4) and the closing chord twice in
+/// the same direction.
 fn double_wound_quadratic_cap() -> CurvePath2 {
     let curve = Curve2::from(QuadraticBezier2::new(p(-2, 4), p(0, -4), p(2, 4)));
     let close = Curve2::from(LineSeg2::try_new(p(2, 4), p(-2, 4)).unwrap());
     CurvePath2::try_new(vec![curve.clone(), close.clone(), curve, close]).unwrap()
 }
 
+/// Close a weighted quadratic arch with three lines down to y = −2.
+/// The middle control has twice the endpoint weight.
 fn rational_cap_path() -> CurvePath2 {
     CurvePath2::try_new(vec![
         Curve2::from(
@@ -202,6 +242,8 @@ fn rational_cap_path() -> CurvePath2 {
     .unwrap()
 }
 
+/// Place a quadratic arch after the horizontal edge ending at (4,0) and
+/// close through y = −2. The arch returns to the first edge at (2,0).
 fn quadratic_fillet_path() -> CurvePath2 {
     CurvePath2::try_new(vec![
         Curve2::from(LineSeg2::try_new(p(0, 0), p(4, 0)).unwrap()),
@@ -213,6 +255,7 @@ fn quadratic_fillet_path() -> CurvePath2 {
     .unwrap()
 }
 
+/// Trace the four edges of a bow tie with a transverse crossing at (2,2).
 fn bow_tie_path() -> CurvePath2 {
     let points = [p(0, 0), p(4, 4), p(0, 4), p(4, 0), p(0, 0)];
     CurvePath2::try_new(
@@ -224,10 +267,11 @@ fn bow_tie_path() -> CurvePath2 {
     .unwrap()
 }
 
+/// Close a nodal cubic with the vertical segment at x = 3. Its polynomial
+/// parameter t gives two visits to the origin at the roots of `8t² − 8t + 1`.
+/// Weights 1, 2, 4, 8 substitute `t = 2s/(1+s)`, so the rational chart
+/// instead uses the roots of `17s² − 14s + 1`.
 fn self_crossing_cubic_path(rational_reparameterization: bool) -> CurvePath2 {
-    // The two self-contact parameters are the irrational roots of
-    // `t^2 - t + 1/8`, so region traversal exercises retained algebraic
-    // endpoints rather than only represented rational witnesses.
     let controls = vec![p(3, 0), p(-5, 1), p(-5, -6), p(3, 3)];
     let curve = if rational_reparameterization {
         Curve2::from(
@@ -252,6 +296,7 @@ fn self_crossing_cubic_path(rational_reparameterization: bool) -> CurvePath2 {
     .unwrap()
 }
 
+/// Put the requested fill rule on a bow tie with crossing at (2,2).
 fn bow_tie_contour(fill_rule: FillRule) -> Contour2 {
     let points = [p(0, 0), p(4, 4), p(0, 4), p(4, 0), p(0, 0)];
     Contour2::try_new_with_fill_rule(
@@ -266,6 +311,8 @@ fn bow_tie_contour(fill_rule: FillRule) -> Contour2 {
     .unwrap()
 }
 
+/// Cut a four-unit-wide notch seven units down from the top of a ten-unit
+/// square, leaving walls and a base of thickness three.
 fn u_shape() -> Contour2 {
     let points = [
         p(0, 0),
@@ -289,6 +336,8 @@ fn u_shape() -> Contour2 {
     .unwrap()
 }
 
+/// Join two four-unit squares by a horizontal neck of length four and
+/// thickness two.
 fn dumbbell_shape() -> Contour2 {
     let points = [
         p(0, 0),
@@ -316,10 +365,9 @@ fn dumbbell_shape() -> Contour2 {
     .unwrap()
 }
 
+/// Apply `(x,y) ↦ (2x+y,y)` to the dumbbell fixture. The neck keeps its
+/// vertical thickness while the vertical supports become oblique.
 fn oblique_dumbbell_shape() -> Contour2 {
-    // Exact affine image `(x, y) -> (2x + y, y)` of `dumbbell_shape`.
-    // Horizontal neck width stays two while every formerly vertical support
-    // becomes oblique, excluding the historical orthogonal erosion route.
     let points = [
         p(0, 0),
         p(8, 0),
@@ -346,17 +394,22 @@ fn oblique_dumbbell_shape() -> Contour2 {
     .unwrap()
 }
 
+/// Adapt raw classifications and test outcomes for assertions that require
+/// a decision. Check numerical certainty when a receipt is available.
 trait IntoCertifiedClassification<T> {
+    /// Keep any reported uncertainty and reject any supplied approximate receipt.
     fn into_certified_classification(self) -> Classification<T>;
 }
 
 impl<T> IntoCertifiedClassification<T> for Classification<T> {
+    /// Pass through the original classification, which carries no policy receipt.
     fn into_certified_classification(self) -> Classification<T> {
         self
     }
 }
 
 impl<T> IntoCertifiedClassification<T> for support::Outcome<T> {
+    /// Require a certified receipt before wrapping the payload as decided.
     fn into_certified_classification(self) -> Classification<T> {
         assert_eq!(self.certainty, CurveCertainty::Certified);
         Classification::Decided(self.value)
@@ -371,6 +424,7 @@ fn present<T>(outcome: support::Outcome<Option<T>>) -> T {
     outcome.value.expect("the queried view is present")
 }
 
+/// Extract a decided payload. Panic on uncertainty or an approximate receipt.
 #[track_caller]
 fn decided<T>(classification: impl IntoCertifiedClassification<T>) -> T {
     match classification.into_certified_classification() {
@@ -384,6 +438,8 @@ fn certified<T>(outcome: impl IntoCertified<T>) -> T {
     outcome.into_certified()
 }
 
+/// Find the first boundary start certified coincident with the point. Check
+/// the exported edge counts along the search and panic if no match survives.
 fn boundary_vertex_at(
     region: &CurveRegion2,
     point: &Point2,
@@ -409,6 +465,8 @@ fn boundary_vertex_at(
     panic!("the intended corner must survive on the regularized boundary: {point:?}");
 }
 
+/// Build a unit-height material rectangle with width √(1/2). Evaluate both
+/// right corners using the same isolated positive root on horizontal lines.
 fn axis_aligned_algebraic_rectangle(policy: &PredicatePolicy) -> CurveRegion2 {
     let polynomial = decided(
         crate::support::under_classified_result(policy, || {
@@ -488,8 +546,9 @@ fn axis_aligned_algebraic_rectangle(policy: &PredicatePolicy) -> CurveRegion2 {
     .into_value()
 }
 
-// Independent boundary of [0, sqrt(1/2)] x [0, 1] dilated by a positive disk.
-// This constructs the lines and quarter circles directly, without offsetting.
+/// Construct the positive disk dilation of the √(1/2)-wide unit-height
+/// rectangle directly from four segments and four quarter circles. Require
+/// certified promotion of the native contour.
 fn rounded_algebraic_rectangle_oracle(distance: &Real, policy: &PredicatePolicy) -> CurveRegion2 {
     let width = q(1, 2).sqrt().unwrap();
     let centers = [
@@ -537,9 +596,9 @@ fn rounded_algebraic_rectangle_oracle(distance: &Real, policy: &PredicatePolicy)
     )
 }
 
-// Find a boundary piece fully covered by the independent parabola y=x^2,
-// 0 <= x <= 2, and return its furthest endpoint beyond the original corner.
-// This remains valid when regularization subdivides the authored parabola.
+/// Find the greatest endpoint x beyond 1 on a piece covered by y = x² for
+/// x from 0 to 2. Skip failed or uncertified intersections. Absence of a
+/// witness alone cannot rule out an extension.
 fn parabola_extension_contact(
     region: &CurveRegion2,
     policy: &PredicatePolicy,
@@ -606,6 +665,8 @@ fn parabola_extension_contact(
     furthest
 }
 
+/// Look for a complete certified intersection with a positive-length overlap
+/// on some boundary curve. Skip blocked comparisons with unrelated supports.
 fn has_certified_boundary_overlap(
     region: &CurveRegion2,
     reference: &Curve2,
@@ -629,6 +690,8 @@ fn has_certified_boundary_overlap(
         })
 }
 
+/// Certify that both endpoints of every exported boundary piece lie inside
+/// its reported coordinate bounds, including equality on either axis.
 fn assert_boundary_bounds_contain_endpoints(region: &CurveRegion2, policy: &PredicatePolicy) {
     for path in crate::support::under(policy, || region.boundary_paths())
         .unwrap()
@@ -662,6 +725,9 @@ fn assert_boundary_bounds_contain_endpoints(region: &CurveRegion2, policy: &Pred
     }
 }
 
+/// Translate each rectangle corner horizontally by the same selected unit
+/// parameter and optionally reverse the whole boundary. Expect the unit
+/// segments and all four joining lines to construct.
 fn shifted_algebraic_rectangle_boundary(
     min_x: i64,
     min_y: i64,
@@ -719,6 +785,9 @@ fn shifted_algebraic_rectangle_boundary(
         .into_value()
 }
 
+/// Translate a 12-by-4 material rectangle and its central two-unit square
+/// hole by √(1/2) along x. Give both loops the same fill and traversal
+/// choice with explicit roles.
 fn algebraic_material_hole_rectangle(
     policy: &PredicatePolicy,
     fill_rule: FillRule,
@@ -761,6 +830,9 @@ fn algebraic_material_hole_rectangle(
     .into_value()
 }
 
+/// Intersect a selected rectangle and its translate. Check selected line
+/// endpoints through an axis swap, translation and mitered expansion by
+/// 1/20, including an interior query on the transformed intersection.
 #[test]
 fn correlated_chord_pair_endpoints_survive_transform_and_offset() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -850,6 +922,8 @@ fn correlated_chord_pair_endpoints_survive_transform_and_offset() {
     }
 }
 
+/// Cut the upper left quarter of the unit square out of a rectangle of
+/// width √(1/2) and height one. Retain the common selection on its right edge.
 fn axis_aligned_algebraic_l_region(policy: &PredicatePolicy) -> CurveRegion2 {
     let polynomial = decided(
         crate::support::under_classified_result(policy, || {
@@ -927,6 +1001,9 @@ fn axis_aligned_algebraic_l_region(policy: &PredicatePolicy) -> CurveRegion2 {
     .into_value()
 }
 
+/// Extend the dumbbell’s right edge to x = 12 + √(1/2) with a shared
+/// selection at both heights. Keep a two-unit neck under either traversal
+/// and the requested fill rule.
 fn axis_aligned_algebraic_dumbbell_region(
     policy: &PredicatePolicy,
     fill_rule: FillRule,
@@ -1027,6 +1104,8 @@ fn axis_aligned_algebraic_dumbbell_region(
     .into_value()
 }
 
+/// Regularize an even-odd bow tie whose signed area cancels. Check two
+/// material contours, no holes, filled area eight and a point inside each lobe.
 #[test]
 fn unified_native_constructor_regularizes_zero_signed_area_self_crossing() {
     let policy = PredicatePolicy::STRICT;
@@ -1057,6 +1136,9 @@ fn unified_native_constructor_regularizes_zero_signed_area_self_crossing() {
     assert!(native.hole_contours().is_empty());
 }
 
+/// Offset a quadratic cap by one with miter joins and check retained algebraic
+/// pieces and membership. Separately segment the source and inspect the lossy
+/// boundary receipt, error bound, loop semantics and native output.
 #[test]
 fn unified_region_offsets_quadratic_boundary_through_exact_parallel_arrangement() {
     let policy = PredicatePolicy::STRICT;
@@ -1121,6 +1203,9 @@ fn unified_region_offsets_quadratic_boundary_through_exact_parallel_arrangement(
     );
 }
 
+/// On four joined quadratics compare round expansions of 1/10 then 1/5
+/// with 3/10 under both policies. Keep the analytic parallels and check a
+/// partial inward step against 1/20 on this fixture under strict predicates.
 #[test]
 fn repeated_region_offsets_compose_retained_exact_parallels_under_both_policies() {
     let path = CurvePath2::try_new(vec![
@@ -1189,6 +1274,8 @@ fn repeated_region_offsets_compose_retained_exact_parallels_under_both_policies(
     }
 }
 
+/// Require identical certified round unit offsets of the weighted cap under
+/// both policies. Check retained algebraic pieces and two point classifications.
 #[test]
 fn unified_region_offsets_general_rational_boundary_identically_under_both_policies() {
     let source = CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -1230,11 +1317,14 @@ fn unified_region_offsets_general_rational_boundary_identically_under_both_polic
     );
 }
 
+/// Expand a four-unit square by one. Verify round, bevel and miter areas of
+/// 32 + π, 34 and 36, the limit-one bevel fallback and the different corner
+/// classifications at (−1,−1).
 #[test]
 fn unified_region_offset_corner_styles_have_exact_area_and_miter_fallback() {
     let policy = PredicatePolicy::STRICT;
     let source = crate::support::under(&policy, || {
-        CurveRegion2::try_from_native_material_contours(vec![square(0, 0, 4, 4)])
+        CurveRegion2::try_from_native_material_contours(vec![rectangle(0, 0, 4, 4)])
     })
     .unwrap()
     .into_value();
@@ -1293,11 +1383,14 @@ fn unified_region_offset_corner_styles_have_exact_area_and_miter_fallback() {
     );
 }
 
+/// Edit a four-unit square. Check unit chamfer and fillet contacts, two
+/// fillet choices with extension and the unchanged set for a one-sided
+/// zero setback. Require no solutions for all-zero designs.
 #[test]
 fn unified_region_reuses_design_parameter_corner_solvers() {
     let policy = PredicatePolicy::STRICT;
     let source = crate::support::under(&policy, || {
-        CurveRegion2::try_from_native_material_contours(vec![square(0, 0, 4, 4)])
+        CurveRegion2::try_from_native_material_contours(vec![rectangle(0, 0, 4, 4)])
     })
     .unwrap()
     .into_value();
@@ -1445,6 +1538,8 @@ fn unified_region_reuses_design_parameter_corner_solvers() {
     );
 }
 
+/// Build an independent chamfer contour from prescribed cuts on the lower
+/// edge and clockwise unit arc centered at (1,0). Expect valid segments.
 fn expected_line_circle_chamfer(line_contact: Point2, circle_contact: Point2) -> Contour2 {
     Contour2::try_new(vec![
         Segment2::Line(LineSeg2::try_new(p(-2, 0), line_contact.clone()).unwrap()),
@@ -1526,6 +1621,9 @@ fn assert_corner_region_survives_boundary_paths(
     }
 }
 
+/// Check a half-unit line setback and unit arc chord against an independent
+/// contour with arc cut (4 + √3/2, 1/2). Compare the generated and rebuilt
+/// regions under both policies.
 #[test]
 fn unified_region_native_chamfer_uses_arc_sweep_evidence() {
     let rounded = Contour2::try_new(vec![
@@ -1657,6 +1755,9 @@ fn unified_region_native_fillet_retains_certified_arc_contacts() {
     }
 }
 
+/// Apply a half-unit chamfer and fillet to the same circular corner encoded
+/// as a conic and a degree-five elevation. Certify both regions and their
+/// reconstructions against independent native contours.
 #[test]
 fn unified_region_corners_preserve_circular_geometry_across_representations() {
     let native_arc = CircularArc2::try_from_center(p(0, 0), p(1, 1), p(1, 0), true).unwrap();
@@ -1762,6 +1863,9 @@ fn unified_region_corners_preserve_circular_geometry_across_representations() {
     }
 }
 
+/// Allow extension of the half-unit chamfer on two circular Bézier forms.
+/// Require additional candidates including the cut at (1/8, −√15/8). Check
+/// each connecting edge and reconstructed set in either traversal.
 #[test]
 fn retained_circular_regions_chamfer_over_the_full_support() {
     let native_arc = CircularArc2::try_from_center(p(0, 0), p(1, 1), p(1, 0), true).unwrap();
@@ -1927,6 +2031,9 @@ fn retained_circular_regions_chamfer_over_the_full_support() {
     }
 }
 
+/// Require unique trims for a radius-15/4 fillet and a chamfer with setbacks
+/// 1 and √657/16. Each exported loop must have five pieces with the original
+/// quadratic family following the edit.
 #[test]
 fn unified_region_corners_use_represented_bezier_incidence() {
     let path = CurvePath2::try_new(vec![
@@ -1995,6 +2102,9 @@ fn unified_region_corners_use_represented_bezier_incidence() {
     }
 }
 
+/// Build a unit-setback reference from the positive solution of
+/// `t⁴ + 4t² = 1`. Join the selected right tail to a mirrored tail for two
+/// cuts or to the point (−1,0) for one curved cut.
 fn expected_parabola_chamfer(two_cuts: bool, policy: &PredicatePolicy) -> CurveRegion2 {
     // Q(t)=(t^2,2t), so the unit setback solves t^4+4t^2=1.
     // Q(s+(1-s)u) is independently authored from its three exact controls.
@@ -2041,6 +2151,8 @@ fn expected_parabola_chamfer(two_cuts: bool, policy: &PredicatePolicy) -> CurveR
     )
 }
 
+/// Check the unique line–quadratic unit chamfer and its reconstruction
+/// against an independent radical construction. Require one material loop.
 #[test]
 fn unified_region_chamfer_retains_algebraic_bezier_cut() {
     let path = CurvePath2::try_new(vec![
@@ -2090,6 +2202,9 @@ fn unified_region_chamfer_retains_algebraic_bezier_cut() {
     }
 }
 
+/// Chamfer a line–quadratic corner, then the resulting chord and finally a
+/// pair of selected chords. Check one-sided and excessive setbacks, retained
+/// endpoints, classification and a disjoint Boolean batch across three paths.
 #[test]
 fn unified_region_chamfer_reenters_general_algebraic_chords() {
     let bottom = Curve2::from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap());
@@ -2263,7 +2378,7 @@ fn unified_region_chamfer_reenters_general_algebraic_chords() {
             );
 
             let distant = crate::support::under(&policy, || {
-                CurveRegion2::try_from_native_material_contours(vec![square(10, 10, 12, 12)])
+                CurveRegion2::try_from_native_material_contours(vec![rectangle(10, 10, 12, 12)])
             })
             .unwrap()
             .into_value();
@@ -2278,6 +2393,9 @@ fn unified_region_chamfer_reenters_general_algebraic_chords() {
     }
 }
 
+/// Chamfer symmetric parabolas at an interior path vertex and at the seam.
+/// Verify the two-cut reference before and after reconstruction and require
+/// zero candidate pairs against a distant square.
 #[test]
 fn unified_region_chamfer_joins_two_algebraic_bezier_cuts() {
     let previous = Curve2::from(QuadraticBezier2::new(p(-1, 2), p(0, 1), p(0, 0)));
@@ -2315,7 +2433,7 @@ fn unified_region_chamfer_joins_two_algebraic_bezier_cuts() {
                 panic!("two algebraic Bezier setbacks must define one retained chamfer");
             };
             let distant = crate::support::under(&policy, || {
-                CurveRegion2::try_from_native_material_contours(vec![square(10, 10, 12, 12)])
+                CurveRegion2::try_from_native_material_contours(vec![rectangle(10, 10, 12, 12)])
             })
             .map(certified)
             .unwrap();
@@ -2344,6 +2462,9 @@ fn unified_region_chamfer_joins_two_algebraic_bezier_cuts() {
     }
 }
 
+/// Pair a chamfered quadratic cap with a distant square. Require no carrier
+/// candidates, an empty intersection, expected loop counts and at least one
+/// line in the difference.
 #[test]
 fn algebraic_chamfer_participates_in_a_disjoint_boolean_batch() {
     let path = CurvePath2::try_new(vec![
@@ -2377,7 +2498,7 @@ fn algebraic_chamfer_participates_in_a_disjoint_boolean_batch() {
             panic!("the algebraic line/Bezier setback must have one retained chamfer");
         };
         let distant = crate::support::under(&policy, || {
-            CurveRegion2::try_from_native_material_contours(vec![square(10, 10, 12, 12)])
+            CurveRegion2::try_from_native_material_contours(vec![rectangle(10, 10, 12, 12)])
         })
         .unwrap()
         .into_value();
@@ -2404,8 +2525,10 @@ fn algebraic_chamfer_participates_in_a_disjoint_boolean_batch() {
     }
 }
 
+/// Regularize a unit chamfer with one selected parabolic cut. Check a single
+/// loop containing a line and certify that (−2,1) remains inside.
 #[test]
-fn one_field_algebraic_chamfer_regularizes_without_rebuilding_its_solver() {
+fn regularized_algebraic_chamfer_retains_a_single_loop_and_interior_point() {
     let path = CurvePath2::try_new(vec![
         Curve2::from(LineSeg2::try_new(p(-4, 0), p(0, 0)).unwrap()),
         Curve2::from(QuadraticBezier2::new(p(0, 0), p(0, 1), p(1, 2))),
@@ -2456,6 +2579,9 @@ fn one_field_algebraic_chamfer_regularizes_without_rebuilding_its_solver() {
     }
 }
 
+/// Promote clamped B-spline and NURBS spans to polynomial and rational
+/// quadratics respectively. Check the chamfer and fillet cut at (9/16, 3/2)
+/// and the fillet’s line contact at (−39/16,0).
 #[test]
 fn unified_region_corners_use_canonical_spline_bezier_spans() {
     let controls = vec![p(0, 0), p(0, 1), p(1, 2)];
@@ -2569,9 +2695,13 @@ fn unified_region_corners_use_canonical_spline_bezier_spans() {
     }
 }
 
+/// Give the fillet radius an unresolved zero. Strict evaluation must block
+/// on sign. Terminal evaluation must report its use and no solution for a
+/// zero design.
 #[test]
-fn unified_region_corner_solver_obeys_terminal_policy_once() {
-    let source = CurveRegion2::try_from_native_material_contours(vec![square(0, 0, 4, 4)]).unwrap();
+fn region_fillet_reports_terminal_use_for_an_unresolved_zero_radius() {
+    let source =
+        CurveRegion2::try_from_native_material_contours(vec![rectangle(0, 0, 4, 4)]).unwrap();
     let undecidable_zero = support::terminally_unresolved_zero();
     assert!(matches!(
         crate::support::under(&PredicatePolicy::STRICT, || source.fillet_loop_vertex(
@@ -2601,9 +2731,13 @@ fn unified_region_corner_solver_obeys_terminal_policy_once() {
     );
 }
 
+/// Reject a negative miter limit. With a hidden zero limit check the strict
+/// blocker, qualified offset and qualified area of 34. Strict area queries
+/// must block both before and after terminal readback.
 #[test]
 fn unified_region_offset_corner_options_obey_the_terminal_policy() {
-    let source = CurveRegion2::try_from_native_material_contours(vec![square(0, 0, 4, 4)]).unwrap();
+    let source =
+        CurveRegion2::try_from_native_material_contours(vec![rectangle(0, 0, 4, 4)]).unwrap();
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         assert!(matches!(
             crate::support::under(&policy, || source.offset(
@@ -2654,6 +2788,10 @@ fn unified_region_offset_corner_options_obey_the_terminal_policy() {
     }
 }
 
+/// Expand, repeat and contract the selected rectangle with miter joins.
+/// Check bevel fallback, collapse and round expansion against an independent
+/// boundary by symmetric difference. With tracing, exclude two general pair
+/// routes for the rounded case.
 #[test]
 fn axis_aligned_algebraic_chords_reenter_exact_region_offsets() {
     let distance = q(1, 10);
@@ -2835,6 +2973,9 @@ fn axis_aligned_algebraic_chords_reenter_exact_region_offsets() {
     }
 }
 
+/// Re-offset the rounded selected rectangle. Compare four positive radii
+/// with direct boundaries in both Boolean orders. Contract through the
+/// arc collapse, checking boundary locations and retained proofs when traced.
 #[test]
 fn selected_algebraic_round_joins_reenter_exact_region_offsets() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -3046,6 +3187,9 @@ fn selected_algebraic_round_joins_reenter_exact_region_offsets() {
     }
 }
 
+/// Round a triangle with an algebraic vertex and an oblique side. Require
+/// certified further offsets before and after a scaled rotation or reflection.
+/// When tracing, check the selected normal and tangent decisions.
 #[test]
 fn selected_algebraic_round_join_retains_a_general_minor_cut() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -3271,6 +3415,9 @@ fn selected_algebraic_round_join_retains_a_general_minor_cut() {
     }
 }
 
+/// Apply a translated quarter turn before and after rounding the selected
+/// rectangle, with and without first requesting its native view. Check line
+/// and arc families and the same transformed boundary point.
 #[test]
 fn algebraic_chords_and_round_centers_survive_exact_similarities() {
     let quarter_turn = Similarity2::try_from_real_affine(
@@ -3370,6 +3517,9 @@ fn algebraic_chords_and_round_centers_survive_exact_similarities() {
     }
 }
 
+/// Translate the rounded rectangle by (1/20, 1/40). Check a selected contact
+/// and a certified Boolean batch, then intersect its common region with a
+/// second translation. Trace shared-center reuse when enabled.
 #[test]
 fn translated_algebraic_round_regions_boolean_through_cusp_chord_contacts() {
     let radius = q(1, 20);
@@ -3643,6 +3793,9 @@ fn rotated_algebraic_round_regions_boolean_through_oblique_three_field_contacts(
     }
 }
 
+/// Bevel-offset the intersection of translated rounded rectangles by 1/100.
+/// Require adjacent line and arc pieces before the edit and a nonempty
+/// certified result. Check chord and tangent reuse when traced.
 #[test]
 fn cusp_chord_boolean_boundary_reoffsets_with_exact_bevels() {
     let radius = q(1, 20);
@@ -3724,6 +3877,9 @@ fn cusp_chord_boolean_boundary_reoffsets_with_exact_bevels() {
     }
 }
 
+/// Cut a rounded rectangle with a taller mitered one. Require two selected
+/// contacts and four nonempty Boolean results. Reuse the intersection with
+/// a rectangular clip and a clip sharing a collinear edge.
 #[test]
 fn one_chord_orders_contacts_from_two_selected_round_corners() {
     let radius = q(1, 20);
@@ -3823,7 +3979,7 @@ fn one_chord_orders_contacts_from_two_selected_round_corners() {
             .sum::<usize>();
         assert!(retained_correlated_chord_endpoints >= 2);
         let replay_clip = crate::support::under(&policy, || {
-            CurveRegion2::try_from_native_material_contours(vec![square(-1, 0, 2, 2)])
+            CurveRegion2::try_from_native_material_contours(vec![rectangle(-1, 0, 2, 2)])
         })
         .unwrap()
         .into_value();
@@ -3928,6 +4084,9 @@ fn one_chord_orders_contacts_from_two_selected_round_corners() {
     }
 }
 
+/// Chamfer either end of a selected round join and then a newly created
+/// junction. Check extensions, diameter, zero and excessive setbacks, and
+/// repeat the seam edit after reordering and reversing the loop.
 #[test]
 fn selected_algebraic_cusp_chamfers_use_the_unified_retained_kernel() {
     let setback = q(1, 100);
@@ -4175,6 +4334,9 @@ fn selected_algebraic_cusp_chamfers_use_the_unified_retained_kernel() {
     }
 }
 
+/// Fillet an exact chord square at its seam in both directions. Separately
+/// round two corners in sequence and check line and conic families, point
+/// locations and a disjoint Boolean batch.
 #[test]
 fn canonical_exact_chord_regions_fillet_without_line_demotion() {
     let exact_chord_rectangle = |policy: &PredicatePolicy, x_offset: i64| {
@@ -4345,6 +4507,9 @@ fn canonical_exact_chord_regions_fillet_without_line_demotion() {
     }
 }
 
+/// Trim the origin of a triangle whose other two vertices use the same
+/// selected root. In either traversal require a unique certified unit fillet,
+/// three lines and one rational quadratic, then check two point locations.
 #[test]
 fn selected_endpoint_chord_pairs_share_the_linear_fillet_kernel() {
     let source = |policy: &PredicatePolicy, reverse: bool| {
@@ -4482,6 +4647,9 @@ fn selected_endpoint_chord_pairs_share_the_linear_fillet_kernel() {
     }
 }
 
+/// Fillet the origin where a chord with a selected far endpoint meets a
+/// clockwise unit arc. Check uniqueness and two point locations under both
+/// policies and traversals.
 #[test]
 fn selected_endpoint_chords_share_linear_arc_fillet_incidence() {
     let source = |policy: &PredicatePolicy, reverse: bool| {
@@ -4615,8 +4783,13 @@ fn selected_endpoint_chords_share_linear_arc_fillet_incidence() {
     }
 }
 
+/// Extend the parabolic side past (1,1) in two line–parabola fillets.
+/// Check the cut at (6/5, 36/25) for radius 299/125, bounds for both edits
+/// and set recovery after union with and subtraction of a distant square.
 #[test]
 fn line_parabola_fillet_extends_the_regular_incident_cell_exactly() {
+    /// Follow y = x² to (1,1) and the chosen outgoing segment, closing on the
+    /// left. Expect the supplied endpoint to give valid connecting lines.
     fn source_path(line_end: Point2) -> CurvePath2 {
         let corner = p(1, 1);
         CurvePath2::try_new(vec![
@@ -4634,6 +4807,8 @@ fn line_parabola_fillet_extends_the_regular_incident_cell_exactly() {
         .unwrap()
     }
 
+    /// Find the directly stored junction at (1,1) after promotion or reversal.
+    /// Fail if normalization removed that vertex.
     fn corner_index(region: &CurveRegion2) -> usize {
         let fragments = region.boundary_loops()[0].curves();
         (0..fragments.len())
@@ -4648,6 +4823,7 @@ fn line_parabola_fillet_extends_the_regular_incident_cell_exactly() {
             .expect("the line/parabola corner remains explicit")
     }
 
+    /// Return all isolated region solutions and reject an empty candidate list.
     fn candidates(solutions: hypercurve::CurveCornerSolutions2<CurveRegion2>) -> Vec<CurveRegion2> {
         let candidates = solutions.into_solutions();
         assert!(!candidates.is_empty());
@@ -4725,7 +4901,7 @@ fn line_parabola_fillet_extends_the_regular_incident_cell_exactly() {
                 RegionPointLocation::Inside,
             );
             let disjoint = crate::support::under(&policy, || {
-                CurveRegion2::try_from_native_material_contours(vec![square(8, 8, 9, 9)])
+                CurveRegion2::try_from_native_material_contours(vec![rectangle(8, 8, 9, 9)])
             })
             .unwrap()
             .into_value();
@@ -4780,8 +4956,13 @@ fn line_parabola_fillet_extends_the_regular_incident_cell_exactly() {
     }
 }
 
+/// Distinguish a half-radius extension at (6/5, 36/25) from a complementary
+/// arc solution by even-odd membership at (1/4, 3/2). Check endpoint bounds
+/// and subsequent disjoint Booleans in both directions.
 #[test]
 fn arc_parabola_fillet_recovers_exact_complement_contacts() {
+    /// Join the parabola to a counterclockwise quarter circle at (1,1), closing
+    /// through (0,3).
     fn source_path() -> CurvePath2 {
         let corner = p(1, 1);
         let center = Point2::new(Real::one(), q(3923, 2150));
@@ -4801,6 +4982,8 @@ fn arc_parabola_fillet_recovers_exact_complement_contacts() {
         .unwrap()
     }
 
+    /// Locate the native polynomial and rational quadratic junction at (1,1)
+    /// in either order or fail if it no longer exists.
     fn corner_index(region: &CurveRegion2) -> usize {
         let fragments = region.boundary_loops()[0].curves();
         (0..fragments.len())
@@ -4817,6 +5000,7 @@ fn arc_parabola_fillet_recovers_exact_complement_contacts() {
             .expect("the arc/parabola corner remains explicit")
     }
 
+    /// Keep all isolated fillet regions, requiring at least one to inspect.
     fn candidates(solutions: hypercurve::CurveCornerSolutions2<CurveRegion2>) -> Vec<CurveRegion2> {
         let candidates = solutions.into_solutions();
         assert!(!candidates.is_empty());
@@ -4886,7 +5070,7 @@ fn arc_parabola_fillet_recovers_exact_complement_contacts() {
             assert_boundary_bounds_contain_endpoints(complement, &policy);
 
             let disjoint = crate::support::under(&policy, || {
-                CurveRegion2::try_from_native_material_contours(vec![square(8, 8, 9, 9)])
+                CurveRegion2::try_from_native_material_contours(vec![rectangle(8, 8, 9, 9)])
             })
             .unwrap()
             .into_value();
@@ -4909,6 +5093,9 @@ fn arc_parabola_fillet_recovers_exact_complement_contacts() {
     }
 }
 
+/// Fillet a selected-endpoint line and quadratic at radius 15/4. Find a
+/// candidate with a native rational quadratic and certify one interior and
+/// one exterior point in each traversal.
 #[test]
 fn selected_endpoint_chords_share_linear_bezier_fillet_incidence() {
     let source = |policy: &PredicatePolicy, reverse: bool| {
@@ -5051,6 +5238,9 @@ fn selected_endpoint_chords_share_linear_bezier_fillet_incidence() {
     }
 }
 
+/// Clip the rounded selected rectangle at x = 3/4. Require exactly two
+/// line–arc corners with unique radius-1/100 fillets, each adding an arc
+/// and retaining the interior and disjoint Boolean behavior.
 #[test]
 fn selected_circle_support_chord_corners_retain_algebraic_fillet_centers() {
     let clipping_region = |policy: &PredicatePolicy| {
@@ -5099,8 +5289,8 @@ fn selected_circle_support_chord_corners_retain_algebraic_fillet_centers() {
             .filter(|index| {
                 let previous = &fragments[(index + fragment_count - 1) % fragment_count];
                 let next = &fragments[*index];
-                (is_line(previous) && is_circle_join(next))
-                    || (is_circle_join(previous) && is_line(next))
+                (is_line(previous) && is_circular_arc(next))
+                    || (is_circular_arc(previous) && is_line(next))
             })
             .collect::<Vec<_>>();
         if corners.is_empty() {
@@ -5165,7 +5355,7 @@ fn selected_circle_support_chord_corners_retain_algebraic_fillet_centers() {
             );
 
             let disjoint = crate::support::under(&policy, || {
-                CurveRegion2::try_from_native_material_contours(vec![square(2, 2, 3, 3)])
+                CurveRegion2::try_from_native_material_contours(vec![rectangle(2, 2, 3, 3)])
             })
             .unwrap()
             .into_value();
@@ -5178,6 +5368,8 @@ fn selected_circle_support_chord_corners_retain_algebraic_fillet_centers() {
     }
 }
 
+/// Close a quadratic arch with three lines reaching y = −2. Promote the
+/// cap as nonzero material for subsequent analytic offset tests.
 fn analytic_parallel_cap_region(policy: &PredicatePolicy) -> CurveRegion2 {
     let path = CurvePath2::try_new(vec![
         Curve2::from(QuadraticBezier2::new(p(-2, 0), p(0, 4), p(2, 0))),
@@ -5197,6 +5389,10 @@ fn analytic_parallel_cap_region(policy: &PredicatePolicy) -> CurveRegion2 {
     .into_value()
 }
 
+/// Bevel-offset the cap by 1/10 and fillet both ends of its parallel at
+/// radius 1/100. Check the expected solution count at each end. For every
+/// candidate allow one or two new arc charts across the loops, then certify
+/// a disjoint Boolean batch and another bevel offset.
 fn assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_extensions(
     policy: PredicatePolicy,
     mode: CurveCornerMode2,
@@ -5236,7 +5432,7 @@ fn assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_
         .count();
 
     let disjoint = crate::support::under(&policy, || {
-        CurveRegion2::try_from_native_material_contours(vec![square(4, 4, 5, 5)])
+        CurveRegion2::try_from_native_material_contours(vec![rectangle(4, 4, 5, 5)])
     })
     .unwrap()
     .into_value();
@@ -5353,6 +5549,8 @@ fn assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_
     }
 }
 
+/// Under strict predicates require one trim-only fillet per parallel endpoint
+/// and reuse each result in both a Boolean batch and an offset.
 #[test]
 fn strict_trim_only_analytic_parallel_support_corners_retain_algebraic_fillet_centers() {
     assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_extensions(
@@ -5362,6 +5560,8 @@ fn strict_trim_only_analytic_parallel_support_corners_retain_algebraic_fillet_ce
     );
 }
 
+/// Under strict predicates require two candidates per parallel endpoint when
+/// extension is allowed. Reuse all four edited regions.
 #[test]
 fn strict_trim_or_extend_analytic_parallel_support_corners_retain_algebraic_fillet_extensions() {
     assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_extensions(
@@ -5371,6 +5571,8 @@ fn strict_trim_or_extend_analytic_parallel_support_corners_retain_algebraic_fill
     );
 }
 
+/// With the 512-bit terminal available, require one certified trim-only
+/// fillet at each parallel endpoint and certified reuse.
 #[test]
 fn approximate_512_trim_only_analytic_parallel_support_corners_retain_algebraic_fillet_centers() {
     assert_analytic_parallel_support_corners_retain_algebraic_fillet_centers_and_extensions(
@@ -5380,6 +5582,8 @@ fn approximate_512_trim_only_analytic_parallel_support_corners_retain_algebraic_
     );
 }
 
+/// With the 512-bit terminal available, require two certified fillet choices
+/// per parallel endpoint and certified reuse of all four regions.
 #[test]
 fn approximate_512_trim_or_extend_analytic_parallel_support_corners_retain_algebraic_fillet_extensions()
  {
@@ -5390,6 +5594,10 @@ fn approximate_512_trim_or_extend_analytic_parallel_support_corners_retain_algeb
     );
 }
 
+/// Fillet two non-Pythagorean-hodograph quadratics. Check the selected arc,
+/// point locations and subsequent disjoint, straight and curved cuts. Keep
+/// a selected rational trim through a similarity and separately request
+/// finite profiles from the untransformed Boolean result.
 #[test]
 fn non_ph_bezier_pair_fillet_retains_general_selected_circle() {
     let path = CurvePath2::try_new(vec![
@@ -5446,7 +5654,7 @@ fn non_ph_bezier_pair_fillet_retains_general_selected_circle() {
             RegionPointLocation::Outside,
         );
         let distant = crate::support::under(&policy, || {
-            CurveRegion2::try_from_native_material_contours(vec![square(8, 8, 9, 9)])
+            CurveRegion2::try_from_native_material_contours(vec![rectangle(8, 8, 9, 9)])
         })
         .unwrap()
         .into_value();
@@ -5562,6 +5770,8 @@ fn non_ph_bezier_pair_fillet_retains_general_selected_circle() {
     }
 }
 
+/// Elevate two quadratics to degree twelve. Promotion must expose two
+/// native rational quadratics and allow a certified radius-1/4 fillet.
 #[test]
 fn exact_high_degree_elevations_reenter_the_quadratic_corner_kernel() {
     let elevated = |curve: QuadraticBezier2| {
@@ -5611,6 +5821,9 @@ fn exact_high_degree_elevations_reenter_the_quadratic_corner_kernel() {
     }
 }
 
+/// Find a radius-2/5 extension with two retained Bézier pieces and a selected
+/// arc in either traversal. Check points across the extended branch before
+/// and after union with a distant square.
 #[test]
 fn non_ph_bezier_pair_projective_fillet_retains_algebraic_extensions() {
     let end = Point2::new(-q(14, 65), q(196, 325));
@@ -5704,7 +5917,7 @@ fn non_ph_bezier_pair_projective_fillet_retains_algebraic_extensions() {
                 RegionPointLocation::Outside,
             );
             let distant = crate::support::under(&policy, || {
-                CurveRegion2::try_from_native_material_contours(vec![square(8, 8, 9, 9)])
+                CurveRegion2::try_from_native_material_contours(vec![rectangle(8, 8, 9, 9)])
             })
             .unwrap()
             .into_value();
@@ -5753,6 +5966,8 @@ fn non_ph_bezier_pair_projective_fillet_retains_algebraic_extensions() {
     }
 }
 
+/// Require a certified `NoTangentCircle` at both tangent miter legs for
+/// radius 1/100, including after a scaled axis swap and translation.
 #[test]
 fn analytic_parallel_miter_tangent_legs_have_no_nondegenerate_fillet() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -5811,6 +6026,8 @@ fn analytic_parallel_miter_tangent_legs_have_no_nondegenerate_fillet() {
     }
 }
 
+/// With miter limit one, require one radius-1/100 trim-only fillet at each
+/// of the two junctions between the analytic parallel and the bevels.
 #[test]
 fn analytic_parallel_rejected_miters_remain_transverse_fillet_candidates() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -5847,6 +6064,9 @@ fn analytic_parallel_rejected_miters_remain_transverse_fillet_candidates() {
     }
 }
 
+/// Chamfer a Boolean-generated circle–line junction twice. Replay a shared
+/// line on the complete and reconstructed regions and distinguish it from
+/// point-only contact with a cut box above. Check regularized Boolean results.
 #[test]
 fn exact_support_cutter_reenters_correlated_chord_collinearly() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -5887,7 +6107,7 @@ fn exact_support_cutter_reenters_correlated_chord_collinearly() {
             .enumerate()
             .position(|(index, fragment)| {
                 fragment.family() == CurveFamily2::Line
-                    && is_circle_join(&fragments[(index + fragments.len() - 1) % fragments.len()])
+                    && is_circular_arc(&fragments[(index + fragments.len() - 1) % fragments.len()])
             })
             .expect("the exact support must follow its incident selected circle");
         let cusp_index = (retained_index + fragments.len() - 1) % fragments.len();
@@ -6141,6 +6361,9 @@ fn exact_support_cutter_reenters_correlated_chord_collinearly() {
     }
 }
 
+/// Scale the selected rectangle by two horizontally and three vertically,
+/// then translate. Classify points and round-offset the transformed chords,
+/// checking the chord frame fallback in traced builds.
 #[test]
 fn algebraic_chords_survive_nonsingular_exact_affine_transforms() {
     let distance = q(1, 20);
@@ -6218,6 +6441,9 @@ fn algebraic_chords_survive_nonsingular_exact_affine_transforms() {
     }
 }
 
+/// Check both sides of the selected L-shaped region’s reentrant edge after
+/// miter expansion and contraction. Require a four-piece remnant at erosion
+/// 3/20 and empty output at 1/4. Check overlap and order traces when enabled.
 #[test]
 fn nonconvex_algebraic_chord_expansion_is_exact_and_local_collapse_is_explicit() {
     let miter = OffsetCornerStyle2::Miter {
@@ -6375,6 +6601,9 @@ fn nonconvex_algebraic_chord_expansion_is_exact_and_local_collapse_is_explicit()
     }
 }
 
+/// Erode the selected dumbbell at and beyond neck collapse with limit-two
+/// miters. Require two four-edge material loops, one probe inside each and
+/// one outside between them. Check cardinal dispatch and blockers when traced.
 #[test]
 fn algebraic_chord_erosion_splits_a_collapsed_neck_exactly() {
     let miter = OffsetCornerStyle2::Miter {
@@ -6473,6 +6702,8 @@ fn algebraic_chord_erosion_splits_a_collapsed_neck_exactly() {
     }
 }
 
+/// Check neck collapse at radii 1 and 11/10 with bevel, round and limit-one
+/// miter joins. Require two material loops with the neck midpoint outside.
 #[test]
 fn algebraic_chord_non_miter_erosions_split_a_collapsed_neck_exactly() {
     for (policy, fill_rule, reverse) in [
@@ -6522,6 +6753,8 @@ fn algebraic_chord_non_miter_erosions_split_a_collapsed_neck_exactly() {
     }
 }
 
+/// Rotate the selected dumbbell with cosine 3/5 and sine 4/5, then translate
+/// and erode by 11/10. Certify both material roles and transformed probes.
 #[test]
 fn rotated_algebraic_chord_erosion_splits_a_collapsed_neck_exactly() {
     let cosine = q(3, 5);
@@ -6628,6 +6861,8 @@ fn rotated_algebraic_chord_erosion_splits_a_collapsed_neck_exactly() {
     }
 }
 
+/// Apply `(x,y) ↦ (2x+y,y)` before miter erosion by 11/10. Check the line
+/// family after transformation and two separated material loops after erosion.
 #[test]
 fn sheared_algebraic_chord_erosion_splits_a_collapsed_neck_exactly() {
     let transform_point =
@@ -6693,6 +6928,9 @@ fn sheared_algebraic_chord_erosion_splits_a_collapsed_neck_exactly() {
     }
 }
 
+/// Translate a second selected rectangle two units along x. Miter expansion
+/// by one must merge both into a single linear material loop containing a
+/// point between the originals.
 #[test]
 fn algebraic_chord_expansion_merges_coupled_material_loops_exactly() {
     let miter = OffsetCornerStyle2::Miter {
@@ -6786,6 +7024,9 @@ fn algebraic_chord_expansion_merges_coupled_material_loops_exactly() {
     }
 }
 
+/// On a translated rectangle with a hole, require two linear material loops
+/// at contact after erosion by 1/2. Expanding the source by one must fill
+/// the hole and leave a single linear material loop.
 #[test]
 fn algebraic_chord_material_hole_contact_and_hole_collapse_are_exact() {
     let miter = OffsetCornerStyle2::Miter {
@@ -6889,11 +7130,13 @@ fn algebraic_chord_material_hole_contact_and_hole_collapse_are_exact() {
     }
 }
 
+/// Check all four extrema of a native rectangle and a twice-wound parabolic
+/// cap, including its interior minimum. An empty region must have no bounds.
 #[test]
 fn unified_region_bounds_cover_native_and_higher_order_carriers_exactly() {
     let policy = PredicatePolicy::STRICT;
     let native = crate::support::under(&policy, || {
-        CurveRegion2::try_from_native_material_contours(vec![square(-3, -2, 7, 5)])
+        CurveRegion2::try_from_native_material_contours(vec![rectangle(-3, -2, 7, 5)])
     })
     .unwrap()
     .into_value();
@@ -6926,13 +7169,15 @@ fn unified_region_bounds_cover_native_and_higher_order_carriers_exactly() {
     );
 }
 
+/// Expand two separated squares by two with sharp corners. Require one
+/// native material contour without holes and filled area 60.
 #[test]
 fn unified_region_offset_regularizes_overlapping_expanded_components() {
     let policy = PredicatePolicy::STRICT;
     let promoted = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_material_contours(vec![
-            square(0, 0, 2, 2),
-            square(4, 0, 6, 2),
+            rectangle(0, 0, 2, 2),
+            rectangle(4, 0, 6, 2),
         ])
     })
     .unwrap()
@@ -6952,13 +7197,15 @@ fn unified_region_offset_regularizes_overlapping_expanded_components() {
     );
 }
 
+/// Erode the outer rectangle by two so its expanded square voids coalesce.
+/// Require one hole and classify the former gap as outside.
 #[test]
 fn unified_region_offset_regularizes_overlapping_expanded_voids() {
     let policy = PredicatePolicy::STRICT;
     let promoted = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_contours(
-            vec![square(0, 0, 20, 16)],
-            vec![square(5, 5, 7, 7), square(9, 5, 11, 7)],
+            vec![rectangle(0, 0, 20, 16)],
+            vec![rectangle(5, 5, 7, 7), rectangle(9, 5, 11, 7)],
         )
     })
     .unwrap()
@@ -6981,6 +7228,8 @@ fn unified_region_offset_regularizes_overlapping_expanded_voids() {
     );
 }
 
+/// Expand the U by three with sharp corners. Require one native contour,
+/// no hole and material in the former notch and beyond the lower left corner.
 #[test]
 fn unified_region_expansion_regularizes_a_closed_concavity() {
     let policy = PredicatePolicy::STRICT;
@@ -7018,6 +7267,8 @@ fn unified_region_expansion_regularizes_a_closed_concavity() {
     );
 }
 
+/// Erode the U by one with sharp corners. The point (1,1) must be on the
+/// boundary and (5,5) outside.
 #[test]
 fn unified_region_contracts_nonconvex_material_before_its_medial_collapse() {
     let policy = PredicatePolicy::STRICT;
@@ -7045,6 +7296,8 @@ fn unified_region_contracts_nonconvex_material_before_its_medial_collapse() {
     );
 }
 
+/// At erosion distance two the U must disappear. A point formerly in its
+/// base must classify as outside.
 #[test]
 fn unified_region_discards_nonconvex_material_after_wavefront_collapse() {
     let policy = PredicatePolicy::STRICT;
@@ -7067,6 +7320,8 @@ fn unified_region_discards_nonconvex_material_after_wavefront_collapse() {
     );
 }
 
+/// Erode the dumbbell by 3/2. Require two native material contours without
+/// holes, retaining both lobe centers and excluding the neck midpoint.
 #[test]
 fn unified_region_nonconvex_erosion_splits_at_a_collapsed_neck() {
     let policy = PredicatePolicy::STRICT;
@@ -7101,6 +7356,9 @@ fn unified_region_nonconvex_erosion_splits_at_a_collapsed_neck() {
     );
 }
 
+/// Erode the U by 1/2. Distinguish round and bevel joins by their families,
+/// compare bevel and limit-one miter counts and areas, and require fewer
+/// pieces for unrestricted sharp corners.
 #[test]
 fn unified_region_contraction_preserves_non_miter_corner_styles() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7146,6 +7404,8 @@ fn unified_region_contraction_preserves_non_miter_corner_styles() {
     }
 }
 
+/// Erode the dumbbell by 3/2 with bevel, round and limited miter joins.
+/// Certify two loops with the lobe centers inside and the neck center outside.
 #[test]
 fn unified_region_non_miter_erosions_split_after_neck_collapse() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7182,6 +7442,8 @@ fn unified_region_non_miter_erosions_split_after_neck_collapse() {
     }
 }
 
+/// Check two separate native components and no holes after eroding the
+/// oblique dumbbell by 3/2. Certify membership on both sides of the gap.
 #[test]
 fn unified_region_nonorthogonal_erosion_splits_through_the_exact_wavefront() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7220,6 +7482,9 @@ fn unified_region_nonorthogonal_erosion_splits_through_the_exact_wavefront() {
     }
 }
 
+/// Erode the oblique dumbbell by exactly half its neck thickness. Require
+/// two native material contours and exclusion of the collapsed centerline
+/// at (14,2).
 #[test]
 fn unified_region_exact_neck_event_uses_post_event_topology() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7259,11 +7524,13 @@ fn unified_region_exact_neck_event_uses_post_event_topology() {
     }
 }
 
+/// Check the unit-square bounds left by erosion of a four-unit square by
+/// 3/2. At distances two and three require empty results.
 #[test]
 fn unified_region_convex_contraction_decides_collapse_and_over_contraction() {
     let policy = PredicatePolicy::STRICT;
     let source = crate::support::under(&policy, || {
-        CurveRegion2::try_from_native_material_contours(vec![square(0, 0, 4, 4)])
+        CurveRegion2::try_from_native_material_contours(vec![rectangle(0, 0, 4, 4)])
     })
     .unwrap()
     .into_value();
@@ -7290,10 +7557,15 @@ fn unified_region_convex_contraction_decides_collapse_and_over_contraction() {
     );
 }
 
+/// Reverse the square or split one edge. Both unit erosions must retain
+/// bounds `[1, 3]` on each axis and contain (2,2).
 #[test]
 fn unified_region_convex_erosion_handles_orientation_and_redundant_edges() {
     let policy = PredicatePolicy::STRICT;
-    for contour in [reversed(&square(0, 0, 4, 4)), square_with_redundant_edge()] {
+    for contour in [
+        reversed(&rectangle(0, 0, 4, 4)),
+        square_with_redundant_edge(),
+    ] {
         let source = crate::support::under(&policy, || {
             CurveRegion2::try_from_native_material_contours(vec![contour])
         })
@@ -7317,6 +7589,9 @@ fn unified_region_convex_erosion_handles_orientation_and_redundant_edges() {
     }
 }
 
+/// Erode a right triangle by one. Compare lossy vertices within 1e−12
+/// and separately inspect nonrational dependency evidence. Require empty
+/// results at the radical inradius 4 − 2√2 and beyond.
 #[test]
 fn unified_region_convex_erosion_keeps_symbolic_diagonal_offsets_and_collapse_exact() {
     let policy = PredicatePolicy::STRICT;
@@ -7385,13 +7660,15 @@ fn unified_region_convex_erosion_keeps_symbolic_diagonal_offsets_and_collapse_ex
     );
 }
 
+/// Expand a square frame by half the hole width. Check one remaining loop
+/// and classify the former hole center as inside.
 #[test]
 fn unified_region_positive_offset_removes_exactly_collapsed_convex_hole() {
     let policy = PredicatePolicy::STRICT;
     let source = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_contours(
-            vec![square(0, 0, 20, 20)],
-            vec![square(5, 5, 15, 15)],
+            vec![rectangle(0, 0, 20, 20)],
+            vec![rectangle(5, 5, 15, 15)],
         )
     })
     .unwrap()
@@ -7412,20 +7689,22 @@ fn unified_region_positive_offset_removes_exactly_collapsed_convex_hole() {
     );
 }
 
+/// Erode a 12-by-4 rectangle with a central square hole by one, past first
+/// contact at 1/2. Certify two material loops and both edges of the gap.
 #[test]
-fn unified_region_erosion_splits_when_a_hole_reaches_the_material_boundary() {
+fn unified_region_erosion_splits_after_a_hole_reaches_the_material_boundary() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let source = crate::support::under(&policy, || {
             CurveRegion2::try_from_native_contours(
-                vec![square(0, 0, 12, 4)],
-                vec![square(5, 1, 7, 3)],
+                vec![rectangle(0, 0, 12, 4)],
+                vec![rectangle(5, 1, 7, 3)],
             )
         })
         .unwrap()
         .into_value();
 
         let split = crate::support::under(&policy, || source.offset(-Real::one(), &sharp_offset()))
-            .expect("the exact material/hole contact event must split the erosion");
+            .expect("erosion past material/hole contact must split the rectangle");
         assert_eq!(split.certainty, CurveCertainty::Certified);
         assert_eq!(
             certified(crate::support::under(&policy, || split.value.loop_roles()).unwrap()),
@@ -7452,6 +7731,8 @@ fn unified_region_erosion_splits_when_a_hole_reaches_the_material_boundary() {
     }
 }
 
+/// Erode an eccentric circular frame by one. Require the hole to open into
+/// a single material boundary and check six locations on the centers’ axis.
 #[test]
 fn unified_curved_erosion_opens_a_hole_through_the_material_boundary() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7504,6 +7785,8 @@ fn unified_curved_erosion_opens_a_hole_through_the_material_boundary() {
     }
 }
 
+/// Stop at internal tangency after erosion by 1/2. Keep separate material
+/// and hole loops and classify the common point (9/2,0) as boundary.
 #[test]
 fn unified_curved_erosion_retains_the_exact_hole_boundary_contact() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7543,6 +7826,8 @@ fn unified_curved_erosion_retains_the_exact_hole_boundary_contact() {
     }
 }
 
+/// Erode a disk with two unit holes by 3/2. Check two material loops above
+/// and below the merged voids with boundary points at (0, ±3/2).
 #[test]
 fn unified_curved_erosion_composes_merging_holes_and_material_crossings() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7593,6 +7878,8 @@ fn unified_curved_erosion_composes_merging_holes_and_material_crossings() {
     }
 }
 
+/// At unit erosion the two holes touch each other and the outer circle.
+/// Require one material loop and two holes and check all three tangencies.
 #[test]
 fn unified_curved_erosion_resolves_simultaneous_hole_and_material_tangencies() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7641,6 +7928,8 @@ fn unified_curved_erosion_resolves_simultaneous_hole_and_material_tangencies() {
     }
 }
 
+/// Erode the curved dumbbell by four. Check two separate material loops,
+/// retained lobe centers, an excluded midpoint and boundary at (±15/4, 0).
 #[test]
 fn unified_mixed_line_arc_erosion_splits_after_a_curved_neck_collapse() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7687,9 +7976,12 @@ fn unified_mixed_line_arc_erosion_splits_after_a_curved_neck_collapse() {
     }
 }
 
+/// Pass a square’s edges to the unordered arrangement entry point with
+/// nonzero fill. Require one certified region loop, area 16 and three
+/// point classifications.
 #[test]
 fn unified_native_arrangement_returns_a_certified_region() {
-    let source = square(0, 0, 4, 4);
+    let source = rectangle(0, 0, 4, 4);
     let result = crate::support::under(&PredicatePolicy::STRICT, || {
         CurveRegion2::arrange_unordered_segments(source.segments(), FillRule::NonZero)
     })
@@ -7716,6 +8008,8 @@ fn unified_native_arrangement_returns_a_certified_region() {
     }
 }
 
+/// Promote a native bow tie under both fill rules. Require two material
+/// contours without holes, area eight and both lobes present.
 #[test]
 fn native_self_crossing_walk_regularizes_with_both_fill_rules() {
     let policy = PredicatePolicy::STRICT;
@@ -7755,6 +8049,8 @@ fn native_self_crossing_walk_regularizes_with_both_fill_rules() {
     }
 }
 
+/// Regularize an explicitly promoted bow-tie path for both policies and fill
+/// rules. Check its two native contours, membership and filled area eight.
 #[test]
 fn authoritative_curve_region_arrangement_regularizes_self_crossing_walks() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7798,6 +8094,53 @@ fn authoritative_curve_region_arrangement_regularizes_self_crossing_walks() {
     }
 }
 
+/// The two charts of the nodal cubic agree at the origin with different
+/// parameter pairs. Compare both visits with independent quadratic roots
+/// and evaluate the reported parameters back on their own source.
+#[test]
+fn nodal_cubic_visits_use_the_authored_parameter_chart() {
+    for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
+        for rational in [false, true] {
+            let path = self_crossing_cubic_path(rational);
+            let curve = &path.curves()[0];
+            let origin = CurvePoint2::from(p(0, 0));
+            let visits = certified(
+                crate::support::under(&policy, || curve.point_locations(&origin)).unwrap(),
+            );
+            let hypercurve::CurvePointLocations2::Locations(visits) = visits else {
+                panic!("a nodal cubic has two isolated visits to the origin")
+            };
+            assert_eq!(visits.len(), 2);
+            let root = Real::from(2).sqrt().unwrap();
+            let (mid, delta) = if rational {
+                (q(7, 17), q(4, 17) * root)
+            } else {
+                (q(1, 2), q(1, 4) * root)
+            };
+            for (visit, expected) in visits.iter().zip([&mid - &delta, &mid + &delta]) {
+                let parameter =
+                    certified(crate::support::under(&policy, || visit.parameter()).unwrap());
+                let order = certified(
+                    crate::support::under(&policy, || parameter.compare(&expected.into())).unwrap(),
+                );
+                assert_eq!(
+                    order,
+                    std::cmp::Ordering::Equal,
+                    "rational chart = {rational}"
+                );
+                let point = certified(
+                    crate::support::under(&policy, || curve.point_at(&parameter)).unwrap(),
+                );
+                assert!(certified(
+                    crate::support::under(&policy, || point.coincides_with(&origin)).unwrap()
+                ));
+            }
+        }
+    }
+}
+
+/// Regularize the same nodal cubic in polynomial and rational charts under
+/// nonzero fill. Require two loops and the same inside and outside probes.
 #[test]
 fn authoritative_curve_region_regularizes_polynomial_and_rational_self_crossings() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7833,6 +8176,8 @@ fn authoritative_curve_region_regularizes_polynomial_and_rational_self_crossings
     }
 }
 
+/// Promote the twice-wound native square. Nonzero fill must give one
+/// material contour of area 100 and even-odd fill the empty set.
 #[test]
 fn native_self_overlap_regularization_honors_winding_multiplicity() {
     let policy = PredicatePolicy::STRICT;
@@ -7863,6 +8208,8 @@ fn native_self_overlap_regularization_honors_winding_multiplicity() {
     assert!(even_odd.is_empty());
 }
 
+/// Regularize a twice-traversed square path under both policies. Check area
+/// 100 under nonzero winding and cancellation under even-odd fill.
 #[test]
 fn authoritative_curve_region_arrangement_honors_coincident_winding_multiplicity() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7891,12 +8238,15 @@ fn authoritative_curve_region_arrangement_honors_coincident_winding_multiplicity
     }
 }
 
+/// Combine overlapping material squares with nonzero fill and check area 24
+/// and membership in the overlap. Coincident material and hole copies must
+/// cancel completely.
 #[test]
 fn authoritative_curve_region_arrangement_regularizes_signed_loop_composition() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let paths = [
-            path_from_contour(&square(0, 0, 4, 4)),
-            path_from_contour(&square(2, 0, 6, 4)),
+            path_from_contour(&rectangle(0, 0, 4, 4)),
+            path_from_contour(&rectangle(2, 0, 6, 4)),
         ];
         let union = crate::support::under(&policy, || {
             crate::support::under(&policy, || {
@@ -7941,6 +8291,8 @@ fn authoritative_curve_region_arrangement_regularizes_signed_loop_composition() 
     }
 }
 
+/// Regularize the twice-traversed parabolic cap. Check nonzero area 32/3
+/// and interior membership, then require even-odd cancellation.
 #[test]
 fn authoritative_curve_region_arrangement_regularizes_nonlinear_winding() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
@@ -7975,10 +8327,13 @@ fn authoritative_curve_region_arrangement_regularizes_nonlinear_winding() {
     }
 }
 
+/// Combine a weighted cap and a crossing rectangle using even-odd fill.
+/// Check left-side material loops and exclude their shared interior while
+/// retaining points unique to each operand.
 #[test]
 fn crossing_authored_loops_publish_the_regularized_even_odd_set() {
     let curved = rational_cap_path();
-    let cutter = path_from_contour(&square(-1, 2, 1, 5));
+    let cutter = path_from_contour(&rectangle(-1, 2, 1, 5));
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         let region = crate::support::under(&policy, || {
             CurveRegion2::try_from_boundary_paths(
@@ -8018,12 +8373,14 @@ fn crossing_authored_loops_publish_the_regularized_even_odd_set() {
     }
 }
 
+/// Promote nested squares as explicit material. Require one left-filled
+/// profile without holes, a native view and material in the inner square.
 #[test]
 fn region_promotion_retains_explicit_roles_and_line_fast_path() {
     let policy = PredicatePolicy::STRICT;
     let promoted = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_contours(
-            vec![square(0, 0, 10, 10), square(2, 2, 8, 8)],
+            vec![rectangle(0, 0, 10, 10), rectangle(2, 2, 8, 8)],
             Vec::new(),
         )
     })
@@ -8071,12 +8428,15 @@ fn region_promotion_retains_explicit_roles_and_line_fast_path() {
     ));
 }
 
+/// Scale nested material squares by two and three along the axes and
+/// translate. Require a native view and one material loop containing the
+/// transformed center.
 #[test]
-fn transformed_promotion_retains_explicit_roles_without_the_source_fast_path() {
+fn affine_transform_preserves_nested_material_and_a_native_view() {
     let policy = PredicatePolicy::STRICT;
     let promoted = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_contours(
-            vec![square(0, 0, 10, 10), square(2, 2, 8, 8)],
+            vec![rectangle(0, 0, 10, 10), rectangle(2, 2, 8, 8)],
             Vec::new(),
         )
     })
@@ -8117,11 +8477,16 @@ fn transformed_promotion_retains_explicit_roles_without_the_source_fast_path() {
     ));
 }
 
+/// Rotate and translate a square frame. Require a native view, material and
+/// hole roles, and corresponding inside and outside classifications.
 #[test]
 fn similarity_rotation_preserves_unified_region_semantics_and_fast_path() {
     let policy = PredicatePolicy::STRICT;
     let region = crate::support::under(&policy, || {
-        CurveRegion2::try_from_native_contours(vec![square(0, 0, 10, 10)], vec![square(2, 2, 8, 8)])
+        CurveRegion2::try_from_native_contours(
+            vec![rectangle(0, 0, 10, 10)],
+            vec![rectangle(2, 2, 8, 8)],
+        )
     })
     .unwrap()
     .into_value();
@@ -8161,13 +8526,15 @@ fn similarity_rotation_preserves_unified_region_semantics_and_fast_path() {
     );
 }
 
+/// Pair holes to the nearest enclosing material loops among four nested
+/// squares. Check both index lists and total filled area 224.
 #[test]
 fn exact_profiles_assign_holes_to_the_smallest_containing_material() {
     let policy = PredicatePolicy::STRICT;
     let promoted = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_contours(
-            vec![square(0, 0, 20, 20), square(4, 4, 16, 16)],
-            vec![square(2, 2, 18, 18), square(6, 6, 14, 14)],
+            vec![rectangle(0, 0, 20, 20), rectangle(4, 4, 16, 16)],
+            vec![rectangle(2, 2, 18, 18), rectangle(6, 6, 14, 14)],
         )
     })
     .unwrap()
@@ -8188,6 +8555,8 @@ fn exact_profiles_assign_holes_to_the_smallest_containing_material() {
     );
 }
 
+/// Shear the twice-wound native square. Require a native view and recover
+/// one filled loop or none according to the chosen winding rule.
 #[test]
 fn affine_line_fast_path_preserves_nonzero_and_even_odd_fill_rules() {
     let policy = PredicatePolicy::STRICT;
@@ -8233,6 +8602,8 @@ fn affine_line_fast_path_preserves_nonzero_and_even_odd_fill_rules() {
     }
 }
 
+/// Promote a twice-walked square path with explicit material role. Compare
+/// loop count, center classification and areas 100 and 0 across fill rules.
 #[test]
 fn authored_loop_semantics_drive_nonzero_and_even_odd_classification() {
     let policy = PredicatePolicy::STRICT;
@@ -8272,6 +8643,8 @@ fn authored_loop_semantics_drive_nonzero_and_even_odd_classification() {
     }
 }
 
+/// Check the twice-wound cap under both fill rules. Verify filled area and
+/// membership and repeat the point query after zero offset and after shear.
 #[test]
 fn nonlinear_curved_winding_honors_authored_fill_rules_exactly() {
     let policy = PredicatePolicy::STRICT;
@@ -8343,6 +8716,8 @@ fn nonlinear_curved_winding_honors_authored_fill_rules_exactly() {
     }
 }
 
+/// Require filled area eight for an even-odd bow tie whose signed contributions
+/// from the two lobes cancel.
 #[test]
 fn nonperiodic_self_contact_does_not_claim_a_green_integral_as_filled_area() {
     let policy = PredicatePolicy::STRICT;
@@ -8363,13 +8738,16 @@ fn nonperiodic_self_contact_does_not_claim_a_green_integral_as_filled_area() {
     );
 }
 
+/// Check that two nested materials outweigh a smaller explicit hole. For
+/// two unlabelled nested boundaries under even-odd fill, require one material
+/// loop and one hole regardless of the inner loop appearing first.
 #[test]
 fn native_contour_constructors_publish_regularized_membership() {
     let policy = PredicatePolicy::STRICT;
     let region = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_contours(
-            vec![square(0, 0, 10, 10), square(2, 2, 8, 8)],
-            vec![square(4, 4, 6, 6)],
+            vec![rectangle(0, 0, 10, 10), rectangle(2, 2, 8, 8)],
+            vec![rectangle(4, 4, 6, 6)],
         )
     })
     .unwrap()
@@ -8403,7 +8781,7 @@ fn native_contour_constructors_publish_regularized_membership() {
         ),
         RegionPointLocation::Boundary
     );
-    let boundaries = vec![square(2, 2, 8, 8), square(0, 0, 10, 10)];
+    let boundaries = vec![rectangle(2, 2, 8, 8), rectangle(0, 0, 10, 10)];
     let nested = crate::support::under(&policy, || {
         CurveRegion2::try_from_native_boundary_contours(&boundaries, FillRule::EvenOdd)
     })
@@ -8427,8 +8805,11 @@ fn native_contour_constructors_publish_regularized_membership() {
         RegionPointLocation::Outside
     );
 }
+
+/// Promote a two-arc circle of radius five, require a native view and check
+/// bounds of ±7 on both axes after expansion by two.
 #[test]
-fn authored_line_arc_paths_use_the_unified_offset_engine() {
+fn authored_semicircles_expand_to_the_expected_circle_bounds() {
     let policy = PredicatePolicy::STRICT;
     let region = crate::support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
@@ -8454,11 +8835,13 @@ fn authored_line_arc_paths_use_the_unified_offset_engine() {
     assert_eq!(bounds.max_y(), &Real::from(7));
 }
 
+/// Promote two nested paths as material. Check a single left-filled loop,
+/// an interior point on the former inner edge and an available native view.
 #[test]
 fn authored_nested_material_roles_certify_filled_sides_directly() {
     let policy = PredicatePolicy::STRICT;
-    let outer = path_from_contour(&square(0, 0, 10, 10));
-    let inner = path_from_contour(&square(2, 2, 8, 8));
+    let outer = path_from_contour(&rectangle(0, 0, 10, 10));
+    let inner = path_from_contour(&rectangle(2, 2, 8, 8));
     let region = crate::support::under(&policy, || {
         CurveRegion2::try_from_boundary_paths_with_loop_semantics(
             &[outer, inner],
@@ -8484,6 +8867,10 @@ fn authored_nested_material_roles_certify_filled_sides_directly() {
         _
     ));
 }
+
+/// Edit the line–quadratic junction at (4,0) with half-unit designs. Check
+/// one chamfer and two fillets, material roles, orientation, membership and
+/// stability under regularization.
 #[test]
 fn unified_region_chamfer_and_fillet_edit_higher_order_loops() {
     let policy = PredicatePolicy::STRICT;
@@ -8565,8 +8952,11 @@ fn unified_region_chamfer_and_fillet_edit_higher_order_loops() {
     }
 }
 
+/// Twice promote a retraced quadratic with terminally equal ends. Each
+/// terminal promotion must report its use and an empty region. Strict
+/// promotion must continue to fail.
 #[test]
-fn boundary_paths_obey_terminal_policy_once() {
+fn retraced_path_promotion_keeps_terminal_certainty_across_retries() {
     let (start_x, end_x) = support::terminally_equal_pair(Real::pi() + Real::e());
     let path = CurvePath2::try_new(vec![Curve2::from(QuadraticBezier2::new(
         Point2::new(start_x, Real::zero()),
@@ -8599,11 +8989,16 @@ fn boundary_paths_obey_terminal_policy_once() {
     }
 }
 
+/// Expand a square frame by one. Both former edges must become interior,
+/// the hole center must remain outside and the filled area must be 140.
 #[test]
 fn unified_region_offset_expands_material_and_contracts_holes() {
     let policy = PredicatePolicy::STRICT;
     let region = crate::support::under(&policy, || {
-        CurveRegion2::try_from_native_contours(vec![square(0, 0, 10, 10)], vec![square(3, 3, 7, 7)])
+        CurveRegion2::try_from_native_contours(
+            vec![rectangle(0, 0, 10, 10)],
+            vec![rectangle(3, 3, 7, 7)],
+        )
     })
     .unwrap()
     .into_value();
@@ -8637,11 +9032,16 @@ fn unified_region_offset_expands_material_and_contracts_holes() {
     );
 }
 
+/// Check material and hole roles, filled sides and center exclusion on a
+/// square frame. Require one hole in both the exact and projected profiles.
 #[test]
 fn region_promotion_retains_hole_role_for_projection() {
     let policy = PredicatePolicy::STRICT;
     let promoted = crate::support::under(&policy, || {
-        CurveRegion2::try_from_native_contours(vec![square(0, 0, 10, 10)], vec![square(2, 2, 8, 8)])
+        CurveRegion2::try_from_native_contours(
+            vec![rectangle(0, 0, 10, 10)],
+            vec![rectangle(2, 2, 8, 8)],
+        )
     })
     .unwrap()
     .into_value();
@@ -8676,6 +9076,8 @@ fn region_promotion_retains_hole_role_for_projection() {
     assert_eq!(profiles[0].holes().len(), 1);
 }
 
+/// Check that the default region equals the canonical empty region with
+/// empty roles, filled-side data and native material contours.
 #[test]
 fn empty_region_promotion_is_decided_and_reusable() {
     let policy = PredicatePolicy::STRICT;
@@ -8695,6 +9097,9 @@ fn empty_region_promotion_is_decided_and_reusable() {
     assert_eq!(CurveRegion2::empty(), CurveRegion2::default());
 }
 
+/// Rebuild a selected chamfer from boundary paths eight times. Preserve
+/// curve equality and nonscalar domain bounds, check three point locations
+/// and certify empty symmetric difference after reversing and rebuilding.
 #[test]
 fn selected_boundary_paths_retain_domains_through_repeated_region_roundtrips() {
     let path = CurvePath2::try_new(vec![
@@ -8787,13 +9192,16 @@ fn selected_boundary_paths_retain_domains_through_repeated_region_roundtrips() {
     );
 }
 
+/// Compare explicit roles through native and path constructors and even-odd
+/// reconstruction. Check cancellation, nested material and islands, then
+/// exclude the old boundary and interior of a twice-traversed even-odd cap.
 #[test]
 fn region_constructors_remove_canceled_boundaries_and_filled_seams() {
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
         for (name, contours, roles, samples, loops) in [
             (
                 "cancellation",
-                vec![square(0, 0, 4, 4), square(0, 0, 4, 4)],
+                vec![rectangle(0, 0, 4, 4), rectangle(0, 0, 4, 4)],
                 vec![CurveRegionLoopRole::Material, CurveRegionLoopRole::Hole],
                 vec![
                     (p(0, 2), RegionPointLocation::Outside),
@@ -8803,7 +9211,7 @@ fn region_constructors_remove_canceled_boundaries_and_filled_seams() {
             ),
             (
                 "filled seam",
-                vec![square(0, 0, 8, 8), square(2, 2, 6, 6)],
+                vec![rectangle(0, 0, 8, 8), rectangle(2, 2, 6, 6)],
                 vec![CurveRegionLoopRole::Material; 2],
                 vec![
                     (p(2, 4), RegionPointLocation::Inside),
@@ -8814,9 +9222,9 @@ fn region_constructors_remove_canceled_boundaries_and_filled_seams() {
             (
                 "recursive islands",
                 vec![
-                    square(0, 0, 12, 12),
-                    square(2, 2, 10, 10),
-                    square(4, 4, 8, 8),
+                    rectangle(0, 0, 12, 12),
+                    rectangle(2, 2, 10, 10),
+                    rectangle(4, 4, 8, 8),
                 ],
                 vec![
                     CurveRegionLoopRole::Material,
@@ -8922,6 +9330,8 @@ fn region_constructors_remove_canceled_boundaries_and_filled_seams() {
     }
 }
 
+/// Cut through a square hole with a five-unit chamfer or fillet. Require
+/// one normalized loop, probe the opening and check chamfered area 51.
 #[test]
 fn region_corner_edits_publish_normalized_hole_openings() {
     let square_path = |a, b| {
@@ -9035,11 +9445,14 @@ fn region_corner_edits_publish_normalized_hole_openings() {
     }
 }
 
+/// Combine two positive square traversals and one negative traversal. Vary
+/// order, global direction and fill rule. Check area, membership, round
+/// offset and self-difference, then promote an empty set of paths.
 #[test]
 fn compound_fill_retains_signed_multiplicity_and_reversal_identity() {
     use RegionPointLocation::{Boundary, Inside, Outside};
     for policy in [PredicatePolicy::STRICT, PredicatePolicy::APPROXIMATE_512] {
-        let once = path_from_contour(&square(0, 0, 4, 4));
+        let once = path_from_contour(&rectangle(0, 0, 4, 4));
         let twice =
             CurvePath2::try_new(once.curves().iter().chain(once.curves()).cloned().collect())
                 .unwrap();
@@ -9129,6 +9542,9 @@ fn compound_fill_retains_signed_multiplicity_and_reversal_identity() {
     }
 }
 
+/// For two intersecting disks retain the shared interior only with matching
+/// traversals and nonzero fill. Check the old seams and repeat the overlap
+/// query after boundary reconstruction.
 #[test]
 fn compound_circle_fill_selects_exact_algebraic_overlap_and_canceled_seams() {
     use RegionPointLocation::{Boundary, Inside, Outside};
@@ -9191,6 +9607,9 @@ fn compound_circle_fill_selects_exact_algebraic_overlap_and_canceled_seams() {
     }
 }
 
+/// Double a rational cap or a selected rectangle with or without reversing
+/// the second path. Check cancellation and boundary membership, then repeat
+/// the emptiness check after union with the empty region.
 #[test]
 fn compound_fill_reuses_retained_rational_and_generated_boundaries() {
     use RegionPointLocation::{Boundary, Inside, Outside};
@@ -9254,6 +9673,9 @@ fn compound_fill_reuses_retained_rational_and_generated_boundaries() {
     }
 }
 
+/// Promote a square with linear or weighted rational sides in both directions.
+/// Check material side, area and membership under both fill rules, then
+/// round-offset and intersect back with the original.
 #[test]
 fn authored_region_sides_are_certified_before_offset_and_boolean_reentry() {
     use RegionPointLocation::{Boundary, Inside, Outside};
@@ -9376,6 +9798,8 @@ fn authored_region_sides_are_certified_before_offset_and_boolean_reentry() {
     }
 }
 
+/// Project a closed path with a cubic top edge to finite curves. Require
+/// three native line segments and one native cubic in a single path.
 #[test]
 fn curve_path_projection_keeps_exact_line_edges_beside_a_cubic() {
     // Region line edges are retained as exact algebraic chords; projection

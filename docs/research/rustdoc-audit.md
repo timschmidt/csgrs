@@ -57234,6 +57234,48 @@ Local evidence branch `rustdoc-curve-intersections-20261218` at
 `543d5b3fe0a7185362d1e6a659c8e15574d06297` retains `docs/evidence/2026-12-18-curve-intersections`
 (29 files, 797,372 bytes, digest `f0ca2f3bac0c9fd1de2d5ef09281cdb655923baea0250a40d52761032b9b7ce5`).
 
+## Hypercurve region promotion and nodal visits (18 December 2026)
+
+At `cfeef5b581c1e24bb61196195bf14bfeaa80bf9a`, reviewed
+`crates/hypercurve/tests/hypercurve_curve_region_promotion.rs`
+for P12–P20 and P37. Covered authored winding, boundary reconstruction,
+contact and collapse events, selected endpoints, repeated edits, policy
+receipts and explicit finite output. Distinguished area or probe checks
+from independent constructions compared by symmetric difference.
+Named rectangle and arc helpers for what they recognize. Adjusted six
+test names to reflect their fixtures and assertions, including erosion
+past first contact and terminal use without a dispatch count.
+
+The cubic fixture's comment assigned polynomial parameters to both
+charts. For weights 1, 2, 4, 8, substituting `t = 2s/(1+s)` into
+`8t² − 8t + 1` gives numerator `17s² − 14s + 1`. Using the old roots
+for both charts failed at the first rational visit. A new regression
+checks both distinct ordered pairs of parameter values against the
+respective radicals, with certified evaluation back at the origin under
+both policies. No production changes.
+
+In each feature configuration, registered descriptions moved from 2/108
+to 109/109. All earlier cases remain registered after accounting for the
+renames. Private hidden-inclusive Rustdoc went from 28/77 to 77/77
+non-derived items. The shared support formatter is derived. Documented
+six additional functions local to test bodies by inspection. These do
+not appear in that count. All 109 cases passed in both release builds.
+Clippy with warnings denied, formatting, 115 review hashes and 20 audit
+checks passed. Full workflows were waived.
+
+Replaced just these three rows per configuration in the integration
+inventory with the new release reports. Matched every root source
+digest. The combined default inventory now has direct documentation on
+7,188/7,188 registrations and 11,958/11,958 non-derived items across
+884 targets. The all-feature inventory has 8,624/8,624 and 13,290/13,290
+across 887 targets. This comparison combines reports across revisions.
+It does not cover items omitted by expansion or Rustdoc, or demonstrate
+that every test ran.
+
+Local evidence branch `rustdoc-curve-promotion-20261218` at
+`592b776eaeca34552f1593c16dfdaf66474f570e` retains `docs/evidence/2026-12-18-curve-promotion`
+(34 files, 1,369,154 bytes, digest `40588a8a3815afdab3a03553a050739237673269173edbbd5a54f8e9b2904bcb`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
