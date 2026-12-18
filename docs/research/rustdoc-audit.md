@@ -57961,6 +57961,34 @@ Local evidence branch `rustdoc-arc-scale-20261218` at
 `c85edd65b3859dda179924c7a77279f6d80197f6` retains `docs/evidence/2026-12-18-arc-scale`
 (23 files, 580,365 bytes, digest `b9b3c3f8eedfb3f113e182d8d45e2672ec6139e31b1f86afdd9ddf21fdce747e`).
 
+## Native strict float instruction coverage (18 December 2026)
+
+At `765c12651d675526d9295bf4efd47d87ea1ad9e3` checked `scripts/check_interval_float_codegen.py`
+against `crates/hyperinterval/conformance/float_cost.rs` and the
+native target gates (P1, P35–P37). Rust 1.88 on x86_64 GNU emitted
+two instances each of `Bounds<T>::hull` and `Bounds<T>::signs`.
+Indexing disassembly by demangled name dropped both earlier bodies.
+Eight cases in `scripts/test-interval-float-codegen.py` failed on
+the parent, including forbidden arithmetic in the overwritten bodies.
+
+Record every selected body with its address and instruction count,
+parse GNU instruction rows with variable spacing, recognize named
+comparison predicates and reject empty or undecoded records. Pin
+Cargo to the target being checked and require an empty destination.
+Nine regression tests passed and run in `.github/workflows/hyperinterval.yml`.
+Compared the updated parser on byte-identical binaries first, then
+ran the final explicit-target builds. Verified all 71, 72 and 71
+selected bodies on 1.88.0, 1.95.0 and stable respectively. No
+listed forbidden mnemonic appeared. Both widths passed all 16
+MXCSR modes per toolchain. AArch64 used synthetic transcripts only.
+Inspection is limited to the selected emitted blocks and opcode
+patterns. Passed strict pedantic zizmor, formatting,
+115 integration digests and 20 audit tests. Full workflows waived.
+
+Local evidence branch `rustdoc-strict-float-codegen-20261218` at
+`4f8cd32cba31580df2a604e6352f984fa79db561` retains `docs/evidence/2026-12-18-strict-float-codegen`
+(25 files, 8,433,725 bytes, digest `c6390f9bff3de41e0a551053450daf034502c3901d348fd77fc9570e1b2e9b44`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

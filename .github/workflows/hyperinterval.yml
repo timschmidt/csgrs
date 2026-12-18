@@ -7,6 +7,7 @@ on:
       - "crates/hyperinterval/**"
       - "crates/hyperlattice-interval/**"
       - "scripts/check_interval_float_codegen.py"
+      - "scripts/test-interval-float-codegen.py"
       - "scripts/check_interval_wasm.py"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -16,6 +17,7 @@ on:
       - "crates/hyperinterval/**"
       - "crates/hyperlattice-interval/**"
       - "scripts/check_interval_float_codegen.py"
+      - "scripts/test-interval-float-codegen.py"
       - "scripts/check_interval_wasm.py"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -75,6 +77,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo +"$INTERVAL_RUST" doc --locked -p hyperinterval --no-deps --features "$INTERVAL_FEATURES"
+      - name: Check strict float inspection against x86 and Arm transcripts
+        if: matrix.os == 'ubuntu-latest' && matrix.rust == 'stable'
+        run: python3 -B scripts/test-interval-float-codegen.py
       - name: Inspect strict float release code
         if: matrix.os == 'ubuntu-latest'
         run: python3 scripts/check_interval_float_codegen.py --toolchain "$INTERVAL_RUST" --output "$RUNNER_TEMP/interval-float-codegen"
