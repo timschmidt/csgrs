@@ -56491,6 +56491,35 @@ Local evidence branch `rustdoc-query-rank-20261217` at
 `c45da3dbd84cda04f46665b5229b66f4f337a993` retains `docs/evidence/2026-12-17-query-rank`
 (28 files, 850,157 bytes, digest `e70dd7e0a73f259bad2f545b3cf88c92092537007597b41046e66358d161b900`).
 
+## Hyperphysics root bindings (17 December 2026)
+
+Rechecked `crates/hyperphysics/src/lib.rs` at
+`bbb00ff3eb96e7f69ee608a02630ce1538aab900` under P37. Matched the root
+names to their owning reports and consumers, including caller-supplied
+mesh closure and winding, unnormalized plane numerators, GJK limits and
+partial evidence, material scope, velocity-first Euler replay, single
+fluid snapshots, field and thermal models, cure margins and the
+distinction between a residual and a strict inequality certificate.
+
+Both native configurations lacked 110 of 113 attached summaries.
+The two inlined types also shared a paragraph with their definitions.
+All 113 passed the final checks in each build. Checked that only a
+paragraph break changed in each inlined introduction. Rustfmt sorted
+six property bindings. After translating those import IDs and order,
+four JSON indices matched apart from source positions and import
+documentation. Local path IDs, path description multisets and HTML
+page paths matched. Two draft comparison scripts failed on the order
+change and a variable collision. The archived normalized check passed.
+
+All-target Clippy, public and private docs, 136 all-feature tests and
+123 default tests passed. Private inventories still show 355 and 344
+direct derived member gaps respectively. Formatting, 115 review hashes,
+19 audit tests and staged replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-physics-exports-20261217` at
+`cfaa1af038d9864995e7ef824dd0097d92fc4270` retains `docs/evidence/2026-12-17-physics-exports`
+(30 files, 1,070,608 bytes, digest `9a400b5b8cc363587bdc9eb29b1eb22e4382e7c43253c8ca23d18eb606e1edd5`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
