@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import threading
@@ -35,6 +36,14 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 
+def timing_tool():
+    """Resolve the external timer before the child changes working directory."""
+    timer = shutil.which("time")
+    if timer is None:
+        raise FileNotFoundError("GNU time must be available on PATH")
+    return str(Path(timer).resolve())
+
+
 def process_command(command):
     # Exec-side setup is safe when collectors launch from worker threads.
     # The hard limit is inherited by descendants, independently per process.
@@ -42,7 +51,7 @@ def process_command(command):
     if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
         raise ValueError("a positive external address-space limit is required")
     return ["/usr/bin/prlimit", f"--as={limit}:{limit}", "--",
-            "/usr/bin/time", "-v", *command]
+            timing_tool(), "-v", *command]
 
 
 def terminate(proc):
@@ -64,16 +73,17 @@ def attempt(source, folder, suffix, remaining):
     command = [str(BACKEND), "--backend=Manifold", "--summary", "all",
                "--summary-file", str(summary), "-o", str(output), str(source)]
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", **ENVIRONMENT)
+    launch_command = process_command(command)
     started = time.time()
     bounded = False
     with log.open("wb") as stream:
-        proc = subprocess.Popen(process_command(command),
+        proc = subprocess.Popen(launch_command,
                                 cwd=source.parent, env=env, stdout=stream,
                                 stderr=subprocess.STDOUT, start_new_session=True)
         with LOCK:
             ACTIVE.add(proc)
         save(folder / (suffix + "-process.json"), {"pid": proc.pid, "started": started,
-             "command": command, "launch_command": process_command(command),
+             "command": command, "launch_command": launch_command,
              "external_address_space_bytes": ADDRESS_SPACE_BYTES, "cwd": str(source.parent)})
         try:
             proc.wait(timeout=max(0.01, remaining))

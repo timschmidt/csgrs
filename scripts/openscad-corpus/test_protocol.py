@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("native_collector", HERE / "native.py")
@@ -17,39 +18,46 @@ class ProtocolTests(unittest.TestCase):
         self.folder = Path(self.temp.name)
         self.source = self.folder / "source.scad"
         self.source.write_text("cube(1);")
+        self.reference = self.folder / "model.svg"
         self.receipt = self.folder / "receipt.json"
 
     def tearDown(self):
         self.temp.cleanup()
 
+    def classify(self):
+        """Check the current receipt against its source and adopted reference."""
+        return NATIVE.classify(self.receipt, self.source, self.reference)
+
     def envelope(self, comparison):
         comparison.setdefault("dimension", 2)
+        self.reference = self.folder / ("model.obj" if comparison["dimension"] == 3 else "model.svg")
         self.receipt.write_text(json.dumps({"protocol_version": 1, "policy": "STRICT", "curve_principal_certainty": "Certified",
             "source": str(self.source), "result": {"status": "native_and_reference_observed",
-            "native": {"diagnostics": ["operation was ignored"]}, "comparison": comparison}}))
+            "native": {"parts": [], "failures": [], "diagnostics": ["operation was ignored"]}, "comparison": comparison}}))
 
     def test_missing_receipt_is_failure(self):
-        self.assertEqual(NATIVE.classify(self.receipt, self.source)["status"], "native_receipt_missing")
+        self.assertEqual(self.classify()["status"], "native_receipt_missing")
 
     def test_invalid_json_is_failure(self):
         self.receipt.write_text("{broken")
-        self.assertEqual(NATIVE.classify(self.receipt, self.source)["status"], "native_receipt_invalid")
+        self.assertEqual(self.classify()["status"], "native_receipt_invalid")
 
     def test_wrong_source_is_failure(self):
         self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": True})
-        self.assertEqual(NATIVE.classify(self.receipt, self.folder / "other.scad")["status"], "native_receipt_invalid")
+        result = NATIVE.classify(self.receipt, self.folder / "other.scad", self.reference)
+        self.assertEqual(result["status"], "native_receipt_invalid")
 
     def test_missing_continuation_is_failure(self):
         self.envelope({"status": "represented_sets_equal"})
-        self.assertEqual(NATIVE.classify(self.receipt, self.source)["status"], "native_continuation_identity_failed")
+        self.assertEqual(self.classify()["status"], "native_continuation_identity_failed")
 
     def test_false_continuation_is_failure(self):
         self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": False})
-        self.assertEqual(NATIVE.classify(self.receipt, self.source)["status"], "native_continuation_identity_failed")
+        self.assertEqual(self.classify()["status"], "native_continuation_identity_failed")
 
     def test_warning_does_not_become_source_conformance(self):
         self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": True})
-        result = NATIVE.classify(self.receipt, self.source)
+        result = self.classify()
         self.assertEqual(result["status"], "represented_sets_equal")
         self.assertTrue(result["native_diagnostics_present"])
         self.assertTrue(result["source_conformance"].startswith("unestablished"))
@@ -59,28 +67,99 @@ class ProtocolTests(unittest.TestCase):
         value = json.loads(self.receipt.read_text())
         del value["curve_principal_certainty"]
         self.receipt.write_text(json.dumps(value))
-        self.assertEqual(NATIVE.classify(self.receipt, self.source)["status"], "native_receipt_invalid")
+        self.assertEqual(self.classify()["status"], "native_receipt_invalid")
 
     def test_boolean_protocol_version_is_invalid(self):
         self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": True})
         value = json.loads(self.receipt.read_text())
         value["protocol_version"] = True
         self.receipt.write_text(json.dumps(value))
-        self.assertEqual(NATIVE.classify(self.receipt, self.source)["status"], "native_receipt_invalid")
+        self.assertEqual(self.classify()["status"], "native_receipt_invalid")
 
     def test_partial_native_failure_is_not_empty_agreement(self):
         self.receipt.write_text(json.dumps({"protocol_version": 1, "policy": "STRICT",
             "source": str(self.source), "result": {"status": "native_failed", "native": {
             "parts": [{"dimension": 3}], "failures": [{"kind": "unsupported"}], "diagnostics": []},
             "comparison": None}}))
-        result = NATIVE.classify(self.receipt, self.source)
+        result = self.classify()
         self.assertEqual(result["status"], "native_failed")
         self.assertEqual(len(result["receipt"]["result"]["native"]["parts"]), 1)
         self.assertEqual(len(result["receipt"]["result"]["native"]["failures"]), 1)
 
     def test_missing_mesh_certainty_is_not_inferred(self):
         self.envelope({"status": "represented_sets_equal", "dimension": 3, "continuation_identity_empty": True})
-        self.assertEqual(NATIVE.classify(self.receipt, self.source)["status"], "native_receipt_invalid")
+        self.assertEqual(self.classify()["status"], "native_receipt_invalid")
+
+    def test_failed_scene_cannot_claim_set_equality(self):
+        self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": True})
+        original = json.loads(self.receipt.read_text())
+        for status in ("failed", "native_failed", "native_mixed_dimensions",
+                       "native_observed_without_reference", "unknown"):
+            with self.subTest(status=status):
+                original["result"]["status"] = status
+                self.receipt.write_text(json.dumps(original))
+                self.assertEqual(self.classify()["status"], "native_receipt_invalid")
+
+    def test_comparison_requires_a_consistent_resolution_record(self):
+        self.envelope({"status": "represented_sets_different", "continuation_identity_empty": True})
+        original = json.loads(self.receipt.read_text())
+        for native in (None, {}, {"failures": [{"part": 1}], "parts": []},
+                       {"failures": [], "parts": [{"dimension": 3}]},
+                       {"failures": [], "parts": [{"dimension": 2.0}]}):
+            with self.subTest(native=native):
+                if native is None:
+                    original["result"].pop("native")
+                else:
+                    original["result"]["native"] = native
+                self.receipt.write_text(json.dumps(original))
+                self.assertEqual(self.classify()["status"], "native_receipt_invalid")
+
+    def test_mesh_union_needs_its_own_certainty(self):
+        self.envelope({"status": "represented_sets_equal", "dimension": 3,
+                       "continuation_identity_empty": True, "principal_certainty": "Certified",
+                       "continuation_certainty": "Certified", "continuation_identity_certainty": "Certified",
+                       "reference_import_certainty": "Certified"})
+        original = json.loads(self.receipt.read_text())
+        native = original["result"]["native"]
+        native.update(parts=[{"part": 1, "dimension": 3}], failures=[])
+        for certainty in (None, "Approximate512Consumed", "Certified"):
+            with self.subTest(certainty=certainty):
+                if certainty is not None:
+                    native["scene_principal_certainty"] = certainty
+                self.receipt.write_text(json.dumps(original))
+                status = "represented_sets_equal" if certainty == "Certified" else "native_receipt_invalid"
+                self.assertEqual(self.classify()["status"], status)
+
+    def test_dimensionless_empty_scene_has_no_mesh_union(self):
+        self.envelope({"status": "represented_sets_different", "dimension": 3,
+                       "continuation_identity_empty": True, "principal_certainty": "Certified",
+                       "continuation_certainty": "Certified", "continuation_identity_certainty": "Certified",
+                       "reference_import_certainty": "Certified"})
+        self.assertEqual(self.classify()["status"], "represented_sets_different")
+
+    def test_agreement_requires_a_matching_reference(self):
+        self.envelope({"status": "represented_sets_equal", "continuation_identity_empty": True})
+        for reference in (None, self.folder / "model.obj", self.folder / "model.unknown"):
+            with self.subTest(reference=reference):
+                self.assertEqual(NATIVE.classify(self.receipt, self.source, reference)["status"],
+                                 "native_receipt_invalid")
+
+    def test_obj_import_certainty_is_required_only_for_obj(self):
+        self.envelope({"status": "represented_sets_equal", "dimension": 3,
+                       "continuation_identity_empty": True, "principal_certainty": "Certified",
+                       "continuation_certainty": "Certified", "continuation_identity_certainty": "Certified"})
+        value = json.loads(self.receipt.read_text())
+        value["result"]["native"].update(parts=[{"dimension": 3}], scene_principal_certainty="Certified")
+        self.receipt.write_text(json.dumps(value))
+        self.assertEqual(self.classify()["status"],
+                         "native_receipt_invalid")
+        self.assertEqual(NATIVE.classify(self.receipt, self.source, self.folder / "model.empty")["status"],
+                         "represented_sets_equal")
+
+    def test_missing_timer_stops_before_launch(self):
+        with patch.dict("os.environ", {"PATH": str(self.folder)}):
+            with self.assertRaisesRegex(FileNotFoundError, "GNU time"):
+                NATIVE.COLLECTOR.process_command(["unused"])
 
     def fake(self, body):
         worker = self.folder / "fake-worker"

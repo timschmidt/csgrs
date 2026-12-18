@@ -1,3 +1,9 @@
+//! Evaluate one OpenSCAD source and optionally compare adopted boundary models.
+//!
+//! The JSON protocol distinguishes model failures, diagnostics, operation
+//! certainty and represented-set equality. A comparison cannot certify the
+//! original source or establish an export error bound.
+
 #![forbid(unsafe_code)]
 
 use csgrs::{GeometryContext, SolidExpr, TriangleMesh, solid};
@@ -8,15 +14,21 @@ use synaps_cad::compiler::{
     Evaluator, PartEvidence, ShapeFailure, evaluator::Value as ScadValue, geometry::Shape,
 };
 
+/// Encode a worker failure with its phase, classification and debug detail.
+/// The result is a protocol value, so a failed operation can still produce a receipt.
 fn failure(phase: &str, kind: &str, detail: impl std::fmt::Debug) -> Value {
     json!({"status":"failed", "phase":phase, "kind":kind, "detail":format!("{detail:?}")})
 }
 
+/// Preserve the public geometry error category when recording an operation failure.
+/// The debug field is diagnostic text and is not a replayable error object.
 fn geometry_failure(phase: &str, error: impl Into<csgrs::Error>) -> Value {
     let error = error.into();
     failure(phase, error.kind().as_str(), error)
 }
 
+/// Record a failed one-based evaluator part, retaining its source span when
+/// present and the displayed causes in order, starting at the immediate source.
 fn shape_failure(part: usize, error: &ShapeFailure) -> Value {
     let mut causes = Vec::new();
     let mut next = error.source();
@@ -28,6 +40,9 @@ fn shape_failure(part: usize, error: &ShapeFailure) -> Value {
         "debug":format!("{error:?}"),"span":error.span().map(|s|json!({"start":s.start,"end":s.end})),"causes":causes})
 }
 
+/// Overwrite the sidecar with the phase about to start. A write error stops
+/// that operation. An interrupted process may leave only the sidecar, which
+/// does not establish that the phase completed.
 fn stage(receipt: &Path, phase: &str) -> Result<(), Value> {
     fs::write(
         receipt.with_extension("phase.json"),
@@ -36,27 +51,48 @@ fn stage(receipt: &Path, phase: &str) -> Result<(), Value> {
     .map_err(|e| failure("phase_receipt", "io", e))
 }
 
+/// Union of resolved native parts after rejecting failures and mixed dimensions.
 enum NativeScene {
+    /// The evaluator emitted no parts, so the scene has no intrinsic dimension.
     Empty,
-    Mesh(TriangleMesh),
-    Region(CurveRegion2),
+    /// A three-dimensional scene, possibly empty after regularization.
+    Mesh(
+        /// Strict union of all resolved mesh parts.
+        TriangleMesh,
+    ),
+    /// A planar scene, possibly empty after regularization.
+    Region(
+        /// Filled union retaining the admitted curve boundaries.
+        CurveRegion2,
+    ),
 }
 
-// This is the pinned OpenSCAD boundary-export convention, not SVG paint.
-// Closed paths describe model boundaries; viewport and stroke presentation do
-// not describe material. The existing region arrangement owns winding/holes.
+/// Adopt the pinned exporter's closed SVG boundaries and negate y exactly.
+///
+/// Accept an SVG root, text-only titles and untransformed paths with `fill="none"`.
+/// Viewport and stroke attributes have no geometric effect in this convention.
+/// Combine all subpaths using signed nonzero winding before reflecting the result.
+///
+/// Reject malformed XML, unsupported elements or attributes, path errors,
+/// open subpaths and absent boundary geometry. A valid winding cancellation
+/// can still give the empty region. Propagate admission and transform failures.
 fn openscad_boundaries(text: &str) -> Result<CurveRegion2, Value> {
+    /// Namespace required for all model elements.
     const SVG: &str = "http://www.w3.org/2000/svg";
-    // The pinned exporter emits this external SVG declaration. It has no
-    // geometry semantics. Remove only this exact declaration; the XML parser
-    // continues to reject other DTDs rather than adopting custom entities.
-    let text = text.replacen(
-        r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">"#,
-        "",
-        1,
-    );
-    let document = roxmltree::Document::parse(&text)
-        .map_err(|e| failure("reference_import", "svg_syntax", e))?;
+    /// Only this exporter declaration can be omitted from the XML prolog.
+    const DECLARATION: &str = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">"#;
+
+    let stripped;
+    let document = match roxmltree::Document::parse(text) {
+        Err(roxmltree::Error::DtdDetected) => {
+            // The parser reached a declaration in the prolog. Never repair an
+            // invalid element or attribute by deleting text from its contents.
+            stripped = text.replacen(DECLARATION, "", 1);
+            roxmltree::Document::parse(&stripped)
+        },
+        result => result,
+    }
+    .map_err(|e| failure("reference_import", "svg_syntax", e))?;
     let root = document.root_element();
     if root.tag_name().name() != "svg"
         || root.tag_name().namespace() != Some(SVG)
@@ -146,6 +182,13 @@ fn openscad_boundaries(text: &str) -> Result<CurveRegion2, Value> {
         .map_err(|e| geometry_failure("reference_import", e))
 }
 
+/// Adopt a nonempty OBJ vertex and face stream under strict triangulation.
+///
+/// Require three coordinates per vertex and at least three corners per face.
+/// Allow the listed grouping, material and auxiliary records without using
+/// them for geometry. The importer resolves position indices and triangulates
+/// faces. Its certainty does not certify closed topology or SCAD source fidelity.
+/// Reject missing geometry, other record forms and importer errors.
 fn reference_obj(text: &str) -> Result<csgrs::GeometryOutcome<TriangleMesh>, Value> {
     let mut vertices = 0;
     let mut faces = 0;
@@ -171,6 +214,12 @@ fn reference_obj(text: &str) -> Result<csgrs::GeometryOutcome<TriangleMesh>, Val
         .map_err(|e| failure("reference_import", "obj_admission", e))
 }
 
+/// Compare represented solids by strict symmetric difference, then union
+/// the difference with empty and check that continuation by another difference.
+///
+/// Return the three operation receipts, the identity check and construction
+/// flags separately. The caller must check certainty and the identity before
+/// crediting the comparison. Propagate stage writes and Boolean failures.
 fn mesh_comparison(
     native: &TriangleMesh,
     reference: &TriangleMesh,
@@ -212,6 +261,9 @@ fn mesh_comparison(
     )
 }
 
+/// Compare the regularized fills by XOR and separately test whether union
+/// with empty preserves that difference. The enclosing curve policy records
+/// certainty. Return phase or Boolean failures instead of a partial comparison.
 fn region_comparison(
     native: &CurveRegion2,
     reference: &CurveRegion2,
@@ -235,6 +287,18 @@ fn region_comparison(
     )
 }
 
+/// Evaluate a single UTF-8 source with preview disabled and resolve every part.
+///
+/// Record failed parts or mixed dimensions without comparing a partial scene.
+/// Union same-dimensional parts and optionally compare against an adopted OBJ,
+/// SVG or exact empty-model marker. A scene without parts takes the reference
+/// dimension, using a planar identity for the dimensionless empty marker.
+///
+/// Early read, parse, phase and resolution errors can return an error receipt.
+/// After evaluation, observations accompany even failed processing. Inspect
+/// the nested comparison and certainty fields before crediting any agreement.
+/// This worker supplies no proof that the evaluator implements every source
+/// construct or that the exporter preserved the source geometry.
 fn run(source: &Path, reference: Option<&Path>, receipt: &Path) -> Result<Value, Value> {
     stage(receipt, "source_read")?;
     let code = fs::read_to_string(source)
@@ -386,6 +450,10 @@ fn run(source: &Path, reference: Option<&Path>, receipt: &Path) -> Result<Value,
     Ok(result)
 }
 
+/// Read source, reference (or `-`) and receipt paths from the command line.
+/// Run under strict curve decisions and write the result with its certainty.
+/// Usage and final receipt errors fail the process. A successful write can
+/// report a failed model. The external collector owns time and memory limits.
 fn main() -> Result<(), Box<dyn Error>> {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     if args.len() != 3 {
@@ -404,21 +472,27 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Admission controls for the adopted exporter conventions.
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Wrap test children in the exporter namespace with a plain title.
     fn boundary(body: &str) -> String {
         format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" version="1.1"><title>OpenSCAD Model</title>{body}</svg>"#
         )
     }
 
+    /// Require a certified strict evaluation of the importer, retaining its
+    /// structured admission error for rejection tests.
     fn parsed(text: &str) -> Result<CurveRegion2, Value> {
         hypercurve::evaluate_under(PredicatePolicy::STRICT, || openscad_boundaries(text))
-            .into_unverified()
+            .certified()
+            .expect("strict boundary import must not consume an approximate decision")
     }
 
+    /// Accept the exact SVG 1.1 declaration before the document element.
     #[test]
     fn pinned_exporter_external_declaration_is_admitted() {
         let text = r#"<?xml version="1.0" standalone="no"?>
@@ -427,28 +501,33 @@ mod tests {
         assert!(!parsed(text).unwrap().is_empty());
     }
 
+    /// Keep document-defined entities disabled even for a numeric replacement.
     #[test]
     fn custom_entity_declaration_is_rejected() {
         let text = r#"<!DOCTYPE svg [<!ENTITY edge "1">]><svg xmlns="http://www.w3.org/2000/svg"><path d="M 0,0 L &edge;,0 L 1,1 z" fill="none"/></svg>"#;
         assert!(parsed(text).is_err());
     }
 
+    /// Require an explicit empty-model receipt when the document has no paths.
     #[test]
     fn pathless_svg_is_not_an_empty_model_receipt() {
         assert!(parsed(&boundary("")).is_err());
     }
 
+    /// Reject an incomplete document even if its only path is closed.
     #[test]
     fn truncated_xml_is_not_geometry() {
         let text = boundary(r#"<path d="M 0,0 L 1,0 L 1,1 z" fill="none"/>"#);
         assert!(parsed(text.strip_suffix("</svg>").unwrap()).is_err());
     }
 
+    /// Reject an explicitly painted path instead of adopting it as a boundary.
     #[test]
     fn paint_document_is_not_the_declared_boundary_convention() {
         assert!(parsed(&boundary(r#"<path d="M 0,0 L 1,0 L 1,1 z" fill="red"/>"#)).is_err());
     }
 
+    /// Require the SVG namespace on the root and its inherited child names.
     #[test]
     fn foreign_namespace_is_rejected() {
         let text = boundary(r#"<path d="M 0,0 L 1,0 L 1,1 z" fill="none"/>"#).replace(
@@ -458,6 +537,7 @@ mod tests {
         assert!(parsed(&text).is_err());
     }
 
+    /// Reject a path translation the boundary importer would otherwise ignore.
     #[test]
     fn transform_is_not_silently_dropped() {
         assert!(
@@ -468,11 +548,13 @@ mod tests {
         );
     }
 
+    /// Require explicit closure instead of implicitly joining an open chain.
     #[test]
     fn open_path_is_not_a_filled_boundary() {
         assert!(parsed(&boundary(r#"<path d="M 0,0 L 1,0 L 1,1" fill="none"/>"#)).is_err());
     }
 
+    /// Accept a closed, unpainted triangle as a nonempty regularized region.
     #[test]
     fn closed_boundary_is_admitted() {
         assert!(
@@ -480,5 +562,53 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// A document type declaration inside the root cannot be silently erased.
+    #[test]
+    fn misplaced_declaration_is_not_geometry() {
+        let text = boundary(
+            r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"><path d="M 0,0 L 1,0 L 1,1 z" fill="none"/>"#,
+        );
+        let err = parsed(&text).unwrap_err();
+        assert_eq!(err["kind"], "svg_syntax");
+    }
+
+    /// Compare the reflected fixture with an independently constructed square minus a hole.
+    #[test]
+    fn exported_hole_survives_reflection_and_nonzero_fill() {
+        let imported = parsed(include_str!("../controls/square.svg.fixture")).unwrap();
+        let square = |a: i32, b: i32| {
+            csgrs::curve::polygon(&[
+                [a.into(), a.into()],
+                [b.into(), a.into()],
+                [b.into(), b.into()],
+                [a.into(), b.into()],
+            ])
+            .unwrap()
+        };
+        let mismatch = hypercurve::evaluate_under(PredicatePolicy::STRICT, || {
+            let expected = square(0, 3)
+                .boolean_region(&square(1, 2), BooleanOp::Difference)
+                .unwrap();
+            expected.boolean_region(&imported, BooleanOp::Xor).unwrap()
+        })
+        .certified()
+        .unwrap();
+        assert!(mismatch.is_empty());
+    }
+
+    /// Reject a geometry-free OBJ before the general importer can return empty.
+    #[test]
+    fn metadata_only_obj_needs_an_explicit_empty_receipt() {
+        let err = reference_obj("# comment\no model\ng group\n").unwrap_err();
+        assert_eq!(err["kind"], "missing_obj_geometry");
+    }
+
+    /// Reject a fourth vertex coordinate even if the general reader ignores it.
+    #[test]
+    fn obj_homogeneous_coordinate_is_not_discarded() {
+        let err = reference_obj("v 0 0 0 2\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap_err();
+        assert_eq!(err["kind"], "unsupported_obj_record");
     }
 }

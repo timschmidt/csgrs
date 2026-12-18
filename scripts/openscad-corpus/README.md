@@ -10,7 +10,9 @@ another. Initialize the parser repository's pinned OpenSCAD submodule. The
 manifest contains all 524 SCAD files at `8e8df3ddae295e8667cbc9f6c4fbb7c88b0ec45b`;
 the collector rejects changed files, incomplete inventories, and dirty pins.
 Supply an OpenSCAD executable with the Manifold backend, Python 3.11 or newer,
-Linux `prlimit`, and GNU `time`. Build the separate worker workspace:
+Linux `/usr/bin/prlimit`, and GNU `time` on `PATH`. The runner resolves the
+timer before launching a child in its source directory. Build the separate
+worker workspace:
 
 ```sh
 cargo build --locked --release --manifest-path scripts/openscad-corpus/Cargo.toml

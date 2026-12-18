@@ -26,7 +26,40 @@ digest = COLLECTOR.digest
 save = COLLECTOR.save
 
 
-def classify(receipt, source):
+def validate_comparison(result, comparison, reference):
+    """Check that a set comparison follows a successful scene resolution and import."""
+    if result.get("status") != "native_and_reference_observed" or reference is None:
+        raise ValueError("comparison without a completed observation and reference")
+    native = result["native"]
+    parts = native.get("parts")
+    if not isinstance(parts, list) or native.get("failures") != []:
+        raise ValueError("incomplete or failed native resolution")
+    dimension = comparison.get("dimension")
+    if type(dimension) is not int or dimension not in (2, 3):
+        raise ValueError("missing comparison dimension")
+    for part in parts:
+        if (not isinstance(part, dict) or type(part.get("dimension")) is not int
+                or part["dimension"] != dimension):
+            raise ValueError("native part does not match comparison dimension")
+    # No emitted parts means no scene union. The worker uses a planar identity
+    # when the adopted reference is also dimensionless.
+    suffix = Path(reference).suffix
+    expected = {".obj": 3, ".svg": 2, ".empty": dimension if parts else 2}
+    if dimension != expected.get(suffix):
+        raise ValueError("comparison does not match reference format")
+    if dimension == 3:
+        if parts and native.get("scene_principal_certainty") != "Certified":
+            raise ValueError("missing or noncertified mesh union receipt")
+        if any(comparison.get(key) != "Certified" for key in (
+                "principal_certainty", "continuation_certainty", "continuation_identity_certainty")):
+            raise ValueError("missing or noncertified mesh operation receipt")
+    if suffix == ".obj" or "reference_import_certainty" in comparison:
+        if comparison.get("reference_import_certainty") != "Certified":
+            raise ValueError("missing or noncertified import receipt")
+
+
+def classify(receipt, source, reference):
+    """Validate the worker envelope before accepting any represented-set claim."""
     if not receipt.exists():
         return {"status": "native_receipt_missing"}
     try:
@@ -42,14 +75,7 @@ def classify(receipt, source):
                 "represented_sets_equal", "represented_sets_different"):
             if value.get("curve_principal_certainty") != "Certified":
                 raise ValueError("missing or noncertified operation receipt")
-            dimension = comparison.get("dimension")
-            if type(dimension) is not int or dimension not in (2, 3):
-                raise ValueError("missing comparison dimension")
-            if dimension == 3 and any(comparison.get(key) != "Certified" for key in (
-                    "principal_certainty", "continuation_certainty", "continuation_identity_certainty")):
-                raise ValueError("missing or noncertified mesh operation receipt")
-            if "reference_import_certainty" in comparison and comparison["reference_import_certainty"] != "Certified":
-                raise ValueError("noncertified import receipt")
+            validate_comparison(result, comparison, reference)
             if comparison.get("continuation_identity_empty") is not True:
                 return {"status": "native_continuation_identity_failed", "receipt": value}
             status = comparison["status"]
@@ -75,16 +101,17 @@ def invoke(source, reference, folder, seconds=None, worker=None):
     receipt = folder / "receipt.json"
     log = folder / "native.log"
     command = [str(worker), str(source), str(reference) if reference else "-", str(receipt)]
+    launch_command = COLLECTOR.process_command(command)
     started = time.time()
     bounded = False
     with log.open("wb") as stream:
-        proc = subprocess.Popen(COLLECTOR.process_command(command), cwd=source.parent,
+        proc = subprocess.Popen(launch_command, cwd=source.parent,
                                 env=dict(os.environ, **COLLECTOR.ENVIRONMENT),
                                 stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
         with COLLECTOR.LOCK:
             COLLECTOR.ACTIVE.add(proc)
         save(folder / "process.json", {"pid": proc.pid, "started": started,
-                                       "command": command, "launch_command": COLLECTOR.process_command(command),
+                                       "command": command, "launch_command": launch_command,
                                        "external_address_space_bytes": COLLECTOR.ADDRESS_SPACE_BYTES,
                                        "cwd": str(source.parent)})
         try:
@@ -100,7 +127,7 @@ def invoke(source, reference, folder, seconds=None, worker=None):
     elif proc.returncode != 0:
         result = {"status": "native_process_failed"}
     else:
-        result = classify(receipt, source)
+        result = classify(receipt, source, reference)
     result.update(exit_code=proc.returncode, external_containment_reached=bounded,
                   external_address_space_bytes=COLLECTOR.ADDRESS_SPACE_BYTES,
                   elapsed_seconds=time.time() - started, log_sha256=digest(log))

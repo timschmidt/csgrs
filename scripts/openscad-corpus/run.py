@@ -61,6 +61,7 @@ def main():
     args = parser.parse_args()
     if not Path("/usr/bin/prlimit").is_file():
         raise ValueError("Linux prlimit is required for external memory containment")
+    native.COLLECTOR.timing_tool()
     _, hard = resource.getrlimit(resource.RLIMIT_AS)
     if hard != resource.RLIM_INFINITY and args.address_space_bytes > hard:
         raise ValueError("requested address-space limit exceeds the inherited hard limit")

@@ -57369,6 +57369,51 @@ Local evidence branch `rustdoc-benchmark-catalogues-20261218` at
 `e34fdf2db61cafe417320e0d9354c4f3dc262be9` retains `docs/evidence/2026-12-18-benchmark-catalogues`
 (47 files, 993,263 bytes, digest `18bb881a0e77c886656c3f23def04cba7f8c52d99e8d7e40b10f9b1e5db73ce1`).
 
+## OpenSCAD worker and comparison receipts (18 December 2026)
+
+At `de68acd2625110ed3c08c71f1cadce6cfacab370`, reviewed
+`scripts/openscad-corpus/src/main.rs` including the scene variants,
+phase sidecar, union, strict comparisons, continuation, entry point
+and tests. P6, P8, P9, P19 and P37 apply to adoption of emitted models.
+The source scan changed from 0/30 to 35/35 declarations with literal
+prose including two local constants. This is a syntax count.
+
+The SVG importer accepted a misplaced document type declaration inside
+the root by deleting its bytes before parsing. Limit the pinned exporter
+exception to a parser-detected prolog declaration and keep document
+entities disabled. The old importer failed the new regression. Also
+checked the reflected holed square against an independent polygon
+difference by certified XOR and rejected geometry-free OBJ and extra
+vertex coordinates.
+
+Checked `scripts/openscad-corpus/native.py` against the worker protocol
+and `scripts/openscad-corpus/verify_geometry.py`. Reproduced contradictory
+claims of represented-set comparison despite failed resolution, missing or
+incompatible references, or absent mesh union or OBJ import certainty.
+The collector now validates those conditions before crediting equality
+or difference. The internal classifier takes the adopted reference path.
+Added negative and positive controls to `scripts/openscad-corpus/test_protocol.py`.
+The missing hardcoded timer previously produced exit 127 after launch.
+`scripts/openscad-corpus/reference.py` now resolves the external timer on
+PATH and records the exact launch command. Updated
+`scripts/openscad-corpus/run.py` and `scripts/openscad-corpus/README.md`
+for the prerequisite.
+
+All 33 protocol and manifest tests passed with a checksum-verified
+GNU time in scratch space. The unmodified import functions and error
+helpers extracted from the final worker passed 13 Rust tests including
+the original nine. The isolated build passed private HTML and JSON,
+13/13 expanded test descriptions, listing parity and Clippy. Direct
+worker formatting, workspace formatting, 115 integration hashes and
+20 audit tests passed. The full worker build and private Rustdoc remain
+blocked by the external evaluator interfaces recorded in the auxiliary
+audit. The extraction does not exercise evaluation or the whole corpus.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-corpus-reference-20261218` at
+`d319a0712813a9c24f9979e766c69aaf193443ff` retains `docs/evidence/2026-12-18-corpus-reference`
+(39 files, 687,851 bytes, digest `b8712d45732e0ed8377143a501f94b9c86e93121237c1c144e13ecfa806924f2`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
