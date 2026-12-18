@@ -56624,6 +56624,31 @@ Local evidence branch `rustdoc-preview-storage-20261217` at
 `621d19cf9c1a0aa0709f5a3579d7d48229f263fe` retains `docs/evidence/2026-12-17-preview-storage`
 (23 files, 771,037 bytes, digest `a5f27354dae57ae73fc7907d85445b78431d24923d4ecab4a21e013d02600779`).
 
+## Hypersdf adversarial test coverage (17 December 2026)
+
+At `0c650026f5ed656987f2a16a94399148aa26e375`, only seven of the 53 expanded
+bodies in `crates/hypersdf/tests/adversarial.rs` had descriptions.
+The crate and two integer constructors lacked direct prose. For P9,
+P19 and P37 read the 22 generated cases and 31 fixed checks, including
+the strict and terminal controls in
+`crates/hypersdf/tests/support/uncertainty.rs`. Added independent
+expectations for the arithmetic and affine fields, squared residuals,
+gradient and normal vectors, exact and projected plane centers, shifted
+intervals and grid order. Kept the comparisons with scalar queries.
+
+The same names now have 53/53 documented bodies in both default and
+combined builds. Confirmed all 11 in
+`crates/hypersdf/tests/contour_evidence.rs` and all three in
+`crates/hypersdf/tests/readme.rs` as well. All three private harness
+inventories have direct prose throughout. Each native run passed
+67 tests and all-target Clippy. WASI passed 130 cases including these
+three suites. Formatting, 115 review hashes, 19 audit tests and staged
+replay passed. Full workflows were waived.
+
+Local evidence branch `rustdoc-sdf-adversarial-20261217` at
+`7e4226319bc4c5503c017f89ae08d8315bbd2ef8` retains `docs/evidence/2026-12-17-sdf-adversarial`
+(41 files, 569,859 bytes, digest `9f275826751a55b9ec979e09318aac61293c61b5fadc074926686b16de4fda36`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

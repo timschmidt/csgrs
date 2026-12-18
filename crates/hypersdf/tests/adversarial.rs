@@ -1,3 +1,6 @@
+//! Exercise exact field identities, interval bounds, degeneracies and the evidence
+//! retained when point queries feed previews, contours, projections or voxels.
+
 #[path = "support/uncertainty.rs"]
 mod test_uncertainty;
 
@@ -16,10 +19,12 @@ use hypersdf::{
 };
 use proptest::prelude::*;
 
+/// Embed a signed integer as a rational with denominator one.
 fn r(value: i32) -> Real {
     Real::from(value)
 }
 
+/// Build a query or primitive center from exact integer coordinates.
 fn p(x: i32, y: i32, z: i32) -> Point3 {
     Point3::new(r(x), r(y), r(z))
 }
@@ -27,6 +32,7 @@ fn p(x: i32, y: i32, z: i32) -> Point3 {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
+    /// Check z−h against the integer ordering of the point and plane heights.
     #[test]
     fn generated_axis_plane_matches_z_order(x in -1000_i32..=1000, y in -1000_i32..=1000, z in -1000_i32..=1000, plane_z in -1000_i32..=1000) {
         let plane = Plane3::new(p(0, 0, 1), r(-plane_z));
@@ -42,6 +48,7 @@ proptest! {
         prop_assert_eq!(sdf.classify_point(&p(x, y, z)).location, expected);
     }
 
+    /// Translate the query together with its box and preserve interior membership.
     #[test]
     fn generated_aabb_point_is_translation_invariant(dx in -100_i32..=100, dy in -100_i32..=100, dz in -100_i32..=100) {
         let base = Sdf::new(SdfExpr::aabb(p(-5, -5, -5), p(5, 5, 5)));
@@ -53,6 +60,7 @@ proptest! {
         );
     }
 
+    /// Require whole-cell inclusion for a concentric box with a positive inset.
     #[test]
     fn generated_inner_aabb_cell_is_inside_outer(extent in 2_i32..=100, inset in 1_i32..=50) {
         prop_assume!(inset < extent);
@@ -64,6 +72,7 @@ proptest! {
         );
     }
 
+    /// Check |(x−1)(y+2)|−z in integer arithmetic before comparing the preview and sign counts.
     #[test]
     fn generated_arithmetic_preview_matches_exact_scalar(x in -20_i32..=20, y in -20_i32..=20, z in -20_i32..=20) {
         let sdf = Sdf::new(
@@ -77,7 +86,14 @@ proptest! {
         let report = sdf.classify_point(&point);
         let samples = sdf.sample_points_preview([point.clone()].iter(), SdfSamplingPrecision::F64);
 
+        let value = ((x - 1) * (y + 2)).abs() - z;
+        prop_assert_eq!(report.scalar_value.as_ref(), Some(&r(value)));
+        prop_assert!(report.evidence.is_certified());
         prop_assert_eq!(samples.sample_count, 1);
+        prop_assert_eq!(samples.samples[0].value, Some(f64::from(value)));
+        prop_assert_eq!(samples.negative_count, usize::from(value < 0));
+        prop_assert_eq!(samples.zero_count, usize::from(value == 0));
+        prop_assert_eq!(samples.positive_count, usize::from(value > 0));
         prop_assert_eq!(
             report.scalar_value.as_ref().and_then(Real::to_f64_lossy),
             samples.samples[0].value
@@ -92,6 +108,7 @@ proptest! {
         );
     }
 
+    /// Require the field √(x²)−|x| to vanish for signed integers including zero.
     #[test]
     fn generated_sqrt_of_square_matches_abs(x in -50_i32..=50) {
         let sdf = Sdf::new(
@@ -107,6 +124,7 @@ proptest! {
         );
     }
 
+    /// Compare the two representations of 2x−3y+5z−7 against its integer value.
     #[test]
     fn generated_linear_vector3_matches_equivalent_plane(x in -100_i32..=100, y in -100_i32..=100, z in -100_i32..=100) {
         let linear = Sdf::new(SdfExpr::linear(Vector3([r(2), r(-3), r(5)]), r(-7)));
@@ -117,8 +135,14 @@ proptest! {
             linear.classify_point(&point).location,
             plane.classify_point(&point).location
         );
+        for field in [linear, plane] {
+            let report = field.classify_point(&point);
+            prop_assert_eq!(report.scalar_value, Some(r(2*x - 3*y + 5*z - 7)));
+            prop_assert!(report.evidence.is_certified());
+        }
     }
 
+    /// Swapping world x and y must turn the child x field into the world y field.
     #[test]
     fn generated_affine_swap_matches_y_coordinate(x in -100_i32..=100, y in -100_i32..=100, z in -100_i32..=100) {
         let swap_xy = Matrix4([
@@ -134,6 +158,7 @@ proptest! {
         );
         let y_coordinate = Sdf::new(SdfExpr::y());
         let point = p(x, y, z);
+        prop_assert_eq!(transformed.evaluate_point(&point).unwrap(), r(y));
 
         prop_assert_eq!(
             transformed.classify_point(&point).location,
@@ -141,6 +166,7 @@ proptest! {
         );
     }
 
+    /// Compute both affine extrema from all eight integer corners, in either axis order.
     #[test]
     fn generated_linear_interval_matches_all_corners(
         ax in -10_i32..=10,
@@ -173,6 +199,7 @@ proptest! {
         prop_assert_eq!(interval.upper, r(expected_upper));
     }
 
+    /// Check the inverse shear x−y against independently ordered world-coordinate bounds.
     #[test]
     fn generated_sheared_affine_interval_matches_world_corners(
         x0 in -20_i32..=20,
@@ -203,6 +230,7 @@ proptest! {
         prop_assert_eq!(interval.upper, r(expected_upper));
     }
 
+    /// Compare |z| with the slab half-width, including a collapsed slab.
     #[test]
     fn generated_axis_slab_matches_absolute_z_threshold(x in -100_i32..=100, y in -100_i32..=100, z in -100_i32..=100, half_width in 0_i32..=50) {
         let slab = Sdf::new(SdfExpr::slab(Plane3::new(p(0, 0, 1), r(0)), r(half_width)));
@@ -217,6 +245,7 @@ proptest! {
         prop_assert_eq!(slab.classify_point(&p(x, y, z)).location, expected);
     }
 
+    /// Check both radial and axial inequalities, counting cap and wall contacts as boundary.
     #[test]
     fn generated_z_cylinder_matches_radial_and_height_thresholds(x in -40_i32..=40, y in -40_i32..=40, z in -40_i32..=40, radius in 0_i32..=20, half_height in 0_i32..=20) {
         let cylinder = Sdf::new(SdfExpr::cylinder(
@@ -238,6 +267,7 @@ proptest! {
         prop_assert_eq!(cylinder.classify_point(&p(x, y, z)).location, expected);
     }
 
+    /// Compare squared distance to the finite axis segment with the squared capsule radius.
     #[test]
     fn generated_z_capsule_matches_segment_distance_thresholds(x in -40_i32..=40, y in -40_i32..=40, z in -40_i32..=40, radius in 0_i32..=20, half_length in 0_i32..=20) {
         let capsule = Sdf::new(SdfExpr::capsule(
@@ -260,6 +290,7 @@ proptest! {
         prop_assert_eq!(capsule.classify_point(&p(x, y, z)).location, expected);
     }
 
+    /// Use the quartic sign for all sampled radii, including spindle and zero-minor cases.
     #[test]
     fn generated_z_torus_matches_polynomial_equation(x in -20_i32..=20, y in -20_i32..=20, z in -20_i32..=20, major in 1_i32..=10, minor in 0_i32..=10) {
         let major_squared = major * major;
@@ -284,6 +315,7 @@ proptest! {
         prop_assert_eq!(torus.classify_point(&p(x, y, z)).location, expected);
     }
 
+    /// Use the largest face residual in the core and squared distance outside, then subtract r².
     #[test]
     fn generated_rounded_aabb_matches_squared_distance_threshold(x in -20_i32..=20, y in -20_i32..=20, z in -20_i32..=20, radius in 0_i32..=8) {
         let rounded = Sdf::new(SdfExpr::rounded_aabb(p(-5, -5, -5), p(5, 5, 5), r(radius * radius)));
@@ -317,9 +349,11 @@ proptest! {
         prop_assert_eq!(rounded.classify_point(&p(x, y, z)).location, expected);
     }
 
+    /// Require a certified zero at integer multiples of π.
     #[test]
     fn generated_sine_integer_pi_multiples_are_exact_boundaries(k in -20_i32..=20) {
         let sdf = Sdf::new(SdfExpr::constant(r(k) * Real::pi()).sin());
+        prop_assert!(sdf.classify_point(&p(0, 0, 0)).evidence.is_certified());
 
         prop_assert_eq!(
             sdf.classify_point(&p(0, 0, 0)).location,
@@ -327,6 +361,7 @@ proptest! {
         );
     }
 
+    /// Check both ordered reports against the derivative (y, x, 2z) of xy+z².
     #[test]
     fn generated_gradient_batch_matches_scalar_reports(x in -20_i32..=20, y in -20_i32..=20, z in -20_i32..=20) {
         let sdf = Sdf::new(
@@ -336,8 +371,19 @@ proptest! {
         );
         let points = [p(x, y, z), p(x + 1, y - 1, z + 2)];
 
+        let batch = sdf.gradient_points(points.iter());
+        let expected = [
+            Vector3([r(y), r(x), r(2 * z)]),
+            Vector3([r(y - 1), r(x + 1), r(2 * z + 4)]),
+        ];
+        for ((report, point), gradient) in batch.iter().zip(&points).zip(expected) {
+            prop_assert_eq!(&report.point, point);
+            prop_assert!(report.is_certified());
+            prop_assert_eq!(report.gradient.as_ref(), Some(&gradient));
+        }
+        prop_assert_eq!(batch.len(), points.len());
         prop_assert_eq!(
-            sdf.gradient_points(points.iter()),
+            batch,
             points
                 .iter()
                 .map(|point| sdf.gradient_point(point))
@@ -345,6 +391,7 @@ proptest! {
         );
     }
 
+    /// Check the unnormalized normal (2, −3, 5) and point order in both queries.
     #[test]
     fn generated_normal_batch_matches_scalar_reports(x in -20_i32..=20, y in -20_i32..=20, z in -20_i32..=20) {
         let sdf = Sdf::new(SdfExpr::linear(
@@ -353,8 +400,15 @@ proptest! {
         ));
         let points = [p(x, y, z), p(x - 2, y + 3, z - 4)];
 
+        let batch = sdf.normal_points(points.iter());
+        prop_assert_eq!(batch.len(), points.len());
+        for (report, point) in batch.iter().zip(&points) {
+            prop_assert_eq!(&report.point, point);
+            prop_assert!(report.is_certified_direction());
+            prop_assert_eq!(report.normal.as_ref(), Some(&Vector3([r(2), r(-3), r(5)])));
+        }
         prop_assert_eq!(
-            sdf.normal_points(points.iter()),
+            batch,
             points
                 .iter()
                 .map(|point| sdf.normal_point(point))
@@ -362,7 +416,8 @@ proptest! {
         );
     }
 
-     #[test]
+    /// Check depth two, full index coverage and known classifications for 64 unit voxels.
+    #[test]
     fn generated_voxel_batch_is_complete_and_indexed(extent in 1_i32..=4, ox in -4_i32..=4, oy in -4_i32..=4, oz in -4_i32..=4) {
         let sdf = Sdf::new(SdfExpr::aabb(p(ox, oy, oz), p(ox + extent, oy + extent, oz + extent)));
         let grid = SdfVoxelCellGrid::new(p(ox, oy, oz), p(1, 1, 1), [4, 4, 4]);
@@ -378,6 +433,7 @@ proptest! {
         prop_assert_eq!(batch.cells.last().unwrap().index, [3, 3, 3]);
     }
 
+    /// Require four exact crossings and a candidate centered on the plane bisecting the cell.
     #[test]
     fn generated_affine_dual_contouring_cells_are_exact_handoffs(offset in -12_i32..=12, span in 1_i32..=6) {
         let sdf = Sdf::new(SdfExpr::x().sub_expr(SdfExpr::constant(r(offset))));
@@ -390,6 +446,7 @@ proptest! {
         prop_assert!(report.is_validation_ready());
         prop_assert_eq!(report.crossing_edge_count(), 4);
         prop_assert_eq!(report.exact_edge_root_count(), 4);
+        prop_assert_eq!(report.cells[0].proposal_vertex.as_ref(), Some(&p(offset, 0, 0)));
         prop_assert_eq!(report.active_cell_count(), 1);
         prop_assert_eq!(
             report.cells[0].placement_status,
@@ -397,6 +454,7 @@ proptest! {
         );
     }
 
+    /// A plane on the lower x face creates zero touches that prevent a validation handoff.
     #[test]
     fn generated_dual_contouring_zero_endpoint_is_not_handoff(offset in -12_i32..=12, span in 1_i32..=6) {
         let sdf = Sdf::new(SdfExpr::x().sub_expr(SdfExpr::constant(r(offset))));
@@ -411,6 +469,7 @@ proptest! {
         prop_assert!(report.blockers.contains(&SdfDualContouringBlocker::DegenerateZeroTouch));
     }
 
+    /// Keep the centered projection at x = offset with finite-difference provenance.
     #[test]
     fn generated_gradient_contouring_affine_plane_projects_inside_cell(offset in -12_i32..=12, span in 1_i32..=6) {
         let sdf = Sdf::new(SdfExpr::x().sub_expr(SdfExpr::constant(r(offset))));
@@ -426,12 +485,14 @@ proptest! {
         prop_assert!(report.blockers.contains(&SdfGradientContourBlocker::LossyGradientApproximation));
         let projected = report.projections[0].projected_point.expect("kept projection");
         prop_assert_eq!(projected[0], f64::from(offset));
+        prop_assert_eq!(&projected[1..], &[0.0, 0.0]);
         prop_assert_eq!(
             report.projections[0].filter_status,
             SdfContourProjectionFilterStatus::KeptProposal
         );
     }
 
+    /// Require a certified unit coordinate bound even when the x interval collapses.
     #[test]
     fn generated_coordinate_lipschitz_bound_is_one(a in -50_i32..=50, b in -50_i32..=50) {
         let min_x = a.min(b);
@@ -444,6 +505,7 @@ proptest! {
     }
 }
 
+/// A zero-radius sphere keeps the center on its zero set and excludes a neighboring point.
 #[test]
 fn zero_radius_sphere_keeps_boundary_point_exact() {
     let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(0)));
@@ -458,6 +520,7 @@ fn zero_radius_sphere_keeps_boundary_point_exact() {
     );
 }
 
+/// A singleton box and its point cell both retain boundary status.
 #[test]
 fn degenerate_box_point_cell_is_boundary_not_interior() {
     let sdf = Sdf::new(SdfExpr::aabb(p(0, 0, 0), p(0, 0, 0)));
@@ -472,13 +535,19 @@ fn degenerate_box_point_cell_is_boundary_not_interior() {
     );
 }
 
+/// Compare ordered sphere classifications with single queries and known squared residuals.
 #[test]
 fn batch_classification_is_not_a_distinct_semantics_path() {
     let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(25)));
     let points = [p(0, 0, 0), p(3, 4, 0), p(6, 0, 0)];
 
+    let batch = sdf.classify_points(points.iter());
+    for (report, residual) in batch.iter().zip([-25, 0, 11]) {
+        assert_eq!(report.scalar_value, Some(r(residual)));
+        assert!(report.evidence.is_certified());
+    }
     assert_eq!(
-        sdf.classify_points(points.iter()),
+        batch,
         points
             .iter()
             .map(|point| sdf.classify_point(point))
@@ -486,19 +555,24 @@ fn batch_classification_is_not_a_distinct_semantics_path() {
     );
 }
 
+/// Moving the plane and query cell up five units preserves the interval [−2, 2].
 #[test]
 fn translated_plane_interval_matches_shifted_child_interval() {
     let base = Sdf::new(SdfExpr::plane(Plane3::new(p(0, 0, 1), r(0))));
     let translated = Sdf::new(SdfExpr::plane(Plane3::new(p(0, 0, 1), r(0))).translate(p(0, 0, 5)));
 
+    let report = base.interval_cell(&p(-1, -1, -2), &p(1, 1, 2));
+    let bounds = report.interval.as_ref().unwrap();
+    assert_eq!((&bounds.lower, &bounds.upper), (&r(-2), &r(2)));
     assert_eq!(
-        base.interval_cell(&p(-1, -1, -2), &p(1, 1, 2)).interval,
+        report.interval,
         translated
             .interval_cell(&p(-1, -1, 3), &p(1, 1, 7))
             .interval
     );
 }
 
+/// Three finite samples of a tangent union remain preview data.
 #[test]
 fn preview_sampling_never_claims_exact_topology() {
     let sdf =
@@ -511,6 +585,7 @@ fn preview_sampling_never_claims_exact_topology() {
     assert!(report.samples.iter().all(|sample| sample.value.is_some()));
 }
 
+/// A negative squared radius leaves both samples missing and both signs unknown.
 #[test]
 fn invalid_sphere_domain_does_not_generate_certified_preview_values() {
     let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(-25)));
@@ -528,6 +603,7 @@ fn invalid_sphere_domain_does_not_generate_certified_preview_values() {
     assert!(report.samples.iter().all(|sample| sample.value.is_none()));
 }
 
+/// The box exposes a piecewise gradient and a global Lipschitz guarantee.
 #[test]
 fn box_facts_expose_piecewise_gradient_and_global_lipschitz_status() {
     let sdf = Sdf::new(SdfExpr::aabb(p(-1, -1, -1), p(1, 1, 1)));
@@ -542,6 +618,7 @@ fn box_facts_expose_piecewise_gradient_and_global_lipschitz_status() {
     );
 }
 
+/// Check the shifted box residuals −2, 0 and 2 against both scalar and preview queries.
 #[test]
 fn offset_sampling_matches_reported_scalar_values() {
     let sdf = Sdf::new(SdfExpr::aabb(p(-5, -5, -5), p(5, 5, 5)).offset(r(2)));
@@ -549,7 +626,10 @@ fn offset_sampling_matches_reported_scalar_values() {
     let reports = sdf.classify_points(points.iter());
     let samples = sdf.sample_points_preview(points.iter(), SdfSamplingPrecision::F64);
 
-    for (report, sample) in reports.iter().zip(samples.samples.iter()) {
+    assert_eq!(reports.len(), 3);
+    assert_eq!(samples.samples.len(), 3);
+    for ((report, sample), value) in reports.iter().zip(&samples.samples).zip([-2, 0, 2]) {
+        assert_eq!(report.scalar_value, Some(r(value)));
         assert_eq!(
             report.scalar_value.as_ref().and_then(Real::to_f64_lossy),
             sample.value
@@ -557,11 +637,13 @@ fn offset_sampling_matches_reported_scalar_values() {
     }
 }
 
+/// Check x-fast point order and compare all four preview rows on a single z layer.
 #[test]
 fn grid_preview_matches_explicit_point_preview_order() {
     let sdf = Sdf::new(SdfExpr::aabb(p(-1, -1, -1), p(1, 1, 1)));
     let grid = SdfPreviewGrid::new(p(0, 0, 0), p(1, 1, 1), [2, 2, 1]);
     let points = grid.points().expect("valid grid");
+    assert_eq!(points, [p(0, 0, 0), p(1, 0, 0), p(0, 1, 0), p(1, 1, 0)]);
     let point_report = sdf.sample_points_preview(points.iter(), SdfSamplingPrecision::F64);
     let grid_report = sdf
         .sample_grid_preview(grid, SdfSamplingPrecision::F64)
@@ -570,6 +652,7 @@ fn grid_preview_matches_explicit_point_preview_order() {
     assert_eq!(grid_report.samples, point_report);
 }
 
+/// A one-dimensional grid keeps all three sphere samples in a preview-only mesh report.
 #[test]
 fn mesh_preview_report_reuses_grid_sample_report() {
     let sdf = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(1)));
@@ -588,6 +671,7 @@ fn mesh_preview_report_reuses_grid_sample_report() {
     );
 }
 
+/// Require four unique affine roots with normals and an active candidate on x = 0.
 #[test]
 fn dual_contouring_affine_plane_builds_exact_qef_handoff() {
     let sdf = Sdf::new(SdfExpr::x());
@@ -622,6 +706,7 @@ fn dual_contouring_affine_plane_builds_exact_qef_handoff() {
     );
 }
 
+/// The same four sign changes from primitive samples supply no exact roots.
 #[test]
 fn dual_contouring_signed_samples_stay_lossy_proposals() {
     let sdf = Sdf::new(SdfExpr::x());
@@ -648,6 +733,7 @@ fn dual_contouring_signed_samples_stay_lossy_proposals() {
     );
 }
 
+/// Count four incident and four in-plane edge contacts on a degenerate cell.
 #[test]
 fn dual_contouring_zero_endpoint_reports_degenerate_topology() {
     let sdf = Sdf::new(SdfExpr::x());
@@ -670,6 +756,7 @@ fn dual_contouring_zero_endpoint_reports_degenerate_topology() {
     );
 }
 
+/// Four sign changes of x²−1 on [0, 2] still require nonlinear root evidence.
 #[test]
 fn dual_contouring_nonlinear_edge_crossing_requires_root_replay() {
     let sdf = Sdf::new(
@@ -697,6 +784,7 @@ fn dual_contouring_nonlinear_edge_crossing_requires_root_replay() {
     );
 }
 
+/// Withhold validation and report the missing rows of a one-sample cube.
 #[test]
 fn dual_contouring_malformed_signed_grid_does_not_panic_or_claim_handoff() {
     let grid = SdfPreviewGrid::new(p(-1, -1, -1), p(2, 2, 2), [2, 2, 2]);
@@ -727,6 +815,7 @@ fn dual_contouring_malformed_signed_grid_does_not_panic_or_claim_handoff() {
     assert!(!report.is_self_consistent());
 }
 
+/// Check the forward stencil, averaged unit gradient and retained origin proposal.
 #[test]
 fn gradient_contouring_plane_reports_projected_sampled_candidates() {
     let sdf = Sdf::new(SdfExpr::x());
@@ -767,6 +856,7 @@ fn gradient_contouring_plane_reports_projected_sampled_candidates() {
     );
 }
 
+/// Two adjacent projected cells share one proposed link across a face normal to y.
 #[test]
 fn gradient_contouring_connectivity_is_sampled_proposal_only() {
     let sdf = Sdf::new(SdfExpr::x());
@@ -790,6 +880,7 @@ fn gradient_contouring_connectivity_is_sampled_proposal_only() {
     );
 }
 
+/// Reject a cell touching the plane along a face before computing a projected point.
 #[test]
 fn gradient_contouring_zero_touch_is_filtered_before_projection() {
     let sdf = Sdf::new(SdfExpr::x());
@@ -813,6 +904,7 @@ fn gradient_contouring_zero_touch_is_filtered_before_projection() {
     );
 }
 
+/// Keep the plane projection from external samples with its approximation blocker.
 #[test]
 fn gradient_contouring_external_signed_grid_remains_lossy() {
     let sdf = Sdf::new(SdfExpr::x());
@@ -833,6 +925,7 @@ fn gradient_contouring_external_signed_grid_remains_lossy() {
     );
 }
 
+/// Distinguish missing primitive values from an unusable zero grid spacing.
 #[test]
 fn gradient_contouring_reports_nonfinite_samples_and_bad_steps() {
     let invalid = Sdf::new(SdfExpr::sphere(p(0, 0, 0), r(-1)));
@@ -912,6 +1005,7 @@ fn gradient_contouring_reports_nonfinite_samples_and_bad_steps() {
     );
 }
 
+/// A complete GLSL preview of an offset box retains preview-only status.
 #[test]
 fn shader_export_is_not_topology_evidence() {
     let sdf = Sdf::new(SdfExpr::aabb(p(-1, -1, -1), p(1, 1, 1)).offset(r(1)));
@@ -922,6 +1016,7 @@ fn shader_export_is_not_topology_evidence() {
     assert_eq!(report.non_finite_constant_count, 0);
 }
 
+/// Preserve the submitted point and outside classification after rejecting a projection.
 #[test]
 fn projection_replay_preserves_rejected_candidates_for_audit() {
     let sdf = Sdf::new(SdfExpr::plane(Plane3::new(p(0, 0, 1), r(0))));
@@ -941,6 +1036,7 @@ fn projection_replay_preserves_rejected_candidates_for_audit() {
     assert_eq!(report.candidate_report.location, SdfPointLocation::Outside);
 }
 
+/// Check x−1 at three integer coordinates in input order.
 #[test]
 fn coordinate_preview_samples_match_input_coordinates() {
     let sdf = Sdf::new(SdfExpr::x().offset(r(1)));
@@ -956,6 +1052,7 @@ fn coordinate_preview_samples_match_input_coordinates() {
     );
 }
 
+/// Retain the refined approximate receipt for a sphere center with an unresolved zero coordinate.
 #[test]
 fn sphere_cell_report_preserves_approximate_axis_selection() {
     let sine = Real::e().sin();
