@@ -758,6 +758,7 @@ fn apply_batch_groups<T: VoxelTrait>(
     interner.get_or_create_branch(children, types, mask)
 }
 
+/// Local reads, root ownership and direct and batched edits on numeric voxel trees.
 #[cfg(all(test, feature = "numeric_voxel_impls"))]
 mod tests {
     use rand::Rng;
@@ -765,6 +766,17 @@ mod tests {
     use crate::utils::common::child_index;
 
     use super::*;
+
+    /// Depth of the 32³ pattern fixtures, including both random workloads.
+    const PATTERN_DEPTH: MaxDepth = MaxDepth::new(5);
+    /// Bytes available to the node pool for each pattern or single-cell fixture.
+    const MEMORY_BUDGET: usize = 1024 * 1024;
+    /// Nonempty material shared by the solid, sparse, shell and diagonal fixtures.
+    const TEST_VALUE: u8 = 3;
+    /// First nonempty material in the repeated fill sequences.
+    const START_VALUE: u8 = 1;
+    /// Exclusive limit on the five successive fill materials.
+    const END_VALUE: u8 = 6;
 
     /// Splitting two sibling leaves must clear both leaf bits and match the canonical batch root.
     #[test]
@@ -810,6 +822,7 @@ mod tests {
         assert!(interner.patterns_empty());
     }
 
+    /// An empty depth-three tree spans eight sites per axis at full resolution.
     #[test]
     fn test_create() {
         let tree = VoxTree::<u8>::new(MaxDepth::new(3));
@@ -818,6 +831,7 @@ mod tests {
         assert_eq!(tree.voxels_per_axis(Lod::new(0)), 8);
     }
 
+    /// Check that every in-bounds site selects one of eight slots at each internal level.
     #[test]
     fn test_child_index() {
         for max_depth in 0..(MAX_ALLOWED_DEPTH as u8) {
@@ -837,6 +851,7 @@ mod tests {
         }
     }
 
+    /// Overwrite the origin, reach the far corner and distinguish all eight sibling values.
     #[test]
     fn test_set_and_get() {
         let mut interner = VoxInterner::with_memory_budget(1024 * 2);
@@ -878,6 +893,7 @@ mod tests {
         }
     }
 
+    /// A single write populates the root and clearing it restores emptiness.
     #[test]
     fn test_is_empty() {
         let mut interner = VoxInterner::with_memory_budget(1024);
@@ -892,6 +908,7 @@ mod tests {
         assert!(tree.is_empty());
     }
 
+    /// Clearing eight distinct sibling values removes every local read result.
     #[test]
     fn test_clear() {
         let mut interner = VoxInterner::with_memory_budget(1024 * 2);
@@ -921,6 +938,7 @@ mod tests {
         }
     }
 
+    /// Writing the empty material to the last occupied site removes the root.
     #[test]
     fn test_no_default_leaf_nodes() {
         let mut interner = VoxInterner::with_memory_budget(1024);
@@ -937,6 +955,7 @@ mod tests {
         assert!(tree.is_empty());
     }
 
+    /// After acknowledging a write, clearing the populated tree marks it dirty again.
     #[test]
     fn test_dirty_flag() {
         let mut interner = VoxInterner::with_memory_budget(1024);
@@ -954,6 +973,7 @@ mod tests {
         assert!(tree.is_dirty());
     }
 
+    /// Different values at one site keep two roots distinct within the same pool.
     #[test]
     fn test_shared_interner_uniqueness() {
         let mut interner = VoxInterner::with_memory_budget(1024);
@@ -973,6 +993,7 @@ mod tests {
         assert_ne!(tree1.get_root_id(), tree2.get_root_id());
     }
 
+    /// Identical single-site edits in two empty trees share the same live root.
     #[test]
     fn test_shared_interner_deduplication() {
         let mut interner = VoxInterner::with_memory_budget(1024);
@@ -988,14 +1009,11 @@ mod tests {
         assert_eq!(tree1.get_root_id(), tree2.get_root_id());
     }
 
+    /// A replacement changes the root once and repeating its value reports no change.
     #[test]
     fn test_set_behaviour() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
 
         let position = IVec3::new(0, 0, 0);
         assert!(tree.set(&mut interner, position, TEST_VALUE));
@@ -1008,14 +1026,11 @@ mod tests {
         assert_eq!(tree.get(&interner, position), Some(TEST_VALUE + 1));
     }
 
+    /// The first application of a one-site patch changes the root and replay leaves it unchanged.
     #[test]
     fn test_batch_double_apply() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
 
         let position = IVec3::new(0, 0, 0);
 
@@ -1027,15 +1042,11 @@ mod tests {
         assert!(!tree.apply_batch(&mut interner, &batch));
     }
 
+    /// Split a uniform leaf at the origin for five fills and check every untouched site.
     #[test]
     fn test_patterns_set_expand_shared_leaf() {
-        const START_VALUE: u8 = 1;
-        const END_VALUE: u8 = 6;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         for value in START_VALUE..END_VALUE {
@@ -1062,21 +1073,20 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// One queued exception to a fill must produce a singly owned branch with one changed site.
     #[test]
     fn test_patterns_batch_expand_shared_leaf() {
-        const FILL_VALUE: u8 = 1;
-        const TEST_VALUE: u8 = 2;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
+        let background = 1_u8;
+        let exception = 2_u8;
 
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         let mut branch = tree.create_batch();
 
-        branch.fill(&mut interner, FILL_VALUE);
-        branch.set(&mut interner, IVec3::new(0, 0, 0), TEST_VALUE);
+        branch.fill(&mut interner, background);
+        branch.set(&mut interner, IVec3::new(0, 0, 0), exception);
 
         assert!(tree.apply_batch(&mut interner, &branch));
 
@@ -1085,9 +1095,9 @@ mod tests {
                 for x in 0..voxels_per_axis {
                     let position = IVec3::new(x, y, z);
                     let value = if x == 0 && y == 0 && z == 0 {
-                        TEST_VALUE
+                        exception
                     } else {
-                        FILL_VALUE
+                        background
                     };
                     assert_eq!(tree.get(&interner, position), Some(value));
                 }
@@ -1099,13 +1109,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Directly occupy even-parity sites and verify that all odd-parity sites stay empty.
     #[test]
     fn test_patterns_set_checkerboard() {
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         for y in 0..voxels_per_axis {
@@ -1136,13 +1144,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Apply both checkerboard materials together and verify every site by coordinate parity.
     #[test]
     fn test_patterns_batch_checkerboard() {
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         let mut batch = tree.create_batch();
@@ -1174,14 +1180,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Point writes must eventually collapse the whole filled cube to one owned leaf.
     #[test]
     fn test_patterns_set_solid_fill_one_by_one() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         for y in 0..voxels_per_axis {
@@ -1207,14 +1210,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// A batch with one identical edit per site must collapse to a single owned leaf.
     #[test]
     fn test_patterns_batch_solid_fill_one_by_one() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         let mut batch = tree.create_batch();
@@ -1243,15 +1243,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Repaint the lower half along y five times and check the empty upper half after each pass.
     #[test]
     fn test_patterns_set_solid_fill_half_one_by_one() {
-        const START_VALUE: u8 = 1;
-        const END_VALUE: u8 = 6;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
         let half_voxels_per_axis = voxels_per_axis / 2;
 
@@ -1288,15 +1284,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Apply a fresh lower-half patch per material and preserve empty sites above the midpoint.
     #[test]
     fn test_patterns_batch_solid_fill_half_one_by_one() {
-        const START_VALUE: u8 = 1;
-        const END_VALUE: u8 = 6;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
         let half_voxels_per_axis = voxels_per_axis / 2;
 
@@ -1336,14 +1328,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// A direct fill represents every local read with a single reference to one leaf.
     #[test]
     fn test_patterns_set_solid_fill_fill_op() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         tree.fill(&mut interner, TEST_VALUE);
@@ -1362,14 +1351,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Applying a fill without point patches must install a uniform leaf with one owner.
     #[test]
     fn test_patterns_batch_solid_fill_fill_op() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         let mut batch = tree.create_batch();
@@ -1392,14 +1378,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Direct writes at multiples of four on all axes must leave the intervening sites empty.
     #[test]
     fn test_patterns_set_sparse_fill() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         for y in (0..voxels_per_axis).step_by(4) {
@@ -1431,14 +1414,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Check the entire cube after applying one patch on a grid with four-site spacing.
     #[test]
     fn test_patterns_batch_sparse_fill() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         let mut batch = tree.create_batch();
@@ -1473,13 +1453,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Assign x as material and verify that only the initially empty zero plane reports no change.
     #[test]
     fn test_patterns_set_gradient_fill() {
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         for x in 0..voxels_per_axis {
@@ -1514,13 +1492,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// The batch accepts clears on the zero plane and fills each other plane with its x value.
     #[test]
     fn test_patterns_batch_gradient_fill() {
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         let mut batch = tree.create_batch();
@@ -1555,14 +1531,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Write all six outer faces directly and check that the interior stays empty.
     #[test]
     fn test_patterns_set_hollow_cube() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         for y in 0..voxels_per_axis {
@@ -1611,14 +1584,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// A single shell patch must occupy exactly the sites on at least one outer face.
     #[test]
     fn test_patterns_batch_hollow_cube() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         let mut batch = tree.create_batch();
@@ -1668,14 +1638,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Check each direct diagonal edit and exclude every site whose coordinates differ.
     #[test]
     fn test_patterns_set_diagonal() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         for i in 0..voxels_per_axis {
@@ -1705,14 +1672,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// After one batch, only sites with three identical coordinates may be occupied.
     #[test]
     fn test_patterns_batch_diagonal() {
-        const TEST_VALUE: u8 = 3;
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
 
         let mut batch = tree.create_batch();
@@ -1745,30 +1709,35 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// Replay the original 64-bit sequence on every host, then run an independent random trial.
     #[test]
     fn test_patterns_set_random_noise() {
-        use rand::{SeedableRng, rngs::SmallRng};
+        use rand::SeedableRng;
+        use rand_xoshiro::Xoshiro256PlusPlus;
 
-        // Seed 17 repeats the value at (14, 14, 27) on write 384. Keep this
-        // regression alongside the full independently randomized workload.
-        assert!(check_random_writes(SmallRng::seed_from_u64(17)) > 0);
+        // SmallRng selects a different generator on 32-bit targets.
+        // Write 384 repeats the material installed by write 13.
+        assert_eq!(
+            check_random_writes(Xoshiro256PlusPlus::seed_from_u64(17)),
+            [(384, IVec3::new(14, 14, 27), 188)]
+        );
         check_random_writes(rand::rng());
     }
 
-    fn check_random_writes(mut rng: impl Rng) -> usize {
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
+    /// Compare 1,000 direct edits with a dense table, including change and dirty
+    /// flags. Return each unchanged write's one-based ordinal, site and material
+    /// after checking that it retained the same singly owned root.
+    fn check_random_writes(mut rng: impl Rng) -> Vec<(usize, IVec3, u8)> {
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
 
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
-        let size = 1 << (3 * MAX_DEPTH.max());
+        let size = 1 << (3 * PATTERN_DEPTH.max());
         let mut data = vec![0; size as usize];
 
-        let mut unchanged_writes = 0;
+        let mut unchanged_writes = Vec::new();
 
-        for _ in 0..1000 {
+        for ordinal in 1..=1000 {
             let x = rng.random_range(0..voxels_per_axis);
             let y = rng.random_range(0..voxels_per_axis);
             let z = rng.random_range(0..voxels_per_axis);
@@ -1783,7 +1752,7 @@ mod tests {
             assert_eq!(tree.set(&mut interner, position, value), expected_change);
             assert_eq!(tree.is_dirty(), expected_change);
             if !expected_change {
-                unchanged_writes += 1;
+                unchanged_writes.push((ordinal, position, value));
                 assert_eq!(tree.get_root_id(), previous_root);
                 assert_eq!(interner.get_ref(&previous_root), 1);
             }
@@ -1814,16 +1783,14 @@ mod tests {
         unchanged_writes
     }
 
+    /// Compare 1,000 queued edits with a dense last-write-wins table over the entire cube.
     #[test]
     fn test_patterns_batch_random_noise() {
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(5);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(PATTERN_DEPTH);
 
         let voxels_per_axis = tree.voxels_per_axis(Lod::new(0)) as i32;
-        let size = 1 << (3 * MAX_DEPTH.max());
+        let size = 1 << (3 * PATTERN_DEPTH.max());
         let mut data = vec![0; size as usize];
 
         let mut batch = tree.create_batch();
@@ -1867,13 +1834,11 @@ mod tests {
         assert_eq!(interner.get_ref(&tree.get_root_id()), 1);
     }
 
+    /// At depth zero one origin write produces a singly owned root leaf.
     #[test]
     fn test_max_depth_zero() {
-        const MAX_DEPTH: MaxDepth = MaxDepth::new(0);
-        const MEMORY_BUDGET: usize = 1024 * 1024;
-
         let mut interner = VoxInterner::with_memory_budget(MEMORY_BUDGET);
-        let mut tree = VoxTree::new(MAX_DEPTH);
+        let mut tree = VoxTree::new(MaxDepth::new(0));
 
         let position = IVec3::new(0, 0, 0);
         assert!(tree.set(&mut interner, position, 1));

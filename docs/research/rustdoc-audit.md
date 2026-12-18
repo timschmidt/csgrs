@@ -55823,6 +55823,47 @@ Local evidence branch `rustdoc-vtm-reader-20261217` at
 `21f6f3f5f1436583953d981d3abcd436a7f05338` retains `docs/evidence/2026-12-17-vtm-reader`
 (59 files, 1,264,860 bytes, digest `625734a721d7d018b01c5cbf3416cc58994346699665d68396ce633f291487ee`).
 
+## Voxel tree write regression on 32-bit hosts (17 December 2026)
+
+Reviewed lines 761–1886 of
+`crates/hypervoxel/voxelis/src/spatial/voxtree.rs` at
+`7e36af171ed0dead335bfacadb30d92acc1a505e`, tracing point reads, batch masks, uniform
+collapse, ownership and dirty state (P35, P37). The two checkerboards
+use different domains. Direct edits leave odd sites empty and the
+batch alternates two occupied materials. Both gradient fixtures leave
+the x = 0 plane empty. Five shared constants now describe the original
+depth, budget and materials. The zero-depth and exceptional fill cases
+keep their own values.
+
+On wasm32-wasip1 the parent could not build its tests because Criterion
+enabled Rayon. With just that benchmark feature removed for WASI the
+seed-17 test failed. SmallRng selected a different sequence and produced
+no unchanged write. The fixed Xoshiro256++ generator reproduced every
+one of the original 1,000 native tuples on both targets. Write 384
+must repeat material 188 at (14, 14, 27) from write 13. The test
+checks the full list of unchanged writes, root identity, reference count,
+dirty state and dense readback. The independent random run remains.
+
+Reviewed the development dependencies in
+`crates/hypervoxel/voxelis/Cargo.toml` and all 649 resolved records
+against `crates/hypervoxel/Cargo.lock`. The only new package is
+rand_xoshiro 0.7.0. Its cached archive checksum matches both lockfiles.
+Native Criterion retains Rayon. All 34 voxel tree tests passed on
+WASI under Node's experimental runner and the benchmark compiled there.
+
+Both default plus VTM and all-feature unit builds now document the same
+91/91 registered tests, up from 59/91, and the tree module and helper.
+The VTM build passed 149 unit and integration tests, 31 doctests and
+34 rendered method checks on 16 pages. The all-feature replay ran only
+the random direct edit case, with verbose tracing discarded at stdout.
+Private docs, both all-target Clippy runs, root and nested formatting,
+115 review hashes, 19 audit tests and staged replay passed.
+Full workflows were waived.
+
+Local evidence branch `rustdoc-tree-tests-20261217` at
+`a9e7da9d88e6ce64c15db71e23004a35b7248985` retains `docs/evidence/2026-12-17-tree-tests`
+(41 files, 877,998 bytes, digest `a6551dc3a5ac1c3d6fd227e9f1601083177c39b42b3abf289997313a6bd968c1`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

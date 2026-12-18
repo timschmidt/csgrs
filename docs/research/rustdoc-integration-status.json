@@ -884,9 +884,9 @@
       "overlaps_rustdoc_branch": false,
       "review_status": "current-authored-file-reviewed-and-checked",
       "merged_sha256": "d7a787ff9413df4a4d9e7db19974584e72336cdea594672f9e2cdeb6f3a6692f",
-      "review_base_revision": "dc7751da8",
-      "reviewed_sha256": "4fd22c4e65e5a27752e0f9a62338b7e20069caf0abaa9f204232c3023093779f",
-      "generated_scope": "Verified every version-4 package record, source and dependency against the standalone frozen all-feature Cargo graph. All 642 registry entries matched their versioned index checksums and cached archive bytes. All 17 path versions matched their manifests. The snapshot change enables the existing scalar Serde packages and three num Serde edges. Checked the updated frozen resolution and compiled the snapshot fixtures. Compared the single added Voxelis test dependency edge with the frozen all-feature resolution. The tempfile version and package records are unchanged. The viewer now requests its VTM decoder directly. Compared all package records against dc7751da8. Only the viewer dependency list changed among surviving records and 11 unreachable packages were removed."
+      "review_base_revision": "7e36af171",
+      "reviewed_sha256": "d163af3c4114f6f1c548586be00aabbf51142efff0df4631823bc642d06c7053",
+      "generated_scope": "Verified every version-4 package record, source and dependency against the standalone frozen all-feature Cargo graph. All 642 registry entries matched their versioned index checksums and cached archive bytes. All 17 path versions matched their manifests. The snapshot change enables the existing scalar Serde packages and three num Serde edges. Checked the updated frozen resolution and compiled the snapshot fixtures. Compared the single added Voxelis test dependency edge with the frozen all-feature resolution. The tempfile version and package records are unchanged. The viewer now requests its VTM decoder directly. Compared all package records against dc7751da8. Only the viewer dependency list changed among surviving records and 11 unreachable packages were removed. Compared all 649 frozen packages after adding the Voxelis test dependency rand_xoshiro 0.7.0. Verified its archive checksum and the sole new package and direct dependency."
     },
     {
       "path": "crates/hypervoxel/Cargo.toml",

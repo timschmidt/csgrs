@@ -44,8 +44,16 @@ zstd = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
-criterion2 = { version = "3.0" }
 rand.workspace = true
+# Replay the same 1,000 edits at both pointer widths.
+rand_xoshiro = "0.7"
+
+# Criterion's default Rayon feature refuses WASI, even for library tests.
+[target.'cfg(target_os = "wasi")'.dev-dependencies]
+criterion2 = { version = "3.0", default-features = false, features = ["cargo_bench_support"] }
+
+[target.'cfg(not(target_os = "wasi"))'.dev-dependencies]
+criterion2 = { version = "3.0" }
 
 [[bench]]
 name = "voxtree_bench"
