@@ -5,6 +5,16 @@ geometry and serialized artifacts. Each dated entry describes the transition at
 that revision. The [README](../readme.md) and API documentation describe the
 current interfaces.
 
+## Hypergraphics camera decisions (2026-12-17)
+
+Handle `Error::IndeterminatePredicate` when a zoom or projection domain
+check reaches the approximate terminal. This also applies to
+`ExactCamera::project_point`. A terminal equality could previously
+produce `InvalidCameraParameter` for a positive factor. Preserve the
+camera on failure and distinguish an unresolved comparison from a
+proved domain violation. Binary64 projection checks still apply after
+certification.
+
 ## Assembly links (2026-12-17)
 
 Insert a fresh step before adding its children. Inserting a node

@@ -287,7 +287,11 @@ impl ExactCamera {
         self.pitch = self.pitch.clone() + pitch_delta;
     }
 
-    /// Divide the camera distance by a factor classified as positive under the supplied policy. A factor above one zooms in.
+    /// Divide the camera distance by a certified positive factor. A factor above one zooms in.
+    ///
+    /// A proved nonpositive factor is invalid. A comparison that remains
+    /// unknown or requires a terminal approximation returns
+    /// [`Error::IndeterminatePredicate`]. Failure leaves the camera unchanged.
     pub fn zoom_by(&mut self, factor: Real, policy: PredicatePolicy) -> Result<()> {
         if decide_ordering(&factor, &Real::zero(), "camera zoom factor", policy)?
             != Ordering::Greater
@@ -309,8 +313,14 @@ impl ExactCamera {
     }
 
     /// Lower the validated camera to a finite perspective view-projection matrix.
-    /// Domain comparisons use the supplied policy. Lowering also checks that the
-    /// field of view, aspect and clipping distances remain usable in binary64.
+    ///
+    /// Zoom, vertical field of view and near distance must be positive.
+    /// The field of view must be below π and the far plane beyond the near
+    /// plane. These strict inequalities require certified decisions even
+    /// under `APPROXIMATE_512`. A terminal comparison returns
+    /// [`Error::IndeterminatePredicate`] before any coordinate conversion.
+    /// Lowering separately checks that the field of view, aspect and
+    /// clipping distances remain usable in binary64.
     pub fn projection64(
         &self,
         viewport: Viewport,
@@ -342,7 +352,11 @@ impl ExactCamera {
         Projection64::new(proj.as_matrix() * view)
     }
 
-    /// Project a hyperreal world point to screen coordinates.
+    /// Project a world point using the domain checks of [`Self::projection64`].
+    ///
+    /// Returns `None` for nonpositive homogeneous W. The resulting screen
+    /// coordinates can lie outside the viewport. Projection and conversion
+    /// failures propagate separately from a point behind the camera.
     pub fn project_point(
         &self,
         viewport: Viewport,
@@ -572,7 +586,10 @@ fn primitive_values_distinct(left: f64, right: f64) -> bool {
     difference > f64::EPSILON && difference > f64::EPSILON * left.abs().max(right.abs())
 }
 
-/// Extract the selected policy’s order or retain its unresolved stage and refinement request.
+/// Require a certified order for camera domain checks under the requested policy.
+///
+/// The camera and display matrix carry no terminal receipt. In particular,
+/// an approximate equality cannot establish that a strict inequality failed.
 #[cfg(feature = "exact")]
 fn decide_ordering(
     left: &Real,
@@ -581,6 +598,15 @@ fn decide_ordering(
     policy: PredicatePolicy,
 ) -> Result<Ordering> {
     match compare_reals(left, right, policy) {
+        PredicateOutcome::Decided {
+            certainty: hyperlimit::Certainty::Approximate,
+            stage,
+            ..
+        } => Err(Error::IndeterminatePredicate {
+            predicate,
+            needed: hyperlimit::RefinementNeed::RealRefinement,
+            stage,
+        }),
         PredicateOutcome::Decided { value, .. } => Ok(value),
         PredicateOutcome::Unknown { needed, stage } => Err(Error::IndeterminatePredicate {
             predicate,
@@ -594,6 +620,78 @@ fn decide_ordering(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Angle addition leaves a positive binary64 subnormal beneath the terminal resolution.
+    /// An overlapping enclosure cannot invalidate a positive zoom factor or clip distance.
+    #[cfg(feature = "exact")]
+    #[test]
+    fn unresolved_camera_order_is_not_invalid_input() {
+        use hyperlimit::{Certainty, Escalation, RefinementNeed};
+
+        let zero = (Real::e() + Real::one()).sin()
+            - Real::e().sin() * Real::one().cos()
+            - Real::e().cos() * Real::one().sin();
+        let positive = zero + Real::try_from(f64::from_bits(1)).unwrap();
+        let approximate = PredicatePolicy::APPROXIMATE_512;
+        assert_eq!(
+            compare_reals(&positive, &Real::zero(), approximate),
+            PredicateOutcome::decided(Ordering::Equal, Certainty::Approximate, Escalation::Refined)
+        );
+        let viewport = Viewport::new(0.0, 0.0, 800.0, 600.0).unwrap();
+        for policy in [
+            PredicatePolicy::STRICT,
+            approximate,
+            PredicatePolicy::STRICT,
+        ] {
+            let mut camera = ExactCamera::default();
+            let before = camera.clone();
+            let expected_stage = if policy == approximate {
+                Escalation::Refined
+            } else {
+                Escalation::Undecided
+            };
+            let check = |error: Error, claim: &str| {
+                assert!(
+                    matches!(
+                        error,
+                        Error::IndeterminatePredicate {
+                            predicate,
+                            needed: RefinementNeed::RealRefinement,
+                            stage,
+                        } if predicate == claim && stage == expected_stage
+                    ),
+                    "{error:?}"
+                );
+            };
+            check(
+                camera.zoom_by(positive.clone(), policy).unwrap_err(),
+                "camera zoom factor",
+            );
+            assert_eq!(camera, before);
+            camera.near = positive.clone();
+            check(camera.projection64(viewport, policy).unwrap_err(), "near");
+            check(
+                camera
+                    .project_point(viewport, &Point3::origin(), policy)
+                    .unwrap_err(),
+                "near",
+            );
+            camera.near = Real::one();
+            camera.far = Real::one() + positive.clone();
+            check(camera.projection64(viewport, policy).unwrap_err(), "far");
+            camera.far = Real::from(10);
+            camera.fov_y = Real::pi() - positive.clone();
+            check(camera.projection64(viewport, policy).unwrap_err(), "fov_y");
+            assert!(matches!(
+                camera.zoom_by(Real::zero(), policy),
+                Err(Error::InvalidCameraParameter {
+                    value: "zoom factor"
+                })
+            ));
+            camera.zoom_by(Real::from(2), policy).unwrap();
+            assert_eq!(camera.zoom, Real::from(6));
+        }
+    }
 
     #[cfg(feature = "exact")]
     /// The nominal target projects to finite screen coordinates.

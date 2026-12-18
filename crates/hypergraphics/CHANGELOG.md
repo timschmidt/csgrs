@@ -24,9 +24,12 @@ create windows or graphics contexts, and provides no materials or lighting.
 - `ExactCamera` keeps orbit-camera state exact until `projection64` builds an
   `f64` `Projection64`. Projection and the approximate `unproject_to_z0`
   are explicitly lossy, and unprojection returns `ApproxPoint3`.
-- Exports and constructors reject `NaN`, infinity, and values that overflow
-  `f32`; GPU uploads reject partial vertices and draw counts beyond OpenGL's
-  range.
+  Zoom and projection require certified domain comparisons. A terminal
+  approximation returns `Error::IndeterminatePredicate` before mutation
+  or projection.
+- Render vertices accept finite `f64` positions. Narrowing for the GPU
+  rejects overflow to a nonfinite `f32`. Uploads also reject partial
+  vertices and draw counts beyond the OpenGL range.
 - The `backend` module provides `GpuColoredMesh` and `UnlitProgram` for
   desktop GLSL 3.30, GLSL ES 3.00 (WebGL 2), and GLSL ES 1.00 (WebGL 1) with
   `OES_vertex_array_object`. Allocation, upload, draw, and release are

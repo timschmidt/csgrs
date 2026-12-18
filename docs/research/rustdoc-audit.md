@@ -56307,6 +56307,41 @@ Local evidence branch `rustdoc-graphics-exports-20261217` at
 `daef3e19b91c612e1f889c038ac758def59407fe` retains `docs/evidence/2026-12-17-graphics-exports`
 (37 files, 691,648 bytes, digest `41ef3e1d588b61f36c2736cb608bf65f937ffc3e75d26e90ebb08749ce7bdd0b`).
 
+## Camera order at the approximate terminal (17 December 2026)
+
+Reproduced on `62829069e701c3e7e2c81c226ac1c6409f86d297` in
+`crates/hypergraphics/src/camera.rs`. By sine addition,
+`sin(e + 1) - sin(e) cos(1) - cos(e) sin(1) + 2^-1074`
+is positive. With the selected expression order Hyperlimit could not
+certify the comparison against zero. Its authorized terminal reported
+approximate equality. The camera discarded that qualification and
+returned `InvalidCameraParameter` for zoom, near distance in both
+projection calls, far distance one such increment above near, and a
+field of view one increment below π. The strict probes all reported
+indeterminate order.
+
+For P6, P8, P9 and P29 the shared comparison now requires certified
+order before deciding a strict domain condition. Any terminal result
+returns `IndeterminatePredicate` with the comparison site, refinement
+need and actual stage. This applies even if a terminal were to yield a
+nonzero sign. No approximate decision enters camera state. Binary64
+checks remain separate. The regression checks failed mutation, both
+order policies, strict retry, exact rejection and valid zoom. Updated
+`crates/hypergraphics/src/error.rs`, `crates/hypergraphics/README.md`,
+`crates/hypergraphics/CHANGELOG.md` and `docs/MIGRATIONS.md` for callers.
+
+All-target Clippy and public and private docs passed in three builds.
+Package tests passed with all features (41), defaults (40) and the
+renderer alone (17), plus seven example tests. The downstream Hypermesh
+UI passed twelve tests and three separately enabled software EGL tests.
+Private inventories retained 47, 47 and 25 direct derived gaps. Formatting,
+115 review hashes, 19 audit tests and staged replay passed. Full workflows
+were waived.
+
+Local evidence branch `rustdoc-camera-order-20261217` at
+`db9192df5bdfdf08619ddec80807296671b59ce2` retains `docs/evidence/2026-12-17-camera-order`
+(22 files, 660,007 bytes, digest `0c55bafb504f524638253262f87f8650d741ff7a742bea4053e1ca70f6e03c55`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

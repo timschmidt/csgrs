@@ -36,7 +36,7 @@ pub enum Error {
         /// Name of the rejected parameter.
         value: &'static str,
     },
-    /// An exact predicate could not decide under the requested policy.
+    /// The operation required a certified predicate and received an unknown or approximate result.
     #[cfg(feature = "exact")]
     IndeterminatePredicate {
         /// Name of the predicate or parameter being decided.

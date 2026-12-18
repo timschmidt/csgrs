@@ -192,11 +192,14 @@ topology decisions.
 | Approximately unproject onto the XY plane | `camera::unproject_to_z0` → `ApproxPoint3` |
 | Access the native matrix | `Projection64::new`, `Projection64::matrix` |
 
-Camera projection is intentionally lossy: exact camera parameters and world
-points are converted to `f64` when `Projection64` is built. Domain decisions
-are made first by Hyperlimit and then revalidated after lowering so a valid
-exact interval cannot collapse into an invalid primitive-float projection. An
-undecided explicit policy returns `Error::IndeterminatePredicate`.
+Zoom changes and projection require certified domain comparisons.
+Even with `APPROXIMATE_512`, a terminal comparison returns
+`Error::IndeterminatePredicate`. An enclosure containing zero cannot prove
+that a zoom factor is nonpositive. A failed zoom leaves the camera unchanged.
+
+Building `Projection64` converts camera parameters to `f64` and checks the
+rounded projection domain again. Projecting a point then converts its
+coordinates to `f64`. Both steps can lose precision.
 
 Screen coordinates use a top-left origin with Y increasing downward.
 Unprojection inverts the already-lossy `f64` matrix, rejects ill-conditioned
