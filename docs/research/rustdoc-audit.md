@@ -59242,6 +59242,37 @@ Local evidence branch `rustdoc-delaunay-fixtures-20261218` at
 `137d08a2ec6842949dcd797bb8fd73f56c6f9015` retains `docs/evidence/2026-12-18-delaunay-fixtures`
 (51 files, 701,115 bytes, digest `f0995c09675a44812e5beacc1796bac202c1fe4b5fb2fb32b4b5455336d42bc0`).
 
+## Exact OFF and CGAL volume summaries (18 December 2026)
+
+Reviewed `crates/hypermesh/competitive/cgal-epeck/main.cpp` against
+the pinned CGAL 6.0.3 headers and the Rust exporter. At
+`140a76bee71a8a5bd1a769548a964cfb1f82cd67`, trailing data and count suffixes passed, a zero
+denominator terminated the process, intersecting shells exceeded a
+20-second timeout and a finite large exact volume produced invalid
+JSON. Require complete counts and records, check rational fields before
+conversion and check self-intersection before the volume predicate.
+Preserve exact volume strings and distinguish empty geometry from
+unavailable volumes. A nonfinite display projection becomes JSON null
+(P6, P8, P35–P38). Input validation and summary construction are
+outside the Boolean timer and can affect total process cost.
+
+Updated `crates/hypermesh/competitive/cgal-epeck/README.md`,
+registered `crates/hypermesh/competitive/cgal-epeck/test_adapter.py`
+in `crates/hypermesh/competitive/cgal-epeck/CMakeLists.txt` and
+passed all six cases through CTest and optimized Python. Both
+`crates/hypermesh/examples/export_cgal_exact_off.rs` tests passed.
+Compared the old and new releases on dense coplanar boxes, eight
+tetrahedral shells, 64-bit shifts of rational boxes and a 512-bit
+dyadic flattening. All 16 exact volumes matched independent formulas.
+The flags and mesh counts matched the original output. These checks
+do not establish set equality or a new performance comparison.
+Formatting, 22 inventory tests and 115 integration digests passed.
+Full workflows waived.
+
+Local evidence branch `rustdoc-cgal-fixture-20261218` at
+`15382b5cf80b6ae5717265ed04edbd963fe67fff` retains `docs/evidence/2026-12-18-cgal-fixture`
+(40 files, 555,466 bytes, digest `d2cb99a24110f0ef0cbcaec6ee80206bc73edc0253fbca46aca2e647ee0d99e9`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

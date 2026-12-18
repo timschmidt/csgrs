@@ -2,21 +2,35 @@
 
 This benchmark-only adapter consumes two exact triangular OFF files, runs CGAL
 6.0.3 `Exact_predicates_exact_constructions_kernel`, and writes one JSON record
-per repetition. Coordinate tokens may be integers or exact `numerator/denominator`
-rationals. The reader extracts each complete token into the exact kernel’s
-`Kernel::FT`. The JSON summary converts the completed volume to binary64,
-so a nonempty thin result can report `volume_f64` equal to zero.
+per repetition. Use a single triangular OFF mesh per file.
+Counts and vertex indices must be nonnegative decimal integers. An edge
+count of zero is allowed. The reader rejects trailing records and checks
+for self-intersections before testing whether the mesh bounds a volume.
+Use integers or exact `numerator/denominator` coordinates with nonzero
+denominators. CGAL also reads decimal and exponent forms. Each coordinate
+must occupy one complete token.
 
-Build:
+Each requested result reports validity, closure, structural validity and
+mesh counts. For a valid, closed, structurally valid result, `volume_exact`
+is a rational string. An empty result has exact volume zero. The
+`volume_f64` display value can underflow to zero and is `null` for a
+nonfinite projection. Both fields are `null` when the validity checks
+fail. Inspect the flags even on a successful process exit. Input checks
+and volume reporting run outside the timed interval but contribute to
+process memory and elapsed time.
+
+From `crates/hypermesh`, build the adapter and run the box regressions
+with Python 3 and CTest.
 
 ```sh
 cmake -S competitive/cgal-epeck \
   -B target/competitive/cgal-epeck \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build target/competitive/cgal-epeck --parallel
+ctest --test-dir target/competitive/cgal-epeck --output-on-failure
 ```
 
-Run:
+Request eleven samples of all four Boolean outputs.
 
 ```sh
 target/competitive/cgal-epeck/hypermesh_cgal_epeck \
@@ -72,7 +86,10 @@ The exporter writes reduced `numerator/denominator` tokens from
 `Real::exact_rational`; it does not round through a display approximation.
 
 The operation is `union`, `intersection`, `difference`,
-`reverse-difference`, `xor`, or `all`. The final argument selects whether the
+`reverse-difference`, `xor`, or `all`. The `xor` selection returns the two
+directional differences separately. The `all` selection adds the union
+and intersection. Use a positive decimal repetition count.
+The final argument selects whether the
 input copies required by CGAL's mutating API are made `inside` or `outside` the
 timed interval. Authoritative reports include both modes and measure peak RSS by
 running this executable in a fresh `/usr/bin/time -v` process.

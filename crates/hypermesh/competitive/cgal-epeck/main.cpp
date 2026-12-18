@@ -2,15 +2,20 @@
 #include <CGAL/Polygon_mesh_processing/corefinement.h>
 #include <CGAL/Polygon_mesh_processing/measure.h>
 #include <CGAL/Polygon_mesh_processing/orientation.h>
+#include <CGAL/Polygon_mesh_processing/self_intersections.h>
 #include <CGAL/Surface_mesh.h>
 #include <CGAL/boost/graph/copy_face_graph.h>
 #include <CGAL/boost/graph/helpers.h>
 
 #include <array>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -38,7 +43,45 @@ struct BooleanOutputs {
   std::array<bool, 4> requested{};
 };
 
+// Accept a complete, unsigned decimal count without formatted extraction's
+// conversion of negative numbers modulo size_t.
+static std::size_t count_token(std::string_view token) {
+  if (token.starts_with('+')) token.remove_prefix(1);
+  std::size_t value = 0;
+  const auto end = token.data() + token.size();
+  const auto parsed = std::from_chars(token.data(), end, value);
+  if (parsed.ec != std::errc{} || parsed.ptr != end)
+    throw std::runtime_error("expected a nonnegative integer count");
+  return value;
+}
+
+static std::size_t read_count(std::istream &input) {
+  std::string token;
+  if (!(input >> token)) throw std::runtime_error("missing OFF count or index");
+  return count_token(token);
+}
+
+// Keep CGAL's exact decimal and exponent syntax. Validate both integer
+// fields of a quotient before handing the denominator to the rational backend.
 static Kernel::FT exact_scalar(const std::string &token) {
+  const auto magnitude = [](std::string_view s) {
+    if (s.starts_with('-') || s.starts_with('+')) s.remove_prefix(1);
+    return s;
+  };
+  const auto digits = [](std::string_view s) {
+    return !s.empty() && s.find_first_not_of("0123456789") == s.npos;
+  };
+  const std::string_view body = magnitude(token);
+  const auto slash = body.find('/');
+  if (slash != body.npos) {
+    const auto denominator = magnitude(body.substr(slash + 1));
+    if (!digits(body.substr(0, slash)) || !digits(denominator) ||
+        denominator.find_first_not_of('0') == denominator.npos)
+      throw std::runtime_error("invalid rational: " + token);
+  } else if (body.empty() || body.find_first_of("0123456789") == body.npos) {
+    throw std::runtime_error("missing digits in exact scalar: " + token);
+  }
+
   Kernel::FT value;
   std::istringstream input(token);
   input >> value;
@@ -60,14 +103,9 @@ static Mesh read_exact_off(const std::string &path) {
     throw std::runtime_error("expected OFF header in " + path);
   }
 
-  std::size_t vertex_count = 0;
-  std::size_t face_count = 0;
-  std::size_t edge_count = 0;
-  input >> vertex_count >> face_count >> edge_count;
-  static_cast<void>(edge_count);
-  if (!input) {
-    throw std::runtime_error("invalid OFF counts in " + path);
-  }
+  const auto vertex_count = read_count(input);
+  const auto face_count = read_count(input);
+  read_count(input);  // OFF edge count is informational.
 
   Mesh mesh;
   std::vector<Mesh::Vertex_index> vertices;
@@ -84,15 +122,14 @@ static Mesh read_exact_off(const std::string &path) {
   }
 
   for (std::size_t face_index = 0; face_index < face_count; ++face_index) {
-    std::size_t degree = 0;
+    const auto degree = read_count(input);
     std::array<std::size_t, 3> triangle{};
-    input >> degree;
     if (degree != triangle.size()) {
       throw std::runtime_error("CGAL adapter accepts triangular OFF only: " +
                                path);
     }
-    input >> triangle[0] >> triangle[1] >> triangle[2];
-    if (!input || triangle[0] >= vertex_count ||
+    for (auto &index : triangle) index = read_count(input);
+    if (triangle[0] >= vertex_count ||
         triangle[1] >= vertex_count || triangle[2] >= vertex_count) {
       throw std::runtime_error("invalid OFF triangle in " + path);
     }
@@ -103,8 +140,15 @@ static Mesh read_exact_off(const std::string &path) {
     }
   }
 
+  input >> std::ws;
+  if (!input.eof() || input.bad())
+    throw std::runtime_error("unexpected data after OFF faces in " + path);
+
+  // CGAL requires a non-self-intersecting surface for its volume predicate.
+  // Check this outside the timed operation, before invoking that predicate.
   if (!CGAL::is_triangle_mesh(mesh) || !CGAL::is_closed(mesh) ||
-      !CGAL::is_valid_polygon_mesh(mesh) || !PMP::does_bound_a_volume(mesh)) {
+      !CGAL::is_valid_polygon_mesh(mesh) || PMP::does_self_intersect(mesh) ||
+      !PMP::does_bound_a_volume(mesh)) {
     throw std::runtime_error("input does not satisfy the CGAL common contract: " +
                              path);
   }
@@ -192,17 +236,28 @@ static void write_output_summary(const Mesh &mesh, bool valid) {
   const bool empty = mesh.is_empty();
   const bool closed = empty || CGAL::is_closed(mesh);
   const bool structurally_valid = CGAL::is_valid_polygon_mesh(mesh);
-  double volume = 0.0;
-  if (valid && !empty && closed) {
-    volume = CGAL::to_double(PMP::volume(mesh));
-  }
   std::cout << "{\"valid\":" << (valid ? "true" : "false")
             << ",\"closed\":" << (closed ? "true" : "false")
             << ",\"structurally_valid\":"
             << (structurally_valid ? "true" : "false")
             << ",\"vertices\":" << mesh.number_of_vertices()
             << ",\"triangles\":" << mesh.number_of_faces()
-            << ",\"volume_f64\":" << volume << "}";
+            << ",\"volume_exact\":";
+  if (!valid || !closed || !structurally_valid) {
+    std::cout << "null,\"volume_f64\":null}";
+    return;
+  }
+  // Force the exact rational outside the measured Boolean. Preserve it even
+  // if the display projection underflows to zero or exceeds binary64 range.
+  const Kernel::FT volume = empty ? Kernel::FT(0) : PMP::volume(mesh);
+  std::cout << '"' << CGAL::exact(volume) << "\",\"volume_f64\":";
+  const double projected = CGAL::to_double(volume);
+  if (std::isfinite(projected))
+    std::cout << std::setprecision(std::numeric_limits<double>::max_digits10)
+              << projected;
+  else
+    std::cout << "null";
+  std::cout << "}";
 }
 
 static void write_sample(const BooleanOutputs &outputs, Operation operation,
@@ -240,7 +295,7 @@ int main(int argc, char **argv) {
     const Mesh left_input = read_exact_off(argv[1]);
     const Mesh right_input = read_exact_off(argv[2]);
     const Operation operation = parse_operation(argv[3]);
-    const std::size_t repetitions = std::stoull(argv[4]);
+    const std::size_t repetitions = count_token(argv[4]);
     if (repetitions == 0) {
       throw std::runtime_error("repetitions must be positive");
     }

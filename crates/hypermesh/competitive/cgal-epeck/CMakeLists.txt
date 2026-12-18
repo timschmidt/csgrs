@@ -19,3 +19,13 @@ target_compile_options(
     $<$<CONFIG:Release>:-O3>
     $<$<CONFIG:Release>:-DNDEBUG>
 )
+
+include(CTest)
+if(BUILD_TESTING)
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME exact-off-adapter
+      COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_adapter.py"
+              "$<TARGET_FILE:hypermesh_cgal_epeck>")
+  endif()
+endif()
