@@ -1,66 +1,59 @@
 #!/usr/bin/env python3
 """Validate archive bytes, staged blobs, entry-point syntax and source paths.
 
-This verifies the relocation; it does not execute historical defect probes or
-overwrite their evidence. Run after `consolidate-audits.py stage`.
+This legacy check requires a staged relocation and its original compatibility
+links. It invokes the archived dependency checker after validation. For the
+split import use replay-import.sh instead. See INTEGRATION.md for the known
+historical discrepancy.
 """
 import argparse
 import ast
 import collections
 import concurrent.futures
-import hashlib
 import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 REPO = Path(__file__).resolve().parents[1]
 ARCHIVE = REPO / 'audits'
 
 
+# Use the same framed Git reader as the repository evidence manifest.
+sys.path.insert(0, str(REPO.parents[1] / "scripts"))
+from evidence_archive import blob_digests
+
+
+def sibling(name):
+    """Load one of the hyphenated comparison checks beside this script."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def index_check(manifest):
-    result = subprocess.run(['git', 'ls-files', '--stage', '-z', 'audits'],
-                            cwd=REPO, check=True, stdout=subprocess.PIPE)
-    index = {}
-    for record in result.stdout.split(b'\0'):
-        if record:
-            info, path = record.split(b'\t', 1)
-            mode, oid, stage = info.split()
-            assert stage == b'0', 'unmerged audit path'
-            index[path.decode()] = (mode, oid)
+    """Compare stage-zero mode, size and digest for each record, hashing shared blobs once."""
+    index = sibling('verify-import').staged_entries(REPO)
     expected = collections.defaultdict(set)
-    for f in manifest['files']:
-        key = 'audits/' + f['destination']
-        assert key in index, 'missing staged artifact: ' + key
+    for entry in manifest['files']:
+        key = 'audits/' + entry['destination']
+        if key not in index:
+            raise ValueError('missing staged artifact: ' + key)
         mode, oid = index[key]
-        assert mode == (b'100755' if f['mode'] & 0o111 else b'100644'), key
-        expected[oid].add(f['sha256'])
-    proc = subprocess.Popen(['git', 'cat-file', '--batch'], cwd=REPO,
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    try:
-        for oid, hashes in expected.items():
-            proc.stdin.write(oid + b'\n')
-            proc.stdin.flush()
-            actual_oid, kind, size = proc.stdout.readline().split()
-            assert actual_oid == oid and kind == b'blob'
-            remaining = int(size)
-            digest = hashlib.sha256()
-            while remaining:
-                data = proc.stdout.read(min(remaining, 1024 * 1024))
-                assert data, 'truncated git blob'
-                digest.update(data)
-                remaining -= len(data)
-            assert proc.stdout.read(1) == b'\n'
-            assert hashes == {digest.hexdigest()}, 'staged byte transformation: ' + oid.decode()
-    finally:
-        proc.stdin.close()
-        proc.stdout.close()
-        assert proc.wait() == 0
+        if mode != ('100755' if entry['mode'] & 0o111 else '100644'):
+            raise ValueError('staged mode mismatch: ' + key)
+        expected[oid].add((entry['sha256'], entry['bytes']))
+    for oid, digest in blob_digests(REPO, expected).items():
+        if expected[oid] != {digest}:
+            raise ValueError('staged byte transformation: ' + oid)
     return {'artifacts': len(manifest['files']), 'distinct_blobs': len(expected),
             'staged_bytes_match_original': True}
 
 
 def syntax_check(manifest):
+    """Parse selected top-level and qualification scripts without running the probes."""
     files = []
     for row in manifest['files']:
         p = Path(row['destination'])
@@ -74,6 +67,7 @@ def syntax_check(manifest):
         files.append(p)
 
     def check(p):
+        """Use the matching language parser for one archived script."""
         file = ARCHIVE / p
         if p.suffix == '.py':
             ast.parse(file.read_bytes(), str(file))
@@ -87,6 +81,7 @@ def syntax_check(manifest):
 
 
 def rust_targets():
+    """Check the first package in each representative Cargo manifest for missing source files."""
     paths = ['tmp/realistic-audit', 'tmp/boehm-reals-audit',
              'tmp/published-reals-audit', 'tmp/interval-computable-audit',
              'workspace/exact-real-references/escardo-qualification']
@@ -97,19 +92,19 @@ def rust_targets():
                                  '--format-version', '1'], capture_output=True, text=True, check=True)
         package = json.loads(result.stdout)['packages'][0]
         missing = [t['src_path'] for t in package['targets'] if not Path(t['src_path']).is_file()]
-        assert not missing, str(missing)
+        if missing:
+            raise ValueError(f"missing Cargo target sources in {path}: {missing}")
         results.append({'package': package['name'], 'targets': len(package['targets'])})
     return results
 
 
 def main():
+    """Run the original relocation checks before reporting the dependency checker output."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     manifest = json.loads((ARCHIVE / 'migration.json').read_text())
-    spec = importlib.util.spec_from_file_location('migration', REPO / 'scripts/consolidate-audits.py')
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
+    migration = sibling('consolidate-audits')
     migration.verify(manifest)
     report = {'scope': 'migration integrity, staged files and representative entry points',
               'archive': migration.summary(manifest), 'index': index_check(manifest),

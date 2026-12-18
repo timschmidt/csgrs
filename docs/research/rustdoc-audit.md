@@ -59071,6 +59071,33 @@ Local evidence branch `rustdoc-comparison-integrity-20261218` at
 `488ebf90e2b5f449a8401db25e07350b13227e6e` retains `docs/evidence/2026-12-18-comparison-integrity`
 (40 files, 537,711 bytes, digest `f4fbc845f221153092bd7685b36b35229371da12037b52570f73fbc5ec5c3d2e`).
 
+## Legacy comparison index verification (18 December 2026)
+
+Reviewed `crates/comparisons/scripts/verify-audit-migration.py`
+including the staged reader, syntax selection, Cargo metadata and
+archived dependency invocation. At `80423b299b005950a74750756c80a8c85591fb87`, optimized
+Python removed the digest and mode checks, a required delimiter read
+and a child wait. Reproduced false acceptance of changed staged bytes
+and absent Cargo sources, plus failure reading the next blob. Reused
+the index reader from `crates/comparisons/scripts/verify-import.py`
+and the framed blob reader in `scripts/evidence_archive.py`. Checked
+the recorded size as well as the mode and digest (P6, P35–P38).
+
+Added `crates/comparisons/scripts/test-verify-audit-migration.py`
+and exercised `scripts/test-evidence-archive.py` and both companion
+suites in normal and optimized Python. All 25 tests passed per
+configuration. Added checks to `.github/workflows/workspace.yml`.
+The complete historical index still fails on the one recorded progress
+ledger mismatch. The other 38,301 files matched 23,300 distinct blobs.
+No original compatibility links recreated, archived checker executed
+or numerical results revalidated. Formatting, strict zizmor, workflow
+paths, 22 inventory tests and 115 integration digests passed. Full
+workflows waived.
+
+Local evidence branch `rustdoc-migration-index-20261218` at
+`19148ea80853e4aee326adea0a29ca86e6ce5027` retains `docs/evidence/2026-12-18-migration-index`
+(18 files, 504,633 bytes, digest `58f42a2a1548c5c3561bc9948273cd4e5ab5b6f556101537e0dd7a674375d80f`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.
