@@ -376,7 +376,12 @@ fn bivariate_evaluation_and_resultant_specializations_match() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::WithSource(
+            "proptest-regressions",
+        ))),
+        ..ProptestConfig::with_cases(128)
+    })]
 
     /// Compare bounded integer polynomials and their first four derivative orders with the bridge.
     #[test]
@@ -410,6 +415,35 @@ proptest! {
             .resultant;
         let core = polynomial_resultant(&left, &right).unwrap();
         prop_assert_eq!(-hyper, rational(&core));
+    }
+}
+
+/// Replay x and 1−x from `polynomial.proptest-regressions`. The linear
+/// Sylvester determinant is a₁b₀ − a₀b₁. Swapping the rows reverses its sign.
+#[test]
+fn ordered_linear_resultants_use_the_sylvester_sign() {
+    for (left, right, expected) in [
+        ([0, 1], [1, -1], 1),
+        ([1, -1], [0, 1], -1),
+        ([-2, 1], [-5, 1], -3),
+    ] {
+        let report = resultant_univariate_polynomials(&reals(&left), &reals(&right), -128).unwrap();
+        assert_eq!(report.sylvester_dimension, 2);
+        assert_eq!(report.resultant, real(expected));
+        let core = polynomial_resultant(&left, &right).unwrap();
+        assert_core_equals_real(core, &real(-expected), "opposite linear sign");
+    }
+}
+
+/// The two roots of x²−2 each contribute a factor of 3. The even degree
+/// gives the same product when the constant is the first argument.
+#[test]
+fn constant_resultant_counts_both_quadratic_roots() {
+    let quadratic = reals(&[-2, 0, 1]);
+    let constant = reals(&[3]);
+    for (left, right) in [(&quadratic, &constant), (&constant, &quadratic)] {
+        let report = resultant_univariate_polynomials(left, right, -128).unwrap();
+        assert_eq!(report.resultant, real(9));
     }
 }
 

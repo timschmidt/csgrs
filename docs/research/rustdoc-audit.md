@@ -59465,6 +59465,54 @@ Local evidence branch `rustdoc-vtm-errors-20261218` at
 `69362da211254fa5bd147713d721e726cc42ed40` retains `docs/evidence/2026-12-18-vtm-errors`
 (50 files, 607,804 bytes, digest `332d70e3bbe64bfb27342be6cfdf6f413910be7d91159bb8853817ca463e8e78`).
 
+## Comparison witnesses and historical totals (18 December 2026)
+
+At `fd0ff89898be2005846bbad2b5b577738ae3b7f5` the ignored triangle edge, resultant
+orientation and constant witnesses reproduced external differences.
+The two saved seeds used Proptest’s fallback for integration sources.
+Explicit sibling persistence and ordinary tests now exercise the minimized
+examples and independent expectations. Strict Hypermesh tests require
+certified membership under signed projective weights and separation in
+both orders. Linear Sylvester signs and both orders of the quadratic
+constant product are checked independently (P6, P8–P9, P35–P38).
+External disagreement tests remain intact.
+
+- `crates/comparisons/tests/meshes.rs`,
+  `crates/comparisons/tests/meshes.proptest-regressions`,
+  `crates/comparisons/tests/polynomial.rs`,
+  `crates/comparisons/tests/polynomial.proptest-regressions`.
+- `crates/comparisons/tests/coverage_manifest.rs`,
+  `crates/comparisons/coverage/comparable-api.tsv`,
+  `crates/comparisons/coverage/hyper-crates.tsv`,
+  `crates/comparisons/COMPARISON_REPORT.md`. The August headline
+  failed at 71 against 70 listed passes. Restored the historical Sturm
+  row from the import, separated later changes and corrected the
+  description of the independent empty-circle scan.
+- `crates/comparisons/BENCHMARK_REPORT.md`,
+  `crates/comparisons/RETAINED_BENCHMARK_REPORT.md`,
+  `crates/comparisons/MEMORY_BENCHMARK_REPORT.md`,
+  `crates/comparisons/MEMORY_SWEEP_RESULTS.md`,
+  `crates/comparisons/results/memory-sweep-2026-08-21.tsv`.
+  Reconciled the two 160-row ID and status sets and counted interval
+  outcomes. Checked 392 archived worker rows, fixture and allocation
+  traffic totals and 18 geometry rows at printed precision. This does
+  not qualify the historical workload semantics or reproduce timings.
+- `crates/comparisons/.gitattributes`, `crates/comparisons/.ignore`,
+  `crates/comparisons/.gitignore`, `crates/comparisons/THIRD_PARTY.md`,
+  `crates/comparisons/LICENSE-APACHE`, `crates/comparisons/LICENSE-MIT`.
+  Checked ignore scope, archive locations and notice boundaries.
+  License texts unchanged.
+
+Serial default and all-feature runs passed 106 and 146 with 13 and 18
+existing ignores. Checked private HTML and JSON, expanded registrations,
+Clippy on the three tests, 19 Node tests, formatting, 22 inventory
+tests and 115 integration digests. The library retains 23 derived gaps.
+Full workflows waived.
+
+Local evidence branch `rustdoc-comparison-records-20261218` at
+`c6336bdfded2d17f6f4b60a64db811ff1236c087` retains `docs/evidence/2026-12-18-comparison-records`
+(42 files, 650,560 bytes, digest `b530f58ebf0a6c7132f6651be54b90cf178fe4fce21ed2a365a031ff5e3a5b73`).
+
 ## Next work
 
 Continue the HyperBREP construction, Boolean and validation review.

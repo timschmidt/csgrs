@@ -252,8 +252,51 @@ fn pairwise_triangle_intersection_topology_matches_for_contacts() {
     }
 }
 
+/// Replay the minimized exterior point from `meshes.proptest-regressions`.
+/// It lies on x + y = 6 but x is negative. Only the finite edge and its
+/// endpoints belong to the closed triangle, regardless of projective scale.
+#[test]
+fn supporting_line_does_not_extend_the_triangle() {
+    let polygon = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
+    for (x, y, expected) in [
+        (-3, 9, false),
+        (0, 6, true),
+        (3, 3, true),
+        (6, 0, true),
+        (9, -3, false),
+    ] {
+        for w in [1, -3] {
+            let query = HomogeneousPoint3::new(r(w * x), r(w * y), r(0), r(w));
+            let closed = polygon.contains_point(&CONTEXT, &query).unwrap();
+            let interior = polygon.contains_point_strictly(&CONTEXT, &query).unwrap();
+            assert_eq!(closed.certainty, MeshCertainty::Certified);
+            assert_eq!(interior.certainty, MeshCertainty::Certified);
+            assert_eq!(closed.value, expected, "({x}, {y}) at weight {w}");
+            assert!(!interior.value);
+        }
+    }
+}
+
+/// The first triangle lies in x ≤ 6 and the second in x ≥ 10. Neither
+/// operand order needs the external coplanar clipping routine.
+#[test]
+fn coplanar_triangles_with_a_separating_axis_are_disjoint() {
+    let a = triangle(p(0, 0, 0), p(6, 0, 0), p(0, 6, 0), 0);
+    let b = triangle(p(10, 10, 0), p(14, 10, 0), p(10, 14, 0), 1);
+    for (left, right, index) in [(&a, &b, 1), (&b, &a, 0)] {
+        let result = intersect_polygons(&CONTEXT, left, right, index).unwrap();
+        assert_eq!(result.certainty, MeshCertainty::Certified);
+        assert!(matches!(result.value, PairwiseIntersection::Disjoint));
+    }
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(192))]
+    #![proptest_config(ProptestConfig {
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::WithSource(
+            "proptest-regressions",
+        ))),
+        ..ProptestConfig::with_cases(192)
+    })]
 
     #[test]
     /// Compare closed and strict membership with integer half-spaces at positive and negative scales.

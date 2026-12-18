@@ -42,8 +42,8 @@ together with the [exhaustive capability and correctness report](COMPARISON_REPO
 
 Publication note: the `triangulation.delaunay_complex` adapter was independently
 rewritten after this latency campaign to remove the earlier demo-derived source.
-That single historical row does not measure the current empty-circle adapter;
-the remaining 159 rows are unaffected.
+That change affected only the Delaunay row. The other workload changes
+described above also limit comparisons with the current harness.
 
 ## Executive result
 
@@ -53,8 +53,8 @@ two, and two intervals overlapped. That all-case count needs a correctness
 qualification: one exactCore win is the known-wrong root count for the cubic
 with roots 1, 2, and 3.
 
-Restricting the result to the 123 semantically matched cases gives the cleanest
-answer:
+The original run classified 123 rows as matched. These counts retain that
+classification, including workloads since corrected.
 
 - Hyper won 122 of 123 (99.2%) by the interval rule.
 - exactCore won one: `real.exp2`, at a 1.80× lower median latency.
@@ -74,9 +74,9 @@ time. A value above one favors Hyper.
 
 ## What this result does and does not establish
 
-This is a valid comparison of the **current public Rust integration paths in
-this harness**. It is not an isolated C++-kernel-versus-Rust-kernel comparison.
-The distinction is material:
+These timings cover the Rust integration paths used for the August run.
+Interpret each row with the workload qualifications above. The measured
+cost includes several kinds of adapter work.
 
 - exactCore is called through a C ABI. Many calls parse decimal rational
   strings or build `BigRat`, `Expr`, point, vector, matrix, and polynomial
@@ -275,7 +275,7 @@ Performance only matters after contract and result validity. The status labels
 in the appendix have these meanings:
 
 - `matched`: the harness found the same mathematical contract and passing
-  differential coverage. These 123 rows support the strongest comparison.
+  differential coverage. Later checks found mismatched workloads in this group.
 - `adapted`: a documented conversion or reduced common observation was needed.
   Timing includes that chosen adapter shape and should not be generalized to the
   full APIs.
@@ -283,10 +283,10 @@ in the appendix have these meanings:
   correctness/contract divergence. It is timed for inventory completeness, not
   treated as performance-selection evidence.
 
-In particular, the fast exactCore `polynomial.root_count` result is a faster
-wrong answer on this exact fixture. The 32 divergent-family rows and five
-adapted rows remain in the all-case statistics so the run inventory is honest,
-but the matched-only result is the decision-quality headline.
+The original run reported an incorrect exactCore `polynomial.root_count`
+result. The pinned oracle now recovers all three integer roots. The
+historical groups retain their original membership. Use checked fixtures
+and new measurements for implementation decisions.
 
 ## Recommended follow-up benchmark designs
 

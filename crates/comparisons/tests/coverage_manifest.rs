@@ -573,3 +573,57 @@ fn checked_geometry_fixtures_replace_the_unchecked_runs() {
     assert!(COMPARABLE_OPERATION_IDS.contains(&"triangulation.delaunay_complex.checked"));
     assert_eq!(count, 28);
 }
+
+/// Cross-check the August suite rows, historical counterexamples and headline.
+/// Later regressions and reclassifications belong outside those fixed totals.
+#[test]
+fn august_suite_inventory_reconciles_with_the_headline() {
+    let report = fs::read_to_string(project_root().join("COMPARISON_REPORT.md")).unwrap();
+    let (_, inventory) = report
+        .split_once("## August test evidence inventory")
+        .unwrap();
+    let (rows, total) = inventory.split_once("| **Total** |").unwrap();
+    let mut passed = 0usize;
+    let mut ignored = 0usize;
+    let mut suites = BTreeSet::new();
+    for row in rows.lines().filter(|row| row.starts_with("| ")).skip(1) {
+        let mut cells = row.split('|').skip(1).map(str::trim);
+        assert!(suites.insert(cells.next().unwrap()));
+        passed += cells.next().unwrap().parse::<usize>().unwrap();
+        ignored += cells.next().unwrap().parse::<usize>().unwrap();
+    }
+    assert_eq!((suites.len(), passed, ignored), (11, 70, 19));
+    assert!(total.starts_with(&format!(
+        " **{passed}** | **{ignored}** | {} named tests,",
+        passed + ignored
+    )));
+    for (label, count) in [
+        ("Passing tests in the August validation", passed),
+        ("Ignored counterexample tests", ignored),
+    ] {
+        let prefix = format!("| {label} | ");
+        let values: Vec<_> = report
+            .lines()
+            .filter_map(|line| line.strip_prefix(&prefix))
+            .map(|value| {
+                value
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(values, [count], "{label}");
+    }
+    let cases: Vec<_> = report
+        .lines()
+        .filter(|line| line.starts_with("| `tests/") && line.contains(".rs` | `"))
+        .collect();
+    assert_eq!(cases.len(), ignored);
+    assert!(
+        cases
+            .iter()
+            .any(|line| line.contains("`exactcore_sturm_counts_three_simple_integer_roots`"))
+    );
+}

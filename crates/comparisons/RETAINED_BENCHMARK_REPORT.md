@@ -38,18 +38,19 @@ one-shot Rust/C-ABI integration campaign remains in
 
 Publication note: the `triangulation.delaunay_complex` adapter was independently
 rewritten after this latency campaign to remove the earlier demo-derived source.
-That single historical row does not measure the current empty-circle adapter;
-the remaining 159 rows are unaffected. The memory campaign was rerun after the
-rewrite and does describe the published implementation.
+That change affected only the Delaunay row. The other workload changes
+described above also limit comparisons with the current harness. The memory
+campaign was rerun with the independent empty-circle implementation.
 
 ## Executive result
 
 Removing fixed-input parsing, exactCore input-object construction, output
 serialization, and per-iteration FFI from the exactCore hot path materially
 changes the answer. Across all 160 cases, Hyper has the lower non-overlapping
-95% median interval in 109, exactCore in 49, and two overlap. On the 123
-semantically matched contracts—the decision-quality subset—Hyper wins 80 and
-exactCore wins 43, with no overlaps.
+95% median interval in 109, exactCore in 49, and two overlap. Of the 123 rows
+originally classified as matched, Hyper wins 80 and exactCore wins 43,
+with no overlaps. Later workload corrections limit what these counts
+establish about equivalent operations.
 
 | Tier / eligibility | Pairs | Hyper / exactCore / overlap | Geometric mean E/H | Median E/H |
 |---|---:|---:|---:|---:|
@@ -63,10 +64,9 @@ one favor Hyper. The adapter and retained campaigns were collected at different
 times and host loads, so their ratios show the change in benchmark question;
 they are not a controlled estimate of wrapper overhead.
 
-The cleanest conclusion is: **for these fixed, retained native inputs, Hyper is
-still faster more often, but the previous near-sweep was largely an integration
-artifact rather than evidence that exactCore's kernels were intrinsically an
-order of magnitude slower.** The outcome is family-dependent. exactCore wins
+The retained run recorded fewer Hyper wins. The two campaigns cannot
+isolate how much of that change came from integration overhead. The
+outcome also varied by family. In the retained run exactCore wins
 21 of 29 lazy-real construction rows, while Hyper wins every vector and complex
 row, 11 of 12 matrix rows, 24 of 30 3D-geometry rows, and every mesh row.
 

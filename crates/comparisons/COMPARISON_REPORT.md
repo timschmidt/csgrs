@@ -34,6 +34,14 @@ The [checked geometry workloads](INTEGRATION.md#checked-geometry-workloads)
 retain the Rust operands and check exact witnesses. The historical
 suite counts below predate these regressions and the active path test.
 
+**Qualification update, 2026-12-18.** The August inventory lists 70
+passing tests and 19 ignored witnesses. Its original headline said 71
+passes, but the eleven suite rows account for 70. These historical totals
+exclude later additions. The active tests now replay the minimized
+edge-extension and linear resultant inputs from the two saved regression
+files. They also check separated coplanar triangles and the constant
+resultant independently of the external oracle.
+
 ## Executive conclusion
 
 There is a substantial, useful common kernel. exactCore and Hyper agree throughout
@@ -59,8 +67,8 @@ and a few algebraic algorithms. The most serious is unsafe lifetime behavior in
 coplanar 3D clipping. Independent native geometry calls also have to be serialized:
 parallel test workers reproducibly trigger invalid native frees. The most
 consequential wrong-answer cases are Bareiss determinant pivoting, plane
-coincidence, triangle boolean intersections/containment, and resultant magnitude. All safe counterexamples are retained as named ignored tests rather than
-hidden from the passing result.
+coincidence, triangle boolean intersections/containment, and resultant magnitude.
+The historical counterexample table below identifies later changes in test status.
 
 ### Headline numbers
 
@@ -76,7 +84,7 @@ hidden from the passing result.
 | Known divergences | 11 (16.9%) |
 | Unsafe blocked family | 1 (1.5%) |
 | Native exactCore C ABI entry points | 57 (54 oracle + 3 benchmark-fixture) |
-| Passing tests in the August validation | 71 (serialized native mode) |
+| Passing tests in the August validation | 70 (serialized native mode) |
 | Ignored counterexample tests | 19 |
 | Paired benchmark cases | 160 (480 Criterion functions across three tiers) |
 
@@ -229,10 +237,12 @@ triangle, polygon, and ownership code contains the audit's highest-risk defects.
 
 The checkout contains programs for convex hulls, lower-hull and incremental
 Delaunay triangulation, constrained Delaunay triangulation, and Fortune-style
-Voronoi construction, among many research/demo programs. Only `dt4` is included
-in the differential manifest because it is a stable, directly comparable
-2D Delaunay implementation. The oracle ports its O(n^4) lifted lower-paraboloid
-lower-hull test; it does not benchmark an unmodified demo executable.
+Voronoi construction, among many research/demo programs. The
+[active adapter](cpp/empty_circle_complex.h) implements the `dt4` cell
+contract independently. It enumerates noncollinear triples and tests the
+other sites against each open circumcircle using exactCore expressions.
+The scan uses O(n⁴) predicates and retains cocircular triples. The two
+August latency campaigns used an earlier implementation.
 
 ## Complete Hyper crate disposition
 
@@ -248,7 +258,7 @@ its own differential test and benchmark suite.
 | `hyperlattice` | 0.6.1 | compared | Complex numbers, vectors, matrices |
 | `hyperlimit` | 0.4.1 | compared | Exact 2D/3D predicates, constructions, topology and distances |
 | `hypersolve` | 0.3.1 | compared | Univariate/bivariate polynomials, resultants and root isolation |
-| `hypertri` | 0.4.1 | compared | 2D Delaunay complex/triangulation against exactCore `dt4` |
+| `hypertri` | 0.4.1 | compared | 2D Delaunay complex/triangulation against the `dt4` cell contract |
 | `hypercurve` | 0.3.1 | compared, feature-gated | Finite lines and supporting-circle semantics; no exactCore Bezier/B-spline/NURBS counterpart |
 | `hypermesh` | 0.1.0 | compared, feature-gated | Planes, convex triangles and pairwise triangle contacts; no exactCore mesh-boolean system counterpart |
 | `hyperpath` | 0.3.0 | compared, feature-gated | Line-path metrics/order and explicit full-circle boundary predicates |
@@ -500,9 +510,9 @@ the observations remain reviewable even though that checkout has no commit ID.
     the property test. The repeated-root witness in item 7 bounds the domain
     where a sign correction suffices.
 
-13. **Delaunay degeneracy and output model.** The port accepts duplicate coordinates
-    whereas `hypertri` rejects them. For cocircular inputs, exactCore's empty-circle
-    complex contains all valid cells while `hypertri::delaunay` chooses one
+13. **Delaunay degeneracy and output model.** The adapter accepts duplicate coordinates
+    whereas `hypertri` rejects them. For cocircular inputs, the adapter’s empty-circle
+    complex contains all valid cells while `hypertri::cdt::delaunay` chooses one
     triangulation. Generic simplicial inputs match.
 
 14. **Degenerate curve line.** exactCore explicitly permits a zero-length
@@ -568,10 +578,11 @@ same-contract pair for them. They have not been repaired in either subject tree.
 
 ## The 19 ignored counterexamples
 
-Ignored tests are deliberate executable characterizations. They assert the desired
-or cross-library contract and therefore fail against the current source; they are
-not flaky tests and are not included in the 70-pass headline. The unsafe clipping
-case is not executable and therefore is not in this table.
+The August suite retained these executable witnesses separately from its
+70 passing tests. Unsafe clipping was excluded. The Sturm and path rows
+record later changes. The newer ignored
+`nonconstant_resultant_preserves_multiplicity_after_sign_adaptation`
+test covers the repeated-root discrepancy in item 7 above.
 
 | Test source | Ignored test | What it preserves |
 |---|---|---|
@@ -584,7 +595,7 @@ case is not executable and therefore is not in this table.
 | `tests/geometry_3d.rs` | `exactcore_disjoint_coplanar_triangle_and_segment_report_intersection` | Integer `-1` converted to true |
 | `tests/geometry_3d.rs` | `exactcore_disjoint_triangles_report_intersection` | Triangle boolean false positive |
 | `tests/polynomial.rs` | `univariate_resultant_matches_the_standard_sylvester_orientation` | Resultant orientation convention |
-| `tests/polynomial.rs` | `nonconstant_resultant_preserves_multiplicity_after_sign_adaptation` | Resultant magnitude at a repeated root |
+| `tests/polynomial.rs` | `exactcore_sturm_counts_three_simple_integer_roots` | Historical count mismatch. The active test now checks all three roots and their isolators. |
 | `tests/polynomial.rs` | `constant_polynomial_resultant_uses_the_standard_convention` | Constant resultant base case |
 | `tests/polynomial.rs` | `polynomial_discriminant_matches_the_standard_definition` | Sign/leading-coefficient normalization |
 | `tests/triangulation.rs` | `duplicate_point_preconditions_match` | Duplicate-coordinate precondition mismatch |
@@ -625,7 +636,7 @@ measured with one test worker because parallel exactCore calls are unsafe.
 
 ## Native oracle inventory
 
-All 54 declared C ABI entry points are mapped to at least one nonblocked manifest
+All 54 oracle entry points declared in `cpp/exactcore_oracle.h` are mapped to at least one nonblocked manifest
 row and are referenced by both test and benchmark source. They are grouped as:
 
 - Rational (4): `ec_rational_binary`, `ec_rational_unary`,
@@ -642,7 +653,7 @@ row and are referenced by both test and benchmark source. They are grouped as:
   resultant, discriminant, GCD degree, square-free degree, total/interval root
   count, and isolation.
 - Bivariate polynomial (2): evaluation and resultant specialization.
-- Delaunay (1): the `dt4` lower-hull port.
+- Delaunay (1): the independent empty-circle adapter.
 
 This ABI is intentionally narrow. It is evidence plumbing, not a proposed stable
 binding for exactCore.
@@ -681,9 +692,9 @@ still account for the following:
 - Hyper policy/evidence APIs can return richer diagnostic objects than an integer
   exactCore relation code. Benchmarking only the reduced common answer deliberately
   excludes that extra information.
-- `dt4` is O(n^4) and returns a cell complex; Hyper algorithms and tie-breaking
-  may solve a different output contract. Large-n timing would not be an
-  apples-to-apples implementation comparison.
+- The `dt4` adapter uses O(n⁴) predicates and returns a cell complex.
+  Hypertri also offers a triangulation with tie-breaking. Compare the same
+  output contract before drawing scaling conclusions.
 - Unsafe clipping and the comparison-pending `hyperbrep` surface have no benchmark
   and are not represented as zero/slow results.
 
